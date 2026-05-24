@@ -15,6 +15,10 @@ mkdir -p "$OUT_DIR"
 
 PAIRS=(
     "/home/fakemitch/Desktop/New folder/local_book_e_pair|/home/fakemitch/Desktop/books/local_book_e_pair"
+    "/home/fakemitch/Desktop/New folder/local_book_c_pair|/home/fakemitch/Desktop/books/local_book_c_pair"
+    "/home/fakemitch/Desktop/New folder/local_book_f_pair|/home/fakemitch/Desktop/books/local_book_f_pair"
+    "/home/fakemitch/Desktop/New folder/local_book_b_alt_pair|/home/fakemitch/Desktop/books/local_book_b_alt_pair"
+    "/home/fakemitch/Desktop/New folder/local_book_g_pair|/home/fakemitch/Desktop/books/local_book_g_pair"
 )
 
 notify() {
@@ -30,7 +34,10 @@ for pair in "${PAIRS[@]}"; do
     audio="${pair%%|*}"
     source="${pair#*|}"
     stem=$(basename "$audio" | sed 's/\.[^.]*$//')
-    output="$OUT_DIR/dataset_${stem}.zip"
+    # Pass the generic 'dataset.zip' placeholder so the preparer's auto-naming
+    # derives the final filename from the --source ePub's title/author. The
+    # directory portion is preserved by maybe_autoname_output().
+    output="$OUT_DIR/dataset.zip"
 
     echo ""
     echo "═════════════════════════════════════════════════════════════════"
@@ -47,6 +54,7 @@ for pair in "${PAIRS[@]}"; do
         --source "$source" \
         --output "$output" \
         --chunk-size 10.0 \
+        --limit 5 \
         --lang en
 
     rc=$?
