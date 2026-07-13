@@ -2,16 +2,19 @@
 # run_random_corpus.sh — verify ROCm pipeline on 3 random book pairs.
 
 set -u
+: "${HF_TOKEN:?Set HF_TOKEN in the environment before running this corpus test}"
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
+AUDIO_DIR=${AUDIO_DIR:?Set AUDIO_DIR to the audiobook directory}
+SOURCE_DIR=${SOURCE_DIR:?Set SOURCE_DIR to the source-book directory}
 OUT_DIR="$SCRIPT_DIR/random_test_output"
 MODEL="Qwen2.5-14B-Instruct-Q6_K.gguf"
 mkdir -p "$OUT_DIR"
 
 PAIRS=(
-    "/home/fakemitch/Desktop/New folder/local_book_b_alt_pair|/home/fakemitch/Desktop/books/local_book_b_pair"
-    "/home/fakemitch/Desktop/New folder/local_book_h_pair|/home/fakemitch/Desktop/books/local_book_h_pair"
-    "/home/fakemitch/Desktop/New folder/local_book_a_pair|/home/fakemitch/Desktop/books/local_book_a_pair"
+    "$AUDIO_DIR/local_book_b_alt_pair|$SOURCE_DIR/local_book_b_pair"
+    "$AUDIO_DIR/local_book_h_pair|$SOURCE_DIR/local_book_h_pair"
+    "$AUDIO_DIR/local_book_a_pair|$SOURCE_DIR/local_book_a_pair"
 )
 
 start_epoch=$(date +%s)
@@ -38,7 +41,7 @@ for pair in "${PAIRS[@]}"; do
         --output "$output" \
         --limit 5 \
         --diarize \
-        --hf-token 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 \
+        --hf-token "$HF_TOKEN" \
         --lang en
 
     rc=$?

@@ -8,17 +8,19 @@
 set -u
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
+AUDIO_DIR=${AUDIO_DIR:?Set AUDIO_DIR to the audiobook directory}
+SOURCE_DIR=${SOURCE_DIR:?Set SOURCE_DIR to the source-book directory}
 OUT_DIR="$SCRIPT_DIR/test_corpus_output"
 MODEL="Qwen2.5-14B-Instruct-Q6_K.gguf"
 FALLBACK="Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf"
 mkdir -p "$OUT_DIR"
 
 PAIRS=(
-    "/home/fakemitch/Desktop/New folder/local_book_e_pair|/home/fakemitch/Desktop/books/local_book_e_pair"
-    "/home/fakemitch/Desktop/New folder/local_book_c_pair|/home/fakemitch/Desktop/books/local_book_c_pair"
-    "/home/fakemitch/Desktop/New folder/local_book_f_pair|/home/fakemitch/Desktop/books/local_book_f_pair"
-    "/home/fakemitch/Desktop/New folder/local_book_b_alt_pair|/home/fakemitch/Desktop/books/local_book_b_alt_pair"
-    "/home/fakemitch/Desktop/New folder/local_book_g_pair|/home/fakemitch/Desktop/books/local_book_g_pair"
+    "$AUDIO_DIR/local_book_e_pair|$SOURCE_DIR/local_book_e_pair"
+    "$AUDIO_DIR/local_book_c_pair|$SOURCE_DIR/local_book_c_pair"
+    "$AUDIO_DIR/local_book_f_pair|$SOURCE_DIR/local_book_f_pair"
+    "$AUDIO_DIR/local_book_b_alt_pair|$SOURCE_DIR/local_book_b_alt_pair"
+    "$AUDIO_DIR/local_book_g_pair|$SOURCE_DIR/local_book_g_pair"
 )
 
 notify() {
