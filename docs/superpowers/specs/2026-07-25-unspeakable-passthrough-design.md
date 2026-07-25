@@ -74,9 +74,20 @@ depend on its current meaning for deterministic NARRATOR assignment.
 
 Scanned 2026-07-24 across all three library roots: 7,100 files, **5,850 unique
 books** after content-hash dedupe, **4,195 real novels** after dropping code,
-build logs and fragments (`local_series_106` and
-`local_series_105` were the top "symbol" hits before filtering —
-do not trust unfiltered counts).
+build logs, textbooks and RPG rulebooks. Exclusion is by **symbol density**
+(`(review_symbol + verbalize) / chars < 0.002`), not by title:
+`local_series_105`, `local_series_106` and both
+`local_series_107` rulebooks are excluded on content, while `local_series_102` is
+kept.
+
+Do not filter on title keywords. Light novels routinely mimic textbook
+phrasing — "local_series_108",
+"local_series_109", "local_series_110" —
+and a keyword filter drops 27 genuine novels while catching nothing the
+density filter misses.
+
+The top unfiltered "symbol" hits were a Unity build log and a C++ textbook,
+so never quote unfiltered counts.
 
 | class | novels affected | occurrences |
 |---|---:|---:|
