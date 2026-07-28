@@ -282,6 +282,24 @@
    "kind": "name"
   },
   {
+   "id": "local_series_0103-02154",
+   "book": "local_series_0103",
+   "a": "HARUHIRO",
+   "a_why": "Haruhiro responding to Choco",
+   "b": "CHOCO",
+   "b_why": "It continues Choco's reply to Haruhiro's question about being considerate.",
+   "kind": "name"
+  },
+  {
+   "id": "local_series_0103-02573",
+   "book": "local_series_0103",
+   "a": "UNNAMED",
+   "a_why": "cheered by an unnamed volunteer soldier after Zoran's death",
+   "b": "UNKNOWN",
+   "b_why": "The narration identifies only 'someone,' with no evidence establishing which person cheered.",
+   "kind": "both-special"
+  },
+  {
    "id": "local_tag_04-00380",
    "book": "local_tag_04",
    "a": "WILLIAM ORWELL",
