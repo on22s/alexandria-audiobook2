@@ -1,0 +1,113 @@
+{
+ "reviewed_at": "2026-07-28T22:11:05.457Z",
+ "decisions": {
+  "local_series_0103-00341": {
+   "choice": "openai"
+  },
+  "local_series_0103-00495": {
+   "choice": "fixture"
+  },
+  "local_series_0103-00540": {
+   "choice": "fixture"
+  },
+  "local_series_0103-00717": {
+   "choice": "fixture"
+  },
+  "local_series_0103-01126": {
+   "choice": "fixture"
+  },
+  "local_series_0103-01471": {
+   "choice": "fixture"
+  },
+  "local_series_0103-01559": {
+   "choice": "fixture"
+  },
+  "local_series_0103-01736": {
+   "choice": "fixture"
+  },
+  "local_series_0103-01888": {
+   "choice": "fixture"
+  },
+  "local_series_0103-01892": {
+   "choice": "fixture"
+  },
+  "local_series_0103-01914": {
+   "choice": "fixture"
+  },
+  "local_series_0103-02154": {
+   "choice": "fixture"
+  },
+  "local_series_0103-02573": {
+   "choice": "fixture"
+  },
+  "local_tag_04-00807": {
+   "choice": "fixture"
+  },
+  "local_tag_04-01805": {
+   "choice": "fixture"
+  },
+  "local_series_0016-01011": {
+   "choice": "fixture"
+  },
+  "local_series_0016-01346": {
+   "choice": "fixture"
+  },
+  "local_series_0016-01470": {
+   "choice": "fixture"
+  },
+  "local_series_053-00099": {
+   "choice": "fixture"
+  },
+  "local_series_053-00788": {
+   "choice": "fixture"
+  },
+  "local_series_053-00789": {
+   "choice": "fixture"
+  },
+  "local_series_053-02558": {
+   "choice": "fixture"
+  },
+  "local_series_053-03440": {
+   "choice": "fixture"
+  },
+  "local_series_0103-00171": {
+   "choice": "fixture"
+  },
+  "local_series_0103-00391": {
+   "choice": "fixture"
+  },
+  "local_series_0103-01846": {
+   "choice": "fixture"
+  },
+  "local_tag_04-00380": {
+   "choice": "fixture"
+  },
+  "local_tag_04-00920": {
+   "choice": "fixture"
+  },
+  "local_tag_04-02186": {
+   "choice": "openai"
+  },
+  "local_series_053-03647": {
+   "choice": "openai"
+  },
+  "local_series_053-03714": {
+   "choice": "fixture"
+  },
+  "local_series_053-03930": {
+   "choice": "openai"
+  },
+  "conv::letter": {
+   "choice": "keep"
+  },
+  "conv::unnamed": {
+   "choice": "keep"
+  },
+  "conv::rolename": {
+   "choice": "keep"
+  },
+  "conv::thought": {
+   "choice": "overrule"
+  }
+ }
+}
