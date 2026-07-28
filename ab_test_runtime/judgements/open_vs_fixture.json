@@ -126,6 +126,24 @@
   "openai": "SMARTVERI"
  },
  {
+  "book": "local_series_0016",
+  "id": "local_series_0016-01011",
+  "fixture": "NANAHOSHI",
+  "openai": "RUDEUS"
+ },
+ {
+  "book": "local_series_0016",
+  "id": "local_series_0016-01346",
+  "fixture": "SYLPHY",
+  "openai": "RUDEUS"
+ },
+ {
+  "book": "local_series_0016",
+  "id": "local_series_0016-01470",
+  "fixture": "RUDEUS",
+  "openai": "ORSTED"
+ },
+ {
   "book": "local_series_053",
   "id": "local_series_053-00099",
   "fixture": "HACHIKUJI",
