@@ -1,0 +1,702 @@
+[
+  {
+    "id": "local_series_0103-01794",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Haruhiro yelled back in response to Ranta"
+  },
+  {
+    "id": "local_series_0103-01798",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro calls out instructions to his party"
+  },
+  {
+    "id": "local_series_0103-01809",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco's initial surprised utterance before recognizing Haruhiro"
+  },
+  {
+    "id": "local_series_0103-01818",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Choco said"
+  },
+  {
+    "id": "local_series_0103-01820",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro recognizes Choco"
+  },
+  {
+    "id": "local_series_0103-01822",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro's hesitation utterance"
+  },
+  {
+    "id": "local_series_0103-01825",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco confirming recognition"
+  },
+  {
+    "id": "local_series_0103-01827",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco greeting Haruhiro"
+  },
+  {
+    "id": "local_series_0103-01846",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro addressing Choco"
+  },
+  {
+    "id": "local_series_0103-01859",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco asking Haruhiro's party about their plans"
+  },
+  {
+    "id": "local_series_0103-01863",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco stating her party's undecided status"
+  },
+  {
+    "id": "local_series_0103-01864",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro responding to Choco"
+  },
+  {
+    "id": "local_series_0103-01866",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro advising Choco's group"
+  },
+  {
+    "id": "local_series_0103-01869",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco asking Haruhiro for clarification"
+  },
+  {
+    "id": "local_series_0103-01884",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro explaining their relative strength"
+  },
+  {
+    "id": "local_series_0103-01888",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro warning Choco about the danger"
+  },
+  {
+    "id": "local_series_0103-01892",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco hesitating in response to Haruhiro's warning"
+  },
+  {
+    "id": "local_series_0103-01901",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro stating his party's decision to proceed"
+  },
+  {
+    "id": "local_series_0103-01904",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco reacting with surprise"
+  },
+  {
+    "id": "local_series_0103-01906",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco asking why they are going"
+  },
+  {
+    "id": "local_series_0103-01907",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ranta interjecting with his motivation"
+  },
+  {
+    "id": "local_series_0103-01914",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ranta boasting about plundering"
+  },
+  {
+    "id": "local_series_0103-01920",
+    "speaker": "MERRY",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Merry insulting Ranta's attitude"
+  },
+  {
+    "id": "local_series_0103-01924",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ranta confronting Merry"
+  },
+  {
+    "id": "local_series_0103-01926",
+    "speaker": "MERRY",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Merry responding dryly to Ranta"
+  },
+  {
+    "id": "local_series_0103-01932",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ranta casting Demon Call while boasting"
+  },
+  {
+    "id": "local_series_0103-01934",
+    "speaker": "ZODIAC-KUN",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Zodiac-kun predicting Ranta's death upon being summoned"
+  },
+  {
+    "id": "local_series_0103-01935",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ranta responding to Zodiac-kun addressing him"
+  },
+  {
+    "id": "local_series_0103-01936",
+    "speaker": "ZODIAC-KUN",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Zodiac-kun uttering death threats to Ranta"
+  },
+  {
+    "id": "local_series_0103-01941",
+    "speaker": "ZODIAC-KUN",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Zodiac-kun speaking to Yume while giving her his paw"
+  },
+  {
+    "id": "local_series_0103-01945",
+    "speaker": "YUME",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Yume speaking to Zodiac-kun"
+  },
+  {
+    "id": "local_series_0103-01946",
+    "speaker": "ZODIAC-KUN",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Zodiac-kun apologizing to Yume"
+  },
+  {
+    "id": "local_series_0103-01949",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Haruhiro told Choco's group"
+  },
+  {
+    "id": "local_series_0103-01959",
+    "speaker": "UNNAMED",
+    "confident": true,
+    "alias": null,
+    "reasoning": "spoken by an unnamed warrior volunteer soldier at the watchtower stairs"
+  },
+  {
+    "id": "local_series_0103-01967",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ranta arguing with Haruhiro about Zodiac-kun"
+  },
+  {
+    "id": "local_series_0103-01968",
+    "speaker": "ZODIAC-KUN",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Zodiac-kun talking back to Ranta"
+  },
+  {
+    "id": "local_series_0103-01971",
+    "speaker": "ZODIAC-KUN",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Zodiac-kun replying to Ranta"
+  },
+  {
+    "id": "local_series_0103-01988",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro shouting back at Ranta before advancing"
+  },
+  {
+    "id": "local_series_0103-02009",
+    "speaker": "MOGUZO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Moguzo grunting as he executes First Thrust"
+  },
+  {
+    "id": "local_series_0103-02013",
+    "speaker": "RON",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ron speaking to Haruhiro's party after the battle"
+  },
+  {
+    "id": "local_series_0103-02027",
+    "speaker": "RENJI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Renji said"
+  },
+  {
+    "id": "local_series_0103-02033",
+    "speaker": "RENJI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Renji addressing Moguzo directly"
+  },
+  {
+    "id": "local_series_0103-02044",
+    "speaker": "ADACHI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Adachi said to Renji"
+  },
+  {
+    "id": "local_series_0103-02046",
+    "speaker": "UNNAMED",
+    "confident": true,
+    "alias": null,
+    "reasoning": "spoken by an unnamed volunteer soldier shouting from below"
+  },
+  {
+    "id": "local_series_0103-02060",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro attempting to scream as Choco is attacked"
+  },
+  {
+    "id": "local_series_0103-02069",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro's recalled inner thoughts/dialogue"
+  },
+  {
+    "id": "local_series_0103-02082",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro's recalled inner thoughts regarding Choco"
+  },
+  {
+    "id": "local_series_0103-02095",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro asking Choco in a past memory"
+  },
+  {
+    "id": "local_series_0103-02105",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro's inner thought upon seeing Choco in a memory"
+  },
+  {
+    "id": "local_series_0103-02109",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro's past thought regarding Hidemasa"
+  },
+  {
+    "id": "local_series_0103-02115",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco complaining about her throat after drinking soda"
+  },
+  {
+    "id": "local_series_0103-02123",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Choco ('she added')"
+  },
+  {
+    "id": "local_series_0103-02125",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro responding to Choco about athletes and soda"
+  },
+  {
+    "id": "local_series_0103-02126",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Choco ('she said')"
+  },
+  {
+    "id": "local_series_0103-02128",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco continuing her dialogue to Haruhiro"
+  },
+  {
+    "id": "local_series_0103-02141",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco speaking to Haruhiro"
+  },
+  {
+    "id": "local_series_0103-02148",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco answering Haruhiro's question"
+  },
+  {
+    "id": "local_series_0103-02152",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro expressing surprise at Choco's remark"
+  },
+  {
+    "id": "local_series_0103-02154",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro responding to Choco"
+  },
+  {
+    "id": "local_series_0103-02162",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro answering Choco's question"
+  },
+  {
+    "id": "local_series_0103-02169",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco responding to Haruhiro asking if she said something"
+  },
+  {
+    "id": "local_series_0103-02178",
+    "speaker": "CHOCO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Choco asking Haruhiro to tell her"
+  },
+  {
+    "id": "local_series_0103-02182",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Haruhiro ('I said')"
+  },
+  {
+    "id": "local_series_0103-02187",
+    "speaker": "NOT_DIALOGUE",
+    "confident": true,
+    "alias": null,
+    "reasoning": "narrative text quoting the single word 'everything' inside narration"
+  },
+  {
+    "id": "local_series_0103-02214",
+    "speaker": "MOGUZO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Moguzo shouting while struggling against bugs"
+  },
+  {
+    "id": "local_series_0103-02215",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Ranta shouted"
+  },
+  {
+    "id": "local_series_0103-02217",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Ranta muttered"
+  },
+  {
+    "id": "local_series_0103-02221",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Haruhiro cried"
+  },
+  {
+    "id": "local_series_0103-02223",
+    "speaker": "YUME",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Yume shouted"
+  },
+  {
+    "id": "local_series_0103-02236",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Ranta shouted"
+  },
+  {
+    "id": "local_series_0103-02244",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Ranta shouted"
+  },
+  {
+    "id": "local_series_0103-02248",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Haruhiro gasped out"
+  },
+  {
+    "id": "local_series_0103-02261",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Haruhiro shouted"
+  },
+  {
+    "id": "local_series_0103-02266",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Haruhiro yelled"
+  },
+  {
+    "id": "local_series_0103-02280",
+    "speaker": "YUME",
+    "confident": true,
+    "alias": null,
+    "reasoning": "narration explicitly identifies the scream as Yume's"
+  },
+  {
+    "id": "local_series_0103-02294",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro giving orders to retreat to the watchtower"
+  },
+  {
+    "id": "local_series_0103-02297",
+    "speaker": "YUME",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Yume said"
+  },
+  {
+    "id": "local_series_0103-02302",
+    "speaker": "MOGUZO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Moguzo replying to Yume"
+  },
+  {
+    "id": "local_series_0103-02312",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Haruhiro ('he said')"
+  },
+  {
+    "id": "local_series_0103-02370",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro pointing at Sorcerer A"
+  },
+  {
+    "id": "local_series_0103-02379",
+    "speaker": "YUME",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Yume shouted"
+  },
+  {
+    "id": "local_series_0103-02383",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Haruhiro bellowed"
+  },
+  {
+    "id": "local_series_0103-02400",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Haruhiro shouted"
+  },
+  {
+    "id": "local_series_0103-02402",
+    "speaker": "MERRY",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Merry yelled back"
+  },
+  {
+    "id": "local_series_0103-02404",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Haruhiro murmured"
+  },
+  {
+    "id": "local_series_0103-02410",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Haruhiro shouted"
+  },
+  {
+    "id": "local_series_0103-02417",
+    "speaker": "MERRY",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Merry chanting her healing spell"
+  },
+  {
+    "id": "local_series_0103-02423",
+    "speaker": "MOGUZO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Moguzo cried"
+  },
+  {
+    "id": "local_series_0103-02454",
+    "speaker": "UNNAMED",
+    "confident": true,
+    "alias": null,
+    "reasoning": "screamed by an unnamed volunteer soldier priest set on fire"
+  },
+  {
+    "id": "local_series_0103-02466",
+    "speaker": "ABAEL",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag explicitly names Abael shouting"
+  },
+  {
+    "id": "local_series_0103-02476",
+    "speaker": "ABAEL",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag explicitly names Abael exclaiming"
+  },
+  {
+    "id": "local_series_0103-02482",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ranta shouting after killing Abael"
+  },
+  {
+    "id": "local_series_0103-02528",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Haruhiro shouted"
+  },
+  {
+    "id": "local_series_0103-02532",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "dialogue tag indicates Haruhiro shouted"
+  },
+  {
+    "id": "local_series_0103-02537",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ranta shouting about the reward"
+  },
+  {
+    "id": "local_series_0103-02538",
+    "speaker": "HARUHIRO",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Haruhiro responding to Ranta's shout"
+  },
+  {
+    "id": "local_series_0103-02540",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ranta taunting Zoran as a decoy"
+  },
+  {
+    "id": "local_series_0103-02546",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ranta calling out his Exhaust skill"
+  },
+  {
+    "id": "local_series_0103-02573",
+    "speaker": "UNNAMED",
+    "confident": true,
+    "alias": null,
+    "reasoning": "cheered by an unnamed volunteer soldier after Zoran's death"
+  },
+  {
+    "id": "local_series_0103-02581",
+    "speaker": "RANTA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ranta celebrating the bounty victory"
+  }
+]

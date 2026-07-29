@@ -1,0 +1,422 @@
+[
+  {
+    "id": "local_series_053-02465",
+    "speaker": "OUGI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ougi-chan says dialogue tag"
+  },
+  {
+    "id": "local_series_053-02476",
+    "speaker": "OUGI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-02478",
+    "speaker": "OUGI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "continuation of Ougi's turn"
+  },
+  {
+    "id": "local_series_053-02537",
+    "speaker": "ONONOKI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ononoki-chan urges"
+  },
+  {
+    "id": "local_series_053-02539",
+    "speaker": "SHINOBU",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Shinobu is the first one to notice me"
+  },
+  {
+    "id": "local_series_053-02543",
+    "speaker": "SHINOBU",
+    "confident": true,
+    "alias": null,
+    "reasoning": "she laughs"
+  },
+  {
+    "id": "local_series_053-02550",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-02558",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-02570",
+    "speaker": "GAEN",
+    "confident": true,
+    "alias": "IZUKO GAEN",
+    "reasoning": "Gaen-san speaks up"
+  },
+  {
+    "id": "local_series_053-02587",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-02597",
+    "speaker": "NOT_DIALOGUE",
+    "confident": true,
+    "alias": null,
+    "reasoning": "footnote definition text"
+  },
+  {
+    "id": "local_series_053-02607",
+    "speaker": "NOT_DIALOGUE",
+    "confident": true,
+    "alias": null,
+    "reasoning": "quoted verb fragment within narrator text"
+  },
+  {
+    "id": "local_series_053-02634",
+    "speaker": "NOT_DIALOGUE",
+    "confident": true,
+    "alias": null,
+    "reasoning": "quoted noun fragment within narrator text"
+  },
+  {
+    "id": "local_series_053-02651",
+    "speaker": "GAEN",
+    "confident": true,
+    "alias": "IZUKO GAEN",
+    "reasoning": "Gaen-san responds"
+  },
+  {
+    "id": "local_series_053-02659",
+    "speaker": "GAEN",
+    "confident": true,
+    "alias": "IZUKO GAEN",
+    "reasoning": "Gaen-san says with a smile"
+  },
+  {
+    "id": "local_series_053-02680",
+    "speaker": "GAEN",
+    "confident": true,
+    "alias": "IZUKO GAEN",
+    "reasoning": "Gaen's explanatory monologue"
+  },
+  {
+    "id": "local_series_053-02689",
+    "speaker": "GAEN",
+    "confident": true,
+    "alias": "IZUKO GAEN",
+    "reasoning": "Gaen's explanatory monologue"
+  },
+  {
+    "id": "local_series_053-02694",
+    "speaker": "GAEN",
+    "confident": true,
+    "alias": "IZUKO GAEN",
+    "reasoning": "Gaen's explanatory monologue"
+  },
+  {
+    "id": "local_series_053-02698",
+    "speaker": "GAEN",
+    "confident": true,
+    "alias": "IZUKO GAEN",
+    "reasoning": "Gaen's monologue addressing Shinobu"
+  },
+  {
+    "id": "local_series_053-02731",
+    "speaker": "GAEN",
+    "confident": true,
+    "alias": "IZUKO GAEN",
+    "reasoning": "speaker's turn in Gaen's monologue"
+  },
+  {
+    "id": "local_series_053-01940",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-01956",
+    "speaker": "SENJOUGAHARA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Senjougahara's turn explaining the date"
+  },
+  {
+    "id": "local_series_053-02010",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-02012",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-02119",
+    "speaker": "OUGI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ougi's dialogue turn"
+  },
+  {
+    "id": "local_series_053-02126",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-02137",
+    "speaker": "OUGI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ougi's dialogue turn"
+  },
+  {
+    "id": "local_series_053-02139",
+    "speaker": "NOT_DIALOGUE",
+    "confident": true,
+    "alias": null,
+    "reasoning": "quoted noun fragment within narrator text"
+  },
+  {
+    "id": "local_series_053-02145",
+    "speaker": "NOT_DIALOGUE",
+    "confident": true,
+    "alias": null,
+    "reasoning": "quoted noun fragment within narrator text"
+  },
+  {
+    "id": "local_series_053-02150",
+    "speaker": "OUGI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ougi's dialogue turn"
+  },
+  {
+    "id": "local_series_053-02156",
+    "speaker": "NOT_DIALOGUE",
+    "confident": true,
+    "alias": null,
+    "reasoning": "quoted phrase fragment within narrator text"
+  },
+  {
+    "id": "local_series_053-02160",
+    "speaker": "OUGI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ougi's dialogue turn"
+  },
+  {
+    "id": "local_series_053-02183",
+    "speaker": "NOT_DIALOGUE",
+    "confident": true,
+    "alias": null,
+    "reasoning": "footnote explanation text"
+  },
+  {
+    "id": "local_series_053-02191",
+    "speaker": "SENJOUGAHARA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Senjougahara's dialogue turn"
+  },
+  {
+    "id": "local_series_053-02225",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn answering Senjougahara"
+  },
+  {
+    "id": "local_series_053-02233",
+    "speaker": "SENJOUGAHARA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Senjougahara's dialogue turn"
+  },
+  {
+    "id": "local_series_053-02259",
+    "speaker": "SENJOUGAHARA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Senjougahara's dialogue turn"
+  },
+  {
+    "id": "local_series_053-02345",
+    "speaker": "NOT_DIALOGUE",
+    "confident": true,
+    "alias": null,
+    "reasoning": "karaoke machine score display"
+  },
+  {
+    "id": "local_series_053-02425",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-02443",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-01602",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn answering Ononoki"
+  },
+  {
+    "id": "local_series_053-01608",
+    "speaker": "ONONOKI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ononoki's dialogue turn"
+  },
+  {
+    "id": "local_series_053-01614",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-01615",
+    "speaker": "ONONOKI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ononoki's dialogue turn"
+  },
+  {
+    "id": "local_series_053-01644",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn addressing Ononoki"
+  },
+  {
+    "id": "local_series_053-01660",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-01669",
+    "speaker": "ONONOKI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Ononoki's dialogue turn"
+  },
+  {
+    "id": "local_series_053-01689",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-01734",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn answering Tsukihi"
+  },
+  {
+    "id": "local_series_053-01769",
+    "speaker": "TSUKIHI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Tsukihi's dialogue turn"
+  },
+  {
+    "id": "local_series_053-01775",
+    "speaker": "TSUKIHI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Tsukihi's dialogue turn"
+  },
+  {
+    "id": "local_series_053-01779",
+    "speaker": "TSUKIHI",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Tsukihi's dialogue turn"
+  },
+  {
+    "id": "local_series_053-01780",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-01783",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-01810",
+    "speaker": "SENJOUGAHARA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Senjougahara's dialogue turn"
+  },
+  {
+    "id": "local_series_053-01812",
+    "speaker": "SENJOUGAHARA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Senjougahara's dialogue turn"
+  },
+  {
+    "id": "local_series_053-01821",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-01844",
+    "speaker": "SENJOUGAHARA",
+    "confident": true,
+    "alias": null,
+    "reasoning": "Senjougahara's dialogue turn"
+  },
+  {
+    "id": "local_series_053-01866",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  },
+  {
+    "id": "local_series_053-01906",
+    "speaker": "ARARAGI",
+    "confident": true,
+    "alias": "KOYOMI ARARAGI",
+    "reasoning": "speaker's turn"
+  }
+]
