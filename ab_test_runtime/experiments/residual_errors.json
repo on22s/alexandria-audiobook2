@@ -1,0 +1,34 @@
+{
+ "arm": "lora",
+ "scored": 772,
+ "errors": 199,
+ "kinds": {
+  "lead confusion": 91,
+  "minor confusion": 84,
+  "unanswered": 20,
+  "roster miss": 4
+ },
+ "per_book": {
+  "local_tag_04": {
+   "lead confusion": 7,
+   "minor confusion": 10
+  },
+  "local_series_0016": {
+   "minor confusion": 25,
+   "unanswered": 10,
+   "lead confusion": 17
+  },
+  "local_series_0103": {
+   "minor confusion": 24,
+   "lead confusion": 26,
+   "unanswered": 9,
+   "roster miss": 3
+  },
+  "local_series_053": {
+   "minor confusion": 25,
+   "lead confusion": 41,
+   "unanswered": 1,
+   "roster miss": 1
+  }
+ }
+}
