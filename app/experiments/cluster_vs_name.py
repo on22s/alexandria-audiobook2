@@ -51,7 +51,10 @@ sys.path.insert(0, APP)
 from experiments.scoring import alias_groups, normalize, same_speaker
 
 LEDGER = REPO + "/ab_test_runtime/experiments"
-BOOKS = ("local_series_0103", "local_tag_04", "local_series_0016", "local_series_053")
+# The PDNC fixtures have gold and are analysable here; they were absent only
+# because no artifact covered them when this was written.
+BOOKS = ("local_series_0103", "local_tag_04", "local_series_0016", "local_series_053",
+         "pdnc_prideandprejudice", "pdnc_theawakening", "pdnc_thesignofthefour")
 SPECIAL = {"UNKNOWN", "UNNAMED", "NOT_DIALOGUE", ""}
 
 
