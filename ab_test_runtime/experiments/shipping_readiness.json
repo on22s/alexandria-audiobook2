@@ -1,0 +1,136 @@
+{
+ "per_book": {
+  "local_series_0103": {
+   "n": 385,
+   "base": 0.7974025974025974,
+   "lora": 0.8389610389610389,
+   "gained": 39,
+   "lost": 23,
+   "p": 0.055897226699710825
+  },
+  "local_tag_04": {
+   "n": 92,
+   "base": 0.7391304347826086,
+   "lora": 0.8152173913043478,
+   "gained": 13,
+   "lost": 6,
+   "p": 0.167068481445313
+  },
+  "local_series_0016": {
+   "n": 133,
+   "base": 0.518796992481203,
+   "lora": 0.6090225563909775,
+   "gained": 20,
+   "lost": 8,
+   "p": 0.03569813817739462
+  },
+  "local_series_053": {
+   "n": 162,
+   "base": 0.5370370370370371,
+   "lora": 0.5802469135802469,
+   "gained": 21,
+   "lost": 14,
+   "p": 0.31050465907901603
+  }
+ },
+ "per_character": {
+  "local_series_0103/CHOCO": {
+   "n": 26,
+   "delta": 0.0
+  },
+  "local_series_0103/HARUHIRO": {
+   "n": 122,
+   "delta": 0.08196721311475409
+  },
+  "local_series_0103/MOGUZO": {
+   "n": 32,
+   "delta": 0.03125
+  },
+  "local_series_0103/RANTA": {
+   "n": 116,
+   "delta": 0.02586206896551724
+  },
+  "local_series_0103/YUME": {
+   "n": 24,
+   "delta": 0.0
+  },
+  "local_tag_04/CARISSA": {
+   "n": 14,
+   "delta": 0.07142857142857142
+  },
+  "local_tag_04/ELIZARD": {
+   "n": 8,
+   "delta": 0.0
+  },
+  "local_tag_04/KNIGHT LEADER": {
+   "n": 10,
+   "delta": 0.2
+  },
+  "local_tag_04/TOUMA KAMIJOU": {
+   "n": 10,
+   "delta": 0.2
+  },
+  "local_series_0016/HITOGAMI": {
+   "n": 9,
+   "delta": -0.1111111111111111
+  },
+  "local_series_0016/NANAHOSHI": {
+   "n": 12,
+   "delta": -0.08333333333333333
+  },
+  "local_series_0016/ROXY": {
+   "n": 11,
+   "delta": 0.0
+  },
+  "local_series_0016/RUDEUS": {
+   "n": 50,
+   "delta": 0.18
+  },
+  "local_series_0016/SYLPHY": {
+   "n": 8,
+   "delta": 0.0
+  },
+  "local_series_053/ARARAGI": {
+   "n": 43,
+   "delta": 0.11627906976744186
+  },
+  "local_series_053/GAEN": {
+   "n": 31,
+   "delta": -0.0967741935483871
+  },
+  "local_series_053/HACHIKUJI": {
+   "n": 26,
+   "delta": -0.038461538461538464
+  },
+  "local_series_053/KOYOMI ARARAGI": {
+   "n": 9,
+   "delta": 0.0
+  },
+  "local_series_053/OUGI": {
+   "n": 10,
+   "delta": 0.2
+  },
+  "local_series_053/SENJOUGAHARA": {
+   "n": 12,
+   "delta": -0.08333333333333333
+  },
+  "local_series_053/TADATSURU": {
+   "n": 9,
+   "delta": 0.1111111111111111
+  }
+ },
+ "pooled": {
+  "base": 0.6878238341968912,
+  "lora": 0.7422279792746114,
+  "gained": 93,
+  "lost": 51,
+  "p": 0.0005851398425063638
+ },
+ "blockers": [
+  "local_series_0016/HITOGAMI regresses (-11.1)",
+  "local_series_0016/NANAHOSHI regresses (-8.3)",
+  "local_series_053/GAEN regresses (-9.7)",
+  "local_series_053/HACHIKUJI regresses (-3.8)",
+  "local_series_053/SENJOUGAHARA regresses (-8.3)"
+ ]
+}
