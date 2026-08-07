@@ -1,0 +1,721 @@
+{
+ "clean_threshold": 0.6,
+ "adapter_threshold": 0.45,
+ "clips_per_dataset": 16,
+ "seed": 3,
+ "summary": {
+  "RETRAIN - data is clean, training failed": 5,
+  "REBUILD DATASET - clips are not one speaker": 5,
+  "working": 58,
+  "check - mixed data but adapter scores": 6,
+  "unknown": 1
+ },
+ "results": [
+  {
+   "adapter": "husky_baritone_20s_m_anime",
+   "dataset": "local_dataset_057",
+   "adapter_ecapa": 0.0274,
+   "dataset_consistency": 0.8133,
+   "pairs": 8,
+   "verdict": "RETRAIN - data is clean, training failed",
+   "error": null
+  },
+  {
+   "adapter": "warm_alto_50s_f_gothic",
+   "dataset": "local_dataset_068",
+   "adapter_ecapa": 0.0338,
+   "dataset_consistency": 0.3217,
+   "pairs": 8,
+   "verdict": "REBUILD DATASET - clips are not one speaker",
+   "error": null
+  },
+  {
+   "adapter": "husky_baritone_20s_m_supernatural",
+   "dataset": "local_dataset_046",
+   "adapter_ecapa": 0.0526,
+   "dataset_consistency": 0.3841,
+   "pairs": 8,
+   "verdict": "REBUILD DATASET - clips are not one speaker",
+   "error": null
+  },
+  {
+   "adapter": "velvety_mezzo_30s_f_gothic",
+   "dataset": "local_dataset_048",
+   "adapter_ecapa": 0.0614,
+   "dataset_consistency": 0.7963,
+   "pairs": 8,
+   "verdict": "RETRAIN - data is clean, training failed",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_40s_m_fantasy",
+   "dataset": "local_dataset_072",
+   "adapter_ecapa": 0.099,
+   "dataset_consistency": 0.7309,
+   "pairs": 8,
+   "verdict": "RETRAIN - data is clean, training failed",
+   "error": null
+  },
+  {
+   "adapter": "breathy_alto_50s_f_fantasy",
+   "dataset": "local_dataset_014",
+   "adapter_ecapa": 0.2136,
+   "dataset_consistency": 0.5662,
+   "pairs": 8,
+   "verdict": "REBUILD DATASET - clips are not one speaker",
+   "error": null
+  },
+  {
+   "adapter": "silky_baritone_45s_m",
+   "dataset": "local_dataset_065",
+   "adapter_ecapa": 0.2236,
+   "dataset_consistency": 0.3223,
+   "pairs": 8,
+   "verdict": "REBUILD DATASET - clips are not one speaker",
+   "error": null
+  },
+  {
+   "adapter": "silky_baritone_30s_m",
+   "dataset": "local_dataset_023",
+   "adapter_ecapa": 0.274,
+   "dataset_consistency": 0.5832,
+   "pairs": 8,
+   "verdict": "REBUILD DATASET - clips are not one speaker",
+   "error": null
+  },
+  {
+   "adapter": "breathy_tenor_18s_m_supernatural",
+   "dataset": "local_dataset_041",
+   "adapter_ecapa": 0.3973,
+   "dataset_consistency": 0.6934,
+   "pairs": 8,
+   "verdict": "RETRAIN - data is clean, training failed",
+   "error": null
+  },
+  {
+   "adapter": "warm_tenor_25s_m_military",
+   "dataset": "local_dataset_054",
+   "adapter_ecapa": 0.4039,
+   "dataset_consistency": 0.7201,
+   "pairs": 8,
+   "verdict": "RETRAIN - data is clean, training failed",
+   "error": null
+  },
+  {
+   "adapter": "warm_tenor_30s_m_gothic",
+   "dataset": "local_dataset_047",
+   "adapter_ecapa": 0.4572,
+   "dataset_consistency": 0.8184,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "husky_tenor_30s_m",
+   "dataset": "local_dataset_062",
+   "adapter_ecapa": 0.469,
+   "dataset_consistency": 0.3892,
+   "pairs": 8,
+   "verdict": "check - mixed data but adapter scores",
+   "error": null
+  },
+  {
+   "adapter": "crisp_tenor_30s_m_fantasy",
+   "dataset": "local_dataset_008",
+   "adapter_ecapa": 0.4706,
+   "dataset_consistency": 0.6834,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_50s_m_gothic",
+   "dataset": "local_dataset_074",
+   "adapter_ecapa": 0.4741,
+   "dataset_consistency": 0.7141,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "breathy_mezzo_20s_f_scifi",
+   "dataset": "local_dataset_050",
+   "adapter_ecapa": 0.477,
+   "dataset_consistency": 0.6155,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "breathy_baritone_40s_m_military_1",
+   "dataset": "local_dataset_006",
+   "adapter_ecapa": 0.4803,
+   "dataset_consistency": 0.8566,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_mezzo_30s_f_fantasy_2",
+   "dataset": "local_dataset_020",
+   "adapter_ecapa": 0.482,
+   "dataset_consistency": 0.6264,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_30s_m_3",
+   "dataset": "local_dataset_069",
+   "adapter_ecapa": 0.4829,
+   "dataset_consistency": 0.348,
+   "pairs": 8,
+   "verdict": "check - mixed data but adapter scores",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_30s_m_2",
+   "dataset": "local_dataset_033",
+   "adapter_ecapa": 0.4839,
+   "dataset_consistency": 0.7224,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "silky_mezzo_10s_f_fantasy",
+   "dataset": "local_dataset_035",
+   "adapter_ecapa": 0.501,
+   "dataset_consistency": 0.7462,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_alto_40s_f_1",
+   "dataset": "local_dataset_067",
+   "adapter_ecapa": 0.5039,
+   "dataset_consistency": 0.7352,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_tenor_20s_m_scifi",
+   "dataset": "local_dataset_075",
+   "adapter_ecapa": 0.5114,
+   "dataset_consistency": 0.5734,
+   "pairs": 8,
+   "verdict": "check - mixed data but adapter scores",
+   "error": null
+  },
+  {
+   "adapter": "warm_mezzo_30s_f",
+   "dataset": "local_dataset_027",
+   "adapter_ecapa": 0.5195,
+   "dataset_consistency": 0.8313,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "husky_baritone_40s_m_2",
+   "dataset": "local_dataset_022",
+   "adapter_ecapa": 0.5298,
+   "dataset_consistency": 0.7298,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "silky_alto_40s_f_cyberpunk",
+   "dataset": "local_dataset_017",
+   "adapter_ecapa": 0.5304,
+   "dataset_consistency": 0.7044,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "husky_baritone_50s_m_military",
+   "dataset": "local_dataset_011",
+   "adapter_ecapa": 0.5312,
+   "dataset_consistency": 0.7759,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "crisp_mezzo_30s_f",
+   "dataset": "local_dataset_052",
+   "adapter_ecapa": 0.5373,
+   "dataset_consistency": 0.6698,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_tenor_30s_m_1",
+   "dataset": "local_dataset_015",
+   "adapter_ecapa": 0.5494,
+   "dataset_consistency": 0.8251,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "silky_alto_40s_f",
+   "dataset": "local_dataset_063",
+   "adapter_ecapa": 0.5519,
+   "dataset_consistency": 0.73,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "husky_baritone_40s_m_scifi",
+   "dataset": "local_dataset_013",
+   "adapter_ecapa": 0.5595,
+   "dataset_consistency": 0.7584,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_40s_m_military",
+   "dataset": "local_dataset_003",
+   "adapter_ecapa": 0.5626,
+   "dataset_consistency": 0.7665,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_40s_m_5",
+   "dataset": "local_dataset_016",
+   "adapter_ecapa": 0.5639,
+   "dataset_consistency": 0.7614,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "silky_mezzo_30s_f_fantasy",
+   "dataset": "local_dataset_002",
+   "adapter_ecapa": 0.5643,
+   "dataset_consistency": 0.7366,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_30s_m_1",
+   "dataset": "local_dataset_030",
+   "adapter_ecapa": 0.565,
+   "dataset_consistency": 0.7836,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_30s_m_fantasy_1",
+   "dataset": "local_dataset_039",
+   "adapter_ecapa": 0.5664,
+   "dataset_consistency": 0.755,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_40s_m_4",
+   "dataset": "local_dataset_071",
+   "adapter_ecapa": 0.5665,
+   "dataset_consistency": 0.7688,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_30s_m_fantasy_2",
+   "dataset": "local_dataset_034",
+   "adapter_ecapa": 0.5686,
+   "dataset_consistency": 0.7355,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_alto_40s_f_3",
+   "dataset": "local_dataset_009",
+   "adapter_ecapa": 0.5691,
+   "dataset_consistency": 0.7589,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "husky_tenor_30s_m_fantasy",
+   "dataset": "local_dataset_005",
+   "adapter_ecapa": 0.5722,
+   "dataset_consistency": 0.7637,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "husky_baritone_40s_m_1",
+   "dataset": "local_dataset_042",
+   "adapter_ecapa": 0.573,
+   "dataset_consistency": 0.7302,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "breathy_tenor_20s_m_fantasy",
+   "dataset": "local_dataset_037",
+   "adapter_ecapa": 0.5748,
+   "dataset_consistency": 0.8323,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_40s_m_3",
+   "dataset": "local_dataset_045",
+   "adapter_ecapa": 0.5832,
+   "dataset_consistency": 0.7722,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_40s_m_1",
+   "dataset": "local_dataset_053",
+   "adapter_ecapa": 0.5846,
+   "dataset_consistency": 0.4521,
+   "pairs": 8,
+   "verdict": "check - mixed data but adapter scores",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_20s_m_postapoc",
+   "dataset": "local_dataset_049",
+   "adapter_ecapa": 0.587,
+   "dataset_consistency": 0.5297,
+   "pairs": 8,
+   "verdict": "check - mixed data but adapter scores",
+   "error": null
+  },
+  {
+   "adapter": "warm_tenor_30s_m_2",
+   "dataset": "local_dataset_025",
+   "adapter_ecapa": 0.5892,
+   "dataset_consistency": 0.7999,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "husky_soprano_20s_f",
+   "dataset": "local_dataset_031",
+   "adapter_ecapa": 0.6054,
+   "dataset_consistency": 0.7703,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_mezzo_30s_f_fantasy_1",
+   "dataset": "local_dataset_007",
+   "adapter_ecapa": 0.6074,
+   "dataset_consistency": 0.7231,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "husky_baritone_40s_m_military",
+   "dataset": "local_dataset_055",
+   "adapter_ecapa": 0.6247,
+   "dataset_consistency": 0.6337,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "silky_baritone_30s_m_fantasy",
+   "dataset": "local_dataset_036",
+   "adapter_ecapa": 0.6253,
+   "dataset_consistency": 0.7114,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "gravelly_baritone_50s_m_scifi",
+   "dataset": "local_dataset_028",
+   "adapter_ecapa": 0.6272,
+   "dataset_consistency": 0.7655,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_bass_50s_m_fantasy",
+   "dataset": "local_dataset_004",
+   "adapter_ecapa": 0.6282,
+   "dataset_consistency": 0.788,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "crisp_tenor_20s_m",
+   "dataset": "local_dataset_056",
+   "adapter_ecapa": 0.6396,
+   "dataset_consistency": 0.8163,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "husky_baritone_35s_m",
+   "dataset": "local_dataset_024",
+   "adapter_ecapa": 0.6401,
+   "dataset_consistency": 0.7581,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_30s_m_scifi",
+   "dataset": "local_dataset_043",
+   "adapter_ecapa": 0.6423,
+   "dataset_consistency": 0.7596,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_alto_50s_f_anime",
+   "dataset": "local_dataset_010",
+   "adapter_ecapa": 0.6431,
+   "dataset_consistency": 0.8286,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_alto_40s_f_2",
+   "dataset": "local_dataset_018",
+   "adapter_ecapa": 0.6447,
+   "dataset_consistency": 0.784,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "husky_baritone_50s_m_gothic",
+   "dataset": "local_dataset_058",
+   "adapter_ecapa": 0.6621,
+   "dataset_consistency": 0.723,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "silky_baritone_40s_m_scifi",
+   "dataset": "local_dataset_019",
+   "adapter_ecapa": 0.6625,
+   "dataset_consistency": 0.7853,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "breathy_tenor_50s_m_fantasy",
+   "dataset": "local_dataset_001",
+   "adapter_ecapa": 0.6646,
+   "dataset_consistency": 0.7458,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_mezzo_20s_f_anime",
+   "dataset": "local_dataset_040",
+   "adapter_ecapa": 0.6655,
+   "dataset_consistency": 0.8187,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "breathy_baritone_40s_m_literary",
+   "dataset": "local_dataset_061",
+   "adapter_ecapa": 0.6678,
+   "dataset_consistency": 0.7607,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_40s_m_scifi",
+   "dataset": "local_dataset_038",
+   "adapter_ecapa": 0.6678,
+   "dataset_consistency": 0.7499,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "husky_alto_40s_f",
+   "dataset": "local_dataset_012",
+   "adapter_ecapa": 0.6756,
+   "dataset_consistency": 0.8242,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_50s_m",
+   "dataset": "local_dataset_021",
+   "adapter_ecapa": 0.68,
+   "dataset_consistency": 0.8161,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "silky_alto_40s_f_literary_1",
+   "dataset": "local_dataset_064",
+   "adapter_ecapa": 0.6827,
+   "dataset_consistency": 0.7911,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "bright_tenor_30s_m",
+   "dataset": "local_dataset_051",
+   "adapter_ecapa": 0.6845,
+   "dataset_consistency": 0.7617,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "silky_alto_40s_f_literary_2",
+   "dataset": "local_dataset_044",
+   "adapter_ecapa": 0.6896,
+   "dataset_consistency": 0.8718,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "breathy_baritone_40s_m_military_2",
+   "dataset": "local_dataset_032",
+   "adapter_ecapa": 0.6995,
+   "dataset_consistency": 0.7851,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "silky_mezzo_30s_f",
+   "dataset": "local_dataset_026",
+   "adapter_ecapa": 0.7027,
+   "dataset_consistency": 0.7752,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "breathy_baritone_30s_m_fantasy",
+   "dataset": "local_dataset_060",
+   "adapter_ecapa": 0.7048,
+   "dataset_consistency": 0.3656,
+   "pairs": 8,
+   "verdict": "check - mixed data but adapter scores",
+   "error": null
+  },
+  {
+   "adapter": "silky_mezzo_30s_f_supernatural",
+   "dataset": "local_dataset_066",
+   "adapter_ecapa": 0.7077,
+   "dataset_consistency": 0.7833,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_tenor_20s_m",
+   "dataset": "local_dataset_059",
+   "adapter_ecapa": 0.7248,
+   "dataset_consistency": 0.8215,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_40s_m_2",
+   "dataset": "local_dataset_070",
+   "adapter_ecapa": 0.7302,
+   "dataset_consistency": 0.8582,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "husky_tenor_30s_m_literary",
+   "dataset": "local_dataset_029",
+   "adapter_ecapa": 0.7369,
+   "dataset_consistency": 0.806,
+   "pairs": 8,
+   "verdict": "working",
+   "error": null
+  },
+  {
+   "adapter": "warm_baritone_40s_m_gothic",
+   "dataset": "local_dataset_073",
+   "adapter_ecapa": null,
+   "dataset_consistency": 0.5374,
+   "pairs": 1,
+   "verdict": "unknown",
+   "error": null
+  }
+ ],
+ "provenance": {
+  "script": "dataset_speaker_consistency.py",
+  "written": "2026-08-06T19:24:03",
+  "host": "mitch-linux",
+  "git": {
+   "commit": "613b1598ab5ba58c943a9c0e62ff2267f093cf20",
+   "branch": "agent/anchor-length-fix",
+   "dirty": true,
+   "modified_tracked_files": [
+    "M ab_test_runtime/experiments/aishell3_score.json",
+    " M ab_test_runtime/experiments/kokoro_score.json",
+    " M ab_test_runtime/experiments/ljspeech_score.json"
+   ],
+   "untracked_harness_files": [
+    "app/experiments/dataset_speaker_consistency.py",
+    "app/experiments/library_voice_fidelity.py",
+    "app/experiments/voice_compare_view.py"
+   ],
+   "harness_sha256": "39a966cd76402ffa0ddfa846558fab34205a77cc5bb35c91f536bb29882e2ffd"
+  },
+  "args": {
+   "fidelity": "ab_test_runtime/experiments/library_voice_fidelity.json",
+   "zips": "_deduped_labeled",
+   "clips": 16,
+   "seed": 3,
+   "clean_threshold": 0.6,
+   "adapter_threshold": 0.45,
+   "out": "ab_test_runtime/experiments/dataset_speaker_consistency.json"
+  },
+  "seed": 3
+ }
+}
