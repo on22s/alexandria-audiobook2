@@ -1,0 +1,252 @@
+{
+  "scope": "character names as written in the prose; groups differing only by capitalisation are excluded, since the engine speaks those identically",
+  "books": 48,
+  "distinct_characters": 454,
+  "characters_with_multiple_spellings": 23,
+  "inconsistency_pct": 5.07,
+  "lexicon_entries": 5,
+  "per_book": {
+    "local_volume002": {
+      "distinct_characters": 10,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "subaru": {
+          "Subaru": 1068,
+          "Su-ba-ru": 1
+        }
+      }
+    },
+    "local_volume002_2": {
+      "distinct_characters": 9,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "subaru": {
+          "Subaru": 663,
+          "Su-ba-ru": 1
+        }
+      }
+    },
+    "local_volume002_3": {
+      "distinct_characters": 9,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "subaru": {
+          "Subaru": 1062,
+          "Su-ba-ru": 1
+        }
+      }
+    },
+    "local_volume004": {
+      "distinct_characters": 26,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "ferris": {
+          "Ferris": 59,
+          "Ferri’s": 8
+        }
+      }
+    },
+    "local_volume004_2": {
+      "distinct_characters": 22,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "ferris": {
+          "Ferris": 49,
+          "Ferri’s": 6
+        }
+      }
+    },
+    "local_volume004_3": {
+      "distinct_characters": 30,
+      "inconsistent": 2,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "knights": {
+          "Knights": 33,
+          "knights": 57,
+          "knight’s": 4,
+          "KNIGHTS": 1
+        },
+        "ferris": {
+          "Ferris": 58,
+          "Ferri’s": 7
+        }
+      }
+    },
+    "local_volume005": {
+      "distinct_characters": 15,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "ferris": {
+          "Ferris": 87,
+          "Ferri’s": 7
+        }
+      }
+    },
+    "local_volume005_2": {
+      "distinct_characters": 12,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "ferris": {
+          "Ferris": 45,
+          "Ferri’s": 3
+        }
+      }
+    },
+    "local_volume005_3": {
+      "distinct_characters": 12,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "ferris": {
+          "Ferris": 88,
+          "Ferri’s": 7
+        }
+      }
+    },
+    "local_volume006": {
+      "distinct_characters": 15,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "rem": {
+          "Rem": 339,
+          "R-e-m": 1
+        }
+      }
+    },
+    "local_volume006_2": {
+      "distinct_characters": 15,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "rem": {
+          "Rem": 211,
+          "R-e-m": 1
+        }
+      }
+    },
+    "local_volume006_3": {
+      "distinct_characters": 17,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "rem": {
+          "Rem": 340,
+          "R-e-m": 1
+        }
+      }
+    },
+    "local_volume007": {
+      "distinct_characters": 17,
+      "inconsistent": 2,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "ferris": {
+          "Ferris": 102,
+          "Ferri’s": 3
+        },
+        "knights": {
+          "knights": 29,
+          "Knights": 2,
+          "knight’s": 1
+        }
+      }
+    },
+    "local_volume007_2": {
+      "distinct_characters": 14,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "ferris": {
+          "Ferri’s": 2,
+          "Ferris": 50
+        }
+      }
+    },
+    "local_volume008": {
+      "distinct_characters": 15,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "ferris": {
+          "Ferris": 161,
+          "Ferri’s": 3
+        }
+      }
+    },
+    "local_volume008_2": {
+      "distinct_characters": 16,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "ferris": {
+          "Ferris": 123,
+          "Ferri’s": 3
+        }
+      }
+    },
+    "local_volume008_3": {
+      "distinct_characters": 19,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "ferris": {
+          "Ferris": 162,
+          "Ferri’s": 3
+        }
+      }
+    },
+    "local_volume009": {
+      "distinct_characters": 27,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "ferris": {
+          "Ferris": 123,
+          "Ferri’s": 2
+        }
+      }
+    },
+    "local_volume009_2": {
+      "distinct_characters": 24,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "ferris": {
+          "Ferris": 68,
+          "Ferri’s": 1
+        }
+      }
+    },
+    "local_volume010": {
+      "distinct_characters": 22,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "ferris": {
+          "Ferris": 25,
+          "Ferri’s": 1
+        }
+      }
+    },
+    "local_volume010_2": {
+      "distinct_characters": 19,
+      "inconsistent": 1,
+      "covered_by_lexicon": 0,
+      "examples": {
+        "ferris": {
+          "Ferris": 24,
+          "Ferri’s": 1
+        }
+      }
+    }
+  }
+}
