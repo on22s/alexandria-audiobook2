@@ -1,0 +1,360 @@
+{
+  "scope": "every saved book with a generation_quality record; completion = accepted_chunk_count / total_chunks",
+  "target_pct": 99.0,
+  "books": 34,
+  "chunks": 2899,
+  "overall_completion_pct": 59.12,
+  "per_model": {
+    "gemma-4-e4b-uncensored-hauhaucs-aggressive": {
+      "books": 19,
+      "chunks": 1313,
+      "completion_pct": 100.0,
+      "books_not_fully_complete": 0,
+      "worst_book_pct": 100.0,
+      "incomplete": []
+    },
+    "<unrecorded>": {
+      "books": 15,
+      "chunks": 1586,
+      "completion_pct": 25.28,
+      "books_not_fully_complete": 15,
+      "worst_book_pct": 1.0,
+      "incomplete": [
+        {
+          "book": "local_epub_009_5",
+          "status": "failed",
+          "accepted": 45,
+          "total": 70
+        },
+        {
+          "book": "local_volume002_4",
+          "status": "failed",
+          "accepted": 3,
+          "total": 67
+        },
+        {
+          "book": "local_volume007_3",
+          "status": "failed",
+          "accepted": 25,
+          "total": 66
+        },
+        {
+          "book": "local_volume009_3",
+          "status": "failed",
+          "accepted": 53,
+          "total": 78
+        },
+        {
+          "book": "local_volume010_3",
+          "status": "failed",
+          "accepted": 14,
+          "total": 80
+        },
+        {
+          "book": "collect_7",
+          "status": "failed",
+          "accepted": 38,
+          "total": 155
+        },
+        {
+          "book": "local_volume011wn",
+          "status": "failed",
+          "accepted": 2,
+          "total": 117
+        },
+        {
+          "book": "local_volume012wn",
+          "status": "failed",
+          "accepted": 71,
+          "total": 184
+        },
+        {
+          "book": "local_volume013wn",
+          "status": "failed",
+          "accepted": 20,
+          "total": 47
+        },
+        {
+          "book": "local_volume014wn",
+          "status": "failed",
+          "accepted": 46,
+          "total": 138
+        }
+      ]
+    }
+  },
+  "per_book": [
+    {
+      "book": "local_epub_009",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 70,
+      "accepted_chunks": 70,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_epub_009_3",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 70,
+      "accepted_chunks": 70,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_epub_009_4",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 70,
+      "accepted_chunks": 70,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_epub_009_5",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 70,
+      "accepted_chunks": 45,
+      "completion_pct": 64.3
+    },
+    {
+      "book": "local_volume002",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 67,
+      "accepted_chunks": 67,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume002_3",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 67,
+      "accepted_chunks": 67,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume002_4",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 67,
+      "accepted_chunks": 3,
+      "completion_pct": 4.5
+    },
+    {
+      "book": "local_volume003",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 67,
+      "accepted_chunks": 67,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume003_3",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 67,
+      "accepted_chunks": 67,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume003_4",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 67,
+      "accepted_chunks": 67,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume004",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 69,
+      "accepted_chunks": 69,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume004_3",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 69,
+      "accepted_chunks": 69,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume005",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 67,
+      "accepted_chunks": 67,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume005_3",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 67,
+      "accepted_chunks": 67,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume006",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 66,
+      "accepted_chunks": 66,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume006_3",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 66,
+      "accepted_chunks": 66,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume007",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 66,
+      "accepted_chunks": 66,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume007_3",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 66,
+      "accepted_chunks": 25,
+      "completion_pct": 37.9
+    },
+    {
+      "book": "local_volume008",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 70,
+      "accepted_chunks": 70,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume008_3",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 70,
+      "accepted_chunks": 70,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume009",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 78,
+      "accepted_chunks": 78,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume009_3",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 78,
+      "accepted_chunks": 53,
+      "completion_pct": 67.9
+    },
+    {
+      "book": "local_volume010",
+      "model": "gemma-4-e4b-uncensored-hauhaucs-aggressive",
+      "status": "complete",
+      "total_chunks": 80,
+      "accepted_chunks": 80,
+      "completion_pct": 100.0
+    },
+    {
+      "book": "local_volume010_3",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 80,
+      "accepted_chunks": 14,
+      "completion_pct": 17.5
+    },
+    {
+      "book": "collect_7",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 155,
+      "accepted_chunks": 38,
+      "completion_pct": 24.5
+    },
+    {
+      "book": "local_volume011wn",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 117,
+      "accepted_chunks": 2,
+      "completion_pct": 1.7
+    },
+    {
+      "book": "local_volume012wn",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 184,
+      "accepted_chunks": 71,
+      "completion_pct": 38.6
+    },
+    {
+      "book": "local_volume013wn",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 47,
+      "accepted_chunks": 20,
+      "completion_pct": 42.6
+    },
+    {
+      "book": "local_volume014wn",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 138,
+      "accepted_chunks": 46,
+      "completion_pct": 33.3
+    },
+    {
+      "book": "local_volume015wn",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 116,
+      "accepted_chunks": 11,
+      "completion_pct": 9.5
+    },
+    {
+      "book": "local_volume016wn",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 99,
+      "accepted_chunks": 1,
+      "completion_pct": 1.0
+    },
+    {
+      "book": "local_volume017wn",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 119,
+      "accepted_chunks": 6,
+      "completion_pct": 5.0
+    },
+    {
+      "book": "local_volume018wn",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 93,
+      "accepted_chunks": 37,
+      "completion_pct": 39.8
+    },
+    {
+      "book": "local_volume019wn",
+      "model": "<unrecorded>",
+      "status": "failed",
+      "total_chunks": 157,
+      "accepted_chunks": 29,
+      "completion_pct": 18.5
+    }
+  ]
+}
