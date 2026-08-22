@@ -3,7 +3,7 @@
   "experiment": "two_stage_attribution",
   "notes": "One request per quote with the cast supplied, against the one-pass baseline of 83.6% on these same three books (GOALS.md goal 1.3). Not comparable to 61.7%, which is a different experiment on different books.",
   "git": {
-   "commit": "dd974f7c2bbbc1aba7107246d1d55635966f2798",
+   "commit": "210a35a7ffd56765be6cd14b31aba4553dd2493a",
    "branch": "main",
    "dirty": false,
    "modified_tracked_files": null,
@@ -229,8 +229,8 @@
    }
   },
   "validation": "ok",
-  "finished": 1787360285.4123518,
-  "elapsed_s": 965.2
+  "finished": 1787365468.7049568,
+  "elapsed_s": 917.3
  },
  "summary": {
   "single": {
