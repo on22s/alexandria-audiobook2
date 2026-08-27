@@ -1,6 +1,6 @@
 import unittest
 
-from experiments.lora_serving_eval import get_eval_arms
+from experiments.lora_serving_eval import get_book_paths, get_eval_arms
 
 
 class LoraServingEvalModeTests(unittest.TestCase):
@@ -9,6 +9,13 @@ class LoraServingEvalModeTests(unittest.TestCase):
 
     def test_base_only_mode_never_requests_adapter_state(self):
         self.assertEqual((("base", None),), get_eval_arms(base_only=True))
+
+    def test_corrected_data_directories_override_legacy_layout(self):
+        self.assertEqual(
+            ("/inputs/local_tag_04.txt",
+             "/checkpoints/local_tag_04__three_pass.json.threepass_checkpoint.json"),
+            get_book_paths("local_tag_04", "/inputs", "/checkpoints"),
+        )
 
 
 if __name__ == "__main__":
