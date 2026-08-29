@@ -1,13 +1,13 @@
 # Legacy attribution audit — 2026-08-05
 
-All 129 legacy-metadata artifacts are listed exactly once. Classification describes whether the recorded measurement can be used with today's fixtures; it does not turn accuracy into a product or perceptual conclusion.
+All 145 legacy-metadata artifacts are listed exactly once. Classification describes whether the recorded measurement can be used with today's fixtures; it does not turn accuracy into a product or perceptual conclusion.
 
 ## Counts
 
 - `exploratory`: 9
 - `historical_only`: 46
-- `provisional`: 21
-- `supported_measurement`: 53
+- `provisional`: 24
+- `supported_measurement`: 66
 
 `historical_only` means current-gold rescoring changes at least one judgment or cannot map at least one row. Original files remain preserved; their saved summaries were not rewritten.
 
@@ -86,6 +86,9 @@ All 129 legacy-metadata artifacts are listed exactly once. Classification descri
 | `joint_scene__local_series_053__qwen__qwen3-14b__local-llamacpp.json` | joint_scene | supported_measurement | 486 | 0 | 0 | False |  |
 | `lora_serving_eval__local-rocm-lora-b2.json` | lora_serving_eval | historical_only | 450 | 0 | 266 | False |  |
 | `lora_serving_eval__local-rocm-lora.json` | lora_serving_eval | historical_only | 1094 | 0 | 324 | True |  |
+| `lora_serving_eval__new-author_heldout_balanced-local_series_0103.json` | lora_serving_eval | provisional | 770 | 0 | 0 | True |  |
+| `lora_serving_eval__new-speaker_hardcases_split_nonmajor-local_series_0103.json` | lora_serving_eval | provisional | 770 | 0 | 0 | True |  |
+| `lora_serving_eval__new-speaker_longcontext_tophalf_5epoch-local_series_0103.json` | lora_serving_eval | provisional | 770 | 0 | 0 | True |  |
 | `narrator_prior__local_series_0103__qwen__qwen3-14b__local-llamacpp.json` | narrator_prior | historical_only | 800 | 29 | 8 | False |  |
 | `narrator_prior__local_tag_04__qwen__qwen3-14b__local-llamacpp.json` | narrator_prior | supported_measurement | 198 | 0 | 0 | False |  |
 | `narrator_prior__local_series_0016__qwen__qwen3-14b__local-llamacpp.json` | narrator_prior | supported_measurement | 278 | 0 | 0 | False |  |
@@ -139,11 +142,24 @@ All 129 legacy-metadata artifacts are listed exactly once. Classification descri
 | `two_stage_attribution__smoke.json` | two_stage_attribution | historical_only | 90 | 0 | 60 | False |  |
 | `two_stage_attribution_full.json` | two_stage_attribution | historical_only | 2494 | 0 | 1224 | False |  |
 | `two_stage_attribution_narrator_w3200.json` | two_stage_attribution | supported_measurement | 200 | 0 | 0 | False |  |
+| `two_stage_attribution_riqua.json` | two_stage_attribution | supported_measurement | 1287 | None | None | False |  |
 | `two_stage_attribution_w3200.json` | two_stage_attribution | historical_only | 2494 | 0 | 1224 | False |  |
+| `two_stage_attribution_wp2021.json` | two_stage_attribution | supported_measurement | 380 | None | None | False |  |
+| `two_stage_attribution_wp2021_train.json` | two_stage_attribution | supported_measurement | 200 | None | None | False |  |
 | `voting__local_series_0103__qwen__qwen3-14b__local-llamacpp.json` | voting | historical_only | 1200 | 30 | 12 | False |  |
 | `voting__local_tag_04__qwen__qwen3-14b__local-llamacpp.json` | voting | supported_measurement | 198 | 0 | 0 | False |  |
 | `voting__local_series_0016__qwen__qwen3-14b__local-llamacpp.json` | voting | supported_measurement | 417 | 0 | 0 | False |  |
 | `voting__local_series_053__qwen__qwen3-14b__local-llamacpp.json` | voting | supported_measurement | 324 | 0 | 0 | False |  |
+| `xc_riqua__control.json` | two_stage_attribution | supported_measurement | 1537 | None | None | False |  |
+| `xc_riqua__explicit_hint.json` | two_stage_attribution | supported_measurement | 1537 | None | None | False |  |
+| `xc_riqua__inner_narration.json` | two_stage_attribution | supported_measurement | 1537 | None | None | False |  |
+| `xc_riqua__shuffled_roster.json` | two_stage_attribution | supported_measurement | 1537 | None | None | False |  |
+| `xc_riqua__speaker_not_addressee.json` | two_stage_attribution | supported_measurement | 1537 | None | None | False |  |
+| `xc_wp2021__control.json` | two_stage_attribution | supported_measurement | 1835 | None | None | False |  |
+| `xc_wp2021__explicit_hint.json` | two_stage_attribution | supported_measurement | 1835 | None | None | False |  |
+| `xc_wp2021__inner_narration.json` | two_stage_attribution | supported_measurement | 1835 | None | None | False |  |
+| `xc_wp2021__shuffled_roster.json` | two_stage_attribution | supported_measurement | 1835 | None | None | False |  |
+| `xc_wp2021__speaker_not_addressee.json` | two_stage_attribution | supported_measurement | 1835 | None | None | False |  |
 
 ## Family-level interpretation limits
 
