@@ -1,0 +1,513 @@
+{
+ "note": "Can audiobook clips be located in the book's own text? If they can, a clip inherits the speaker its line was annotated with, and a per-character dataset stops depending on clustering audio.",
+ "epub": "local_reading_001",
+ "decoy_epub": "local_remaining_01_pair",
+ "source_dir": "local_source_001",
+ "real": {
+  "book_words": 213125,
+  "k": 6,
+  "volumes": [
+   {
+    "volume": "local_source_001_vol01.zip",
+    "clips": 200,
+    "composition": {
+     "narration_only": 122,
+     "both": 63,
+     "dialogue_only": 15
+    },
+    "both_narration_and_dialogue_pct": 31.5,
+    "located": 200,
+    "exact_word_for_word": 199,
+    "rate": 1.0,
+    "exact_rate": 0.995,
+    "order_agreement": {
+     "rho": 1.0,
+     "p": 0.0
+    },
+    "order_n": 200
+   },
+   {
+    "volume": "local_source_001_vol02.zip",
+    "clips": 200,
+    "composition": {
+     "both": 85,
+     "narration_only": 90,
+     "dialogue_only": 25
+    },
+    "both_narration_and_dialogue_pct": 42.5,
+    "located": 200,
+    "exact_word_for_word": 200,
+    "rate": 1.0,
+    "exact_rate": 1.0,
+    "order_agreement": {
+     "rho": 1.0,
+     "p": 0.0
+    },
+    "order_n": 200
+   },
+   {
+    "volume": "local_source_001_vol03.zip",
+    "clips": 200,
+    "composition": {
+     "narration_only": 143,
+     "both": 45,
+     "dialogue_only": 12
+    },
+    "both_narration_and_dialogue_pct": 22.5,
+    "located": 200,
+    "exact_word_for_word": 200,
+    "rate": 1.0,
+    "exact_rate": 1.0,
+    "order_agreement": {
+     "rho": 1.0,
+     "p": 0.0
+    },
+    "order_n": 200
+   },
+   {
+    "volume": "local_source_001_vol04.zip",
+    "clips": 200,
+    "composition": {
+     "narration_only": 132,
+     "dialogue_only": 16,
+     "both": 52
+    },
+    "both_narration_and_dialogue_pct": 26.0,
+    "located": 200,
+    "exact_word_for_word": 200,
+    "rate": 1.0,
+    "exact_rate": 1.0,
+    "order_agreement": {
+     "rho": 1.0,
+     "p": 0.0
+    },
+    "order_n": 200
+   },
+   {
+    "volume": "local_source_001_vol05.zip",
+    "clips": 200,
+    "composition": {
+     "both": 72,
+     "narration_only": 107,
+     "dialogue_only": 21
+    },
+    "both_narration_and_dialogue_pct": 36.0,
+    "located": 200,
+    "exact_word_for_word": 199,
+    "rate": 1.0,
+    "exact_rate": 0.995,
+    "order_agreement": {
+     "rho": 0.9896452411310285,
+     "p": 6.841983388906403e-169
+    },
+    "order_n": 200
+   },
+   {
+    "volume": "local_source_001_vol06.zip",
+    "clips": 200,
+    "composition": {
+     "narration_only": 147,
+     "dialogue_only": 7,
+     "both": 46
+    },
+    "both_narration_and_dialogue_pct": 23.0,
+    "located": 200,
+    "exact_word_for_word": 200,
+    "rate": 1.0,
+    "exact_rate": 1.0,
+    "order_agreement": {
+     "rho": 1.0,
+     "p": 0.0
+    },
+    "order_n": 200
+   },
+   {
+    "volume": "local_source_001_vol07.zip",
+    "clips": 200,
+    "composition": {
+     "both": 58,
+     "narration_only": 132,
+     "dialogue_only": 10
+    },
+    "both_narration_and_dialogue_pct": 29.0,
+    "located": 199,
+    "exact_word_for_word": 199,
+    "rate": 0.995,
+    "exact_rate": 0.995,
+    "order_agreement": {
+     "rho": 1.0,
+     "p": 0.0
+    },
+    "order_n": 199
+   },
+   {
+    "volume": "local_source_001_vol08.zip",
+    "clips": 200,
+    "composition": {
+     "narration_only": 117,
+     "both": 62,
+     "dialogue_only": 21
+    },
+    "both_narration_and_dialogue_pct": 31.0,
+    "located": 200,
+    "exact_word_for_word": 199,
+    "rate": 1.0,
+    "exact_rate": 0.995,
+    "order_agreement": {
+     "rho": 1.0,
+     "p": 0.0
+    },
+    "order_n": 200
+   },
+   {
+    "volume": "local_source_001_vol09.zip",
+    "clips": 200,
+    "composition": {
+     "dialogue_only": 18,
+     "both": 60,
+     "narration_only": 122
+    },
+    "both_narration_and_dialogue_pct": 30.0,
+    "located": 200,
+    "exact_word_for_word": 200,
+    "rate": 1.0,
+    "exact_rate": 1.0,
+    "order_agreement": {
+     "rho": 1.0,
+     "p": 0.0
+    },
+    "order_n": 200
+   },
+   {
+    "volume": "local_source_001_vol10.zip",
+    "clips": 200,
+    "composition": {
+     "narration_only": 102,
+     "both": 84,
+     "dialogue_only": 14
+    },
+    "both_narration_and_dialogue_pct": 42.0,
+    "located": 200,
+    "exact_word_for_word": 200,
+    "rate": 1.0,
+    "exact_rate": 1.0,
+    "order_agreement": {
+     "rho": 1.0,
+     "p": 0.0
+    },
+    "order_n": 200
+   }
+  ]
+ },
+ "decoy": {
+  "book_words": 209003,
+  "k": 6,
+  "volumes": [
+   {
+    "volume": "local_source_001_vol01.zip",
+    "clips": 200,
+    "composition": {
+     "narration_only": 122,
+     "both": 63,
+     "dialogue_only": 15
+    },
+    "both_narration_and_dialogue_pct": 31.5,
+    "located": 0,
+    "exact_word_for_word": 0,
+    "rate": 0.0,
+    "exact_rate": 0.0,
+    "order_agreement": null,
+    "order_n": 0
+   },
+   {
+    "volume": "local_source_001_vol02.zip",
+    "clips": 200,
+    "composition": {
+     "both": 85,
+     "narration_only": 90,
+     "dialogue_only": 25
+    },
+    "both_narration_and_dialogue_pct": 42.5,
+    "located": 1,
+    "exact_word_for_word": 0,
+    "rate": 0.005,
+    "exact_rate": 0.0,
+    "order_agreement": null,
+    "order_n": 1
+   },
+   {
+    "volume": "local_source_001_vol03.zip",
+    "clips": 200,
+    "composition": {
+     "narration_only": 143,
+     "both": 45,
+     "dialogue_only": 12
+    },
+    "both_narration_and_dialogue_pct": 22.5,
+    "located": 2,
+    "exact_word_for_word": 0,
+    "rate": 0.01,
+    "exact_rate": 0.0,
+    "order_agreement": null,
+    "order_n": 2
+   },
+   {
+    "volume": "local_source_001_vol04.zip",
+    "clips": 200,
+    "composition": {
+     "narration_only": 132,
+     "dialogue_only": 16,
+     "both": 52
+    },
+    "both_narration_and_dialogue_pct": 26.0,
+    "located": 0,
+    "exact_word_for_word": 0,
+    "rate": 0.0,
+    "exact_rate": 0.0,
+    "order_agreement": null,
+    "order_n": 0
+   },
+   {
+    "volume": "local_source_001_vol05.zip",
+    "clips": 200,
+    "composition": {
+     "both": 72,
+     "narration_only": 107,
+     "dialogue_only": 21
+    },
+    "both_narration_and_dialogue_pct": 36.0,
+    "located": 0,
+    "exact_word_for_word": 0,
+    "rate": 0.0,
+    "exact_rate": 0.0,
+    "order_agreement": null,
+    "order_n": 0
+   },
+   {
+    "volume": "local_source_001_vol06.zip",
+    "clips": 200,
+    "composition": {
+     "narration_only": 147,
+     "dialogue_only": 7,
+     "both": 46
+    },
+    "both_narration_and_dialogue_pct": 23.0,
+    "located": 0,
+    "exact_word_for_word": 0,
+    "rate": 0.0,
+    "exact_rate": 0.0,
+    "order_agreement": null,
+    "order_n": 0
+   },
+   {
+    "volume": "local_source_001_vol07.zip",
+    "clips": 200,
+    "composition": {
+     "both": 58,
+     "narration_only": 132,
+     "dialogue_only": 10
+    },
+    "both_narration_and_dialogue_pct": 29.0,
+    "located": 1,
+    "exact_word_for_word": 0,
+    "rate": 0.005,
+    "exact_rate": 0.0,
+    "order_agreement": null,
+    "order_n": 1
+   },
+   {
+    "volume": "local_source_001_vol08.zip",
+    "clips": 200,
+    "composition": {
+     "narration_only": 117,
+     "both": 62,
+     "dialogue_only": 21
+    },
+    "both_narration_and_dialogue_pct": 31.0,
+    "located": 1,
+    "exact_word_for_word": 0,
+    "rate": 0.005,
+    "exact_rate": 0.0,
+    "order_agreement": null,
+    "order_n": 1
+   },
+   {
+    "volume": "local_source_001_vol09.zip",
+    "clips": 200,
+    "composition": {
+     "dialogue_only": 18,
+     "both": 60,
+     "narration_only": 122
+    },
+    "both_narration_and_dialogue_pct": 30.0,
+    "located": 2,
+    "exact_word_for_word": 0,
+    "rate": 0.01,
+    "exact_rate": 0.0,
+    "order_agreement": null,
+    "order_n": 2
+   },
+   {
+    "volume": "local_source_001_vol10.zip",
+    "clips": 200,
+    "composition": {
+     "narration_only": 102,
+     "both": 84,
+     "dialogue_only": 14
+    },
+    "both_narration_and_dialogue_pct": 42.0,
+    "located": 2,
+    "exact_word_for_word": 0,
+    "rate": 0.01,
+    "exact_rate": 0.0,
+    "order_agreement": null,
+    "order_n": 2
+   }
+  ]
+ },
+ "sweep": [
+  {
+   "title": "local_source_005",
+   "epub": "local_remaining_01_pair",
+   "volume": "local_source_005_vol01",
+   "clips": 200,
+   "composition": {
+    "narration_only": 168,
+    "both": 25,
+    "dialogue_only": 7
+   },
+   "both_narration_and_dialogue_pct": 12.5,
+   "located": 200,
+   "exact_word_for_word": 195,
+   "rate": 1.0,
+   "exact_rate": 0.975,
+   "order_agreement": {
+    "rho": 0.999207980199505,
+    "p": 3.259922992573279e-279
+   },
+   "order_n": 200
+  },
+  {
+   "title": "local_source_006",
+   "epub": "local_reading_002",
+   "volume": "local_source_006_vol01.zip",
+   "clips": 200,
+   "composition": {
+    "narration_only": 200
+   },
+   "both_narration_and_dialogue_pct": 0.0,
+   "located": 200,
+   "exact_word_for_word": 194,
+   "rate": 1.0,
+   "exact_rate": 0.97,
+   "order_agreement": {
+    "rho": 0.9999733743244439,
+    "p": 0.0
+   },
+   "order_n": 200
+  },
+  {
+   "title": "local_source_024",
+   "epub": "local_book_g_pair",
+   "volume": "local_source_024_vol01.zip",
+   "clips": 200,
+   "composition": {
+    "narration_only": 183,
+    "both": 14,
+    "dialogue_only": 3
+   },
+   "both_narration_and_dialogue_pct": 7.0,
+   "located": 199,
+   "exact_word_for_word": 199,
+   "rate": 0.995,
+   "exact_rate": 0.995,
+   "order_agreement": {
+    "rho": 1.0,
+    "p": 0.0
+   },
+   "order_n": 199
+  },
+  {
+   "title": "local_book_c_pair",
+   "epub": "local_book_c_pair",
+   "volume": "local_book_c_pair_vol01.zip",
+   "clips": 200,
+   "composition": {
+    "narration_only": 153,
+    "both": 46,
+    "dialogue_only": 1
+   },
+   "both_narration_and_dialogue_pct": 23.0,
+   "located": 200,
+   "exact_word_for_word": 200,
+   "rate": 1.0,
+   "exact_rate": 1.0,
+   "order_agreement": {
+    "rho": 1.0,
+    "p": 0.0
+   },
+   "order_n": 200
+  },
+  {
+   "title": "local_book_b_alt_pair",
+   "epub": "local_book_b_pair",
+   "volume": "local_book_b_alt_pair_vol01.zip",
+   "clips": 200,
+   "composition": {
+    "narration_only": 187,
+    "both": 13
+   },
+   "both_narration_and_dialogue_pct": 6.5,
+   "located": 200,
+   "exact_word_for_word": 199,
+   "rate": 1.0,
+   "exact_rate": 0.995,
+   "order_agreement": {
+    "rho": 1.0,
+    "p": 0.0
+   },
+   "order_n": 200
+  },
+  {
+   "title": "local_book_a_pair",
+   "epub": "local_book_a_pair",
+   "volume": "local_book_a_pair_vol01.zip",
+   "clips": 200,
+   "composition": {
+    "narration_only": 125,
+    "both": 50,
+    "dialogue_only": 25
+   },
+   "both_narration_and_dialogue_pct": 25.0,
+   "located": 200,
+   "exact_word_for_word": 199,
+   "rate": 1.0,
+   "exact_rate": 0.995,
+   "order_agreement": {
+    "rho": 1.0,
+    "p": 0.0
+   },
+   "order_n": 200
+  }
+ ],
+ "mean_rate": 0.9995,
+ "decoy_mean_rate": 0.0045,
+ "provenance": {
+  "script": "text_audio_alignment_pilot.py",
+  "written": "2026-09-04T18:40:49",
+  "host": "mitch-linux",
+  "git": {
+   "commit": "1d58ec3b4b115dc770725413b19ad34d7dca221d",
+   "branch": "agent/text-audio-alignment-20260904",
+   "dirty": true,
+   "modified_tracked_files": [
+    "M app/experiments/text_audio_alignment_pilot.py"
+   ],
+   "untracked_harness_files": null,
+   "harness_sha256": "4bd5fc82f20b6e60cef6c7800ba46e60ba5af963560808c651c6dbcdfc631c3c"
+  },
+  "args": {
+   "error": "vars() argument must have __dict__ attribute"
+  }
+ }
+}
