@@ -1,0 +1,302 @@
+{
+ "note": "Every dataset eligible for the tight-vs-random selection experiment: the book has 3+ volumes, its trained volume is in the dedup embedding cache, and enough sibling volumes pass the 0.85 same-voice filter to leave 400+ embedded clips.",
+ "a_bug_this_list_survived": "Built with glob at first, which reads the ASIN in a folder named '... [B0D26L1R1D]' as a character class, matches nothing, and reports the book as having no volumes. 26 of 51 books vanished silently and the count came out 31 instead of 59. os.listdir throughout.",
+ "count": 59,
+ "books": [
+  {
+   "dataset": "local_dataset_001",
+   "book": "local_source_001",
+   "pool": 7650
+  },
+  {
+   "dataset": "local_dataset_002",
+   "book": "local_source_002]",
+   "pool": 7500
+  },
+  {
+   "dataset": "local_dataset_003",
+   "book": "local_source_003]",
+   "pool": 7350
+  },
+  {
+   "dataset": "local_dataset_004",
+   "book": "local_book_d_pair",
+   "pool": 7050
+  },
+  {
+   "dataset": "local_dataset_005",
+   "book": "local_source_005",
+   "pool": 6600
+  },
+  {
+   "dataset": "local_dataset_006",
+   "book": "local_source_006",
+   "pool": 6450
+  },
+  {
+   "dataset": "local_dataset_007",
+   "book": "local_source_002]",
+   "pool": 6300
+  },
+  {
+   "dataset": "local_dataset_008",
+   "book": "local_source_007]",
+   "pool": 6150
+  },
+  {
+   "dataset": "local_dataset_009",
+   "book": "local_source_008]",
+   "pool": 6000
+  },
+  {
+   "dataset": "local_dataset_010",
+   "book": "local_source_009]",
+   "pool": 5550
+  },
+  {
+   "dataset": "local_dataset_011",
+   "book": "local_source_010",
+   "pool": 5100
+  },
+  {
+   "dataset": "local_dataset_012",
+   "book": "local_source_011]",
+   "pool": 4650
+  },
+  {
+   "dataset": "local_dataset_013",
+   "book": "local_source_012]",
+   "pool": 4650
+  },
+  {
+   "dataset": "local_dataset_014",
+   "book": "local_source_013",
+   "pool": 4500
+  },
+  {
+   "dataset": "local_dataset_015",
+   "book": "local_source_014]",
+   "pool": 4350
+  },
+  {
+   "dataset": "local_dataset_016",
+   "book": "local_source_015",
+   "pool": 4350
+  },
+  {
+   "dataset": "local_dataset_017",
+   "book": "local_book_c_pair",
+   "pool": 4200
+  },
+  {
+   "dataset": "local_dataset_018",
+   "book": "local_source_017",
+   "pool": 4050
+  },
+  {
+   "dataset": "local_dataset_019",
+   "book": "local_source_018]",
+   "pool": 4050
+  },
+  {
+   "dataset": "local_dataset_020",
+   "book": "local_source_002]",
+   "pool": 3900
+  },
+  {
+   "dataset": "local_dataset_021",
+   "book": "local_source_019]",
+   "pool": 3900
+  },
+  {
+   "dataset": "local_dataset_022",
+   "book": "local_source_020]",
+   "pool": 3750
+  },
+  {
+   "dataset": "local_dataset_023",
+   "book": "local_source_021]",
+   "pool": 3600
+  },
+  {
+   "dataset": "local_dataset_024",
+   "book": "local_source_022",
+   "pool": 3600
+  },
+  {
+   "dataset": "local_dataset_025",
+   "book": "local_source_023]",
+   "pool": 3300
+  },
+  {
+   "dataset": "local_dataset_026",
+   "book": "local_source_017",
+   "pool": 3150
+  },
+  {
+   "dataset": "local_dataset_027",
+   "book": "local_source_024",
+   "pool": 3000
+  },
+  {
+   "dataset": "local_dataset_028",
+   "book": "local_source_020]",
+   "pool": 3000
+  },
+  {
+   "dataset": "local_dataset_029",
+   "book": "local_source_025]",
+   "pool": 2850
+  },
+  {
+   "dataset": "local_dataset_030",
+   "book": "local_source_026]",
+   "pool": 2700
+  },
+  {
+   "dataset": "local_dataset_031",
+   "book": "local_book_f_pair",
+   "pool": 2700
+  },
+  {
+   "dataset": "local_dataset_032",
+   "book": "local_source_028]",
+   "pool": 2700
+  },
+  {
+   "dataset": "local_dataset_033",
+   "book": "local_source_029]",
+   "pool": 2550
+  },
+  {
+   "dataset": "local_dataset_034",
+   "book": "local_source_030",
+   "pool": 2550
+  },
+  {
+   "dataset": "local_dataset_035",
+   "book": "local_source_031",
+   "pool": 2400
+  },
+  {
+   "dataset": "local_dataset_036",
+   "book": "local_source_032]",
+   "pool": 2250
+  },
+  {
+   "dataset": "local_dataset_037",
+   "book": "local_source_033",
+   "pool": 2250
+  },
+  {
+   "dataset": "local_dataset_038",
+   "book": "local_source_034]",
+   "pool": 2100
+  },
+  {
+   "dataset": "local_dataset_039",
+   "book": "local_book_b_alt_pair",
+   "pool": 1950
+  },
+  {
+   "dataset": "local_dataset_040",
+   "book": "local_book_g_pair",
+   "pool": 1800
+  },
+  {
+   "dataset": "local_dataset_041",
+   "book": "local_source_037",
+   "pool": 1800
+  },
+  {
+   "dataset": "local_dataset_042",
+   "book": "local_book_a_pair",
+   "pool": 1650
+  },
+  {
+   "dataset": "local_dataset_043",
+   "book": "local_source_039",
+   "pool": 1650
+  },
+  {
+   "dataset": "local_dataset_044",
+   "book": "local_source_040]",
+   "pool": 1500
+  },
+  {
+   "dataset": "local_dataset_045",
+   "book": "local_book_a_pair",
+   "pool": 1350
+  },
+  {
+   "dataset": "local_dataset_046",
+   "book": "local_source_037",
+   "pool": 1350
+  },
+  {
+   "dataset": "local_dataset_047",
+   "book": "local_source_041]",
+   "pool": 1200
+  },
+  {
+   "dataset": "local_dataset_048",
+   "book": "local_source_041]",
+   "pool": 1200
+  },
+  {
+   "dataset": "local_dataset_049",
+   "book": "local_source_039",
+   "pool": 1200
+  },
+  {
+   "dataset": "local_dataset_050",
+   "book": "local_book_e_pair",
+   "pool": 1200
+  },
+  {
+   "dataset": "local_dataset_051",
+   "book": "local_source_043]",
+   "pool": 1050
+  },
+  {
+   "dataset": "local_dataset_052",
+   "book": "local_source_044",
+   "pool": 900
+  },
+  {
+   "dataset": "local_dataset_053",
+   "book": "local_source_041]",
+   "pool": 750
+  },
+  {
+   "dataset": "local_dataset_054",
+   "book": "local_source_045",
+   "pool": 750
+  },
+  {
+   "dataset": "local_dataset_055",
+   "book": "local_source_045",
+   "pool": 750
+  },
+  {
+   "dataset": "local_dataset_056",
+   "book": "local_source_046",
+   "pool": 600
+  },
+  {
+   "dataset": "local_dataset_057",
+   "book": "local_book_g_pair",
+   "pool": 450
+  },
+  {
+   "dataset": "local_dataset_058",
+   "book": "local_source_041]",
+   "pool": 450
+  },
+  {
+   "dataset": "local_dataset_059",
+   "book": "local_source_046",
+   "pool": 450
+  }
+ ]
+}
