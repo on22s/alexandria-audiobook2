@@ -1,0 +1,839 @@
+{
+ "note": "Per-dataset tone mixture, measured from the dedup run's own cached ECAPA embeddings. Tightness is mean cosine to the dataset centroid; spread is its standard deviation.",
+ "adapters": 75,
+ "measured": 74,
+ "unmeasured_reasons": {},
+ "tightness_vs_ecapa": {
+  "n": 74,
+  "r": 0.5837838536517023,
+  "p": 4.7790274272254e-08,
+  "rho": 0.5622362088115512,
+  "rho_p": 1.8597770726742587e-07
+ },
+ "spread_vs_ecapa": {
+  "n": 74,
+  "r": -0.45796581995320584,
+  "p": 4.082427998258135e-05,
+  "rho": -0.2929054329956246,
+  "rho_p": 0.011322639033539066
+ },
+ "tightness_vs_non_ecapa_controls": {
+  "dur_ratio": {
+   "n": 74,
+   "r": -0.10773380065129193,
+   "p": 0.36090273731162315,
+   "rho": -0.04655572203575666,
+   "rho_p": 0.6936674401316559
+  },
+  "vtl_ratio": {
+   "n": 74,
+   "r": -0.3881969133915516,
+   "p": 0.0006317074455623419,
+   "rho": -0.2793822606221207,
+   "rho_p": 0.01592479893846714
+  },
+  "f0_median_ratio": {
+   "n": 74,
+   "r": -0.3795905401169072,
+   "p": 0.0008513132389237253,
+   "rho": -0.3678021337098834,
+   "rho_p": 0.0012646013765895518
+  },
+  "f0_spread_ratio": {
+   "n": 74,
+   "r": -0.1275768623541296,
+   "p": 0.2787164472507593,
+   "rho": 0.013550737517036015,
+   "rho_p": 0.9087712556884645
+  },
+  "final_loss": {
+   "n": 74,
+   "r": -0.20126619301643695,
+   "p": 0.08551874907825076,
+   "rho": -0.12621991854868564,
+   "rho_p": 0.28390318967777334
+  }
+ },
+ "contingency": {
+  "failing_adapters_below_0.45": 9,
+  "of_those_in_loosest_quartile": 8,
+  "loosest_quartile_n": 19,
+  "loosest_quartile_still_scoring_0.6_or_better": 7,
+  "tightest_quartile_n": 19,
+  "tightest_quartile_failing": 0,
+  "quartile_cuts": {
+   "loose_below": 0.7504,
+   "tight_at_or_above": 0.879
+  }
+ },
+ "results": [
+  {
+   "adapter": "breathy_alto_50s_f_fantasy",
+   "dataset": "local_dataset_014",
+   "source_volume": "local_source_013_vol16.zip",
+   "clips_embedded": 150,
+   "tightness": 0.7723,
+   "spread": 0.0664,
+   "ecapa": 0.3983,
+   "final_loss": 4.2666294031673
+  },
+  {
+   "adapter": "breathy_baritone_30s_m_fantasy",
+   "dataset": "local_dataset_060",
+   "source_volume": "local_source_030_vol19.zip",
+   "clips_embedded": 22,
+   "tightness": 0.641,
+   "spread": 0.07,
+   "ecapa": 0.7403,
+   "final_loss": 5.0948708057403564
+  },
+  {
+   "adapter": "breathy_baritone_40s_m_literary",
+   "dataset": "local_dataset_061",
+   "source_volume": "local_source_046_vol10",
+   "clips_embedded": 150,
+   "tightness": 0.8682,
+   "spread": 0.0789,
+   "ecapa": 0.6817,
+   "final_loss": 4.0766892552375795
+  },
+  {
+   "adapter": "breathy_baritone_40s_m_military_1",
+   "dataset": "local_dataset_006",
+   "source_volume": "local_source_006_vol07.zip",
+   "clips_embedded": 150,
+   "tightness": 0.9051,
+   "spread": 0.0548,
+   "ecapa": 0.688,
+   "final_loss": 4.268293261528015
+  },
+  {
+   "adapter": "breathy_baritone_40s_m_military_2",
+   "dataset": "local_dataset_032",
+   "source_volume": "local_source_028]_vol01",
+   "clips_embedded": 150,
+   "tightness": 0.8833,
+   "spread": 0.0491,
+   "ecapa": 0.6558,
+   "final_loss": 4.082468770609962
+  },
+  {
+   "adapter": "breathy_mezzo_20s_f_scifi",
+   "dataset": "local_dataset_050",
+   "source_volume": "local_book_e_pair_vol12.zip",
+   "clips_embedded": 150,
+   "tightness": 0.7366,
+   "spread": 0.2027,
+   "ecapa": 0.5858,
+   "final_loss": 4.174490072992113
+  },
+  {
+   "adapter": "breathy_tenor_18s_m_supernatural",
+   "dataset": "local_dataset_041",
+   "source_volume": "local_source_037_vol02.zip",
+   "clips_embedded": 150,
+   "tightness": 0.7882,
+   "spread": 0.1885,
+   "ecapa": 0.4834,
+   "final_loss": 4.271434728304545
+  },
+  {
+   "adapter": "breathy_tenor_20s_m_fantasy",
+   "dataset": "local_dataset_037",
+   "source_volume": "local_source_033_vol04.zip",
+   "clips_embedded": 150,
+   "tightness": 0.8884,
+   "spread": 0.0387,
+   "ecapa": 0.6106,
+   "final_loss": 4.2520931204160055
+  },
+  {
+   "adapter": "breathy_tenor_50s_m_fantasy",
+   "dataset": "local_dataset_001",
+   "source_volume": "local_source_001_vol15.zip",
+   "clips_embedded": 150,
+   "tightness": 0.866,
+   "spread": 0.0466,
+   "ecapa": 0.6401,
+   "final_loss": 4.197844433784485
+  },
+  {
+   "adapter": "bright_tenor_30s_m",
+   "dataset": "local_dataset_051",
+   "source_volume": "local_volume_source_051]",
+   "clips_embedded": 150,
+   "tightness": 0.8804,
+   "spread": 0.0617,
+   "ecapa": 0.6132,
+   "final_loss": 4.10018582203809
+  },
+  {
+   "adapter": "crisp_mezzo_30s_f",
+   "dataset": "local_dataset_052",
+   "source_volume": "local_volume_source_052",
+   "clips_embedded": 150,
+   "tightness": 0.6644,
+   "spread": 0.1765,
+   "ecapa": 0.4259,
+   "final_loss": 4.189277219772339
+  },
+  {
+   "adapter": "crisp_tenor_20s_m",
+   "dataset": "local_dataset_056",
+   "source_volume": "local_source_046_vol07",
+   "clips_embedded": 150,
+   "tightness": 0.8956,
+   "spread": 0.0431,
+   "ecapa": 0.69,
+   "final_loss": 4.2167138126161365
+  },
+  {
+   "adapter": "crisp_tenor_30s_m_fantasy",
+   "dataset": "local_dataset_008",
+   "source_volume": "local_source_007]_vol19",
+   "clips_embedded": 150,
+   "tightness": 0.8416,
+   "spread": 0.0407,
+   "ecapa": 0.5163,
+   "final_loss": 4.317043258084191
+  },
+  {
+   "adapter": "gravelly_baritone_50s_m_scifi",
+   "dataset": "local_dataset_028",
+   "source_volume": "local_source_020]_vol07",
+   "clips_embedded": 150,
+   "tightness": 0.8678,
+   "spread": 0.0419,
+   "ecapa": 0.6234,
+   "final_loss": 3.9797266324361167
+  },
+  {
+   "adapter": "husky_alto_40s_f",
+   "dataset": "local_dataset_012",
+   "source_volume": "local_source_011]_vol09",
+   "clips_embedded": 150,
+   "tightness": 0.899,
+   "spread": 0.034,
+   "ecapa": 0.6898,
+   "final_loss": 4.211255476209852
+  },
+  {
+   "adapter": "husky_baritone_20s_m_anime",
+   "dataset": "local_dataset_057",
+   "source_volume": "local_book_g_pair_vol12.zip",
+   "clips_embedded": 150,
+   "tightness": 0.6881,
+   "spread": 0.2452,
+   "ecapa": 0.6821,
+   "final_loss": 4.2420096344418
+  },
+  {
+   "adapter": "husky_baritone_20s_m_supernatural",
+   "dataset": "local_dataset_046",
+   "source_volume": "local_source_037_vol17.zip",
+   "clips_embedded": 150,
+   "tightness": 0.5272,
+   "spread": 0.191,
+   "ecapa": 0.1596,
+   "final_loss": 4.130967171192169
+  },
+  {
+   "adapter": "husky_baritone_35s_m",
+   "dataset": "local_dataset_024",
+   "source_volume": "local_source_022_vol13.zip",
+   "clips_embedded": 150,
+   "tightness": 0.8369,
+   "spread": 0.0654,
+   "ecapa": 0.6136,
+   "final_loss": 4.470417990949419
+  },
+  {
+   "adapter": "husky_baritone_40s_m_1",
+   "dataset": "local_dataset_042",
+   "source_volume": "local_book_a_pair_vol08.zip",
+   "clips_embedded": 150,
+   "tightness": 0.7239,
+   "spread": 0.2379,
+   "ecapa": 0.5125,
+   "final_loss": 4.2343544549412195
+  },
+  {
+   "adapter": "husky_baritone_40s_m_2",
+   "dataset": "local_dataset_022",
+   "source_volume": "local_source_020]_vol25",
+   "clips_embedded": 150,
+   "tightness": 0.86,
+   "spread": 0.0383,
+   "ecapa": 0.5488,
+   "final_loss": 4.035558041334152
+  },
+  {
+   "adapter": "husky_baritone_40s_m_military",
+   "dataset": "local_dataset_055",
+   "source_volume": "local_source_045_vol12",
+   "clips_embedded": 150,
+   "tightness": 0.7929,
+   "spread": 0.196,
+   "ecapa": 0.6175,
+   "final_loss": 4.288315545188056
+  },
+  {
+   "adapter": "husky_baritone_40s_m_scifi",
+   "dataset": "local_dataset_013",
+   "source_volume": "local_source_012]_vol16",
+   "clips_embedded": 150,
+   "tightness": 0.8733,
+   "spread": 0.0455,
+   "ecapa": 0.5731,
+   "final_loss": 3.979197564125061
+  },
+  {
+   "adapter": "husky_baritone_50s_m_gothic",
+   "dataset": "local_dataset_058",
+   "source_volume": "local_source_041]_vol02",
+   "clips_embedded": 150,
+   "tightness": 0.8624,
+   "spread": 0.044,
+   "ecapa": 0.6556,
+   "final_loss": 4.153340084022946
+  },
+  {
+   "adapter": "husky_baritone_50s_m_military",
+   "dataset": "local_dataset_011",
+   "source_volume": "local_source_010_vol22",
+   "clips_embedded": 150,
+   "tightness": 0.8524,
+   "spread": 0.0554,
+   "ecapa": 0.6354,
+   "final_loss": 4.297352133856879
+  },
+  {
+   "adapter": "husky_soprano_20s_f",
+   "dataset": "local_dataset_031",
+   "source_volume": "local_book_f_pair_vol14.zip",
+   "clips_embedded": 150,
+   "tightness": 0.8854,
+   "spread": 0.07,
+   "ecapa": 0.7411,
+   "final_loss": 4.257090185748206
+  },
+  {
+   "adapter": "husky_tenor_30s_m",
+   "dataset": "local_dataset_062",
+   "source_volume": "local_source_047]_vol11",
+   "clips_embedded": 150,
+   "tightness": 0.6731,
+   "spread": 0.2297,
+   "ecapa": 0.3668,
+   "final_loss": 4.3300345314873585
+  },
+  {
+   "adapter": "husky_tenor_30s_m_fantasy",
+   "dataset": "local_dataset_005",
+   "source_volume": "local_source_005_vol34",
+   "clips_embedded": 150,
+   "tightness": 0.8676,
+   "spread": 0.0519,
+   "ecapa": 0.6859,
+   "final_loss": 4.259476069609324
+  },
+  {
+   "adapter": "husky_tenor_30s_m_literary",
+   "dataset": "local_dataset_029",
+   "source_volume": "local_source_025]_vol13",
+   "clips_embedded": 150,
+   "tightness": 0.8783,
+   "spread": 0.0522,
+   "ecapa": 0.6875,
+   "final_loss": 4.070996505022049
+  },
+  {
+   "adapter": "silky_alto_40s_f",
+   "dataset": "local_dataset_063",
+   "source_volume": "local_source_046_vol05",
+   "clips_embedded": 150,
+   "tightness": 0.7431,
+   "spread": 0.1248,
+   "ecapa": 0.6527,
+   "final_loss": 4.266026922067007
+  },
+  {
+   "adapter": "silky_alto_40s_f_cyberpunk",
+   "dataset": "local_dataset_017",
+   "source_volume": "local_book_c_pair_vol02.zip",
+   "clips_embedded": 150,
+   "tightness": 0.8346,
+   "spread": 0.0593,
+   "ecapa": 0.6427,
+   "final_loss": 4.302345824241638
+  },
+  {
+   "adapter": "silky_alto_40s_f_literary_1",
+   "dataset": "local_dataset_064",
+   "source_volume": "local_source_046_vol04",
+   "clips_embedded": 150,
+   "tightness": 0.8601,
+   "spread": 0.159,
+   "ecapa": 0.6502,
+   "final_loss": 4.130442651510239
+  },
+  {
+   "adapter": "silky_alto_40s_f_literary_2",
+   "dataset": "local_dataset_044",
+   "source_volume": "local_source_040]_vol11",
+   "clips_embedded": 150,
+   "tightness": 0.9236,
+   "spread": 0.0532,
+   "ecapa": 0.7309,
+   "final_loss": 4.1417060380286355
+  },
+  {
+   "adapter": "silky_baritone_30s_m",
+   "dataset": "local_dataset_023",
+   "source_volume": "local_source_021]_vol11",
+   "clips_embedded": 150,
+   "tightness": 0.8108,
+   "spread": 0.0709,
+   "ecapa": 0.5008,
+   "final_loss": 4.218347199757894
+  },
+  {
+   "adapter": "silky_baritone_30s_m_fantasy",
+   "dataset": "local_dataset_036",
+   "source_volume": "local_source_032]_vol07",
+   "clips_embedded": 150,
+   "tightness": 0.8487,
+   "spread": 0.1341,
+   "ecapa": 0.5768,
+   "final_loss": 4.095074442625045
+  },
+  {
+   "adapter": "silky_baritone_40s_m_scifi",
+   "dataset": "local_dataset_019",
+   "source_volume": "local_source_018]_vol31",
+   "clips_embedded": 150,
+   "tightness": 0.8795,
+   "spread": 0.0584,
+   "ecapa": 0.6793,
+   "final_loss": 4.073923774560293
+  },
+  {
+   "adapter": "silky_baritone_45s_m",
+   "dataset": "local_dataset_065",
+   "source_volume": "local_source_041]_vol05",
+   "clips_embedded": 150,
+   "tightness": 0.613,
+   "spread": 0.2413,
+   "ecapa": 0.1033,
+   "final_loss": 4.0592869126796725
+  },
+  {
+   "adapter": "silky_mezzo_10s_f_fantasy",
+   "dataset": "local_dataset_035",
+   "source_volume": "local_source_031_vol06.zip",
+   "clips_embedded": 150,
+   "tightness": 0.8499,
+   "spread": 0.0542,
+   "ecapa": 0.6142,
+   "final_loss": 4.135305349032084
+  },
+  {
+   "adapter": "silky_mezzo_30s_f",
+   "dataset": "local_dataset_026",
+   "source_volume": "local_source_017_vol33",
+   "clips_embedded": 80,
+   "tightness": 0.878,
+   "spread": 0.087,
+   "ecapa": 0.7632,
+   "final_loss": 4.169328247958964
+  },
+  {
+   "adapter": "silky_mezzo_30s_f_fantasy",
+   "dataset": "local_dataset_002",
+   "source_volume": "local_source_002]_vol45",
+   "clips_embedded": 150,
+   "tightness": 0.828,
+   "spread": 0.0643,
+   "ecapa": 0.5977,
+   "final_loss": 4.188946435186598
+  },
+  {
+   "adapter": "silky_mezzo_30s_f_supernatural",
+   "dataset": "local_dataset_066",
+   "source_volume": "local_source_041]_vol08",
+   "clips_embedded": 150,
+   "tightness": 0.6223,
+   "spread": 0.2712,
+   "ecapa": 0.7032,
+   "final_loss": 4.2504690289497375
+  },
+  {
+   "adapter": "velvety_mezzo_30s_f_gothic",
+   "dataset": "local_dataset_048",
+   "source_volume": "local_source_041]_vol12",
+   "clips_embedded": 150,
+   "tightness": 0.7049,
+   "spread": 0.2224,
+   "ecapa": 0.0792,
+   "final_loss": 4.11488025188446
+  },
+  {
+   "adapter": "warm_alto_40s_f_1",
+   "dataset": "local_dataset_067",
+   "source_volume": "local_volume_source_067",
+   "clips_embedded": 150,
+   "tightness": 0.8435,
+   "spread": 0.0669,
+   "ecapa": 0.4786,
+   "final_loss": 4.15631791220771
+  },
+  {
+   "adapter": "warm_alto_40s_f_2",
+   "dataset": "local_dataset_018",
+   "source_volume": "local_source_017_vol09",
+   "clips_embedded": 150,
+   "tightness": 0.8764,
+   "spread": 0.0463,
+   "ecapa": 0.6971,
+   "final_loss": 4.1008617692523535
+  },
+  {
+   "adapter": "warm_alto_40s_f_3",
+   "dataset": "local_dataset_009",
+   "source_volume": "local_source_008]_vol41",
+   "clips_embedded": 105,
+   "tightness": 0.8755,
+   "spread": 0.0524,
+   "ecapa": 0.6603,
+   "final_loss": 4.099373831831175
+  },
+  {
+   "adapter": "warm_alto_50s_f_anime",
+   "dataset": "local_dataset_010",
+   "source_volume": "local_source_009]_vol05",
+   "clips_embedded": 150,
+   "tightness": 0.8792,
+   "spread": 0.0626,
+   "ecapa": 0.7111,
+   "final_loss": 4.251587047841814
+  },
+  {
+   "adapter": "warm_alto_50s_f_gothic",
+   "dataset": "local_dataset_068",
+   "source_volume": "local_source_041]_vol21",
+   "clips_embedded": 150,
+   "tightness": 0.5736,
+   "spread": 0.1713,
+   "ecapa": 0.6043,
+   "final_loss": 4.1041210484504695
+  },
+  {
+   "adapter": "warm_baritone_20s_m_postapoc",
+   "dataset": "local_dataset_049",
+   "source_volume": "local_source_039_vol17.zip",
+   "clips_embedded": 73,
+   "tightness": 0.6893,
+   "spread": 0.1787,
+   "ecapa": 0.5216,
+   "final_loss": 4.137502446586703
+  },
+  {
+   "adapter": "warm_baritone_30s_m_1",
+   "dataset": "local_dataset_030",
+   "source_volume": "local_source_026]_vol09",
+   "clips_embedded": 150,
+   "tightness": 0.8923,
+   "spread": 0.0367,
+   "ecapa": 0.5301,
+   "final_loss": 4.082920583089193
+  },
+  {
+   "adapter": "warm_baritone_30s_m_2",
+   "dataset": "local_dataset_033",
+   "source_volume": "local_volume_source_033]",
+   "clips_embedded": 150,
+   "tightness": 0.8342,
+   "spread": 0.1005,
+   "ecapa": 0.5442,
+   "final_loss": 4.025485928058624
+  },
+  {
+   "adapter": "warm_baritone_30s_m_3",
+   "dataset": "local_dataset_069",
+   "source_volume": "local_source_039_vol06.zip",
+   "clips_embedded": 150,
+   "tightness": 0.6716,
+   "spread": 0.1965,
+   "ecapa": 0.3359,
+   "final_loss": 4.070069922341241
+  },
+  {
+   "adapter": "warm_baritone_30s_m_fantasy_1",
+   "dataset": "local_dataset_039",
+   "source_volume": "local_book_b_alt_pair_vol12.zip",
+   "clips_embedded": 150,
+   "tightness": 0.8373,
+   "spread": 0.075,
+   "ecapa": 0.6213,
+   "final_loss": 4.022227218416002
+  },
+  {
+   "adapter": "warm_baritone_30s_m_fantasy_2",
+   "dataset": "local_dataset_034",
+   "source_volume": "local_source_030_vol16.zip",
+   "clips_embedded": 150,
+   "tightness": 0.8389,
+   "spread": 0.1098,
+   "ecapa": 0.6285,
+   "final_loss": 4.188185796472761
+  },
+  {
+   "adapter": "warm_baritone_30s_m_scifi",
+   "dataset": "local_dataset_043",
+   "source_volume": "local_source_039_vol15.zip",
+   "clips_embedded": 150,
+   "tightness": 0.8608,
+   "spread": 0.1165,
+   "ecapa": 0.6582,
+   "final_loss": 4.126800531148911
+  },
+  {
+   "adapter": "warm_baritone_40s_m_1",
+   "dataset": "local_dataset_053",
+   "source_volume": "local_source_041]_vol24",
+   "clips_embedded": 150,
+   "tightness": 0.7091,
+   "spread": 0.0491,
+   "ecapa": 0.3378,
+   "final_loss": 4.131259330113729
+  },
+  {
+   "adapter": "warm_baritone_40s_m_2",
+   "dataset": "local_dataset_070",
+   "source_volume": "local_source_048]_vol20",
+   "clips_embedded": 150,
+   "tightness": 0.9131,
+   "spread": 0.0378,
+   "ecapa": 0.7294,
+   "final_loss": 4.280269479751587
+  },
+  {
+   "adapter": "warm_baritone_40s_m_3",
+   "dataset": "local_dataset_045",
+   "source_volume": "local_book_a_pair_vol14.zip",
+   "clips_embedded": 117,
+   "tightness": 0.8828,
+   "spread": 0.0419,
+   "ecapa": 0.4901,
+   "final_loss": 4.00676232117873
+  },
+  {
+   "adapter": "warm_baritone_40s_m_4",
+   "dataset": "local_dataset_071",
+   "source_volume": "local_book_h_pair_vol02.zip",
+   "clips_embedded": 150,
+   "tightness": 0.871,
+   "spread": 0.0484,
+   "ecapa": 0.5811,
+   "final_loss": 4.135227704048157
+  },
+  {
+   "adapter": "warm_baritone_40s_m_5",
+   "dataset": "local_dataset_016",
+   "source_volume": "local_source_015_vol20.zip",
+   "clips_embedded": 150,
+   "tightness": 0.8634,
+   "spread": 0.0517,
+   "ecapa": 0.6095,
+   "final_loss": 4.085396688514286
+  },
+  {
+   "adapter": "warm_baritone_40s_m_fantasy",
+   "dataset": "local_dataset_072",
+   "source_volume": "local_book_a_pair_vol09.zip",
+   "clips_embedded": 150,
+   "tightness": 0.6857,
+   "spread": 0.205,
+   "ecapa": 0.6659,
+   "final_loss": 4.2558454341358605
+  },
+  {
+   "adapter": "warm_baritone_40s_m_gothic",
+   "dataset": "local_dataset_073",
+   "source_volume": "local_source_041]_vol31",
+   "clips_embedded": 2,
+   "tightness": 0.8768,
+   "spread": 0.0,
+   "ecapa": null,
+   "final_loss": null
+  },
+  {
+   "adapter": "warm_baritone_40s_m_military",
+   "dataset": "local_dataset_003",
+   "source_volume": "local_source_003]_vol46",
+   "clips_embedded": 150,
+   "tightness": 0.8697,
+   "spread": 0.0498,
+   "ecapa": 0.6386,
+   "final_loss": 4.224999701976776
+  },
+  {
+   "adapter": "warm_baritone_40s_m_scifi",
+   "dataset": "local_dataset_038",
+   "source_volume": "local_volume_source_038]",
+   "clips_embedded": 150,
+   "tightness": 0.8606,
+   "spread": 0.0646,
+   "ecapa": 0.6929,
+   "final_loss": 4.172542173332638
+  },
+  {
+   "adapter": "warm_baritone_50s_m",
+   "dataset": "local_dataset_021",
+   "source_volume": "local_source_019]_vol08",
+   "clips_embedded": 150,
+   "tightness": 0.8942,
+   "spread": 0.0582,
+   "ecapa": 0.7312,
+   "final_loss": 4.248555703957876
+  },
+  {
+   "adapter": "warm_baritone_50s_m_gothic",
+   "dataset": "local_dataset_074",
+   "source_volume": "local_source_041]_vol30",
+   "clips_embedded": 150,
+   "tightness": 0.6146,
+   "spread": 0.1189,
+   "ecapa": 0.4325,
+   "final_loss": 4.217012431886461
+  },
+  {
+   "adapter": "warm_bass_50s_m_fantasy",
+   "dataset": "local_dataset_004",
+   "source_volume": "local_book_d_pair_vol02.zip",
+   "clips_embedded": 150,
+   "tightness": 0.8858,
+   "spread": 0.0435,
+   "ecapa": 0.6915,
+   "final_loss": 4.100507573286692
+  },
+  {
+   "adapter": "warm_mezzo_20s_f_anime",
+   "dataset": "local_dataset_040",
+   "source_volume": "local_book_g_pair_vol11.zip",
+   "clips_embedded": 150,
+   "tightness": 0.9139,
+   "spread": 0.0219,
+   "ecapa": 0.6625,
+   "final_loss": 4.061419423421224
+  },
+  {
+   "adapter": "warm_mezzo_30s_f",
+   "dataset": "local_dataset_027",
+   "source_volume": "local_source_024_vol14.zip",
+   "clips_embedded": 150,
+   "tightness": 0.8968,
+   "spread": 0.0348,
+   "ecapa": 0.6771,
+   "final_loss": 4.038728235827552
+  },
+  {
+   "adapter": "warm_mezzo_30s_f_fantasy_1",
+   "dataset": "local_dataset_007",
+   "source_volume": "local_source_002]_vol05",
+   "clips_embedded": 150,
+   "tightness": 0.8597,
+   "spread": 0.0444,
+   "ecapa": 0.6452,
+   "final_loss": 4.049729478359223
+  },
+  {
+   "adapter": "warm_mezzo_30s_f_fantasy_2",
+   "dataset": "local_dataset_020",
+   "source_volume": "local_source_002]_vol49",
+   "clips_embedded": 150,
+   "tightness": 0.7798,
+   "spread": 0.0718,
+   "ecapa": 0.4801,
+   "final_loss": 4.112989340888129
+  },
+  {
+   "adapter": "warm_tenor_20s_m",
+   "dataset": "local_dataset_059",
+   "source_volume": "local_source_046_vol02",
+   "clips_embedded": 150,
+   "tightness": 0.6887,
+   "spread": 0.1387,
+   "ecapa": 0.6568,
+   "final_loss": 4.12567604250378
+  },
+  {
+   "adapter": "warm_tenor_20s_m_scifi",
+   "dataset": "local_dataset_075",
+   "source_volume": "local_book_e_pair_vol01.zip",
+   "clips_embedded": 150,
+   "tightness": 0.655,
+   "spread": 0.2051,
+   "ecapa": 0.5287,
+   "final_loss": 4.097733569145203
+  },
+  {
+   "adapter": "warm_tenor_25s_m_military",
+   "dataset": "local_dataset_054",
+   "source_volume": "local_source_045_vol02",
+   "clips_embedded": 150,
+   "tightness": 0.8419,
+   "spread": 0.056,
+   "ecapa": 0.6236,
+   "final_loss": 4.18122804429796
+  },
+  {
+   "adapter": "warm_tenor_30s_m_1",
+   "dataset": "local_dataset_015",
+   "source_volume": "local_source_014]_vol04",
+   "clips_embedded": 150,
+   "tightness": 0.9054,
+   "spread": 0.0388,
+   "ecapa": 0.7017,
+   "final_loss": 4.336548882060581
+  },
+  {
+   "adapter": "warm_tenor_30s_m_2",
+   "dataset": "local_dataset_025",
+   "source_volume": "local_source_023]_vol09",
+   "clips_embedded": 150,
+   "tightness": 0.8768,
+   "spread": 0.0439,
+   "ecapa": 0.6124,
+   "final_loss": 4.028354522917006
+  },
+  {
+   "adapter": "warm_tenor_30s_m_gothic",
+   "dataset": "local_dataset_047",
+   "source_volume": "local_source_041]_vol17",
+   "clips_embedded": 150,
+   "tightness": 0.8994,
+   "spread": 0.0306,
+   "ecapa": 0.6316,
+   "final_loss": 4.205992811255985
+  }
+ ],
+ "provenance": {
+  "script": "dataset_tone_spread.py",
+  "written": "2026-09-04T18:15:28",
+  "host": "mitch-linux",
+  "git": {
+   "commit": "589733acf92bfccd074df0ebf96ab9108418fef4",
+   "branch": "agent/dataset-tone-spread-20260904",
+   "dirty": true,
+   "modified_tracked_files": null,
+   "untracked_harness_files": [
+    "app/experiments/dataset_tone_spread.py"
+   ],
+   "harness_sha256": "9ed8456aa0015389f015fac3eadd80e2eca88b1043c9375453ff7f049379c3c6"
+  },
+  "args": {
+   "error": "vars() argument must have __dict__ attribute"
+  }
+ }
+}
