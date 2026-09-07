@@ -1,0 +1,480 @@
+{
+  "books": {
+    "local_tag_04": {
+      "n": 88,
+      "base": 61.36363636363637,
+      "tuned": 68.18181818181817,
+      "delta": 6.8181818181818175,
+      "repaired": 16,
+      "broken": 10,
+      "p": 0.32693958282471036
+    },
+    "local_series_0016": {
+      "n": 133,
+      "base": 51.127819548872175,
+      "tuned": 61.65413533834586,
+      "delta": 10.526315789473683,
+      "repaired": 29,
+      "broken": 15,
+      "p": 0.04876676590447507
+    }
+  },
+  "pooled": {
+    "n": 221,
+    "base": 55.203619909502265,
+    "tuned": 64.25339366515837,
+    "delta": 9.049773755656108,
+    "repaired": 45,
+    "broken": 25,
+    "p": 0.022462895492508777
+  },
+  "mismatched_prompts": [
+    [
+      "local_series_0016",
+      "local_series_0016:local_series_0016-00370"
+    ],
+    [
+      "local_series_0016",
+      "local_series_0016:local_series_0016-01051"
+    ]
+  ],
+  "unknown_prompts": [
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00017"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00068"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00078"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00141"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00147"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00214"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00342"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00343"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00359"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00377"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00389"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00435"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00446"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00488"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00490"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00501"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00505"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00535"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00557"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00578"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00586"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00648"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00656"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00663"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00728"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00763"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00799"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00808"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00817"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00842"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00879"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00887"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00976"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00978"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00980"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00985"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-00997"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01010"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01093"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01111"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01140"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01157"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01176"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01213"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01292"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01310"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01315"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01327"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01333"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01355"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01361"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01387"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01421"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01450"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01478"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01484"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01531"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01539"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01560"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01568"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01570"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01635"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01673"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01716"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01794"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01797"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01805"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01828"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01836"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01921"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01948"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-01986"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02064"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02082"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02156"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02158"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02186"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02194"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02282"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02283"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02316"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02351"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02363"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02371"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02393"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02401"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02516"
+    ],
+    [
+      "local_tag_04",
+      "local_tag_04:local_tag_04-02525"
+    ],
+    [
+      "local_series_0016",
+      "local_series_0016:local_series_0016-00539"
+    ],
+    [
+      "local_series_0016",
+      "local_series_0016:local_series_0016-00546"
+    ],
+    [
+      "local_series_0016",
+      "local_series_0016:local_series_0016-00551"
+    ],
+    [
+      "local_series_0016",
+      "local_series_0016:local_series_0016-00552"
+    ],
+    [
+      "local_series_0016",
+      "local_series_0016:local_series_0016-00558"
+    ],
+    [
+      "local_series_0016",
+      "local_series_0016:local_series_0016-00818"
+    ],
+    [
+      "local_series_0016",
+      "local_series_0016:local_series_0016-00887"
+    ],
+    [
+      "local_series_0016",
+      "local_series_0016:local_series_0016-00895"
+    ],
+    [
+      "local_series_0016",
+      "local_series_0016:local_series_0016-01658"
+    ],
+    [
+      "local_series_0016",
+      "local_series_0016:local_series_0016-01976"
+    ]
+  ],
+  "pooled_matched_only": {
+    "n": 121,
+    "base": 54.54545454545454,
+    "tuned": 65.28925619834712,
+    "delta": 10.743801652892563,
+    "repaired": 26,
+    "broken": 13,
+    "p": 0.053251914097927615
+  },
+  "excluded_rows_alone": {
+    "n": 100,
+    "base": 56.00000000000001,
+    "tuned": 63.0,
+    "delta": 7.000000000000001,
+    "repaired": 19,
+    "broken": 12,
+    "p": 0.2810415150597675
+  },
+  "provenance": {
+    "script": "paired_arm_check.py",
+    "written": "2026-09-07T09:57:29",
+    "host": "mitch-linux",
+    "git": {
+      "commit": "7b4ec45729fa8c1585e683ec5b12e04ba3e5f447",
+      "branch": "paired-arm-check",
+      "dirty": true,
+      "modified_tracked_files": null,
+      "untracked_harness_files": [
+        "app/experiments/paired_arm_check.py",
+        "app/tests/test_paired_arm_check.py"
+      ],
+      "harness_sha256": "590f16ace10a1e575b123ec05c5ed261185e6dee1320a18e7196cc712f22a09e"
+    },
+    "args": {
+      "artifacts": [
+        "ab_test_runtime/evidence_20260907/distill_eval__qwen3-14b-lr2e4_r16-h100-20260901.json",
+        "ab_test_runtime/evidence_20260907/distill_eval__qwen3-14b-lr2e4_r16-local_series_0016-h100-20260904b.json"
+      ],
+      "arms": [
+        "base",
+        "tuned"
+      ],
+      "out": "ab_test_runtime/experiments/paired_arm_check__lr2e4_r16_20260907.json"
+    }
+  }
+}
