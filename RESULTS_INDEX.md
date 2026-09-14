@@ -1,6 +1,6 @@
 # Results index
 
-Generated 2026-09-14 from `ab_test_runtime/experiments/` — 1618 artifacts, 1731 arms.
+Generated 2026-09-14 from `ab_test_runtime/experiments/` — 1623 artifacts, 1731 arms.
 
 Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_index.csv`.
 
@@ -1997,6 +1997,11 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `baseline_heldout__warm_baritone_30s_m_scifi.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `blinded_listening.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `blinded_listening_ratings.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `boundary_conflict__local_book_b_alt_pair_vol01.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `boundary_conflict__local_source_024_vol01.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `boundary_conflict__local_book_d_pair_vol01.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `boundary_conflict__local_source_022_vol01.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `boundary_conflict__local_source_015_vol01.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `candidate_restriction.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `candidate_scoring_feasibility.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `candidate_scoring_feasibility__endpoint.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |

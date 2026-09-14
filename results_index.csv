@@ -127,6 +127,11 @@ because_production__qwen__qwen3-14b.json,exploratory,git+naming,no,because_produ
 blinded_listening.json,supported_structure,git+naming,no,blinded_listening.py,6cccebc0,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
 blinded_listening_ratings.json,exploratory,git+naming,no,blinded_listening.py,8b7b6b91,7.1,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results
 booknlp_baseline__pdnc_prideandprejudice.json,exploratory,git+naming,no,booknlp_baseline.py,83f9cb33,,,booknlp_baseline,?,booknlp-big,local-lmstudio,,lmstudio,,,f16?,booknlp,1226,665,54.2,None,,,,,,
+boundary_conflict__local_book_b_alt_pair_vol01.json,supported_structure,provenance,yes,,,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
+boundary_conflict__local_source_024_vol01.json,supported_structure,provenance,yes,,,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
+boundary_conflict__local_book_d_pair_vol01.json,supported_structure,provenance,yes,,,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
+boundary_conflict__local_source_022_vol01.json,supported_structure,provenance,yes,,,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
+boundary_conflict__local_source_015_vol01.json,supported_structure,provenance,yes,,,,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
 candidate_id__qwen__qwen3-14b.json,historical_only,git+naming,no,candidate_id.py,b79bb096,,,candidate_id,local_series_0016,qwen/qwen3-14b,local-lmstudio,mitch-linux,lmstudio,16384,1,f16?,id,147,52,35.4,ok,False,53299de7,68.3,07-26 20:39,http://localhost:1234/v1,
 candidate_id__qwen__qwen3-14b.json,historical_only,git+naming,no,candidate_id.py,b79bb096,,,candidate_id,local_series_0016,qwen/qwen3-14b,local-lmstudio,mitch-linux,lmstudio,16384,1,f16?,name,147,72,49.0,ok,False,53299de7,68.3,07-26 20:39,http://localhost:1234/v1,
 candidate_restriction.json,supported_structure,provenance,yes,,,1.1,,,,,,,,,,,,,,,,,,,,,NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly
