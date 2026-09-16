@@ -100,6 +100,14 @@ gets the wrong voice, and no amount of TTS quality repairs it.
 | local_series_0016 | 72.9% | 74.8% | 1.9 |
 | local_series_053 | 69.1% | 69.8% | 0.7 |
 
+**Target met by the shipped Muse arm, 2026-09-15.** A four-book Muse-Glimmer-30B
+base run with reasoning-low, the product window, and JSON-schema output scored
+**623/768 (81.1%)**, with no unanswered rows. Per-book results were local_series_0103
+332/385 (86.2%), local_tag_04 63/88 (71.6%), local_series_0016 106/133 (79.7%), and
+local_series_053 122/162 (75.3%). This is a measured four-book result under a
+single harness and closes the 75% accuracy target for 1.1; the older Qwen table
+above remains for historical comparison.
+
 **New held-out LoRA evidence, 2026-08-24.** The
 `adapter_author_heldout_balanced` adapter scores **302/385 (78.4%)** on the
 scoreable local_series_0103 hard-subset lines, against **245/385 (63.6%)** for the
