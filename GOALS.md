@@ -72,634 +72,6 @@ itself is unknown, the goal says so rather than inventing a number.
 The core task. Everything downstream inherits its errors: a misattributed line
 gets the wrong voice, and no amount of TTS quality repairs it.
 
-### 1.1 Accuracy on the four annotated books
-
-> **What this is.** The app reads a novel and decides, line by line, which
-> character is speaking. This measures how often it gets that right.
->
-> **Why it matters.** This is the decision the whole app rests on. If a line is
-> credited to the wrong character, it gets read in the wrong character's voice.
-> A listener hears the villain speaking in the heroine's voice and the scene
-> falls apart — and no amount of beautiful narration fixes it, because the
-> mistake happened before a single word was spoken aloud.
->
-> **Why 75% is reachable.** The app can run on a small model on your own
-> machine, or a very large one rented in the cloud. The big cloud model is
-> better — but only by about two points. Two of the four books already clear
-> 75% locally. We are asking the local model to do what it nearly does already,
-> not to make a leap.
-
-**Metric** — percent of gold-labelled lines assigned the correct speaker.
-**Probe** — `app/experiments/` arms, aggregated in `results_index.csv`.
-**Current** — best local arm per book, 616 scored arm rows:
-
-| book | best local (qwen3-14b) | best cloud (llama-3.3-70b) | gap |
-|---|---|---|---|
-| local_series_0103 | 84.4% | 86.8% | 2.4 |
-| local_tag_04 | 81.5% | 82.6% | 1.1 |
-| local_series_0016 | 72.9% | 74.8% | 1.9 |
-| local_series_053 | 69.1% | 69.8% | 0.7 |
-
-**Target met by the shipped Muse arm, 2026-09-15.** A four-book Muse-Glimmer-30B
-base run with reasoning-low, the product window, and JSON-schema output scored
-**623/768 (81.1%)**, with no unanswered rows. Per-book results were local_series_0103
-332/385 (86.2%), local_tag_04 63/88 (71.6%), local_series_0016 106/133 (79.7%), and
-local_series_053 122/162 (75.3%). This is a measured four-book result under a
-single harness and closes the 75% accuracy target for 1.1; the older Qwen table
-above remains for historical comparison.
-
-**The prompt family and two new bases, 2026-09-17/18.** With the
-`michel2_full` prompt (`app/attribution_prompt_variants.py`; a system prompt
-with a minor-speaker rule, the window as a marked passage with the previous
-window's speakers, and 2,000 characters of surrounding text before and after)
-and reasoning low, the same 768 rows under one harness read: Qwen3.8-27B
-UD-Q4_K_M **89.8** (`michel2` **90.9**, the best local number on record;
-local_series_0103 94.3, local_tag_04 88.6, local_series_0016 88.7, local_series_053 85.8),
-Qwen3.6-35B-A3B UD-Q4_K_XL **89.6**, its 13.2 GB IQ3_XXS quant **88.0** and
-its 10.0 GB IQ1_M **85.0**, Qwen3-14B **82.0** (from 66 under the shipped
-prompt), Muse-Glimmer-30B unchanged at 81.5 (its michel2 cells are queued);
-DeepSeek v4-pro, the cloud ceiling, **94.9** thinking off and **95.4**
-thinking low. Every one of these clears 75% on every book except the two
-5 GB models (Qwen3.5-9B 71.9, Qwen3-8B 71.7, both under 50% on
-local_series_053). Artifacts
-`lora_serving_eval__{qwen38-27b-q4km,qwen36-35b-a3b-*,qwen3-14b-*,deepseek-v4-pro-api-cleangold-*}-*-20260917.json`;
-the full grid is RECIPES "Prompt variants × bases". These are base models
-with no adapter; the shipped default is still Muse + the shipped prompt
-because Muse is the one base on which the family has not yet been measured
-(see 1.3 for the held-out check on the same prompt).
-
-**New held-out LoRA evidence, 2026-08-24.** The
-`adapter_author_heldout_balanced` adapter scores **302/385 (78.4%)** on the
-scoreable local_series_0103 hard-subset lines, against **245/385 (63.6%)** for the
-base model in the same run (`lora_serving_eval__new-author_heldout_balanced-local_series_0103.json`).
-local_series_0103 was not part of its twenty-novel PDNC training set. This clears the
-75% target for this one book under this new arm, but it does not close 1.1:
-the adapter has not yet been measured on local_tag_04, local_series_0016 or
-local_series_053 under the same harness. The hard-subset score is not directly
-comparable to a whole-book PDNC score.
-
-#### The wide context arrived, and it is worth 12.7 points — 2026-08-21
-
-`two_stage_attribution_w3200.json`, 2,494 PDNC rows, the window widened from
-400 to 3,200 characters as [[Rule 1.3]]'s context audit indicated:
-
-| quote type | n | accuracy |
-|---|---|---|
-| Anaphoric | 723 | **71.2%** |
-| Explicit | 543 | 64.5% |
-| Implicit | 1228 | 62.9% |
-| **overall** | **2494** | **65.6%** |
-
-Against the 52.9% this document records for Explicit at the old window, that is
-**+11.6 points on Explicit** and 65.6% overall. The ordering is strange in a way
-worth following: **Anaphoric now outscores Explicit**, though Explicit names the
-speaker beside the line and should be the easy case.
-
-> This paragraph used to add "still far from the 99.3% the field reports on
-> Explicit". That comparison is withdrawn. The 99.3% is measured with GOLD
-> character mentions and the gold character list, which resolves for free what
-> our arm must infer, and the authors call the setting unrealistic themselves.
-> `external_comparability.json` records every external number this project
-> cites with the protocol behind it; of seven, one transfers — Elson's .99,
-> which we reproduced ourselves at **.9899** on the same pattern in our own
-> data. The clearest warning is a single paper reporting zero-shot GPT-3.5 at
-> **10.9%** on one corpus and **70.1%** on another, sixty points apart from
-> protocol alone.
-
-**The remaining error is mostly selection.** The gold speaker is in the
-candidate roster for **100%** of rows, and the model answers something else on
-857 of them.
-
-> "Nothing is missing from the prompt" was too strong, and is corrected here.
-> For quotations split by narration — `"Bah!" said Scrooge, "Humbug!"`, 31.3%
-> of PDNC — the attribution sat between the parts and reached neither context,
-> so among Explicit rows the annotator's own referring expression was absent
-> from everything the model saw **69.1%** of the time against 1.6% for
-> single-part quotes, costing 11.0 points. Fixed in #385; the fixtures now
-> carry `inner_narration` and the prompt can show it. What remains after that
-> is selection: single-part Explicit rows have the evidence 98.4% of the time
-> and still score .717.
-
-#### Context stops paying after 3,200 characters — 2026-09-06
-
-The window that bought +11.6 points on Explicit does not keep buying. Two more
-widenings, each scored against w3200 **on the identical quotations** rather
-than on its own row count:
-
-| window | n (paired) | accuracy | change | moved | McNemar |
-|---|---|---|---|---|---|
-| w3200 | 600 | 64.8% | — | — | — |
-| w8000 | 600 | 60.5% | **-4.3 pts** | +41 / -67 | p = 0.016 |
-| w16000 | 600 | 56.8% | **-8.0 pts** | +56 / -104 | p = 0.0002 |
-
-Both losses are significant and the damage scales with the window, so this is
-not noise around a plateau: **more context actively hurts.** Whatever the model
-gains from a wider window it more than loses to the distraction of it.
-
-The pairing is the whole result and was nearly missed. The sweep ran under the
-default `--limit 200` per fixture, so the raw files hold 600 rows against
-w3200's 2,494; comparing the summary percentages would have compared different
-quotations at different windows and measured mostly which subset each arm drew.
-The join is on quotation id after stripping the window from the fixture name,
-which is the only reason these are 600 paired differences rather than two
-independent samples.
-
-This closes the "widen it further" branch of [[Rule 1.3]]'s context audit and
-agrees with the earlier per-book finding that widening w1->w4 was
-book-dependent rather than a fix (**-5.0 on local_series_0016**). Supply is not the
-binding constraint; [[attribution_selection_not_recall]] says the roster
-already holds the right name 85% of the time and the model picks it 29.9%.
-
-#### Every published PDNC number is measured with the alias oracle — 2026-09-06
-
-The literature search that produced the LLaMa3 entry named ONE difference that
-was not an oracle, and it has now been tested and refuted:
-
-> *"the difference that is NOT an oracle is context width - they use 4096
-> tokens (~16k characters) where our widest tested window is 3,200"*
-
-That was the actionable half of the 0.906 comparison. The sweep above widened
-the window exactly as indicated and **lost** 4.3 points at w8000 and 8.0 at
-w16000. The lead is closed, and reading further wins into "just widen it like
-the paper did" is closed with it.
-
-It is closed twice over, because the current state of the art reports the same
-thing from the other direction: `Fast and Accurate Quotation Attribution in
-Literary Texts` (arXiv 2608.02359) measures 500 -> 2000 tokens as worth **+1.8
-points overall** (92.7% -> 94.5%). Two independent measurements now say context
-width is not where attribution accuracy is won.
-
-**THE COMPARISON WAS THE WRONG WAY UP.** That paper states plainly that systems
-on this benchmark access "the gold-labelled character list both at training and
-evaluation time", and calls the setting "slightly unrealistic". So 0.906 and
-0.945 alike are measured with the roster handed over — and 1.2 measured that
-the roster is precisely the half we fail at, holding the right name 85% of the
-time while the model picks it 29.9%.
-
-The one PDNC number published END TO END, where the system builds its own
-character list, is **BookNLP-OG at 0.40** (arXiv 2307.03734, Table 3).
-
-| system | PDNC accuracy | builds its own roster |
-|---|---|---|
-| BookNLP-OG | 0.40 | **yes** |
-| **ours, w3200** | **0.656** | **yes** |
-| BookNLP+ (coref mentions matched to the gold list) | 0.78 | no |
-| Llama-3 8b, gold alias map in the prompt | 0.906 | no |
-| ModernBERT joint scoring, gold list at train and test | 0.945 | no |
-
-**We are not 25 points behind the state of the art; we are 25 points above the
-only comparable published result.** Every figure this document has treated as a
-target is measured on a different task. `external_comparability.json` now
-records which is which, and the honest sentence is that no published number
-exists for the setting this project actually runs, apart from BookNLP-OG's.
-
-**What survives as an actionable lead.** One method effect in that paper is not
-about the oracle: **coreference-derived candidate mentions beat alias-only
-candidates by +12 points on NON-EXPLICIT quotes**, and the 0.40 -> 0.78 jump
-between BookNLP-OG and BookNLP+ is the same intervention measured end to end
-against filtered. That is a candidate-SET change, not a context or prompt
-change, and it points at exactly what
-[[attribution_selection_not_recall]] measured here: supply is not the problem,
-selection is. It is the first externally-supported lead this goal has had that
-is not already known to fail.
-
-#### Restricting the candidate set: 74 names to 8, for 7.3 points of recall — 2026-09-06
-
-The surviving lead from that comparison is a candidate-SET change, so the first
-question is what narrowing COSTS. A speaker who falls out of the set cannot be
-recovered by better selection, and that ceiling is measurable offline without
-spending a single LLM call:
-
-| rule | median candidates | recall |
-|---|---|---|
-| full roster (what runs today) | 74 | 100.0% |
-| named anywhere in the book | 61 | 100.0% |
-| **named in this quote's own context** | **8** | **92.7%** |
-
-A **9x** reduction in the choice space for **7.3 points** of recall. The roster
-carries 74 characters where only 27 ever speak, so most of what is being
-offered is people who are never the answer.
-
-**The threshold is registered before the run.** Today's arm reads 0.656 over
-these 2,494 rows with all 74 candidates offered. The restricted run only wins
-if it picks correctly on more than **70.7%** of the rows it retains — that is
-0.656 divided by the 92.7% recall, and it is what the comparison must beat to
-mean anything.
-
-**This does not predict that selection improves.** Recall is a ceiling, not a
-forecast: a smaller list with the answer still in it is a necessary condition
-for the intervention to work and not a sufficient one. What makes it worth
-running is that [[attribution_selection_not_recall]] already measured the
-failure as selection rather than supply — the roster holds the right name and
-the model does not pick it — and this is the only lever the literature credits
-that we have not tried.
-
-**A first version of this measurement reported 7.3 points as 84.5**, because it
-keyed alias groups on `group[0]`, which `roster_lines`' own docstring warns is
-NOT the canonical name — so `expected_speaker` never matched and the rule
-looked unusable. It was reported as a dead end before it was checked against
-the resolution the pipeline actually uses. [[Rule 21]] again, and the cheapest
-possible instance of it: the correct number was one function call away.
-
-**Evidence** — `candidate_restriction.json`.
-
-#### An unanswered row is not a wrong one, and it was hiding the rank effect — 2026-09-06
-
-The rank ladder was read from raw accuracy, which scores a row the model left
-blank as a row it got wrong. Between 26 and 52 of 383 rows per run are blank,
-and separating the two changes both the size and the stability of the effect:
-
-| rank | seed | Δ raw | blanks | Δ conditional |
-|---|---|---|---|---|
-| r8 | 20260904 | +2.1 | 26 | +1.2 |
-| r8 | 20260905 | +1.3 | 30 | +1.0 |
-| r8 | 20260906 | −0.5 | 30 | −1.0 |
-| r16 | 20260904 | +1.3 | 43 | +3.0 |
-| r16 | 20260905 | +4.2 | 29 | +3.9 |
-| r16 | 20260906 | +2.1 | 36 | +2.8 |
-| r32 | 20260904 | +4.2 | 52 | **+7.9** |
-
-**The seed sensitivity was mostly compliance noise.** r16 reads +1.3 / +4.2 /
-+2.1 raw — a three-point swing that looked like instability and prompted a
-third seed. Conditionally it reads **+3.0 / +3.9 / +2.8**, a third of the
-spread, from the same three runs. A dose-response also appears that the raw
-numbers do not show: r8 about 0, r16 about +3, r32 about +8.
-
-**And the r32-vs-r16 comparison changes verdict.** On the shared seed:
-
-    raw, blanks scored wrong        +26/-15   +2.87 pts   p = 0.117
-    rows both models answered       +24/-10   +4.29 pts   p = 0.024
-
-**The obvious confound was tested and does not hold.** If r32 were declining
-the hard rows, conditioning would flatter it — but the base model scores
-**50.0%** on the 14 rows r32 left blank against **48.6%** across all 383, so
-they are of average difficulty. r16 scored 35.7% on them, so r32 is skipping
-rows r16 mostly got wrong anyway.
-
-So rank 32 is better at attribution AND worse at answering, and pooling the two
-into one number cost the comparison its significance. **r32 remains a single
-seed**; the ordering is suggestive, not settled. The 52 blanks (13.6%) are a
-decoding or prompt-format defect with its own fix, and are the same class of
-thing the artifact guard now refuses to record as a score.
-
-**Evidence** — `distill_eval__rank-seed-control-{r8,r16,r32}-seed*.json`.
-
-**Evidence** — `external_comparability.json`; arXiv 2608.02359, 2307.03734,
-2406.11380.
-
-**Evidence** — `two_stage_attribution_w8000.json`,
-`two_stage_attribution_w16000.json`, both paired against
-`two_stage_attribution_w3200.json`.
-
-
-#### A refinement layer was tried on that gap. All three constraints lose.
-
-DiLA (KDD '26) proposes LLM-proposes-then-constraint-repairs, and the shape
-fits: every error above is a pick the roster already contained.
-`constraint_refine.py` tests three constraints, each applied **alone** and
-paired against the model's own output on identical rows — a pass with
-interacting rules that improved the total would not say which rule earned it.
-
-| constraint | changed | accuracy | fixed / broke | McNemar |
-|---|---|---|---|---|
-| baseline (the model) | — | **65.6%** | — | — |
-| roster repair | 9 | 65.8% | 4 / 0 | 0.125 |
-| alternation | 815 | 54.3% | 190 / 472 | 1.3e-28 |
-| adjacency, last 120 chars | 863 | 49.9% | 85 / 478 | 2.2e-67 |
-| adjacency, last 400 chars | 1734 | 34.1% | 167 / 953 | 4.1e-134 |
-| adjacency, full 3200 | 2258 | **17.8%** | 135 / 1327 | 2.0e-246 |
-
-**The most useful number here is 49.9%.** That is the best hand-rolled
-proximity baseline — take the roster character named nearest before the quote —
-and the model beats it by **15.7 points**. Whatever the model is doing, it is
-not nearest-mention matching, and the 34.4% selection gap will not be closed by
-positional rules. This is evidence *for* the arm, arrived at while trying to
-improve it.
-
-**Alternation fails for a measurable reason**: the model gives consecutive
-quotes the same speaker 1,010 times and is right on **53.9%** of them. These
-novels have long single-speaker runs, so the rule overwrites a majority-correct
-decision.
-
-**Roster repair is free but unproven.** Only 19 predictions fall outside the
-roster at all — all misspellings, `MR. DARYY` for `MR. DARCY` — and repairing
-them to the nearest roster member fixed 4 and broke 0. Never harmful, worth
-0.2 points, and at n=9 changes not significant. Worth wiring in as hygiene, not
-as a result.
-
-**What this does not close.** Hand-specified constraints lose; it says nothing
-about learned or soft ones, which is what DiLA actually builds. The finding is
-narrower and firmer: the selection gap is not positional.
-
-**The first version of the adjacency rule fired 15 times in 2,494 rows** — it
-required exactly one roster name in `prev_context`, which is 3,200 characters
-and typically holds four or five. Reporting "no separation" on 15 rows would
-have been a statement about the rule's rarity dressed as a result.
-
-#### HALF THE LIGHT-NOVEL GOLD WAS MISSING FROM ALMOST EVERY RUN — 2026-09-06
-
-The four annotated Japanese light novels hold 793 gold rows and **`local_series_0103`
-is 396 of them**. It appears in **4 of 85** artifacts:
-
-| book | gold rows | artifacts it appears in |
-|---|---:|---:|
-| `local_series_0103` | **396** | **4** |
-| `local_series_053` | 162 | 63 |
-| `local_series_0016` | 136 | 62 |
-| `local_tag_04` | 99 | 74 |
-
-Every one of the 54 three-book artifacts omits the same book. Only three cover
-all four, and all three are from 2026-08-23.
-
-**So the per-book tables, the adapter rankings and the "Qwen3.8 adapters are a
-null" verdict were computed on half the corpus** — and on the harder half.
-`local_series_0103`'s base arm reads **89.1%** against 68-75% for the other three, so
-adding it raises any pooled figure for reasons that have nothing to do with
-method, and a table mixing three-book and four-book artifacts is comparing two
-corpora rather than two methods.
-
-A three-book artifact is not invalid; it measured what it measured. The defect
-is reading it as a light-novel result, which is a claim about the corpus rather
-than about the file.
-
-**The equal-coverage fix has taken.** All three in-flight cloud runs pass
-`--books local_series_0103 local_tag_04 local_series_0016 local_series_053`, so results from here
-are on the full set. They will not be comparable to the 54 historical ones.
-
-**What this makes a backlog item, and what it does not.** Re-running all ~50
-adapters is not worth it - most were exploratory arms nobody will act on. What
-should be re-run at four books is the handful current conclusions rest on: the
-`nf4_speaker_longcontext_tophalf` family and whichever rank settles out of the
-seed comparison. Until then, **this goal's per-book target is measured against
-three books**, and two of four clearing 75% is a statement about those three.
-
-**Evidence** — `light_novel_coverage.json`, which reports coverage and
-deliberately no accuracy: a table pairing the two corpora is the error the
-audit exists to surface.
-
-**Target — every book ≥ 75% on the local model.** Two of four already clear it;
-local_series_053 needs +5.9 and local_series_0016 +2.1.
-
-#### local_tag_04's row is measured on a CORRUPT source and is not comparable
-
-Found 2026-08-19. The `local_tag_04` text every arm in that row read holds **6,662
-U+FFFD replacement characters** (1.4% of the file, against a 0.5% gate) and
-**zero quote marks of any kind** — the encoding damage removed them. The book
-was being attributed with the single strongest dialogue cue absent from the
-page.
-
-Re-extracted from the user's own EPUB it comes back with **0 replacement
-characters and 1,375 spoken spans**, and on that clean text it attributes
-*better than any other book in the corpus*: 11.1% of dialogue left with the
-narrator, 97.1% token recall.
-
-So 81.5% is not local_tag_04's accuracy. It is the accuracy of a method reading a
-damaged copy, and the direction of the error is known (the clean text is
-easier) but its size is not. **32 artifacts** rest on the corrupt file. Until
-they are replayed, treat this row as withdrawn rather than as evidence either
-way, and do not average it into a cross-book claim.
-
-**Why not higher.** Setting it at 90% would be asking for something nothing has
-reached on any book by any method.
-
-**The honest caveat.** Median across all 616 arms is 46–67% depending on the
-book. The best arm is not the shipped arm, and the spread between books (69.1
-to 84.4 on the same method) is larger than the spread between most methods.
-Book identity dominates — some novels are simply harder than others, and a
-result from one book does not transfer to the next.
-
-#### These numbers are measured on the HARD SUBSET, and understate real accuracy
-
-The light-novel gold says how it was drawn: *"Sampled uniformly from spoken,
-**non-deterministic**, textually unique segments."* Lines the deterministic
-namer already resolves — the ordinary `"…," said Haruhiro` case — were
-**excluded before sampling**. Every light-novel accuracy in this document is
-therefore conditional on *the line being hard enough that the cheap path
-failed*, not on a representative page of the book.
-
-The PDNC evaluation does not filter that way: it takes `entries[:limit]`
-straight off the fixture. Which is why the same base model, on human-annotated
-gold, scores far higher there:
-
-| set | gold labelled by | sampling | base model |
-|---|---|---|---|
-| PDNC Pride and Prejudice | humans (published corpus) | first N, unfiltered | **80.5%** |
-| PDNC The Awakening | humans | first N, unfiltered | **86.0%** |
-| PDNC The Sign of the Four | humans | first N, unfiltered | **80.5%** |
-| four light novels | two frontier models | hard subset only | 46–67% median |
-
-**Do not read that gap as genre difficulty, and do not read it as the
-LLM-judged gold being wrong.** It is mostly the sampling. Comparing a
-hard-subset score against a whole-population score and concluding anything
-about the books, the judges, or the language is the exact error this table
-exists to prevent.
-
-Two consequences worth keeping straight:
-
-- **Real-world accuracy on a whole book is higher than goal 1.1's numbers**,
-  because most lines never reach the LLM at all. What 1.1 measures is the part
-  that does.
-- The one comparison that *is* clean: BookNLP, the field-standard tool, scores
-  **54.2%** on PDNC Pride and Prejudice (n=1226) under this harness. That is a
-  ruler from outside this project, on human gold.
-- **The three PDNC books in the table above are the top third of the corpus**
-  (ranks #2, #8 and #9 of 28 — see 1.3). Across the 25 novels nothing here has
-  ever looked at, the same base model scores **71.0%**, not 80.5–86.0%. Quote
-  those three as evidence of what PDNC can look like, never as PDNC's typical
-  difficulty.
-
-**Before any cross-set comparison, harmonise the sampling.** Running every
-method on every book — which is worth doing — will produce nonsense if a hard
-subset is scored against a full set.
-
----
-
-#### The four-book adapter campaign, one harness, three models — 2026-09-11/12
-
-The 2026-08-24 entry above ends with the adapter "not yet measured on local_tag_04,
-local_series_0016 or local_series_053 under the same harness". It now has been, along
-with every other adapter a current conclusion rests on. Between 2026-09-09
-and 2026-09-12 four rented GPUs ran **29 paired evaluations** on the full
-four-book gold (768 rows, equal coverage, the 2026-09-06 fix), all under one
-instrument: `lora_serving_eval_schema_checked_batch1_20260910.py` — llama.cpp
-`build-20260823b`, Q4_K_M base + f16 LoRA, batch 1, temperature 0, a JSON-schema
-grammar on the response, the base and LoRA arms sharing one server and
-differing only by adapter scale. Artifacts are the
-`lora_serving_eval__*-schema-checked-20260911.json` files in
-`ab_test_runtime/experiments/`; each carries the four gold sha256s it was scored
-against. The two `*-gold-verified-20260910` Gemma files are the earlier
-gold-verified harness (its base arm reads 48.3 / 50.7 rather than 45.4 on the
-same books) and are listed separately for that reason.
-
-**Per-book accuracy, LoRA arm, hard subset** (base arm in the first row of each
-model; every adapter below it shares that base run):
-
-| model / adapter | pooled | local_series_0103 | local_tag_04 | local_series_0016 | owari3 |
-|---|---:|---:|---:|---:|---:|
-| **Qwen3-14B** base | 44.3 | 53.8 | 53.4 | 37.6 | 22.2 |
-| mixed (Aug-3 LN+PDNC, 2 ep) seed 1 / seed 2 | 58.3 / **59.2** | 74.0 / 73.5 | 59.1 / 62.5 | 48.9 / 54.1 | 28.4 / 27.8 |
-| longcontext | 55.1 | 68.1 | 61.4 | 49.6 | 25.3 |
-| PDNC-only r16 / r32 | 53.8 / 53.4 | 68.3 / 68.8 | 54.5 / 58.0 | 48.9 / 42.1 | 22.8 / 23.5 |
-| hardcases | 50.9 | 63.1 | 55.7 | 43.6 | 25.3 |
-| **Gemma4-12B (QAT)** base | 45.4 | 54.0 | 53.4 | 39.1 | 25.9 |
-| author-balanced r8 seed 1 / seed 2 | 56.6 / 53.3 | 67.3 / 63.6 | 60.2 / 56.8 | 52.6 / 47.4 | 32.7 / 31.5 |
-| author-balanced r16 | 55.7 | 68.6 | 59.1 | 46.6 | 30.9 |
-| author-balanced r32 lr1e-4 seed 1 / seed 2 | 54.0 / 55.1 | 62.9 / 64.7 | 60.2 / 58.0 | 53.4 / 50.4 | 30.2 / 34.6 |
-| author+task4k 50:50 blend r8 | 57.0 | 69.9 | 54.5 | 54.1 | 30.2 |
-| task4k single-entry, Sep-10 recipe | 55.9 | 68.1 | 58.0 | 54.9 | 26.5 |
-| task4k single-entry, Sep-9 recipe | 50.8 | 59.7 | 52.3 | 50.4 | 29.0 |
-| mixed-r16 (single task4k + 3 sets) seed 1 / seed 2 | 52.0 / 55.6 | 62.6 / 67.5 | 58.0 / 58.0 | 43.6 / 49.6 | 30.2 / 30.9 |
-| longcontext / hardcases | 47.0 / 49.6 | 51.9 / 56.6 | 53.4 / 55.7 | 45.9 / 45.1 | 32.7 / 33.3 |
-| *gold-verified harness:* real-multin / QAT-multin | 57.6 / 57.6 | 67.0 / 67.3 | 58.0 / 58.0 | 56.4 / 52.6 | 35.8 / 38.3 |
-| **Muse-Glimmer-30B (UD-Q3_K_XL)** base, reasoning high / low | 55.6 / 54.2 | 58.7 / 58.4 | 59.1 / 56.8 | 54.1 / 49.6 | 47.5 / 46.3 |
-| longcontext (Sep-9 trainer) | **62.2** | 70.6 | **67.0** | **56.4** | **44.4** |
-| task4k multi-entry, template-fixed | 61.6 | 73.0 | 67.0 | 51.1 | 40.1 |
-| mixed, template-fixed | 59.9 | 69.1 | 62.5 | 51.9 | 43.2 |
-| hardcases, template-fixed | 53.9 | 65.5 | 62.5 | 44.4 | 29.6 |
-| longcontext, template-fixed (258 LoRA rows unanswered) | 42.3 | 55.3 | 38.6 | 30.1 | 23.5 |
-
-Sign test on shared rows: every paired gain of 5.3 points or more has
-p ≤ 2.5e-4; Gemma hardcases (+4.2) is p = 2.7e-3, Gemma longcontext (+1.6)
-p = 0.30, and Muse hardcases (−0.3, +76/−78) is a null. The strict view — shared answered
-rows only, `app/experiments/strict_shared_report.py` — moves no pooled figure
-by more than 0.3 points except Muse longcontext-tplfix, where dropping its 258
-unanswered rows turns −11.8 into +64/−23 on the 510 that remain: the adapter
-answers well when it answers, and fails to answer a third of the time.
-
-**What the numbers say, kept apart from what they measure:**
-
-- **No book reaches 75% on this harness.** The best per-book figures are
-  local_series_0103 74.0 (Qwen mixed), local_tag_04 67.0 (Muse), local_series_0016 56.4 (Muse
-  longcontext, Gemma real-multin), local_series_053 44.4 (Muse longcontext).
-  The "two of four already clear it" line in this goal's target rests on the
-  three-book roster-batched arms from before 2026-09-06. On this instrument
-  the base models read **53.8–58.7** on local_series_0103; in `results_index.csv` the
-  earlier local_series_0103 base arms read 64.4–68.8 (n=385, the 2026-08-23 gold) and
-  one local run 79.7. (The 2026-09-06 coverage note above says local_series_0103's
-  base arm "reads 89.1%"; no artifact in the index carries that number for a
-  base arm — the only 89.1 in this document is the PDNC adapter in 1.3, and
-  the note appears to have picked it up by mistake. Treat that sentence as
-  unsupported.) The gold changed too — 385 scoreable rows then, 396 now — so
-  the 10–15 point drop is some mix of harness and gold, and nobody has yet
-  run the *shipped* attribution path on the current four-book gold to say
-  which instrument is closer to what a listener gets. Until that is done, the
-  target line is a claim about the old instrument, and this table is a claim
-  about the new one. Neither should be quoted as the other.
-- **Seed spread is 1–4 points, and it is not the same for every model.** Two
-  seeds of the same recipe: Qwen mixed 58.3 / 59.2 (0.9 apart), Gemma
-  author-r8 56.6 / 53.3 (3.3), Gemma mixed-r16 52.0 / 55.6 (3.6), Gemma
-  author-r32 54.0 / 55.1 (1.1). A single-seed difference under ~3.5 points
-  between two Gemma adapters is inside seed noise, which puts Gemma's
-  task4k / hardcases / longcontext / author ordering within noise of one
-  another. Qwen's two seeds are tight enough that its adapters can be ranked.
-- **Recipe beat data-shape on Gemma.** task4k trained on the Sep-9 recipe
-  scores 50.8; the identical single-entry file on the Sep-10 recipe (max_len
-  4096, no warmup) scores 55.9. Multi-entry rows (real-multin, 57.6 on the
-  gold-verified harness) are 1.7 above single-entry — inside seed spread — so
-  "multi-entry helps" is not separable from "the recipe changed" on this data.
-- **Muse has the highest absolute accuracy and the smallest adapter lift.**
-  Its base arm is 10 points above the other two untuned (55.6 vs 44.3 / 45.4);
-  its best adapter adds +6.6, Qwen's adds +15.0. Which model "is best"
-  depends on whether the question is the shipped pipeline (Muse, 62.2) or
-  what the adapter contributes (Qwen). It is also a 30B model served at Q3 on
-  a 16 GB card at 26.8 tok/s locally, where Qwen3-14B Q4 runs at ~32.
-- **The "mixed" adapters were three different datasets.** Qwen's is the
-  2026-08-03 light-novel + PDNC set (29 files, 2 epochs, 2048 ctx); Gemma's is
-  single-entry task4k + longcontext + hardcases + author-balanced; Muse's is
-  multi-entry task4k + the same three. A same-data, same-recipe run of all
-  three (19,180 rows, 1 epoch, r16, 4096 ctx, one trainer script) was queued
-  2026-09-12 and is not in this table.
-
-**Three Muse artifacts are in the directory and cannot be scored**, each with
-an ARM_INVALID sidecar beside it saying why (the same convention as the
-2026-09-01 contract-arm invalidation). Sep-9 task4k and Sep-9 hardcases
-returned `{"n": 0, ...}]` — no leading `[` — on all 768 LoRA rows: the
-pre-fix Muse trainer labelled the answer without the template's
-` to=user<|message|>` header, and the schema grammar does *not* force the
-bracket (an earlier note in memory said it did; measured 2026-09-12, it does
-not). Sep-9 longcontext escaped this and is the 62.2 above. Template-fixed
-author-balanced drew an HTTP 500 "output does not match the expected
-peg-native format" from llama-server on every LoRA request — llama.cpp's Muse
-parser, not the adapter's answers. All three keep a valid base arm.
-
-**One instrument defect, fixed for the next campaign, not this one.** The two
-base-arm rows unanswered in every Gemma and Qwen run (`local_series_0103-00194`,
-`local_series_053-02689`) were a window where one spoken line came back
-`NARRATOR`, the validator rejected the whole response, and the harness
-recorded every gold row in the window as failed — including the lines the
-model got right. PR #535 scores such a window row by row and leaves only the
-rejected line unanswered. It changes the harness fingerprint, so it was held
-back until this table was complete rather than mixing two instruments in it.
-
-#### The shipped path on the same gold: the gap between instruments is the window — 2026-09-12
-
-The entry above ends with "nobody has yet run the *shipped* attribution path
-on the current four-book gold to say which instrument is closer to what a
-listener gets." It has now been run, locally, on the RX 9070 XT, and the
-question of what separates the two instruments has an answer.
-
-Three runs, one server, one adapter, the same four gold files (same sha256s as
-the campaign table): `/usr/bin/llama-server` serving the same
-`Qwen3-14B-Q4_K_M.gguf` bytes as the cloud evals, `adapter_mixed.gguf` (the
-Qwen "mixed" seed-1 adapter, 58.3 pooled in the table above), temperature 0,
-reasoning budget 0, the base and LoRA arms toggling the adapter on one server.
-The harness is the in-repo `lora_serving_eval.py`, which drives the app's own
-attribution code — **no JSON-schema grammar** — and its `--batch-size` is the
-number of segmented entries per request, i.e. the window the model sees.
-Batch 25 is the shipped configuration. Batch 1 is the cloud harness's window
-with the grammar removed, so the two runs together separate the window from
-the grammar. Artifacts:
-`lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch25-20260912.json`
-and `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch1-20260912.json`.
-
-| harness | window | grammar | base | mixed adapter | paired lift |
-|---|---:|---|---:|---:|---:|
-| in-repo, **shipped path** | 25 entries | none | **60.9** | **68.8** | +7.8 (+126/−66, p = 1.8e-5) |
-| in-repo | 1 entry | none | 45.7 | 59.5 | +13.8 (+132/−26, p = 2.8e-18) |
-| cloud, schema-checked (table above) | 1 entry | JSON schema | 44.3 | 58.3 | +14.0 |
-
-Per book, shipped path (base / adapter): local_series_0103 72.7 / **82.6**, local_tag_04
-65.9 / 65.9, local_series_0016 54.9 / 69.2, local_series_053 35.2 / 37.0. At batch 1
-the same server reads local_series_0103 53.8 / 74.5, local_tag_04 53.4 / 58.0, local_series_0016
-42.1 / 51.9, local_series_053 25.3 / 30.9. Against the cloud run that is
-identical on local_series_0103's base arm (53.8 both) and within 1.1 points on
-local_tag_04, while local_series_0016 and local_series_053 read 2.5–4.5 points higher
-locally on both arms — the two books where the grammar, the llama.cpp build
-or the harness differ enough to show.
-
-**What the numbers say, kept apart from what they measure:**
-
-- **The 16-point gap between the campaign table and the shipped product is
-  window context, not the grammar.** Measured: shrinking the window from 25
-  entries to 1 costs the base arm 15.2 points and the adapter 9.3; the
-  grammar on top of that costs 1.2–1.4 more, inside what a different
-  llama.cpp build and harness could account for. Every figure in the campaign
-  table is a claim about a model shown one line with prev/next context, which
-  the product never does. The table's *ordering* of adapters is unaffected
-  by this — every adapter there was scored on the same window — but its
-  absolute figures should not be quoted as what a listener gets.
-- **The adapter's lift shrinks when it has context.** +13.8 at batch 1,
-  +7.8 at batch 25. An inference, offered as one: part of what the adapter
-  learned is to compensate for a missing window, so the single-line harness
-  makes every adapter look larger than it is in the product. It is still a
-  real lift on the shipped path, and on the shipped path local_series_0103 with the
-  adapter is the first book to clear 75 on the current gold. That is one of
-  four; the target line's "two of four" still rests on the old gold.
-- **The shipped window has its own failure mode.** At batch 25 the harness
-  hit `max_tokens=2000` truncations on local_series_0016 and local_series_053 and
-  left 24 base / 27 LoRA rows unanswered across the four books, against
-  9 / 6 at batch 1; the strict shared-row view (727 rows) reads 63.3 / 71.5,
-  the same +8.2. local_series_053 took 1,593 s for its base arm at batch 25
-  — the whole batch-1 run of all four books took 13 minutes, the batch-25 run
-  99. Long windows on a hard book cost retries as well as accuracy.
-- **This does not change which model to ship.** One model, one adapter,
-  one seed on the shipped path; nothing here ranks Qwen against Gemma or
-  Muse at batch 25. It says only that the campaign harness under-reads the
-  product by roughly 15 points on the base arm and 9 on the adapter, and
-  that the correction is the window, so a batch-25 rerun of the campaign's
-  top adapters is the comparison that would settle the ranking for the
-  product rather than for the harness.
-
 ### 1.3 Generalisation beyond the four books
 
 > **What this is.** Checking the app works on novels it has never encountered,
@@ -1840,6 +1212,21 @@ points at an input we choose rather than at the method.
 > correct — the trainer just doesn't use it.
 
 **Metric** — adapters whose training set includes their validation split.
+**Audited from the datasets themselves, 2026-09-28**
+(`voice_val_contamination_audit_20260928.json`, `app/experiments/voice_val_audit.py`):
+each shipped adapter's dataset zip found by name or by its stored reference text, and its
+`num_samples` compared with the zip's train/ and val/ counts. Of 75: **50 clean**
+(trained on train/ only), **15 trained on their own val clips** — the 8 known 200-clip
+adapters plus **7 of the 8 smaller datasets whose val handling was unchecked**
+(24 = 22+2, 88 = 80+8, 81 = 73+8, 116 = 105+11, 130 = 117+13, 170 = 153+17, 188 = 170+18),
+**1 with no val split at all** (`warm_baritone_40s_m_gothic`: 2 clips), and 9 whose dataset
+is not on disk (8 at 180, consistent with the split but unverified; 1 at 200). The
+never-run `contamination_20260919.sh` (all 28 jobs refused 2026-09-20, dirty tree) is
+re-queued as `goal27_retrain_20260928.sh`: unseen-volume pairs for the 4 clean retrains that
+passed their gate, tight rebuilds for 4 that failed it, and train-split retrains plus
+unseen pairs for the 7 small datasets. Promotion waits for the owner, through
+`promote_adapters.py --gate-campaign unseen`. `velvety_mezzo_30s_f_gothic` and the 2-clip
+voice need new source data.
 **Current** — every dataset zip splits **180 train / 20 val with zero
 overlap**, and the trainer now uses the split, but the live manifest still
 contains **12 of 75 shipped adapters trained on all 200 clips**, down from 21.
@@ -3372,374 +2759,6 @@ correct.
 
 ---
 
-### 5.3 Three-pass vs single-pass generation
-
-> **What this is.** The app contains two different designs for reading a novel:
-> the one that ships, and a more elaborate three-stage alternative that nothing
-> currently uses.
->
-> **Why it matters.** The second one has been carried along — with its own
-> settings and instruction files — without anyone ever measuring whether it is
-> better. It is either an unrealised improvement or dead weight, and right now
-> nobody can say which.
->
-> **Why this is reachable, and why either answer is fine.** It needs one fair
-> comparison: both designs, same books, same settings, scored against the same
-> answer key. Then it gets connected up or deleted. The goal is to *stop not
-> knowing*. Carrying an unmeasured alternative forever is the only outcome that
-> is not acceptable.
-
-**Metric** — accuracy of `three_pass_generate.py` against the shipped single
-pass, paired on line id.
-**Probe** — `app/experiments/three_pass_vs_single.py`.
-#### DECIDED: DELETE — do not wire it in. 2026-08-22
-
-Five books, five losses, on both light novels in translation and English
-classics. Not one book where three-pass wins, and the spread runs to −28.9:
-
-| book | single | three-pass | delta | corpus |
-|---|---|---|---|---|
-| pdnc_ahandfulofdust | 57.7% | 28.8% | **−28.9** | PDNC |
-| local_tag_04 | 70.9% | 50.6% | −20.3 | light novel |
-| local_series_053 | 58.7% | 46.0% | −12.7 | light novel |
-| pdnc_themysteriousaffairatstyles | 31.6% | 25.8% | −5.7 | PDNC |
-| local_series_0016 | 46.3% | 41.8% | −4.5 | light novel |
-
-`three_pass_vs_single_pdnc.json` and `three_pass_vs_single_mapped.json`. Two
-further PDNC books, `thegambler` and `thesignofthefour`, are absent rather
-than losing: their three-pass arm failed segmentation and the harness drops a
-book missing an arm whole rather than scoring one side against gold.
-
-The goal asked to *stop not knowing*, and either answer was acceptable. The
-answer is that the alternative is worse, everywhere it has been measured.
-
-**THE MODULE STAYS, AND THAT IS NOT A HEDGE.** `three_pass_generate.py` is
-imported by **55 scripts**, and what they import is its building blocks —
-`attribute_batch`, `build_roster`, `get_deterministic_named_entry` — not the
-three-pass pipeline. `pdnc_eval.py` scores PDNC with it, `make_fixture.py`
-builds fixtures with it, `gold_set_builder.py` builds gold with it. It is the
-shared attribution library, which happens to carry the name of a losing
-method. Deleting the file would break the tooling that produces our evidence
-and make every past artifact unreproducible. What is deleted is the *plan to
-wire the three-pass path into generation*, which was the open question.
-
-**What IS orphaned**, and is the real cleanup: seven settings —
-`three_pass_segment_temperature`, `three_pass_attribute_temperature`,
-`three_pass_instruct_temperature`, `three_pass_segment_output_ratio`,
-`three_pass_chunk_size`, `three_pass_presegment_quotes`,
-`three_pass_model_profiles` — are declared in `config_settings.py` and exposed
-in `app/api_contract/openapi.json` for a path that will now never ship. They are a
-production API surface for nothing. Removing them is an API-contract change
-that could disturb saved `config.json` files, so it is named here rather than
-done quietly.
-
-**Superseded record — ANSWERED 2026-08-09.** Two books, both arms, qwen3-14b:
-
-| book | single | three-pass | delta | comparable lines |
-|---|---|---|---|---|
-| local_series_0016 | 45.5% | 40.3% | **−5.2** | 134 |
-| local_series_053 | 58.0% | 40.6% | **−17.5** | 143 |
-
-**Three-pass loses on both.** Note the shape: three-pass sits at ~40% on both
-books while single-pass ranges 45.5 to 58.0, which looks less like a method
-that trails and more like one with a ceiling near 40% regardless of the book.
-
-Three-pass is roughly **twice as fast** (40m against 76m on local_series_0016, the one
-book where both arms were timed in the same run). For an audiobook, where a
-misattributed line is delivered in the wrong character's voice, 5 to 17 points
-of accuracy is not worth halving the wall time. **Do not ship three-pass for
-accuracy.**
-
-**Getting the second book required a settings change, not a code fix.**
-local_series_053's three-pass arm aborted at 38m on one unattributable
-one-entry batch, because `three_pass_generate` defaults to
-`on_exhaustion='fail'` — correct for surfacing a failure rate, wrong for an
-accuracy comparison. Re-run with `fallback` (production behaviour, unresolved
-spans become UNKNOWN) it completed all 3929 entries in 63 minutes.
-
-**Scope:** two Japanese light novels in translation. Goal 1.3 established that
-this is the project's narrowest evidence base, and nothing here escapes it.
-
-#### REOPENED 2026-08-20: the comparison could not see what the arms do to the text
-
-The accuracy figures above are sound. What they are computed on is narrower
-than the verdict drawn from them. `three_pass_vs_single.norm_text` is
-
-```python
-re.sub(r"[^0-9a-z]+", "", text.lower())
-```
-
-— every quote, underscore, dash and apostrophe deleted before the two arms are
-paired. That is the *right* way to match two different segmentations of one
-book, and it is why the comparison works at all. But it makes the metric
-**structurally blind** to any change in those characters, and three-pass makes
-exactly such a change on purpose: on a fully-quoted line it takes `text[1:-1]`
-and logs `stripped_dialogue_delimiters`.
-
-Measured over the very artifacts this verdict was computed from
-(`script_text_fidelity.json`), it does not strip *some* quotes. It strips all:
-
-| book | source quoted spans | single-pass kept | three-pass kept |
-|---|---|---|---|
-| local_tag_04 | 1245 | 460 — **37.0%** | 0 — **0%** |
-| local_series_0016 | 1074 | 657 — **61.2%** | 0 — **0%** |
-| local_series_053 | 2224 | 1033 — **46.5%** | 0 — **0%** |
-
-**2,150 entries differ between the arms in a way the comparison could not
-report.**
-
-#### CORRECTION: the quote-dropping is deliberate, and the real defect was fixed 2026-08-18
-
-Written before reading `1f6be7a`, which says it plainly: generation is *told*
-to drop the outermost quotes, because `text` is what the TTS voice says. That
-is right for the audio. The defect was never the missing punctuation — it was
-that **the fact of a line being speech was thrown away rather than moved**, and
-that compliance varied so widely (22%, 16%, 1% across three books) that
-downstream code could rely on the marks being neither present nor absent.
-
-`dialogue_spans.py` fixed it: the spoken text is mapped from the **source**,
-before any model runs, and each entry carries `spoken` and `source_span`.
-`spoken` absent means the line could not be located — a different claim from
-`spoken: false`.
-
-The commit also records, in advance, the trap this section fell into: *"a book
-whose source carries 6,925 quote marks came to be recorded here as one that
-does not mark dialogue with quotes: I was reading our own lossy output and
-calling it the author's convention."* The retention figures below are from
-artifacts generated on 2026-08-09 and 2026-07-19 — **both predate the fix** —
-so they measure the old behaviour, not the current pipeline.
-
-They are kept because they still establish the one thing the accuracy metric
-could not see, and because the asymmetry they expose is real and was not fixed
-until today: single-pass carried the map, **three-pass never did**.
-
-#### The pre-fix numbers, and what they were mistaken for
-
-Measured against the SOURCE rather than against the other arm, single-pass is
-not a clean baseline that three-pass departs from. It discards 39–63% of the
-book's quoted spans by itself. And on a production title outside this
-comparison — `collect_7`, generated by the shipped single-pass path —
-retention collapses:
-
-| | |
-|---|---|
-| quoted spans in the source | **3,434** |
-| entries carrying a quote in the generated script | **67** |
-| **retention** | **2.0%** |
-
-Read correctly, that spread — 61% to 2% on the same instruction — is not a
-scandal about lost punctuation. It is the evidence that **punctuation was never
-a usable signal for whether a line is speech**, in either arm, which is exactly
-why the map was built. The 2.0% book is not a broken audiobook; it is a book
-whose script could no longer answer "which lines are dialogue" until
-`source_span` carried the answer beside it.
-
-**One caveat on the metric, and it is the user's.** Quote marks are one
-convention among several — dialogue can be marked with dashes, with nothing at
-all, or by layout, and a book using another convention would score 0% here
-while losing nothing. That is why retention is measured against **each book's
-own source**: `collect_7` uses quote marks 3,434 times, so for that book
-the measure is sound. It should not be applied to a book without first checking
-that the book quotes at all.
-
-**Whether that matters was also assumed, so it was measured at the speech
-boundary** — `normalize_for_speech` is what the engine actually receives:
-
-- **`"` survives to the engine.** It is not in `SPEECH_BREAKS`. So single-pass
-  sends quote characters to TTS and three-pass sends none: a difference in what
-  gets synthesised, not only in what is readable on the page.
-- **`_` is removed and replaced by a sentence break.** `He said _hello_
-  softly.` reaches the engine as `He said. hello. softly.` — three sentences
-  where the author wrote one. This happens for **both** arms, so it is not a
-  difference between them; it is a separate finding about emphasis markup
-  becoming prosody. It is also rare in this corpus: one entry in three books.
-- **`-` survives unchanged**, and is neither a differentiator nor altered.
-
-**What this changes about the target.** "Wire it in or delete it" was to be
-decided on accuracy alone. Accuracy still favours single-pass by 5.2 and 17.5
-points and nothing here softens that. But the deletion case is now *stronger
-and better founded* than the goal recorded — three-pass also destroys the
-dialogue delimiters that reach the voice engine — while the comparison that
-produced the verdict remains unable to say so on its own. The blindness is
-pinned by `test_script_text_fidelity.py` rather than fixed, because fixing it
-would break the pairing; the tests exist so the next reader of 5.3 finds a
-statement of what it does not measure.
-
-#### THE NEW TEST RAN, AND IT SPLITS 2-1 — 2026-08-20
-
-**No GPU was needed after all.** The map is derived from the SOURCE, so it can
-be applied to scripts generated before it existed: `retrofit_dialogue_map.py`
-locates each entry's text in its own source and marks it. On the worst case in
-the library — `collect_7`, the 2%-retention book — it still locates 89.4%
-of entries. The 5.3 pair retrofits at 84.1–95.7% (single) and 70.3–88.2%
-(three-pass).
-
-**Of the lines the source confirms are dialogue, and that BOTH arms located,
-how many did each arm attribute to a character at all?**
-
-| book | paired lines | single | three-pass | McNemar |
-|---|---|---|---|---|
-| local_tag_04 | 760 | **84.5%** | 75.7% | 1.8e-06 |
-| local_series_0016 | 917 | 58.9% | **84.5%** | 5.5e-50 |
-| local_series_053 | 1663 | **86.5%** | 77.1% | 7.2e-13 |
-
-**Single-pass wins two, three-pass wins one — and it wins it on the book where
-single-pass is worst** (58.9%, its only sub-80 figure). Every result is
-overwhelmingly significant, so this is not noise; the arms fail *differently*,
-and which is better depends on the book. That matches [[style_routing_per_book]]:
-methods here split hard by writing style.
-
-**This nearly went out wrong, twice.** The first version of the comparison
-scored agreement about `spoken` and got 100% on every book — a tautology, since
-both arms read that fact from the same source. The second counted `UNKNOWN` as
-an attribution because it is not `NARRATOR`, which put three-pass ahead by
-10–37 points on all three books; three-pass alone carries 118 UNKNOWN lines on
-local_series_0016. Counting an explicit "I cannot tell" as a success reversed two of
-three results. Both traps are now pinned by tests.
-
-**What it does NOT say.** This metric asks whether the arm named *anyone*, not
-whether it named the right person — a wrong name counts as attributed. That is
-the old 5.3 metric's question, and both are needed: single-pass is better at
-*who*, three-pass is better at *not giving up*. For an audiobook the two
-failures sound different — dialogue read in the narrator's voice against
-dialogue read in the wrong character's voice — and which is worse is 7.1's
-question, not this one's.
-
-**The target should no longer read "wire it in or delete it."** Neither arm
-dominates. The open question is whether the choice is per-book, and 5.3's
-two-book sample cannot answer that.
-
-#### THE WHOLE LIBRARY IS NOW MEASURABLE — 29 books, not 1
-
-The map is derived from the source, so it retrofits: `retrofit_dialogue_map.py`
-matched all **29 saved books** to their source texts by content (filenames do
-not map, and no manifest records the pairing) and located **89.4–96.5%** of
-entries in each. Nothing was regenerated and `scripts/` was not modified.
-
-Asked which source to trust, the two candidates were measured rather than
-argued. Extracting `local_epub_009` through the app's own
-`extract_epub_text` against the plain-text copy: 0.414 M chars against 0.418 M,
-**89.3% of script lines located against 89.7%**, same convention detected. The
-text extractions are faithful; either source serves.
-
-**A third instance of the same bug had to be fixed first.**
-`measure_dialogue_attribution.measurable()` refuses a book whose entries carry
-too few quotation marks — correct when punctuation was the only way to see
-dialogue, and paid for by the detector that found 22 spoken lines in a
-6,173-entry book. But `classify()` already prefers the recorded `spoken` fact,
-and the gate ran ahead of it and never consulted it. It refused **28 of 29
-retrofitted books**, each reported as "does not mark dialogue with quotes"
-while carrying a map built from a source that quotes 3,434 times. A guard built
-for the guess, still blocking after the guess had been replaced.
-
-**With that fixed, the shipped pipeline measures well:**
-
-| | |
-|---|---|
-| books measured | **29 of 29** (was 1) |
-| spoken lines | 36,705 |
-| left attributed to NARRATOR | 951 |
-| **rate** | **2.6%** (range 0.5–6.6% per book) |
-
-This goal previously rested on one book. It now rests on the whole library, on
-source-derived truth rather than punctuation, and the answer is that dialogue
-is misfiled as narration about once in forty lines.
-
-#### THE EXPANDED TEST, QUEUED 2026-08-20
-
-The retrofitted answer above is on scripts generated 2026-08-09, which predate
-a fortnight of changes to both generators — near-miss repair, narrator hints,
-source speaker labels, the map itself. So it describes a pipeline that no
-longer exists, and it rests entirely on **four Japanese light novels from one
-person's library**, which is [[Rule 1.3]]'s standing complaint about this whole
-project's evidence base.
-
-`run_chains/dialogue_map_5_3_20260826.sh` re-runs both arms fresh on seven
-books: the three light novels, plus **four PDNC novels** — public domain, with
-quotation annotations published by other researchers, so the result is on
-record and checkable by someone who is not us. PDNC also carries **gold speaker
-labels**, which lets both axes be measured on one run: did the arm name anyone,
-and was that anyone right.
-
-**The four were chosen by PDNC's own quote types, not by feel.** Explicit
-quotations name the speaker beside the line and are the easy case:
-
-| novel | Explicit | Anaphoric | Implicit | quotes | characters |
-|---|---|---|---|---|---|
-| TheGambler | 12% | 50% | 39% | 767 | 27 |
-| TheSignOfTheFour | 13% | 36% | 51% | 640 | 35 |
-| TheMysteriousAffairAtStyles | 13% | 19% | 68% | 1861 | 30 |
-| AHandfulOfDust | 18% | 9% | **74%** | 2337 | **104** |
-
-`AHandfulOfDust` is the extreme on both axes at once — three quarters of its
-dialogue names nobody, across a cast of 104. `AlicesAdventuresInWonderland`, at
-82% Explicit, is deliberately excluded: it would flatter both arms.
-
-Cost, scaled from local_series_0016's measured 75.5 min single / 39.7 min three-pass at
-0.29 MB: roughly **12–14 hours**. The public books run first, so a chain that
-dies overnight has still produced the evidence that is not already here.
-
-#### THE TEST AS ORIGINALLY QUEUED, 2026-08-20
-
-The map makes 5.3 answerable on something the old key could not delete.
-`dialogue_map_compare.py` compares the arms on `spoken`/`source_span` rather
-than on punctuation: how many of each arm's entries can still be located in the
-source, whether the source calls them speech, and — on the lines **both** arms
-located — whether they agree, with McNemar over the disagreements.
-
-**Three-pass was wired to the same map to make that fair.** It had never
-carried one. Comparing before that would have measured which arm received a
-patch, not which design is better — the same confound, one level up, that this
-whole section is about.
-
-Nothing can be scored yet: every script on disk predates the map, and the
-comparator **refuses** such a pair rather than reporting 0% located as an arm
-failure. `run_chains/dialogue_map_5_3_20260826.sh` re-runs both arms on
-local_series_0016 and local_series_053 through the existing harness — one definition of
-how to run an arm, not a second — and then scores accuracy, dialogue map and
-text fidelity **on that one run**, so the axes cannot be attributed to
-different generations. Roughly four hours.
-
-What would move the verdict: 5.3 says delete three-pass on a 5.2–17.5 point
-accuracy deficit. If it locates its lines as well as single-pass does, that
-deficit is the whole case and it still loses. If it locates markedly fewer, the
-case is stronger than recorded. If it locates **more**, that is the first
-evidence in its favour and this goal should say so.
-
-**Still not measured:** whether a listener can hear the difference between a
-quote reaching the engine and not. That is 7.1's question and needs ears.
-
-**Target — one clean comparison, then wire it in or delete it.**
-
----
-
-#### Being re-answered on fresh scripts, and the interim disagrees
-
-The 2026-08-09 answer was taken on scripts generated 2026-08-09, before a
-fortnight of changes to both generators. A fresh run is in flight
-(`dialogue_map_5_3_20260826.sh`). Two of three light novels have both arms:
-
-| book | single | three-pass | delta | comparable |
-|---|---|---|---|---|
-| local_tag_04 | **70.9%** | 50.6% | −20.3 | 79 |
-| local_series_0016 | **46.3%** | 41.8% | −4.5 | 134 |
-
-Single-pass leads on both, and **local_series_0016 reverses** the recorded result,
-which had three-pass much better there. Neither three-pass run failed: both
-report `status: complete` with zero diagnostic failures and no exhaustion
-fallbacks, so this is not a degraded arm. Three-pass was also the FASTER arm —
-54 min against 113 on local_tag_04, 38 against 68 on local_series_0016.
-
-local_series_053 is missing: the stage was killed by its own 6h cap at chunk 86
-of 110 and produced neither arm, so the scoring step never ran and the run
-wrote no combined artifact at all — which is why the table above is assembled
-from the per-book files rather than cited. Re-queued after #381 made the
-finished three-pass arms reusable. **The four PDNC books are the half that
-makes this checkable by someone else, and they are running now.**
-
-Treat the table above as interim: two books, 213 comparable lines, and
-[[ab_underpowered_single_pass]] applies.
-
 ### 5.4 Transcription and clip boundaries in the preparer
 
 > **What this is.** Before any voice can be trained, an audiobook has to be
@@ -4057,6 +3076,33 @@ Goals about the instruments themselves. These earned their place by failing.
 > believed and acted on. Each goal here exists because a measurement was
 > trusted that should not have been.
 
+**ReadAlong forced alignment tried on this instrument, 2026-09-28 — does not close it.** The
+preparer has the book text, so known-text alignment was the untried route: ReadAlong Studio
+(SoundSwallower + G2P, readalongs 1.2.2) on the same 50 clips, same concatenation and scorer
+(`asr_backends.build_alignment_probe` / `score_alignment`). It has no Japanese G2P (`jpn` is
+refused), so it ran on the universal fallback `und`. It finds **50 of 50** sentences — exact
+segmentation, where the whisper route predicts 93 segments for 50 clips — but places each start
+**0.54 s early** (signed median −0.540 s: it gives the 0.5 s gap to the next sentence), so the
+raw median is **552 ms**, worse than the 272 ms baseline, with 20% within 300 ms. Removing that
+constant bias — a calibration fitted on these same clips, so a flattering upper bound — leaves
+**157 ms**, still just above 150. Alignment stays OPEN. Artifact:
+`asr_readalong_ja_confirmation.json`; probe `app/experiments/asr_readalong_ja.py` (needs
+`readalongs` in its own environment, not `app/env`).
+
+**Most of the 272 ms is the clips' own lead-in, not the aligner, 2026-09-28.** The
+instrument scores each boundary against a clip's FILE start, and these 50 real audiobook
+clips carry quiet before their first word: median **0.30 s** by Silero, **0.50 s** by an
+energy onset (20 dB over each clip's own floor, held 50 ms) that shares nothing with any
+detector scored. Silero VAD's boundaries alone reproduce the 272 ms baseline exactly —
+the baseline's boundaries *are* speech onsets. Against the energy-defined speech start
+Silero reads **214 ms, 100% within 0.3 s**; ReadAlong snapped to Silero onsets lands on
+the same place. The two onset definitions disagree by ~0.2 s, more than the 150 ms target
+itself, so on this instrument the target cannot be judged until "start" has one
+definition — a truth problem, not an aligner one. The dataset-cut clips' 39 ms fits this:
+our own cutter trims to speech. To settle it: hand-mark the 50 onsets (about 20 minutes of
+listening), or adopt one onset rule for truth and scoring alike. Artifact:
+`asr_japanese_leadin.json`; probe `app/experiments/asr_japanese_leadin.py`.
+
 ### 6.6 A check that cannot fail is not evidence
 
 > **What this is.** Before a check is believed, it has to be shown failing on
@@ -4067,13 +3113,31 @@ Goals about the instruments themselves. These earned their place by failing.
 
 **Metric** — checks whose rejecting case is exercised, over checks relied on.
 
-**Current — OPEN, six tranches in.** Tranches 1–5 audited guards found by
+**Current — OPEN, seven tranches in** (the seventh, 2026-09-28, is below). Tranches 1–5 audited guards found by
 their cost; the sixth (2026-09-19) enumerated the 44 guard-shaped functions in
 the app and covered the 17 that had no rejecting test. Still owed: the same
 enumeration over `app/experiments/` (the measurement scripts' own refusals)
 and the shell chains' wait predicates — a `.ready` marker written with
 `touch` and waited on with `test -s` held a GPU idle for four hours the same
 day, and no test can see a chain.
+
+**SEVENTH AUDIT TRANCHE, 2026-09-28 — the `app/experiments/` enumeration, first pass.**
+126 guard-shaped functions in `app/experiments/`; a text search flagged 43 with no
+rejecting test, and triage by reading them left the ones that protect evidence. Covered
+now (`app/tests/test_experiment_guards_tranche7.py`, 13 tests), each with a case it must
+refuse and one it must accept, and each shown RED with its guard removed:
+- **the adapter-scale toggle, in all five copies** (`lora_serving_eval.set_adapter_scale`,
+  and `set_scale` in `pdnc_eval`, `lora_scale_sweep`, `chinese_attribution`,
+  `scale_vs_register`), against a stand-in server that honours the toggle, ignores it, or
+  omits the scale — the check that stops a "base" arm being the adapter at scale 1;
+- `ljspeech_prepare.split_by_book` — no book on both sides; an unknown book id refused;
+- `attribution_hybrid.index_rows` — duplicate and missing ids refused;
+- `blinded_listening._resolve_source` — a path outside the repository refused;
+- `library_voice_fidelity_resume_20260831.is_valid_audio` — a truncated WAV is invalid.
+Five copies of one guard is itself a Rule 15 finding, recorded, not refactored here.
+Still owed: `distill_train.compute_loss`'s "no supervised answer tokens" (defined inside
+the trainer, not testable alone), the remaining helpers that only re-raise a subprocess
+failure, and the shell chains' wait predicates.
 
 **FIRST AUDIT TRANCHE, 2026-09-04.** Seven more checks could pass without
 looking: the goal-evidence freshness gate explicitly returned PASS without a
@@ -4666,6 +3730,643 @@ ratings artifact.
 *Measured at or beyond target, each keeping a test so it stays there. Nothing here needs work; it needs not to regress.*
 
 ## 1. Speaker attribution — who says which line
+
+### 1.1 Accuracy on the four annotated books
+
+> **What this is.** The app reads a novel and decides, line by line, which
+> character is speaking. This measures how often it gets that right.
+>
+> **Why it matters.** This is the decision the whole app rests on. If a line is
+> credited to the wrong character, it gets read in the wrong character's voice.
+> A listener hears the villain speaking in the heroine's voice and the scene
+> falls apart — and no amount of beautiful narration fixes it, because the
+> mistake happened before a single word was spoken aloud.
+>
+> **Why 75% is reachable.** The app can run on a small model on your own
+> machine, or a very large one rented in the cloud. The big cloud model is
+> better — but only by about two points. Two of the four books already clear
+> 75% locally. We are asking the local model to do what it nearly does already,
+> not to make a leap.
+
+**MET 2026-09-28, on the record already here.** The target is 75% locally on each of the four
+books. The `michel2_full` result recorded below — Qwen3.8-27B UD-Q4_K_M, reasoning low, one
+harness, 768 rows — clears it on every book: local_series_0103 94.3, local_tag_04 88.6, local_series_0016 88.7,
+local_series_053 85.8 (89.8 overall; `michel2` 90.9). The 2026-09-15 Muse result that first
+closed the four-book mean missed local_tag_04 (71.6). The section's remaining question — ranking
+the campaign adapters at the product window rather than batch 1 — is answered in RECIPES'
+product-window rows (Qwen3-14B mixed +7.8, Muse tplfix +4.4, the Gemma pair) and is a
+ranking question, not this target. Moved to Part II.
+
+**Metric** — percent of gold-labelled lines assigned the correct speaker.
+**Probe** — `app/experiments/` arms, aggregated in `results_index.csv`.
+**Current** — best local arm per book, 616 scored arm rows:
+
+| book | best local (qwen3-14b) | best cloud (llama-3.3-70b) | gap |
+|---|---|---|---|
+| local_series_0103 | 84.4% | 86.8% | 2.4 |
+| local_tag_04 | 81.5% | 82.6% | 1.1 |
+| local_series_0016 | 72.9% | 74.8% | 1.9 |
+| local_series_053 | 69.1% | 69.8% | 0.7 |
+
+**Target met by the shipped Muse arm, 2026-09-15.** A four-book Muse-Glimmer-30B
+base run with reasoning-low, the product window, and JSON-schema output scored
+**623/768 (81.1%)**, with no unanswered rows. Per-book results were local_series_0103
+332/385 (86.2%), local_tag_04 63/88 (71.6%), local_series_0016 106/133 (79.7%), and
+local_series_053 122/162 (75.3%). This is a measured four-book result under a
+single harness and closes the 75% accuracy target for 1.1; the older Qwen table
+above remains for historical comparison.
+
+**The prompt family and two new bases, 2026-09-17/18.** With the
+`michel2_full` prompt (`app/attribution_prompt_variants.py`; a system prompt
+with a minor-speaker rule, the window as a marked passage with the previous
+window's speakers, and 2,000 characters of surrounding text before and after)
+and reasoning low, the same 768 rows under one harness read: Qwen3.8-27B
+UD-Q4_K_M **89.8** (`michel2` **90.9**, the best local number on record;
+local_series_0103 94.3, local_tag_04 88.6, local_series_0016 88.7, local_series_053 85.8),
+Qwen3.6-35B-A3B UD-Q4_K_XL **89.6**, its 13.2 GB IQ3_XXS quant **88.0** and
+its 10.0 GB IQ1_M **85.0**, Qwen3-14B **82.0** (from 66 under the shipped
+prompt), Muse-Glimmer-30B unchanged at 81.5 (its michel2 cells are queued);
+DeepSeek v4-pro, the cloud ceiling, **94.9** thinking off and **95.4**
+thinking low. Every one of these clears 75% on every book except the two
+5 GB models (Qwen3.5-9B 71.9, Qwen3-8B 71.7, both under 50% on
+local_series_053). Artifacts
+`lora_serving_eval__{qwen38-27b-q4km,qwen36-35b-a3b-*,qwen3-14b-*,deepseek-v4-pro-api-cleangold-*}-*-20260917.json`;
+the full grid is RECIPES "Prompt variants × bases". These are base models
+with no adapter; the shipped default is still Muse + the shipped prompt
+because Muse is the one base on which the family has not yet been measured
+(see 1.3 for the held-out check on the same prompt).
+
+**New held-out LoRA evidence, 2026-08-24.** The
+`adapter_author_heldout_balanced` adapter scores **302/385 (78.4%)** on the
+scoreable local_series_0103 hard-subset lines, against **245/385 (63.6%)** for the
+base model in the same run (`lora_serving_eval__new-author_heldout_balanced-local_series_0103.json`).
+local_series_0103 was not part of its twenty-novel PDNC training set. This clears the
+75% target for this one book under this new arm, but it does not close 1.1:
+the adapter has not yet been measured on local_tag_04, local_series_0016 or
+local_series_053 under the same harness. The hard-subset score is not directly
+comparable to a whole-book PDNC score.
+
+#### The wide context arrived, and it is worth 12.7 points — 2026-08-21
+
+`two_stage_attribution_w3200.json`, 2,494 PDNC rows, the window widened from
+400 to 3,200 characters as [[Rule 1.3]]'s context audit indicated:
+
+| quote type | n | accuracy |
+|---|---|---|
+| Anaphoric | 723 | **71.2%** |
+| Explicit | 543 | 64.5% |
+| Implicit | 1228 | 62.9% |
+| **overall** | **2494** | **65.6%** |
+
+Against the 52.9% this document records for Explicit at the old window, that is
+**+11.6 points on Explicit** and 65.6% overall. The ordering is strange in a way
+worth following: **Anaphoric now outscores Explicit**, though Explicit names the
+speaker beside the line and should be the easy case.
+
+> This paragraph used to add "still far from the 99.3% the field reports on
+> Explicit". That comparison is withdrawn. The 99.3% is measured with GOLD
+> character mentions and the gold character list, which resolves for free what
+> our arm must infer, and the authors call the setting unrealistic themselves.
+> `external_comparability.json` records every external number this project
+> cites with the protocol behind it; of seven, one transfers — Elson's .99,
+> which we reproduced ourselves at **.9899** on the same pattern in our own
+> data. The clearest warning is a single paper reporting zero-shot GPT-3.5 at
+> **10.9%** on one corpus and **70.1%** on another, sixty points apart from
+> protocol alone.
+
+**The remaining error is mostly selection.** The gold speaker is in the
+candidate roster for **100%** of rows, and the model answers something else on
+857 of them.
+
+> "Nothing is missing from the prompt" was too strong, and is corrected here.
+> For quotations split by narration — `"Bah!" said Scrooge, "Humbug!"`, 31.3%
+> of PDNC — the attribution sat between the parts and reached neither context,
+> so among Explicit rows the annotator's own referring expression was absent
+> from everything the model saw **69.1%** of the time against 1.6% for
+> single-part quotes, costing 11.0 points. Fixed in #385; the fixtures now
+> carry `inner_narration` and the prompt can show it. What remains after that
+> is selection: single-part Explicit rows have the evidence 98.4% of the time
+> and still score .717.
+
+#### Context stops paying after 3,200 characters — 2026-09-06
+
+The window that bought +11.6 points on Explicit does not keep buying. Two more
+widenings, each scored against w3200 **on the identical quotations** rather
+than on its own row count:
+
+| window | n (paired) | accuracy | change | moved | McNemar |
+|---|---|---|---|---|---|
+| w3200 | 600 | 64.8% | — | — | — |
+| w8000 | 600 | 60.5% | **-4.3 pts** | +41 / -67 | p = 0.016 |
+| w16000 | 600 | 56.8% | **-8.0 pts** | +56 / -104 | p = 0.0002 |
+
+Both losses are significant and the damage scales with the window, so this is
+not noise around a plateau: **more context actively hurts.** Whatever the model
+gains from a wider window it more than loses to the distraction of it.
+
+The pairing is the whole result and was nearly missed. The sweep ran under the
+default `--limit 200` per fixture, so the raw files hold 600 rows against
+w3200's 2,494; comparing the summary percentages would have compared different
+quotations at different windows and measured mostly which subset each arm drew.
+The join is on quotation id after stripping the window from the fixture name,
+which is the only reason these are 600 paired differences rather than two
+independent samples.
+
+This closes the "widen it further" branch of [[Rule 1.3]]'s context audit and
+agrees with the earlier per-book finding that widening w1->w4 was
+book-dependent rather than a fix (**-5.0 on local_series_0016**). Supply is not the
+binding constraint; [[attribution_selection_not_recall]] says the roster
+already holds the right name 85% of the time and the model picks it 29.9%.
+
+#### Every published PDNC number is measured with the alias oracle — 2026-09-06
+
+The literature search that produced the LLaMa3 entry named ONE difference that
+was not an oracle, and it has now been tested and refuted:
+
+> *"the difference that is NOT an oracle is context width - they use 4096
+> tokens (~16k characters) where our widest tested window is 3,200"*
+
+That was the actionable half of the 0.906 comparison. The sweep above widened
+the window exactly as indicated and **lost** 4.3 points at w8000 and 8.0 at
+w16000. The lead is closed, and reading further wins into "just widen it like
+the paper did" is closed with it.
+
+It is closed twice over, because the current state of the art reports the same
+thing from the other direction: `Fast and Accurate Quotation Attribution in
+Literary Texts` (arXiv 2608.02359) measures 500 -> 2000 tokens as worth **+1.8
+points overall** (92.7% -> 94.5%). Two independent measurements now say context
+width is not where attribution accuracy is won.
+
+**THE COMPARISON WAS THE WRONG WAY UP.** That paper states plainly that systems
+on this benchmark access "the gold-labelled character list both at training and
+evaluation time", and calls the setting "slightly unrealistic". So 0.906 and
+0.945 alike are measured with the roster handed over — and 1.2 measured that
+the roster is precisely the half we fail at, holding the right name 85% of the
+time while the model picks it 29.9%.
+
+The one PDNC number published END TO END, where the system builds its own
+character list, is **BookNLP-OG at 0.40** (arXiv 2307.03734, Table 3).
+
+| system | PDNC accuracy | builds its own roster |
+|---|---|---|
+| BookNLP-OG | 0.40 | **yes** |
+| **ours, w3200** | **0.656** | **yes** |
+| BookNLP+ (coref mentions matched to the gold list) | 0.78 | no |
+| Llama-3 8b, gold alias map in the prompt | 0.906 | no |
+| ModernBERT joint scoring, gold list at train and test | 0.945 | no |
+
+**We are not 25 points behind the state of the art; we are 25 points above the
+only comparable published result.** Every figure this document has treated as a
+target is measured on a different task. `external_comparability.json` now
+records which is which, and the honest sentence is that no published number
+exists for the setting this project actually runs, apart from BookNLP-OG's.
+
+**What survives as an actionable lead.** One method effect in that paper is not
+about the oracle: **coreference-derived candidate mentions beat alias-only
+candidates by +12 points on NON-EXPLICIT quotes**, and the 0.40 -> 0.78 jump
+between BookNLP-OG and BookNLP+ is the same intervention measured end to end
+against filtered. That is a candidate-SET change, not a context or prompt
+change, and it points at exactly what
+[[attribution_selection_not_recall]] measured here: supply is not the problem,
+selection is. It is the first externally-supported lead this goal has had that
+is not already known to fail.
+
+#### Restricting the candidate set: 74 names to 8, for 7.3 points of recall — 2026-09-06
+
+The surviving lead from that comparison is a candidate-SET change, so the first
+question is what narrowing COSTS. A speaker who falls out of the set cannot be
+recovered by better selection, and that ceiling is measurable offline without
+spending a single LLM call:
+
+| rule | median candidates | recall |
+|---|---|---|
+| full roster (what runs today) | 74 | 100.0% |
+| named anywhere in the book | 61 | 100.0% |
+| **named in this quote's own context** | **8** | **92.7%** |
+
+A **9x** reduction in the choice space for **7.3 points** of recall. The roster
+carries 74 characters where only 27 ever speak, so most of what is being
+offered is people who are never the answer.
+
+**The threshold is registered before the run.** Today's arm reads 0.656 over
+these 2,494 rows with all 74 candidates offered. The restricted run only wins
+if it picks correctly on more than **70.7%** of the rows it retains — that is
+0.656 divided by the 92.7% recall, and it is what the comparison must beat to
+mean anything.
+
+**This does not predict that selection improves.** Recall is a ceiling, not a
+forecast: a smaller list with the answer still in it is a necessary condition
+for the intervention to work and not a sufficient one. What makes it worth
+running is that [[attribution_selection_not_recall]] already measured the
+failure as selection rather than supply — the roster holds the right name and
+the model does not pick it — and this is the only lever the literature credits
+that we have not tried.
+
+**A first version of this measurement reported 7.3 points as 84.5**, because it
+keyed alias groups on `group[0]`, which `roster_lines`' own docstring warns is
+NOT the canonical name — so `expected_speaker` never matched and the rule
+looked unusable. It was reported as a dead end before it was checked against
+the resolution the pipeline actually uses. [[Rule 21]] again, and the cheapest
+possible instance of it: the correct number was one function call away.
+
+**Evidence** — `candidate_restriction.json`.
+
+#### An unanswered row is not a wrong one, and it was hiding the rank effect — 2026-09-06
+
+The rank ladder was read from raw accuracy, which scores a row the model left
+blank as a row it got wrong. Between 26 and 52 of 383 rows per run are blank,
+and separating the two changes both the size and the stability of the effect:
+
+| rank | seed | Δ raw | blanks | Δ conditional |
+|---|---|---|---|---|
+| r8 | 20260904 | +2.1 | 26 | +1.2 |
+| r8 | 20260905 | +1.3 | 30 | +1.0 |
+| r8 | 20260906 | −0.5 | 30 | −1.0 |
+| r16 | 20260904 | +1.3 | 43 | +3.0 |
+| r16 | 20260905 | +4.2 | 29 | +3.9 |
+| r16 | 20260906 | +2.1 | 36 | +2.8 |
+| r32 | 20260904 | +4.2 | 52 | **+7.9** |
+
+**The seed sensitivity was mostly compliance noise.** r16 reads +1.3 / +4.2 /
++2.1 raw — a three-point swing that looked like instability and prompted a
+third seed. Conditionally it reads **+3.0 / +3.9 / +2.8**, a third of the
+spread, from the same three runs. A dose-response also appears that the raw
+numbers do not show: r8 about 0, r16 about +3, r32 about +8.
+
+**And the r32-vs-r16 comparison changes verdict.** On the shared seed:
+
+    raw, blanks scored wrong        +26/-15   +2.87 pts   p = 0.117
+    rows both models answered       +24/-10   +4.29 pts   p = 0.024
+
+**The obvious confound was tested and does not hold.** If r32 were declining
+the hard rows, conditioning would flatter it — but the base model scores
+**50.0%** on the 14 rows r32 left blank against **48.6%** across all 383, so
+they are of average difficulty. r16 scored 35.7% on them, so r32 is skipping
+rows r16 mostly got wrong anyway.
+
+So rank 32 is better at attribution AND worse at answering, and pooling the two
+into one number cost the comparison its significance. **r32 remains a single
+seed**; the ordering is suggestive, not settled. The 52 blanks (13.6%) are a
+decoding or prompt-format defect with its own fix, and are the same class of
+thing the artifact guard now refuses to record as a score.
+
+**Evidence** — `distill_eval__rank-seed-control-{r8,r16,r32}-seed*.json`.
+
+**Evidence** — `external_comparability.json`; arXiv 2608.02359, 2307.03734,
+2406.11380.
+
+**Evidence** — `two_stage_attribution_w8000.json`,
+`two_stage_attribution_w16000.json`, both paired against
+`two_stage_attribution_w3200.json`.
+
+
+#### A refinement layer was tried on that gap. All three constraints lose.
+
+DiLA (KDD '26) proposes LLM-proposes-then-constraint-repairs, and the shape
+fits: every error above is a pick the roster already contained.
+`constraint_refine.py` tests three constraints, each applied **alone** and
+paired against the model's own output on identical rows — a pass with
+interacting rules that improved the total would not say which rule earned it.
+
+| constraint | changed | accuracy | fixed / broke | McNemar |
+|---|---|---|---|---|
+| baseline (the model) | — | **65.6%** | — | — |
+| roster repair | 9 | 65.8% | 4 / 0 | 0.125 |
+| alternation | 815 | 54.3% | 190 / 472 | 1.3e-28 |
+| adjacency, last 120 chars | 863 | 49.9% | 85 / 478 | 2.2e-67 |
+| adjacency, last 400 chars | 1734 | 34.1% | 167 / 953 | 4.1e-134 |
+| adjacency, full 3200 | 2258 | **17.8%** | 135 / 1327 | 2.0e-246 |
+
+**The most useful number here is 49.9%.** That is the best hand-rolled
+proximity baseline — take the roster character named nearest before the quote —
+and the model beats it by **15.7 points**. Whatever the model is doing, it is
+not nearest-mention matching, and the 34.4% selection gap will not be closed by
+positional rules. This is evidence *for* the arm, arrived at while trying to
+improve it.
+
+**Alternation fails for a measurable reason**: the model gives consecutive
+quotes the same speaker 1,010 times and is right on **53.9%** of them. These
+novels have long single-speaker runs, so the rule overwrites a majority-correct
+decision.
+
+**Roster repair is free but unproven.** Only 19 predictions fall outside the
+roster at all — all misspellings, `MR. DARYY` for `MR. DARCY` — and repairing
+them to the nearest roster member fixed 4 and broke 0. Never harmful, worth
+0.2 points, and at n=9 changes not significant. Worth wiring in as hygiene, not
+as a result.
+
+**What this does not close.** Hand-specified constraints lose; it says nothing
+about learned or soft ones, which is what DiLA actually builds. The finding is
+narrower and firmer: the selection gap is not positional.
+
+**The first version of the adjacency rule fired 15 times in 2,494 rows** — it
+required exactly one roster name in `prev_context`, which is 3,200 characters
+and typically holds four or five. Reporting "no separation" on 15 rows would
+have been a statement about the rule's rarity dressed as a result.
+
+#### HALF THE LIGHT-NOVEL GOLD WAS MISSING FROM ALMOST EVERY RUN — 2026-09-06
+
+The four annotated Japanese light novels hold 793 gold rows and **`local_series_0103`
+is 396 of them**. It appears in **4 of 85** artifacts:
+
+| book | gold rows | artifacts it appears in |
+|---|---:|---:|
+| `local_series_0103` | **396** | **4** |
+| `local_series_053` | 162 | 63 |
+| `local_series_0016` | 136 | 62 |
+| `local_tag_04` | 99 | 74 |
+
+Every one of the 54 three-book artifacts omits the same book. Only three cover
+all four, and all three are from 2026-08-23.
+
+**So the per-book tables, the adapter rankings and the "Qwen3.8 adapters are a
+null" verdict were computed on half the corpus** — and on the harder half.
+`local_series_0103`'s base arm reads **89.1%** against 68-75% for the other three, so
+adding it raises any pooled figure for reasons that have nothing to do with
+method, and a table mixing three-book and four-book artifacts is comparing two
+corpora rather than two methods.
+
+A three-book artifact is not invalid; it measured what it measured. The defect
+is reading it as a light-novel result, which is a claim about the corpus rather
+than about the file.
+
+**The equal-coverage fix has taken.** All three in-flight cloud runs pass
+`--books local_series_0103 local_tag_04 local_series_0016 local_series_053`, so results from here
+are on the full set. They will not be comparable to the 54 historical ones.
+
+**What this makes a backlog item, and what it does not.** Re-running all ~50
+adapters is not worth it - most were exploratory arms nobody will act on. What
+should be re-run at four books is the handful current conclusions rest on: the
+`nf4_speaker_longcontext_tophalf` family and whichever rank settles out of the
+seed comparison. Until then, **this goal's per-book target is measured against
+three books**, and two of four clearing 75% is a statement about those three.
+
+**Evidence** — `light_novel_coverage.json`, which reports coverage and
+deliberately no accuracy: a table pairing the two corpora is the error the
+audit exists to surface.
+
+**Target — every book ≥ 75% on the local model.** Two of four already clear it;
+local_series_053 needs +5.9 and local_series_0016 +2.1.
+
+#### local_tag_04's row is measured on a CORRUPT source and is not comparable
+
+Found 2026-08-19. The `local_tag_04` text every arm in that row read holds **6,662
+U+FFFD replacement characters** (1.4% of the file, against a 0.5% gate) and
+**zero quote marks of any kind** — the encoding damage removed them. The book
+was being attributed with the single strongest dialogue cue absent from the
+page.
+
+Re-extracted from the user's own EPUB it comes back with **0 replacement
+characters and 1,375 spoken spans**, and on that clean text it attributes
+*better than any other book in the corpus*: 11.1% of dialogue left with the
+narrator, 97.1% token recall.
+
+So 81.5% is not local_tag_04's accuracy. It is the accuracy of a method reading a
+damaged copy, and the direction of the error is known (the clean text is
+easier) but its size is not. **32 artifacts** rest on the corrupt file. Until
+they are replayed, treat this row as withdrawn rather than as evidence either
+way, and do not average it into a cross-book claim.
+
+**Why not higher.** Setting it at 90% would be asking for something nothing has
+reached on any book by any method.
+
+**The honest caveat.** Median across all 616 arms is 46–67% depending on the
+book. The best arm is not the shipped arm, and the spread between books (69.1
+to 84.4 on the same method) is larger than the spread between most methods.
+Book identity dominates — some novels are simply harder than others, and a
+result from one book does not transfer to the next.
+
+#### These numbers are measured on the HARD SUBSET, and understate real accuracy
+
+The light-novel gold says how it was drawn: *"Sampled uniformly from spoken,
+**non-deterministic**, textually unique segments."* Lines the deterministic
+namer already resolves — the ordinary `"…," said Haruhiro` case — were
+**excluded before sampling**. Every light-novel accuracy in this document is
+therefore conditional on *the line being hard enough that the cheap path
+failed*, not on a representative page of the book.
+
+The PDNC evaluation does not filter that way: it takes `entries[:limit]`
+straight off the fixture. Which is why the same base model, on human-annotated
+gold, scores far higher there:
+
+| set | gold labelled by | sampling | base model |
+|---|---|---|---|
+| PDNC Pride and Prejudice | humans (published corpus) | first N, unfiltered | **80.5%** |
+| PDNC The Awakening | humans | first N, unfiltered | **86.0%** |
+| PDNC The Sign of the Four | humans | first N, unfiltered | **80.5%** |
+| four light novels | two frontier models | hard subset only | 46–67% median |
+
+**Do not read that gap as genre difficulty, and do not read it as the
+LLM-judged gold being wrong.** It is mostly the sampling. Comparing a
+hard-subset score against a whole-population score and concluding anything
+about the books, the judges, or the language is the exact error this table
+exists to prevent.
+
+Two consequences worth keeping straight:
+
+- **Real-world accuracy on a whole book is higher than goal 1.1's numbers**,
+  because most lines never reach the LLM at all. What 1.1 measures is the part
+  that does.
+- The one comparison that *is* clean: BookNLP, the field-standard tool, scores
+  **54.2%** on PDNC Pride and Prejudice (n=1226) under this harness. That is a
+  ruler from outside this project, on human gold.
+- **The three PDNC books in the table above are the top third of the corpus**
+  (ranks #2, #8 and #9 of 28 — see 1.3). Across the 25 novels nothing here has
+  ever looked at, the same base model scores **71.0%**, not 80.5–86.0%. Quote
+  those three as evidence of what PDNC can look like, never as PDNC's typical
+  difficulty.
+
+**Before any cross-set comparison, harmonise the sampling.** Running every
+method on every book — which is worth doing — will produce nonsense if a hard
+subset is scored against a full set.
+
+---
+
+#### The four-book adapter campaign, one harness, three models — 2026-09-11/12
+
+The 2026-08-24 entry above ends with the adapter "not yet measured on local_tag_04,
+local_series_0016 or local_series_053 under the same harness". It now has been, along
+with every other adapter a current conclusion rests on. Between 2026-09-09
+and 2026-09-12 four rented GPUs ran **29 paired evaluations** on the full
+four-book gold (768 rows, equal coverage, the 2026-09-06 fix), all under one
+instrument: `lora_serving_eval_schema_checked_batch1_20260910.py` — llama.cpp
+`build-20260823b`, Q4_K_M base + f16 LoRA, batch 1, temperature 0, a JSON-schema
+grammar on the response, the base and LoRA arms sharing one server and
+differing only by adapter scale. Artifacts are the
+`lora_serving_eval__*-schema-checked-20260911.json` files in
+`ab_test_runtime/experiments/`; each carries the four gold sha256s it was scored
+against. The two `*-gold-verified-20260910` Gemma files are the earlier
+gold-verified harness (its base arm reads 48.3 / 50.7 rather than 45.4 on the
+same books) and are listed separately for that reason.
+
+**Per-book accuracy, LoRA arm, hard subset** (base arm in the first row of each
+model; every adapter below it shares that base run):
+
+| model / adapter | pooled | local_series_0103 | local_tag_04 | local_series_0016 | owari3 |
+|---|---:|---:|---:|---:|---:|
+| **Qwen3-14B** base | 44.3 | 53.8 | 53.4 | 37.6 | 22.2 |
+| mixed (Aug-3 LN+PDNC, 2 ep) seed 1 / seed 2 | 58.3 / **59.2** | 74.0 / 73.5 | 59.1 / 62.5 | 48.9 / 54.1 | 28.4 / 27.8 |
+| longcontext | 55.1 | 68.1 | 61.4 | 49.6 | 25.3 |
+| PDNC-only r16 / r32 | 53.8 / 53.4 | 68.3 / 68.8 | 54.5 / 58.0 | 48.9 / 42.1 | 22.8 / 23.5 |
+| hardcases | 50.9 | 63.1 | 55.7 | 43.6 | 25.3 |
+| **Gemma4-12B (QAT)** base | 45.4 | 54.0 | 53.4 | 39.1 | 25.9 |
+| author-balanced r8 seed 1 / seed 2 | 56.6 / 53.3 | 67.3 / 63.6 | 60.2 / 56.8 | 52.6 / 47.4 | 32.7 / 31.5 |
+| author-balanced r16 | 55.7 | 68.6 | 59.1 | 46.6 | 30.9 |
+| author-balanced r32 lr1e-4 seed 1 / seed 2 | 54.0 / 55.1 | 62.9 / 64.7 | 60.2 / 58.0 | 53.4 / 50.4 | 30.2 / 34.6 |
+| author+task4k 50:50 blend r8 | 57.0 | 69.9 | 54.5 | 54.1 | 30.2 |
+| task4k single-entry, Sep-10 recipe | 55.9 | 68.1 | 58.0 | 54.9 | 26.5 |
+| task4k single-entry, Sep-9 recipe | 50.8 | 59.7 | 52.3 | 50.4 | 29.0 |
+| mixed-r16 (single task4k + 3 sets) seed 1 / seed 2 | 52.0 / 55.6 | 62.6 / 67.5 | 58.0 / 58.0 | 43.6 / 49.6 | 30.2 / 30.9 |
+| longcontext / hardcases | 47.0 / 49.6 | 51.9 / 56.6 | 53.4 / 55.7 | 45.9 / 45.1 | 32.7 / 33.3 |
+| *gold-verified harness:* real-multin / QAT-multin | 57.6 / 57.6 | 67.0 / 67.3 | 58.0 / 58.0 | 56.4 / 52.6 | 35.8 / 38.3 |
+| **Muse-Glimmer-30B (UD-Q3_K_XL)** base, reasoning high / low | 55.6 / 54.2 | 58.7 / 58.4 | 59.1 / 56.8 | 54.1 / 49.6 | 47.5 / 46.3 |
+| longcontext (Sep-9 trainer) | **62.2** | 70.6 | **67.0** | **56.4** | **44.4** |
+| task4k multi-entry, template-fixed | 61.6 | 73.0 | 67.0 | 51.1 | 40.1 |
+| mixed, template-fixed | 59.9 | 69.1 | 62.5 | 51.9 | 43.2 |
+| hardcases, template-fixed | 53.9 | 65.5 | 62.5 | 44.4 | 29.6 |
+| longcontext, template-fixed (258 LoRA rows unanswered) | 42.3 | 55.3 | 38.6 | 30.1 | 23.5 |
+
+Sign test on shared rows: every paired gain of 5.3 points or more has
+p ≤ 2.5e-4; Gemma hardcases (+4.2) is p = 2.7e-3, Gemma longcontext (+1.6)
+p = 0.30, and Muse hardcases (−0.3, +76/−78) is a null. The strict view — shared answered
+rows only, `app/experiments/strict_shared_report.py` — moves no pooled figure
+by more than 0.3 points except Muse longcontext-tplfix, where dropping its 258
+unanswered rows turns −11.8 into +64/−23 on the 510 that remain: the adapter
+answers well when it answers, and fails to answer a third of the time.
+
+**What the numbers say, kept apart from what they measure:**
+
+- **No book reaches 75% on this harness.** The best per-book figures are
+  local_series_0103 74.0 (Qwen mixed), local_tag_04 67.0 (Muse), local_series_0016 56.4 (Muse
+  longcontext, Gemma real-multin), local_series_053 44.4 (Muse longcontext).
+  The "two of four already clear it" line in this goal's target rests on the
+  three-book roster-batched arms from before 2026-09-06. On this instrument
+  the base models read **53.8–58.7** on local_series_0103; in `results_index.csv` the
+  earlier local_series_0103 base arms read 64.4–68.8 (n=385, the 2026-08-23 gold) and
+  one local run 79.7. (The 2026-09-06 coverage note above says local_series_0103's
+  base arm "reads 89.1%"; no artifact in the index carries that number for a
+  base arm — the only 89.1 in this document is the PDNC adapter in 1.3, and
+  the note appears to have picked it up by mistake. Treat that sentence as
+  unsupported.) The gold changed too — 385 scoreable rows then, 396 now — so
+  the 10–15 point drop is some mix of harness and gold, and nobody has yet
+  run the *shipped* attribution path on the current four-book gold to say
+  which instrument is closer to what a listener gets. Until that is done, the
+  target line is a claim about the old instrument, and this table is a claim
+  about the new one. Neither should be quoted as the other.
+- **Seed spread is 1–4 points, and it is not the same for every model.** Two
+  seeds of the same recipe: Qwen mixed 58.3 / 59.2 (0.9 apart), Gemma
+  author-r8 56.6 / 53.3 (3.3), Gemma mixed-r16 52.0 / 55.6 (3.6), Gemma
+  author-r32 54.0 / 55.1 (1.1). A single-seed difference under ~3.5 points
+  between two Gemma adapters is inside seed noise, which puts Gemma's
+  task4k / hardcases / longcontext / author ordering within noise of one
+  another. Qwen's two seeds are tight enough that its adapters can be ranked.
+- **Recipe beat data-shape on Gemma.** task4k trained on the Sep-9 recipe
+  scores 50.8; the identical single-entry file on the Sep-10 recipe (max_len
+  4096, no warmup) scores 55.9. Multi-entry rows (real-multin, 57.6 on the
+  gold-verified harness) are 1.7 above single-entry — inside seed spread — so
+  "multi-entry helps" is not separable from "the recipe changed" on this data.
+- **Muse has the highest absolute accuracy and the smallest adapter lift.**
+  Its base arm is 10 points above the other two untuned (55.6 vs 44.3 / 45.4);
+  its best adapter adds +6.6, Qwen's adds +15.0. Which model "is best"
+  depends on whether the question is the shipped pipeline (Muse, 62.2) or
+  what the adapter contributes (Qwen). It is also a 30B model served at Q3 on
+  a 16 GB card at 26.8 tok/s locally, where Qwen3-14B Q4 runs at ~32.
+- **The "mixed" adapters were three different datasets.** Qwen's is the
+  2026-08-03 light-novel + PDNC set (29 files, 2 epochs, 2048 ctx); Gemma's is
+  single-entry task4k + longcontext + hardcases + author-balanced; Muse's is
+  multi-entry task4k + the same three. A same-data, same-recipe run of all
+  three (19,180 rows, 1 epoch, r16, 4096 ctx, one trainer script) was queued
+  2026-09-12 and is not in this table.
+
+**Three Muse artifacts are in the directory and cannot be scored**, each with
+an ARM_INVALID sidecar beside it saying why (the same convention as the
+2026-09-01 contract-arm invalidation). Sep-9 task4k and Sep-9 hardcases
+returned `{"n": 0, ...}]` — no leading `[` — on all 768 LoRA rows: the
+pre-fix Muse trainer labelled the answer without the template's
+` to=user<|message|>` header, and the schema grammar does *not* force the
+bracket (an earlier note in memory said it did; measured 2026-09-12, it does
+not). Sep-9 longcontext escaped this and is the 62.2 above. Template-fixed
+author-balanced drew an HTTP 500 "output does not match the expected
+peg-native format" from llama-server on every LoRA request — llama.cpp's Muse
+parser, not the adapter's answers. All three keep a valid base arm.
+
+**One instrument defect, fixed for the next campaign, not this one.** The two
+base-arm rows unanswered in every Gemma and Qwen run (`local_series_0103-00194`,
+`local_series_053-02689`) were a window where one spoken line came back
+`NARRATOR`, the validator rejected the whole response, and the harness
+recorded every gold row in the window as failed — including the lines the
+model got right. PR #535 scores such a window row by row and leaves only the
+rejected line unanswered. It changes the harness fingerprint, so it was held
+back until this table was complete rather than mixing two instruments in it.
+
+#### The shipped path on the same gold: the gap between instruments is the window — 2026-09-12
+
+The entry above ends with "nobody has yet run the *shipped* attribution path
+on the current four-book gold to say which instrument is closer to what a
+listener gets." It has now been run, locally, on the RX 9070 XT, and the
+question of what separates the two instruments has an answer.
+
+Three runs, one server, one adapter, the same four gold files (same sha256s as
+the campaign table): `/usr/bin/llama-server` serving the same
+`Qwen3-14B-Q4_K_M.gguf` bytes as the cloud evals, `adapter_mixed.gguf` (the
+Qwen "mixed" seed-1 adapter, 58.3 pooled in the table above), temperature 0,
+reasoning budget 0, the base and LoRA arms toggling the adapter on one server.
+The harness is the in-repo `lora_serving_eval.py`, which drives the app's own
+attribution code — **no JSON-schema grammar** — and its `--batch-size` is the
+number of segmented entries per request, i.e. the window the model sees.
+Batch 25 is the shipped configuration. Batch 1 is the cloud harness's window
+with the grammar removed, so the two runs together separate the window from
+the grammar. Artifacts:
+`lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch25-20260912.json`
+and `lora_serving_eval__qwen3-14b-mixed-local-9070xt-inrepo-batch1-20260912.json`.
+
+| harness | window | grammar | base | mixed adapter | paired lift |
+|---|---:|---|---:|---:|---:|
+| in-repo, **shipped path** | 25 entries | none | **60.9** | **68.8** | +7.8 (+126/−66, p = 1.8e-5) |
+| in-repo | 1 entry | none | 45.7 | 59.5 | +13.8 (+132/−26, p = 2.8e-18) |
+| cloud, schema-checked (table above) | 1 entry | JSON schema | 44.3 | 58.3 | +14.0 |
+
+Per book, shipped path (base / adapter): local_series_0103 72.7 / **82.6**, local_tag_04
+65.9 / 65.9, local_series_0016 54.9 / 69.2, local_series_053 35.2 / 37.0. At batch 1
+the same server reads local_series_0103 53.8 / 74.5, local_tag_04 53.4 / 58.0, local_series_0016
+42.1 / 51.9, local_series_053 25.3 / 30.9. Against the cloud run that is
+identical on local_series_0103's base arm (53.8 both) and within 1.1 points on
+local_tag_04, while local_series_0016 and local_series_053 read 2.5–4.5 points higher
+locally on both arms — the two books where the grammar, the llama.cpp build
+or the harness differ enough to show.
+
+**What the numbers say, kept apart from what they measure:**
+
+- **The 16-point gap between the campaign table and the shipped product is
+  window context, not the grammar.** Measured: shrinking the window from 25
+  entries to 1 costs the base arm 15.2 points and the adapter 9.3; the
+  grammar on top of that costs 1.2–1.4 more, inside what a different
+  llama.cpp build and harness could account for. Every figure in the campaign
+  table is a claim about a model shown one line with prev/next context, which
+  the product never does. The table's *ordering* of adapters is unaffected
+  by this — every adapter there was scored on the same window — but its
+  absolute figures should not be quoted as what a listener gets.
+- **The adapter's lift shrinks when it has context.** +13.8 at batch 1,
+  +7.8 at batch 25. An inference, offered as one: part of what the adapter
+  learned is to compensate for a missing window, so the single-line harness
+  makes every adapter look larger than it is in the product. It is still a
+  real lift on the shipped path, and on the shipped path local_series_0103 with the
+  adapter is the first book to clear 75 on the current gold. That is one of
+  four; the target line's "two of four" still rests on the old gold.
+- **The shipped window has its own failure mode.** At batch 25 the harness
+  hit `max_tokens=2000` truncations on local_series_0016 and local_series_053 and
+  left 24 base / 27 LoRA rows unanswered across the four books, against
+  9 / 6 at batch 1; the strict shared-row view (727 rows) reads 63.3 / 71.5,
+  the same +8.2. local_series_053 took 1,593 s for its base arm at batch 25
+  — the whole batch-1 run of all four books took 13 minutes, the batch-25 run
+  99. Long windows on a hard book cost retries as well as accuracy.
+- **This does not change which model to ship.** One model, one adapter,
+  one seed on the shipped path; nothing here ranks Qwen against Gemma or
+  Muse at batch 25. It says only that the campaign harness under-reads the
+  product by roughly 15 points on the base arm and 9 on the adapter, and
+  that the correction is the window, so a batch-25 rerun of the campaign's
+  top adapters is the comparison that would settle the ranking for the
+  product rather than for the harness.
 
 ### 1.2 Close the selection gap
 
@@ -6035,6 +5736,392 @@ an exclusion rather than simply MET.
 
 ---
 
+### 5.3 Three-pass vs single-pass generation
+
+> **What this is.** The app contains two different designs for reading a novel:
+> the one that ships, and a more elaborate three-stage alternative that nothing
+> currently uses.
+>
+> **Why it matters.** The second one has been carried along — with its own
+> settings and instruction files — without anyone ever measuring whether it is
+> better. It is either an unrealised improvement or dead weight, and right now
+> nobody can say which.
+>
+> **Why this is reachable, and why either answer is fine.** It needs one fair
+> comparison: both designs, same books, same settings, scored against the same
+> answer key. Then it gets connected up or deleted. The goal is to *stop not
+> knowing*. Carrying an unmeasured alternative forever is the only outcome that
+> is not acceptable.
+
+**Metric** — accuracy of `three_pass_generate.py` against the shipped single
+pass, paired on line id.
+**Probe** — `app/experiments/three_pass_vs_single.py`.
+
+**MET 2026-09-28 — decided by the owner: three-pass is the product, no further comparison.**
+The target was "one clean comparison, then wire it in or delete it". It was wired in (below), it
+works, and the owner has ruled the single-pass comparison unnecessary: single-pass survives only as
+a CLI. Moved to Part II. The history below is kept as the record of how the decision was reached.
+
+**Correction, 2026-09-28: three-pass IS the product, and the "delete" verdict below is withdrawn.**
+The app generates scripts with `three_pass_generate.py`: `app/routers/script.py` launches it for
+single-book and batch runs alike, and #581 ("Three-pass everywhere", 2026-09-17) made that explicit,
+removed the legacy single-pass "Chunk Size" control from the Setup tab (the old `generate_script.py`
+CLI still reads it), and gave the three passes their own settings. Development has continued on it
+since (#593, #636, #645, #646). The 2026-08-22 "DECIDED: DELETE — do not wire it in" (#404) was
+never carried out, and this section went on describing three-pass as "an alternative that nothing
+currently uses" after that stopped being true. What remains open is only the measurement: no
+clean comparison of **today's** three-pass pipeline against the legacy single pass exists — the
+tables below compare August versions of both. Whether that comparison is still worth running,
+now that single-pass survives only as a CLI, is the open question.
+
+#### DECIDED: DELETE — do not wire it in. 2026-08-22
+
+Five books, five losses, on both light novels in translation and English
+classics. Not one book where three-pass wins, and the spread runs to −28.9:
+
+| book | single | three-pass | delta | corpus |
+|---|---|---|---|---|
+| pdnc_ahandfulofdust | 57.7% | 28.8% | **−28.9** | PDNC |
+| local_tag_04 | 70.9% | 50.6% | −20.3 | light novel |
+| local_series_053 | 58.7% | 46.0% | −12.7 | light novel |
+| pdnc_themysteriousaffairatstyles | 31.6% | 25.8% | −5.7 | PDNC |
+| local_series_0016 | 46.3% | 41.8% | −4.5 | light novel |
+
+`three_pass_vs_single_pdnc.json` and `three_pass_vs_single_mapped.json`. Two
+further PDNC books, `thegambler` and `thesignofthefour`, are absent rather
+than losing: their three-pass arm failed segmentation and the harness drops a
+book missing an arm whole rather than scoring one side against gold.
+
+The goal asked to *stop not knowing*, and either answer was acceptable. The
+answer is that the alternative is worse, everywhere it has been measured.
+
+**THE MODULE STAYS, AND THAT IS NOT A HEDGE.** `three_pass_generate.py` is
+imported by **55 scripts**, and what they import is its building blocks —
+`attribute_batch`, `build_roster`, `get_deterministic_named_entry` — not the
+three-pass pipeline. `pdnc_eval.py` scores PDNC with it, `make_fixture.py`
+builds fixtures with it, `gold_set_builder.py` builds gold with it. It is the
+shared attribution library, which happens to carry the name of a losing
+method. Deleting the file would break the tooling that produces our evidence
+and make every past artifact unreproducible. What is deleted is the *plan to
+wire the three-pass path into generation*, which was the open question.
+
+**What IS orphaned**, and is the real cleanup: seven settings —
+`three_pass_segment_temperature`, `three_pass_attribute_temperature`,
+`three_pass_instruct_temperature`, `three_pass_segment_output_ratio`,
+`three_pass_chunk_size`, `three_pass_presegment_quotes`,
+`three_pass_model_profiles` — are declared in `config_settings.py` and exposed
+in `app/api_contract/openapi.json` for a path that will now never ship. They are a
+production API surface for nothing. Removing them is an API-contract change
+that could disturb saved `config.json` files, so it is named here rather than
+done quietly.
+
+**Superseded record — ANSWERED 2026-08-09.** Two books, both arms, qwen3-14b:
+
+| book | single | three-pass | delta | comparable lines |
+|---|---|---|---|---|
+| local_series_0016 | 45.5% | 40.3% | **−5.2** | 134 |
+| local_series_053 | 58.0% | 40.6% | **−17.5** | 143 |
+
+**Three-pass loses on both.** Note the shape: three-pass sits at ~40% on both
+books while single-pass ranges 45.5 to 58.0, which looks less like a method
+that trails and more like one with a ceiling near 40% regardless of the book.
+
+Three-pass is roughly **twice as fast** (40m against 76m on local_series_0016, the one
+book where both arms were timed in the same run). For an audiobook, where a
+misattributed line is delivered in the wrong character's voice, 5 to 17 points
+of accuracy is not worth halving the wall time. **Do not ship three-pass for
+accuracy.**
+
+**Getting the second book required a settings change, not a code fix.**
+local_series_053's three-pass arm aborted at 38m on one unattributable
+one-entry batch, because `three_pass_generate` defaults to
+`on_exhaustion='fail'` — correct for surfacing a failure rate, wrong for an
+accuracy comparison. Re-run with `fallback` (production behaviour, unresolved
+spans become UNKNOWN) it completed all 3929 entries in 63 minutes.
+
+**Scope:** two Japanese light novels in translation. Goal 1.3 established that
+this is the project's narrowest evidence base, and nothing here escapes it.
+
+#### REOPENED 2026-08-20: the comparison could not see what the arms do to the text
+
+The accuracy figures above are sound. What they are computed on is narrower
+than the verdict drawn from them. `three_pass_vs_single.norm_text` is
+
+```python
+re.sub(r"[^0-9a-z]+", "", text.lower())
+```
+
+— every quote, underscore, dash and apostrophe deleted before the two arms are
+paired. That is the *right* way to match two different segmentations of one
+book, and it is why the comparison works at all. But it makes the metric
+**structurally blind** to any change in those characters, and three-pass makes
+exactly such a change on purpose: on a fully-quoted line it takes `text[1:-1]`
+and logs `stripped_dialogue_delimiters`.
+
+Measured over the very artifacts this verdict was computed from
+(`script_text_fidelity.json`), it does not strip *some* quotes. It strips all:
+
+| book | source quoted spans | single-pass kept | three-pass kept |
+|---|---|---|---|
+| local_tag_04 | 1245 | 460 — **37.0%** | 0 — **0%** |
+| local_series_0016 | 1074 | 657 — **61.2%** | 0 — **0%** |
+| local_series_053 | 2224 | 1033 — **46.5%** | 0 — **0%** |
+
+**2,150 entries differ between the arms in a way the comparison could not
+report.**
+
+#### CORRECTION: the quote-dropping is deliberate, and the real defect was fixed 2026-08-18
+
+Written before reading `1f6be7a`, which says it plainly: generation is *told*
+to drop the outermost quotes, because `text` is what the TTS voice says. That
+is right for the audio. The defect was never the missing punctuation — it was
+that **the fact of a line being speech was thrown away rather than moved**, and
+that compliance varied so widely (22%, 16%, 1% across three books) that
+downstream code could rely on the marks being neither present nor absent.
+
+`dialogue_spans.py` fixed it: the spoken text is mapped from the **source**,
+before any model runs, and each entry carries `spoken` and `source_span`.
+`spoken` absent means the line could not be located — a different claim from
+`spoken: false`.
+
+The commit also records, in advance, the trap this section fell into: *"a book
+whose source carries 6,925 quote marks came to be recorded here as one that
+does not mark dialogue with quotes: I was reading our own lossy output and
+calling it the author's convention."* The retention figures below are from
+artifacts generated on 2026-08-09 and 2026-07-19 — **both predate the fix** —
+so they measure the old behaviour, not the current pipeline.
+
+They are kept because they still establish the one thing the accuracy metric
+could not see, and because the asymmetry they expose is real and was not fixed
+until today: single-pass carried the map, **three-pass never did**.
+
+#### The pre-fix numbers, and what they were mistaken for
+
+Measured against the SOURCE rather than against the other arm, single-pass is
+not a clean baseline that three-pass departs from. It discards 39–63% of the
+book's quoted spans by itself. And on a production title outside this
+comparison — `collect_7`, generated by the shipped single-pass path —
+retention collapses:
+
+| | |
+|---|---|
+| quoted spans in the source | **3,434** |
+| entries carrying a quote in the generated script | **67** |
+| **retention** | **2.0%** |
+
+Read correctly, that spread — 61% to 2% on the same instruction — is not a
+scandal about lost punctuation. It is the evidence that **punctuation was never
+a usable signal for whether a line is speech**, in either arm, which is exactly
+why the map was built. The 2.0% book is not a broken audiobook; it is a book
+whose script could no longer answer "which lines are dialogue" until
+`source_span` carried the answer beside it.
+
+**One caveat on the metric, and it is the user's.** Quote marks are one
+convention among several — dialogue can be marked with dashes, with nothing at
+all, or by layout, and a book using another convention would score 0% here
+while losing nothing. That is why retention is measured against **each book's
+own source**: `collect_7` uses quote marks 3,434 times, so for that book
+the measure is sound. It should not be applied to a book without first checking
+that the book quotes at all.
+
+**Whether that matters was also assumed, so it was measured at the speech
+boundary** — `normalize_for_speech` is what the engine actually receives:
+
+- **`"` survives to the engine.** It is not in `SPEECH_BREAKS`. So single-pass
+  sends quote characters to TTS and three-pass sends none: a difference in what
+  gets synthesised, not only in what is readable on the page.
+- **`_` is removed and replaced by a sentence break.** `He said _hello_
+  softly.` reaches the engine as `He said. hello. softly.` — three sentences
+  where the author wrote one. This happens for **both** arms, so it is not a
+  difference between them; it is a separate finding about emphasis markup
+  becoming prosody. It is also rare in this corpus: one entry in three books.
+- **`-` survives unchanged**, and is neither a differentiator nor altered.
+
+**What this changes about the target.** "Wire it in or delete it" was to be
+decided on accuracy alone. Accuracy still favours single-pass by 5.2 and 17.5
+points and nothing here softens that. But the deletion case is now *stronger
+and better founded* than the goal recorded — three-pass also destroys the
+dialogue delimiters that reach the voice engine — while the comparison that
+produced the verdict remains unable to say so on its own. The blindness is
+pinned by `test_script_text_fidelity.py` rather than fixed, because fixing it
+would break the pairing; the tests exist so the next reader of 5.3 finds a
+statement of what it does not measure.
+
+#### THE NEW TEST RAN, AND IT SPLITS 2-1 — 2026-08-20
+
+**No GPU was needed after all.** The map is derived from the SOURCE, so it can
+be applied to scripts generated before it existed: `retrofit_dialogue_map.py`
+locates each entry's text in its own source and marks it. On the worst case in
+the library — `collect_7`, the 2%-retention book — it still locates 89.4%
+of entries. The 5.3 pair retrofits at 84.1–95.7% (single) and 70.3–88.2%
+(three-pass).
+
+**Of the lines the source confirms are dialogue, and that BOTH arms located,
+how many did each arm attribute to a character at all?**
+
+| book | paired lines | single | three-pass | McNemar |
+|---|---|---|---|---|
+| local_tag_04 | 760 | **84.5%** | 75.7% | 1.8e-06 |
+| local_series_0016 | 917 | 58.9% | **84.5%** | 5.5e-50 |
+| local_series_053 | 1663 | **86.5%** | 77.1% | 7.2e-13 |
+
+**Single-pass wins two, three-pass wins one — and it wins it on the book where
+single-pass is worst** (58.9%, its only sub-80 figure). Every result is
+overwhelmingly significant, so this is not noise; the arms fail *differently*,
+and which is better depends on the book. That matches [[style_routing_per_book]]:
+methods here split hard by writing style.
+
+**This nearly went out wrong, twice.** The first version of the comparison
+scored agreement about `spoken` and got 100% on every book — a tautology, since
+both arms read that fact from the same source. The second counted `UNKNOWN` as
+an attribution because it is not `NARRATOR`, which put three-pass ahead by
+10–37 points on all three books; three-pass alone carries 118 UNKNOWN lines on
+local_series_0016. Counting an explicit "I cannot tell" as a success reversed two of
+three results. Both traps are now pinned by tests.
+
+**What it does NOT say.** This metric asks whether the arm named *anyone*, not
+whether it named the right person — a wrong name counts as attributed. That is
+the old 5.3 metric's question, and both are needed: single-pass is better at
+*who*, three-pass is better at *not giving up*. For an audiobook the two
+failures sound different — dialogue read in the narrator's voice against
+dialogue read in the wrong character's voice — and which is worse is 7.1's
+question, not this one's.
+
+**The target should no longer read "wire it in or delete it."** Neither arm
+dominates. The open question is whether the choice is per-book, and 5.3's
+two-book sample cannot answer that.
+
+#### THE WHOLE LIBRARY IS NOW MEASURABLE — 29 books, not 1
+
+The map is derived from the source, so it retrofits: `retrofit_dialogue_map.py`
+matched all **29 saved books** to their source texts by content (filenames do
+not map, and no manifest records the pairing) and located **89.4–96.5%** of
+entries in each. Nothing was regenerated and `scripts/` was not modified.
+
+Asked which source to trust, the two candidates were measured rather than
+argued. Extracting `local_epub_009` through the app's own
+`extract_epub_text` against the plain-text copy: 0.414 M chars against 0.418 M,
+**89.3% of script lines located against 89.7%**, same convention detected. The
+text extractions are faithful; either source serves.
+
+**A third instance of the same bug had to be fixed first.**
+`measure_dialogue_attribution.measurable()` refuses a book whose entries carry
+too few quotation marks — correct when punctuation was the only way to see
+dialogue, and paid for by the detector that found 22 spoken lines in a
+6,173-entry book. But `classify()` already prefers the recorded `spoken` fact,
+and the gate ran ahead of it and never consulted it. It refused **28 of 29
+retrofitted books**, each reported as "does not mark dialogue with quotes"
+while carrying a map built from a source that quotes 3,434 times. A guard built
+for the guess, still blocking after the guess had been replaced.
+
+**With that fixed, the shipped pipeline measures well:**
+
+| | |
+|---|---|
+| books measured | **29 of 29** (was 1) |
+| spoken lines | 36,705 |
+| left attributed to NARRATOR | 951 |
+| **rate** | **2.6%** (range 0.5–6.6% per book) |
+
+This goal previously rested on one book. It now rests on the whole library, on
+source-derived truth rather than punctuation, and the answer is that dialogue
+is misfiled as narration about once in forty lines.
+
+#### THE EXPANDED TEST, QUEUED 2026-08-20
+
+The retrofitted answer above is on scripts generated 2026-08-09, which predate
+a fortnight of changes to both generators — near-miss repair, narrator hints,
+source speaker labels, the map itself. So it describes a pipeline that no
+longer exists, and it rests entirely on **four Japanese light novels from one
+person's library**, which is [[Rule 1.3]]'s standing complaint about this whole
+project's evidence base.
+
+`run_chains/dialogue_map_5_3_20260826.sh` re-runs both arms fresh on seven
+books: the three light novels, plus **four PDNC novels** — public domain, with
+quotation annotations published by other researchers, so the result is on
+record and checkable by someone who is not us. PDNC also carries **gold speaker
+labels**, which lets both axes be measured on one run: did the arm name anyone,
+and was that anyone right.
+
+**The four were chosen by PDNC's own quote types, not by feel.** Explicit
+quotations name the speaker beside the line and are the easy case:
+
+| novel | Explicit | Anaphoric | Implicit | quotes | characters |
+|---|---|---|---|---|---|
+| TheGambler | 12% | 50% | 39% | 767 | 27 |
+| TheSignOfTheFour | 13% | 36% | 51% | 640 | 35 |
+| TheMysteriousAffairAtStyles | 13% | 19% | 68% | 1861 | 30 |
+| AHandfulOfDust | 18% | 9% | **74%** | 2337 | **104** |
+
+`AHandfulOfDust` is the extreme on both axes at once — three quarters of its
+dialogue names nobody, across a cast of 104. `AlicesAdventuresInWonderland`, at
+82% Explicit, is deliberately excluded: it would flatter both arms.
+
+Cost, scaled from local_series_0016's measured 75.5 min single / 39.7 min three-pass at
+0.29 MB: roughly **12–14 hours**. The public books run first, so a chain that
+dies overnight has still produced the evidence that is not already here.
+
+#### THE TEST AS ORIGINALLY QUEUED, 2026-08-20
+
+The map makes 5.3 answerable on something the old key could not delete.
+`dialogue_map_compare.py` compares the arms on `spoken`/`source_span` rather
+than on punctuation: how many of each arm's entries can still be located in the
+source, whether the source calls them speech, and — on the lines **both** arms
+located — whether they agree, with McNemar over the disagreements.
+
+**Three-pass was wired to the same map to make that fair.** It had never
+carried one. Comparing before that would have measured which arm received a
+patch, not which design is better — the same confound, one level up, that this
+whole section is about.
+
+Nothing can be scored yet: every script on disk predates the map, and the
+comparator **refuses** such a pair rather than reporting 0% located as an arm
+failure. `run_chains/dialogue_map_5_3_20260826.sh` re-runs both arms on
+local_series_0016 and local_series_053 through the existing harness — one definition of
+how to run an arm, not a second — and then scores accuracy, dialogue map and
+text fidelity **on that one run**, so the axes cannot be attributed to
+different generations. Roughly four hours.
+
+What would move the verdict: 5.3 says delete three-pass on a 5.2–17.5 point
+accuracy deficit. If it locates its lines as well as single-pass does, that
+deficit is the whole case and it still loses. If it locates markedly fewer, the
+case is stronger than recorded. If it locates **more**, that is the first
+evidence in its favour and this goal should say so.
+
+**Still not measured:** whether a listener can hear the difference between a
+quote reaching the engine and not. That is 7.1's question and needs ears.
+
+**Target — one clean comparison, then wire it in or delete it.**
+
+---
+
+#### Being re-answered on fresh scripts, and the interim disagrees
+
+The 2026-08-09 answer was taken on scripts generated 2026-08-09, before a
+fortnight of changes to both generators. A fresh run is in flight
+(`dialogue_map_5_3_20260826.sh`). Two of three light novels have both arms:
+
+| book | single | three-pass | delta | comparable |
+|---|---|---|---|---|
+| local_tag_04 | **70.9%** | 50.6% | −20.3 | 79 |
+| local_series_0016 | **46.3%** | 41.8% | −4.5 | 134 |
+
+Single-pass leads on both, and **local_series_0016 reverses** the recorded result,
+which had three-pass much better there. Neither three-pass run failed: both
+report `status: complete` with zero diagnostic failures and no exhaustion
+fallbacks, so this is not a degraded arm. Three-pass was also the FASTER arm —
+54 min against 113 on local_tag_04, 38 against 68 on local_series_0016.
+
+local_series_053 is missing: the stage was killed by its own 6h cap at chunk 86
+of 110 and produced neither arm, so the scoring step never ran and the run
+wrote no combined artifact at all — which is why the table above is assembled
+from the per-book files rather than cited. Re-queued after #381 made the
+finished three-pass arms reusable. **The four PDNC books are the half that
+makes this checkable by someone else, and they are running now.**
+
+Treat the table above as interim: two books, 213 comparable lines, and
+[[ab_underpowered_single_pass]] applies.
+
 ### 5.5 Foreign words are said as foreign words
 
 > **What this is.** Ordinary Japanese and Chinese words that appear inside
@@ -6559,10 +6646,9 @@ If only three things get worked on:
    controls read exactly 0). **Recounted 2026-09-27 from each shipped adapter's
    training metadata:** 58 trained on the 180-clip split; **9 on all 200
    clips**; and **8 on every clip of a smaller dataset** (24–188 clips, one of
-   just **2**: `warm_baritone_40s_m_gothic`), whose val handling is unchecked.
-   The live figure is therefore 9 certain plus up to 8, not the 12 audited
-   2026-08-16 — the next step is an inventory of those eight datasets, not
-   arithmetic.
+   just **2**: `warm_baritone_40s_m_gothic`). **Inventoried 2026-09-28:** 7 of those 8
+   trained on their own val clips and the eighth has no val split, so the live figure is
+   **15 contaminated plus 1 unsplit** (see 2.7); the retrains are queued.
 
 **Selection (1.2) was #1 on this list until 2026-08-08 and is now MET** — the
 29.9% it was built on came from a model that does not ship. Re-measuring goals
