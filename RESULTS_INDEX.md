@@ -1,6 +1,6 @@
 # Results index
 
-Generated 2026-09-29 from `ab_test_runtime/experiments/` — 1800 artifacts, 3123 arms.
+Generated 2026-10-01 from `ab_test_runtime/experiments/` — 1809 artifacts, 3123 arms.
 
 Regenerate with `python3 collect_results.py`. Machine-readable copy in `results_index.csv`.
 
@@ -4315,6 +4315,15 @@ These artifacts exist and hold real results; this table only represents per-arm 
 | `three_pass_vs_single_pdnc.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `three_pass_vs_single_pdnc_resumed.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `three_pass_vs_single_qwen3.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `thunder_attribution_verification__20260930.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `thunder_audio_verification__20260930.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `thunder_completed_followups_verification__20260930.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `thunder_completed_quality_verification__20260930.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
+| `thunder_cpu_followups_verification__20260930.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `thunder_fullchapter_speed_verification__20260930.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `thunder_identity_verification__20260930.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `thunder_japanese_development_verification__20260930.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
+| `thunder_listening_followup_verification__20260930.json` | NOT INDEXED: no 'rows' list - this table only represents per-arm attribution results |
 | `tight_gate__local_dataset_036_poon_local_source_032_rise_of_the_weakest_sum_s20260905__control.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_036_poon_local_source_032_rise_of_the_weakest_sum_s20260905__half.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
 | `tight_gate__local_dataset_036_poon_local_source_032_rise_of_the_weakest_sum_s20260905__middle.json` | NOT INDEXED: TTS provenance artifact; read its per-book/category summary directly |
