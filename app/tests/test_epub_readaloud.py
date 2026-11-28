@@ -428,6 +428,29 @@ def _add_ncx(archive_bytes, ncx_bytes, *, keep_nav):
 class Utf32MarkupRefusalReaderTests(unittest.TestCase):
     """#2448 rev2: every reader and the export give one named UTF-32 refusal."""
 
+    def test_a_bomless_utf16_chapter_exports_like_origin_main(self):
+        # Review 5 B1 (blocker rev5): origin/main's read-aloud reader (Expat)
+        # read a BOM-less UTF-16 chapter with leading whitespace and no
+        # declaration, and exported the book. The one shared decode now reads
+        # the same code unit order, so the export still succeeds and never
+        # refuses the book by the embedded-NUL name.
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as archive:
+            ch1 = archive.read('OEBPS/ch1.xhtml').decode('utf-8')
+        plain = ch1.replace('<?xml version="1.0"?>', '')
+        for label, encoding, lead in (('utf16le-tab', 'utf-16-le', '\t'),
+                                      ('utf16be-space', 'utf-16-be', ' '),
+                                      ('utf16le-eight-tabs', 'utf-16-le',
+                                       '\t' * 8)):
+            with self.subTest(case=label):
+                raw = _put_member(_make_source_epub(), 'OEBPS/ch1.xhtml',
+                                  (lead + plain).encode(encoding))
+                built, report = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                    audio_filename='audiobook.mp3',
+                    script_entries=_script_entries())
+                self.assertEqual(2, report['spine_documents'])
+                validate_epub_readaloud(built)
+
     def test_a_large_bom_first_utf16_svg_spine_item_exports(self):
         # BLOCKER rev2: origin/main exported this book (3,543 bytes); the
         # widened check saw the streaming probe's odd 65,539-byte slice and

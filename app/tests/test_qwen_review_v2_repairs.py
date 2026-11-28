@@ -1855,19 +1855,15 @@ class DeepSeekV3Tests(_FixtureMixin):
                 self.assertFalse(_svg_has_text(io.BytesIO(payload),
                                                resource='OEBPS/pic.svg'))
         # Without a BOM the 65,539-byte odd slice still reads as UTF-16 text,
-        # so it is never named UTF-32. It is not a legal document either: the
-        # shared decode reads it as UTF-8, whose text contains U+0000 between
-        # every character, so the probe refuses it by the embedded-NUL name
-        # instead of scanning a NUL-interleaved document (review 4 L2).
+        # so it is never named UTF-32. Review 5 B1 reads it as UTF-16 at the
+        # one decode too: the slice is a legal UTF-16 SVG, so the probe scans
+        # it and finds no text instead of refusing a book origin/main exported.
         for size in (65540, 65630):
             payload = textfree_svg(size)[2:]
             self.assertEqual(size - 2, len(payload))
             with self.subTest(size=size, bom=False):
-                with self.assertRaisesRegex(
-                        ValueError,
-                        r'contains U\+0000.*OEBPS/pic\.svg') as caught:
-                    _svg_has_text(io.BytesIO(payload), resource='OEBPS/pic.svg')
-                self.assertNotIn('UTF-32', str(caught.exception))
+                self.assertFalse(_svg_has_text(io.BytesIO(payload),
+                                               resource='OEBPS/pic.svg'))
 
     def test_zip64_known_size_stream(self):
         import zipfile as _zf
