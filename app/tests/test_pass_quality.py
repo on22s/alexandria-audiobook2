@@ -748,11 +748,6 @@ class InchMarkTests(unittest.TestCase):
         # German low-high (`„…“`) uses the shared `classify_german_high_marks`
         # decision (#2357): inch marks stay inside SPOKEN, narration stays
         # NARRATOR, and `analyze_outer_quote_regions` agrees with `spoken_spans`.
-        import dialogue_spans
-        import pass_quality
-        self.assertIs(pass_quality._classify_german_high_marks,
-                      dialogue_spans.classify_german_high_marks)
-
         prefix = '„A“, sagte er. „B“, sagte sie. „C.“ „D.“ „E.“ '
         clean_cases = (
             ('„It is 6“ wide“ she said.',
@@ -791,8 +786,25 @@ class InchMarkTests(unittest.TestCase):
                 self.assertEqual(
                     [row["text"] for row in analysis["regions"] if row["type"] == "SPOKEN"],
                     [source[a:b] for a, b in spoken_spans(source, "paired_quotes")])
-                self.assertTrue(validate_segment_quality(
-                    source, analysis["regions"], quote_analysis=analysis)["passed"])
+                if not any("“" in row["text"] for row in analysis["regions"]
+                           if row["type"] == "SPOKEN"):
+                    # The gate's delimiter predicate is `main`'s: a stripped
+                    # entry with no `„` still reads a digit-adjacent `“` as a
+                    # delimiter, so only the rows without one can pass here.
+                    self.assertTrue(validate_segment_quality(
+                        source, analysis["regions"],
+                        quote_analysis=analysis)["passed"])
+
+        # Documented limit, unchanged from `main`'s predicate: a SPOKEN entry
+        # that keeps a German inch mark fails closed as `mixed_quote_region`
+        # because `is_inch_mark("“")` is false outside a `„` context (L3).
+        inch_source = prefix + '„Es ist 6“ breit“, sagte er.'
+        inch_analysis = analyze_outer_quote_regions(inch_source)
+        inch_report = validate_segment_quality(
+            inch_source, inch_analysis["regions"], quote_analysis=inch_analysis)
+        self.assertFalse(inch_report["passed"])
+        self.assertIn("mixed_quote_region",
+                      {finding["code"] for finding in inch_report["findings"]})
 
         # Number ending the speech (`6“.”`) closes at `6“` and leaves narration
         # as NARRATOR while surfacing the stray `”` as an unmatched-closer repair.
@@ -805,6 +817,34 @@ class InchMarkTests(unittest.TestCase):
             [row["text"] for row in analysis["regions"] if row["type"] == "SPOKEN"],
             [end_digit[a:b] for a, b in spoken_spans(end_digit, "paired_quotes")])
         self.assertEqual(["ignored_unmatched_close_quote"],
+                         [repair["code"] for repair in analysis["repairs"]])
+
+    def test_polish_low_high_region_matches_main(self):
+        # B2 (#2463 r1): the German inch decision is scoped to `„` closed by
+        # `“`. A Polish `„…”` speech with a digit-adjacent `“` keeps main's
+        # region and repair exactly.
+        prefix = '\n\n'.join(f'„Witaj{i}”, powiedziała.'
+                             for i in range(5)) + '\n\n'
+        source = prefix + '„To ma 6“ szerokości”.'
+        analysis = analyze_outer_quote_regions(source)
+        self.assertEqual(
+            [('SPOKEN', 'To ma 6 szerokości.')],
+            [(row["type"], row["text"]) for row in analysis["regions"]][-1:])
+        self.assertEqual(["inferred_missing_close_quote"],
+                         [repair["code"] for repair in analysis["repairs"]])
+
+    def test_a_digit_ended_german_speech_with_narration_measurement_is_unchanged(self):
+        # L5 (#2463 r1): pre-existing on `main` and deliberately unchanged --
+        # the analyzer certifies `breit.` as SPOKEN because the narration `8“`
+        # is read as an opener after the closed speech.
+        source = '„Zimmer 5“ sagte er. Das Brett war 8“ breit.'
+        analysis = analyze_outer_quote_regions(source)
+        self.assertEqual(
+            [('SPOKEN', 'Zimmer 5'),
+             ('NARRATOR', 'sagte er. Das Brett war 8'),
+             ('SPOKEN', 'breit.')],
+            [(row["type"], row["text"]) for row in analysis["regions"]])
+        self.assertEqual(["inferred_missing_close_quote"],
                          [repair["code"] for repair in analysis["repairs"]])
 
     def test_full_width_inch_mark_keeps_measurement_without_inverting(self):

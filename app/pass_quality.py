@@ -719,7 +719,21 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
     dash_is_dialogue = not any(mark in text for mark in QUOTE_MARKS)
     # One shared German low-high role classifier for closer, English opener,
     # and inch-mark `“` offsets (Rule 15, #2357). Empty when `„` is absent.
-    _german_closes, german_opens, german_inches = _classify_german_high_marks(text)
+    german_closes, _german_opens, german_inches = _classify_german_high_marks(text)
+    quote_positions = None
+
+    def next_quote_after(index):
+        """-> the offset of the next quote mark after `index`, or None.
+
+        Built lazily: only a German or Polish low-high speech needs it, so an
+        English or dash chunk pays no whole-text mark scan (same as `main`).
+        """
+        nonlocal quote_positions
+        if quote_positions is None:
+            quote_positions = [i for i, c in enumerate(text) if c in _QUOTE_CHARS]
+        from bisect import bisect_right
+        at = bisect_right(quote_positions, index)
+        return quote_positions[at] if at < len(quote_positions) else None
 
     # Single-quoted speech that quotes someone in another convention (#2331).
     # Its outer convention is the single quote, so the other marks inside it
@@ -829,14 +843,23 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
             saw_quote = True
             continue
         if char == "“" and open_stack and open_stack[-1] == "„":
-            # `“` closes German, opens English, or acts as an inch mark; the
-            # shared classifier (`classify_german_high_marks`) settles it once
-            # for both modules (Rule 15, #2357).
-            if index in german_opens:
-                # An English quote nested in a German speech is decoration:
-                # neither mark changes the region depth.
-                german_inner = True
-                continue
+            # `“` closes German but also opens English. A following `”` with
+            # real content between is an English quote nested inside the
+            # German speech and is decoration. A digit-ended German speech
+            # followed directly by a stray `”` (`„We leave at 6“.”`) closes
+            # here instead: the shared classifier calls `6“` a German closer,
+            # and an empty nested English quote is meaningless (#2357).
+            after = next_quote_after(index)
+            if after is not None and text[after] == "”":
+                # A following `”` with real content between is an English
+                # quote nested in the German speech; punctuation alone is
+                # not content (`„We leave at 6“.” he said` closes at `6“`).
+                if not (index in german_closes
+                        and _is_number_char(text[index - 1])
+                        and not any(ch.isalnum()
+                                    for ch in text[index + 1:after])):
+                    german_inner = True
+                    continue
             if depth == 1:
                 flush()
             depth -= 1

@@ -843,6 +843,9 @@ def _is_unbroken(breaks, position, end):
 _german_high_mark_cache = (None, None)
 
 
+_SENTENCE_BREAK_MIDSPEECH = re.compile(r"[.!?…][\"'”’]?\s+\w")
+
+
 def classify_german_high_marks(text):
     """-> (closes, opens, inches) for every `“` (U+201C) in a German low-high context.
 
@@ -850,26 +853,34 @@ def classify_german_high_marks(text):
     `_paired_spans.next_closer` / `next_opener`), and
     `pass_quality.analyze_outer_quote_regions` (Rule 15, #2357).
 
-    When `„` is absent from `text`, every `“` is unambiguously an English
-    opener, so `(set(), set(), set())` is returned without scanning.
-
-    Otherwise every `“` offset in `text` is assigned to one role:
+    `closes` and `opens` are `main`'s ordinary pairing, unchanged: a German
+    speech still pairs across paragraph breaks, exactly as before. Only the
+    inch-mark decision adds to that answer:
 
       * `inches`: a digit-adjacent `“` (number char immediately before) inside
         an open `„` when a later `“` in the SAME paragraph and same German
-        segment (before any new `„`) can close the speech — any plain
+        segment (before any new `„`) can close the speech — a plain
         closer-shaped `“`, or a later digit-adjacent `“` when
-        `is_measurement_continuation` confirms a measurement.
-      * `closes`: closes a pending `„` in the same paragraph.
-      * `opens`: opens an English `“…”` quote (standalone or nested in `„`).
+        `is_measurement_continuation` confirms a measurement — and the text
+        between them holds no sentence end followed by further words. The
+        sentence-end guard keeps a dropped opener from certifying a merge
+        (`„Seite 6“ sagte er. Komm“, sagte sie.`).
 
-    Paragraph breaks reset pending `„` openers and bound every lookahead, so
-    this decision never pairs across a paragraph break.
+    The lookahead is paragraph-bounded, so a digit-adjacent `“` before a blank
+    line never pairs across it; ordinary pairing is not paragraph-bounded
+    (B1, #2463 r1). Every other convention is byte-identical to `main`.
+
+    With no `„` in `text` there is no German low-high context, so the empty
+    role sets are returned without scanning; `is_inch_mark` likewise keeps
+    `main`'s answer for a `“` there.
     """
     if "„" not in text:
-        # No shared mark: every `“` is unambiguously an English opener, and
-        # this scan would otherwise cost ~41 ms on a 1.4 MB English book.
+        # No shared mark: no `“` is in a German low-high context, and this scan
+        # would otherwise cost ~41 ms on a 1.4 MB English book.
         return set(), set(), set()
+    # ONE entry, last writer wins: strings are immutable, so holding the
+    # previous text only keeps at most one chunk (~1 MB) alive and a later
+    # call with a different object simply replaces it. See the cache tests.
     global _german_high_mark_cache
     cached_text, cached_result = _german_high_mark_cache
     if cached_text is text:
@@ -898,9 +909,9 @@ def classify_german_high_marks(text):
         return positions[index] if index < len(positions) else None
 
     def can_close_german(pos):
-        """A `“` can close a pending `„`: no same-paragraph `”`, or only whitespace to it."""
+        """A `“` can close a pending `„`: no `”`, or only whitespace to it."""
         closer = next_english_mark(pos)
-        if closer is None or para_of(closer) != para_of(pos) or mark_at[closer] != "”":
+        if closer is None or mark_at[closer] != "”":
             return True
         for at in range(pos + 1, closer):
             if not text[at].isspace():
@@ -918,83 +929,92 @@ def classify_german_high_marks(text):
 
     digit_before = {pos: (pos > 0 and is_number_char(text[pos - 1])) for pos in quotes}
     closer_candidate = {pos: can_close_german(pos) for pos in quotes}
-    # A later close-capable `“` only justifies nesting an English pair or
-    # skipping a digit-adjacent inch mark if it belongs to the SAME paragraph
-    # and the SAME German segment — an intervening `„` or blank line starts a
-    # new one. Without this, `„Red“ narration ”stray „Blue.“` merges speeches
-    # and a digit-adjacent `“` before a paragraph break pairs across it.
+    # The inch lookahead is bounded to the SAME paragraph and the SAME German
+    # segment — a blank line or a new `„` starts a new one. This bound applies
+    # only to the inch decision; `closes`/`opens` below stay main's.
     plain_closers_by_seg = defaultdict(list)
     digit_closers_by_seg = defaultdict(list)
-    any_closers_by_seg = defaultdict(list)
+    for index, pos in enumerate(quotes):
+        if closer_candidate[pos] and is_closer_shaped_german(pos):
+            seg_key = (para_of(pos), bisect_right(de_openers, pos))
+            if digit_before[pos]:
+                digit_closers_by_seg[seg_key].append(index)
+            else:
+                plain_closers_by_seg[seg_key].append(index)
+
+    def first_later_in_seg(table, pos, after_index):
+        candidates = table.get((para_of(pos), bisect_right(de_openers, pos)), ())
+        found = bisect_left(candidates, after_index)
+        return quotes[candidates[found]] if found < len(candidates) else None
+
+    def inch_mark_close(pos, after):
+        """-> the closer that makes `pos` an inch mark, or None."""
+        target = first_later_in_seg(plain_closers_by_seg, pos, after)
+        if target is None:
+            digit_target = first_later_in_seg(digit_closers_by_seg, pos, after)
+            if digit_target is not None and is_measurement_continuation(text, pos):
+                target = digit_target
+        if target is None:
+            return None
+        if _SENTENCE_BREAK_MIDSPEECH.search(text[pos + 1:target]):
+            # A sentence ended and more words followed: this is narration the
+            # source dropped an opener for, not a measurement. main closes here.
+            return None
+        return target
+
+    # `main`'s ordinary pairing, unchanged: `“` closes `„…“`, opens `“…”`, and
+    # a stray padded `„` is recognised exactly as before. Paragraph breaks do
+    # NOT reset the pending `„`; only the inch lookahead above is bounded.
+    closer_indices = defaultdict(list)
+    segment = {pos: bisect_right(de_openers, pos) for pos in quotes}
     for index, pos in enumerate(quotes):
         if closer_candidate[pos]:
-            seg_key = (para_of(pos), bisect_right(de_openers, pos))
-            any_closers_by_seg[seg_key].append(index)
-            if is_closer_shaped_german(pos):
-                if digit_before[pos]:
-                    digit_closers_by_seg[seg_key].append(index)
-                else:
-                    plain_closers_by_seg[seg_key].append(index)
+            closer_indices[segment[pos]].append(index)
 
-    def has_later_in_seg(table, pos, after_index):
-        candidates = table.get((para_of(pos), bisect_right(de_openers, pos)), ())
-        return bisect_left(candidates, after_index) < len(candidates)
+    def later_closer_in_segment(pos, after_index):
+        candidates = closer_indices.get(bisect_right(de_openers, pos), ())
+        found = bisect_left(candidates, after_index)
+        return found < len(candidates)
 
     closes, opens, inches = set(), set(), set()
     de_stack = []
-    current_para = -1
     for pos, mark in all_marks:
-        para = para_of(pos)
-        if para != current_para:
-            de_stack.clear()
-            current_para = para
         if mark == "„":
             de_stack.append(pos)
         elif mark == "“":
             after = bisect_right(quotes, pos)
-            if digit_before[pos] and de_stack:
-                if has_later_in_seg(plain_closers_by_seg, pos, after):
-                    inches.add(pos)
-                    continue
-                if (has_later_in_seg(digit_closers_by_seg, pos, after)
-                        and is_measurement_continuation(text, pos)):
-                    inches.add(pos)
-                    continue
+            if digit_before[pos] and de_stack and inch_mark_close(pos, after):
+                inches.add(pos)
+                continue
             closer = next_english_mark(pos)
-            has_closer = (closer is not None
-                          and para_of(closer) == para
-                          and mark_at[closer] == "”")
+            has_closer = closer is not None and mark_at[closer] == "”"
             if not closer_candidate[pos] and has_closer:
                 # Real English content: nested only if a later `“` in this same
-                # paragraph and German segment can still close the pair.
+                # German segment can still close the pair. With no later `“`,
+                # a real pending `„` (text directly after it) is closed here;
+                # only a whitespace-padded `„` is a stray mark.
                 stray = False
-                if has_later_in_seg(any_closers_by_seg, pos, after):
-                    opens_english = True
-                elif not de_stack:
-                    opens_english = True
-                elif after == len(quotes) or para_of(quotes[after]) != para:
-                    # A space before `“` means the pending `„` was a stray mark
-                    # („ narration “Real speech.”); a real German closer follows
-                    # the speech text directly (da.“, at 6“.”).
-                    stray = pos > 0 and text[pos - 1].isspace()
-                    if not stray:
-                        opener = de_stack[-1] + 1
-                        stray = opener >= len(text) or text[opener].isspace()
-                    opens_english = stray
-                else:
-                    # No later German closer in this segment. A glued non-opener
-                    # `“` after real German text (`6“.” ... „Fine.“`) or a
-                    # padded gap (`“ narration ”`) closes German; an unpadded
-                    # opener after a stray `„` opens English speech.
-                    if (pos > de_stack[-1] + 1
-                            and not text[pos - 1].isspace()
-                            and text[pos - 1] not in "([{"
-                            and text[pos - 1] not in QUOTE_MARKS):
-                        stray = False
+                if after == len(quotes):
+                    if de_stack:
+                        # A space before `“` means the pending `„` was a stray
+                        # mark („ narration “Real speech.”); a real German
+                        # closer follows the speech text directly (da.“).
+                        stray = pos > 0 and text[pos - 1].isspace()
+                        if not stray:
+                            opener = de_stack[-1] + 1
+                            stray = opener >= len(text) or text[opener].isspace()
+                        opens_english = stray
                     else:
-                        stray = not (closer == pos + 1
-                                     or text[pos + 1].isspace()
-                                     or text[closer - 1].isspace())
+                        opens_english = True
+                elif later_closer_in_segment(pos, after):
+                    opens_english = True
+                else:
+                    # No later German closer in this segment. A padded gap
+                    # (`” narration ”`) means this `“` closes German; an
+                    # unpadded one is real English speech after a stray `„`.
+                    stray = not (closer == pos + 1
+                                 or text[pos + 1].isspace()
+                                 or text[closer - 1].isspace())
                     opens_english = stray
             else:
                 opens_english = False
@@ -1379,30 +1399,6 @@ def is_measurement_continuation(text, position):
     return False
 
 
-def _is_standalone_german_high_inch(text, position):
-    """Is a digit-adjacent `“` outside speech an inch mark when `„` is absent?
-
-    Used when a caller inspects an already-stripped region such as
-    `Es ist 6“ breit` (`pass_quality._has_quote_delimiter`). Matches the
-    outside-speech rule in `classify_german_high_marks`: not glued to a
-    following word character, and no same-paragraph `”` with non-whitespace
-    content follows it as the next non-straight quote mark.
-    """
-    if position + 1 < len(text) and text[position + 1].isalnum():
-        return False
-    paragraph_end = _paragraph_end(text, position)
-    for match in _QUOTE_MARKS_RE.finditer(text, position + 1, paragraph_end):
-        found = match.group()
-        if found in ('"', '＂'):
-            continue
-        if found == "”":
-            for at in range(position + 1, match.start()):
-                if not text[at].isspace():
-                    return False
-        break
-    return True
-
-
 def is_inch_mark(text, position, mark, inside_speech=False, opener=None):
     """Is the number-preceded `mark` at `position` a measurement, not a delimiter?
 
@@ -1441,12 +1437,9 @@ def is_inch_mark(text, position, mark, inside_speech=False, opener=None):
         # German low-high (`„…“`) shares `“` with the English opener `“…”`:
         # delegate to the single shared classifier so `_ambiguous_mark_roles`,
         # `is_inch_mark` and `pass_quality.analyze_outer_quote_regions` can
-        # never disagree (Rule 15, #2357).
-        if "„" in text:
-            return position in classify_german_high_marks(text)[2]
-        if inside_speech:
-            return False
-        return _is_standalone_german_high_inch(text, position)
+        # never disagree (Rule 15, #2357). With no `„` in the text the
+        # classifier returns no inch marks, so this is `main`'s answer.
+        return position in classify_german_high_marks(text)[2]
     after = position + 1
     while after < len(text) and text[after].isspace():
         after += 1
@@ -1522,6 +1515,22 @@ def is_inch_mark(text, position, mark, inside_speech=False, opener=None):
     if _is_glued_opener_shaped(text, next_position):
         return False
     return _is_closer_shaped(text, next_position)
+
+
+def _has_non_inch_high_mark(text, start, end, inches):
+    """Is there a `“` in `[start, end)` that is not a shared inch mark?
+
+    `_paired_spans` asks this to decide whether a `”` belongs to a Polish
+    low-high pair. It consults the shared classifier's `inches` set so an inch
+    mark (measurement text) does not cancel the pair, while every delimiter
+    still does exactly as on `main` (#2463 L6).
+    """
+    at = text.find("“", start, end)
+    while at != -1:
+        if at not in inches:
+            return True
+        at = text.find("“", at + 1, end)
+    return False
 
 
 def _paired_spans(text):
@@ -1671,9 +1680,13 @@ def _paired_spans(text):
                 if end == -1:
                     break
                 if (opener == "„" and closer == "”"
-                        and text.find("“", position + 1, end) != -1):
-                    # An English “ opener before this ” means the mark belongs
-                    # to English speech, not to a Polish low-high pair.
+                        and _has_non_inch_high_mark(text, position + 1, end,
+                                                    inches)):
+                    # A `“` that the shared classifier does not call an inch
+                    # mark before this `”` means the mark belongs to English
+                    # or German speech, not to a Polish low-high pair. An inch
+                    # mark is measurement text and never a delimiter, so it
+                    # does not cancel the pair (#2463 L6).
                     position = next_opener(position + 1)
                     continue
                 if bad_breaks is None:
