@@ -2927,11 +2927,14 @@ def validate_attribution(frozen_entries, response_entries, source_text=None,
     aliases = speaker_aliases or {}
     alias_index = None
     established_pool = None
+    from speaker_identity import get_normalized_speaker_label
     findings = []
     for i, (frozen, item) in enumerate(zip(frozen_entries, ordered), 1):
         source_line = frozen.get("text", "")
         raw_speaker = strip_roster_alias_echo(item.get("speaker"))
-        speaker = raw_speaker.strip() if isinstance(raw_speaker, str) else ""
+        speaker = (raw_speaker.strip()
+                   if isinstance(raw_speaker, str) and get_normalized_speaker_label(raw_speaker)
+                   else "")
         if frozen.get("type") == "SPOKEN":
             # The prompt shows each entry as {"n", "type", "text"}, so the model
             # sometimes echoes the type back as the speaker. "SPOKEN" is

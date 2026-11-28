@@ -330,7 +330,7 @@ class PersonaInternationalInputTests(unittest.TestCase):
                  ('मीरा', 'मीरा'), ('Jose\u0301', 'JOSÉ'))
         for raw, canonical in cases:
             with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
-                roster = ['JOSE', 'БОРИС', '小红', 'किरण', canonical]
+                roster = ['CARLOS', 'БОРИС', '小红', 'किरण', canonical]
                 self.assertEqual(canonical, personas.get_exact_alias_match(raw, roster))
                 self.assertEqual(canonical, personas._resolve_to_canonical(raw, roster))
                 personas._write_batch_character_refs(tmp, [{'name': raw, 'features': ['Warm voice']}], roster, 1)
@@ -338,6 +338,7 @@ class PersonaInternationalInputTests(unittest.TestCase):
                 self.assertEqual(canonical, json.loads(artifact.read_text())['name'])
                 self.assertEqual(['Warm voice'], json.loads(artifact.read_text())['features'])
                 self.assertNotEqual(personas.normalize_speaker_name(canonical), '')
+        self.assertEqual('JOSÉ', personas.get_exact_alias_match('Jose', ['CARLOS', 'JOSÉ']))
         self.assertNotEqual(personas.normalize_speaker_name('JOSÉ'), personas.normalize_speaker_name('JOSE'))
         self.assertEqual('annamarie 2', personas.normalize_speaker_name('Anna_Marie- 2'))
 

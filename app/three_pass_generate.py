@@ -39,7 +39,10 @@ from dialogue_spans import apply_dialogue_map, is_inch_mark
 from script_preflight import (audit_unicode_text,
                               replacement_load_is_acceptable,
                               replacement_repair_hint)
-from speaker_identity import stabilize_speaker_identities, is_speaker_merge_allowed
+from speaker_identity import (get_normalized_speaker_label,
+                              get_speaker_identity_key,
+                              is_speaker_merge_allowed,
+                              stabilize_speaker_identities)
 from silent_word_characters import remove_silent_word_characters
 from speaker_traits import get_established_traits
 from repair_source_encoding import preflight_source
@@ -530,7 +533,8 @@ def attested_new_speakers(entries, roster_seen, source_text):
         # the roster, so one character cannot become two rows.
         speaker = remove_silent_word_characters(
             (entry.get("speaker") or "").strip()).upper()
-        if (not speaker or speaker in ("NARRATOR", "UNKNOWN")
+        if (not get_normalized_speaker_label(speaker)
+                or speaker in ("NARRATOR", "UNKNOWN")
                 or speaker in roster_seen or speaker in new
                 or entry.get("attribution_unchecked")):
             continue
@@ -576,32 +580,44 @@ def get_cast_from_data(data):
     if not isinstance(data, list) or not data:
         raise ValueError("must be a non-empty JSON list")
     names, groups, alias_to_name = [], [], {}
+    name_keys, alias_keys = {}, {}
     for item in data:
         if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
-                or not item["name"].strip()
+                or not get_normalized_speaker_label(item["name"])
                 or not isinstance(item.get("aliases", []), list)
                 or not all(isinstance(a, str) for a in item.get("aliases", []))):
             raise ValueError(f"bad entry {item!r}")
         name = remove_silent_word_characters(item["name"].strip().upper())
         if not name:
             raise ValueError(f"bad entry {item!r}")
-        if name in names:
+        name_key = get_speaker_identity_key(name)
+        if name in names or (name_key and name_key in name_keys):
             raise ValueError(f"duplicate canonical cast name: {name}")
+        if name_key:
+            name_keys[name_key] = name
         aliases = []
         for alias in item.get("aliases", []):
             alias = remove_silent_word_characters(alias.strip().upper())
-            if alias and alias != name:
+            if get_normalized_speaker_label(alias) and alias != name:
                 aliases.append(alias)
         names.append(name)
         groups.append([name] + aliases)
         for alias in aliases:
             if not is_cast_alias_allowed(alias, name):
                 raise ValueError(f"protected cast alias: {alias} -> {name}")
-            if alias in alias_to_name and alias_to_name[alias] != name:
+            alias_key = get_speaker_identity_key(alias)
+            if ((alias in alias_to_name and alias_to_name[alias] != name)
+                    or (alias_key and alias_key in alias_keys
+                        and alias_keys[alias_key] != name)):
                 raise ValueError(f"duplicate cast alias ownership: {alias}")
             alias_to_name[alias] = name
+            if alias_key:
+                alias_keys[alias_key] = name
     for alias, name in alias_to_name.items():
-        if alias in names:
+        alias_key = get_speaker_identity_key(alias)
+        if (alias in names
+                or (alias_key and alias_key in name_keys
+                    and name_keys[alias_key] != name)):
             raise ValueError(f"cast alias collides with canonical name: {alias} -> {name}")
     return {"names": names, "alias_groups": groups, "alias_to_name": alias_to_name,
             "known_names": frozenset(names) | frozenset(alias_to_name)}
@@ -971,7 +987,7 @@ def keep_exhausted_answer(frozen_batch, last_entries, last_report, roster, cast=
             speaker = kept[index].get("speaker")
             kept[index] = {**kept[index],
                            "speaker": speaker.strip() if isinstance(speaker, str)
-                           and speaker.strip() else "UNKNOWN",
+                           and get_normalized_speaker_label(speaker) else "UNKNOWN",
                            "attribution_unchecked": sorted(entry_codes)}
         print(f"  Attribution exhausted; kept the model's last answer for "
               f"{len(frozen_batch)} entr{'y' if len(frozen_batch) == 1 else 'ies'}, "

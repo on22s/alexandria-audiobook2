@@ -21,7 +21,9 @@ import re
 import unicodedata
 from difflib import SequenceMatcher
 
-from silent_word_characters import remove_silent_word_characters
+from silent_word_characters import (ZERO_WIDTH_JOINER,
+                                    map_word_boundaries_to_spaces,
+                                    remove_silent_word_characters)
 
 
 MAX_ALIAS_COUNT = 10000
@@ -42,7 +44,7 @@ def get_validated_alias_map(value):
         variant, canonical = variant.strip(), canonical.strip()
         if max(len(variant), len(canonical)) > MAX_ALIAS_NAME_LENGTH:
             raise ValueError(f"alias registry name length exceeds {MAX_ALIAS_NAME_LENGTH}")
-        if not variant or not canonical:
+        if not get_normalized_speaker_label(variant) or not get_normalized_speaker_label(canonical):
             raise ValueError("alias registry keys and targets must be nonempty")
         if variant in result and result[variant] != canonical:
             raise ValueError(f"alias registry has conflicting targets for '{variant}'")
@@ -58,7 +60,12 @@ def get_validated_alias_map(value):
 def get_normalized_speaker_label(value):
     # Remove silent characters BEFORE collapsing whitespace: a silent character
     # between two spaces would otherwise survive the collapse as a lone " ".
-    return " ".join(remove_silent_word_characters(str(value or "")).split())
+    # Map ZWSP to a space and drop ZWJ too so silent-only labels ("\u00ad",
+    # "\u200b", "\u200d", "\u2060") all normalize to "" under one rule (#2408).
+    cleaned = map_word_boundaries_to_spaces(
+        remove_silent_word_characters(str(value or ""))
+    ).replace(ZERO_WIDTH_JOINER, "")
+    return " ".join(cleaned.split())
 
 
 def stabilize_speaker_identities(entries, established_speakers=None):
@@ -67,6 +74,7 @@ def stabilize_speaker_identities(entries, established_speakers=None):
     canonicals = []
     canonical_keys = {}
     identity_index = {}
+    roster_by_key = {}
     changes = []
     review = []
     for speaker in established_speakers or []:
@@ -74,11 +82,19 @@ def stabilize_speaker_identities(entries, established_speakers=None):
         # so this trims the ends only; internal spacing is kept (unlike entry
         # labels below, which collapse to one space per gap).
         value = remove_silent_word_characters(str(speaker or "")).strip()
-        if value and value not in canonical_keys:
+        if value and get_normalized_speaker_label(value) and value not in canonical_keys:
             canonicals.append(value)
             key = _identity_key(value)
             canonical_keys[value] = key
-            identity_index.setdefault(key, value)
+            roster_by_key.setdefault(key, []).append(value)
+    # Two distinct roster labels sharing one non-empty identity key are
+    # ambiguous: never silently rewrite onto whichever came first (#2378).
+    ambiguous_roster_keys = {
+        key for key, values in roster_by_key.items() if key and len(values) > 1
+    }
+    for key, values in roster_by_key.items():
+        if key not in ambiguous_roster_keys:
+            identity_index[key] = values[0]
 
     # Every spelling AS WRITTEN, before canonicalization rewrites it. The
     # first loop collapses variants onto whichever arrived first, so by the
@@ -103,14 +119,18 @@ def stabilize_speaker_identities(entries, established_speakers=None):
         else:
             canonical = stripped
             if canonical:
-                candidates = _uncertain_candidates(canonical, canonicals, canonical_keys)
+                key = _identity_key(canonical)
+                others = ([c for c in canonicals if c != canonical]
+                          if key in ambiguous_roster_keys else canonicals)
+                candidates = _uncertain_candidates(canonical, others, canonical_keys)
                 if candidates:
                     review.append({"entry_number": index, "speaker": canonical,
                                    "candidates": candidates})
-                canonicals.append(canonical)
-                key = _identity_key(canonical)
-                canonical_keys[canonical] = key
-                identity_index.setdefault(key, canonical)
+                if canonical not in canonical_keys:
+                    canonicals.append(canonical)
+                    canonical_keys[canonical] = key
+                if key not in ambiguous_roster_keys:
+                    identity_index.setdefault(key, canonical)
         if canonical and canonical != original:
             entry["speaker"] = canonical
             changes.append({"type": "speaker_identity", "entry_number": index,
@@ -340,17 +360,37 @@ def _is_identity_mark(char):
     return any(name.startswith(script + " ") for script in _IDENTITY_MARK_SCRIPTS)
 
 
+_OPTIONAL_ACCENT_SCRIPTS = ("LATIN ", "GREEK ", "CYRILLIC ")
+
+
+@functools.lru_cache(maxsize=4096)
+def _fold_optional_accent(char):
+    """Drop precomposed accents when the NFD base is Latin, Greek or Cyrillic.
+
+    Every other script keeps its precomposed character intact so kana dakuten
+    and handakuten (カ vs ガ), Hangul syllables, Indic precomposed letters and
+    Arabic/Hebrew forms keep their existing keys (#2378).
+    """
+    decomposed = unicodedata.normalize("NFD", char)
+    if len(decomposed) > 1 and unicodedata.name(decomposed[0], "").startswith(
+            _OPTIONAL_ACCENT_SCRIPTS):
+        return decomposed[0]
+    return char
+
+
 def _identity_key(value):
     """Fold a speaker name to a comparable identity key.
 
     NFC runs before casefold so composed and decomposed accents compare equal;
-    marks are then kept only when they are identity-bearing (see
-    `_is_identity_mark`). Spacing and punctuation always fold. A run of kept
-    marks after one letter is sorted into one fixed order because NFC does not
-    reorder class-0 signs against tone marks: Thai `กิ่` and `ก่ิ`, Lao
-    `ກິ່`/`ກ່ິ` and Khmer `កំុ`/`កុំ` are the same spelling typed two ways, and
-    sorting each run makes them one key without merging names that carry
-    different marks.
+    precomposed Latin/Greek/Cyrillic letters then fold to their NFD base
+    (optional accents such as José/Jose share one key while other scripts keep
+    their composed forms, #2378), and combining marks are kept only when they
+    are identity-bearing (see `_is_identity_mark`). Spacing and punctuation
+    always fold. A run of kept marks after one letter is sorted into one fixed
+    order because NFC does not reorder class-0 signs against tone marks: Thai
+    `กิ่` and `ก่ิ`, Lao `ກິ່`/`ກ່ິ` and Khmer `កំុ`/`កុំ` are the same spelling
+    typed two ways, and sorting each run makes them one key without merging
+    names that carry different marks.
     """
     normalized = unicodedata.normalize("NFC", str(value or "")).casefold()
     key = []
@@ -360,7 +400,7 @@ def _identity_key(value):
             if marks:
                 key.extend(sorted(marks))
                 marks = []
-            key.append(char)
+            key.append(char if ord(char) < 128 else _fold_optional_accent(char))
         elif _is_identity_mark(char):
             marks.append(_CANDRABINDU_ANUSVARA.get(char, char))
     if marks:
