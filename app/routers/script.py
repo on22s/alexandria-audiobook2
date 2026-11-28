@@ -1231,6 +1231,10 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             if is_navigation_document(item['properties']):
                 # A nav item whose member is absent is still a missing
                 # resource (#2324); the deliberate skip must not hide that.
+                # An ambiguous nav document that is itself a spine entry is
+                # also a spine resource: it aborts here, naming the spine
+                # index, even though navigation ambiguity outside the spine
+                # is advisory.
                 declared_href = item['path']
                 member, recovered = resolver.resolve(declared_href, spine_index=spine_index)
                 if member is None:
@@ -1247,7 +1251,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                             context='spine', spine_index=spine_index,
                             item_id=item_id, href=declared_href, member=member)
                         recovery_fields = {'declared_href': declared_href,
-                                           'path_resolution': 'case_insensitive_full_path'}
+                                           'path_resolution': 'normalized_full_path'}
                     report.apply_row('spine', index=spine_index, item_id=item_id,
                                      resource=member, reason='navigation_document',
                                      **recovery_fields)
@@ -1277,7 +1281,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                             context='spine', spine_index=spine_index,
                             item_id=item_id, href=declared_href, member=member)
                         recovery_fields = {'declared_href': declared_href,
-                                           'path_resolution': 'case_insensitive_full_path'}
+                                           'path_resolution': 'normalized_full_path'}
                     report.apply_row('spine', index=spine_index, item_id=item_id,
                                      resource=reported_resource,
                                      reason='non_html_resource', **recovery_fields)
@@ -1386,7 +1390,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                                  inserted_navigation_labels=sum(row['reason'] == 'insert_navigation_label' for row in decisions),
                                  body_characters_before_titles=body_characters)
                 spine_recovery_fields = (
-                    {'declared_href': declared_href, 'path_resolution': 'case_insensitive_full_path'}
+                    {'declared_href': declared_href, 'path_resolution': 'normalized_full_path'}
                     if recovered else {})
                 report.apply_row('spine', index=spine_index, item_id=item_id, resource=href,
                                  reason='included' if body_characters else 'navigation_label_only' if text else 'no_readable_text',
