@@ -134,9 +134,9 @@ whose reading order is intact: the ambiguity is recorded as a
 (`ambiguous_navigation_target`, with `candidates` and the target's `spine_index`
 when known), that table-of-contents entry stays unresolved as before, and
 extraction continues as it did before #2324/#2325. Only spine resources stop the
-import, and a navigation document listed in the spine is a spine resource: an
-ambiguous one refuses with its spine index (a missing one already does, above),
-because the reading order itself is in doubt.
+import, and an EPUB 3 navigation document (`properties="nav"`) listed in the
+spine is a spine resource: an ambiguous one refuses with its spine index (a
+missing one already does, above), because the reading order itself is in doubt.
 Read-aloud keeps refusing an ambiguous navigation target (it already failed
 those builds on main) and names it `navigation target`, not a spine index; an
 ambiguous EPUB 3 nav document or EPUB 2 NCX names `navigation document`.
