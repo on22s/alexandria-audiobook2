@@ -126,30 +126,38 @@ a resolved anchor is retained. Resource character
 positions refer to plain text before title insertion and normalization; they are
 not offsets into later edited text or audio.
 
-Navigation is advisory. An ambiguous or absent navigation document, NCX, or
-navigation target never aborts an import whose reading order is intact: the
-ambiguity is recorded as a `navigation_source` row
+Navigation is advisory, with one exception. An ambiguous or absent navigation
+document, NCX, or navigation target never aborts an import whose reading order is
+intact: the ambiguity is recorded as a `navigation_source` row
 (`missing_or_malformed_navigation`) or a `navigation_link` row
 (`ambiguous_navigation_target`, with `candidates` and the target's `spine_index`
 when known), that table-of-contents entry stays unresolved as before, and
-extraction continues as it did before #2324/#2325. Only spine resources stop the import.
+extraction continues as it did before #2324/#2325. Only spine resources stop the
+import, and a navigation document listed in the spine is a spine resource: an
+ambiguous one refuses with its spine index (a missing one already does, above),
+because the reading order itself is in doubt.
 Read-aloud keeps refusing an ambiguous navigation target (it already failed
-those builds on main) and names it `navigation target`, not a spine index.
+those builds on main) and names it `navigation target`, not a spine index; an
+ambiguous EPUB 3 nav document or EPUB 2 NCX names `navigation document`.
 
 ### Resource recovery rows
 
 `resource_recovery` records one row per `(href, member)` pair, not per place
 that resolved it. `contexts` lists every context in which that pair was
 recovered: `spine`, `navigation_document`, `ncx`, or `navigation_target`.
-`reason` is `case_insensitive_full_path`; `href` is the declared path and
+`reason` is `normalized_full_path` (NFC then casefold; the label covers both an
+NFC-only and a case-only match); `href` is the declared path and
 `member` the archive path actually read. A recovered `spine` row also carries
-`declared_href` and `path_resolution`. Resolution is exact path first, then
-`unicodedata.normalize("NFC", name).casefold()` on the full path, so an NFD
-member matches the NFC href a package document usually carries. `casefold` is
-broader than letter case: it also folds `ß` to `ss` and ligatures such as `ﬁ` to
-`fi`; two or more candidates still refuse, so a wrong member is never read. A
-dotted capital I (`'İ'.casefold()` is `i` plus U+0307) does not match a plain
-`i`, so such a spine member stays unresolved and is refused.
+`declared_href` and `path_resolution`. The merge compares the full, untruncated
+`(href, member)` pair: a field shortened to the 512-character display limit
+still belongs to the same row and does not create a second one. Resolution is
+exact path first, then `unicodedata.normalize("NFC", name).casefold()` on the
+full path, so an NFD member matches the NFC href a package document usually
+carries. `casefold` is broader than letter case: it also folds `ß` to `ss` and
+ligatures such as `ﬁ` to `fi`; two or more candidates still refuse, so a wrong
+member is never read. A dotted capital I (`'İ'.casefold()` is `i` plus U+0307)
+does not match a plain `i`, so such a spine member stays unresolved and is
+refused.
 
 Identical duplicate ZIP member names are not an ambiguity: extraction keeps
 zipfile's own choice (the last copy, as before this change) and records a

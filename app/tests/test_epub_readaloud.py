@@ -612,6 +612,62 @@ class CaseInsensitiveReadaloudResolutionTests(unittest.TestCase):
         self.assertIn("'OEBPS/CH2.xhtml'", message)
         self.assertIn("'OEBPS/Ch2.xhtml'", message)
 
+    def test_ambiguous_ncx_document_names_the_navigation_context(self):
+        from epub_package import EpubAmbiguousResourceError
+        ncx = (
+            b'<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
+            b'<navMap><navPoint id="n1"><navLabel><text>Chapter One</text></navLabel>'
+            b'<content src="ch1.xhtml"/></navPoint></navMap></ncx>'
+        )
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as src, \
+                zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as dst:
+            for info in src.infolist():
+                if info.filename == 'OEBPS/nav.xhtml':
+                    continue
+                data = src.read(info.filename)
+                if info.filename == 'OEBPS/content.opf':
+                    data = data.replace(b'version="3.0"', b'version="2.0"').replace(
+                        b'<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
+                        b'<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+                    ).replace(b'<spine>', b'<spine toc="ncx">')
+                compress = (zipfile.ZIP_STORED if info.filename == 'mimetype'
+                            else zipfile.ZIP_DEFLATED)
+                dst.writestr(info.filename, data, compress_type=compress)
+            # No exact `OEBPS/toc.ncx`; two case variants make the NCX ambiguous.
+            dst.writestr('OEBPS/Toc.ncx', ncx, compress_type=zipfile.ZIP_DEFLATED)
+            dst.writestr('OEBPS/TOC.ncx', ncx, compress_type=zipfile.ZIP_DEFLATED)
+        raw = buffer.getvalue()
+        with self.assertRaises(EpubAmbiguousResourceError) as ctx:
+            get_spine_documents(raw)
+        message = str(ctx.exception)
+        self.assertIn('Ambiguous EPUB navigation document:', message)
+        self.assertNotIn('spine index', message)
+        with self.assertRaises(EpubAmbiguousResourceError) as build_ctx:
+            build_epub_readaloud(
+                retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                audio_filename='audiobook.mp3', script_entries=_script_entries())
+        self.assertIn('Ambiguous EPUB navigation document:',
+                      str(build_ctx.exception))
+
+    def test_ambiguous_orphan_manifest_item_does_not_refuse_readaloud(self):
+        # read-aloud never reads an unreferenced, non-navigation manifest item;
+        # its ambiguity must not abort a spine that is fully resolvable.
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as src:
+            opf = src.read('OEBPS/content.opf')
+        opf = opf.replace(
+            b'<item id="cover"',
+            b'<item id="orphan" href="orphan.css" media-type="text/css"/>'
+            b'<item id="cover"')
+        raw = _put_member(_make_source_epub(), 'OEBPS/content.opf', opf)
+        raw = _put_member(raw, 'OEBPS/Orphan.css', b'body{}')
+        raw = _put_member(raw, 'OEBPS/ORPHAN.css', b'body{}')
+        _opf_path, _package, _namespace, manifest, spine, _meta = get_spine_documents(raw)
+        self.assertEqual(['OEBPS/ch1.xhtml', 'OEBPS/ch2.xhtml'],
+                         [item['path'] for item in spine])
+        self.assertEqual('OEBPS/orphan.css', manifest['orphan']['path'])
+        self.assertFalse(manifest['orphan']['recovered'])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,7 +6,8 @@ from pathlib import Path
 import unittest
 import zipfile
 
-from epub_extraction_report import EpubExtractionReport, MAX_REPORT_ROWS_BYTES
+from epub_extraction_report import (EpubExtractionReport, MAX_REPORT_FIELD_CHARS,
+                                   MAX_REPORT_ROWS_BYTES)
 from epub_package import EpubAmbiguousResourceError, EpubMissingSpineResourceError
 from routers import script
 from tests import test_upload_publication_source as uploads
@@ -357,7 +358,7 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
                          if row['kind'] == 'spine' and row['item_id'] == 'two')
         self.assertEqual('OPS/Two.xhtml', spine_two['resource'])
         self.assertEqual('OPS/two.xhtml', spine_two['declared_href'])
-        self.assertEqual('case_insensitive_full_path', spine_two['path_resolution'])
+        self.assertEqual('normalized_full_path', spine_two['path_resolution'])
 
     def test_unique_case_difference_is_recovered_and_reported_for_epub2_ncx(self):
         control_text, _ = self.extract(_three_chapter_epub(navigation='epub2'))
@@ -465,7 +466,7 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
                          sorted(ambiguous[0]['candidates']))
         self.assertEqual(1, ambiguous[0]['spine_index'])
 
-    def test_ambiguous_navigation_document_does_not_abort_import(self):
+    def test_ambiguous_navigation_document_outside_the_spine_does_not_abort_import(self):
         raw = _three_chapter_epub(
             rename={'OPS/nav.xhtml': 'OPS/Nav.xhtml'},
             extra_members={
@@ -486,6 +487,28 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
         self.assertIn(('OPS/nav.xhtml', 'missing_or_malformed_navigation'), sources)
         self.assertFalse(any(row['kind'] == 'resource_recovery'
                              for row in report['rows']))
+
+    def test_ambiguous_navigation_document_in_the_spine_refuses_as_a_spine_resource(self):
+        # A nav document listed in the spine is also a spine resource. Its
+        # ambiguity is not advisory: the reading order names a file that cannot
+        # be chosen, so the import refuses with the spine index (the same rule
+        # that refuses a missing in-spine nav document).
+        raw = _three_chapter_epub(
+            nav_in_spine=True,
+            rename={'OPS/nav.xhtml': 'OPS/Nav.xhtml'},
+            extra_members={
+                'OPS/NAV.xhtml': '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Other nav.</p></body></html>',
+            },
+        )
+        for include_report in (True, False):
+            with self.subTest(include_report=include_report):
+                with self.assertRaises(EpubAmbiguousResourceError) as ctx:
+                    self.extract(raw, report=include_report)
+                message = str(ctx.exception)
+                self.assertIn('spine index 0', message)
+                self.assertIn("'OPS/nav.xhtml'", message)
+                self.assertIn("'OPS/NAV.xhtml'", message)
+                self.assertIn("'OPS/Nav.xhtml'", message)
 
     def test_ambiguous_ncx_document_does_not_abort_import(self):
         raw = _three_chapter_epub(
@@ -549,6 +572,33 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
         self.assertEqual('OPS/' + nfd_member, recoveries[0]['member'])
         self.assertEqual(['navigation_target', 'spine'],
                          recoveries[0]['contexts'])
+
+    def test_long_recovered_href_still_merges_into_one_row(self):
+        # The displayed href is shortened to 512 characters, but identity is
+        # the full (href, member) pair: a longer path resolved from both a
+        # navigation target and the spine must stay one merged row.
+        declared = 'chapter-' + 'a' * 600 + '.xhtml'
+        member = 'OPS/CHAPTER-' + 'A' * 600 + '.XHTML'
+        raw = _three_chapter_epub(
+            hrefs={'two': declared},
+            rename={'OPS/two.xhtml': member},
+            nav_links=[('one.xhtml', 'First Heading'),
+                       (declared, 'Second Heading'),
+                       ('three.xhtml', 'Third Heading')],
+        )
+        text, report = self.extract(raw)
+        self.assertIn('Second Heading', text)
+        self.assertIn('Chapter two words.', text)
+        recoveries = [row for row in report['rows']
+                      if row['kind'] == 'resource_recovery']
+        self.assertEqual(1, len(recoveries))
+        recovery = recoveries[0]
+        self.assertEqual(['navigation_target', 'spine'], recovery['contexts'])
+        self.assertEqual(('OPS/' + declared)[:MAX_REPORT_FIELD_CHARS],
+                         recovery['href'])
+        self.assertEqual(member[:MAX_REPORT_FIELD_CHARS], recovery['member'])
+        self.assertEqual(['href', 'member'], recovery['truncated_fields'])
+        self.assertFalse(report['detail_complete'])
 
     def test_dotted_capital_i_spine_member_stays_unrecovered_and_is_refused(self):
         raw = _three_chapter_epub(

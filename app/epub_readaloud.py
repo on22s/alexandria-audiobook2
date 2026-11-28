@@ -54,8 +54,9 @@ from alexandria_alignment import (
     html_hidden_handling_applies,
     is_html_hidden_attrs,
 )
-from epub_package import (EpubResourceResolver, EpubXmlEncodingError,
-                          epub_resource_key, get_epub_declaration_refusal,
+from epub_package import (EpubAmbiguousResourceError, EpubResourceResolver,
+                          EpubXmlEncodingError, epub_resource_key,
+                          get_epub_declaration_refusal,
                           get_epub_encoding_refusal, get_epub_package,
                           get_spine_index_by_key, is_navigation_document,
                           parse_epub_xml, split_epub_href)
@@ -235,15 +236,28 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
             declared_path = _resolve_uri_path(parsed.path, str(PurePosixPath(opf_path).parent),
                                               "manifest href")
             spine_index = spine_index_by_idref.get(item_id)
+            media_type = item.get('media-type', '')
             context = None
-            if spine_index is None and is_navigation_document(item.get('properties')):
+            if spine_index is None and (
+                    is_navigation_document(item.get('properties'))
+                    or media_type.split(';', 1)[0].strip().lower() == NCX_MEDIA_TYPE):
+                # Both the EPUB 3 nav document and the EPUB 2 NCX are
+                # navigation documents, so an ambiguous match names that
+                # context rather than a generic resource.
                 context = 'navigation document'
-            resolved_path, recovered = resolver.resolve(
-                declared_path, spine_index=spine_index, context=context)
+            try:
+                resolved_path, recovered = resolver.resolve(
+                    declared_path, spine_index=spine_index, context=context)
+            except EpubAmbiguousResourceError:
+                if spine_index is not None or context is not None:
+                    raise
+                # An orphan manifest item is never read by read-aloud, so its
+                # ambiguity must not refuse a book with an intact spine.
+                resolved_path, recovered = None, False
             path = resolved_path if resolved_path is not None else declared_path
             manifest[item_id] = {"path": path, "declared_path": declared_path,
                                  "recovered": recovered,
-                                 "media_type": item.get('media-type', ''),
+                                 "media_type": media_type,
                                  "properties": item.get('properties', ''),
                                  "media_overlay": item.get('media-overlay'),
                                  "href": href}
