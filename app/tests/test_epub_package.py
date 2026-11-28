@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from epub_package import (EpubAmbiguousResourceError, EpubResourceResolver,
-                          get_epub_package)
+                          get_epub_package, is_ncx_document)
 
 
 class EpubPackageTests(unittest.TestCase):
@@ -282,6 +282,21 @@ class EpubResourceResolverTests(unittest.TestCase):
         with self.assertRaises(EpubAmbiguousResourceError):
             EpubResourceResolver(['OPS/Stra\u00dfe.xhtml',
                                   'OPS/Strasse.xhtml']).resolve('OPS/STRASSE.xhtml')
+
+
+    def test_ncx_media_type_predicate_tolerates_case_and_parameters(self):
+        # RFC 6838 type/subtype is case-insensitive and parameters are not
+        # part of it; one predicate serves extraction and read-aloud (Rule 15).
+        for media_type in ('application/x-dtbncx+xml',
+                           'Application/X-DTBNCX+XML',
+                           'application/x-dtbncx+xml; charset=utf-8',
+                           '  application/x-dtbncx+xml  '):
+            with self.subTest(media_type=media_type):
+                self.assertTrue(is_ncx_document(media_type))
+        for media_type in ('application/xhtml+xml', 'text/x-dtbncx+xml',
+                           'application/x-dtbncx+xml.bak', '', None):
+            with self.subTest(media_type=media_type):
+                self.assertFalse(is_ncx_document(media_type))
 
 
 if __name__ == '__main__':

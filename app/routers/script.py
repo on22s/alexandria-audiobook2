@@ -119,8 +119,8 @@ from epub_package import (EpubAmbiguousResourceError,
                           EpubMissingSpineResourceError, EpubResourceResolver,
                           EpubXmlEncodingError, epub_resource_key,
                           get_epub_package, get_spine_index_by_key,
-                          is_navigation_document, parse_epub_xml,
-                          split_epub_href)
+                          is_navigation_document, is_ncx_document,
+                          parse_epub_xml, split_epub_href)
 from epub_publication import get_epub_publication_candidate, get_epub_publication_origin
 from epub_extraction_report import EpubExtractionReport
 from project_scope_files import capture_scope_file
@@ -950,7 +950,7 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
     ncx_item = manifest.get(toc_id) if toc_id else None
     if ncx_item is None:
         ncx_item = next((item for item in manifest.values()
-                         if item['media_type'] == 'application/x-dtbncx+xml'), None)
+                         if is_ncx_document(item['media_type'])), None)
     if ncx_item is None:
         return [], [(None, 'no_epub2_navigation')]
     declared_ncx = ncx_item['path']

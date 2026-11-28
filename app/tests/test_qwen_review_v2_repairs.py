@@ -909,7 +909,8 @@ class ArchiveBoundTests(unittest.TestCase):
                     self.assertEqual(_ensure_html5_doctype(original.read("OEBPS/aux0.xhtml")), built.read("OEBPS/aux0.xhtml"))
 
     def test_large_ncx_and_missing_optional_ncx_keep_previous_behavior(self):
-        from epub_readaloud import get_ncx_points, NCX_MEDIA_TYPE
+        from epub_readaloud import get_ncx_points
+        from epub_package import NCX_MEDIA_TYPE
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("OEBPS/toc.ncx", b'<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/">'

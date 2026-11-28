@@ -372,12 +372,15 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
         text, report = self.extract(raw)
         self.assertEqual(control_text, text)
         self.assertEqual(self.extract(raw, False), text)
-        recoveries = {(r['href'], r['member']): r['contexts']
-                      for r in report['rows'] if r['kind'] == 'resource_recovery'}
-        self.assertEqual(['ncx'], recoveries[('OPS/toc.ncx', 'OPS/Toc.ncx')])
+        recoveries = {(r['href'], r['member']): r for r in report['rows']
+                      if r['kind'] == 'resource_recovery'}
+        self.assertEqual(['ncx'], recoveries[('OPS/toc.ncx', 'OPS/Toc.ncx')]['contexts'])
         self.assertEqual(['navigation_target'],
-                         recoveries[('OPS/TWO.XHTML', 'OPS/Two.xhtml')])
-        self.assertEqual(['spine'], recoveries[('OPS/two.xhtml', 'OPS/Two.xhtml')])
+                         recoveries[('OPS/TWO.XHTML', 'OPS/Two.xhtml')]['contexts'])
+        self.assertEqual(['spine'], recoveries[('OPS/two.xhtml', 'OPS/Two.xhtml')]['contexts'])
+        # The report's own `reason` default names the shared resolution rule.
+        for recovery in recoveries.values():
+            self.assertEqual('normalized_full_path', recovery['reason'])
 
     def test_ambiguous_case_match_is_refused_naming_spine_href_and_candidates(self):
         raw = _three_chapter_epub(
@@ -436,6 +439,31 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
         plate_row = next(row for row in report['rows']
                          if row['kind'] == 'spine' and row['item_id'] == 'plate')
         self.assertEqual('non_html_resource', plate_row['reason'])
+
+    def test_ambiguous_non_text_spine_entry_still_imports_and_records_the_row(self):
+        # A deliberately non-text spine entry is never read, so its archive
+        # ambiguity cannot change the text. main skipped it without an archive
+        # check; the import continues and the declared path is recorded.
+        raw = _three_chapter_epub(
+            extra_manifest='<item id="plate" href="plate.png" media-type="image/png"/>',
+            extra_members={
+                'OPS/Plate.png': b'\x89PNG\r\n\x1a\nsynthetic',
+                'OPS/PLATE.png': b'\x89PNG\r\n\x1a\nsynthetic',
+            },
+            spine_refs=['<itemref idref="one"/>', '<itemref idref="plate"/>',
+                        '<itemref idref="two"/>', '<itemref idref="three"/>'],
+        )
+        text, report = self.extract(raw)
+        self.assertEqual(self.extract(raw, False), text)
+        self.assertIn('Chapter one words.', text)
+        self.assertIn('Chapter two words.', text)
+        self.assertIn('Chapter three words.', text)
+        plate_row = next(row for row in report['rows']
+                         if row['kind'] == 'spine' and row['item_id'] == 'plate')
+        self.assertEqual('OPS/plate.png', plate_row['resource'])
+        self.assertEqual('non_html_resource', plate_row['reason'])
+        self.assertFalse(any(row['kind'] == 'resource_recovery'
+                             for row in report['rows']))
 
     def test_ambiguous_navigation_target_does_not_abort_an_intact_reading_order(self):
         raw = _three_chapter_epub(
@@ -572,6 +600,7 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
         self.assertEqual('OPS/' + nfd_member, recoveries[0]['member'])
         self.assertEqual(['navigation_target', 'spine'],
                          recoveries[0]['contexts'])
+        self.assertEqual('normalized_full_path', recoveries[0]['reason'])
 
     def test_long_recovered_href_still_merges_into_one_row(self):
         # The displayed href is shortened to 512 characters, but identity is

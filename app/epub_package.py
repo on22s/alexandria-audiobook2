@@ -205,6 +205,20 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     return opf_path, package
 
 
+NCX_MEDIA_TYPE = 'application/x-dtbncx+xml'
+
+
+def is_ncx_document(media_type):
+    """Return whether a manifest ``media-type`` value names the EPUB 2 NCX.
+
+    RFC 6838 section 4.2 makes a media type's type/subtype case-insensitive;
+    parameters after ``;`` are not part of it. The value is therefore compared
+    after dropping parameters, stripping surrounding whitespace and
+    lowercasing. One rule for text extraction and read-aloud (Rule 15).
+    """
+    return (media_type or '').split(';', 1)[0].strip().lower() == NCX_MEDIA_TYPE
+
+
 def is_navigation_document(properties):
     """Return whether a manifest ``properties`` value names the EPUB nav doc.
 
