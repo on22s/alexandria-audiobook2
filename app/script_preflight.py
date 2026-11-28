@@ -441,6 +441,11 @@ def get_comparison_tokens_and_gaps(text, *, word_boundaries="space",
     return tokens, fusable
 
 
+def _boundary_insensitive_key(phrase):
+    """Spelling-independent key shared by variants of one line."""
+    return "".join(phrase.split()).replace(ZERO_WIDTH_NON_JOINER, "")
+
+
 def _build_boundary_insensitive_matcher(source_text, *, comparison_text=None):
     tokens, fusable = get_comparison_tokens_and_gaps(
         source_text, comparison_text=comparison_text)
@@ -460,7 +465,7 @@ def _build_boundary_insensitive_matcher(source_text, *, comparison_text=None):
     fused_source = "".join(fused_parts)
 
     def match_occurrences(phrase):
-        target = "".join(phrase.split()).replace(ZERO_WIDTH_NON_JOINER, "")
+        target = _boundary_insensitive_key(phrase)
         if not target:
             return 0, Counter(), set()
         count = 0
@@ -1583,10 +1588,78 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                    if line in needle_ids else copies
                    for line, copies in digit_lines.items())
 
+    def count_group_nonoverlapping(text, phrase_words):
+        words = text.split()
+        count = position = 0
+        while position < len(words):
+            for phrase in phrase_words:
+                end = position + len(phrase)
+                if words[position:end] == phrase:
+                    count += 1
+                    position = end
+                    break
+            else:
+                position += 1
+        return count
+
     findings = []
-    for ident, needle in enumerate(needles):
-        if not needle:
-            continue
+
+    def emit_finding(group, capacity, added_capacity, all_emitted,
+                     proven_emitted, group_carriers, group_separate,
+                     counted_whole_tokens, boundary_claimed):
+        if not capacity or all_emitted <= capacity + added_capacity:
+            return
+        if not group_carriers and not group_separate:
+            return
+        # Carrier findings keep the whole-source rendering rule exactly as it
+        # was. A separate-entry finding gets the narrower digit proof, except
+        # when the needle itself carries a digit: its spoken form may already
+        # sit in the source as another copy ("three" beside "3"), so the digit
+        # count cannot be trusted to prove an extra copy.
+        rendering_unknown = (
+            unknown_rendering
+            if group_carriers or any(re.search(r"\d", needles[i]) for i in group)
+            else any(number_rendering_unknown(needles[i]) for i in group)
+        )
+        ambiguous = rendering_unknown or proven_emitted <= capacity + added_capacity
+        unknown_capacity = ambiguous
+        support = 0
+        # A source word the output never emitted can squeeze a repetition into
+        # one token ("はいはい") that a faithful script splits into separate
+        # entries. Only a separate-entry finding is explained this way; the split
+        # must appear adjacent in the output, and an extra copy still blocks.
+        if not ambiguous and not group_carriers:
+            support = sum(
+                unspent_token_support(
+                    needles[i],
+                    counted_whole_tokens=counted_whole_tokens,
+                    boundary_claimed=boundary_claimed,
+                )
+                for i in group
+            )
+            ambiguous = all_emitted <= capacity + added_capacity + support
+        primary = next((i for i in group if source_spans[i]), group[0])
+        group_spans = (source_spans[primary] if len(group) == 1
+                       else sorted(span for i in group for span in source_spans[i])[:8])
+        findings.append(_finding(
+            "manual_review" if ambiguous else "blocking", "contained_source_duplicate",
+            "Contained phrase repetition needs review of its rendering/source provenance."
+            if ambiguous else "A character line exceeds its distinct source support, either "
+            "repeated as separate entries or also inside a larger entry. Regenerate losslessly; "
+            "do not delete legitimate source repeats.",
+            sorted(i + 1 for i in group_carriers.union(group_separate)),
+            phrase=needles[primary],
+            source_occurrences=capacity, possible_expansion_occurrences=added_capacity,
+            output_quotation_occurrences=proven_emitted, all_text_occurrences=all_emitted,
+            rendering_capacity_unknown=unknown_capacity,
+            unemitted_source_split_support=support,
+            source_word_normalized_spans=group_spans,
+            source_spans_truncated=capacity > len(group_spans),
+        ))
+
+    def check_single(ident):
+        nonlocal match_boundary_copies
+        needle = needles[ident]
         capacity = source_counts[ident]
         added_capacity = sum(count for word, count in expansion_sites if word in needle.split())
         all_emitted = output_counts[ident]
@@ -1617,54 +1690,101 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             # not an excuse for an unlimited number of emissions. A third copy
             # of "Twenty minutes" still blocks.
             capacity += number_spelling_source_copies(needle)
+        # A needle the source does not carry at all has capacity 0 and is
+        # skipped inside emit_finding. A wrapped source copy between ordinary
+        # characters cannot land there: the spelling-independent count above
+        # fuses a soft wrap and raises capacity for it. A wrap immediately
+        # before a combining mark is a known limit pinned by its own test.
+        emit_finding(
+            [ident], capacity, added_capacity, all_emitted,
+            quote_counts[ident] + len(separate[ident]),
+            carriers[ident], separate[ident],
+            counted_whole_tokens, boundary_claimed,
+        )
+
+    # Group character needles that share a spelling-independent key so emissions
+    # across spelling variants of one line are summed against their shared
+    # per-line capacity (#2353). Lines emitted in a single spelling keep the
+    # single-needle fast path and pay nothing for the boundary matcher unless
+    # they exceed their per-view capacity.
+    spelling_groups = {}
+    for ident, needle in enumerate(needles):
+        if needle:
+            spelling_groups.setdefault(
+                _boundary_insensitive_key(needle), []).append(ident)
+
+    for group in spelling_groups.values():
+        if len(group) == 1:
+            check_single(group[0])
+            continue
+        if match_boundary_copies is None:
+            match_boundary_copies = _build_boundary_insensitive_matcher(
+                source_text, comparison_text=source_comparison_text)
+        capacity, counted_whole_tokens, boundary_claimed = match_boundary_copies(
+            needles[group[0]])
         if not capacity:
-            # A needle the source does not carry at all. A wrapped source copy
-            # between ordinary characters cannot land here: the
-            # spelling-independent count above fuses a soft wrap and raises
-            # capacity for it, and it runs whenever the emitted count exceeds
-            # the per-view capacity. A wrap immediately before a combining mark
-            # is a known limit and is pinned by its own test.
+            # No spelling-independent source copy exists (e.g. punctuation or a
+            # paragraph break separates the tokens), so these needles do not
+            # share a boundary-insensitive capacity.
+            for ident in group:
+                check_single(ident)
             continue
-        if all_emitted <= capacity + added_capacity:
-            continue
-        if not carriers[ident] and not separate[ident]:
-            continue
-        proven_emitted = quote_counts[ident] + len(separate[ident])
-        # Carrier findings keep the whole-source rendering rule exactly as it
-        # was. A separate-entry finding gets the narrower digit proof, except
-        # when the needle itself carries a digit: its spoken form may already
-        # sit in the source as another copy ("three" beside "3"), so the digit
-        # count cannot be trusted to prove an extra copy.
-        rendering_unknown = (unknown_rendering if carriers[ident] or re.search(r"\d", needle)
-                             else number_rendering_unknown(needle))
-        ambiguous = rendering_unknown or proven_emitted <= capacity + added_capacity
-        unknown_capacity = ambiguous
-        support = 0
-        # A source word the output never emitted can squeeze a repetition into
-        # one token ("はいはい") that a faithful script splits into separate
-        # entries. Only a separate-entry finding is explained this way; the split
-        # must appear adjacent in the output, and an extra copy still blocks.
-        if not ambiguous and not carriers[ident]:
-            support = unspent_token_support(
-                needle,
-                counted_whole_tokens=counted_whole_tokens,
-                boundary_claimed=boundary_claimed,
-            )
-            ambiguous = all_emitted <= capacity + added_capacity + support
-        findings.append(_finding(
-            "manual_review" if ambiguous else "blocking", "contained_source_duplicate",
-            "Contained phrase repetition needs review of its rendering/source provenance."
-            if ambiguous else "A character line exceeds its distinct source support, either "
-            "repeated as separate entries or also inside a larger entry. Regenerate losslessly; "
-            "do not delete legitimate source repeats.",
-            sorted(i + 1 for i in carriers[ident].union(separate[ident])), phrase=needle,
-            source_occurrences=capacity, possible_expansion_occurrences=added_capacity,
-            output_quotation_occurrences=proven_emitted, all_text_occurrences=all_emitted,
-            rendering_capacity_unknown=unknown_capacity,
-            unemitted_source_split_support=support,
-            source_word_normalized_spans=source_spans[ident],
-            source_spans_truncated=capacity > len(source_spans[ident]),
-        ))
+        if sum(source_counts[i] for i in group) > capacity:
+            # A punctuated literal copy ("Go, home," beside "Gohome,") is a
+            # separate source copy that the boundary matcher refuses to fuse;
+            # count unclaimed primary-key occurrences so it is not double-spent.
+            ensure_source_tokens()
+            claimed = set(boundary_claimed)
+            for ident in group:
+                if not source_counts[ident]:
+                    continue
+                phrase = needles[ident].split()
+                length = len(phrase)
+                last = 0
+                for start in source_positions.get(phrase[0], ()):
+                    if (start >= last
+                            and source_tokens[start:start + length] == phrase
+                            and not any(index in claimed
+                                        for index in range(start, start + length))):
+                        capacity += 1
+                        claimed.update(range(start, start + length))
+                        last = start + length
+            boundary_claimed = claimed
+        group_words = {word for i in group for word in needles[i].split()}
+        added_capacity = sum(
+            count for word, count in expansion_sites if word in group_words)
+        group_carriers = set().union(*(carriers[i] for i in group))
+        group_separate = [row for i in group for row in separate[i]]
+        all_emitted = sum(output_counts[i] for i in group)
+        proven_emitted = sum(quote_counts[i] for i in group) + len(group_separate)
+        overlap_rows = Counter(row for i in group for row in carriers[i])
+        shared_carrier_rows = [row for row, hits in overlap_rows.items() if hits > 1]
+        if shared_carrier_rows:
+            for row in shared_carrier_rows:
+                row_phrases = [needles[i].split() for i in group if row in carriers[i]]
+                all_emitted -= sum(
+                    count_group_nonoverlapping(texts[row], [phrase])
+                    for phrase in row_phrases)
+                all_emitted += count_group_nonoverlapping(texts[row], row_phrases)
+                for part in quoted[row]:
+                    part_phrases = [
+                        needles[i].split() for i in group
+                        if row in carriers[i] and len(texts[row]) > len(needles[i])]
+                    if len(part_phrases) > 1:
+                        proven_emitted -= sum(
+                            count_group_nonoverlapping(part, [phrase])
+                            for phrase in part_phrases)
+                        proven_emitted += count_group_nonoverlapping(part, part_phrases)
+        if (all_emitted > capacity + added_capacity
+                and not group_carriers
+                and not any(re.search(r"\d", needles[i]) for i in group)
+                and get_digit_words_unemitted()):
+            capacity += sum(number_spelling_source_copies(needles[i]) for i in group)
+        emit_finding(
+            group, capacity, added_capacity, all_emitted, proven_emitted,
+            group_carriers, group_separate,
+            counted_whole_tokens, boundary_claimed,
+        )
     return findings
 
 
