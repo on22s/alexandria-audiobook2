@@ -115,9 +115,11 @@ from alexandria_alignment import (
     is_well_formed_xml,
     validate_epub_archive,
 )
-from epub_package import (EpubXmlEncodingError, get_epub_package,
-                         is_navigation_document, parse_epub_xml,
-                         split_epub_href)
+from epub_package import (EpubAmbiguousResourceError,
+                          EpubMissingSpineResourceError, EpubResourceResolver,
+                          EpubXmlEncodingError, get_epub_package,
+                          is_navigation_document, parse_epub_xml,
+                          split_epub_href)
 from epub_publication import get_epub_publication_candidate, get_epub_publication_origin
 from epub_extraction_report import EpubExtractionReport
 from project_scope_files import capture_scope_file
@@ -843,18 +845,31 @@ def _resolve_epub_href(base_path, href):
     return path, unquote(parsed.fragment) or None
 
 
-def _get_epub3_toc_entries(zf, manifest, *, report=None):
+def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
+                           spine_index_by_casefold=None):
+    if resolver is None:
+        resolver = EpubResourceResolver(zf.namelist())
     decisions = []
     nav_items = [item for item in manifest.values()
                  if is_navigation_document(item['properties'])]
     for nav_item in nav_items:
+        declared_nav = nav_item['path']
+        nav_spine_index = (spine_index_by_casefold or {}).get(declared_nav.casefold())
+        nav_member, nav_recovered = resolver.resolve(declared_nav, spine_index=nav_spine_index)
+        if nav_member is None:
+            decisions.append((declared_nav, 'missing_or_malformed_navigation'))
+            continue
+        if nav_recovered and report is not None:
+            report.apply_row('resource_recovery', context='navigation_document',
+                             href=declared_nav, member=nav_member,
+                             reason='case_insensitive_full_path')
         try:
             # archive admitted by validate_epub_archive.
-            root = parse_epub_xml(zf.read(nav_item['path']))
+            root = parse_epub_xml(zf.read(nav_member))
         except (KeyError, ET.ParseError, EpubXmlEncodingError):
             # An unprocessable encoding declaration is malformed navigation
             # (#2370), not an unhandled import failure.
-            decisions.append((nav_item['path'], 'missing_or_malformed_navigation'))
+            decisions.append((nav_member, 'missing_or_malformed_navigation'))
             continue
         for nav in root.iter():
             if nav.tag.rsplit('}', 1)[-1] != 'nav':
@@ -869,19 +884,31 @@ def _get_epub3_toc_entries(zf, manifest, *, report=None):
                     continue
                 label = ' '.join(''.join(link.itertext()).split())
                 href = link.get('href')
-                path, fragment = _resolve_epub_href(nav_item['path'], href or '')
+                path, fragment = _resolve_epub_href(nav_member, href or '')
                 if label and path:
+                    target_spine_index = (spine_index_by_casefold or {}).get(path.casefold())
+                    resolved_target, target_recovered = resolver.resolve(
+                        path, spine_index=target_spine_index)
+                    if resolved_target is not None:
+                        if target_recovered and report is not None:
+                            report.apply_row('resource_recovery', context='navigation_target',
+                                             href=path, member=resolved_target,
+                                             reason='case_insensitive_full_path')
+                        path = resolved_target
                     entries.append((path, fragment, label))
                 elif report is not None:
-                    report.apply_row('navigation_link', resource=nav_item['path'], href=href, label=label,
+                    report.apply_row('navigation_link', resource=nav_member, href=href, label=label,
                                      reason='missing_href' if not href else 'empty_label' if not label else 'unsupported_target')
             if entries:
-                return entries, decisions + [(nav_item['path'], 'selected_epub3_navigation')]
-        decisions.append((nav_item['path'], 'no_usable_toc_entries'))
+                return entries, decisions + [(nav_member, 'selected_epub3_navigation')]
+        decisions.append((nav_member, 'no_usable_toc_entries'))
     return [], decisions
 
 
-def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, report=None):
+def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=None,
+                           spine_index_by_casefold=None):
+    if resolver is None:
+        resolver = EpubResourceResolver(zf.namelist())
     spine = opf.find(f'.//{opf_ns}spine')
     toc_id = spine.get('toc') if spine is not None else None
     ncx_item = manifest.get(toc_id) if toc_id else None
@@ -890,12 +917,21 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, report=None):
                          if item['media_type'] == 'application/x-dtbncx+xml'), None)
     if ncx_item is None:
         return [], [(None, 'no_epub2_navigation')]
+    declared_ncx = ncx_item['path']
+    ncx_spine_index = (spine_index_by_casefold or {}).get(declared_ncx.casefold())
+    ncx_member, ncx_recovered = resolver.resolve(declared_ncx, spine_index=ncx_spine_index)
+    if ncx_member is None:
+        return [], [(declared_ncx, 'missing_or_malformed_navigation')]
+    if ncx_recovered and report is not None:
+        report.apply_row('resource_recovery', context='ncx',
+                         href=declared_ncx, member=ncx_member,
+                         reason='case_insensitive_full_path')
     try:
         # archive admitted by validate_epub_archive.
-        root = parse_epub_xml(zf.read(ncx_item['path']))
+        root = parse_epub_xml(zf.read(ncx_member))
     except (KeyError, ET.ParseError, EpubXmlEncodingError):
         # An unprocessable encoding declaration is malformed navigation (#2370).
-        return [], [(ncx_item['path'], 'missing_or_malformed_navigation')]
+        return [], [(ncx_member, 'missing_or_malformed_navigation')]
     entries = []
     for nav_point in root.iter():
         if nav_point.tag.rsplit('}', 1)[-1] != 'navPoint':
@@ -908,13 +944,22 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, report=None):
                 label = ' '.join(''.join(child.itertext()).split())
             elif local_name == 'content' and href is None:
                 href = child.get('src')
-        path, fragment = _resolve_epub_href(ncx_item['path'], href or '')
+        path, fragment = _resolve_epub_href(ncx_member, href or '')
         if label and path:
+            target_spine_index = (spine_index_by_casefold or {}).get(path.casefold())
+            resolved_target, target_recovered = resolver.resolve(
+                path, spine_index=target_spine_index)
+            if resolved_target is not None:
+                if target_recovered and report is not None:
+                    report.apply_row('resource_recovery', context='navigation_target',
+                                     href=path, member=resolved_target,
+                                     reason='case_insensitive_full_path')
+                path = resolved_target
             entries.append((path, fragment, label))
         elif report is not None:
-            report.apply_row('navigation_link', resource=ncx_item['path'], href=href, label=label,
+            report.apply_row('navigation_link', resource=ncx_member, href=href, label=label,
                              reason='missing_href' if not href else 'empty_label' if not label else 'unsupported_target')
-    return entries, [(ncx_item['path'], 'selected_epub2_navigation' if entries else 'no_usable_toc_entries')]
+    return entries, [(ncx_member, 'selected_epub2_navigation' if entries else 'no_usable_toc_entries')]
 
 
 _TOC_QUOTES_RE = re.compile(r"[‘’“”\"'`]")
@@ -1080,10 +1125,21 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             if idref:
                 spine_ids.append(idref)
 
+        resolver = EpubResourceResolver(zf.namelist())
+        spine_index_by_casefold = {}
+        for idx, item_id in enumerate(spine_ids):
+            item = manifest.get(item_id)
+            if item is not None:
+                spine_index_by_casefold.setdefault(item['path'].casefold(), idx)
+
         # 3. Read EPUB3 navigation, falling back to EPUB2 NCX.
-        toc_entries, navigation = _get_epub3_toc_entries(zf, manifest, report=report)
+        toc_entries, navigation = _get_epub3_toc_entries(
+            zf, manifest, resolver=resolver, report=report,
+            spine_index_by_casefold=spine_index_by_casefold)
         if not toc_entries:
-            toc_entries, fallback = _get_epub2_toc_entries(zf, opf, opf_ns, manifest, report=report)
+            toc_entries, fallback = _get_epub2_toc_entries(
+                zf, opf, opf_ns, manifest, resolver=resolver, report=report,
+                spine_index_by_casefold=spine_index_by_casefold)
             navigation += [(None, 'epub3_unavailable_or_empty_try_epub2')] + fallback
         if report is not None:
             for resource, reason in navigation:
@@ -1104,50 +1160,62 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         navigation_documents = 0
         for spine_index, item_id in enumerate(spine_ids):
             item = manifest.get(item_id)
+            if item is None:
+                raise EpubMissingSpineResourceError(
+                    f'Missing EPUB spine resource at spine index {spine_index}: '
+                    f'manifest item {item_id!r} not found',
+                    spine_index=spine_index, item_id=item_id, resource=None)
             # The EPUB 3 navigation document is a table of contents, not
             # story text. Read-aloud already skips the whole document, so
             # extraction skips it too (either one skipping only part would
             # make the two disagree about what text the book contains).
-            if item is not None and is_navigation_document(item['properties']):
+            if is_navigation_document(item['properties']):
                 # A nav item whose member is absent is still a missing
                 # resource (#2324); the deliberate skip must not hide that.
-                # The import is only navigation-only when that nav document
-                # actually exists: an absent member leaves the generic
-                # empty-book refusal instead of naming a document that was
-                # never there.
-                in_archive = item['path'] in archive_paths
-                if in_archive:
-                    navigation_documents += 1
-                reason = 'navigation_document' if in_archive else 'missing_archive_resource'
-                skipped_paths[item['path']] = reason
+                declared_href = item['path']
+                member, recovered = resolver.resolve(declared_href, spine_index=spine_index)
+                if member is None:
+                    raise EpubMissingSpineResourceError(
+                        f'Missing EPUB spine resource at spine index {spine_index}: '
+                        f'{declared_href!r} is not in the archive',
+                        spine_index=spine_index, item_id=item_id, resource=declared_href)
+                navigation_documents += 1
+                skipped_paths[member] = 'navigation_document'
                 if report is not None:
+                    recovery_fields = {}
+                    if recovered:
+                        report.apply_row('resource_recovery', context='spine',
+                                         spine_index=spine_index, item_id=item_id,
+                                         href=declared_href, member=member,
+                                         reason='case_insensitive_full_path')
+                        recovery_fields = {'declared_href': declared_href,
+                                           'path_resolution': 'case_insensitive_full_path'}
                     report.apply_row('spine', index=spine_index, item_id=item_id,
-                                     resource=item['path'], reason=reason)
+                                     resource=member, reason='navigation_document',
+                                     **recovery_fields)
                 continue
             # One canonical media-type value drives both spine admission
             # and the strict-XML dispatch below (RFC 6838 sec. 4.2: MIME
             # type/subtype is case-insensitive). Parameters are stripped
             # from the value, never searched for HTML classification.
-            media_type = (item['media_type'].split(';', 1)[0].strip().lower()
-                          if item is not None else '')
-            if item is None or 'html' not in media_type:
-                if item is not None:
-                    skipped_paths[item['path']] = 'non_html_resource'
+            media_type = item['media_type'].split(';', 1)[0].strip().lower()
+            if 'html' not in media_type:
+                skipped_paths[item['path']] = 'non_html_resource'
                 if report is not None:
                     report.apply_row('spine', index=spine_index, item_id=item_id,
-                                     resource=item['path'] if item else None,
-                                     reason='non_html_resource' if item else 'missing_manifest_item')
+                                     resource=item['path'],
+                                     reason='non_html_resource')
                 continue
-            href = item['path']
+            declared_href = item['path']
+            member, recovered = resolver.resolve(declared_href, spine_index=spine_index)
+            if member is None:
+                raise EpubMissingSpineResourceError(
+                    f'Missing EPUB spine resource at spine index {spine_index}: '
+                    f'{declared_href!r} is not in the archive',
+                    spine_index=spine_index, item_id=item_id, resource=declared_href)
+            href = member
             text_documents += 1
-            try:
-                html_bytes = zf.read(href)
-            except KeyError:
-                skipped_paths[href] = 'missing_archive_resource'
-                if report is not None:
-                    report.apply_row('spine', index=spine_index, item_id=item_id, resource=href,
-                                     reason='missing_archive_resource')
-                continue
+            html_bytes = zf.read(href)
             targets = toc_by_path.get(href, [])
             anchor_ids = {fragment for fragment, _ in targets if fragment}
             # text/html RCDATA (<title>, <textarea>) keeps literal markup as
@@ -1220,6 +1288,11 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             insertion_options = {'decisions': decisions} if report is not None else {}
             text = _insert_epub_toc_titles(text, anchor_positions, targets, **insertion_options).strip()
             if report is not None:
+                if recovered:
+                    report.apply_row('resource_recovery', context='spine',
+                                     spine_index=spine_index, item_id=item_id,
+                                     href=declared_href, member=href,
+                                     reason='case_insensitive_full_path')
                 for decision in decisions:
                     report.apply_row('navigation_target', resource=href, spine_index=spine_index,
                                      coordinate_scope='plain_resource_before_titles_and_normalization',
@@ -1238,15 +1311,27 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                                  duplicate_anchor_policy='first_occurrence',
                                  inserted_navigation_labels=sum(row['reason'] == 'insert_navigation_label' for row in decisions),
                                  body_characters_before_titles=body_characters)
+                spine_recovery_fields = (
+                    {'declared_href': declared_href, 'path_resolution': 'case_insensitive_full_path'}
+                    if recovered else {})
                 report.apply_row('spine', index=spine_index, item_id=item_id, resource=href,
                                  reason='included' if body_characters else 'navigation_label_only' if text else 'no_readable_text',
                                  resource_sha256=hashlib.sha256(html_bytes).hexdigest(),
-                                 text_sha256=hashlib.sha256(normalize_extracted_text(text).encode('utf-8')).hexdigest())
+                                 text_sha256=hashlib.sha256(normalize_extracted_text(text).encode('utf-8')).hexdigest(),
+                                 **spine_recovery_fields)
             if text:
                 chapters.append(text)
 
         if report is not None:
-            manifest_paths = {item['path'] for item in manifest.values()}
+            manifest_paths = set()
+            for item in manifest.values():
+                manifest_paths.add(item['path'])
+                try:
+                    resolved_item, _ = resolver.resolve(item['path'])
+                except EpubAmbiguousResourceError:
+                    resolved_item = None
+                if resolved_item is not None:
+                    manifest_paths.add(resolved_item)
             for path, fragment, label in toc_entries:
                 if path not in processed_paths:
                     report.apply_row('navigation_target', resource=path, fragment=fragment, label=label,

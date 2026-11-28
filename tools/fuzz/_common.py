@@ -312,6 +312,11 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     # (#2368): the declaration is unreadable and the bytes are not UTF-8, so
     # there is no decoded text that could be narrated truthfully.
     "EPUB resource declares an unreadable encoding",
+    # app.epub_package.EpubResourceResolver and extract_epub_text spine
+    # admission refusals (#2324, #2325): missing spine manifest items or
+    # archive members, and ambiguous case-insensitive resource matches.
+    "Missing EPUB spine resource at spine index ",
+    "Ambiguous EPUB resource",
 )
 
 # extract_epub_text's per-spine-resource wrapper (app/routers/script.py). The
