@@ -441,9 +441,24 @@ def get_comparison_tokens_and_gaps(text, *, word_boundaries="space",
     return tokens, fusable
 
 
+def _format_character_separated(text):
+    """ONE normalizer for invisible format characters (Unicode category Cf).
+
+    Every Cf character is invisible - U+200B ZWSP, U+200C ZWNJ, U+200D ZWJ,
+    U+2060 word joiner, U+FEFF BOM, the bidi controls and the rest - so a line
+    and a source copy it claims must compare the same way whichever of them
+    sits between two words or inside one. The spelling key joins the normalized
+    words; copy claiming splits them. Both run through this one definition, or
+    the verdict depends on which spelling the script happened to emit (#2462).
+    """
+    return "".join(
+        " " if unicodedata.category(character) == "Cf" else character
+        for character in text)
+
+
 def _boundary_insensitive_key(phrase):
     """Spelling-independent key shared by variants of one line."""
-    return "".join(phrase.split()).replace(ZERO_WIDTH_NON_JOINER, "")
+    return "".join(_format_character_separated(phrase).split())
 
 
 def _build_boundary_insensitive_matcher(source_text, *, comparison_text=None):
@@ -962,7 +977,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         return start_word, stop_word, tuple(fused), tuple(spans), units
 
     def unspent_token_support(needle, *, counted_whole_tokens=None,
-                              boundary_claimed=None):
+                              capacity_claimed=None):
         """Copies of a needle that an unemitted source word explains.
 
         A needle fused into a longer source word is invisible to the word scan.
@@ -974,8 +989,10 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         source-token sequence, with every fused token rendered by adjacent
         output words and every whole word by itself. Windows may not overlap and
         each unemitted source copy is used once, so reuse cannot hide a genuine
-        repeat. Tokens already counted into capacity by the spelling-independent
-        counter are excluded so a fused whole-token copy is never counted twice.
+        repeat. Source tokens already counted into capacity are excluded, so a
+        fused whole-token copy is never counted twice: `capacity_claimed` is
+        every token span the capacity arithmetic already spent, from the
+        primary-key scan or from the spelling-independent boundary matcher.
         """
         ensure_unspent()
         if not unspent_counts or not run_groups:
@@ -1060,8 +1077,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                         # by the primary-key scan or by the spelling-independent
                         # counter when it raised capacity) must not be credited
                         # a second time through a straddle window.
-                        if boundary_claimed is not None:
-                            claimed = set(boundary_claimed)
+                        if capacity_claimed is not None:
+                            claimed = set(capacity_claimed)
                         else:
                             claimed = set()
                             source_last = 0
@@ -1589,12 +1606,18 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                    for line, copies in digit_lines.items())
 
     def count_group_nonoverlapping(text, phrase_words):
-        """Count copies of any one phrase, letting no two share a word.
+        """Count copies of the listed phrases by one left-to-right greedy pass.
 
         Spellings of one line in the same carrier overlap ("ab a ba" beside "ab
         a" and "a ba"), so summing their separate counts would spend one source
-        word twice. Greedy left-to-right selection returns the largest number of
-        non-overlapping copies, which is the most copies the row can prove.
+        word twice. This walks the words in order and, at the first position
+        where a phrase matches, takes the *first* phrase listed that fits, skips
+        that whole span, and continues; otherwise it advances one word. The
+        result is a valid non-overlapping count, not in general the maximum one:
+        with words "a b c d" and phrases "(a b c)", "(c d)", "(a b)" it returns
+        1, though "(a b)" plus "(c d)" would prove 2. Every call here passes
+        spellings of one line, whose overlaps are of the same-line form, so the
+        order-dependence cannot under-count a real repeat.
         """
         words = text.split()
         count = position = 0
@@ -1613,7 +1636,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
 
     def emit_finding(group, capacity, added_capacity, all_emitted,
                      proven_emitted, group_carriers, group_separate,
-                     counted_whole_tokens, boundary_claimed):
+                     counted_whole_tokens, capacity_claimed):
         """Append the one finding for a needle or spelling group, if it exceeds capacity.
 
         Capacity is the number of distinct source copies the group can claim and
@@ -1621,6 +1644,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         when emissions fit, when there is no capacity, or when no carrier and no
         separate entry emitted the line. A proven excess with unknown rendering
         is manual review, and a proven excess with proven rendering is blocking.
+        `capacity_claimed` is the token spans already spent on capacity.
         """
         if not capacity or all_emitted <= capacity + added_capacity:
             return
@@ -1648,7 +1672,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                 unspent_token_support(
                     needles[i],
                     counted_whole_tokens=counted_whole_tokens,
-                    boundary_claimed=boundary_claimed,
+                    capacity_claimed=capacity_claimed,
                 )
                 for i in group
             )
@@ -1686,7 +1710,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         added_capacity = sum(count for word, count in expansion_sites if word in needle.split())
         all_emitted = output_counts[ident]
         counted_whole_tokens = None
-        boundary_claimed = None
+        capacity_claimed = None
         # Only an excess count needs the extra scan: the spelling-independent
         # count can raise capacity to the true number of source copies, never
         # above it, so a needle already within its per-view capacity cannot
@@ -1703,7 +1727,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             if boundary_count > capacity:
                 capacity = boundary_count
                 counted_whole_tokens = whole_tokens
-                boundary_claimed = claimed_indices
+                capacity_claimed = claimed_indices
         if (all_emitted > capacity + added_capacity
                 and not carriers[ident] and not re.search(r"\d", needle)
                 and get_digit_words_unemitted()):
@@ -1721,7 +1745,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             [ident], capacity, added_capacity, all_emitted,
             quote_counts[ident] + len(separate[ident]),
             carriers[ident], separate[ident],
-            counted_whole_tokens, boundary_claimed,
+            counted_whole_tokens, capacity_claimed,
         )
 
     # Group character needles that share a spelling-independent key so emissions
@@ -1756,18 +1780,27 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         for ident in group:
             if not source_counts[ident]:
                 continue
-            phrase = needles[ident].split()
-            length = len(phrase)
-            last = 0
-            for start in source_positions.get(phrase[0], ()):
-                if (start >= last
-                        and source_tokens[start:start + length] == phrase
-                        and not any(index in claimed
-                                    for index in range(start, start + length))):
-                    capacity += 1
-                    claimed.update(range(start, start + length))
-                    last = start + length
-        boundary_claimed = claimed
+            # Keep every copy the previous per-spelling claim credited, then
+            # add the copies the shared invisible-format-character view credits,
+            # so normalizing can only widen coverage: a ZWNJ spelling claims the
+            # hyphen- or space-separated copy of its line, and the verdict no
+            # longer depends on which spelling was emitted (#2462).
+            phrases = [needles[ident].split()]
+            normalized = _format_character_separated(needles[ident]).split()
+            if normalized != phrases[0]:
+                phrases.append(normalized)
+            for phrase in phrases:
+                length = len(phrase)
+                last = 0
+                for start in source_positions.get(phrase[0], ()):
+                    if (start >= last
+                            and source_tokens[start:start + length] == phrase
+                            and not any(index in claimed
+                                        for index in range(start, start + length))):
+                        capacity += 1
+                        claimed.update(range(start, start + length))
+                        last = start + length
+        capacity_claimed = claimed
         if not capacity:
             # Neither a spelling-independent copy nor a contiguous primary-key
             # copy exists (a paragraph break separates the words, or the line
@@ -1810,7 +1843,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         emit_finding(
             group, capacity, added_capacity, all_emitted, proven_emitted,
             group_carriers, group_separate,
-            counted_whole_tokens, boundary_claimed,
+            counted_whole_tokens, capacity_claimed,
         )
     return findings
 
