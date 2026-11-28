@@ -17,6 +17,7 @@ from routers import scripts_library
 from script_preflight import (audit_script, audit_unicode_text,
                               find_contained_source_duplicates,
                               get_boundary_insensitive_counter,
+                              _boundary_insensitive_key,
                               _build_number_spelling_digit_index,
                               _comparison_offset_map, _comparison_text,
                               _number_spelling_digit_lines,
@@ -1429,6 +1430,76 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         self.assertEqual("blocking", findings[0]["severity"])
         self.assertEqual(2, findings[0]["details"]["source_occurrences"])
         self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+    def test_invisible_character_spelling_claims_the_same_source_copy(self):
+        """The union credits a copy whatever spelling the script emitted (#2462).
+
+        One hyphenated and one ZWNJ source copy are two copies of one line. When
+        the emitted spellings are "Andthen." and "And then." the primary-key
+        union credits the hyphen copy, but a ZWNJ emission used to tokenize as a
+        single fused word and leave the same source blocked. Both spellings now
+        claim through one invisible-format-character normalizer, so the verdict
+        no longer depends on which spelling was chosen. A third emission still
+        exceeds the two copies.
+        """
+        source = '"And-then," she said. "And\u200cthen," he said.'
+        spaced = [_entry("Andthen.", "C0"), _entry("And then.", "C1")]
+        invisible = [_entry("Andthen.", "C0"), _entry("And\u200cthen.", "C1")]
+        self.assertEqual([], self._duplicate_findings(spaced, source))
+        self.assertEqual([], self._duplicate_findings(invisible, source))
+
+        extra = invisible + [_entry("And then.", "C2")]
+        findings = self._duplicate_findings(extra, source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+    def test_real_duplicate_differing_only_by_invisible_character_blocks(self):
+        """One copy emitted twice, the spellings differing only by a Cf character (#2462).
+
+        The invisible character must not buy extra capacity: both emissions are
+        the same line and the source carries it once, so the finding blocks.
+        """
+        source = '"And\u200cthen," she said.'
+        findings = self._duplicate_findings(
+            [_entry("And then.", "C0"), _entry("And\u200cthen.", "C1")], source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+        # The same holds when the single source copy is punctuated instead.
+        hyphenated = '"And-then," she said.'
+        hyphen_findings = self._duplicate_findings(
+            [_entry("And then.", "C0"), _entry("And\u200cthen.", "C1")], hyphenated)
+        self.assertEqual(1, len(hyphen_findings))
+        self.assertEqual("blocking", hyphen_findings[0]["severity"])
+        self.assertEqual(1, hyphen_findings[0]["details"]["source_occurrences"])
+
+    def test_punctuated_copy_kept_for_a_tokenization_no_spelling_matches(self):
+        """The raw claim keeps the copy only its own tokenization can reach (#2462).
+
+        The comma separates "and" from "then\u200cnow", so the boundary matcher
+        refuses to fuse the copy and the normalized claim cannot split that
+        token either. The raw primary-key claim still credits the one copy, so
+        two emissions in two spellings block instead of falling back to
+        single-needle checks that each see one emission.
+        """
+        source = '"and, then\u200cnow," she said.'
+        findings = self._duplicate_findings(
+            [_entry("And then\u200cnow.", "C0"), _entry("Andthennow.", "C1")],
+            source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_spelling_key_treats_every_invisible_format_character_alike(self):
+        """ONE normalizer for the key and copy claiming covers every Cf character (#2462)."""
+        base = _boundary_insensitive_key("And then")
+        for character in ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad"):
+            self.assertEqual(base, _boundary_insensitive_key("And" + character + "then"))
 
     def test_spelling_variant_of_a_different_line_is_not_summed(self):
         """Variants belonging to distinct lines must never be summed together (#2353)."""
