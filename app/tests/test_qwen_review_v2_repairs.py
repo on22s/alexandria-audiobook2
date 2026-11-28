@@ -1826,6 +1826,43 @@ class DeepSeekV3Tests(_FixtureMixin):
             _svg_has_text(io.BytesIO(svg.encode('utf-32')),
                           resource='OEBPS/pic.svg')
 
+    def test_a_large_bom_first_utf16_svg_is_not_refused_as_utf32(self):
+        # BLOCKER rev2: the streaming probe classifies the first
+        # EPUB_XML_DECL_MAX_BYTES + 3 = 65,539 bytes, an odd slice, so the
+        # UTF-16 exclusion could never fire and a legal BOM-first UTF-16LE SVG
+        # of 64 KiB or more was refused as UTF-32 (it aborted the read-aloud
+        # export, where origin/main exported the book). A UTF-16 BOM decides,
+        # and a partial trailing code unit is not part of the decision.
+        from epub_readaloud import _svg_has_text
+
+        def textfree_svg(size):
+            head = b'\xff\xfe' + (
+                '\t' * 8 + '<svg xmlns="http://www.w3.org/2000/svg">'
+            ).encode('utf-16-le')
+            tail = '</svg>'.encode('utf-16-le')
+            # '<g/>' is four code units, eight bytes, in UTF-16.
+            repeats = (size - len(head) - len(tail)) // 8
+            padding = size - len(head) - len(tail) - 8 * repeats
+            return (head + '<g/>'.encode('utf-16-le') * repeats
+                    + (' ' * (padding // 2)).encode('utf-16-le') + tail)
+
+        # 65,538 bytes is the largest whole first chunk; 65,540 and 65,630
+        # give the odd 65,539-byte chunk, whose last code unit is cut.
+        for size in (65538, 65540, 65630):
+            payload = textfree_svg(size)
+            self.assertEqual(size, len(payload))
+            with self.subTest(size=size):
+                self.assertFalse(_svg_has_text(io.BytesIO(payload),
+                                               resource='OEBPS/pic.svg'))
+        # Without a BOM the partial trailing code unit is the only thing that
+        # lets the UTF-16 exclusion fire on the odd slice.
+        for size in (65540, 65630):
+            payload = textfree_svg(size)[2:]
+            self.assertEqual(size - 2, len(payload))
+            with self.subTest(size=size, bom=False):
+                self.assertFalse(_svg_has_text(io.BytesIO(payload),
+                                               resource='OEBPS/pic.svg'))
+
     def test_zip64_known_size_stream(self):
         import zipfile as _zf
         from epub_readaloud import _stream_retained_member
