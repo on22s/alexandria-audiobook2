@@ -653,6 +653,17 @@ class SpanTest(unittest.TestCase):
                     [expected],
                     [case[a:b] for a, b in
                      spoken_spans(case, "paired_quotes")])
+        # Rev3 finding 1: the same reproducers without a German/Polish prefix
+        # are byte-identical to `main` too. `main` pairs the digit mark as the
+        # Polish closer and keeps the following text in the speech.
+        for body, expected in [
+                ('„Na 6“” powiedziała.', 'Na 6'),
+                ('„To ma 6“”. Dalej był tekst.', 'To ma 6')]:
+            with self.subTest(bare=body):
+                self.assertEqual(
+                    [expected],
+                    [body[a:b] for a, b in
+                     spoken_spans(body, "paired_quotes")])
 
     def test_is_inch_mark_has_one_answer_without_german_low_high(self):
         # L3 (#2463 r1): with no `„` in the text, `is_inch_mark` keeps main's
@@ -725,6 +736,15 @@ class SpanTest(unittest.TestCase):
             ('„Seite 6“ sagte er?Komm“, sagte sie.',
              [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er?Komm'),
               ('SPOKEN', ', sagte sie.')]),
+            # Rev3 finding 2: the next speech's opening `“` may sit between
+            # the sentence end and its first word, with or without a space.
+            # main closes at `6“`; the guard must see the sentence end there.
+            ('„Seite 6“ sagte er. “Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.'),
+              ('SPOKEN', 'Komm, sagte sie.')]),
+            ('„Seite 6“ sagte er.“Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.'),
+              ('SPOKEN', 'Komm, sagte sie.')]),
         ]
         for source, expected in cases:
             with self.subTest(source=source):
@@ -778,15 +798,21 @@ class SpanTest(unittest.TestCase):
 
     def test_german_low_high_fast_path_and_cache_compute_the_same_roles(self):
         # L4 (#2463 r1, rev2 nit 5): the no-`„` fast path and the one-entry
-        # cache are pure performance paths. Compare their answers with
-        # independent computations instead of counting scans: a distinct
-        # string object holding the same text is a cache miss and must
-        # recompute the same sets, and a text with no `„` must answer the
-        # empty roles that a full scan of it also produces.
+        # cache are performance paths. Compare their answers with independent
+        # computations instead of counting scans: a distinct string object
+        # holding the same text is a cache miss and must recompute the same
+        # sets, and a text with no `„` must answer the empty roles.
+        # Rev3 nit 3: the curly-quote sample also pins the fast-path branch's
+        # own return value — without it a full scan would call each `“` an
+        # English opener, so the empty answer is not literally result-invariant
+        # by construction.
         english = 'An English "quote" with no low-high mark.'
-        self.assertEqual(
-            (set(), set(), set()),
-            dialogue_spans.classify_german_high_marks(english))
+        curly = 'An English “quote” with no low-high mark.'
+        for sample in (english, curly):
+            with self.subTest(sample=sample):
+                self.assertEqual(
+                    (set(), set(), set()),
+                    dialogue_spans.classify_german_high_marks(sample))
         self.assertEqual(
             (set(), set(), set()),
             dialogue_spans.classify_german_high_marks(' ' + english))

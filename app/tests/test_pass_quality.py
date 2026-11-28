@@ -842,6 +842,52 @@ class InchMarkTests(unittest.TestCase):
                 self.assertEqual(["inferred_missing_close_quote"],
                                  [repair["code"]
                                   for repair in analysis["repairs"]])
+        # Rev3 finding 1: without the prefix these are byte-identical to
+        # `main` too — one speech region and the same repair. The empty gap
+        # between `“` and `”` is the bare Polish `„…”` shape, so the German
+        # digit-ended close abstains.
+        for body, expected in [
+                ('„Na 6“” powiedziała.',
+                 [('SPOKEN', 'Na 6 powiedziała.')]),
+                ('„To ma 6“”. Dalej był tekst.',
+                 [('SPOKEN', 'To ma 6. Dalej był tekst.')])]:
+            with self.subTest(bare=body):
+                analysis = analyze_outer_quote_regions(body)
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"])
+                     for row in analysis["regions"]])
+                self.assertEqual(["inferred_missing_close_quote"],
+                                 [repair["code"]
+                                  for repair in analysis["repairs"]])
+
+    def test_the_low_high_convention_tie_keeps_the_german_reading(self):
+        # Rev3 finding 4: the convention vote must be strictly Polish
+        # (`polish > german`). One clear pair of each convention is a tie, and
+        # a tie keeps the German digit-ended reading. The `>=` mutant abstains
+        # on the tie; the `> 0` mutant abstains on any incidental Polish pair.
+        # Both mutants turn the target speech back into `main`'s
+        # `SPOKEN 'We leave at 6. he said'`, so both are killed here.
+        tie = '„Tak” powiedziała. „We leave at 6“.” he said'
+        self.assertEqual(
+            [('SPOKEN', 'Tak'), ('NARRATOR', 'powiedziała.'),
+             ('SPOKEN', 'We leave at 6'), ('NARRATOR', '. he said')],
+            [(row["type"], row["text"])
+             for row in analyze_outer_quote_regions(tie)["regions"]])
+        self.assertEqual(
+            ["ignored_unmatched_close_quote"],
+            [repair["code"]
+             for repair in analyze_outer_quote_regions(tie)["repairs"]])
+        # German outnumbers Polish: the `> 0` mutant still abstains here.
+        german_majority = ('„Gut“ sagte er. „Schön“ sagte sie. '
+                           '„Tak” powiedziała. „We leave at 6“.” he said')
+        self.assertEqual(
+            [('SPOKEN', 'Gut'), ('NARRATOR', 'sagte er.'),
+             ('SPOKEN', 'Schön'), ('NARRATOR', 'sagte sie.'),
+             ('SPOKEN', 'Tak'), ('NARRATOR', 'powiedziała.'),
+             ('SPOKEN', 'We leave at 6'), ('NARRATOR', '. he said')],
+            [(row["type"], row["text"])
+             for row in analyze_outer_quote_regions(german_majority)["regions"]])
 
     def test_a_number_only_speech_keeps_mains_pairing(self):
         # Rev2 finding 1: the digit-ended German close needs a word measured

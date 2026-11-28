@@ -10784,6 +10784,7 @@
     , "tests.test_pass_quality.InchMarkTests.test_speech_regions_match_the_source_map_with_inch_marks"
     , "tests.test_pass_quality.InchMarkTests.test_the_analyzer_and_the_source_map_share_one_inch_mark_rule"
     , "tests.test_pass_quality.InchMarkTests.test_the_closer_search_stops_at_the_paragraph_end"
+    , "tests.test_pass_quality.InchMarkTests.test_the_low_high_convention_tie_keeps_the_german_reading"
     , "tests.test_pass_quality.InchMarkTests.test_the_real_inch_sign_is_not_a_delimiter"
     , "tests.test_pass_quality.InchMarkTests.test_two_inch_marks_and_feet_and_inches_inside_speech"
     , "tests.test_pass_quality.InchMarkTests.test_when_every_later_closer_is_after_a_digit_the_text_decides"
