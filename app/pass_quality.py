@@ -2842,7 +2842,8 @@ def get_exact_attribution_shift_repair(frozen_entries, response_entries, source_
     ok, _reason, ordered = index_head_check(frozen_entries, response_entries)
     if not ok or get_attribution_snapshot_digest(response_entries) is None:
         return unchanged
-    from speaker_identity import get_speaker_label_index, resolve_speaker_label
+    from speaker_identity import (get_normalized_speaker_label, get_speaker_label_index,
+                                  resolve_speaker_label)
     source_digest = get_attribution_source_digest(source_text)
     if source_digest is None:
         return unchanged
@@ -2865,7 +2866,7 @@ def get_exact_attribution_shift_repair(frozen_entries, response_entries, source_
                 or proof.get("entry_identity_sha256") != get_attribution_identity_digest(frozen_entries[index])
                 or proof.get("resolver_context_sha256") != resolver_digest):
             continue
-        name = right["speaker"].strip().upper()
+        name = get_normalized_speaker_label(right["speaker"]).upper()
         expected = _resolve_alias_canonical(proof["speaker"], aliases, alias_index)
         if (name in ("", "UNKNOWN", "NARRATOR")
                 or not resolve_speaker_label(

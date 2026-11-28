@@ -6510,6 +6510,7 @@
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_repair_canonicalises_both_sides_through_aliases"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_repeated_quote_narration_and_wrong_or_partial_narration"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_runtime_split_forwards_opt_in_without_stale_parent_proposal"
+    , "tests.test_exact_attribution_shift.ExactShiftTests.test_silent_only_tag_speaker_abstains_through_the_shared_rule"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_spoken_only_no_manufactured_shift_and_no_spoken_early_return"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_strict_snapshot_rejects_cycles_and_excessive_depth"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_strict_snapshot_rejects_json_coercion_collisions_and_subclasses"
@@ -9762,6 +9763,7 @@
     , "tests.test_manual_alias_validation.ManualAliasValidationTests.test_long_chain_reuses_validated_roots_without_quadratic_identity_checks"
     , "tests.test_manual_alias_validation.ManualAliasValidationTests.test_protected_merges_are_refused_but_legacy_edges_stay_readable"
     , "tests.test_manual_alias_validation.ManualAliasValidationTests.test_shared_reader_policy_has_same_limits_without_mutating_inputs"
+    , "tests.test_manual_alias_validation.ManualAliasValidationTests.test_silent_only_alias_rows_are_dropped_before_save"
   ]
   , "test_manual_llm": [
     "tests.test_manual_llm.ManualClientTests.test_a_manual_profile_is_never_on_this_gpu"
@@ -16795,10 +16797,15 @@
     , "tests.test_speaker_identity.FinishedScriptRepairTest.test_a_two_word_name_is_not_glued_together"
     , "tests.test_speaker_identity.FinishedScriptRepairTest.test_nothing_is_joined_without_that_evidence"
     , "tests.test_speaker_identity.FinishedScriptRepairTest.test_the_repair_is_recorded"
+    , "tests.test_speaker_identity.PrecomposedOptionalAccentTests.test_accent_fold_roster_collision_is_reported"
     , "tests.test_speaker_identity.PrecomposedOptionalAccentTests.test_colliding_roster_entries_fail_loud_instead_of_silently_picking_one"
     , "tests.test_speaker_identity.PrecomposedOptionalAccentTests.test_latin_greek_cyrillic_precomposed_accents_fold"
+    , "tests.test_speaker_identity.PrecomposedOptionalAccentTests.test_old_alias_chain_across_the_fold_stays_readable_and_is_reported"
     , "tests.test_speaker_identity.PrecomposedOptionalAccentTests.test_other_scripts_and_distinct_base_letters_do_not_fold"
-    , "tests.test_speaker_identity.PrecomposedOptionalAccentTests.test_saved_voice_config_keyed_under_accented_label_resolves_both_spellings"
+    , "tests.test_speaker_identity.PrecomposedOptionalAccentTests.test_resolve_speaker_label_keeps_sorted_first_spelling"
+    , "tests.test_speaker_identity.PrecomposedOptionalAccentTests.test_roster_pairs_main_already_collapsed_still_canonicalise"
+    , "tests.test_speaker_identity.PrecomposedOptionalAccentTests.test_saved_voice_config_keys_resolve_through_identity_indexed_lookups"
+    , "tests.test_speaker_identity.PrecomposedOptionalAccentTests.test_vietnamese_optional_accents_fold_as_documented"
     , "tests.test_speaker_identity.SpeakerIdentityEdgeAndAuditTests.test_audit_records_entry_numbers_and_speaker_list_order"
     , "tests.test_speaker_identity.SpeakerIdentityEdgeAndAuditTests.test_audit_script_treats_an_empty_looking_speaker_as_missing"
     , "tests.test_speaker_identity.SpeakerIdentityEdgeAndAuditTests.test_best_spelling_wins_when_the_split_spelling_was_seen_first"
@@ -16830,13 +16837,14 @@
     , "tests.test_speaker_identity.UnicodeScriptTableAndProtectionTests.test_uncertain_candidates_threshold_rounding_and_tie_break_order"
     , "tests.test_speaker_identity.UnifiedSpeakerEmptinessTests.test_core_line_counts_and_known_labels_ignore_silent_only_speakers"
     , "tests.test_speaker_identity.UnifiedSpeakerEmptinessTests.test_extra_discovered_speaker_emptiness_sites_use_shared_rule"
+    , "tests.test_speaker_identity.UnifiedSpeakerEmptinessTests.test_format_character_only_labels_count_as_empty"
     , "tests.test_speaker_identity.UnifiedSpeakerEmptinessTests.test_normalized_speaker_label_and_alias_map_reject_silent_only_labels"
     , "tests.test_speaker_identity.UnifiedSpeakerEmptinessTests.test_review_script_validators_and_samples_reject_silent_only_speakers"
     , "tests.test_speaker_identity.UnifiedSpeakerEmptinessTests.test_speaker_review_and_benchmark_validation_reject_silent_only_speakers"
   ]
   , "test_speaker_identity_lookup_work": [
     "tests.test_speaker_identity_lookup_work.SpeakerIdentityLookupWorkTests.test_large_existing_roster_uses_linear_normalization_work"
-    , "tests.test_speaker_identity_lookup_work.SpeakerIdentityLookupWorkTests.test_roster_identity_collisions_report_ambiguity_and_keep_both_fuzzy_candidates"
+    , "tests.test_speaker_identity_lookup_work.SpeakerIdentityLookupWorkTests.test_roster_identity_collisions_keep_first_match_and_both_fuzzy_candidates"
   ]
   , "test_speaker_repair_publication": [
     "tests.test_speaker_repair_publication.SpeakerRepairPublicationTests.test_active_saved_speaker_repair_requires_switching_books"
@@ -16862,6 +16870,7 @@
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_each_changed_revision_refuses_apply_without_relabeling"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_existing_alias_disables_only_owned_direction"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_failed_calls_do_not_leak_or_retry_past_ceiling"
+    , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_legacy_alias_chain_across_the_accent_fold_previews"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_model_free_preview_unavailable_profile"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_native_saved_script_api_lifecycle"
     , "tests.test_speaker_review_api.SpeakerReviewApiTests.test_protected_labels_and_cycles"

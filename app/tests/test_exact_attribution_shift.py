@@ -104,6 +104,17 @@ class ExactShiftTests(unittest.TestCase):
     def test_alias_and_ambiguous_identity(self):
         self.assertIn('accepted_metadata',self.repair(answer=[SHIFT[0],{**SHIFT[1],'speaker':'ALLY'}],aliases={'ALLY':'ALICE'}))
         self.assertNotIn('accepted_metadata',self.repair(names=('ALICE JONES','ALICE SMITH')))
+    def test_silent_only_tag_speaker_abstains_through_the_shared_rule(self):
+        # N1: the response-side emptiness check is the shared speaker rule,
+        # not a local .strip(). Every silent-only label reaches it and abstains.
+        import speaker_identity
+        for label in ('\u00ad', '\u200b', '\u200d', '\u2060', '\u200c'):
+            with self.subTest(label=repr(label)):
+                with patch.object(speaker_identity, 'get_normalized_speaker_label',
+                                  wraps=speaker_identity.get_normalized_speaker_label) as norm:
+                    answer=[SHIFT[0], {**SHIFT[1], 'speaker': label}]
+                    self.assertNotIn('accepted_metadata', self.repair(answer=answer))
+                self.assertIn(label, [call.args[0] for call in norm.call_args_list])
     def test_repair_canonicalises_both_sides_through_aliases(self):
         # The proof carries the canonical label while the response names the
         # tag by its alias spelling. The repair writes the canonical speaker,

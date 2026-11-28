@@ -13,6 +13,24 @@ Limits
   missing vowel sign, tone mark or anusvara) no longer match under the
   mark-preserving key; explicit aliases are required if one character used both
   spellings.
+- Accents are optional in Latin, Greek and Cyrillic, so `_identity_key` folds a
+  precomposed accented letter to its NFD base. Vietnamese `ê`/`â`/`ă` and their
+  stacked tone forms therefore merge with the plain letter too: `Lê`/`Le`,
+  `Trần`/`Tran`, `Đặng`/`Đang` (`Đ`/`đ` keeps its stroke and does not fold).
+  Accented letters in every other script keep their key.
+- Roster pairs that already shared a key before #2378 (case, punctuation and
+  spacing variants such as `Mrs Harville`/`Mrs. Harville`) still canonicalise
+  onto the first roster spelling exactly as they did. Only a pair the accent
+  fold newly collapsed makes `stabilize_speaker_identities` abstain and report
+  the collision.
+- `resolve_speaker_label` and `get_speaker_label_index` keep their pre-#2378
+  choice when two labels share one identity key: the sorted-first spelling
+  wins. They do not report or refuse the collision.
+- A legacy alias registry may spell one variant with and without an accent when
+  the chain still has one target (`{"JOSÉ": "JOSE", "JOSE": "ALICE"}`). The
+  graph keeps main's behaviour and resolves the chain; the redundant edge is
+  reported as a row by `get_alias_identity_review_rows` instead of raising. Two
+  different targets for one folded identity are still refused.
 """
 
 import copy
@@ -37,7 +55,7 @@ def get_validated_alias_map(value):
     if len(value) > MAX_ALIAS_COUNT:
         raise ValueError(f"alias registry count exceeds {MAX_ALIAS_COUNT}")
     result = {}
-    targets = {}
+    groups = {}
     for variant, canonical in value.items():
         if not isinstance(variant, str) or not isinstance(canonical, str):
             raise ValueError("alias registry keys and targets must be strings")
@@ -48,13 +66,51 @@ def get_validated_alias_map(value):
             raise ValueError("alias registry keys and targets must be nonempty")
         if variant in result and result[variant] != canonical:
             raise ValueError(f"alias registry has conflicting targets for '{variant}'")
-        key = _identity_key(variant)
-        target = _identity_key(canonical)
-        if key in targets and targets[key] != target:
-            raise ValueError(f"alias registry has conflicting normalized targets for '{variant}'")
-        targets[key] = target
+        groups.setdefault(_identity_key(variant), []).append((variant, canonical))
         result[variant] = canonical
+    # Two different identities under one folded key are refused exactly as
+    # before the accent fold. A pair that only the fold collapsed is different:
+    # a legacy registry may hold `{"JOSÉ": "JOSE", "JOSE": "ALICE"}`, which main
+    # read as one chain to ALICE. Keep that readable (both spellings resolve to
+    # the one target) and report the redundant edge as a review row instead of
+    # raising on a file main accepted (L2).
+    for key, edges in groups.items():
+        targets = {_identity_key(canonical) for _, canonical in edges}
+        if len(targets) < 2:
+            continue
+        if len({_main_identity_key(variant) for variant, _ in edges}) < 2:
+            raise ValueError(
+                f"alias registry has conflicting normalized targets for '{edges[-1][0]}'")
+        if len(targets - {key}) > 1:
+            raise ValueError(
+                f"alias registry has conflicting normalized targets for '{edges[0][0]}'")
     return result
+
+
+def get_alias_identity_review_rows(value):
+    """One review row per folded identity whose variant edges main kept apart.
+
+    `{"JOSÉ": "JOSE", "JOSE": "ALICE"}` passes `get_validated_alias_map` and
+    resolves exactly as on main, but its first edge is now an identity edge.
+    Rows name every colliding variant spelling and target so a review shows the
+    fold collision that main could not see (L2) instead of the collision being
+    silent. Input that main itself refused still raises.
+    """
+    mapping = get_validated_alias_map(value)
+    groups = {}
+    for variant, canonical in mapping.items():
+        groups.setdefault(_identity_key(variant), []).append((variant, canonical))
+    rows = []
+    for key in sorted(groups):
+        edges = groups[key]
+        if len(edges) < 2:
+            continue
+        if len({_identity_key(canonical) for _, canonical in edges}) < 2:
+            continue
+        edges = sorted(edges)
+        rows.append({"variants": [variant for variant, _ in edges],
+                     "targets": {variant: canonical for variant, canonical in edges}})
+    return rows
 
 
 def get_normalized_speaker_label(value):
@@ -65,7 +121,14 @@ def get_normalized_speaker_label(value):
     cleaned = map_word_boundaries_to_spaces(
         remove_silent_word_characters(str(value or ""))
     ).replace(ZERO_WIDTH_JOINER, "")
-    return " ".join(cleaned.split())
+    normalized = " ".join(cleaned.split())
+    # A label of format characters only (ZWNJ, BOM, bidi controls, ...) carries
+    # no name either: category Cf is a display hint, never a letter. This is
+    # the same emptiness answer as whitespace, so an empty-looking label can
+    # never be looked up or canonicalised (N2). Cf inside a real name is kept.
+    if normalized and all(unicodedata.category(char) == "Cf" for char in normalized):
+        return ""
+    return normalized
 
 
 def stabilize_speaker_identities(entries, established_speakers=None):
@@ -87,13 +150,16 @@ def stabilize_speaker_identities(entries, established_speakers=None):
             key = _identity_key(value)
             canonical_keys[value] = key
             roster_by_key.setdefault(key, []).append(value)
-    # Two distinct roster labels sharing one non-empty identity key are
-    # ambiguous: never silently rewrite onto whichever came first (#2378).
-    ambiguous_roster_keys = {
-        key for key, values in roster_by_key.items() if key and len(values) > 1
-    }
+    # Two distinct roster labels sharing one non-empty identity key are only
+    # ambiguous when the #2378 accent fold is what collapsed them. Pairs main
+    # already collapsed (case, punctuation, spacing; `Mrs Harville`/`Mrs.
+    # Harville`) keep main's first-match canonicalisation (#2464 H1).
+    ambiguous_roster_keys = set()
     for key, values in roster_by_key.items():
-        if key not in ambiguous_roster_keys:
+        if (key and len(values) > 1
+                and len({_main_identity_key(value) for value in values}) > 1):
+            ambiguous_roster_keys.add(key)
+        else:
             identity_index[key] = values[0]
 
     # Every spelling AS WRITTEN, before canonicalization rewrites it. The
@@ -101,6 +167,7 @@ def stabilize_speaker_identities(entries, established_speakers=None):
     # time it finishes the better-formed spelling may have vanished - which is
     # exactly how `RUDEUS` disappeared behind `R UDEUS`.
     seen = []
+    reported_ambiguous_keys = set()
     for index, entry in enumerate(repaired, 1):
         if not isinstance(entry, dict):
             continue
@@ -123,9 +190,14 @@ def stabilize_speaker_identities(entries, established_speakers=None):
                 others = ([c for c in canonicals if c != canonical]
                           if key in ambiguous_roster_keys else canonicals)
                 candidates = _uncertain_candidates(canonical, others, canonical_keys)
-                if candidates:
+                # One record per colliding key, not one per line carrying it:
+                # a chunk repeating the same pair must not duplicate the row.
+                if candidates and (key not in ambiguous_roster_keys
+                                   or key not in reported_ambiguous_keys):
                     review.append({"entry_number": index, "speaker": canonical,
                                    "candidates": candidates})
+                    if key in ambiguous_roster_keys:
+                        reported_ambiguous_keys.add(key)
                 if canonical not in canonical_keys:
                     canonicals.append(canonical)
                     canonical_keys[canonical] = key
@@ -378,6 +450,24 @@ def _fold_optional_accent(char):
     return char
 
 
+def _identity_key_impl(value, *, fold_optional_accents):
+    normalized = unicodedata.normalize("NFC", str(value or "")).casefold()
+    key = []
+    marks = []
+    for char in normalized:
+        if char == "_" or char.isalnum():
+            if marks:
+                key.extend(sorted(marks))
+                marks = []
+            key.append(char if ord(char) < 128 or not fold_optional_accents
+                       else _fold_optional_accent(char))
+        elif _is_identity_mark(char):
+            marks.append(_CANDRABINDU_ANUSVARA.get(char, char))
+    if marks:
+        key.extend(sorted(marks))
+    return "".join(key)
+
+
 def _identity_key(value):
     """Fold a speaker name to a comparable identity key.
 
@@ -392,20 +482,17 @@ def _identity_key(value):
     typed two ways, and sorting each run makes them one key without merging
     names that carry different marks.
     """
-    normalized = unicodedata.normalize("NFC", str(value or "")).casefold()
-    key = []
-    marks = []
-    for char in normalized:
-        if char == "_" or char.isalnum():
-            if marks:
-                key.extend(sorted(marks))
-                marks = []
-            key.append(char if ord(char) < 128 else _fold_optional_accent(char))
-        elif _is_identity_mark(char):
-            marks.append(_CANDRABINDU_ANUSVARA.get(char, char))
-    if marks:
-        key.extend(sorted(marks))
-    return "".join(key)
+    return _identity_key_impl(value, fold_optional_accents=True)
+
+
+def _main_identity_key(value):
+    """The key main produced before #2378: the same fold minus the accent one.
+
+    `stabilize_speaker_identities` uses it only to tell a roster pair the accent
+    fold newly collapsed from a pair main already collapsed (case, spacing,
+    punctuation). Keep it in step with `_identity_key`; it is not persisted.
+    """
+    return _identity_key_impl(value, fold_optional_accents=False)
 
 
 def get_speaker_identity_key(value):
