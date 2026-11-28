@@ -126,9 +126,10 @@ a resolved anchor is retained. Resource character
 positions refer to plain text before title insertion and normalization; they are
 not offsets into later edited text or audio.
 
-Navigation is advisory, with one exception. An ambiguous or absent navigation
-document, NCX, or navigation target never aborts an import whose reading order is
-intact: the ambiguity is recorded as a `navigation_source` row
+Navigation is advisory, with one exception. Outside the spine, an ambiguous or
+absent navigation document, NCX, or navigation target never aborts an import
+whose reading order is intact: the ambiguity is recorded as a
+`navigation_source` row
 (`missing_or_malformed_navigation`) or a `navigation_link` row
 (`ambiguous_navigation_target`, with `candidates` and the target's `spine_index`
 when known), that table-of-contents entry stays unresolved as before, and
