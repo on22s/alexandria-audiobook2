@@ -7,6 +7,7 @@ import unittest
 import zipfile
 
 from epub_extraction_report import EpubExtractionReport, MAX_REPORT_ROWS_BYTES
+from epub_package import EpubAmbiguousResourceError, EpubMissingSpineResourceError
 from routers import script
 from tests import test_upload_publication_source as uploads
 
@@ -77,15 +78,42 @@ class EpubExtractionReportTests(unittest.TestCase):
         self.assertIn('Duplicate anchor words.', text)
 
     def test_missing_resources_and_malformed_navigation_preserve_fallback(self):
-        raw = archive(malformed_nav=True,
-            extra_manifest='<item id="lost" href="lost.xhtml" media-type="application/xhtml+xml"/><item id="image" href="image.png" media-type="image/png"/>',
-            extra_spine='<itemref idref="lost"/><itemref idref="image"/><itemref idref="unknown"/>')
-        text, report = self.extract(raw)
-        self.assertEqual(self.extract(raw, False), text)
+        # Malformed navigation and deliberately non-text (image) spine entries
+        # still import with the existing fallback.
+        raw_nav_and_image = archive(
+            malformed_nav=True,
+            extra_manifest='<item id="image" href="image.png" media-type="image/png"/>',
+            extra_spine='<itemref idref="image"/>')
+        text, report = self.extract(raw_nav_and_image)
+        self.assertEqual(self.extract(raw_nav_and_image, False), text)
         reasons = {row.get('reason') for row in report['rows']}
-        self.assertTrue({'missing_or_malformed_navigation', 'missing_archive_resource',
-            'non_html_resource', 'missing_manifest_item', 'epub3_unavailable_or_empty_try_epub2'} <= reasons)
+        self.assertTrue({'missing_or_malformed_navigation', 'non_html_resource',
+                         'epub3_unavailable_or_empty_try_epub2'} <= reasons)
         self.assertNotIn('First title', text)
+
+        # Missing spine resources now stop the import (#2324) instead of
+        # silently dropping chapters, both for missing archive members and
+        # for spine idrefs absent from the manifest.
+        raw_missing_member = archive(
+            malformed_nav=True,
+            extra_manifest='<item id="lost" href="lost.xhtml" media-type="application/xhtml+xml"/>',
+            extra_spine='<itemref idref="lost"/>')
+        for include_report in (True, False):
+            with self.subTest(case='missing_member', include_report=include_report):
+                with self.assertRaises(EpubMissingSpineResourceError) as ctx:
+                    self.extract(raw_missing_member, report=include_report)
+                self.assertIn('spine index 2', str(ctx.exception))
+                self.assertIn("'lost.xhtml'", str(ctx.exception))
+
+        raw_missing_idref = archive(
+            malformed_nav=True,
+            extra_spine='<itemref idref="unknown"/>')
+        for include_report in (True, False):
+            with self.subTest(case='missing_idref', include_report=include_report):
+                with self.assertRaises(EpubMissingSpineResourceError) as ctx:
+                    self.extract(raw_missing_idref, report=include_report)
+                self.assertIn('spine index 2', str(ctx.exception))
+                self.assertIn("'unknown'", str(ctx.exception))
 
     def test_tolerant_xhtml_and_existing_title_suppression_are_reported_without_repair(self):
         raw = archive(body='<html><body><p>First title</p><p id="first">First title</p><p>Unclosed words &amp; 10')
@@ -135,7 +163,7 @@ class EpubExtractionReportTests(unittest.TestCase):
 
     def test_skipped_spine_targets_and_empty_body_labels_are_explained(self):
         raw = archive(extra_manifest='<item id="lost" href="lost.xhtml" media-type="application/xhtml+xml"/><item id="image" href="image.png" media-type="image/png"/>',
-                      extra_spine='<itemref idref="lost"/><itemref idref="image"/>', body='<html><body></body></html>')
+                      extra_spine='<itemref idref="image"/>', body='<html><body></body></html>')
         output = io.BytesIO()
         with zipfile.ZipFile(io.BytesIO(raw)) as original, zipfile.ZipFile(output, 'w') as updated:
             for info in original.infolist():
@@ -172,3 +200,248 @@ class EpubReportUploadTests(unittest.IsolatedAsyncioTestCase):
             failed = await client.post('/api/upload?select_active=false&include_extraction_report=true', files={'file': ('bad.epub', b'bad zip')})
             self.assertEqual(400, failed.status_code)
             self.assertEqual(captured, {item.name: item.read_bytes() for item in directory.iterdir()})
+
+    async def test_upload_surfaces_missing_and_ambiguous_spine_refusals(self):
+        missing = _three_chapter_epub(omit=('OPS/two.xhtml',))
+        ambiguous = _three_chapter_epub(
+            rename={'OPS/two.xhtml': 'OPS/Two.xhtml'},
+            extra_members={'OPS/TWO.xhtml': '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Other.</p></body></html>'})
+        async with uploads.UploadPublicationSourceTests().environment() as (_, directory, client):
+            before = {item.name: item.read_bytes() for item in directory.iterdir()}
+            res_missing = await client.post('/api/upload?select_active=false',
+                                            files={'file': ('missing.epub', missing)})
+            self.assertEqual(400, res_missing.status_code, res_missing.text)
+            self.assertIn('Missing EPUB spine resource at spine index 1', res_missing.json()['detail'])
+            self.assertIn("'OPS/two.xhtml'", res_missing.json()['detail'])
+
+            res_ambig = await client.post('/api/upload?select_active=false',
+                                          files={'file': ('ambig.epub', ambiguous)})
+            self.assertEqual(400, res_ambig.status_code, res_ambig.text)
+            self.assertIn('Ambiguous EPUB resource at spine index 1', res_ambig.json()['detail'])
+            self.assertIn("'OPS/two.xhtml'", res_ambig.json()['detail'])
+            self.assertIn("'OPS/Two.xhtml'", res_ambig.json()['detail'])
+            self.assertIn("'OPS/TWO.xhtml'", res_ambig.json()['detail'])
+            self.assertEqual(before, {item.name: item.read_bytes() for item in directory.iterdir()})
+
+
+def _three_chapter_epub(*, navigation='epub3', rename=None, omit=(), extra_members=None,
+                        spine_refs=None, extra_manifest='', nav_links=None,
+                        nav_in_spine=False):
+    """Build a synthetic 3-chapter EPUB under OPS/ for #2324 and #2325 tests."""
+    rename = dict(rename or {})
+    omit_set = set(omit)
+    ch1 = '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Chapter one words.</p></body></html>'
+    ch2 = '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Chapter two words.</p></body></html>'
+    ch3 = '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Chapter three words.</p></body></html>'
+    links = nav_links if nav_links is not None else [
+        ('one.xhtml', 'First Heading'),
+        ('two.xhtml', 'Second Heading'),
+        ('three.xhtml', 'Third Heading'),
+    ]
+    if navigation == 'epub3':
+        nav_item = '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+        nav_body = (
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+            '<body><nav epub:type="toc"><ol>'
+            + ''.join(f'<li><a href="{href}">{label}</a></li>' for href, label in links)
+            + '</ol></nav></body></html>'
+        )
+        nav_member = 'OPS/nav.xhtml'
+        spine_toc = ''
+    else:
+        nav_item = '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+        nav_body = (
+            '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>'
+            + ''.join(
+                f'<navPoint id="n{i}"><navLabel><text>{label}</text></navLabel>'
+                f'<content src="{href}"/></navPoint>'
+                for i, (href, label) in enumerate(links, 1))
+            + '</navMap></ncx>'
+        )
+        nav_member = 'OPS/toc.ncx'
+        spine_toc = ' toc="ncx"'
+    manifest_xml = (
+        nav_item
+        + '<item id="one" href="one.xhtml" media-type="application/xhtml+xml"/>'
+        + '<item id="two" href="two.xhtml" media-type="application/xhtml+xml"/>'
+        + '<item id="three" href="three.xhtml" media-type="application/xhtml+xml"/>'
+        + extra_manifest
+    )
+    if spine_refs is None:
+        spine_xml = ('<itemref idref="nav"/>' if nav_in_spine and navigation == 'epub3' else '') + (
+            '<itemref idref="one"/><itemref idref="two"/><itemref idref="three"/>'
+        )
+    else:
+        spine_xml = ''.join(spine_refs)
+    opf = (
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="u">'
+        '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<dc:identifier id="u">urn:test:2324-2325</dc:identifier>'
+        '<dc:title>Synthetic</dc:title><dc:language>en</dc:language></metadata>'
+        f'<manifest>{manifest_xml}</manifest>'
+        f'<spine{spine_toc}>{spine_xml}</spine></package>'
+    )
+    members = {
+        'OPS/one.xhtml': ch1,
+        'OPS/two.xhtml': ch2,
+        'OPS/three.xhtml': ch3,
+        nav_member: nav_body,
+    }
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, 'w') as target:
+        target.writestr('mimetype', 'application/epub+zip')
+        target.writestr(
+            'META-INF/container.xml',
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            '<rootfiles><rootfile full-path="OPS/content.opf" '
+            'media-type="application/oebps-package+xml"/></rootfiles></container>')
+        target.writestr('OPS/content.opf', opf)
+        for name, data in members.items():
+            if name in omit_set:
+                continue
+            target.writestr(rename.get(name, name), data)
+        for name, data in (extra_members or {}).items():
+            target.writestr(name, data)
+    return output.getvalue()
+
+
+class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
+    def extract(self, raw, report=True):
+        return script.extract_epub_text('synthetic.epub', archive_bytes=raw, include_report=report)
+
+    def test_exact_match_is_unchanged_and_records_no_recovery(self):
+        raw = _three_chapter_epub()
+        text, report = self.extract(raw)
+        self.assertEqual(self.extract(raw, False), text)
+        self.assertEqual(
+            'First Heading\n\nChapter one words.\n\n'
+            'Second Heading\n\nChapter two words.\n\n'
+            'Third Heading\n\nChapter three words.',
+            text)
+        self.assertEqual([], [row for row in report['rows'] if row['kind'] == 'resource_recovery'])
+        for row in report['rows']:
+            if row['kind'] == 'spine':
+                self.assertNotIn('declared_href', row)
+                self.assertNotIn('path_resolution', row)
+
+    def test_unique_case_difference_is_recovered_and_reported_for_spine_and_epub3_nav(self):
+        control_text, _ = self.extract(_three_chapter_epub(navigation='epub3'))
+        raw = _three_chapter_epub(
+            navigation='epub3',
+            rename={'OPS/two.xhtml': 'OPS/Two.xhtml', 'OPS/nav.xhtml': 'OPS/Nav.xhtml'},
+            nav_links=[('one.xhtml', 'First Heading'),
+                       ('TWO.XHTML', 'Second Heading'),
+                       ('three.xhtml', 'Third Heading')],
+            nav_in_spine=True,
+        )
+        text, report = self.extract(raw)
+        self.assertEqual(control_text, text)
+        self.assertEqual(self.extract(raw, False), text)
+        recoveries = [row for row in report['rows'] if row['kind'] == 'resource_recovery']
+        self.assertIn(('navigation_document', 'OPS/nav.xhtml', 'OPS/Nav.xhtml'),
+                      [(r['context'], r['href'], r['member']) for r in recoveries])
+        self.assertIn(('navigation_target', 'OPS/TWO.XHTML', 'OPS/Two.xhtml'),
+                      [(r['context'], r['href'], r['member']) for r in recoveries])
+        self.assertIn(('spine', 'OPS/two.xhtml', 'OPS/Two.xhtml'),
+                      [(r['context'], r['href'], r['member']) for r in recoveries])
+        spine_two = next(row for row in report['rows']
+                         if row['kind'] == 'spine' and row['item_id'] == 'two')
+        self.assertEqual('OPS/Two.xhtml', spine_two['resource'])
+        self.assertEqual('OPS/two.xhtml', spine_two['declared_href'])
+        self.assertEqual('case_insensitive_full_path', spine_two['path_resolution'])
+
+    def test_unique_case_difference_is_recovered_and_reported_for_epub2_ncx(self):
+        control_text, _ = self.extract(_three_chapter_epub(navigation='epub2'))
+        raw = _three_chapter_epub(
+            navigation='epub2',
+            rename={'OPS/two.xhtml': 'OPS/Two.xhtml', 'OPS/toc.ncx': 'OPS/Toc.ncx'},
+            nav_links=[('one.xhtml', 'First Heading'),
+                       ('TWO.XHTML', 'Second Heading'),
+                       ('three.xhtml', 'Third Heading')],
+        )
+        text, report = self.extract(raw)
+        self.assertEqual(control_text, text)
+        self.assertEqual(self.extract(raw, False), text)
+        recoveries = [(r['context'], r['href'], r['member'])
+                      for r in report['rows'] if r['kind'] == 'resource_recovery']
+        self.assertIn(('ncx', 'OPS/toc.ncx', 'OPS/Toc.ncx'), recoveries)
+        self.assertIn(('navigation_target', 'OPS/TWO.XHTML', 'OPS/Two.xhtml'), recoveries)
+        self.assertIn(('spine', 'OPS/two.xhtml', 'OPS/Two.xhtml'), recoveries)
+
+    def test_ambiguous_case_match_is_refused_naming_spine_href_and_candidates(self):
+        raw = _three_chapter_epub(
+            rename={'OPS/two.xhtml': 'OPS/Two.xhtml'},
+            extra_members={
+                'OPS/TWO.xhtml': '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Other two.</p></body></html>'
+            },
+        )
+        for include_report in (True, False):
+            with self.subTest(include_report=include_report):
+                with self.assertRaises(EpubAmbiguousResourceError) as ctx:
+                    self.extract(raw, report=include_report)
+                message = str(ctx.exception)
+                self.assertIn('spine index 1', message)
+                self.assertIn("'OPS/two.xhtml'", message)
+                self.assertIn("'OPS/Two.xhtml'", message)
+                self.assertIn("'OPS/TWO.xhtml'", message)
+
+    def test_file_in_different_folder_is_not_recovered_and_is_refused_as_missing(self):
+        raw = _three_chapter_epub(rename={'OPS/two.xhtml': 'OPS/chapters/two.xhtml'})
+        with self.assertRaises(EpubMissingSpineResourceError) as ctx:
+            self.extract(raw)
+        self.assertIn('spine index 1', str(ctx.exception))
+        self.assertIn("'OPS/two.xhtml'", str(ctx.exception))
+
+    def test_missing_spine_member_and_missing_idref_and_linear_no_are_refused(self):
+        cases = (
+            ('missing_member', _three_chapter_epub(omit=('OPS/two.xhtml',)), 1, "'OPS/two.xhtml'"),
+            ('missing_idref', _three_chapter_epub(
+                spine_refs=['<itemref idref="one"/>', '<itemref idref="ghost"/>', '<itemref idref="three"/>']),
+             1, "'ghost'"),
+            ('missing_linear_no', _three_chapter_epub(
+                omit=('OPS/two.xhtml',),
+                spine_refs=['<itemref idref="one"/>', '<itemref idref="two" linear="no"/>', '<itemref idref="three"/>']),
+             1, "'OPS/two.xhtml'"),
+        )
+        for label, raw, expected_index, expected_resource in cases:
+            with self.subTest(case=label):
+                with self.assertRaises(EpubMissingSpineResourceError) as ctx:
+                    self.extract(raw)
+                message = str(ctx.exception)
+                self.assertIn(f'spine index {expected_index}', message)
+                self.assertIn(expected_resource, message)
+
+    def test_image_spine_entry_still_imports_unchanged(self):
+        raw = _three_chapter_epub(
+            extra_manifest='<item id="plate" href="plate.png" media-type="image/png"/>',
+            extra_members={'OPS/plate.png': b'\x89PNG\r\n\x1a\nsynthetic'},
+            spine_refs=['<itemref idref="one"/>', '<itemref idref="plate"/>',
+                        '<itemref idref="two"/>', '<itemref idref="three"/>'],
+        )
+        text, report = self.extract(raw)
+        self.assertIn('Chapter one words.', text)
+        self.assertIn('Chapter two words.', text)
+        self.assertIn('Chapter three words.', text)
+        plate_row = next(row for row in report['rows']
+                         if row['kind'] == 'spine' and row['item_id'] == 'plate')
+        self.assertEqual('non_html_resource', plate_row['reason'])
+
+    def test_fuzz_closed_set_accepts_new_refusals_and_still_rejects_unexpected_value_error(self):
+        import sys
+        tools_fuzz = str(Path(__file__).resolve().parents[2] / 'tools' / 'fuzz')
+        inserted = tools_fuzz not in sys.path
+        if inserted:
+            sys.path.insert(0, tools_fuzz)
+        try:
+            import _common as fuzz_common
+            missing_err = EpubMissingSpineResourceError(
+                "Missing EPUB spine resource at spine index 1: 'OPS/two.xhtml' is not in the archive")
+            ambig_err = EpubAmbiguousResourceError(
+                "Ambiguous EPUB resource at spine index 1: 'OPS/two.xhtml' matches ['OPS/TWO.xhtml', 'OPS/Two.xhtml']")
+            self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(missing_err))
+            self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(ambig_err))
+            self.assertFalse(fuzz_common.is_expected_epub_extract_value_error(
+                ValueError('planted-unexpected-valueerror')))
+        finally:
+            if inserted and tools_fuzz in sys.path:
+                sys.path.remove(tools_fuzz)

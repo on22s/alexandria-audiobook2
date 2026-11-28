@@ -503,5 +503,98 @@ class MalformedHrefReaderTests(unittest.TestCase):
                     validate_epub_readaloud(_put_member(built, member, data))
 
 
+class CaseInsensitiveReadaloudResolutionTests(unittest.TestCase):
+    """#2325: read-aloud uses the shared resolver so recovered chapters sync."""
+
+    @staticmethod
+    def _rename_members(archive_bytes, mapping, extra=None):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as src, \
+                zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as dst:
+            for info in src.infolist():
+                new_name = mapping.get(info.filename, info.filename)
+                compress = zipfile.ZIP_STORED if new_name == 'mimetype' else zipfile.ZIP_DEFLATED
+                dst.writestr(new_name, src.read(info.filename), compress_type=compress)
+            for name, payload in (extra or {}).items():
+                dst.writestr(name, payload, compress_type=zipfile.ZIP_DEFLATED)
+        return buffer.getvalue()
+
+    def test_epub3_case_mismatched_spine_and_nav_synchronize_and_validate(self):
+        raw = self._rename_members(
+            _make_source_epub(),
+            {'OEBPS/ch2.xhtml': 'OEBPS/Ch2.xhtml', 'OEBPS/nav.xhtml': 'OEBPS/Nav.xhtml'})
+        _opf, _pkg, _ns, manifest, spine, meta = get_spine_documents(raw)
+        self.assertEqual('OEBPS/Ch2.xhtml', spine[1]['path'])
+        self.assertEqual('OEBPS/Nav.xhtml', manifest['nav']['path'])
+        self.assertIn('OEBPS/Ch2.xhtml', [entry['path'] for entry in meta['toc']])
+        _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch2.xhtml')
+        self.assertTrue(any('Final synthetic paragraph.' in s['text'] for s in segments))
+
+        built, report = build_epub_readaloud(
+            retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+            audio_filename='audiobook.mp3', script_entries=_script_entries())
+        self.assertEqual(2, report['spine_documents'])
+        validation = validate_epub_readaloud(built)
+        self.assertEqual(2, validation['smil_files'])
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            self.assertIn('OEBPS/Ch2.xhtml', archive.namelist())
+            self.assertIn('OEBPS/Ch2.smil', archive.namelist())
+
+    def test_epub2_case_mismatched_ncx_and_spine_synchronize_and_validate(self):
+        ncx = (
+            b'<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
+            b'<navMap>'
+            b'<navPoint id="n1"><navLabel><text>Chapter One</text></navLabel>'
+            b'<content src="ch1.xhtml"/></navPoint>'
+            b'<navPoint id="n2"><navLabel><text>Chapter Two</text></navLabel>'
+            b'<content src="CH2.XHTML"/></navPoint>'
+            b'</navMap></ncx>'
+        )
+        base = _make_source_epub()
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(base)) as src, \
+                zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as dst:
+            for info in src.infolist():
+                if info.filename == 'OEBPS/nav.xhtml':
+                    continue
+                data = src.read(info.filename)
+                if info.filename == 'OEBPS/content.opf':
+                    data = data.replace(b'version="3.0"', b'version="2.0"').replace(
+                        b'<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
+                        b'<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+                    ).replace(b'<spine>', b'<spine toc="ncx">')
+                target_name = 'OEBPS/Ch2.xhtml' if info.filename == 'OEBPS/ch2.xhtml' else info.filename
+                compress = zipfile.ZIP_STORED if target_name == 'mimetype' else zipfile.ZIP_DEFLATED
+                dst.writestr(target_name, data, compress_type=compress)
+            dst.writestr('OEBPS/Toc.ncx', ncx)
+        raw = buffer.getvalue()
+        _opf, _pkg, _ns, manifest, _spine, _meta = get_spine_documents(raw)
+        points = get_ncx_points(raw, manifest, 'OEBPS/content.opf')
+        self.assertEqual(['OEBPS/ch1.xhtml', 'OEBPS/Ch2.xhtml'], [pt['full'] for pt in points])
+        built, report = build_epub_readaloud(
+            retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+            audio_filename='audiobook.mp3', script_entries=_script_entries())
+        self.assertEqual(2, report['spine_documents'])
+        self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+
+    def test_ambiguous_case_match_is_refused_in_readaloud(self):
+        from epub_package import EpubAmbiguousResourceError
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as src:
+            ch2_bytes = src.read('OEBPS/ch2.xhtml')
+        raw = self._rename_members(
+            _make_source_epub(),
+            {'OEBPS/ch2.xhtml': 'OEBPS/Ch2.xhtml'},
+            extra={'OEBPS/CH2.xhtml': ch2_bytes})
+        with self.assertRaises(EpubAmbiguousResourceError) as ctx:
+            build_epub_readaloud(
+                retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                audio_filename='audiobook.mp3', script_entries=_script_entries())
+        message = str(ctx.exception)
+        self.assertIn('spine index 1', message)
+        self.assertIn("'OEBPS/ch2.xhtml'", message)
+        self.assertIn("'OEBPS/CH2.xhtml'", message)
+        self.assertIn("'OEBPS/Ch2.xhtml'", message)
+
+
 if __name__ == "__main__":
     unittest.main()

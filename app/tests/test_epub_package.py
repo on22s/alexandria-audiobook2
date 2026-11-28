@@ -4,7 +4,8 @@ import warnings
 import xml.etree.ElementTree as ET
 import zipfile
 
-from epub_package import get_epub_package
+from epub_package import (EpubAmbiguousResourceError, EpubResourceResolver,
+                          get_epub_package)
 
 
 class EpubPackageTests(unittest.TestCase):
@@ -215,6 +216,40 @@ class EpubPackageTests(unittest.TestCase):
                         get_epub_package(archive)
                 with self.assertRaisesRegex(ValueError, 'Unsafe'):
                     get_epub_package(archive, max_xml_bytes=4096, require_unique=True)
+
+
+class EpubResourceResolverTests(unittest.TestCase):
+    def test_exact_match_is_unchanged_even_when_case_variant_also_exists(self):
+        resolver = EpubResourceResolver(['OPS/one.xhtml', 'OPS/One.xhtml', 'OPS/two.xhtml'])
+        self.assertEqual(('OPS/one.xhtml', False), resolver.resolve('OPS/one.xhtml', spine_index=0))
+        self.assertEqual(('OPS/two.xhtml', False), resolver.resolve('OPS/two.xhtml', spine_index=1))
+
+    def test_unique_case_difference_on_full_path_is_recovered(self):
+        resolver = EpubResourceResolver(['OPS/one.xhtml', 'OPS/Two.xhtml', 'OPS/Sub/Three.xhtml'])
+        self.assertEqual(('OPS/Two.xhtml', True), resolver.resolve('OPS/two.xhtml', spine_index=1))
+        self.assertEqual(('OPS/Sub/Three.xhtml', True), resolver.resolve('ops/sub/three.xhtml', spine_index=2))
+
+    def test_different_folder_same_filename_is_not_recovered(self):
+        resolver = EpubResourceResolver(['OPS/one.xhtml', 'OPS/chapters/two.xhtml'])
+        self.assertEqual((None, False), resolver.resolve('OPS/two.xhtml', spine_index=1))
+        self.assertEqual((None, False), resolver.resolve('', spine_index=0))
+        self.assertEqual((None, False), resolver.resolve(None, spine_index=0))
+
+    def test_ambiguous_case_or_duplicate_exact_matches_refuse_with_details(self):
+        resolver = EpubResourceResolver(['OPS/Two.xhtml', 'OPS/TWO.xhtml'])
+        with self.assertRaises(EpubAmbiguousResourceError) as ctx:
+            resolver.resolve('OPS/two.xhtml', spine_index=2)
+        message = str(ctx.exception)
+        self.assertIn('spine index 2', message)
+        self.assertIn("'OPS/two.xhtml'", message)
+        self.assertIn("'OPS/TWO.xhtml'", message)
+        self.assertIn("'OPS/Two.xhtml'", message)
+
+        dup_resolver = EpubResourceResolver(['OPS/one.xhtml', 'OPS/one.xhtml', 'OPS/One.xhtml'])
+        with self.assertRaises(EpubAmbiguousResourceError) as dup_ctx:
+            dup_resolver.resolve('OPS/one.xhtml', spine_index=0)
+        self.assertIn('spine index 0', str(dup_ctx.exception))
+        self.assertEqual(('OPS/one.xhtml', 'OPS/one.xhtml'), dup_ctx.exception.candidates)
 
 
 if __name__ == '__main__':

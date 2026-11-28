@@ -216,3 +216,82 @@ def is_navigation_document(properties):
     One rule for extraction and read-aloud (Rule 15).
     """
     return 'nav' in _XML_WHITESPACE.split(properties or '')
+
+
+class EpubResourceError(ValueError):
+    """An EPUB archive resource cannot be resolved cleanly."""
+
+
+class EpubAmbiguousResourceError(EpubResourceError):
+    """Two or more archive members match an EPUB resource path."""
+
+    def __init__(self, message, *, href=None, candidates=(), spine_index=None):
+        super().__init__(message)
+        self.href = href
+        self.candidates = tuple(candidates)
+        self.spine_index = spine_index
+
+
+class EpubMissingSpineResourceError(EpubResourceError):
+    """A spine entry references a missing manifest item or absent archive file."""
+
+    def __init__(self, message, *, spine_index=None, item_id=None, resource=None):
+        super().__init__(message)
+        self.spine_index = spine_index
+        self.item_id = item_id
+        self.resource = resource
+
+
+def _ambiguous_resource_error(href, candidates, *, spine_index=None):
+    formatted = ', '.join(repr(candidate) for candidate in candidates)
+    if spine_index is not None:
+        message = (f'Ambiguous EPUB resource at spine index {spine_index}: '
+                   f'{href!r} matches [{formatted}]')
+    else:
+        message = f'Ambiguous EPUB resource: {href!r} matches [{formatted}]'
+    return EpubAmbiguousResourceError(
+        message, href=href, candidates=candidates, spine_index=spine_index)
+
+
+class EpubResourceResolver:
+    """Resolve EPUB archive paths with one shared exact-then-casefold rule.
+
+    Shared by text extraction (spine, EPUB 3 nav, EPUB 2 NCX) and read-aloud
+    (Rule 15). Order:
+    1. Exact archive member path.
+    2. Case-insensitive match on the FULL archive path (never filename-only:
+       a file stored in a different folder stays missing).
+
+    Exactly one candidate at a step selects that member (``recovered=True`` on
+    step 2). Two or more candidates at either step refuses with
+    :class:`EpubAmbiguousResourceError`. Zero candidates returns
+    ``(None, False)``.
+    """
+
+    def __init__(self, archive_names):
+        self._exact_counts = {}
+        by_casefold = {}
+        for name in archive_names:
+            self._exact_counts[name] = self._exact_counts.get(name, 0) + 1
+            by_casefold.setdefault(name.casefold(), []).append(name)
+        self._by_casefold = {
+            key: tuple(sorted(names)) for key, names in by_casefold.items()
+        }
+
+    def resolve(self, path, *, spine_index=None):
+        """Return ``(member_name, recovered)``, or ``(None, False)`` if absent."""
+        if not isinstance(path, str) or not path:
+            return None, False
+        exact_count = self._exact_counts.get(path, 0)
+        if exact_count == 1:
+            return path, False
+        if exact_count > 1:
+            raise _ambiguous_resource_error(
+                path, (path,) * exact_count, spine_index=spine_index)
+        candidates = self._by_casefold.get(path.casefold(), ())
+        if len(candidates) == 1:
+            return candidates[0], True
+        if len(candidates) > 1:
+            raise _ambiguous_resource_error(
+                path, candidates, spine_index=spine_index)
+        return None, False

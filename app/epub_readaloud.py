@@ -54,10 +54,11 @@ from alexandria_alignment import (
     html_hidden_handling_applies,
     is_html_hidden_attrs,
 )
-from epub_package import (EpubXmlEncodingError, get_epub_declaration_refusal,
-                         get_epub_encoding_refusal, get_epub_package,
-                         is_navigation_document, parse_epub_xml,
-                         split_epub_href)
+from epub_package import (EpubResourceResolver, EpubXmlEncodingError,
+                          get_epub_declaration_refusal,
+                          get_epub_encoding_refusal, get_epub_package,
+                          is_navigation_document, parse_epub_xml,
+                          split_epub_href)
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -198,6 +199,7 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
         raise ValueError("Retained EPUB bytes are missing.")
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         member_index = _get_archive_member_index(archive.infolist())
+        resolver = EpubResourceResolver(archive.namelist())
         opf_path, package = get_epub_package(
             archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True)
         namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
@@ -212,6 +214,12 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
         # on output (version 3.0, manifest media-overlay association,
         # SMIL-clock media:duration, generated nav from NCX). Package/nav
         # metadata is preserved; NCX and resource bytes are retained.
+        spine_itemrefs = package.findall(namespace + 'spine/' + namespace + 'itemref')
+        spine_index_by_idref = {}
+        for idx, itemref in enumerate(spine_itemrefs):
+            ref_id = itemref.get('idref')
+            if ref_id:
+                spine_index_by_idref.setdefault(ref_id, idx)
         manifest = {}
         for item in package.findall(namespace + 'manifest/' + namespace + 'item'):
             item_id, href = item.get('id'), item.get('href')
@@ -224,19 +232,28 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                 raise ValueError("Retained EPUB has an external manifest reference.")
             if parsed.fragment:
                 raise ValueError("Retained EPUB manifest reference must not carry a fragment.")
-            path = _resolve_uri_path(parsed.path, str(PurePosixPath(opf_path).parent),
-                                     "manifest href")
-            manifest[item_id] = {"path": path, "media_type": item.get('media-type', ''),
+            declared_path = _resolve_uri_path(parsed.path, str(PurePosixPath(opf_path).parent),
+                                              "manifest href")
+            resolved_path, recovered = resolver.resolve(
+                declared_path, spine_index=spine_index_by_idref.get(item_id))
+            path = resolved_path if resolved_path is not None else declared_path
+            manifest[item_id] = {"path": path, "declared_path": declared_path,
+                                 "recovered": recovered,
+                                 "media_type": item.get('media-type', ''),
                                  "properties": item.get('properties', ''),
                                  "media_overlay": item.get('media-overlay'),
                                  "href": href}
         spine = []
-        for itemref in package.findall(namespace + 'spine/' + namespace + 'itemref'):
+        spine_index_by_casefold = {}
+        for idx, itemref in enumerate(spine_itemrefs):
             idref = itemref.get('idref')
             item = manifest.get(idref) if idref else None
             if item is None:
                 raise ValueError("Retained EPUB spine references a missing manifest item.")
-            spine.append({"idref": idref, "path": item["path"], "media_type": item["media_type"],
+            spine_index_by_casefold.setdefault(item["path"].casefold(), idx)
+            spine.append({"idref": idref, "path": item["path"],
+                          "declared_path": item["declared_path"],
+                          "media_type": item["media_type"],
                           "media_overlay": itemref.get('media-overlay'),
                           "linear": itemref.get('linear') != 'no'})
         metadata = package.find(namespace + 'metadata')
@@ -276,7 +293,9 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                             continue
                         base = PurePosixPath(item['path']).parent
                         target = _resolve_uri_path(parsed.path, str(base), "nav href")
-                        toc.append({"path": target,
+                        resolved_target, _ = resolver.resolve(
+                            target, spine_index=spine_index_by_casefold.get(target.casefold()))
+                        toc.append({"path": resolved_target if resolved_target is not None else target,
                                     "fragment": _decode_uri_fragment(parsed.fragment, "nav href") or None,
                                     "label": label})
                     return (opf_path, package, namespace, manifest, spine,
@@ -438,7 +457,7 @@ def _spine_document_media_type(archive_bytes, path):
     except (ValueError, KeyError, ET.ParseError, zipfile.BadZipFile):
         return None
     for item in spine:
-        if item['path'] == path:
+        if item['path'] == path or item.get('declared_path') == path:
             return item['media_type']
     return None
 
@@ -496,9 +515,10 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     apply_hidden = html_hidden_handling_applies(media_type, xml_well_formed=True)
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         member_index = _get_archive_member_index(archive.infolist())
-        if path not in member_index:
+        resolved_path, _ = EpubResourceResolver(archive.namelist()).resolve(path)
+        if resolved_path is None or resolved_path not in member_index:
             raise ValueError(f"Spine document is missing: {path}")
-        raw = _read_archive_member_bounded(archive, path, max_xml_bytes, member_index=member_index)
+        raw = _read_archive_member_bounded(archive, resolved_path, max_xml_bytes, member_index=member_index)
     try:
         # size-bounded archive member.
         root = parse_epub_xml(raw)
@@ -2279,8 +2299,11 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
         return []
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         member_index = _get_archive_member_index(archive.infolist())
-        if ncx_path not in member_index:
+        resolver = EpubResourceResolver(archive.namelist())
+        resolved_ncx, _ = resolver.resolve(ncx_path)
+        if resolved_ncx is None or resolved_ncx not in member_index:
             return []
+        ncx_path = resolved_ncx
         raw = _read_archive_member_bounded(
             archive, ncx_path, _get_retained_xml_limit(), member_index=member_index)
     try:
@@ -2324,6 +2347,9 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
                 or parsed_href.query):
             raise ValueError("Retained EPUB NCX has an external NCX reference.")
         full = _resolve_uri_path(parsed_href.path, ncx_dir, "NCX href")
+        resolved_full, _ = resolver.resolve(full)
+        if resolved_full is not None:
+            full = resolved_full
         return {"label": label, "href": href, "full": full,
                 "fragment": _decode_uri_fragment(parsed_href.fragment, "NCX href") or None,
                 "children": children}
@@ -2341,6 +2367,46 @@ def _nav_links_href(full, fragment, nav_dir):
     rel = posixpath.relpath(full, nav_dir) if nav_dir not in ('', '.') else full
     encoded = _encode_uri_path(rel)
     return f"{encoded}#{_encode_uri_fragment(fragment)}" if fragment else encoded
+
+
+def _repair_recovered_nav_links(nav_bytes, nav_path, resolver):
+    """Rewrite toc links whose path matched an archive member only by case."""
+    try:
+        root = parse_epub_xml(nav_bytes)
+    except (ET.ParseError, EpubXmlEncodingError):
+        return nav_bytes
+    nav_dir = str(PurePosixPath(nav_path).parent)
+    nav_dir = '' if nav_dir == '.' else nav_dir
+    changed = False
+    for el in root.iter():
+        if _local(el.tag) != 'nav':
+            continue
+        nav_type = el.get('{%s}type' % OPS_NS) or el.get('epub:type') or ''
+        if 'toc' not in nav_type.split():
+            continue
+        for link in el.iter():
+            if _local(link.tag) != 'a':
+                continue
+            href = link.get('href') or ''
+            parsed = split_epub_href(href)
+            if (not href or parsed is None or parsed.scheme
+                    or parsed.netloc or parsed.query or not parsed.path):
+                continue
+            try:
+                target = _resolve_uri_path(parsed.path, nav_dir, "nav href")
+                fragment = _decode_uri_fragment(parsed.fragment, "nav href") or None
+            except ValueError:
+                continue
+            resolved, recovered = resolver.resolve(target)
+            if recovered and resolved is not None:
+                link.set('href', _nav_links_href(resolved, fragment, nav_dir))
+                changed = True
+    if not changed:
+        return nav_bytes
+    ET.register_namespace('', XHTML_NS)
+    ET.register_namespace('epub', OPS_NS)
+    nav_xml = ET.tostring(root, encoding="unicode")
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + nav_xml).encode("utf-8")
 
 
 def _ensure_not_cancelled(cancel_check):
@@ -2688,6 +2754,9 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     mod_meta.text = modified
     manifest_by_href = {}
     for item in manifest_el.findall(namespace + 'item'):
+        item_info = manifest.get(item.get('id'))
+        if item_info and item_info.get('recovered'):
+            item.set('href', _relative_to_opf(item_info['path'], base_dir))
         manifest_by_href[item.get('href')] = item
     for record in smil_records:
         xhtml_href = _relative_to_opf(record["spine_path"], base_dir)
@@ -2760,6 +2829,12 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 # large member is never materialized in memory. No new
                 # asset-size cap is invented; bytes are preserved.
                 retained_stream.append(info.filename)
+    if generated_toc_count is None and len(nav_items) == 1:
+        nav_item_info = manifest.get(nav_items[0].get('id'))
+        if nav_item_info and nav_item_info["path"] in output_members:
+            output_members[nav_item_info["path"]] = _repair_recovered_nav_links(
+                output_members[nav_item_info["path"]], nav_item_info["path"],
+                EpubResourceResolver(info.filename for info in infos))
     for item in manifest.values():
         if item.get('media_type') == XHTML_MEDIA_TYPE \
                 and item["path"] in output_members \
