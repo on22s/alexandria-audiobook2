@@ -1032,15 +1032,37 @@ class ProfilerEpubNavigationTests(unittest.TestCase):
                 self.assertIn(member, message)
                 self.assertNotIn("\x00", message)
 
+    def test_a_legal_bomless_utf16_member_returns_the_passage(self):
+        # Review 5 B1: a BOM-less UTF-16 chapter with leading whitespace and no
+        # declaration is read as UTF-16 by the shared decode, so the profiler
+        # returns its passage instead of refusing it for the NULs of the UTF-8
+        # misreading. BOM-less LE and BE.
+        chapter = "<html><body><p>" + self.paragraph + "</p></body></html>"
+        expected = ((self.paragraph.strip() + " ") * 3)[:600].strip()
+        for label, encoding, lead in (("utf16-le", "utf-16-le", "\t"),
+                                      ("utf16-be", "utf-16-be", " ")):
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp, "book.epub")
+                self.build_epub(path)
+                self._rewrite_member(path, "OEBPS/chapter.xhtml",
+                                     (lead + chapter).encode(encoding))
+                with redirect_stdout(io.StringIO()) as logs:
+                    self.assertEqual(expected,
+                                     voice_profiler.extract_epub_passage(str(path)))
+                self.assertNotIn("U+0000", logs.getvalue())
+
     def test_a_member_with_u0000_is_skipped_with_the_named_refusal(self):
         # Review 4 L2: the profiler's chapter decode is the shared one, so a
-        # BOM-less UTF-16 member (read as UTF-8) or a UTF-8 member with an
-        # embedded NUL names the U+0000 refusal instead of contributing a
-        # NUL-bearing passage.
+        # UTF-8 member with an embedded NUL, or a legal BOM-less UTF-16 member
+        # that contains a real U+0000, names the U+0000 refusal instead of
+        # contributing a NUL-bearing passage. Review 5 B1 reads the *legal*
+        # BOM-less UTF-16 member as UTF-16 (pinned separately below).
         chapter = "<html><body><p>" + self.paragraph + "</p></body></html>"
         rows = (
-            ("utf16-le", ("\t" * 8 + chapter).encode("utf-16-le")),
-            ("utf16-be", ("\t" * 8 + chapter).encode("utf-16-be")),
+            ("utf16-le", (" " + chapter.replace("This", "Th\x00is"))
+             .encode("utf-16-le")),
+            ("utf16-be", (" " + chapter.replace("This", "Th\x00is"))
+             .encode("utf-16-be")),
             ("utf8", chapter.replace("This", "Th\x00is").encode("utf-8")),
         )
         for label, data in rows:
