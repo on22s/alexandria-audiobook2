@@ -31,6 +31,8 @@ from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             classify_german_high_marks as _classify_german_high_marks,
                             dash_line_unverified_prefixes as _dash_prefixes,
                             dash_line_unverified_ranges as _dash_ranges,
+                            digit_ended_german_speech_closes
+                            as _digit_ended_german_speech_closes,
                             get_dash_mark as _get_dash_mark,
                             get_guillemet_direction as _get_guillemet_direction,
                             has_strong_dash_line as _has_strong_dash_line,
@@ -848,7 +850,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
             # German speech and is decoration. A digit-ended German speech
             # followed directly by a stray `”` (`„We leave at 6“.”`) closes
             # here instead: the shared classifier calls `6“` a German closer,
-            # and an empty nested English quote is meaningless (#2357).
+            # and an empty nested English quote is meaningless (#2357). The
+            # digit-ended reading is German low-high only; a Polish `„…”`
+            # document and a number that begins the speech keep main's
+            # pairing, which is always safe (#2463 rev2 finding 1).
             after = next_quote_after(index)
             if after is not None and text[after] == "”":
                 # A following `”` with real content between is an English
@@ -856,6 +861,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
                 # not content (`„We leave at 6“.” he said` closes at `6“`).
                 if not (index in german_closes
                         and _is_number_char(text[index - 1])
+                        and _digit_ended_german_speech_closes(text, index)
                         and not any(ch.isalnum()
                                     for ch in text[index + 1:after])):
                     german_inner = True
