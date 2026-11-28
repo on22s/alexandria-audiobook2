@@ -843,7 +843,11 @@ def _is_unbroken(breaks, position, end):
 _german_high_mark_cache = (None, None)
 
 
-_SENTENCE_BREAK_MIDSPEECH = re.compile(r"[.!?…][\"'”’]?\s*\w")
+# A sentence end can be followed by the next speech's opening `“` before the
+# words continue (`„Seite 6“ sagte er. “Komm“, sagte sie.`), with or without a
+# space. The quote may also be the inch lookahead's target itself, so the
+# caller widens the searched slice to include it and one following character.
+_SENTENCE_BREAK_MIDSPEECH = re.compile(r"[.!?…]\s*[\"'”’“]?\s*\w")
 
 
 def classify_german_high_marks(text):
@@ -864,9 +868,10 @@ def classify_german_high_marks(text):
         `is_measurement_continuation` confirms a measurement — and the text
         between them holds no sentence end followed by further words. The
         sentence end is recognised whether or not a space follows it (`.`
-        directly followed by a word is a common dropped-space defect), so a
-        dropped opener never certifies a merge (`„Seite 6“ sagte er.Komm“,
-        sagte sie.`).
+        directly followed by a word is a common dropped-space defect) and
+        whether or not the next speech's opening `“` intervenes
+        (`. “Komm` / `.“Komm`), so a dropped opener never certifies a merge
+        (`„Seite 6“ sagte er. “Komm“, sagte sie.`).
 
     The lookahead is paragraph-bounded, so a digit-adjacent `“` before a blank
     line never pairs across it; ordinary pairing is not paragraph-bounded
@@ -958,9 +963,10 @@ def classify_german_high_marks(text):
                 target = digit_target
         if target is None:
             return None
-        if _SENTENCE_BREAK_MIDSPEECH.search(text[pos + 1:target]):
-            # A sentence ended and more words followed: this is narration the
-            # source dropped an opener for, not a measurement. main closes here.
+        if _SENTENCE_BREAK_MIDSPEECH.search(text[pos + 1:target + 2]):
+            # A sentence ended and more words followed (possibly behind the
+            # opening quote of the next speech): this is narration the source
+            # dropped an opener for, not a measurement. main closes here.
             return None
         return target
 
@@ -1081,17 +1087,24 @@ def digit_ended_german_speech_closes(text, position):
     """-> may a digit-adjacent `“` at `position` close a German low-high speech?
 
     Used by `pass_quality.analyze_outer_quote_regions` for the digit-ended
-    speech followed directly by a stray `”` (`„We leave at 6“.”`). Two
-    abstentions keep the remedy inside German low-high (#2463 rev2 finding 1):
+    speech followed directly by a stray `”` (`„We leave at 6“.”`). Three
+    abstentions keep the remedy inside German low-high (#2463 rev2 finding 1,
+    rev3 finding 1):
 
       * a text whose low-high dialogue closes with `”` is Polish, so that
-        `”` is the pair's closer and `main`'s pairing is kept; and
-      * the number must measure something described inside the speech — a
-        number that begins the speech (`„6“”`) has no measurement before it,
-        and `main`'s pairing is kept there too.
+        `”` is the pair's closer and `main`'s pairing is kept;
+      * a number that begins the speech (`„6“”`) measures nothing before it,
+        and `main`'s pairing is kept there too; and
+      * an empty gap before the `”` (`„Na 6“”`, `„To ma 6“”.`) carries no
+        punctuation separating the two closers, so it is also the bare Polish
+        `„…”` shape; `main`'s pairing is kept rather than guessed.
 
     Any uncertainty therefore falls back to `main`, which is always safe.
     """
+    if text.startswith("”", position + 1):
+        # Empty gap: `„…<digit>“”` is indistinguishable from a bare Polish
+        # `„…”` pair, so the German-only reading must not split it.
+        return False
     return (not low_high_closes_with_polish_quote(text)
             and _has_measured_word_before(text, position))
 

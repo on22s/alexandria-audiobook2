@@ -852,8 +852,9 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
             # here instead: the shared classifier calls `6“` a German closer,
             # and an empty nested English quote is meaningless (#2357). The
             # digit-ended reading is German low-high only; a Polish `„…”`
-            # document and a number that begins the speech keep main's
-            # pairing, which is always safe (#2463 rev2 finding 1).
+            # document, a number that begins the speech, and an empty gap
+            # before the `”` keep main's pairing, which is always safe
+            # (#2463 rev2 finding 1, rev3 finding 1).
             after = next_quote_after(index)
             if after is not None and text[after] == "”":
                 # A following `”` with real content between is an English
