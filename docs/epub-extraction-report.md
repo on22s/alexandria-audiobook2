@@ -133,10 +133,14 @@ whose reading order is intact: the ambiguity is recorded as a
 (`missing_or_malformed_navigation`) or a `navigation_link` row
 (`ambiguous_navigation_target`, with `candidates` and the target's `spine_index`
 when known), that table-of-contents entry stays unresolved as before, and
-extraction continues as it did before #2324/#2325. Only spine resources stop the
-import, and an EPUB 3 navigation document (`properties="nav"`) listed in the
-spine is a spine resource: an ambiguous one refuses with its spine index (a
-missing one already does, above), because the reading order itself is in doubt.
+extraction continues as it did before #2324/#2325. Only text spine resources
+stop the import: a spine entry whose manifest media type is not an HTML type is
+never read, so extraction imports the book and records the entry as
+`non_html_resource` even when its archive member is missing or ambiguous, as it
+did before #2324/#2325. An EPUB 3 navigation document (`properties="nav"`)
+listed in the spine is a text spine resource: an ambiguous one refuses with its
+spine index (a missing one already does, above), because the reading order
+itself is in doubt.
 Read-aloud keeps refusing an ambiguous navigation target (it already failed
 those builds on main) and names it `navigation target`, not a spine index; an
 ambiguous EPUB 3 nav document or EPUB 2 NCX names `navigation document`.
@@ -164,7 +168,8 @@ Identical duplicate ZIP member names are not an ambiguity: extraction keeps
 zipfile's own choice (the last copy, as before this change) and records a
 `duplicate_archive_member` row with `member` and `count`. Two or more *different*
 archive names matching one href are still ambiguous and refuse when the resource
-is in the spine.
+is a text spine resource (a non-text spine entry is never read, so it keeps
+importing, as above).
 
 AA2 keeps its existing spine order, tolerant HTML parser, paragraph handling,
 navigation-title insertion, invisible-character/space normalization, and blank-line

@@ -577,6 +577,49 @@ class CaseInsensitiveReadaloudResolutionTests(unittest.TestCase):
         self.assertEqual(2, report['spine_documents'])
         self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
 
+    def test_case_or_parameter_variant_ncx_media_type_is_still_the_ncx(self):
+        # The manifest classification, get_ncx_points and the build's spine
+        # `toc` update share one normalized predicate (Rule 15).
+        ncx = (
+            b'<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
+            b'<navMap>'
+            b'<navPoint id="n1"><navLabel><text>Chapter One</text></navLabel>'
+            b'<content src="ch1.xhtml"/></navPoint>'
+            b'<navPoint id="n2"><navLabel><text>Chapter Two</text></navLabel>'
+            b'<content src="ch2.xhtml"/></navPoint>'
+            b'</navMap></ncx>'
+        )
+        for media_type in (b'Application/X-DTBNCX+XML',
+                           b'application/x-dtbncx+xml; charset=utf-8'):
+            with self.subTest(media_type=media_type):
+                buffer = io.BytesIO()
+                with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as src, \
+                        zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as dst:
+                    for info in src.infolist():
+                        if info.filename == 'OEBPS/nav.xhtml':
+                            continue
+                        data = src.read(info.filename)
+                        if info.filename == 'OEBPS/content.opf':
+                            data = data.replace(b'version="3.0"', b'version="2.0"').replace(
+                                b'<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
+                                b'<item id="ncx" href="toc.ncx" media-type="'
+                                + media_type + b'"/>'
+                            ).replace(b'<spine>', b'<spine toc="ncx">')
+                        compress = (zipfile.ZIP_STORED if info.filename == 'mimetype'
+                                    else zipfile.ZIP_DEFLATED)
+                        dst.writestr(info.filename, data, compress_type=compress)
+                    dst.writestr('OEBPS/toc.ncx', ncx, compress_type=zipfile.ZIP_DEFLATED)
+                raw = buffer.getvalue()
+                _opf, _pkg, _ns, manifest, _spine, _meta = get_spine_documents(raw)
+                points = get_ncx_points(raw, manifest, 'OEBPS/content.opf')
+                self.assertEqual(['OEBPS/ch1.xhtml', 'OEBPS/ch2.xhtml'],
+                                 [pt['full'] for pt in points])
+                built, _report = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                    audio_filename='audiobook.mp3', script_entries=_script_entries())
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    self.assertIn(b'toc="ncx"', archive.read('OEBPS/content.opf'))
+
     def test_ambiguous_navigation_target_names_the_navigation_context(self):
         from epub_package import EpubAmbiguousResourceError
         raw = _make_source_epub()
@@ -667,6 +710,24 @@ class CaseInsensitiveReadaloudResolutionTests(unittest.TestCase):
                          [item['path'] for item in spine])
         self.assertEqual('OEBPS/orphan.css', manifest['orphan']['path'])
         self.assertFalse(manifest['orphan']['recovered'])
+
+    def test_unique_case_orphan_manifest_item_is_still_recovered(self):
+        # Skipping an orphan's refusal must not skip its resolution: a unique
+        # case/NFC match is still recovered (and rewritten by the build).
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as src:
+            opf = src.read('OEBPS/content.opf')
+        opf = opf.replace(
+            b'<item id="cover"',
+            b'<item id="orphan" href="Orphan.css" media-type="text/css"/>'
+            b'<item id="cover"')
+        raw = _put_member(_make_source_epub(), 'OEBPS/content.opf', opf)
+        raw = _put_member(raw, 'OEBPS/orphan.css', b'body{}')
+        _opf_path, _package, _namespace, manifest, spine, _meta = get_spine_documents(raw)
+        self.assertEqual(['OEBPS/ch1.xhtml', 'OEBPS/ch2.xhtml'],
+                         [item['path'] for item in spine])
+        self.assertEqual('OEBPS/orphan.css', manifest['orphan']['path'])
+        self.assertEqual('OEBPS/Orphan.css', manifest['orphan']['declared_path'])
+        self.assertTrue(manifest['orphan']['recovered'])
 
 
 if __name__ == "__main__":
