@@ -820,18 +820,46 @@ class InchMarkTests(unittest.TestCase):
                          [repair["code"] for repair in analysis["repairs"]])
 
     def test_polish_low_high_region_matches_main(self):
-        # B2 (#2463 r1): the German inch decision is scoped to `„` closed by
-        # `“`. A Polish `„…”` speech with a digit-adjacent `“` keeps main's
-        # region and repair exactly.
+        # B2 (#2463 r1, rev2 finding 1): the German inch decision is scoped to
+        # `„` closed by `“`. Every Polish `„…”` shape keeps main's regions and
+        # repairs exactly, including the empty inner pair `„Na 6“”` that the
+        # digit-ended German close override used to split.
         prefix = '\n\n'.join(f'„Witaj{i}”, powiedziała.'
                              for i in range(5)) + '\n\n'
-        source = prefix + '„To ma 6“ szerokości”.'
-        analysis = analyze_outer_quote_regions(source)
-        self.assertEqual(
-            [('SPOKEN', 'To ma 6 szerokości.')],
-            [(row["type"], row["text"]) for row in analysis["regions"]][-1:])
-        self.assertEqual(["inferred_missing_close_quote"],
-                         [repair["code"] for repair in analysis["repairs"]])
+        for body, expected in [
+                ('„To ma 6“ szerokości”.',
+                 [('SPOKEN', 'To ma 6 szerokości.')]),
+                ('„Na 6“” powiedziała.',
+                 [('SPOKEN', 'Na 6 powiedziała.')]),
+                ('„To ma 6“”. Dalej był tekst.',
+                 [('SPOKEN', 'To ma 6. Dalej był tekst.')])]:
+            with self.subTest(body=body):
+                analysis = analyze_outer_quote_regions(prefix + body)
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"])
+                     for row in analysis["regions"]][-len(expected):])
+                self.assertEqual(["inferred_missing_close_quote"],
+                                 [repair["code"]
+                                  for repair in analysis["repairs"]])
+
+    def test_a_number_only_speech_keeps_mains_pairing(self):
+        # Rev2 finding 1: the digit-ended German close needs a word measured
+        # before the number. A speech that is only the number (`„6“”`, the
+        # fuzz's Polish shape) measures nothing, so main's pairing is kept;
+        # accepting it would split the speech at the digit.
+        for body, spoken in [('„6“”', '6'),
+                             ('„6.5“”', '6.5'),
+                             ('„1945“”', '1945')]:
+            with self.subTest(body=body):
+                analysis = analyze_outer_quote_regions(body)
+                self.assertEqual(
+                    [('SPOKEN', spoken)],
+                    [(row["type"], row["text"])
+                     for row in analysis["regions"]])
+                self.assertEqual(["inferred_missing_close_quote"],
+                                 [repair["code"]
+                                  for repair in analysis["repairs"]])
 
     def test_a_digit_ended_german_speech_with_narration_measurement_is_unchanged(self):
         # L5 (#2463 r1): pre-existing on `main` and deliberately unchanged --

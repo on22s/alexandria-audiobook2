@@ -627,22 +627,32 @@ class SpanTest(unittest.TestCase):
             validate_segment_quality(source, entries)["passed"])
 
     def test_polish_low_high_inch_mark_matches_main(self):
-        # B2 (#2463 r1): the new inch decision is scoped to German low-high
-        # (`„` closed by `“`). A Polish `„…”` pair with a digit-adjacent `“`
-        # must stay byte-identical to `main`.
+        # B2 (#2463 r1, finding 1): the new inch decision is scoped to German
+        # low-high (`„` closed by `“`). Every Polish `„…”` shape must stay
+        # byte-identical to `main`; the analyzer's regions and repairs are
+        # pinned in `test_pass_quality.test_polish_low_high_region_matches_main`
+        # so the same source is not asserted twice (rev2 nit 8).
         prefix = '\n\n'.join(f'„Witaj{i}”, powiedziała.'
                              for i in range(5)) + '\n\n'
         source = prefix + 'The board is 6“ wide, he said. “Fine,” she said.'
         self.assertEqual(
             ['Witaj0', 'Witaj1', 'Witaj2', 'Witaj3', 'Witaj4', 'Fine,'],
             [source[a:b] for a, b in spoken_spans(source, "paired_quotes")])
-        analysis = analyze_outer_quote_regions(
-            prefix + '„To ma 6“ szerokości”.')
-        self.assertEqual(
-            [('SPOKEN', 'To ma 6 szerokości.')],
-            [(row["type"], row["text"]) for row in analysis["regions"]][-1:])
-        self.assertEqual(["inferred_missing_close_quote"],
-                         [repair["code"] for repair in analysis["repairs"]])
+        # The review's rev2 reproducer (`„Na 6“”`) and its sibling with a
+        # sentence after the stray `”`. `main` pairs the Polish prefix's first
+        # `„` with the digit mark, so the pinned span is that merge; the
+        # analyzer is what the repair restored, and it is byte-identical too.
+        for body, expected in [
+                ('„Na 6“” powiedziała.',
+                 prefix[1:] + '„Na 6'),
+                ('„To ma 6“”. Dalej był tekst.',
+                 prefix[1:] + '„To ma 6')]:
+            with self.subTest(body=body):
+                case = prefix + body
+                self.assertEqual(
+                    [expected],
+                    [case[a:b] for a, b in
+                     spoken_spans(case, "paired_quotes")])
 
     def test_is_inch_mark_has_one_answer_without_german_low_high(self):
         # L3 (#2463 r1): with no `„` in the text, `is_inch_mark` keeps main's
@@ -655,10 +665,50 @@ class SpanTest(unittest.TestCase):
                 self.assertFalse(dialogue_spans.is_inch_mark(
                     source, 14, '“', True, opener='„'))
 
+    def test_unrelated_german_speech_in_the_same_paragraph_keeps_the_token(self):
+        # L4 (#2463 rev2 finding 3, mutant M_de_stack): the digit mark is
+        # outside any open speech (the earlier `„A“` closed), so a `“` later
+        # in the SAME paragraph must not make it an inch mark. Deleting
+        # `de_stack` from the inch branch flips this token and is killed here;
+        # the L3 test only puts the unrelated `„` in a later paragraph, where
+        # the paragraph/segment key hides the same bug.
+        source = '„A“ und 6“ breit und Ende“'
+        for inside in (False, True):
+            with self.subTest(inside=inside):
+                self.assertFalse(dialogue_spans.is_inch_mark(
+                    source, 9, '“', inside, opener='„'))
+        self.assertEqual(
+            ['A'],
+            [source[a:b] for a, b in spoken_spans(source, "paired_quotes")])
+        self.assertEqual(
+            [('SPOKEN', 'A'), ('NARRATOR', 'und 6'),
+             ('SPOKEN', 'breit und Ende')],
+            [(row["type"], row["text"]) for row in
+             analyze_outer_quote_regions(source)["regions"]])
+
+    def test_a_digit_closer_that_is_not_a_measurement_closes_the_speech(self):
+        # L4 (#2463 rev2 finding 3, mutant M_measurement_always): the only
+        # closer ahead of `6“` is another digit-adjacent `“`, and `lang 8“`
+        # is not a measurement continuation, so the speech must close at
+        # `6“` exactly as on `main`. Accepting the digit closer
+        # unconditionally keeps the speech to the second mark.
+        source = '„Es ist 6“ lang 8“'
+        self.assertEqual(
+            ['Es ist 6'],
+            [source[a:b] for a, b in spoken_spans(source, "paired_quotes")])
+        self.assertEqual(
+            [('SPOKEN', 'Es ist 6'), ('NARRATOR', 'lang 8')],
+            [(row["type"], row["text"]) for row in
+             analyze_outer_quote_regions(source)["regions"]])
+        self.assertFalse(dialogue_spans.is_inch_mark(
+            source, 9, '“', True, opener='„'))
+
     def test_a_dropped_german_opener_keeps_mains_reading(self):
-        # L2 (#2463 r1): a sentence end followed by more words between the
-        # digit-adjacent `“` and the later `“` is dropped-opener narration, not
-        # a measurement, so the speech closes at `6“` exactly as on `main`.
+        # L2 (#2463 r1, rev2 finding 2): a sentence end followed by more words
+        # between the digit-adjacent `“` and the later `“` is dropped-opener
+        # narration, not a measurement, so the speech closes at `6“` exactly
+        # as on `main`. The sentence end is recognised with or without
+        # whitespace after the punctuation.
         cases = [
             ('„Seite 6“ sagte er. Komm“, sagte sie.',
              [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er. Komm'),
@@ -666,6 +716,15 @@ class SpanTest(unittest.TestCase):
             ('„Seite 6“ sagte er. Ja“, meinte sie.',
              [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er. Ja'),
               ('SPOKEN', ', meinte sie.')]),
+            ('„Seite 6“ sagte er.Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.Komm'),
+              ('SPOKEN', ', sagte sie.')]),
+            ('„Seite 6“ sagte er!Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er!Komm'),
+              ('SPOKEN', ', sagte sie.')]),
+            ('„Seite 6“ sagte er?Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er?Komm'),
+              ('SPOKEN', ', sagte sie.')]),
         ]
         for source, expected in cases:
             with self.subTest(source=source):
@@ -673,6 +732,28 @@ class SpanTest(unittest.TestCase):
                     expected,
                     [(row["type"], row["text"]) for row in
                      analyze_outer_quote_regions(source)["regions"]])
+
+    def test_a_digit_mark_with_text_before_a_stray_close_is_nested_english(self):
+        # German low-high keeps main's nested-English reading: a `“` followed
+        # by `”` with real content between opens an English quote, it does not
+        # close the speech, even when the `“` is digit-adjacent. Only the
+        # punctuation-only gap (`„We leave at 6“.”`) closes at `6“`. Removing
+        # the alnum guard from the analyzer's digit-ended override splits this
+        # speech, so the case pins the guard.
+        source = ('„Erster Satz.“ sagte sie.\n\n'
+                  '„Es ist 6“ breit” sagte er.')
+        self.assertEqual(
+            ['Erster Satz.', 'Es ist 6'],
+            [source[a:b] for a, b in spoken_spans(source, "paired_quotes")])
+        self.assertEqual(
+            [('SPOKEN', 'Erster Satz.'), ('NARRATOR', 'sagte sie.'),
+             ('SPOKEN', 'Es ist 6 breit sagte er.')],
+            [(row["type"], row["text"]) for row in
+             analyze_outer_quote_regions(source)["regions"]])
+        self.assertEqual(
+            ["inferred_missing_close_quote"],
+            [repair["code"] for repair in
+             analyze_outer_quote_regions(source)["repairs"]])
 
     def test_the_paragraph_bound_is_used_only_by_the_inch_lookahead(self):
         # M02 (#2463 r1): re-adding the paragraph bound to `can_close_german`
@@ -695,35 +776,29 @@ class SpanTest(unittest.TestCase):
         self.assertTrue(dialogue_spans._has_non_inch_high_mark(
             'x6“y6“z', 1, 6, {2}))
 
-    def test_german_low_high_classifier_fast_path_and_cache_prune_nothing(self):
-        # L4 (#2463 r1): the no-`„` fast path must not scan, and two calls on
-        # the same text object must reuse the one-entry identity cache. Both
-        # are pure performance paths: the results are the same sets either
-        # way, which is what these two behavioural checks pin.
-        calls = []
-        real_pattern = dialogue_spans._QUOTE_MARKS_RE
-
-        class RecordingPattern:
-            def finditer(self, text):
-                calls.append(text)
-                return real_pattern.finditer(text)
-
-        with patch.object(dialogue_spans, '_QUOTE_MARKS_RE',
-                          RecordingPattern()):
-            self.assertEqual(
-                (set(), set(), set()),
-                dialogue_spans.classify_german_high_marks(
-                    'An English "quote" with no low-high mark.'))
-        self.assertEqual([], calls)
-
+    def test_german_low_high_fast_path_and_cache_compute_the_same_roles(self):
+        # L4 (#2463 r1, rev2 nit 5): the no-`„` fast path and the one-entry
+        # cache are pure performance paths. Compare their answers with
+        # independent computations instead of counting scans: a distinct
+        # string object holding the same text is a cache miss and must
+        # recompute the same sets, and a text with no `„` must answer the
+        # empty roles that a full scan of it also produces.
+        english = 'An English "quote" with no low-high mark.'
+        self.assertEqual(
+            (set(), set(), set()),
+            dialogue_spans.classify_german_high_marks(english))
+        self.assertEqual(
+            (set(), set(), set()),
+            dialogue_spans.classify_german_high_marks(' ' + english))
         unique = ('„Hallo“ sagte er.\n\n' * 5
                   + 'Dieser Text ist nur fuer den Cache-Test da.')
-        with patch.object(dialogue_spans, '_QUOTE_MARKS_RE',
-                          RecordingPattern()):
-            first = dialogue_spans.classify_german_high_marks(unique)
-            second = dialogue_spans.classify_german_high_marks(unique)
-        self.assertEqual(first, second)
-        self.assertEqual(1, len(calls))
+        first = dialogue_spans.classify_german_high_marks(unique)
+        # `(' ' + unique)[1:]` is a new string object with the same characters:
+        # the identity cache misses, so this is a second, independent scan.
+        other = (' ' + unique)[1:]
+        self.assertIsNot(other, unique)
+        self.assertEqual(
+            first, dialogue_spans.classify_german_high_marks(other))
 
     def test_german_low_high_inch_mark_keeps_measurement_and_later_speech(self):
         # Gate-8 cases (#2357): a digit-adjacent `“` inside German low-high

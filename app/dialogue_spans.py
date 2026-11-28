@@ -843,7 +843,7 @@ def _is_unbroken(breaks, position, end):
 _german_high_mark_cache = (None, None)
 
 
-_SENTENCE_BREAK_MIDSPEECH = re.compile(r"[.!?…][\"'”’]?\s+\w")
+_SENTENCE_BREAK_MIDSPEECH = re.compile(r"[.!?…][\"'”’]?\s*\w")
 
 
 def classify_german_high_marks(text):
@@ -863,8 +863,10 @@ def classify_german_high_marks(text):
         closer-shaped `“`, or a later digit-adjacent `“` when
         `is_measurement_continuation` confirms a measurement — and the text
         between them holds no sentence end followed by further words. The
-        sentence-end guard keeps a dropped opener from certifying a merge
-        (`„Seite 6“ sagte er. Komm“, sagte sie.`).
+        sentence end is recognised whether or not a space follows it (`.`
+        directly followed by a word is a common dropped-space defect), so a
+        dropped opener never certifies a merge (`„Seite 6“ sagte er.Komm“,
+        sagte sie.`).
 
     The lookahead is paragraph-bounded, so a digit-adjacent `“` before a blank
     line never pairs across it; ordinary pairing is not paragraph-bounded
@@ -1041,6 +1043,64 @@ def _ambiguous_mark_roles(text):
     """
     closes, opens, _inches = classify_german_high_marks(text)
     return closes, opens
+
+
+# A `„` pair whose content holds the other convention's closer cannot say
+# which mark closes it, so it casts no vote (`„6“”` and `„We leave at 6“.”`
+# both read either way). The ambiguous shape is exactly the digit-ended speech
+# the inch decision handles, so it must not settle the convention itself.
+_CLEAR_GERMAN_LOW_HIGH = re.compile(r"„[^„“”\n]+“(?!”)")
+_CLEAR_POLISH_LOW_HIGH = re.compile(r"„[^„“”\n]+”")
+_low_high_convention_cache = (None, None)
+
+
+def low_high_closes_with_polish_quote(text):
+    """-> True when this text's low-high dialogue closes with `”` (Polish).
+
+    `„` opens two conventions (`PAIRED`): German `„…“` and Polish `„…”`. The
+    shared inch decision is defined only for the German closer, and rev1's
+    scope decision requires every other convention to stay byte-identical to
+    `main` (#2357, #2463 rev2 finding 1). Counted, not guessed: only a pair
+    whose content holds neither closing mark votes, and the German reading
+    wins a tie because `main`'s pairing is kept whenever this returns False.
+    """
+    if "„" not in text:
+        return False
+    global _low_high_convention_cache
+    cached_text, cached_result = _low_high_convention_cache
+    if cached_text is text:
+        return cached_result
+    german = len(_CLEAR_GERMAN_LOW_HIGH.findall(text))
+    polish = len(_CLEAR_POLISH_LOW_HIGH.findall(text))
+    result = polish > german
+    _low_high_convention_cache = (text, result)
+    return result
+
+
+def digit_ended_german_speech_closes(text, position):
+    """-> may a digit-adjacent `“` at `position` close a German low-high speech?
+
+    Used by `pass_quality.analyze_outer_quote_regions` for the digit-ended
+    speech followed directly by a stray `”` (`„We leave at 6“.”`). Two
+    abstentions keep the remedy inside German low-high (#2463 rev2 finding 1):
+
+      * a text whose low-high dialogue closes with `”` is Polish, so that
+        `”` is the pair's closer and `main`'s pairing is kept; and
+      * the number must measure something described inside the speech — a
+        number that begins the speech (`„6“”`) has no measurement before it,
+        and `main`'s pairing is kept there too.
+
+    Any uncertainty therefore falls back to `main`, which is always safe.
+    """
+    return (not low_high_closes_with_polish_quote(text)
+            and _has_measured_word_before(text, position))
+
+
+def _has_measured_word_before(text, position):
+    """Is there a word between the `„` before `position` and the number there?"""
+    opener = text.rfind("„", 0, position)
+    return opener != -1 and any(
+        char.isalpha() for char in text[opener + 1:position])
 
 
 MIN_CONVENTION_PAIRS = 5
