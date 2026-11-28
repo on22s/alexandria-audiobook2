@@ -1974,6 +1974,46 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     _load_bytes(raw)
                 self.assertNotIn('UTF-32', str(caught.exception))
 
+    def test_a_bom_first_utf16_member_with_u0000_is_refused_by_name(self):
+        # L1 rev3: a UTF-16 BOM is decisive for the encoding, not for legality.
+        # U+0000 is never legal XML, so a decoded NUL anywhere in a BOM-first
+        # member is the embedded-NUL refusal, not UTF-32 and not narration.
+        # Both codecs, through extraction, load_epub, the read-aloud spine and
+        # the streaming SVG probe (whose first chunk is a slice).
+        from epub_readaloud import _svg_has_text
+        template = ('<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+                    '<p>a\x00b</p></body></html>')
+        for name, bom, encoding in (
+                ('utf16-le', b'\xff\xfe', 'utf-16-le'),
+                ('utf16-be', b'\xfe\xff', 'utf-16-be')):
+            doc = bom + ('\t' * 8 + template).encode(encoding)
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            with self.subTest(case=name, site='decision'):
+                message = str(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml'))
+                self.assertIn('contains U+0000', message)
+                self.assertNotIn('UTF-32', message)
+                self.assertNotIn('\x00', message)
+            with self.subTest(case=name, site='extraction'):
+                with self.assertRaisesRegex(
+                        ValueError,
+                        r'contains U\+0000.*OEBPS/ch1\.xhtml') as caught:
+                    extract_epub_text('synthetic.epub', archive_bytes=raw)
+                self.assertNotIn('UTF-32', str(caught.exception))
+            with self.subTest(case=name, site='load_epub'):
+                with self.assertRaisesRegex(
+                        ValueError, r'contains U\+0000.*ch1\.xhtml') as caught:
+                    _load_bytes(raw)
+                self.assertNotIn('UTF-32', str(caught.exception))
+            with self.subTest(case=name, site='readaloud_spine'):
+                with self.assertRaisesRegex(
+                        ValueError, r'contains U\+0000.*OEBPS/ch1\.xhtml'):
+                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+            with self.subTest(case=name, site='svg_probe'):
+                with self.assertRaisesRegex(
+                        ValueError, r'contains U\+0000.*OEBPS/pic\.svg'):
+                    _svg_has_text(io.BytesIO(doc), resource='OEBPS/pic.svg')
+
     def test_the_readaloud_spine_path_names_the_utf32_resource(self):
         # L1 rev1: every Expat reader shares the one decision, so the
         # read-along spine path names UTF-32 instead of "malformed".
@@ -2081,6 +2121,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         self.assertEqual(
             'EPUB resource is not well-formed: it starts with U+0000, which '
             'XML 1.0 does not allow.', str(leading_nul))
+        embedded_nul = alignment.get_epub_markup_refusal(
+            b'\xff\xfe' + '<p>a\x00b</p>'.encode('utf-16-le'))
+        self.assertEqual(
+            'EPUB resource is not well-formed: it contains U+0000, which '
+            'XML 1.0 does not allow.', str(embedded_nul))
 
 
 class HtmlHiddenReadaloudParityTests(unittest.TestCase):
@@ -2362,17 +2407,19 @@ class HtmlHiddenReadaloudParityTests(unittest.TestCase):
 class FuzzRefusalContractTests(unittest.TestCase):
     """The #2448 refusals are documented, so the fuzz harness's closed set takes them."""
 
-    def test_the_utf32_and_leading_nul_refusals_are_expected_values(self):
-        # L2 rev1: tools/fuzz/_common.py crashes on an undocumented ValueError.
-        # Both new named refusals must be accepted at every site they can
-        # reach: the load_epub top level, extraction's top level (a package
-        # member), and the per-resource wrapper's cause.
+    def test_the_utf32_and_nul_refusals_are_expected_values(self):
+        # L2 rev1 / review 3 L1: tools/fuzz/_common.py crashes on an
+        # undocumented ValueError. All three named refusals must be accepted at
+        # every site they can reach: the load_epub top level, extraction's top
+        # level (a package member), and the per-resource wrapper's cause.
         import importlib
         common = importlib.import_module('tools.fuzz._common')
         messages = (
             "EPUB resource is UTF-32 encoded, which EPUB 3.3 does not allow: "
             "'OEBPS/ch1.xhtml'",
             "EPUB resource is not well-formed: it starts with U+0000, which "
+            "XML 1.0 does not allow: 'OEBPS/ch1.xhtml'",
+            "EPUB resource is not well-formed: it contains U+0000, which "
             "XML 1.0 does not allow: 'OEBPS/ch1.xhtml'",
         )
         for message in messages:

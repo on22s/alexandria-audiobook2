@@ -6134,7 +6134,8 @@
     , "tests.test_epub_extraction_report_js.EpubExtractionReportJsTests.test_real_upload_handler_fences_reports_and_uses_text_only"
   ]
   , "test_epub_hidden_attribute": [
-    "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_bomless_utf16_form_feed_is_utf16_text_not_utf32"
+    "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_bom_first_utf16_member_with_u0000_is_refused_by_name"
+    , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_bomless_utf16_form_feed_is_utf16_text_not_utf32"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_bomless_utf32_chapter_starting_with_a_non_ascii_character_is_refused"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_codec_that_refuses_the_document_does_not_crash_load_epub"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_padded_declaration_with_non_utf8_name_bytes_still_recovers"
@@ -6159,7 +6160,7 @@
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_utf32_chapters_are_refused_before_narration"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_valid_utf16_and_utf32_declarations_still_decode_as_origin_main"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_whitespace_heavy_utf16_markup_is_not_mistaken_for_utf32"
-    , "tests.test_epub_hidden_attribute.FuzzRefusalContractTests.test_the_utf32_and_leading_nul_refusals_are_expected_values"
+    , "tests.test_epub_hidden_attribute.FuzzRefusalContractTests.test_the_utf32_and_nul_refusals_are_expected_values"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_anchor_id_helper_matches_the_tolerant_extractor_lookup"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_annotation_xml_in_inherited_xhtml_namespace_obeys_hidden"
     , "tests.test_epub_hidden_attribute.HtmlHiddenExtractionTests.test_bad_encoding_name_load_stays_byte_identical_to_origin_main"
@@ -6244,7 +6245,9 @@
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_a_navigation_only_refusal_uses_the_single_extraction_pass"
   ]
   , "test_epub_package": [
-    "tests.test_epub_package.EpubPackageTests.test_a_declaration_beyond_the_read_limit_is_malformed"
+    "tests.test_epub_package.EpubPackageTests.test_a_comment_before_the_declaration_is_a_named_refusal"
+    , "tests.test_epub_package.EpubPackageTests.test_a_declaration_beyond_the_read_limit_is_malformed"
+    , "tests.test_epub_package.EpubPackageTests.test_a_doctype_before_the_declaration_is_a_named_refusal"
     , "tests.test_epub_package.EpubPackageTests.test_a_missing_container_is_not_reported_as_an_encoding_problem"
     , "tests.test_epub_package.EpubPackageTests.test_a_multibyte_declared_encoding_is_a_value_error"
     , "tests.test_epub_package.EpubPackageTests.test_a_stylesheet_pi_before_the_declaration_is_a_named_refusal"
@@ -20439,6 +20442,7 @@
     , "tests.test_voicelab_pipeline_scripts.ProfilerEmptyResponseTests.test_empty_provider_responses_leave_profile_pending_and_fail_actual_cli"
     , "tests.test_voicelab_pipeline_scripts.ProfilerEmptyResponseTests.test_real_describer_cleans_valid_content_and_cli_publishes_both_profiles"
     , "tests.test_voicelab_pipeline_scripts.ProfilerEpubNavigationTests.test_invalid_or_external_navigation_returns_empty_without_reading_unrelated_member"
+    , "tests.test_voicelab_pipeline_scripts.ProfilerEpubNavigationTests.test_utf32_markup_is_skipped_with_the_named_refusal"
     , "tests.test_voicelab_pipeline_scripts.ProfilerEpubNavigationTests.test_valid_xml_and_local_uri_variants_return_exact_passage_without_zip_changes"
     , "tests.test_voicelab_pipeline_scripts.VoiceLabPipelineScriptTests.test_atomic_csv_failure_preserves_previous_file"
     , "tests.test_voicelab_pipeline_scripts.VoiceLabPipelineScriptTests.test_batch_bad_zip_cannot_clean_the_datasets_root"

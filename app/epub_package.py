@@ -38,15 +38,27 @@ _XML_WHITESPACE = re.compile(r'[ \t\n\f\r]+')
 # an unfixed declaration class must not be mistaken for one.
 _EXPAT_MULTIBYTE_REFUSAL = 'multi-byte encodings are not supported'
 
-# ``xml.parsers.expat`` code 17 is ``XML_ERROR_XML_DECL``: a malformed or
-# misplaced XML declaration. A declaration after a leading processing
-# instruction has this code, so it becomes the named refusal rather than a
-# bare ParseError (#2452).
+# ``xml.parsers.expat`` code 17 is ``XML_ERROR_XML_DECL``: a declaration that is
+# not at the start of the document. Expat raises it for a declaration after a
+# leading processing instruction, comment or DOCTYPE, all of which make the
+# document malformed; it becomes the named refusal rather than a bare
+# ParseError (#2452). A syntactically malformed declaration is code 30, not
+# this one, so the message below is exact.
 _XML_DECL_ERROR = 17
+
+# What code 17 means. The declaration is present and may name a perfectly valid
+# codec; the fault is its position, so it must not be reported as an unknown
+# encoding (review 3 N5).
+_MISPLACED_DECLARATION = 'XML declaration is not at the start of the document'
 
 
 class EpubXmlEncodingError(ValueError):
-    """An XML declaration Expat cannot process for this EPUB resource."""
+    """An XML declaration Expat cannot process for this EPUB resource.
+
+    Covers both an encoding Expat cannot honour and a declaration that is not
+    at the start of the document (see :data:`_MISPLACED_DECLARATION`): callers
+    catch one class for both, so the same reader-level handler still applies.
+    """
 
 
 def is_epub_encoding_refusal(error):
@@ -110,11 +122,12 @@ def parse_epub_xml(raw, resource=None):
     ``undefined``) is refused before it can raise raw codec text. The two
     Expat refusal classes that remain become :class:`EpubXmlEncodingError`, so
     every caller maps it to the same documented refusal or fallback per reader
-    (#2370, #2375). A declaration that follows a processing instruction is
-    malformed XML; Expat reports that as ``XML_ERROR_XML_DECL`` and it takes
-    the same named refusal instead of escaping as a bare :class:`ET.ParseError`
-    (#2452). ``raw`` is read by the caller, so the member read stays
-    size-bounded; ``resource`` names the member in a refusal.
+    (#2370, #2375). A declaration that is not at the start of the document -
+    after a processing instruction, comment or DOCTYPE - is malformed XML;
+    Expat reports that as ``XML_ERROR_XML_DECL`` and it takes the same named
+    refusal, whose message names the real fault instead of a codec
+    (#2452, review 3 N5). ``raw`` is read by the caller, so the member read
+    stays size-bounded; ``resource`` names the member in a refusal.
     """
     refusal = get_epub_markup_refusal(raw, resource)
     if refusal is not None:
@@ -127,7 +140,7 @@ def parse_epub_xml(raw, resource=None):
         return ET.fromstring(raw)  # nosec B314
     except ET.ParseError as error:
         if getattr(error, 'code', None) == _XML_DECL_ERROR:
-            raise EpubXmlEncodingError(str(error)) from error
+            raise EpubXmlEncodingError(_MISPLACED_DECLARATION) from error
         raise
     except (LookupError, ValueError) as error:
         refusal = get_epub_encoding_refusal(error)
@@ -192,6 +205,9 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     try:
         container = parse_epub_xml(container_xml, 'META-INF/container.xml')
     except EpubXmlEncodingError as error:
+        if str(error) == _MISPLACED_DECLARATION:
+            raise ValueError(
+                f'Invalid EPUB: container.xml: {_MISPLACED_DECLARATION}') from error
         # An unprocessable encoding declaration is a malformed package (#2375).
         raise ValueError(
             'Invalid EPUB: container.xml declares an unknown encoding') from error
@@ -207,6 +223,9 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     try:
         package = parse_epub_xml(opf_xml, opf_path)
     except EpubXmlEncodingError as error:
+        if str(error) == _MISPLACED_DECLARATION:
+            raise ValueError(
+                f'Invalid EPUB: package document: {_MISPLACED_DECLARATION}') from error
         raise ValueError(
             'Invalid EPUB: package document declares an unknown encoding') from error
     except ET.ParseError:

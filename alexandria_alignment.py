@@ -456,8 +456,8 @@ class EpubMarkupRefusal(ValueError):
 
     Shared by every EPUB reader (Rule 15) so a UTF-32 member is named the same
     way by extraction, ``load_epub`` and the Expat readers (#2448), and so a
-    document that starts with U+0000 is named for what it is rather than for
-    UTF-32.
+    document that starts with U+0000, or a BOM-first UTF-16 document that
+    contains one, is named for what it is rather than for UTF-32.
     """
 
 
@@ -467,9 +467,10 @@ _UTF32_SIGNATURES = (
 )
 
 # A BOM-less UTF-32 document opens with four-byte code units whose most
-# significant byte is zero. Four units (16 bytes) are required: the zero bytes
-# alone are ambiguous with UTF-16, which puts them in the same positions for
-# whitespace-heavy text. _decodes_as_utf16_xml removes that ambiguity.
+# significant byte is zero. Two complete units (8 bytes) are enough and at most
+# four are inspected: the zero bytes alone are ambiguous with UTF-16, which puts
+# them in the same positions for whitespace-heavy text. _decodes_as_utf16_xml
+# removes that ambiguity.
 _UTF32_STRIDE_UNITS = 4
 
 # A slice handed to the guard can end in the middle of a UTF-16 code unit or of
@@ -487,10 +488,11 @@ def _is_utf16_text_character(character):
 
     UTF-32 decoded as UTF-16 yields U+0000 for every BMP code point and a
     U+0001..U+0010 control for every supplementary one, so those are the
-    characters that separate UTF-16 text from UTF-32 noise. Other C0 controls
-    are not XML 1.0 characters, but HTML permits them (U+000C is HTML
-    whitespace), and this guard also covers ``text/html`` members that
-    ``origin/main`` narrated.
+    characters that separate UTF-16 text from UTF-32 noise. U+0000 is never
+    legal XML. Of the other C0 controls, only tab, LF, form feed and CR are
+    tolerated: form feed (U+000C) is HTML whitespace and ``text/html`` members
+    with it were narrated by ``origin/main``; the rest, including U+000B, keep
+    the refusal that removes the NUL-interleaved misreading (#2448).
     """
     codepoint = ord(character)
     if codepoint == 0x00:
@@ -616,20 +618,44 @@ def _get_leading_nul_refusal(resource=None):
     return EpubMarkupRefusal(f'{message}.')
 
 
+def _get_embedded_nul_refusal(resource=None):
+    """Return the named refusal for markup that contains U+0000.
+
+    A BOM-first UTF-16 document is read as UTF-16 whatever it contains, but
+    U+0000 is never a legal XML (or HTML) character, so a decoded U+0000 is
+    refused as malformed instead of being narrated (#2448, review 3 L1).
+    """
+    message = ('EPUB resource is not well-formed: it contains U+0000, which '
+               'XML 1.0 does not allow')
+    if resource:
+        return EpubMarkupRefusal(f'{message}: {resource!r}')
+    return EpubMarkupRefusal(f'{message}.')
+
+
 def get_epub_markup_refusal(raw, resource=None):
     """Return the named refusal for EPUB markup this pipeline will not read.
 
-    One decision for extraction, ``load_epub`` and every Expat reader
-    (Rule 15). UTF-32 markup is refused by :func:`_is_utf32_markup`; a
-    document that starts with U+0000 is refused separately, because a UTF-16
-    document can begin with it while also tripping the old three-NUL byte
-    test. Every three-NUL prefix that does not begin with U+0000 is a single
-    valid UTF-32LE code unit, so UTF-32 is named only for bytes that fit it.
-    Both refusals are illegal XML, and neither may reach narration (#2448).
+    One decision for extraction, ``load_epub``, every Expat reader and the
+    streaming SVG probe (Rule 15). UTF-32 markup is refused by
+    :func:`_is_utf32_markup`; a document that starts with U+0000 is refused
+    separately, because a UTF-16 document can begin with it while also
+    tripping the old three-NUL byte test. Every three-NUL prefix that does not
+    begin with U+0000 is a single valid UTF-32LE code unit, so UTF-32 is named
+    only for bytes that fit it. A UTF-16 BOM is decisive for the encoding, but
+    not for legality: a decoded U+0000 anywhere in the member (or in the
+    streaming probe's slice) is the embedded-NUL refusal, never UTF-32. All
+    three refusals are illegal XML, and none may reach narration (#2448).
     """
     data = bytes(raw)
     if _is_utf32_markup(data):
         return _get_utf32_refusal(resource)
+    if data[:2] in (b'\xff\xfe', b'\xfe\xff'):
+        # The four UTF-32 BOM orders were refused above, so this is UTF-16.
+        # A slice can end in a partial code unit or surrogate; replacement
+        # characters are not U+0000, so the probe does not over-refuse.
+        if '\x00' in data.decode('utf-16', errors='replace'):
+            return _get_embedded_nul_refusal(resource)
+        return None
     prefix = data[:4]
     if prefix.count(0) >= 3:
         if prefix[:1] == b'\x00':
