@@ -1322,35 +1322,113 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         self.assertIn("low_source_word_coverage",
                       {finding["code"] for finding in missing["findings"]})
 
-    def test_one_source_copy_in_two_spellings_is_a_known_miss(self):
-        """Known miss (#2353): spellings are counted separately.
-
-        The source carries "Go home" once. The model writes "Gohome" once and
-        "Go home" once; neither needle's own count exceeds the shared capacity,
-        although together they are two emissions of one line. Kept for this PR
-        and pinned here so the follow-up (sum emissions across spelling
-        variants against the shared capacity) has a regression test.
-        """
+    def test_one_source_copy_emitted_in_two_spellings_blocks(self):
+        """One source copy emitted in two spellings exceeds its shared capacity (#2353)."""
         source = '"Go home," she said.'
         entries = [_entry("Gohome.", "MARTA"), _entry("Go home.", "PORTER"),
                    _entry("she said.")]
 
+        findings = self._duplicate_findings(entries, source)
+        self.assertEqual(1, len(findings))
+        finding = findings[0]
+        self.assertEqual("blocking", finding["severity"])
+        self.assertEqual([1, 2], finding["entry_numbers"])
+        self.assertEqual(1, finding["details"]["source_occurrences"])
+        self.assertEqual(2, finding["details"]["all_text_occurrences"])
+        self.assertEqual(2, finding["details"]["output_quotation_occurrences"])
+
+    def test_two_source_copies_emitted_in_two_spellings_stay_clean(self):
+        """Two source copies emitted across two spellings fit the shared capacity (#2353)."""
+        source = '"Go home," she said. "Go home," he said.'
+        entries = [_entry("Gohome.", "MARTA"), _entry("she said."),
+                   _entry("Go home.", "PORTER"), _entry("he said.")]
+
         self.assertEqual([], self._duplicate_findings(entries, source))
 
-    def test_a_persian_line_in_three_spellings_is_a_known_miss_2353(self):
-        """Known miss (#2353): capacity is shared, emissions are per spelling.
+        # A third emission in either spelling exceeds the shared capacity of two.
+        extra = entries + [_entry("Gohome.", "ANNA")]
+        findings = self._duplicate_findings(extra, source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
 
-        The source carries two copies (ZWNJ and plain). The model emits one
-        copy in each of the three spellings; each needle is emitted once, so no
-        needle's own count exceeds the shared capacity although the line was
-        emitted three times for two copies. Pinned for the follow-up (sum
-        emissions across spelling variants against the shared capacity).
-        """
-        source = "می\u200cروم و میروم"
-        entries = [_entry("می\u200cروم", "C0"), _entry("میروم", "C1"),
-                   _entry("می روم", "C2")]
+    def test_three_spellings_of_one_line_share_one_capacity(self):
+        """Three spellings of a line sum against the line's shared capacity (#2353)."""
+        # Persian: two source copies (ZWNJ and plain); three emitted spellings
+        # (ZWNJ, plain, spaced) exceed capacity 2 and block.
+        persian_source = "می\u200cروم و میروم"
+        persian_entries = [_entry("می\u200cروم", "C0"), _entry("میروم", "C1"),
+                           _entry("می روم", "C2")]
+        findings = self._duplicate_findings(persian_entries, persian_source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual([1, 2, 3], findings[0]["entry_numbers"])
+        self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
 
+        # Latin three-way split of one source copy (spaced, fused, ZWNJ-split)
+        # exceeds capacity 1 and blocks; three source copies stay clean.
+        latin_one = '"Go home now," she said.'
+        latin_entries = [_entry("Go home now.", "C0"),
+                         _entry("Gohome now.", "C1"),
+                         _entry("Go homenow.", "C2")]
+        latin_findings = self._duplicate_findings(latin_entries, latin_one)
+        self.assertEqual(1, len(latin_findings))
+        self.assertEqual("blocking", latin_findings[0]["severity"])
+        self.assertEqual(1, latin_findings[0]["details"]["source_occurrences"])
+        self.assertEqual(3, latin_findings[0]["details"]["all_text_occurrences"])
+
+        latin_three = '"Go home now," she said. "Go home now," he said. "Go home now," they said.'
+        self.assertEqual([], self._duplicate_findings(latin_entries, latin_three))
+
+    def test_spelling_variant_of_a_different_line_is_not_summed(self):
+        """Variants belonging to distinct lines must never be summed together (#2353)."""
+        # Different line content ("Go home" vs "Go home now" / "Come home").
+        source = '"Go home," she said. "Go home now," he said. "Come home," she added.'
+        entries = [_entry("Gohome.", "C0"), _entry("Go homenow.", "C1"),
+                   _entry("Comehome.", "C2")]
         self.assertEqual([], self._duplicate_findings(entries, source))
+
+        # Punctuated separate line ("Go, home," beside "Gohome,"): the comma
+        # keeps "Go, home," a distinct source copy rather than sharing one
+        # capacity of 1 with "Gohome,".
+        punctuated_source = '"Go, home," she said. "Gohome," he said.'
+        punctuated_entries = [_entry("Go, home.", "C0"), _entry("Gohome.", "C1"),
+                              _entry("she said."), _entry("he said.")]
+        self.assertEqual([], self._duplicate_findings(punctuated_entries, punctuated_source))
+
+        # When no boundary-insensitive copy exists (only punctuated "Go, home,"),
+        # an unattested "Gohome." is not summed into "Go, home,"'s capacity, but
+        # repeating "Go, home." twice still blocks via the single-needle check.
+        comma_only = '"Go, home," she said.'
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Go, home.", "C0"), _entry("Gohome.", "C1")], comma_only))
+        comma_dup = self._duplicate_findings(
+            [_entry("Go, home.", "C0"), _entry("Go, home.", "C1"), _entry("Gohome.", "C2")],
+            comma_only)
+        self.assertEqual(1, len(comma_dup))
+        self.assertEqual("blocking", comma_dup[0]["severity"])
+
+        # Overlapping carrier tokens ("ab a ba" beside "ab a" and "a ba"):
+        # one carrier must not be double-counted across both spellings.
+        overlap_source = '"ab a ba." "ab a." "a ba."'
+        overlap_entries = [_entry("ab a ba."), _entry("ab a.", "C0"), _entry("a ba.", "C1")]
+        self.assertEqual([], self._duplicate_findings(overlap_entries, overlap_source))
+
+    def test_two_characters_saying_the_same_short_line_twice_stays_clean(self):
+        """Two legitimate speakers repeating a short line twice do not false-block (#2353)."""
+        cases = (
+            ("same_spelling", '"No," she said. "No," he said.',
+             [_entry("No.", "MARTA"), _entry("No.", "PORTER")]),
+            ("short_two_word_two_spellings", '"Oh no," she said. "Oh no," he said.',
+             [_entry("Oh no.", "MARTA"), _entry("Ohno.", "PORTER")]),
+            ("mixed_source_spellings", '"Go\u200bhome," she said. "Go home," he said.',
+             [_entry("Gohome.", "MARTA"), _entry("Go home.", "PORTER")]),
+        )
+        for label, source, entries in cases:
+            with self.subTest(case=label):
+                self.assertEqual([], self._duplicate_findings(entries, source))
 
     def test_an_okay_rewrite_beside_ok_still_blocks(self):
         # NIT kept (already under Limits): "OK" and "Okay" are different words,
