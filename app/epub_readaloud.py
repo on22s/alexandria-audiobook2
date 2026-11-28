@@ -234,8 +234,12 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                 raise ValueError("Retained EPUB manifest reference must not carry a fragment.")
             declared_path = _resolve_uri_path(parsed.path, str(PurePosixPath(opf_path).parent),
                                               "manifest href")
+            spine_index = spine_index_by_idref.get(item_id)
+            context = None
+            if spine_index is None and is_navigation_document(item.get('properties')):
+                context = 'navigation document'
             resolved_path, recovered = resolver.resolve(
-                declared_path, spine_index=spine_index_by_idref.get(item_id))
+                declared_path, spine_index=spine_index, context=context)
             path = resolved_path if resolved_path is not None else declared_path
             manifest[item_id] = {"path": path, "declared_path": declared_path,
                                  "recovered": recovered,
@@ -2305,7 +2309,7 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         member_index = _get_archive_member_index(archive.infolist())
         resolver = EpubResourceResolver(archive.namelist())
-        resolved_ncx, _ = resolver.resolve(ncx_path)
+        resolved_ncx, _ = resolver.resolve(ncx_path, context='navigation document')
         if resolved_ncx is None or resolved_ncx not in member_index:
             return []
         ncx_path = resolved_ncx
