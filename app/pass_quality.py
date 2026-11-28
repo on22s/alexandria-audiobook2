@@ -2212,7 +2212,10 @@ def _is_same_tag_identity(speaker, expected, established_pool):
                    if word not in exp_words
                    # "Sister" is the spelled-out form of the prediction's
                    # "Sr." abbreviation, so a tag that strips it as a title
-                   # still carries the word (#2406 L1).
+                   # still carries the word (#2406 L1). The check sees only
+                   # the stripped title, so a capitalised sibling tag
+                   # ("His Sister Mary") carries it too; current main joined
+                   # that shape as well, so the carry changes nothing there.
                    and not (_get_title_key(word) == "sr"
                             and "sister" in exp_titles)]
     if any(_get_title_key(word) in _DIFFERENT_PERSON_EXTRA_WORDS

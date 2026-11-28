@@ -1303,13 +1303,19 @@ class SourceTagTests(unittest.TestCase):
         # FINDING 1 (#2388 gate 5). Mirror of the longer-tag guard: an
         # unestablished "said John Vale." tag used to join a LONGER established
         # prediction carrying a generational word or a foreign address title.
-        # Main contradicts every row below, and variant V6 keeps that verdict
-        # by refusing the join when the prediction's extra words are those
+        # Main before #2388 contradicted all 26 rows below; current main passes
+        # 15 of them (the 13 added shapes other than SENORA/SIGNORA, plus the
+        # two decomposed rows). Variant V6 keeps the pre-#2388 verdict by
+        # refusing the join when the prediction's extra words are those
         # markers, at no measured PDNC cost. #2406 adds the common short forms
         # of both classes (jr/sr, II/III, the elder, minor, master; doña,
-        # mademoiselle/mlle, fräulein, plus senora and signora) to the one list.
-        # The two decomposed rows prove the NFC fold composes ñ/ä before the
-        # identity key, so the accented entry catches NFD input too.
+        # mademoiselle/mlle, fräulein) to the one list, and adds rows for
+        # senora and signora, which were already listed.
+        # The two decomposed rows pin that NFD input is refused; they do not
+        # discriminate the NFC fold, because with the fold's NFC step removed
+        # they still key to the plain dona/fraulein that are also listed. The
+        # fold itself is pinned by the composed/decomposed DOÑA MARIA join in
+        # test_tag_carrying_the_extra_person_word_still_joins.
         entry = [{'type': 'SPOKEN', 'text': 'Let us go,'}]
         source = '“Let us go,” said John Vale. Ben waited.'
         for label in (
@@ -1350,6 +1356,17 @@ class SourceTagTests(unittest.TestCase):
                 self.assertFalse(report['passed'], report)
                 self.assertEqual('speaker_contradicts_source_tag',
                                  report['findings'][0]['code'])
+        # The disclosed bare-name refusal (Limits) is pinned at the identity
+        # join with explicit evidence, the same way the LADY row pins its
+        # comparison: the tag form "Mary" resolves to the established "SR MARY"
+        # label in get_attribution_tag_proofs before this check, so the explicit
+        # "MARY" evidence is what reaches it. The prediction's extra "Sr" word
+        # then refuses the join. This head refuses; current main passes.
+        self.assertFalse(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'SR MARY'}],
+            source_text='“Let us go,” said Mary. Ben waited.',
+            known_names={'SR MARY', 'BEN'},
+            tag_evidence={0: 'MARY'})['passed'])
         # Variant M (the English married-woman title) is unchanged by V6.
         report = validate_attribution(
             entry, [{'n': 0, 'speaker': 'MRS JOHN VALE'}],
@@ -1410,6 +1427,16 @@ class SourceTagTests(unittest.TestCase):
                 self.assertTrue(validate_attribution(
                     entry, [{'n': 0, 'speaker': label}],
                     source_text=source, known_names=roster)['passed'])
+        # The composed prediction and the decomposed tag evidence are the same
+        # identity only because the identity key runs NFC first. Removing that
+        # step keys them doña/dona, makes the plain "dona" an extra word, and
+        # refuses the join, so this row discriminates the fold (the decomposed
+        # refusing rows above only pin that NFD input is refused).
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'DOÑA MARIA'}],
+            source_text='“Let us go,” said Doña Maria. Ben waited.',
+            known_names={'DOÑA MARIA', 'BEN'},
+            tag_evidence={0: 'DON\u0303A MARIA'})['passed'])
         # "Sister" is the spelled-out form of the "SR" abbreviation (#2406
         # L1): the tag strips the title and its evidence keeps the tag's own
         # spelling, but the join to the established "SR MARY" is restored.
