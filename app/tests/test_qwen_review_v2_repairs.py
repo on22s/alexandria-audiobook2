@@ -1854,14 +1854,20 @@ class DeepSeekV3Tests(_FixtureMixin):
             with self.subTest(size=size):
                 self.assertFalse(_svg_has_text(io.BytesIO(payload),
                                                resource='OEBPS/pic.svg'))
-        # Without a BOM the partial trailing code unit is the only thing that
-        # lets the UTF-16 exclusion fire on the odd slice.
+        # Without a BOM the 65,539-byte odd slice still reads as UTF-16 text,
+        # so it is never named UTF-32. It is not a legal document either: the
+        # shared decode reads it as UTF-8, whose text contains U+0000 between
+        # every character, so the probe refuses it by the embedded-NUL name
+        # instead of scanning a NUL-interleaved document (review 4 L2).
         for size in (65540, 65630):
             payload = textfree_svg(size)[2:]
             self.assertEqual(size - 2, len(payload))
             with self.subTest(size=size, bom=False):
-                self.assertFalse(_svg_has_text(io.BytesIO(payload),
-                                               resource='OEBPS/pic.svg'))
+                with self.assertRaisesRegex(
+                        ValueError,
+                        r'contains U\+0000.*OEBPS/pic\.svg') as caught:
+                    _svg_has_text(io.BytesIO(payload), resource='OEBPS/pic.svg')
+                self.assertNotIn('UTF-32', str(caught.exception))
 
     def test_zip64_known_size_stream(self):
         import zipfile as _zf

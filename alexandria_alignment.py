@@ -484,15 +484,19 @@ _UTF16_TEXT_C0_CHARACTERS = frozenset((0x09, 0x0A, 0x0C, 0x0D))
 
 
 def _is_utf16_text_character(character):
-    """Return whether ``character`` rules out a UTF-32 reading of the bytes.
+    """Return whether ``character`` is compatible with UTF-16 text.
 
-    UTF-32 decoded as UTF-16 yields U+0000 for every BMP code point and a
-    U+0001..U+0010 control for every supplementary one, so those are the
-    characters that separate UTF-16 text from UTF-32 noise. U+0000 is never
-    legal XML. Of the other C0 controls, only tab, LF, form feed and CR are
-    tolerated: form feed (U+000C) is HTML whitespace and ``text/html`` members
-    with it were narrated by ``origin/main``; the rest, including U+000B, keep
-    the refusal that removes the NUL-interleaved misreading (#2448).
+    A ``True`` answer also means the character does not indicate a UTF-32
+    reading of the bytes: UTF-32 decoded as UTF-16 yields U+0000 for every BMP
+    code point and a U+0001..U+0010 control for every supplementary one, so
+    those are the characters that separate UTF-16 text from UTF-32 noise.
+    U+0000 is never legal XML. Of the other C0 controls, only tab, LF, form
+    feed and CR are tolerated: form feed (U+000C) is HTML whitespace and
+    ``text/html`` members with it were narrated by ``origin/main``; the rest,
+    including U+000B, keep the refusal that removes the NUL-interleaved
+    misreading (#2448). A leading form feed is still refused as UTF-32, because
+    the document-opening check strips only XML ``S`` before ``<``; tolerating
+    it there would reintroduce NUL narration (review 4 N3).
     """
     codepoint = ord(character)
     if codepoint == 0x00:
@@ -621,9 +625,10 @@ def _get_leading_nul_refusal(resource=None):
 def _get_embedded_nul_refusal(resource=None):
     """Return the named refusal for markup that contains U+0000.
 
-    A BOM-first UTF-16 document is read as UTF-16 whatever it contains, but
     U+0000 is never a legal XML (or HTML) character, so a decoded U+0000 is
-    refused as malformed instead of being narrated (#2448, review 3 L1).
+    refused as malformed instead of being narrated, whatever the encoding path
+    that produced it: a UTF-16 BOM, a BOM-less UTF-16 member read as UTF-8, a
+    UTF-8 member or a declared codec (#2448, review 3 L1, review 4 L2).
     """
     message = ('EPUB resource is not well-formed: it contains U+0000, which '
                'XML 1.0 does not allow')
@@ -632,30 +637,18 @@ def _get_embedded_nul_refusal(resource=None):
     return EpubMarkupRefusal(f'{message}.')
 
 
-def get_epub_markup_refusal(raw, resource=None):
-    """Return the named refusal for EPUB markup this pipeline will not read.
+def _get_epub_markup_structure_refusal(raw, resource=None):
+    """Return the refusal decided from the bytes alone, or ``None``.
 
-    One decision for extraction, ``load_epub``, every Expat reader and the
-    streaming SVG probe (Rule 15). UTF-32 markup is refused by
-    :func:`_is_utf32_markup`; a document that starts with U+0000 is refused
-    separately, because a UTF-16 document can begin with it while also
-    tripping the old three-NUL byte test. Every three-NUL prefix that does not
-    begin with U+0000 is a single valid UTF-32LE code unit, so UTF-32 is named
-    only for bytes that fit it. A UTF-16 BOM is decisive for the encoding, but
-    not for legality: a decoded U+0000 anywhere in the member (or in the
-    streaming probe's slice) is the embedded-NUL refusal, never UTF-32. All
-    three refusals are illegal XML, and none may reach narration (#2448).
+    UTF-32 markup is refused by :func:`_is_utf32_markup`; a document that
+    starts with U+0000 is refused separately, because a UTF-16 document can
+    begin with it while also tripping the old three-NUL byte test. Every
+    three-NUL prefix that does not begin with U+0000 is a single valid
+    UTF-32LE code unit, so UTF-32 is named only for bytes that fit it.
     """
     data = bytes(raw)
     if _is_utf32_markup(data):
         return _get_utf32_refusal(resource)
-    if data[:2] in (b'\xff\xfe', b'\xfe\xff'):
-        # The four UTF-32 BOM orders were refused above, so this is UTF-16.
-        # A slice can end in a partial code unit or surrogate; replacement
-        # characters are not U+0000, so the probe does not over-refuse.
-        if '\x00' in data.decode('utf-16', errors='replace'):
-            return _get_embedded_nul_refusal(resource)
-        return None
     prefix = data[:4]
     if prefix.count(0) >= 3:
         if prefix[:1] == b'\x00':
@@ -664,14 +657,11 @@ def get_epub_markup_refusal(raw, resource=None):
     return None
 
 
-def _read_epub_markup(raw: bytes, *, resource=None) -> tuple[str, bool]:
+def _decode_epub_markup_text(raw: bytes, *, resource=None) -> tuple[str, bool]:
     """Return ``(text, declared_usable)`` for an item's one encoding sniff.
 
-    UTF-32 is refused by :func:`get_epub_markup_refusal`: EPUB 3.3 permits
-    only UTF-8 and UTF-16, and UTF-32LE's BOM would otherwise be read as
-    UTF-16, narrating NULs between every character (#2448). The declared
-    codec - or the BOM / declaration default - is tried first with
-    ``errors='replace'``, the extraction contract. A codec can pass the
+    The declared codec - or the BOM / declaration default - is tried first
+    with ``errors='replace'``, the extraction contract. A codec can pass the
     name lookup and still refuse the bytes (``punycode``); that is the same
     unusable declaration as an unknown name. In both cases the fallback reads
     the document as **strict** UTF-8 and rewrites the declaration to match
@@ -681,9 +671,6 @@ def _read_epub_markup(raw: bytes, *, resource=None) -> tuple[str, bool]:
     discarded before the strict body decode. Valid declared codecs never take
     this path and stay byte-identical to ``origin/main``.
     """
-    refusal = get_epub_markup_refusal(raw, resource)
-    if refusal is not None:
-        raise refusal
     encoding, declared_usable = _decode_head_encoding(raw)
     if declared_usable:
         try:
@@ -712,6 +699,52 @@ def _read_epub_markup(raw: bytes, *, resource=None) -> tuple[str, bool]:
             'EPUB resource declares an unreadable encoding and is not valid '
             f'UTF-8:{label}') from error
     return _normalize_xml_declaration_to_utf8(text), False
+
+
+def get_epub_markup_refusal(raw, resource=None):
+    """Return the named refusal for EPUB markup this pipeline will not read.
+
+    One decision for extraction, ``load_epub``, every Expat reader, the
+    streaming SVG probe and the profiler (Rule 15). The byte-level refusals
+    come from :func:`_get_epub_markup_structure_refusal`. The member is then
+    decoded exactly as extraction will decode it, and a decoded U+0000 is the
+    embedded-NUL refusal, never UTF-32: a UTF-16 BOM and a BOM-less UTF-16
+    member read as UTF-8 reach the same check. All three refusals are illegal
+    XML, and none may reach narration (#2448, review 4 L2).
+    """
+    data = bytes(raw)
+    refusal = _get_epub_markup_structure_refusal(data, resource)
+    if refusal is not None:
+        return refusal
+    try:
+        text = _decode_epub_markup_text(data, resource=resource)[0]
+    except (LookupError, ValueError, UnicodeError):
+        # An unusable declaration is extraction's separate #2368 refusal; the
+        # shared decision names only what the decoded text decides.
+        return None
+    if '\x00' in text:
+        return _get_embedded_nul_refusal(resource)
+    return None
+
+
+def _read_epub_markup(raw: bytes, *, resource=None) -> tuple[str, bool]:
+    """Return ``(text, declared_usable)`` for an item's one encoding sniff.
+
+    The structural refusals of :func:`get_epub_markup_refusal` are decided on
+    the bytes first: EPUB 3.3 permits only UTF-8 and UTF-16, and UTF-32LE's
+    BOM would otherwise be read as UTF-16, narrating NULs between every
+    character (#2448). The shared decoding rule lives in
+    :func:`_decode_epub_markup_text`; its final text is checked for U+0000, so
+    a NUL is refused whatever the encoding path, including a BOM-less UTF-16
+    member that would otherwise be narrated as UTF-8 (review 4 L2).
+    """
+    refusal = _get_epub_markup_structure_refusal(raw, resource)
+    if refusal is not None:
+        raise refusal
+    text, declared_usable = _decode_epub_markup_text(raw, resource=resource)
+    if '\x00' in text:
+        raise _get_embedded_nul_refusal(resource)
+    return text, declared_usable
 
 
 def decode_epub_markup(raw, *, resource=None):

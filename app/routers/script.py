@@ -1206,9 +1206,15 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 # (2000 chars) cannot push the reason out of the detail
                 # for a very long internal member name. Resource text is
                 # never included.
-                raise ValueError(
-                    f'Malformed EPUB resource at spine index {spine_index}: '
-                    f'{error} (resource {href!r})') from error
+                message = (f'Malformed EPUB resource at spine index '
+                           f'{spine_index}: {error}')
+                if repr(href) not in str(error):
+                    # The shared markup refusals and the #2368 strict
+                    # fallback already name the resource; append it only for
+                    # a cause that does not, so the name appears once
+                    # (review 4 N5).
+                    message += f' (resource {href!r})'
+                raise ValueError(message) from error
             hidden_count = xml_stats['hidden_elements']
             first_hidden_location = xml_stats['first_hidden_location']
             hidden_anchors = xml_stats['hidden_anchors']
