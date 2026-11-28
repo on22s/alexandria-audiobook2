@@ -1303,14 +1303,14 @@ class SourceTagTests(unittest.TestCase):
         # FINDING 1 (#2388 gate 5). Mirror of the longer-tag guard: an
         # unestablished "said John Vale." tag used to join a LONGER established
         # prediction carrying a generational word or a foreign address title.
-        # Main before #2388 contradicted all 26 rows below; current main passes
-        # 15 of them (the 13 added shapes other than SENORA/SIGNORA, plus the
-        # two decomposed rows). Variant V6 keeps the pre-#2388 verdict by
-        # refusing the join when the prediction's extra words are those
-        # markers, at no measured PDNC cost. #2406 adds the common short forms
-        # of both classes (jr/sr, II/III, the elder, minor, master; doña,
-        # mademoiselle/mlle, fräulein) to the one list, and adds rows for
-        # senora and signora, which were already listed.
+        # Main before #2388 contradicted all 26 rows in the table below; current
+        # main passes 15 of them (the 13 added shapes, plus the two decomposed
+        # rows; SENORA and SIGNORA already contradicted on main). Variant V6
+        # keeps the pre-#2388 verdict by refusing the join when the prediction's
+        # extra words are those markers, at no measured PDNC cost. #2406 adds
+        # the common short forms of both classes (jr/sr, II/III, the elder,
+        # minor, master; doña, mademoiselle/mlle, fräulein) to the one list, and
+        # adds rows for senora and signora, which were already listed.
         # The two decomposed rows pin that NFD input is refused; they do not
         # discriminate the NFC fold, because with the fold's NFC step removed
         # they still key to the plain dona/fraulein that are also listed. The
@@ -1367,6 +1367,25 @@ class SourceTagTests(unittest.TestCase):
             source_text='“Let us go,” said Mary. Ben waited.',
             known_names={'SR MARY', 'BEN'},
             tag_evidence={0: 'MARY'})['passed'])
+        # The Spanish "Sr." = Señor abbreviation makes the same two-word
+        # plain-name shape refuse: the tag carries "Juan Lopez", the prediction
+        # adds "Sr". Pre-#2388 parity, 0 PDNC rows, and current main passes it.
+        # The single-word "SR LOPEZ" against "said Lopez." still joins because
+        # the tag resolves to the full roster label.
+        spanish_source = '“Let us go,” said Juan Lopez. Ben waited.'
+        spanish_roster = {'SR JUAN LOPEZ', 'BEN'}
+        self.assertEqual({0: 'JUAN LOPEZ'}, get_attribution_tag_evidence(
+            entry, spanish_source, spanish_roster))
+        report = validate_attribution(
+            entry, [{'n': 0, 'speaker': 'SR JUAN LOPEZ'}],
+            source_text=spanish_source, known_names=spanish_roster)
+        self.assertFalse(report['passed'], report)
+        self.assertEqual('speaker_contradicts_source_tag',
+                         report['findings'][0]['code'])
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'SR LOPEZ'}],
+            source_text='“Let us go,” said Lopez. Ben waited.',
+            known_names={'SR LOPEZ', 'BEN'})['passed'])
         # Variant M (the English married-woman title) is unchanged by V6.
         report = validate_attribution(
             entry, [{'n': 0, 'speaker': 'MRS JOHN VALE'}],
@@ -1429,9 +1448,10 @@ class SourceTagTests(unittest.TestCase):
                     source_text=source, known_names=roster)['passed'])
         # The composed prediction and the decomposed tag evidence are the same
         # identity only because the identity key runs NFC first. Removing that
-        # step keys them doña/dona, makes the plain "dona" an extra word, and
-        # refuses the join, so this row discriminates the fold (the decomposed
-        # refusing rows above only pin that NFD input is refused).
+        # step keys the tag's DON\u0303A as "dona" while the prediction keeps
+        # "doña", so the identity words differ and the prefix/suffix comparison
+        # refuses the join; the word list is not what decides this row. The
+        # decomposed refusing rows above only pin that NFD input is refused.
         self.assertTrue(validate_attribution(
             entry, [{'n': 0, 'speaker': 'DOÑA MARIA'}],
             source_text='“Let us go,” said Doña Maria. Ben waited.',
