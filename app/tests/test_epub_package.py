@@ -117,24 +117,41 @@ class EpubPackageTests(unittest.TestCase):
             get_epub_package(archive)
 
     def test_a_stylesheet_pi_before_the_declaration_is_a_named_refusal(self):
-        # #2452 N1: a real declaration after a PI is malformed XML. Expat's
-        # XML_ERROR_XML_DECL is mapped to the named refusal, not a bare
-        # ParseError; the PI's bogus encoding is not what decides it.
-        pi = ('<?xml-stylesheet type="text/xsl" href="s.xsl" '
-              'encoding="idna"?>')
+        # #2452 N1 / review 3 N5: a real declaration after a PI is malformed
+        # XML. Expat's XML_ERROR_XML_DECL is mapped to the named refusal, not a
+        # bare ParseError; the PI's bogus encoding is not what decides it.
+        self._assert_misplaced_declaration_refused('<?xml-stylesheet type="text/xsl" '
+                                                   'href="s.xsl" encoding="idna"?>')
+
+    def test_a_comment_before_the_declaration_is_a_named_refusal(self):
+        # Review 3 N5: Expat code 17 also covers a declaration after a comment,
+        # so the message must name the position, not an unknown encoding.
+        self._assert_misplaced_declaration_refused('<!--lead-->')
+
+    def test_a_doctype_before_the_declaration_is_a_named_refusal(self):
+        # Review 3 N5: and after a DOCTYPE.
+        self._assert_misplaced_declaration_refused('<!DOCTYPE html>')
+
+    def _assert_misplaced_declaration_refused(self, leading):
         for declaration in ('<?xml version="1.0" encoding="utf-8"?>',
                             '<?xml version="1.0" encoding="idna"?>'):
-            container = (pi + declaration +
+            container = (leading + declaration +
                          '<container xmlns="urn:oasis:names:tc:opendocument:'
                          'xmlns:container"><rootfiles><rootfile '
                          'full-path="book.opf"/></rootfiles></container>')
-            with self.subTest(site='container', declaration=declaration), \
+            with self.subTest(site='container', leading=leading,
+                              declaration=declaration), \
                     self.archive(container=container) as archive:
-                with self.assertRaisesRegex(ValueError, 'unknown encoding'):
+                with self.assertRaisesRegex(
+                        ValueError,
+                        'XML declaration is not at the start of the document'):
                     get_epub_package(archive)
-            with self.subTest(site='opf', declaration=declaration), \
-                    self.archive(pi + declaration + '<package/>') as archive:
-                with self.assertRaisesRegex(ValueError, 'unknown encoding'):
+            with self.subTest(site='opf', leading=leading,
+                              declaration=declaration), \
+                    self.archive(leading + declaration + '<package/>') as archive:
+                with self.assertRaisesRegex(
+                        ValueError,
+                        'XML declaration is not at the start of the document'):
                     get_epub_package(archive)
 
     def test_a_stylesheet_pi_without_a_declaration_is_not_refused(self):

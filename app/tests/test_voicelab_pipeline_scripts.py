@@ -996,6 +996,42 @@ class ProfilerEpubNavigationTests(unittest.TestCase):
                 self.assertEqual("", voice_profiler.extract_epub_passage(str(path)))
                 self.assertEqual(before, path.read_bytes())
 
+    @staticmethod
+    def _rewrite_member(path, member, data):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(path) as source, zipfile.ZipFile(buffer, "w") as target:
+            for info in source.infolist():
+                target.writestr(info, data if info.filename == member else source.read(info))
+        path.write_bytes(buffer.getvalue())
+
+    def test_utf32_markup_is_skipped_with_the_named_refusal(self):
+        # Review 3 N6 (Rule 15): the profiler's EPUB reads go through the
+        # shared decision, so a UTF-32 member is skipped like its other
+        # unreadable input paths and says why. Before this, the chapter was
+        # decoded as UTF-8 with errors='ignore' and returned NULs as a
+        # "passage"; the container/OPF were a bare Expat error.
+        chapter = "<html><body><p>" + self.paragraph + "</p></body></html>"
+        rows = (
+            ("container", "META-INF/container.xml",
+             '<container><rootfiles><rootfile full-path="OEBPS/content.opf"/>'
+             '</rootfiles></container>'),
+            ("opf", "OEBPS/content.opf",
+             '<package><manifest><item id="chapter" href="chapter.xhtml"/>'
+             '</manifest><spine><itemref idref="chapter"/></spine></package>'),
+            ("chapter", "OEBPS/chapter.xhtml", chapter),
+        )
+        for label, member, text in rows:
+            with self.subTest(site=label), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp, "book.epub")
+                self.build_epub(path)
+                self._rewrite_member(path, member, text.encode("utf-32"))
+                with redirect_stdout(io.StringIO()) as logs:
+                    self.assertEqual("", voice_profiler.extract_epub_passage(str(path)))
+                message = logs.getvalue()
+                self.assertIn("UTF-32", message)
+                self.assertIn(member, message)
+                self.assertNotIn("\x00", message)
+
 
 if __name__ == "__main__":
     unittest.main()
