@@ -28,6 +28,7 @@ _VALID_SEGMENT_TYPES = {"NARRATOR", "SPOKEN"}
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             PAIRED as _PAIRED, QUOTE_MARKS as _DS_QUOTE_MARKS,
+                            classify_german_high_marks as _classify_german_high_marks,
                             dash_line_unverified_prefixes as _dash_prefixes,
                             dash_line_unverified_ranges as _dash_ranges,
                             get_dash_mark as _get_dash_mark,
@@ -716,13 +717,9 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
     # whole book (`dialogue_spans._weak_dash_dialogue_established`) and never
     # from one chunk's shape (#2447 gate 2 blocker 2 / low 1).
     dash_is_dialogue = not any(mark in text for mark in QUOTE_MARKS)
-    quote_positions = [i for i, c in enumerate(text) if c in _QUOTE_CHARS]
-    quote_at = {i: c for i, c in enumerate(text) if c in _QUOTE_CHARS}
-
-    def next_quote_after(index):
-        from bisect import bisect_right
-        at = bisect_right(quote_positions, index)
-        return quote_at[quote_positions[at]] if at < len(quote_positions) else None
+    # One shared German low-high role classifier for closer, English opener,
+    # and inch-mark `“` offsets (Rule 15, #2357). Empty when `„` is absent.
+    _german_closes, german_opens, german_inches = _classify_german_high_marks(text)
 
     # Single-quoted speech that quotes someone in another convention (#2331).
     # Its outer convention is the single quote, so the other marks inside it
@@ -827,10 +824,15 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
             outer_opener = None
             open_single_close = None
             continue
+        if char == "“" and index in german_inches:
+            current.append(char)
+            saw_quote = True
+            continue
         if char == "“" and open_stack and open_stack[-1] == "„":
-            # `“` closes German, but also opens English. If a `”` follows it
-            # next, this is an English quote nested inside the German speech.
-            if next_quote_after(index) == "”":
+            # `“` closes German, opens English, or acts as an inch mark; the
+            # shared classifier (`classify_german_high_marks`) settles it once
+            # for both modules (Rule 15, #2357).
+            if index in german_opens:
                 # An English quote nested in a German speech is decoration:
                 # neither mark changes the region depth.
                 german_inner = True

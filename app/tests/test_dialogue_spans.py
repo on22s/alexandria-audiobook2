@@ -571,52 +571,87 @@ class SpanTest(unittest.TestCase):
                          [source[a:b] for a, b in
                           spoken_spans(source, "paired_quotes")])
 
-    def test_a_german_speech_holding_an_inch_mark_is_not_dropped(self):
-        # German low-high (`„…“`) shares `“` with the English opener `“…”` and
-        # is scoped out of inch-mark skipping so `main`'s behaviour is preserved
-        # (#2357): each speech closes at the digit mark instead of being dropped
-        # when `_ambiguous_mark_roles` classifies the real closer as an opener.
+    def test_a_german_speech_holding_an_inch_mark_keeps_full_speech(self):
+        # German low-high (`„…“`) shares `“` with the English opener `“…”`:
+        # `classify_german_high_marks` decides closer vs opener vs inch mark in
+        # one place (#2357). A digit-adjacent `“` is an inch mark only when a
+        # later closer in the same paragraph and segment can close the speech;
+        # `„We leave at 6“.” he said` has none and closes at `6“`.
         prefix = '„Hallo.“ sagte er.\n\n„Guten Tag.“ sagte sie.\n\n'
         for body, spoken in [
-                ('„It is 6“ wide“ she said.', 'It is 6'),
-                ('„It is 6“ wide“, sagte er.', 'It is 6'),
-                ('„It is 6“ wide.“ Er ging.', 'It is 6'),
-                ('„It is 6“ wide“... Er ging.', 'It is 6'),
-                ('„It is 6“ by 8“ board“ he said.', 'It is 6'),
+                ('„It is 6“ wide“ she said.', 'It is 6“ wide'),
+                ('„It is 6“ wide“, sagte er.', 'It is 6“ wide'),
+                ('„It is 6“ wide.“ Er ging.', 'It is 6“ wide.'),
+                ('„It is 6“ wide“... Er ging.', 'It is 6“ wide'),
+                ('„It is 6“ by 8“ board“ he said.', 'It is 6“ by 8“ board'),
+                ('„It is 6“ by 8“', 'It is 6“ by 8'),
                 ('„We leave at 6“.” he said', 'We leave at 6')]:
             with self.subTest(body=body):
                 source = prefix + body
                 self.assertEqual(['Hallo.', 'Guten Tag.', spoken],
                                  [source[a:b] for a, b in
                                   spoken_spans(source, "paired_quotes")])
-        # The gate's five-pair German prefix crosses MIN_CONVENTION_PAIRS, so
-        # the low-high density filter is not what kept the speech.
+        # The gate's five-pair German prefix crosses MIN_CONVENTION_PAIRS.
         many = ''.join(f'„Wort{i} hier.“ sagte er.\n\n' for i in range(5))
         source = many + '„It is 6“ wide“ she said.'
-        self.assertIn('It is 6', [source[a:b] for a, b in
-                                  spoken_spans(source, "paired_quotes")])
+        self.assertIn('It is 6“ wide', [source[a:b] for a, b in
+                                        spoken_spans(source, "paired_quotes")])
+        # `„We leave at 6“.”` still closes at `6“` even with a later German pair.
+        trailing = many + '„We leave at 6“.” he said. „Fine.“'
+        self.assertEqual(['We leave at 6', 'Fine.'],
+                         [trailing[a:b] for a, b in
+                          spoken_spans(trailing, "paired_quotes")][-2:])
 
-    def test_german_low_high_inch_mark_does_not_merge_or_drop_later_speech(self):
-        # Gate-8 merge cases: with any later German speech, skipping `6“` while
-        # `_ambiguous_mark_roles` rejects the real closer merged narration and
-        # the next speech into one span (or dropped the first speech across a
-        # narration paragraph break). Scoping out German low-high restores
-        # `main`'s exact spans (#2357).
+    def test_german_low_high_inch_mark_keeps_measurement_and_later_speech(self):
+        # Gate-8 cases (#2357): a digit-adjacent `“` inside German low-high
+        # stays part of the speech while the real closer ends it, without
+        # merging narration or dropping later speeches across blank lines.
         prefix = '„A“, sagte er. „B“, sagte sie. „C.“ „D.“ „E.“ '
         expected_prefix = ['A', 'B', 'C.', 'D.', 'E.']
         cases = [
             ('„Es ist 6“ breit“, sagte er. Dann „Komm“, sagte sie.',
-             ['Es ist 6', 'Komm']),
+             ['Es ist 6“ breit', 'Komm']),
             ('„Es ist 6“ breit“, sagte er.\n\n„Komm“, sagte sie.',
-             ['Es ist 6', 'Komm']),
+             ['Es ist 6“ breit', 'Komm']),
             ('„Es ist 6“ breit“, sagte er.\n\nEr ging. „Komm“, sagte sie.',
-             ['Es ist 6', 'Komm']),
+             ['Es ist 6“ breit', 'Komm']),
             ('„Ein 6“ Brett.“ Dann „Komm“, sagte sie.',
-             ['Ein 6', 'Komm']),
+             ['Ein 6“ Brett.', 'Komm']),
+            ('„Ein 6“ Brett.“\n\n„Komm“, sagte sie.',
+             ['Ein 6“ Brett.', 'Komm']),
+            ('„Ein 6“ Brett.“\n\nEr ging. „Komm“, sagte sie.',
+             ['Ein 6“ Brett.', 'Komm']),
             ('„Er hat 6“ gesagt“, meinte sie. Dann „Komm“, sagte sie.',
-             ['Er hat 6', 'Komm']),
+             ['Er hat 6“ gesagt', 'Komm']),
+            ('„Er hat 6“ gesagt“, meinte sie.\n\n„Komm“, sagte sie.',
+             ['Er hat 6“ gesagt', 'Komm']),
+            ('„Er hat 6“ gesagt“, meinte sie.\n\nEr ging. „Komm“, sagte sie.',
+             ['Er hat 6“ gesagt', 'Komm']),
             ('„It is 6“ wide“ she said. „Fine.“',
-             ['It is 6', 'Fine.']),
+             ['It is 6“ wide', 'Fine.']),
+            ('„Es ist 6“ und 8“ breit“, sagte er.',
+             ['Es ist 6“ und 8“ breit']),
+            # Inch mark and nested English quote in the same German speech.
+            ('„Es ist 6“ breit, “Hi” sagte er.“ Dann „Komm“, sagte sie.',
+             ['Es ist 6“ breit, “Hi” sagte er.', 'Komm']),
+            # Never pair across a paragraph break.
+            ('„Das Brett war 6“\n\nUnd noch ein Text.“',
+             ['Das Brett war 6']),
+            ('„Das Brett war 6“ breit\n\n„Zweiter Satz.“',
+             ['Das Brett war 6', 'Zweiter Satz.']),
+            # Re-opened multi-paragraph German speech with inch mark in para 2.
+            ('„Erster Absatz.\n\n„Zweiter Absatz mit 6“ Brett.“ sagte er.',
+             ['Erster Absatz.\n\n„Zweiter Absatz mit 6“ Brett.']),
+            # Digit-ended speech followed by a narration measurement or unclosed English.
+            ('„Zimmer 5“ sagte er. Das Brett war 8“ breit.',
+             ['Zimmer 5']),
+            ('„Zimmer 5“ sagte er. “Unclosed English',
+             ['Zimmer 5']),
+            ('„Zimmer 5“ sagte er. (“Unclosed English',
+             ['Zimmer 5']),
+            # Inch mark inside German speech followed by an English quote in the same paragraph.
+            ('„Es ist 6“ breit“, sagte er. “Hi.”',
+             ['Es ist 6“ breit', 'Hi.']),
         ]
         for body, expected_tail in cases:
             with self.subTest(body=body):
@@ -624,10 +659,16 @@ class SpanTest(unittest.TestCase):
                 self.assertEqual(expected_prefix + expected_tail,
                                  [source[a:b] for a, b in
                                   spoken_spans(source, "paired_quotes")])
-        self.assertFalse(dialogue_spans.is_inch_mark(
+        self.assertTrue(dialogue_spans.is_inch_mark(
             '„Es ist 6“ breit“, sagte er.', 9, '“', True, opener='„'))
         self.assertFalse(dialogue_spans.is_inch_mark(
+            '„We leave at 6“.” he said', 14, '“', True, opener='„'))
+        self.assertTrue(dialogue_spans.is_inch_mark(
             'Es ist 6“ breit', 8, '“', False))
+        self.assertFalse(dialogue_spans.is_inch_mark(
+            'Chapter 6“Hello”', 9, '“', False))
+        self.assertFalse(dialogue_spans.is_inch_mark(
+            'Room 6“ Hello”', 6, '“', False))
 
     def test_a_later_german_pair_does_not_reopen_the_reply_mark(self):
         # The bracket reply `(“nein”)` must not hold the German speech open

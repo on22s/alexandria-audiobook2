@@ -745,19 +745,67 @@ class InchMarkTests(unittest.TestCase):
                          self._regions(german + '„Zimmer 5“ sagte er. (“nein”).'))
 
     def test_german_inch_mark_speech_agrees_with_the_source_map(self):
-        # German low-high (`„…“`) is scoped out to match `main` (#2357): both
-        # the analyzer and `spoken_spans` end the speech at `6“` without
-        # dropping it or merging into a later speech.
-        prefix = '„Hallo.“ sagte er.\n\n„Guten Tag.“ sagte sie.\n\n'
-        for body in ('„It is 6“ wide“ she said.',
-                     '„It is 6“ wide“, sagte er.',
-                     '„It is 6“ wide.“ Er ging.'):
+        # German low-high (`„…“`) uses the shared `classify_german_high_marks`
+        # decision (#2357): inch marks stay inside SPOKEN, narration stays
+        # NARRATOR, and `analyze_outer_quote_regions` agrees with `spoken_spans`.
+        import dialogue_spans
+        import pass_quality
+        self.assertIs(pass_quality._classify_german_high_marks,
+                      dialogue_spans.classify_german_high_marks)
+
+        prefix = '„A“, sagte er. „B“, sagte sie. „C.“ „D.“ „E.“ '
+        clean_cases = (
+            ('„It is 6“ wide“ she said.',
+             [('SPOKEN', 'It is 6“ wide'), ('NARRATOR', 'she said.')]),
+            ('„It is 6“ wide“, sagte er.',
+             [('SPOKEN', 'It is 6“ wide'), ('NARRATOR', ', sagte er.')]),
+            ('„It is 6“ wide.“ Er ging.',
+             [('SPOKEN', 'It is 6“ wide.'), ('NARRATOR', 'Er ging.')]),
+            ('„It is 6“ wide“... Er ging.',
+             [('SPOKEN', 'It is 6“ wide'), ('NARRATOR', '... Er ging.')]),
+            ('„It is 6“ by 8“ board“ he said.',
+             [('SPOKEN', 'It is 6“ by 8“ board'), ('NARRATOR', 'he said.')]),
+            ('„Es ist 6“ breit“, sagte er. Dann „Komm“, sagte sie.',
+             [('SPOKEN', 'Es ist 6“ breit'), ('NARRATOR', ', sagte er. Dann'),
+              ('SPOKEN', 'Komm'), ('NARRATOR', ', sagte sie.')]),
+            ('„Es ist 6“ breit“, sagte er.\n\n„Komm“, sagte sie.',
+             [('SPOKEN', 'Es ist 6“ breit'), ('NARRATOR', ', sagte er.'),
+              ('SPOKEN', 'Komm'), ('NARRATOR', ', sagte sie.')]),
+            ('„Es ist 6“ breit“, sagte er.\n\nEr ging. „Komm“, sagte sie.',
+             [('SPOKEN', 'Es ist 6“ breit'), ('NARRATOR', ', sagte er.\n\nEr ging.'),
+              ('SPOKEN', 'Komm'), ('NARRATOR', ', sagte sie.')]),
+            ('„Es ist 6“ und 8“ breit“, sagte er.',
+             [('SPOKEN', 'Es ist 6“ und 8“ breit'), ('NARRATOR', ', sagte er.')]),
+            ('„Zimmer 5“ sagte er. (“nein”). „Gut.“ sagte sie.',
+             [('SPOKEN', 'Zimmer 5'), ('NARRATOR', 'sagte er. ('),
+              ('SPOKEN', 'nein'), ('NARRATOR', ').'),
+              ('SPOKEN', 'Gut.'), ('NARRATOR', 'sagte sie.')]),
+        )
+        for body, expected_tail in clean_cases:
             with self.subTest(body=body):
                 source = prefix + body
-                self.assertIn(("SPOKEN", "It is 6"), self._regions(source))
-                self.assertEqual(['Hallo.', 'Guten Tag.', 'It is 6'],
-                                 [source[a:b] for a, b in
-                                  spoken_spans(source, "paired_quotes")])
+                analysis = analyze_outer_quote_regions(source)
+                self.assertEqual([], analysis["repairs"])
+                regions = [(row["type"], row["text"]) for row in analysis["regions"]]
+                self.assertEqual(expected_tail, regions[-len(expected_tail):])
+                self.assertEqual(
+                    [row["text"] for row in analysis["regions"] if row["type"] == "SPOKEN"],
+                    [source[a:b] for a, b in spoken_spans(source, "paired_quotes")])
+                self.assertTrue(validate_segment_quality(
+                    source, analysis["regions"], quote_analysis=analysis)["passed"])
+
+        # Number ending the speech (`6“.”`) closes at `6“` and leaves narration
+        # as NARRATOR while surfacing the stray `”` as an unmatched-closer repair.
+        end_digit = prefix + '„We leave at 6“.” he said'
+        analysis = analyze_outer_quote_regions(end_digit)
+        self.assertEqual(
+            [('SPOKEN', 'We leave at 6'), ('NARRATOR', '. he said')],
+            [(row["type"], row["text"]) for row in analysis["regions"]][-2:])
+        self.assertEqual(
+            [row["text"] for row in analysis["regions"] if row["type"] == "SPOKEN"],
+            [end_digit[a:b] for a, b in spoken_spans(end_digit, "paired_quotes")])
+        self.assertEqual(["ignored_unmatched_close_quote"],
+                         [repair["code"] for repair in analysis["repairs"]])
 
     def test_full_width_inch_mark_keeps_measurement_without_inverting(self):
         # Full-width quotes (`＂…＂`) keep the inch mark as text and do not
