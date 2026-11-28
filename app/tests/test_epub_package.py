@@ -235,7 +235,7 @@ class EpubResourceResolverTests(unittest.TestCase):
         self.assertEqual((None, False), resolver.resolve('', spine_index=0))
         self.assertEqual((None, False), resolver.resolve(None, spine_index=0))
 
-    def test_ambiguous_case_or_duplicate_exact_matches_refuse_with_details(self):
+    def test_ambiguous_case_matches_refuse_with_details(self):
         resolver = EpubResourceResolver(['OPS/Two.xhtml', 'OPS/TWO.xhtml'])
         with self.assertRaises(EpubAmbiguousResourceError) as ctx:
             resolver.resolve('OPS/two.xhtml', spine_index=2)
@@ -245,11 +245,43 @@ class EpubResourceResolverTests(unittest.TestCase):
         self.assertIn("'OPS/TWO.xhtml'", message)
         self.assertIn("'OPS/Two.xhtml'", message)
 
-        dup_resolver = EpubResourceResolver(['OPS/one.xhtml', 'OPS/one.xhtml', 'OPS/One.xhtml'])
-        with self.assertRaises(EpubAmbiguousResourceError) as dup_ctx:
-            dup_resolver.resolve('OPS/one.xhtml', spine_index=0)
-        self.assertIn('spine index 0', str(dup_ctx.exception))
-        self.assertEqual(('OPS/one.xhtml', 'OPS/one.xhtml'), dup_ctx.exception.candidates)
+    def test_navigation_context_names_the_message_and_keeps_the_spine_index(self):
+        resolver = EpubResourceResolver(['OPS/Two.xhtml', 'OPS/TWO.xhtml'])
+        with self.assertRaises(EpubAmbiguousResourceError) as ctx:
+            resolver.resolve('OPS/two.xhtml', spine_index=1,
+                             context='navigation target')
+        message = str(ctx.exception)
+        self.assertIn('Ambiguous EPUB navigation target:', message)
+        self.assertNotIn('spine index', message)
+        self.assertEqual(1, ctx.exception.spine_index)
+
+    def test_duplicate_member_names_resolve_to_the_exact_name(self):
+        # Identical names are not an ambiguity: zipfile reads the last copy,
+        # which is main's behaviour. The duplicate is named for the report.
+        resolver = EpubResourceResolver(
+            ['OPS/one.xhtml', 'OPS/one.xhtml', 'OPS/One.xhtml'])
+        self.assertEqual(('OPS/one.xhtml', False),
+                         resolver.resolve('OPS/one.xhtml', spine_index=0))
+        self.assertEqual((('OPS/one.xhtml', 2),), resolver.duplicate_members)
+
+    def test_nfc_nfd_names_match_in_both_directions(self):
+        nfd = 'OPS/Cafe\u0301.xhtml'
+        nfc = 'OPS/Caf\u00e9.xhtml'
+        self.assertEqual((nfd, True), EpubResourceResolver([nfd]).resolve(nfc))
+        self.assertEqual((nfc, True), EpubResourceResolver([nfc]).resolve(nfd))
+
+    def test_dotted_capital_i_and_broader_casefold_are_documented(self):
+        # 'İ'.casefold() is 'i' + U+0307, not a plain 'i': unrecovered.
+        self.assertEqual((None, False),
+                         EpubResourceResolver(['OPS/istanbul.xhtml']).resolve(
+                             'OPS/\u0130STANBUL.xhtml'))
+        # casefold also folds ß: one candidate recovers, two still refuse.
+        self.assertEqual(('OPS/Stra\u00dfe.xhtml', True),
+                         EpubResourceResolver(['OPS/Stra\u00dfe.xhtml']).resolve(
+                             'OPS/STRASSE.xhtml'))
+        with self.assertRaises(EpubAmbiguousResourceError):
+            EpubResourceResolver(['OPS/Stra\u00dfe.xhtml',
+                                  'OPS/Strasse.xhtml']).resolve('OPS/STRASSE.xhtml')
 
 
 if __name__ == '__main__':

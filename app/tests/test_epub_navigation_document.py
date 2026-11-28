@@ -323,11 +323,11 @@ class EpubNavigationDocumentTests(unittest.TestCase):
         self.assertNotIn('missing_or_malformed_navigation',
                          [row.get('reason') for row in report['rows']])
 
-    def test_manifest_href_with_invalid_ipv6_authority_does_not_abort_import(self):
+    def test_external_manifest_href_is_skipped_and_a_spine_reference_is_refused(self):
         # #2377: urlsplit('http://[') raises ValueError before the href can be
         # classified as external. An unreferenced manifest item with that href
         # is skipped cleanly; a spine reference to it raises the documented
-        # missing-spine refusal (#2324), never raw "Invalid IPv6 URL".
+        # in-archive-href refusal (#2324), never raw "Invalid IPv6 URL".
         self.assertEqual((None, None), script._resolve_epub_href('book.opf', 'http://['))
 
         def make_archive(spine_xml):
@@ -353,6 +353,7 @@ class EpubNavigationDocumentTests(unittest.TestCase):
             extract(make_archive('<itemref idref="bad"/><itemref idref="one"/>'))
         self.assertIn('spine index 0', str(ctx.exception))
         self.assertIn("'bad'", str(ctx.exception))
+        self.assertIn('has no in-archive href', str(ctx.exception))
         self.assertNotIn('Invalid IPv6', str(ctx.exception))
 
     def test_epub2_properties_in_the_spine_is_still_the_navigation_document(self):
@@ -451,7 +452,7 @@ class NavigationOnlyImportTests(unittest.IsolatedAsyncioTestCase):
                          response.json()['message_key'])
         self.assertEqual(1, extractor.call_count)
 
-    async def test_a_navigation_document_missing_from_the_archive_keeps_the_generic_refusal(self):
+    async def test_a_navigation_document_missing_from_the_archive_refuses_as_a_missing_spine_resource(self):
         # The nav member was never in the archive, so nothing was actually
         # skipped: the refusal names the missing spine resource (#2324), never
         # the navigation-only message.

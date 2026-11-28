@@ -577,6 +577,23 @@ class CaseInsensitiveReadaloudResolutionTests(unittest.TestCase):
         self.assertEqual(2, report['spine_documents'])
         self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
 
+    def test_ambiguous_navigation_target_names_the_navigation_context(self):
+        from epub_package import EpubAmbiguousResourceError
+        raw = _make_source_epub()
+        with zipfile.ZipFile(io.BytesIO(raw)) as source:
+            nav = source.read('OEBPS/nav.xhtml').replace(
+                b'href="ch2.xhtml"', b'href="CH2.XHTML"')
+            ch2 = source.read('OEBPS/ch2.xhtml')
+        raw = _put_member(raw, 'OEBPS/nav.xhtml', nav)
+        raw = _put_member(raw, 'OEBPS/Ch2.xhtml', ch2)
+        raw = _put_member(raw, 'OEBPS/CH2.xhtml', ch2)
+        with self.assertRaises(EpubAmbiguousResourceError) as ctx:
+            get_spine_documents(raw)
+        message = str(ctx.exception)
+        self.assertIn('Ambiguous EPUB navigation target:', message)
+        self.assertNotIn('spine index', message)
+        self.assertEqual(1, ctx.exception.spine_index)
+
     def test_ambiguous_case_match_is_refused_in_readaloud(self):
         from epub_package import EpubAmbiguousResourceError
         with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as src:

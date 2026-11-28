@@ -3,6 +3,7 @@ import os
 from pathlib import PurePosixPath, PureWindowsPath
 import re
 import sys
+import unicodedata
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
@@ -242,56 +243,107 @@ class EpubMissingSpineResourceError(EpubResourceError):
         self.resource = resource
 
 
-def _ambiguous_resource_error(href, candidates, *, spine_index=None):
+def _ambiguous_resource_error(href, candidates, *, spine_index=None, context=None):
     formatted = ', '.join(repr(candidate) for candidate in candidates)
-    if spine_index is not None:
-        message = (f'Ambiguous EPUB resource at spine index {spine_index}: '
-                   f'{href!r} matches [{formatted}]')
+    if context:
+        subject = context
+    elif spine_index is not None:
+        subject = f'resource at spine index {spine_index}'
     else:
-        message = f'Ambiguous EPUB resource: {href!r} matches [{formatted}]'
+        subject = 'resource'
     return EpubAmbiguousResourceError(
-        message, href=href, candidates=candidates, spine_index=spine_index)
+        f'Ambiguous EPUB {subject}: {href!r} matches [{formatted}]',
+        href=href, candidates=candidates, spine_index=spine_index)
+
+
+def epub_resource_key(name):
+    """Return the shared comparison key for an EPUB archive path.
+
+    User-visible archive names are compared as
+    ``unicodedata.normalize("NFC", name).casefold()``, the convention
+    ``script_preflight``, ``speaker_identity`` and ``recall_core`` already use.
+    NFC first means an NFD member (common in archives made on macOS) matches
+    the NFC href the package document usually carries. One shared function
+    keeps the spine, navigation and read-aloud maps from drifting (Rule 15).
+
+    ``str.casefold`` is deliberately broader than "lowercase": it also folds
+    ``ß`` to ``ss`` and compatibility ligatures such as ``ﬁ`` to ``fi``. Those
+    are different names rather than case variants, but a wrong file can never
+    be read because two or more candidates still refuse. A dotted capital I
+    (``'İ'.casefold()`` is ``i`` followed by U+0307) does not match a plain
+    ``i``, so such a member stays unresolved and is refused.
+    """
+    if not isinstance(name, str):
+        return name
+    return unicodedata.normalize('NFC', name).casefold()
+
+
+def get_spine_index_by_key(spine_paths):
+    """Map each spine resource path to its first spine index, by shared key.
+
+    One helper used by text extraction and read-aloud (Rule 15). ``None``
+    entries (a spine idref whose manifest item is unavailable) are skipped;
+    the first occurrence wins, matching the diagnostic use of the map.
+    """
+    index = {}
+    for position, path in enumerate(spine_paths):
+        if path:
+            index.setdefault(epub_resource_key(path), position)
+    return index
 
 
 class EpubResourceResolver:
-    """Resolve EPUB archive paths with one shared exact-then-casefold rule.
+    """Resolve EPUB archive paths with one shared exact-then-key rule.
 
     Shared by text extraction (spine, EPUB 3 nav, EPUB 2 NCX) and read-aloud
     (Rule 15). Order:
     1. Exact archive member path.
-    2. Case-insensitive match on the FULL archive path (never filename-only:
-       a file stored in a different folder stays missing).
+    2. Name match on the FULL archive path using :func:`epub_resource_key`
+       (NFC then casefold; never filename-only: a file stored in a different
+       folder stays missing).
 
     Exactly one candidate at a step selects that member (``recovered=True`` on
-    step 2). Two or more candidates at either step refuses with
-    :class:`EpubAmbiguousResourceError`. Zero candidates returns
-    ``(None, False)``.
+    step 2). Two or more candidates at step 2 refuse with
+    :class:`EpubAmbiguousResourceError`. Identical duplicate member names are
+    not an ambiguity: the caller keeps zipfile's own choice (the last copy),
+    and :attr:`duplicate_members` names them for the extraction report. Zero
+    candidates returns ``(None, False)``.
     """
 
     def __init__(self, archive_names):
         self._exact_counts = {}
-        by_casefold = {}
+        by_key = {}
         for name in archive_names:
             self._exact_counts[name] = self._exact_counts.get(name, 0) + 1
-            by_casefold.setdefault(name.casefold(), []).append(name)
-        self._by_casefold = {
-            key: tuple(sorted(names)) for key, names in by_casefold.items()
+            by_key.setdefault(epub_resource_key(name), set()).add(name)
+        self._by_key = {
+            key: tuple(sorted(names)) for key, names in by_key.items()
         }
 
-    def resolve(self, path, *, spine_index=None):
-        """Return ``(member_name, recovered)``, or ``(None, False)`` if absent."""
+    @property
+    def duplicate_members(self):
+        """Return ``(name, count)`` for archive names stored more than once."""
+        return tuple(sorted(
+            (name, count) for name, count in self._exact_counts.items()
+            if count > 1))
+
+    def resolve(self, path, *, spine_index=None, context=None):
+        """Return ``(member_name, recovered)``, or ``(None, False)`` if absent.
+
+        ``spine_index`` names the real spine context in a refusal. ``context``
+        names a non-spine context (for example ``'navigation target'``) and
+        takes precedence in the message while the spine index stays on the
+        exception for callers; the default message says "resource". Duplicate
+        member names resolve to the exact name without refusing.
+        """
         if not isinstance(path, str) or not path:
             return None, False
-        exact_count = self._exact_counts.get(path, 0)
-        if exact_count == 1:
+        if self._exact_counts.get(path, 0) >= 1:
             return path, False
-        if exact_count > 1:
-            raise _ambiguous_resource_error(
-                path, (path,) * exact_count, spine_index=spine_index)
-        candidates = self._by_casefold.get(path.casefold(), ())
+        candidates = self._by_key.get(epub_resource_key(path), ())
         if len(candidates) == 1:
             return candidates[0], True
         if len(candidates) > 1:
             raise _ambiguous_resource_error(
-                path, candidates, spine_index=spine_index)
+                path, candidates, spine_index=spine_index, context=context)
         return None, False

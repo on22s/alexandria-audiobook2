@@ -44,6 +44,33 @@ class EpubExtractionReport:
             self.row_bytes += size
             self.row_bytes_by_group[group] += size
 
+    def apply_resource_recovery(self, *, context, href, member,
+                                reason='case_insensitive_full_path', **values):
+        """Record one recovery row per ``(href, member)`` with its contexts.
+
+        The same archive member can be resolved from several places (a
+        navigation document that is also a spine entry, or a navigation target
+        that is also a spine chapter). One row with a ``contexts`` list keeps
+        consumer tallies from double-counting it while still naming every
+        context.
+        """
+        for row in self.rows:
+            if (row.get('kind') == 'resource_recovery'
+                    and row.get('href') == href and row.get('member') == member):
+                before = len(json.dumps(row, ensure_ascii=False).encode('utf-8')) + 2
+                contexts = row.setdefault('contexts', [])
+                if context not in contexts:
+                    contexts.append(context)
+                for name, value in values.items():
+                    if value is not None and row.get(name) is None:
+                        row[name] = value
+                after = len(json.dumps(row, ensure_ascii=False).encode('utf-8')) + 2
+                self.row_bytes += after - before
+                self.row_bytes_by_group['detail'] += after - before
+                return
+        self.apply_row('resource_recovery', contexts=[context], href=href,
+                       member=member, reason=reason, **values)
+
     def get_report(self, text):
         content_policy = ('spine_order; style_script_title_not_spoken; '
                           + ('html_hidden_not_spoken; ' if self.html_hidden_omitted else '')
