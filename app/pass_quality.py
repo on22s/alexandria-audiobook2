@@ -1837,17 +1837,23 @@ _MARRIED_WOMAN_TITLES = frozenset({"mrs"})
 # Prediction words the tag does not carry that name a DIFFERENT person from the
 # tag's plain name, so the prefix/suffix identity join must refuse them
 # (#2388 gate 5, variant V6):
-#   - generational words: junior, senior, young, old, little distinguish a son,
-#     an elder or a child from the bare name ("John Vale Junior" is not the
-#     father "John Vale");
-#   - foreign married-woman titles: frau, madame, mme, señora/senora, signora
-#     name the wife, like the English "mrs" handled by _MARRIED_WOMAN_TITLES.
+#   - generational words: junior/jr, senior/sr, ii/iii, elder, minor, young,
+#     old, little distinguish a son, an elder or a child from the bare name
+#     ("John Vale Junior" is not the father "John Vale"); "master" belongs here
+#     too because it names a boy rather than the man;
+#   - foreign married-woman titles: frau, madame, mme, señora/senora, signora,
+#     doña/dona, mademoiselle/mlle, fräulein/fraulein name the wife, like the
+#     English "mrs" handled by _MARRIED_WOMAN_TITLES.
+# Accented and unaccented spellings are both listed because the identity fold
+# keeps a precomposed ñ/ä but drops the same mark when it is decomposed.
 # An extra title that only qualifies the SAME person is deliberately absent:
 # "MARQIS DE GRIERS" against a "De Griers" tag is measured and must keep
 # joining. Keys are compared through _get_title_key (casefold, trailing ".").
 _DIFFERENT_PERSON_EXTRA_WORDS = frozenset({
     "junior", "senior", "young", "old", "little",
+    "jr", "sr", "ii", "iii", "elder", "minor", "master",
     "frau", "madame", "mme", "señora", "senora", "signora",
+    "doña", "dona", "mademoiselle", "mlle", "fräulein", "fraulein",
 })
 
 

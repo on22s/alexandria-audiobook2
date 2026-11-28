@@ -1305,7 +1305,9 @@ class SourceTagTests(unittest.TestCase):
         # prediction carrying a generational or foreign married-woman word.
         # Main contradicts every row below, and variant V6 keeps that verdict
         # by refusing the join when the prediction's extra words are those
-        # markers, at no measured PDNC cost.
+        # markers, at no measured PDNC cost. #2406 adds the common short forms
+        # of both classes (jr/sr, II/III, the elder, minor, master; doña,
+        # mademoiselle/mlle, fräulein, plus senora and signora) to the one list.
         entry = [{'type': 'SPOKEN', 'text': 'Let us go,'}]
         source = '“Let us go,” said John Vale. Ben waited.'
         for label in (
@@ -1313,11 +1315,26 @@ class SourceTagTests(unittest.TestCase):
             'MADAME JOHN VALE',
             'MME JOHN VALE',
             'SEÑORA JOHN VALE',
+            'SENORA JOHN VALE',
+            'SIGNORA JOHN VALE',
             'YOUNG JOHN VALE',
             'JOHN VALE JUNIOR',
+            'JOHN VALE JR',
             'JOHN VALE SENIOR',
+            'JOHN VALE SR',
             'OLD JOHN VALE',
             'LITTLE JOHN VALE',
+            'JOHN VALE II',
+            'JOHN VALE III',
+            'JOHN VALE THE ELDER',
+            'JOHN VALE MINOR',
+            'MASTER JOHN VALE',
+            'DOÑA JOHN VALE',
+            'DONA JOHN VALE',
+            'MADEMOISELLE JOHN VALE',
+            'MLLE JOHN VALE',
+            'FRÄULEIN JOHN VALE',
+            'FRAULEIN JOHN VALE',
         ):
             roster = {label, 'BEN'}
             with self.subTest(label=label):
@@ -1355,6 +1372,47 @@ class SourceTagTests(unittest.TestCase):
                     entry, [{'n': 0, 'speaker': 'LADY JOHN VALE'}],
                     source_text=source, known_names={'LADY JOHN VALE', 'BEN'},
                     tag_evidence={0: evidence})['passed'])
+
+    def test_tag_carrying_the_extra_person_word_still_joins(self):
+        # The negative of the refusing table above: when the tag spells the
+        # same word, the personal words are equal and the join is unchanged
+        # (#2406). "Jr." keeps its period.
+        entry = [{'type': 'SPOKEN', 'text': 'Let us go,'}]
+        for label, tag in (
+            ('JOHN VALE JR', 'said John Vale Jr.'),
+            ('JOHN VALE SR', 'said John Vale Sr.'),
+            ('JOHN VALE II', 'said John Vale II.'),
+            ('JOHN VALE III', 'said John Vale III.'),
+            ('JOHN VALE ELDER', 'said John Vale Elder.'),
+            ('JOHN VALE MINOR', 'said John Vale Minor.'),
+            ('MASTER JOHN VALE', 'said Master John Vale.'),
+            ('DOÑA MARIA', 'said Doña Maria.'),
+            ('DONA MARIA', 'said Dona Maria.'),
+            ('MADEMOISELLE ANNE', 'said Mademoiselle Anne.'),
+            ('MLLE ANNE', 'said Mlle Anne.'),
+            ('FRÄULEIN ANNE', 'said Fräulein Anne.'),
+            ('FRAULEIN ANNE', 'said Fraulein Anne.'),
+            ('SEÑORA ANNE', 'said Señora Anne.'),
+            ('SENORA ANNE', 'said Senora Anne.'),
+            ('SIGNORA ANNE', 'said Signora Anne.'),
+        ):
+            source = f'“Let us go,” {tag} Ben waited.'
+            roster = {label, 'BEN'}
+            with self.subTest(label=label, tag=tag):
+                self.assertEqual({0: label}, get_attribution_tag_evidence(
+                    entry, source, roster))
+                self.assertTrue(validate_attribution(
+                    entry, [{'n': 0, 'speaker': label}],
+                    source_text=source, known_names=roster)['passed'])
+        # "the Elder" cannot reach the join: the tag matcher rejects the
+        # lowercase "the" in the name, so the tag abstains instead. The verdict
+        # is still a pass, and "JOHN VALE ELDER" above covers the word itself.
+        source = '“Let us go,” said John Vale the Elder. Ben waited.'
+        roster = {'JOHN VALE THE ELDER', 'BEN'}
+        self.assertEqual({}, get_attribution_tag_evidence(entry, source, roster))
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'JOHN VALE THE ELDER'}],
+            source_text=source, known_names=roster)['passed'])
 
     def test_non_manner_ly_word_fills_the_adverb_slot(self):
         # _TAG_ADVERB accepts any lowercase -ly word ("Anna family said.").
