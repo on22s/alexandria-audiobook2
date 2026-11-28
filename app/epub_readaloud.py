@@ -55,10 +55,10 @@ from alexandria_alignment import (
     is_html_hidden_attrs,
 )
 from epub_package import (EpubResourceResolver, EpubXmlEncodingError,
-                          get_epub_declaration_refusal,
+                          epub_resource_key, get_epub_declaration_refusal,
                           get_epub_encoding_refusal, get_epub_package,
-                          is_navigation_document, parse_epub_xml,
-                          split_epub_href)
+                          get_spine_index_by_key, is_navigation_document,
+                          parse_epub_xml, split_epub_href)
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -244,18 +244,18 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                                  "media_overlay": item.get('media-overlay'),
                                  "href": href}
         spine = []
-        spine_index_by_casefold = {}
         for idx, itemref in enumerate(spine_itemrefs):
             idref = itemref.get('idref')
             item = manifest.get(idref) if idref else None
             if item is None:
                 raise ValueError("Retained EPUB spine references a missing manifest item.")
-            spine_index_by_casefold.setdefault(item["path"].casefold(), idx)
             spine.append({"idref": idref, "path": item["path"],
                           "declared_path": item["declared_path"],
                           "media_type": item["media_type"],
                           "media_overlay": itemref.get('media-overlay'),
                           "linear": itemref.get('linear') != 'no'})
+        spine_index_by_key = get_spine_index_by_key(
+            item["path"] for item in spine)
         metadata = package.find(namespace + 'metadata')
         title = author = language = None
         if metadata is not None:
@@ -293,8 +293,13 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                             continue
                         base = PurePosixPath(item['path']).parent
                         target = _resolve_uri_path(parsed.path, str(base), "nav href")
+                        # A navigation target is refused with its own real
+                        # context even when it also names a spine entry; the
+                        # spine index stays on the exception for callers.
                         resolved_target, _ = resolver.resolve(
-                            target, spine_index=spine_index_by_casefold.get(target.casefold()))
+                            target, context='navigation target',
+                            spine_index=spine_index_by_key.get(
+                                epub_resource_key(target)))
                         toc.append({"path": resolved_target if resolved_target is not None else target,
                                     "fragment": _decode_uri_fragment(parsed.fragment, "nav href") or None,
                                     "label": label})
@@ -2347,7 +2352,7 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
                 or parsed_href.query):
             raise ValueError("Retained EPUB NCX has an external NCX reference.")
         full = _resolve_uri_path(parsed_href.path, ncx_dir, "NCX href")
-        resolved_full, _ = resolver.resolve(full)
+        resolved_full, _ = resolver.resolve(full, context='navigation target')
         if resolved_full is not None:
             full = resolved_full
         return {"label": label, "href": href, "full": full,
@@ -2397,7 +2402,7 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver):
                 fragment = _decode_uri_fragment(parsed.fragment, "nav href") or None
             except ValueError:
                 continue
-            resolved, recovered = resolver.resolve(target)
+            resolved, recovered = resolver.resolve(target, context='navigation target')
             if recovered and resolved is not None:
                 link.set('href', _nav_links_href(resolved, fragment, nav_dir))
                 changed = True
