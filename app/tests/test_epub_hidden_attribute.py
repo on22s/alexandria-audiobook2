@@ -2012,15 +2012,19 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             extract_epub_text('synthetic.epub', archive_bytes=raw, include_report=True)
 
     def test_a_utf16_html_form_feed_is_not_refused_as_utf32(self):
-        # L1 rev2: HTML permits U+000C (form feed), so a BOM-first UTF-16
+        # L1 rev2: HTML permits C0 controls that XML 1.0 does not (U+000C is
+        # HTML whitespace; U+000B is tolerated too), so a BOM-first UTF-16
         # text/html member that origin/main narrated was refused as UTF-32.
-        # The BOM decides the encoding; the body is not a UTF-32 byte pattern.
-        body = '<p>a\x0cb</p>'
-        chapter = b'\xff\xfe' + ('\t' * 8 + body).encode('utf-16-le')
-        raw = make_epub('', raw_document=chapter, toc_links=[],
-                        media_type='text/html')
-        self.assertIn('a\x0cb', extract_epub_text('synthetic.epub',
-                                                  archive_bytes=raw))
+        # The BOM is decisive: a UTF-16 BOM means the bytes are never UTF-32,
+        # whatever the document contains.
+        for body, expected in (('<p>a\x0cb</p>', 'a\x0cb'),
+                               ('<p>a\x0bb</p>', 'a\x0bb')):
+            with self.subTest(body=body):
+                chapter = b'\xff\xfe' + ('\t' * 8 + body).encode('utf-16-le')
+                raw = make_epub('', raw_document=chapter, toc_links=[],
+                                media_type='text/html')
+                self.assertEqual(expected, extract_epub_text('synthetic.epub',
+                                                             archive_bytes=raw))
 
     def test_a_bomless_utf16_form_feed_is_utf16_text_not_utf32(self):
         # L1 rev2, BOM-less form: no U+0000 and no C0 control other than tab,
