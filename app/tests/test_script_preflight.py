@@ -1382,6 +1382,54 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         latin_three = '"Go home now," she said. "Go home now," he said. "Go home now," they said.'
         self.assertEqual([], self._duplicate_findings(latin_entries, latin_three))
 
+    def test_group_excess_downgrades_to_manual_review(self):
+        """A proven excess below the group's quoted proof stays manual review (#2353 review L2).
+
+        Three source copies of one line, four emissions, but only two of them are
+        quoted in the source. The group has exceeded its capacity, yet the quoted
+        proof does not cover the excess, so the finding must stay review-only.
+        A mutant that makes the proof vacuous turns this blocking.
+        """
+        source = '"Go home," she said. "Then go home and gohome," she said.'
+        entries = [_entry("Go home.", "C0"), _entry("Gohome.", "C1"),
+                   _entry("Then go home and gohome.", "C2"),
+                   _entry("she said.")]
+
+        findings = self._duplicate_findings(entries, source)
+        self.assertEqual(1, len(findings))
+        finding = findings[0]
+        self.assertEqual("manual_review", finding["severity"])
+        self.assertEqual([1, 2, 3], finding["entry_numbers"])
+        self.assertEqual(3, finding["details"]["source_occurrences"])
+        self.assertEqual(4, finding["details"]["all_text_occurrences"])
+        self.assertEqual(2, finding["details"]["output_quotation_occurrences"])
+        self.assertTrue(finding["details"]["rendering_capacity_unknown"])
+
+    def test_disjoint_punctuated_and_fused_copies_share_union_capacity(self):
+        """Capacity is the union of copies each spelling claims, not the max (#2353 review L1).
+
+        The boundary matcher fuses "Now here" (a split matching neither emitted
+        spelling) and refuses "No-where" across its hyphen, while "No where"
+        claims the hyphenated copy. Counting only the boundary matches leaves
+        one capacity for two faithful source copies, so the script false-blocked
+        on a clean main. A third emission must still block.
+        """
+        source = '"Now here," she said. "No-where," he said.'
+        faithful = [_entry("Nowhere.", "C0"), _entry("No where.", "C1")]
+        self.assertEqual([], self._duplicate_findings(faithful, source))
+
+        # Both copies fusable is the control that was already clean.
+        control_source = '"Now here," she said. "No where," he said.'
+        self.assertEqual([], self._duplicate_findings(faithful, control_source))
+
+        # A second emission of one spelling exceeds the two-copy union.
+        extra = faithful + [_entry("No where.", "C2")]
+        findings = self._duplicate_findings(extra, source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
     def test_spelling_variant_of_a_different_line_is_not_summed(self):
         """Variants belonging to distinct lines must never be summed together (#2353)."""
         # Different line content ("Go home" vs "Go home now" / "Come home").
@@ -1398,23 +1446,61 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                               _entry("she said."), _entry("he said.")]
         self.assertEqual([], self._duplicate_findings(punctuated_entries, punctuated_source))
 
-        # When no boundary-insensitive copy exists (only punctuated "Go, home,"),
-        # an unattested "Gohome." is not summed into "Go, home,"'s capacity, but
-        # repeating "Go, home." twice still blocks via the single-needle check.
-        comma_only = '"Go, home," she said.'
+        # Two punctuated copies are two source copies, so two emissions of any
+        # fusable spelling fit their union capacity and stay clean.
+        comma_two = '"Go, home," she said. "Go, home," he said.'
         self.assertEqual([], self._duplicate_findings(
-            [_entry("Go, home.", "C0"), _entry("Gohome.", "C1")], comma_only))
-        comma_dup = self._duplicate_findings(
-            [_entry("Go, home.", "C0"), _entry("Go, home.", "C1"), _entry("Gohome.", "C2")],
-            comma_only)
-        self.assertEqual(1, len(comma_dup))
-        self.assertEqual("blocking", comma_dup[0]["severity"])
+            [_entry("Go, home.", "C0"), _entry("Gohome.", "C1")], comma_two))
 
         # Overlapping carrier tokens ("ab a ba" beside "ab a" and "a ba"):
         # one carrier must not be double-counted across both spellings.
         overlap_source = '"ab a ba." "ab a." "a ba."'
         overlap_entries = [_entry("ab a ba."), _entry("ab a.", "C0"), _entry("a ba.", "C1")]
         self.assertEqual([], self._duplicate_findings(overlap_entries, overlap_source))
+
+    def test_one_punctuated_source_copy_emitted_in_two_spellings_blocks(self):
+        """The #2353 summing also reaches a line with internal punctuation.
+
+        The boundary matcher refuses to fuse across a comma, so this line used
+        to fall back to per-needle checks and miss the duplicate. The primary-key
+        union gives the punctuated copy capacity 1, which the two spellings share.
+        """
+        source = '"Go, home," she said.'
+        findings = self._duplicate_findings(
+            [_entry("Go, home.", "C0"), _entry("Gohome.", "C1")], source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+        # A third emission of either spelling exceeds the one copy.
+        extra = [_entry("Go, home.", "C0"),
+                 _entry("Gohome.", "C1"),
+                 _entry("Go, home.", "C2")]
+        third = self._duplicate_findings(extra, source)
+        self.assertEqual(1, len(third))
+        self.assertEqual("blocking", third[0]["severity"])
+        self.assertEqual(3, third[0]["details"]["all_text_occurrences"])
+
+    def test_zero_capacity_group_keeps_single_needle_checks(self):
+        """A group with no shared source capacity still gets per-needle checks.
+
+        The source writes the digits "20 minutes" once, so neither "Twenty
+        minutes" nor "Twentyminutes" is a primary-key or spelling-independent
+        copy. The fallback must still check each needle: the spelled-number
+        capacity lets two emissions of one spelling block. One emission of each
+        spelling stays clean.
+        """
+        source = '"20 minutes," she said.'
+        clean = [_entry("Twenty minutes.", "C0"), _entry("Twentyminutes.", "C1")]
+        self.assertEqual([], self._duplicate_findings(clean, source))
+
+        repeated = clean + [_entry("Twenty minutes.", "C2")]
+        findings = self._duplicate_findings(repeated, source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
 
     def test_two_characters_saying_the_same_short_line_twice_stays_clean(self):
         """Two legitimate speakers repeating a short line twice do not false-block (#2353)."""

@@ -1589,6 +1589,13 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                    for line, copies in digit_lines.items())
 
     def count_group_nonoverlapping(text, phrase_words):
+        """Count copies of any one phrase, letting no two share a word.
+
+        Spellings of one line in the same carrier overlap ("ab a ba" beside "ab
+        a" and "a ba"), so summing their separate counts would spend one source
+        word twice. Greedy left-to-right selection returns the largest number of
+        non-overlapping copies, which is the most copies the row can prove.
+        """
         words = text.split()
         count = position = 0
         while position < len(words):
@@ -1607,6 +1614,14 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
     def emit_finding(group, capacity, added_capacity, all_emitted,
                      proven_emitted, group_carriers, group_separate,
                      counted_whole_tokens, boundary_claimed):
+        """Append the one finding for a needle or spelling group, if it exceeds capacity.
+
+        Capacity is the number of distinct source copies the group can claim and
+        `all_emitted` the emissions counted against it; no finding is appended
+        when emissions fit, when there is no capacity, or when no carrier and no
+        separate entry emitted the line. A proven excess with unknown rendering
+        is manual review, and a proven excess with proven rendering is blocking.
+        """
         if not capacity or all_emitted <= capacity + added_capacity:
             return
         if not group_carriers and not group_separate:
@@ -1657,7 +1672,14 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             source_spans_truncated=capacity > len(group_spans),
         ))
 
-    def check_single(ident):
+    def emit_single(ident):
+        """Emit the single-needle finding, raising capacity where the source supports it.
+
+        Mutates `match_boundary_copies` (cached across needles) and appends a
+        finding through `emit_finding`. The spelling-independent count is read
+        only when the needle already exceeds its per-view capacity, because it
+        can only raise capacity to the true number of copies.
+        """
         nonlocal match_boundary_copies
         needle = needles[ident]
         capacity = source_counts[ident]
@@ -1715,41 +1737,45 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
 
     for group in spelling_groups.values():
         if len(group) == 1:
-            check_single(group[0])
+            emit_single(group[0])
             continue
         if match_boundary_copies is None:
             match_boundary_copies = _build_boundary_insensitive_matcher(
                 source_text, comparison_text=source_comparison_text)
         capacity, counted_whole_tokens, boundary_claimed = match_boundary_copies(
             needles[group[0]])
+        # Capacity is the UNION of the copies every spelling can claim, not the
+        # boundary-insensitive count alone: a punctuated literal copy ("Now
+        # here," beside "No-where,") sits outside that match while a needle's
+        # own words still occur, and gating this on the primary-key sum would
+        # drop it whenever the two sets are disjoint and the same size (#2353).
+        # The loop only adds contiguous primary-key occurrences that no other
+        # copy has claimed, so it can never count one source copy twice.
+        ensure_source_tokens()
+        claimed = set(boundary_claimed)
+        for ident in group:
+            if not source_counts[ident]:
+                continue
+            phrase = needles[ident].split()
+            length = len(phrase)
+            last = 0
+            for start in source_positions.get(phrase[0], ()):
+                if (start >= last
+                        and source_tokens[start:start + length] == phrase
+                        and not any(index in claimed
+                                    for index in range(start, start + length))):
+                    capacity += 1
+                    claimed.update(range(start, start + length))
+                    last = start + length
+        boundary_claimed = claimed
         if not capacity:
-            # No spelling-independent source copy exists (e.g. punctuation or a
-            # paragraph break separates the tokens), so these needles do not
-            # share a boundary-insensitive capacity.
+            # Neither a spelling-independent copy nor a contiguous primary-key
+            # copy exists (a paragraph break separates the words, or the line
+            # is absent), so these needles do not share any capacity and each
+            # keeps its own single-needle check.
             for ident in group:
-                check_single(ident)
+                emit_single(ident)
             continue
-        if sum(source_counts[i] for i in group) > capacity:
-            # A punctuated literal copy ("Go, home," beside "Gohome,") is a
-            # separate source copy that the boundary matcher refuses to fuse;
-            # count unclaimed primary-key occurrences so it is not double-spent.
-            ensure_source_tokens()
-            claimed = set(boundary_claimed)
-            for ident in group:
-                if not source_counts[ident]:
-                    continue
-                phrase = needles[ident].split()
-                length = len(phrase)
-                last = 0
-                for start in source_positions.get(phrase[0], ()):
-                    if (start >= last
-                            and source_tokens[start:start + length] == phrase
-                            and not any(index in claimed
-                                        for index in range(start, start + length))):
-                        capacity += 1
-                        claimed.update(range(start, start + length))
-                        last = start + length
-            boundary_claimed = claimed
         group_words = {word for i in group for word in needles[i].split()}
         added_capacity = sum(
             count for word, count in expansion_sites if word in group_words)
@@ -1766,10 +1792,11 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     count_group_nonoverlapping(texts[row], [phrase])
                     for phrase in row_phrases)
                 all_emitted += count_group_nonoverlapping(texts[row], row_phrases)
+                # carriers[i] only lists rows longer than needles[i], so every
+                # spelling is eligible; build the list once per row, not once
+                # per quoted part.
+                part_phrases = [needles[i].split() for i in group if row in carriers[i]]
                 for part in quoted[row]:
-                    part_phrases = [
-                        needles[i].split() for i in group
-                        if row in carriers[i] and len(texts[row]) > len(needles[i])]
                     if len(part_phrases) > 1:
                         proven_emitted -= sum(
                             count_group_nonoverlapping(part, [phrase])
