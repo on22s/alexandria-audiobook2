@@ -1302,12 +1302,14 @@ class SourceTagTests(unittest.TestCase):
     def test_longer_prediction_with_a_different_person_word_is_not_joined(self):
         # FINDING 1 (#2388 gate 5). Mirror of the longer-tag guard: an
         # unestablished "said John Vale." tag used to join a LONGER established
-        # prediction carrying a generational or foreign married-woman word.
+        # prediction carrying a generational word or a foreign address title.
         # Main contradicts every row below, and variant V6 keeps that verdict
         # by refusing the join when the prediction's extra words are those
         # markers, at no measured PDNC cost. #2406 adds the common short forms
         # of both classes (jr/sr, II/III, the elder, minor, master; doña,
         # mademoiselle/mlle, fräulein, plus senora and signora) to the one list.
+        # The two decomposed rows prove the NFC fold composes ñ/ä before the
+        # identity key, so the accented entry catches NFD input too.
         entry = [{'type': 'SPOKEN', 'text': 'Let us go,'}]
         source = '“Let us go,” said John Vale. Ben waited.'
         for label in (
@@ -1331,10 +1333,12 @@ class SourceTagTests(unittest.TestCase):
             'MASTER JOHN VALE',
             'DOÑA JOHN VALE',
             'DONA JOHN VALE',
+            'DON\u0303A JOHN VALE',
             'MADEMOISELLE JOHN VALE',
             'MLLE JOHN VALE',
             'FRÄULEIN JOHN VALE',
             'FRAULEIN JOHN VALE',
+            'FRA\u0308ULEIN JOHN VALE',
         ):
             roster = {label, 'BEN'}
             with self.subTest(label=label):
@@ -1386,10 +1390,12 @@ class SourceTagTests(unittest.TestCase):
             ('JOHN VALE ELDER', 'said John Vale Elder.'),
             ('JOHN VALE MINOR', 'said John Vale Minor.'),
             ('MASTER JOHN VALE', 'said Master John Vale.'),
+            ('MARY VALE SR', 'said Mary Vale Sr.'),
             ('DOÑA MARIA', 'said Doña Maria.'),
             ('DONA MARIA', 'said Dona Maria.'),
             ('MADEMOISELLE ANNE', 'said Mademoiselle Anne.'),
             ('MLLE ANNE', 'said Mlle Anne.'),
+            ('MLLE ANNE', 'said Mlle. Anne.'),
             ('FRÄULEIN ANNE', 'said Fräulein Anne.'),
             ('FRAULEIN ANNE', 'said Fraulein Anne.'),
             ('SEÑORA ANNE', 'said Señora Anne.'),
@@ -1404,6 +1410,16 @@ class SourceTagTests(unittest.TestCase):
                 self.assertTrue(validate_attribution(
                     entry, [{'n': 0, 'speaker': label}],
                     source_text=source, known_names=roster)['passed'])
+        # "Sister" is the spelled-out form of the "SR" abbreviation (#2406
+        # L1): the tag strips the title and its evidence keeps the tag's own
+        # spelling, but the join to the established "SR MARY" is restored.
+        source = '“Let us go,” said Sister Mary. Ben waited.'
+        roster = {'SR MARY', 'BEN'}
+        self.assertEqual({0: 'SISTER MARY'},
+                         get_attribution_tag_evidence(entry, source, roster))
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'SR MARY'}],
+            source_text=source, known_names=roster)['passed'])
         # "the Elder" cannot reach the join: the tag matcher rejects the
         # lowercase "the" in the name, so the tag abstains instead. The verdict
         # is still a pass, and "JOHN VALE ELDER" above covers the word itself.
