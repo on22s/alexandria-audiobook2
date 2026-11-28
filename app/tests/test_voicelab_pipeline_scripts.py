@@ -1032,6 +1032,29 @@ class ProfilerEpubNavigationTests(unittest.TestCase):
                 self.assertIn(member, message)
                 self.assertNotIn("\x00", message)
 
+    def test_a_member_with_u0000_is_skipped_with_the_named_refusal(self):
+        # Review 4 L2: the profiler's chapter decode is the shared one, so a
+        # BOM-less UTF-16 member (read as UTF-8) or a UTF-8 member with an
+        # embedded NUL names the U+0000 refusal instead of contributing a
+        # NUL-bearing passage.
+        chapter = "<html><body><p>" + self.paragraph + "</p></body></html>"
+        rows = (
+            ("utf16-le", ("\t" * 8 + chapter).encode("utf-16-le")),
+            ("utf16-be", ("\t" * 8 + chapter).encode("utf-16-be")),
+            ("utf8", chapter.replace("This", "Th\x00is").encode("utf-8")),
+        )
+        for label, data in rows:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp, "book.epub")
+                self.build_epub(path)
+                self._rewrite_member(path, "OEBPS/chapter.xhtml", data)
+                with redirect_stdout(io.StringIO()) as logs:
+                    self.assertEqual("", voice_profiler.extract_epub_passage(str(path)))
+                message = logs.getvalue()
+                self.assertIn("contains U+0000", message)
+                self.assertIn("OEBPS/chapter.xhtml", message)
+                self.assertNotIn("\x00", message)
+
 
 if __name__ == "__main__":
     unittest.main()

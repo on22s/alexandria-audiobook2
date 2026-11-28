@@ -1936,7 +1936,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # L3 rev1: UTF-16 puts a NUL in every second byte, so 16 bytes of
         # leading whitespace make four code-unit strides look exactly like
         # BOM-less UTF-32. Valid UTF-16 that opens a legal XML document is
-        # excluded from the widened detection; nothing here is refused.
+        # excluded from the widened detection, so these bytes are never named
+        # UTF-32. A BOM-first row is read as UTF-16. A BOM-less row has no BOM,
+        # no UTF-16 byte signature and no declaration, so extraction decodes it
+        # as UTF-8 and now refuses the NULs that reading produces (review 4 L2,
+        # never UTF-32).
         template = ('<html xmlns="http://www.w3.org/1999/xhtml"><head>'
                     '<title>T</title></head><body><p>Caf\u00e9.</p></body></html>')
         rows = {
@@ -1954,7 +1958,32 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         }
         for name, doc in rows.items():
             with self.subTest(case=name):
-                self.assertIsInstance(script.get_epub_xhtml_text(doc), str)
+                message = str(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml'))
+                self.assertNotIn('UTF-32', message)
+                if 'no-bom' in name:
+                    self.assertIn('contains U+0000', message)
+                else:
+                    self.assertIsInstance(script.get_epub_xhtml_text(doc), str)
+
+    def test_a_leading_form_feed_in_bomless_utf16_is_still_refused_as_utf32(self):
+        # Review 4 N3: U+000C is tolerated *inside* UTF-16 text (HTML
+        # whitespace), but a document-opening form feed is not XML S, so the
+        # UTF-16 exclusion does not recognise the document and the bytes keep
+        # the UTF-32 refusal. Tolerating it there would reintroduce the
+        # NUL narration #2448 removes. A leading space is still not UTF-32;
+        # it is refused later for the NULs that its UTF-8 reading produces.
+        body = '<p>ab</p>'
+        leading_ff = ('\x0c' * 8 + body).encode('utf-16-le')
+        leading_space = (' ' * 8 + body).encode('utf-16-le')
+        self.assertIn('UTF-32', str(alignment.get_epub_markup_refusal(
+            leading_ff, 'OEBPS/ch1.xhtml')))
+        space_message = str(alignment.get_epub_markup_refusal(
+            leading_space, 'OEBPS/ch1.xhtml'))
+        self.assertNotIn('UTF-32', space_message)
+        self.assertIn('contains U+0000', space_message)
+        # The text rule itself accepts a form feed inside the document.
+        self.assertTrue(alignment._is_utf16_text_character('\x0c'))
 
     def test_a_utf16_document_starting_with_u0000_is_named_not_utf32(self):
         # N2 rev1: such a document is not well-formed XML (U+0000 is not a
@@ -2014,6 +2043,51 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                         ValueError, r'contains U\+0000.*OEBPS/pic\.svg'):
                     _svg_has_text(io.BytesIO(doc), resource='OEBPS/pic.svg')
 
+    def test_a_bomless_utf16_or_utf8_member_with_u0000_is_refused_by_name(self):
+        # L2 rev4: U+0000 is never legal XML, so the shared decode point
+        # refuses any decoded NUL whatever the encoding path. A BOM-less UTF-16
+        # member with leading whitespace has no BOM, no UTF-16 byte signature
+        # and no declaration, so extraction reads it as UTF-8, which yields a
+        # NUL between every character; a UTF-8 member can carry one directly.
+        # Both are the named embedded-NUL refusal, never UTF-32 and never
+        # narration, at every reader.
+        from epub_readaloud import _svg_has_text
+        template = ('<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+                    '<p>Caf\u00e9.</p></body></html>')
+        rows = (
+            ('utf16-le', ('\t' * 8 + template).encode('utf-16-le')),
+            ('utf16-be', ('\t' * 8 + template).encode('utf-16-be')),
+            ('utf8', template.replace('Caf\u00e9', 'C\x00af\u00e9')
+             .encode('utf-8')),
+        )
+        for name, doc in rows:
+            with self.subTest(case=name, site='decision'):
+                message = str(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml'))
+                self.assertIn('contains U+0000', message)
+                self.assertNotIn('UTF-32', message)
+                self.assertNotIn('\x00', message)
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            with self.subTest(case=name, site='extraction'):
+                with self.assertRaisesRegex(
+                        ValueError,
+                        r'contains U\+0000.*OEBPS/ch1\.xhtml') as caught:
+                    extract_epub_text('synthetic.epub', archive_bytes=raw)
+                self.assertNotIn('UTF-32', str(caught.exception))
+            with self.subTest(case=name, site='load_epub'):
+                with self.assertRaisesRegex(
+                        ValueError, r'contains U\+0000.*ch1\.xhtml') as caught:
+                    _load_bytes(raw)
+                self.assertNotIn('UTF-32', str(caught.exception))
+            with self.subTest(case=name, site='readaloud_spine'):
+                with self.assertRaisesRegex(
+                        ValueError, r'contains U\+0000.*OEBPS/ch1\.xhtml'):
+                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+            with self.subTest(case=name, site='svg_probe'):
+                with self.assertRaisesRegex(
+                        ValueError, r'contains U\+0000.*OEBPS/pic\.svg'):
+                    _svg_has_text(io.BytesIO(doc), resource='OEBPS/pic.svg')
+
     def test_the_readaloud_spine_path_names_the_utf32_resource(self):
         # L1 rev1: every Expat reader shares the one decision, so the
         # read-along spine path names UTF-32 instead of "malformed".
@@ -2051,6 +2125,21 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r'spine index 0'):
             extract_epub_text('synthetic.epub', archive_bytes=raw, include_report=True)
 
+    def test_the_extraction_wrapper_does_not_repeat_the_resource_name(self):
+        # Review 4 N5: the shared markup refusal already names the resource,
+        # so the per-spine wrapper must not append it a second time.
+        doc = (b'<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+               b'<p>a\x00b</p></body></html>')
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        with self.assertRaises(ValueError) as caught:
+            extract_epub_text('synthetic.epub', archive_bytes=raw)
+        message = str(caught.exception)
+        self.assertEqual(
+            "Malformed EPUB resource at spine index 0: EPUB resource is not "
+            "well-formed: it contains U+0000, which XML 1.0 does not allow: "
+            "'OEBPS/ch1.xhtml'", message)
+        self.assertEqual(message.count("'OEBPS/ch1.xhtml'"), 1)
+
     def test_a_utf16_html_form_feed_is_not_refused_as_utf32(self):
         # L1 rev2: HTML permits C0 controls that XML 1.0 does not (U+000C is
         # HTML whitespace; U+000B is tolerated too), so a BOM-first UTF-16
@@ -2069,16 +2158,21 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
     def test_a_bomless_utf16_form_feed_is_utf16_text_not_utf32(self):
         # L1 rev2, BOM-less form: no U+0000 and no C0 control other than tab,
         # LF, FF and CR separates UTF-16 text from UTF-32 noise, so the guard
-        # must not name these bytes UTF-32. (Extraction still decodes a
-        # declaration-less BOM-less member as UTF-8, exactly as origin/main
-        # did, so this pins the refusal decision only.)
+        # must not name these bytes UTF-32. Extraction still decodes a
+        # declaration-less BOM-less member as UTF-8 (origin/main's reading),
+        # so the decoded NULs now take the embedded-NUL refusal instead
+        # (review 4 L2); the point here is the *name*.
         body = '<p>a\x0cb</p>'
         for name, chapter in (
                 ('utf16-le', ('\t' * 8 + body).encode('utf-16-le')),
                 ('utf16-be', ('\t' * 8 + body).encode('utf-16-be'))):
             with self.subTest(case=name):
-                self.assertIsNone(
-                    alignment.get_epub_markup_refusal(chapter, 'OEBPS/ch1'))
+                message = str(alignment.get_epub_markup_refusal(
+                    chapter, 'OEBPS/ch1'))
+                self.assertNotIn('UTF-32', message)
+                self.assertIn('contains U+0000', message)
+                with self.assertRaisesRegex(ValueError, r'contains U\+0000'):
+                    script.get_epub_xhtml_text(chapter, resource='OEBPS/ch1')
 
     def test_an_all_supplementary_utf32_document_is_read_as_utf16(self):
         # Disclosed residual of L1 rev2: when every UTF-32 code unit's high
@@ -2429,7 +2523,7 @@ class FuzzRefusalContractTests(unittest.TestCase):
                 self.assertTrue(common.is_expected_epub_extract_value_error(refusal))
                 wrapped = ValueError(
                     "Malformed EPUB resource at spine index 0: "
-                    f"{message} (resource 'OEBPS/ch1.xhtml')")
+                    f"{message}")
                 wrapped.__cause__ = refusal
                 self.assertTrue(common.is_expected_epub_extract_value_error(wrapped))
 
