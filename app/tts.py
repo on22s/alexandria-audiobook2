@@ -322,8 +322,9 @@ def get_voice_alias(entry):
     # (including the narrator fallback) treat it as "none" instead of raising.
     if not isinstance(entry, dict):
         return None
+    from speaker_identity import get_normalized_speaker_label
     alias = entry.get("alias_of") or entry.get("alias")
-    return alias if isinstance(alias, str) and alias.strip() else None
+    return alias if isinstance(alias, str) and get_normalized_speaker_label(alias) else None
 
 
 class VoiceAliasResolutionError(ValueError):

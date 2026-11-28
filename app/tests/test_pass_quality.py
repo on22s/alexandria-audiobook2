@@ -2367,5 +2367,17 @@ class DashDialogueTagSegmenterTests(unittest.TestCase):
         self.assertEqual("skipped:dash_lines", report["quote_gate"])
 
 
+    def test_validate_attribution_rejects_silent_only_speakers_like_whitespace(self):
+        frozen = [{"type": "SPOKEN", "text": "Come inside."}]
+        for label in ("\u00ad", "\u200b", "\u200d", "\u2060", "   "):
+            with self.subTest(label=repr(label)):
+                report = validate_attribution(frozen, [{"n": 0, "speaker": label}])
+                self.assertFalse(report["passed"])
+                self.assertEqual(["spoken_not_named"],
+                                 [f["code"] for f in report["findings"]])
+        valid = validate_attribution(frozen, [{"n": 0, "speaker": "ALICE"}])
+        self.assertTrue(valid["passed"])
+
+
 if __name__ == "__main__":
     unittest.main()

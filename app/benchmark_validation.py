@@ -3,6 +3,7 @@
 import os
 from utils import is_path_inside
 from lora_evidence import get_file_sha256
+from speaker_identity import get_normalized_speaker_label
 
 
 def get_benchmark_file_path(root, name):
@@ -103,6 +104,6 @@ def get_lora_training_entries(entries, sample_count):
 def validate_persona_speakers(speakers):
     """Require at least one speaker before persona discovery or scoring."""
     if (not isinstance(speakers, list) or not speakers
-            or any(not isinstance(speaker, str) or not speaker.strip()
+            or any(not isinstance(speaker, str) or not get_normalized_speaker_label(speaker)
                    for speaker in speakers)):
         raise ValueError("persona speakers must be non-empty strings")

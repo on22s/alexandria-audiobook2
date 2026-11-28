@@ -502,5 +502,24 @@ class SharedRepairIdentityTests(unittest.TestCase):
             self.assertEqual('{}', aliases.read_text())
 
 
+    def test_precomposed_latin_accent_and_plain_spelling_report_split_and_ambiguity(self):
+        # #2378: JOSÉ and Jose now share one identity key. Deliberate vs fallback
+        # selects the deliberate voice; two different deliberate voices fail loud
+        # as ambiguous and are skipped by apply_merges.
+        config = {"JOSÉ": dict(LORA), "Jose": dict(CUSTOM)}
+        splits = find_splits(config, {}, {"JOSÉ": 2, "Jose": 15})
+        self.assertEqual(1, len(splits))
+        self.assertEqual("JOSÉ", splits[0]["winner"])
+        self.assertFalse(splits[0]["ambiguous"])
+        merged = apply_merges(config, splits)
+        self.assertEqual(LORA, merged["Jose"])
+
+        conflicting = {"JOSÉ": dict(LORA), "Jose": dict(LORA_OTHER)}
+        ambiguous = find_splits(conflicting, {}, {"JOSÉ": 10, "Jose": 10})
+        self.assertEqual(1, len(ambiguous))
+        self.assertTrue(ambiguous[0]["ambiguous"])
+        self.assertEqual(conflicting, apply_merges(conflicting, ambiguous))
+
+
 if __name__ == "__main__":
     unittest.main()

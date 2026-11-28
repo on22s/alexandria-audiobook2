@@ -17,10 +17,14 @@ class SpeakerIdentityLookupWorkTests(unittest.TestCase):
         self.assertEqual(before, entries)
         self.assertLessEqual(normalize.call_count, 20 * len(roster))
 
-    def test_roster_identity_collisions_keep_first_match_and_both_fuzzy_candidates(self):
+    def test_roster_identity_collisions_report_ambiguity_and_keep_both_fuzzy_candidates(self):
         result = identity.stabilize_speaker_identities(
             [{'speaker': 'alice', 'text': 'Hi'}, {'speaker': 'Alicee', 'text': 'Hello'}],
             ['A-LICE', 'ALICE'])
-        self.assertEqual('A-LICE', result['entries'][0]['speaker'])
+        self.assertEqual('alice', result['entries'][0]['speaker'])
+        self.assertEqual('alice', result['review'][0]['speaker'])
         self.assertEqual(['A-LICE', 'ALICE'],
                          [item['speaker'] for item in result['review'][0]['candidates']])
+        self.assertEqual('Alicee', result['review'][1]['speaker'])
+        self.assertEqual(['A-LICE', 'ALICE', 'alice'],
+                         [item['speaker'] for item in result['review'][1]['candidates']])

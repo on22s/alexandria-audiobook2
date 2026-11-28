@@ -2007,5 +2007,54 @@ class QuoteContextRescueTests(unittest.TestCase):
                 tp.run_three_pass(None, "m", "".join(chunks), LLMGenParams(segmentation="lexical"), 6000)
 
 
+    def test_keep_exhausted_answer_turns_silent_only_speakers_into_unknown(self):
+        frozen = [{"type": "SPOKEN", "text": "Hello."}]
+        report = {"passed": False,
+                  "findings": [{"code": "spoken_not_named", "entry_number": 1}]}
+        for label in ("\u00ad", "\u200b", "\u200d", "\u2060", "   "):
+            with self.subTest(label=repr(label)):
+                kept = tp.keep_exhausted_answer(
+                    frozen, [{"n": 0, "speaker": label}], report, roster=[])
+                self.assertEqual("UNKNOWN", kept[0]["speaker"])
+        kept_real = tp.keep_exhausted_answer(
+            frozen, [{"n": 0, "speaker": "ALICE"}],
+            {"passed": False,
+             "findings": [{"code": "speaker_not_in_source", "entry_number": 1}]},
+            roster=[])
+        self.assertEqual("ALICE", kept_real[0]["speaker"])
+
+    def test_cast_validation_rejects_silent_only_and_accent_colliding_entries(self):
+        # #2408: silent-character-only cast names are refused like whitespace.
+        for label in ("\u00ad", "\u200b", "\u200d", "\u2060", "   "):
+            with self.subTest(label=repr(label)):
+                with self.assertRaises(ValueError):
+                    tp.get_cast_from_data([{"name": label, "aliases": []}])
+                self.assertEqual(
+                    [],
+                    tp.attested_new_speakers(
+                        [{"speaker": label, "text": "Hello."}], set(), None),
+                )
+        # #2378: two distinct cast members whose keys now collapse fail loud.
+        with self.assertRaisesRegex(ValueError, "duplicate canonical cast name"):
+            tp.get_cast_from_data([
+                {"name": "JOSÉ", "aliases": []},
+                {"name": "JOSE", "aliases": []},
+            ])
+        with self.assertRaisesRegex(ValueError, "cast alias collides with canonical name"):
+            tp.get_cast_from_data([
+                {"name": "JOSÉ", "aliases": []},
+                {"name": "CARLOS", "aliases": ["JOSE"]},
+            ])
+        with self.assertRaisesRegex(ValueError, "duplicate cast alias ownership"):
+            tp.get_cast_from_data([
+                {"name": "ALICE", "aliases": ["JOSÉ"]},
+                {"name": "BOB", "aliases": ["JOSE"]},
+            ])
+        # Same character listing accented and plain spellings as its own alias stays valid.
+        same = tp.get_cast_from_data([{"name": "JOSÉ", "aliases": ["JOSE"]}])
+        self.assertEqual(["JOSÉ"], same["names"])
+        self.assertEqual({"JOSE": "JOSÉ"}, same["alias_to_name"])
+
+
 if __name__ == "__main__":
     unittest.main()
