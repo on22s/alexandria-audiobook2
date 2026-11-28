@@ -2011,6 +2011,73 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r'spine index 0'):
             extract_epub_text('synthetic.epub', archive_bytes=raw, include_report=True)
 
+    def test_a_utf16_html_form_feed_is_not_refused_as_utf32(self):
+        # L1 rev2: HTML permits U+000C (form feed), so a BOM-first UTF-16
+        # text/html member that origin/main narrated was refused as UTF-32.
+        # The BOM decides the encoding; the body is not a UTF-32 byte pattern.
+        body = '<p>a\x0cb</p>'
+        chapter = b'\xff\xfe' + ('\t' * 8 + body).encode('utf-16-le')
+        raw = make_epub('', raw_document=chapter, toc_links=[],
+                        media_type='text/html')
+        self.assertIn('a\x0cb', extract_epub_text('synthetic.epub',
+                                                  archive_bytes=raw))
+
+    def test_a_bomless_utf16_form_feed_is_utf16_text_not_utf32(self):
+        # L1 rev2, BOM-less form: no U+0000 and no C0 control other than tab,
+        # LF, FF and CR separates UTF-16 text from UTF-32 noise, so the guard
+        # must not name these bytes UTF-32. (Extraction still decodes a
+        # declaration-less BOM-less member as UTF-8, exactly as origin/main
+        # did, so this pins the refusal decision only.)
+        body = '<p>a\x0cb</p>'
+        for name, chapter in (
+                ('utf16-le', ('\t' * 8 + body).encode('utf-16-le')),
+                ('utf16-be', ('\t' * 8 + body).encode('utf-16-be'))):
+            with self.subTest(case=name):
+                self.assertIsNone(
+                    alignment.get_epub_markup_refusal(chapter, 'OEBPS/ch1'))
+
+    def test_an_all_supplementary_utf32_document_is_read_as_utf16(self):
+        # Disclosed residual of L1 rev2: when every UTF-32 code unit's high
+        # half is tab, LF, FF or CR, the bytes are also UTF-16 text with no
+        # U+0000 and no forbidden C0 control, so they are not refused as
+        # UTF-32. They are byte-for-byte a UTF-16LE document; extraction
+        # narrates that reading and never a NUL. No such text can be
+        # well-formed XML ('<' followed by whitespace), so the Expat readers
+        # still refuse it as malformed.
+        doc = '\U0009003C\U00090061\U0009003E'.encode('utf-32-le')
+        self.assertIsNone(alignment.get_epub_markup_refusal(doc, 'OEBPS/ch1'))
+        text = extract_epub_text(
+            'synthetic.epub',
+            archive_bytes=make_epub('', raw_document=doc, toc_links=[]))
+        self.assertNotIn('\x00', text)
+        self.assertEqual('<\ta\t>', text.split('\n\n')[-1])
+
+    def test_a_three_nul_prefix_that_is_not_utf32_is_not_named_utf32(self):
+        # N1 rev2: the old three-NUL fallback named UTF-32 for any prefix not
+        # starting with two NULs. UTF-32 is named only for bytes that fit it
+        # (a single UTF-32LE code unit); a NUL-leading prefix keeps the
+        # leading-U+0000 refusal.
+        body = b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Hi</p></body></html>'
+        message = str(alignment.get_epub_markup_refusal(
+            b'\x00A\x00\x00' + body, 'OEBPS/ch1.xhtml'))
+        self.assertNotIn('UTF-32', message)
+        self.assertIn('starts with U+0000', message)
+        # Four bytes that are one UTF-32LE '<' still fit UTF-32.
+        self.assertIn('UTF-32', str(alignment.get_epub_markup_refusal(
+            b'<\x00\x00\x00', 'OEBPS/ch1.xhtml')))
+
+    def test_the_refusals_end_with_a_full_stop_without_a_resource(self):
+        # N4 rev2: no resource name means no trailing colon.
+        utf32 = alignment.get_epub_markup_refusal(
+            '<p>Hi</p>'.encode('utf-32'))
+        self.assertEqual(
+            'EPUB resource is UTF-32 encoded, which EPUB 3.3 does not allow.',
+            str(utf32))
+        leading_nul = alignment.get_epub_markup_refusal(b'\x00\x00\x00<')
+        self.assertEqual(
+            'EPUB resource is not well-formed: it starts with U+0000, which '
+            'XML 1.0 does not allow.', str(leading_nul))
+
 
 class HtmlHiddenReadaloudParityTests(unittest.TestCase):
     def _build_from_extracted_script(self, epub_bytes, *, qwen):

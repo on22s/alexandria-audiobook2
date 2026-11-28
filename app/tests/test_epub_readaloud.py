@@ -399,6 +399,111 @@ class UnknownDeclaredEncodingReaderTests(unittest.TestCase):
                             script_entries=_script_entries())
 
 
+def _add_ncx(archive_bytes, ncx_bytes, *, keep_nav):
+    """Return a copy with an NCX member; drop the nav reader when asked."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as source, \
+            zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as target:
+        for info in source.infolist():
+            if not keep_nav and info.filename == 'OEBPS/nav.xhtml':
+                continue
+            data = source.read(info)
+            if info.filename == 'OEBPS/content.opf':
+                text = data.decode('utf-8')
+                if not keep_nav:
+                    text = text.replace(
+                        '<item id="nav" href="nav.xhtml" '
+                        'media-type="application/xhtml+xml" properties="nav"/>', '')
+                text = text.replace(
+                    '</manifest>',
+                    '<item id="ncx" href="toc.ncx" '
+                    'media-type="application/x-dtbncx+xml"/></manifest>')
+                text = text.replace('<spine>', '<spine toc="ncx">')
+                data = text.encode('utf-8')
+            target.writestr(info, data)
+        target.writestr('OEBPS/toc.ncx', ncx_bytes)
+    return buffer.getvalue()
+
+
+class Utf32MarkupRefusalReaderTests(unittest.TestCase):
+    """#2448 rev2: every reader and the export give one named UTF-32 refusal."""
+
+    def test_a_large_bom_first_utf16_svg_spine_item_exports(self):
+        # BLOCKER rev2: origin/main exported this book (3,543 bytes); the
+        # widened check saw the streaming probe's odd 65,539-byte slice and
+        # refused a legal UTF-16 SVG, aborting the whole export.
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">'
+               + '<g/>' * 40000 + '</svg>')
+        payload = b'\xff\xfe' + ('\t' * 8 + svg).encode('utf-16-le')
+        self.assertGreaterEqual(len(payload), 65539)
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as source, \
+                zipfile.ZipFile(buffer, 'w') as target:
+            for info in source.infolist():
+                data = source.read(info)
+                if info.filename == 'OEBPS/content.opf':
+                    text = data.decode('utf-8')
+                    text = text.replace(
+                        '<item id="cover"',
+                        '<item id="svg1" href="pic.svg" '
+                        'media-type="image/svg+xml"/><item id="cover"')
+                    text = text.replace('<spine>',
+                                        '<spine><itemref idref="svg1"/>')
+                    data = text.encode('utf-8')
+                target.writestr(info, data)
+            target.writestr('OEBPS/pic.svg', payload)
+        built, _report = build_epub_readaloud(
+            retained_epub_bytes=buffer.getvalue(), audio_bytes=b'\xff\xfbx',
+            audio_filename='audiobook.mp3', script_entries=_script_entries())
+        validate_epub_readaloud(built)
+
+    def test_utf32_nav_fails_extraction(self):
+        # L3 rev2 (disclosed): the one named refusal makes a refused member
+        # fail the whole book, including navigation, instead of losing only
+        # the TOC as origin/main did.
+        from routers.script import extract_epub_text
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as archive:
+            nav = archive.read('OEBPS/nav.xhtml')
+        raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml',
+                          nav.decode('utf-8').encode('utf-32'))
+        with self.assertRaisesRegex(
+                ValueError, r"UTF-32.*'OEBPS/nav\.xhtml'"):
+            extract_epub_text('synthetic.epub', archive_bytes=raw)
+
+    def test_utf32_ncx_fails_extraction_and_get_ncx_points(self):
+        # L3/L4 rev2: the NCX reader shares the one decision. origin/main
+        # lost only the TOC (get_ncx_points returned [] where the reader
+        # absorbed the malformed member); now the book fails by name.
+        from routers.script import extract_epub_text
+        ncx = _NCX.decode('utf-8').encode('utf-32')
+        manifest = {'ncx': {'path': 'OEBPS/toc.ncx',
+                            'media_type': 'application/x-dtbncx+xml'}}
+        raw = _add_ncx(_make_source_epub(), ncx, keep_nav=True)
+        with self.assertRaisesRegex(
+                ValueError, r"UTF-32.*'OEBPS/toc\.ncx'"):
+            get_ncx_points(raw, manifest, 'OEBPS/content.opf')
+        # Extraction prefers the nav, so a nav-less book is the NCX path.
+        raw = _add_ncx(_make_source_epub(), ncx, keep_nav=False)
+        with self.assertRaisesRegex(
+                ValueError, r"UTF-32.*'OEBPS/toc\.ncx'"):
+            extract_epub_text('synthetic.epub', archive_bytes=raw)
+
+    def test_validate_epub_readaloud_names_the_utf32_smil(self):
+        # L4 rev2: the SMIL reader shares the one decision. A future
+        # ``except ValueError`` would turn this back into "Built EPUB SMIL is
+        # malformed." and no other test would notice.
+        built, _report = build_epub_readaloud(
+            retained_epub_bytes=_make_source_epub(), audio_bytes=b'\xff\xfbx',
+            audio_filename='audiobook.mp3', script_entries=_script_entries())
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            smil = archive.read('OEBPS/ch1.smil')
+        raw = _put_member(built, 'OEBPS/ch1.smil',
+                          smil.decode('utf-8').encode('utf-32'))
+        with self.assertRaisesRegex(
+                ValueError, r"UTF-32.*'OEBPS/ch1\.smil'"):
+            validate_epub_readaloud(raw)
+
+
 class MalformedHrefReaderTests(unittest.TestCase):
     """#2377 rev2: one unparsable-href rule in every read-aloud resolver."""
 

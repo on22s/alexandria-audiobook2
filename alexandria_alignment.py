@@ -472,39 +472,75 @@ _UTF32_SIGNATURES = (
 # whitespace-heavy text. _decodes_as_utf16_xml removes that ambiguity.
 _UTF32_STRIDE_UNITS = 4
 
+# A slice handed to the guard can end in the middle of a UTF-16 code unit or of
+# a surrogate pair. Three bytes is the most that can be cut: one byte of a code
+# unit, one code unit of a surrogate pair, or both.
+_UTF16_PARTIAL_TRAILING_BYTES = 3
 
-def _is_xml_10_character(character):
-    """Return whether ``character`` is a legal XML 1.0 character."""
+# The only C0 controls that can appear in UTF-16 text that is not UTF-32 noise:
+# tab, LF, form feed (HTML whitespace) and CR.
+_UTF16_TEXT_C0_CHARACTERS = frozenset((0x09, 0x0A, 0x0C, 0x0D))
+
+
+def _is_utf16_text_character(character):
+    """Return whether ``character`` rules out a UTF-32 reading of the bytes.
+
+    UTF-32 decoded as UTF-16 yields U+0000 for every BMP code point and a
+    U+0001..U+0010 control for every supplementary one, so those are the
+    characters that separate UTF-16 text from UTF-32 noise. Other C0 controls
+    are not XML 1.0 characters, but HTML permits them (U+000C is HTML
+    whitespace), and this guard also covers ``text/html`` members that
+    ``origin/main`` narrated.
+    """
     codepoint = ord(character)
-    return (codepoint in (0x9, 0xA, 0xD)
-            or 0x20 <= codepoint <= 0xD7FF
-            or 0xE000 <= codepoint <= 0xFFFD
-            or 0x10000 <= codepoint <= 0x10FFFF)
+    if codepoint == 0x00:
+        return False
+    if codepoint < 0x20 and codepoint not in _UTF16_TEXT_C0_CHARACTERS:
+        return False
+    return True
+
+
+def _decode_utf16_text(raw, encoding):
+    """Decode ``raw`` as UTF-16 text, tolerating a partial trailing unit.
+
+    The streaming SVG probe hands the markup decision a fixed-size slice, so
+    the slice's last code unit can be cut in half, or a surrogate pair can be
+    cut after its first unit. Such a tail is not part of the decision: drop up
+    to :data:`_UTF16_PARTIAL_TRAILING_BYTES` trailing bytes and decode again.
+    Return ``None`` when the bytes are not UTF-16 text in ``encoding``.
+    """
+    for trim in range(_UTF16_PARTIAL_TRAILING_BYTES + 1):
+        candidate = raw[:len(raw) - trim] if trim else raw
+        if len(candidate) % 2:
+            continue
+        try:
+            return candidate.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return None
 
 
 def _decodes_as_utf16_xml(raw):
-    """Return whether ``raw`` is UTF-16 text that can open a legal XML document.
+    """Return whether ``raw`` is UTF-16 markup that opens a legal document.
 
-    A legal XML document opens with optional XML whitespace (and an optional
-    BOM), then ``<``, and contains only XML 1.0 characters. UTF-16 places one
-    NUL in every pair of ASCII characters, which is exactly the zero-byte
-    stride UTF-32 detection looks for, so this check keeps a whitespace-heavy
-    UTF-16 document from being refused. Genuine BOM-less UTF-32 text does not
-    pass: measured on the identity mapping it decodes as UTF-16 to NULs or
-    other characters XML forbids.
+    Markup opens with optional XML whitespace (and an optional BOM), then
+    ``<``. UTF-16 places one NUL in every pair of ASCII characters, which is
+    exactly the zero-byte stride UTF-32 detection looks for, so this check
+    keeps a whitespace-heavy UTF-16 document from being refused. Genuine
+    BOM-less UTF-32 text does not pass: its highest code-unit half decodes as
+    UTF-16 to U+0000 (BMP) or a U+0001..U+0010 control (supplementary), both
+    of which :func:`_is_utf16_text_character` rejects. A partial trailing code
+    unit or surrogate pair is tolerated because the SVG probe passes a slice.
     """
-    if len(raw) % 2:
-        return False
     for encoding in ('utf-16-le', 'utf-16-be'):
-        try:
-            text = raw.decode(encoding)
-        except UnicodeDecodeError:
+        text = _decode_utf16_text(raw, encoding)
+        if text is None:
             continue
         if text.startswith('\ufeff'):
             text = text[1:]
         if not text.lstrip(' \t\r\n').startswith('<'):
             continue
-        if all(_is_xml_10_character(character) for character in text):
+        if all(_is_utf16_text_character(character) for character in text):
             return True
     return False
 
@@ -533,18 +569,31 @@ def _has_utf32_code_unit_stride(raw):
 def _is_utf32_markup(raw):
     """Return whether ``raw`` is UTF-32 markup, which EPUB 3.3 does not allow.
 
-    XML 1.0 appendix F lists the two BOM byte orders and the two unusual
-    octet orders this checks. A BOM-less UTF-32 document instead opens with
-    consecutive four-byte code units whose most significant byte is zero; the
-    first unit may begin with any character (``<``, whitespace or a non-ASCII
-    letter), which the older three-NUL rule missed (#2448). The patterns are
-    checked before UTF-16 because UTF-32LE's BOM (``FF FE 00 00``) begins with
-    UTF-16LE's, and :func:`_decodes_as_utf16_xml` excludes the UTF-16 text
-    whose zero bytes look the same.
+    The four signatures are the four byte orders of a UTF-32 BOM (``FF FE 00
+    00``, ``00 00 FE FF``, ``00 00 FF FE`` and ``FE FF 00 00``). A BOM-first
+    document is then decided by its BOM: ``FF FE`` not followed by ``00 00`` is
+    UTF-16LE, and ``FE FF`` is UTF-16BE unless the four bytes are the ``FE FF 00
+    00`` UTF-32 BOM refused above. That matters for a sliced buffer (the
+    streaming SVG probe), whose odd length would otherwise defeat the UTF-16
+    exclusion below.
+
+    A BOM-less UTF-32 document instead opens with consecutive four-byte code
+    units whose most significant byte is zero; the first unit may begin with
+    any character (``<``, whitespace or a non-ASCII letter), which the older
+    three-NUL rule missed (#2448). XML 1.0 appendix F's unusual-octet-order
+    detection prefixes are not entries here; a document that opens with one is
+    still refused by the leading-U+0000 decision or this code-unit stride. The
+    patterns are checked before UTF-16 because UTF-32LE's BOM (``FF FE 00 00``)
+    begins with UTF-16LE's, and :func:`_decodes_as_utf16_xml` excludes the
+    UTF-16 text whose zero bytes look the same.
     """
     data = bytes(raw)
     if data[:4] in _UTF32_SIGNATURES:
         return True
+    if data[:2] in (b'\xff\xfe', b'\xfe\xff'):
+        # A UTF-16 BOM. Both UTF-32 BOM orders with these prefixes were
+        # refused above, so no byte-order guess is needed here.
+        return False
     if not _has_utf32_code_unit_stride(data):
         return False
     return not _decodes_as_utf16_xml(data)
@@ -552,18 +601,19 @@ def _is_utf32_markup(raw):
 
 def _get_utf32_refusal(resource=None):
     """Return the named refusal for a UTF-32 EPUB markup resource."""
-    label = f' {resource!r}' if resource else ''
-    return EpubMarkupRefusal(
-        'EPUB resource is UTF-32 encoded, which EPUB 3.3 does not allow:'
-        f'{label}')
+    message = 'EPUB resource is UTF-32 encoded, which EPUB 3.3 does not allow'
+    if resource:
+        return EpubMarkupRefusal(f'{message}: {resource!r}')
+    return EpubMarkupRefusal(f'{message}.')
 
 
 def _get_leading_nul_refusal(resource=None):
     """Return the named refusal for markup whose first character is U+0000."""
-    label = f' {resource!r}' if resource else ''
-    return EpubMarkupRefusal(
-        'EPUB resource is not well-formed: it starts with U+0000, which '
-        f'XML 1.0 does not allow:{label}')
+    message = ('EPUB resource is not well-formed: it starts with U+0000, which '
+               'XML 1.0 does not allow')
+    if resource:
+        return EpubMarkupRefusal(f'{message}: {resource!r}')
+    return EpubMarkupRefusal(f'{message}.')
 
 
 def get_epub_markup_refusal(raw, resource=None):
@@ -573,14 +623,16 @@ def get_epub_markup_refusal(raw, resource=None):
     (Rule 15). UTF-32 markup is refused by :func:`_is_utf32_markup`; a
     document that starts with U+0000 is refused separately, because a UTF-16
     document can begin with it while also tripping the old three-NUL byte
-    test. Both are illegal XML, and neither may reach narration (#2448).
+    test. Every three-NUL prefix that does not begin with U+0000 is a single
+    valid UTF-32LE code unit, so UTF-32 is named only for bytes that fit it.
+    Both refusals are illegal XML, and neither may reach narration (#2448).
     """
     data = bytes(raw)
     if _is_utf32_markup(data):
         return _get_utf32_refusal(resource)
     prefix = data[:4]
     if prefix.count(0) >= 3:
-        if prefix[:2] == b'\x00\x00':
+        if prefix[:1] == b'\x00':
             return _get_leading_nul_refusal(resource)
         return _get_utf32_refusal(resource)
     return None
