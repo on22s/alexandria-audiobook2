@@ -1243,7 +1243,9 @@ def _svg_has_text(stream, cancel_check=None, resource=None):
     # 3 N4). The extra bytes only shift the following chunks.
     chunk = stream.read(EPUB_XML_DECL_MAX_BYTES + 3)
     if chunk:
-        refusal = get_epub_markup_refusal(chunk, resource)
+        # ``partial``: this is a bounded slice, so a BOM-less UTF-16 document
+        # cut mid code unit is not truncated input (review 6 NIT-2).
+        refusal = get_epub_markup_refusal(chunk, resource, partial=True)
         if refusal is not None:
             raise refusal
         refusal = get_epub_declaration_refusal(chunk)

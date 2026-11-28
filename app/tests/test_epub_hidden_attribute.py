@@ -19,6 +19,7 @@ import unittest
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 import utils  # noqa: F401  # inserts repo root on sys.path for alexandria_alignment
 import alexandria_alignment as alignment
@@ -2183,6 +2184,68 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     alignment._decode_bomless_utf16_markup_text(doc))
                 self.assertFalse(alignment._decodes_as_utf16_xml(doc))
 
+    def test_load_epub_decodes_each_spine_document_once(self):
+        # Review 6 LOW-1: load_epub's guard read and its hidden scan are the
+        # same decode. It narrates the checked read's text and passes that
+        # text to strip_hidden_xml, so each spine document is decoded once
+        # (handing the bytes to the scan decoded the member a second time).
+        template = ('<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                    '<title>T</title></head><body><p>Caf\u00e9.</p></body></html>')
+        members = (
+            ('utf-8', template.encode('utf-8')),
+            ('bomless-utf-16-le', ('\t' + template).encode('utf-16-le')),
+            ('bomless-utf-16-be', (' ' + template).encode('utf-16-be')),
+            ('declared-utf-8',
+             ('<?xml version="1.0" encoding="utf-8"?>' + template).encode('utf-8')),
+        )
+        for name, chapter in members:
+            with self.subTest(case=name):
+                document = make_epub('', raw_document=chapter, toc_links=[])
+                with mock.patch.object(
+                        alignment, '_decode_epub_markup_text',
+                        wraps=alignment._decode_epub_markup_text) as decode:
+                    text = _load_bytes(document)
+                self.assertIn('Caf\u00e9.', text)
+                self.assertEqual(1, decode.call_count)
+
+    def test_a_truncated_bomless_utf16_member_is_refused_by_name(self):
+        # Review 6 NIT-2: the slice tolerance in _decode_utf16_text must not
+        # silently trim a whole member. A member that only decodes after
+        # dropping its tail (an odd length, or a trailing lone surrogate) is
+        # truncated UTF-16. origin/main narrated NULs from such a chapter at
+        # extraction and refused the read-along as malformed, so no clean
+        # reading is lost by failing loud. A bounded stream slice may still
+        # end mid code unit (``partial``).
+        template = ('<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                    '<title>T</title></head><body><p>Caf\u00e9.</p></body></html>')
+        documents = (
+            ('utf16-le-odd', (('\t' * 8 + template).encode('utf-16-le')) + b'\x00'),
+            ('utf16-be-odd', ((' ' + template).encode('utf-16-be')) + b'\x00'),
+            ('utf16-le-lone-surrogate',
+             (('\t' * 8 + template).encode('utf-16-le')
+              + '\ud800'.encode('utf-16-le', 'surrogatepass'))),
+        )
+        for name, doc in documents:
+            with self.subTest(case=name, site='decision'):
+                message = str(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml'))
+                self.assertIn('truncated UTF-16', message)
+                self.assertIn('OEBPS/ch1.xhtml', message)
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml', partial=True))
+            with self.subTest(case=name, site='extraction'):
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                with self.assertRaisesRegex(ValueError, 'truncated UTF-16'):
+                    extract_epub_text('synthetic.epub', archive_bytes=raw)
+            with self.subTest(case=name, site='load_epub'):
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                with self.assertRaisesRegex(ValueError, 'truncated UTF-16'):
+                    _load_bytes(raw)
+            with self.subTest(case=name, site='readaloud_spine'):
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                with self.assertRaisesRegex(ValueError, 'truncated UTF-16'):
+                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+
     def test_the_readaloud_spine_path_names_the_utf32_resource(self):
         # L1 rev1: every Expat reader shares the one decision, so the
         # read-along spine path names UTF-32 instead of "malformed".
@@ -2595,9 +2658,10 @@ class FuzzRefusalContractTests(unittest.TestCase):
 
     def test_the_utf32_and_nul_refusals_are_expected_values(self):
         # L2 rev1 / review 3 L1: tools/fuzz/_common.py crashes on an
-        # undocumented ValueError. All three named refusals must be accepted at
+        # undocumented ValueError. All four named refusals must be accepted at
         # every site they can reach: the load_epub top level, extraction's top
         # level (a package member), and the per-resource wrapper's cause.
+        # (The truncated-UTF-16 refusal is review 6 NIT-2.)
         import importlib
         common = importlib.import_module('tools.fuzz._common')
         messages = (
@@ -2607,6 +2671,8 @@ class FuzzRefusalContractTests(unittest.TestCase):
             "XML 1.0 does not allow: 'OEBPS/ch1.xhtml'",
             "EPUB resource is not well-formed: it contains U+0000, which "
             "XML 1.0 does not allow: 'OEBPS/ch1.xhtml'",
+            "EPUB resource is truncated UTF-16: its final code unit is "
+            "incomplete: 'OEBPS/ch1.xhtml'",
         )
         for message in messages:
             with self.subTest(message=message):
