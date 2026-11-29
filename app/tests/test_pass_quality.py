@@ -907,6 +907,72 @@ class InchMarkTests(unittest.TestCase):
                                  [repair["code"]
                                   for repair in analysis["repairs"]])
 
+    def test_an_empty_gap_before_a_later_closer_keeps_mains_pairing(self):
+        # Rev4 nit 3: this shape has a later plain closer, so the classifier
+        # used to call the digit mark an inch even though the same `“”` gap
+        # without one abstained. The classifier now abstains on every empty
+        # gap (the bare Polish `„…”` shape), so the analyzer is main's.
+        for source, expected, repairs in [
+                ('„Es ist 6“” breit“ sagte er.',
+                 [('SPOKEN', 'Es ist 6 breit'), ('NARRATOR', 'sagte er.')],
+                 []),
+                ('„Es ist 6“” und 8“ breit“ sagte er.',
+                 [('SPOKEN', 'Es ist 6 und 8'), ('NARRATOR', 'breit'),
+                  ('SPOKEN', 'sagte er.')],
+                 ["inferred_missing_close_quote"])]:
+            with self.subTest(source=source):
+                analysis = analyze_outer_quote_regions(source)
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"])
+                     for row in analysis["regions"]])
+                self.assertEqual(
+                    repairs,
+                    [repair["code"] for repair in analysis["repairs"]])
+
+    def test_a_polish_document_keeps_the_digit_ended_german_close_out(self):
+        # Rev4 low 2 (M_no_polish_convention): the empty-gap abstention runs
+        # before this one, so only a non-empty gap exercises the Polish
+        # convention vote. Five clear Polish pairs plus `„Na 6“.”` keep main's
+        # pairing; dropping the vote splits `Jest dobrze.` off as narration.
+        prefix = ''.join(f'„{letter}” powiedziała. ' for letter in 'ABCDE')
+        source = prefix + '„Na 6“.” Jest dobrze.'
+        analysis = analyze_outer_quote_regions(source)
+        self.assertEqual(
+            [('SPOKEN', 'A powiedziała. B powiedziała. C powiedziała. '
+                        'D powiedziała. E powiedziała. Na 6. Jest dobrze.')],
+            [(row["type"], row["text"]) for row in analysis["regions"]])
+        self.assertEqual(["inferred_missing_close_quote"],
+                         [repair["code"] for repair in analysis["repairs"]])
+
+    def test_a_number_first_speech_keeps_the_digit_ended_close_out(self):
+        # Rev4 low 2 (M_no_measurement_lead): an empty gap is not enough to
+        # exercise the measurement-lead abstention, so this speech uses a
+        # punctuation gap. `„6“.”` measures nothing before the number; with
+        # the abstention dropped the speech closes at `6“` and the narration
+        # starts at the full stop.
+        prefix = ''.join(f'„{letter}“ sagte er. ' for letter in 'ABCDE')
+        source = prefix + '„6“.” he said'
+        analysis = analyze_outer_quote_regions(source)
+        self.assertEqual(
+            [('SPOKEN', '6. he said')],
+            [(row["type"], row["text"]) for row in analysis["regions"]][-1:])
+        self.assertEqual(["inferred_missing_close_quote"],
+                         [repair["code"] for repair in analysis["repairs"]])
+
+    def test_an_opener_shaped_quote_is_not_a_measurement_closer(self):
+        # Rev4 low 2 (M_no_closer_shape): the `“` before `Komm` is shaped like
+        # an English opener (` “Word`), so it cannot close the speech. With
+        # the shape test dropped it becomes the nearest closer, the guard sees
+        # no sentence end before it, and `6“` turns into an inch mark.
+        source = '„Es ist 6“ “Komm. Noch was“ sagte er.'
+        analysis = analyze_outer_quote_regions(source)
+        self.assertEqual(
+            [('SPOKEN', 'Es ist 6'), ('SPOKEN', 'Komm. Noch was sagte er.')],
+            [(row["type"], row["text"]) for row in analysis["regions"]])
+        self.assertEqual(["inferred_missing_close_quote"],
+                         [repair["code"] for repair in analysis["repairs"]])
+
     def test_a_digit_ended_german_speech_with_narration_measurement_is_unchanged(self):
         # L5 (#2463 r1): pre-existing on `main` and deliberately unchanged --
         # the analyzer certifies `breit.` as SPOKEN because the narration `8“`

@@ -845,8 +845,10 @@ _german_high_mark_cache = (None, None)
 
 # A sentence end can be followed by the next speech's opening `“` before the
 # words continue (`„Seite 6“ sagte er. “Komm“, sagte sie.`), with or without a
-# space. The quote may also be the inch lookahead's target itself, so the
-# caller widens the searched slice to include it and one following character.
+# space. When that quote is the inch lookahead's target (`. “Komm` /
+# `.“Komm`) and the same segment closes it later, the caller widens the slice
+# to the target's first following word character: the `\s*\w` tail can need
+# any amount of whitespace there, not a fixed number of characters.
 _SENTENCE_BREAK_MIDSPEECH = re.compile(r"[.!?…]\s*[\"'”’“]?\s*\w")
 
 
@@ -870,8 +872,14 @@ def classify_german_high_marks(text):
         sentence end is recognised whether or not a space follows it (`.`
         directly followed by a word is a common dropped-space defect) and
         whether or not the next speech's opening `“` intervenes
-        (`. “Komm` / `.“Komm`), so a dropped opener never certifies a merge
-        (`„Seite 6“ sagte er. “Komm“, sagte sie.`).
+        (`. “Komm` / `.“Komm`), with any amount of whitespace after that
+        quote (`. “Komm` / `.“  Komm` / `.“\nKomm`), so a dropped opener
+        never certifies a merge (`„Seite 6“ sagte er. “Komm“, sagte sie.`).
+
+        An empty gap before the next `”` (`„Es ist 6“”`) is the bare Polish
+        `„…”` shape, so the mark is never an inch there either and `main`'s
+        ordinary pairing decides (`„Es ist 6“” breit“ sagte er.`), matching
+        `digit_ended_german_speech_closes`.
 
     The lookahead is paragraph-bounded, so a digit-adjacent `“` before a blank
     line never pairs across it; ordinary pairing is not paragraph-bounded
@@ -963,7 +971,29 @@ def classify_german_high_marks(text):
                 target = digit_target
         if target is None:
             return None
-        if _SENTENCE_BREAK_MIDSPEECH.search(text[pos + 1:target + 2]):
+        # A word after the target matters only when the target is the next
+        # speech's dropped opening quote. That is the case when another
+        # closer-shaped `“` later in the same German segment closes the
+        # speech the target opens (`.“Komm` / `.“ Komm`: the trailing `“`
+        # closes `Komm`). When the target is the LAST closer in its segment
+        # it ends the speech, so the word after it is narration
+        # (`„Ein 6“ Brett.“ Dann …`): reading that as "more words after the
+        # sentence end" would suppress a real inch mark.
+        candidates = plain_closers_by_seg.get(
+            (para_of(pos), bisect_right(de_openers, pos)), ())
+        later_closer = bisect_left(candidates, bisect_right(quotes, target))
+        end = target + 2
+        if later_closer < len(candidates):
+            # Include the target and all the whitespace after it, up to and
+            # including the first word character. A fixed offset is either
+            # one character short (`.“  Komm`) or blind to a newline
+            # (`.“\nKomm`); ending at that word shows the whole gap.
+            end = target + 1
+            while end < len(text) and text[end].isspace():
+                end += 1
+            if end < len(text):
+                end += 1
+        if _SENTENCE_BREAK_MIDSPEECH.search(text[pos + 1:end]):
             # A sentence ended and more words followed (possibly behind the
             # opening quote of the next speech): this is narration the source
             # dropped an opener for, not a measurement. main closes here.
@@ -991,7 +1021,13 @@ def classify_german_high_marks(text):
             de_stack.append(pos)
         elif mark == "“":
             after = bisect_right(quotes, pos)
-            if digit_before[pos] and de_stack and inch_mark_close(pos, after):
+            empty_gap = text.startswith("”", pos + 1)
+            if (digit_before[pos] and de_stack
+                    and not empty_gap and inch_mark_close(pos, after)):
+                # An empty gap before the next `”` (`6“”`) is the bare Polish
+                # `„…”` shape, so it abstains exactly as the analyzer's
+                # `digit_ended_german_speech_closes` does; main's ordinary
+                # pairing then keeps the text in the speech (#2463 r4 nit).
                 inches.add(pos)
                 continue
             closer = next_english_mark(pos)
@@ -1098,6 +1134,9 @@ def digit_ended_german_speech_closes(text, position):
       * an empty gap before the `”` (`„Na 6“”`, `„To ma 6“”.`) carries no
         punctuation separating the two closers, so it is also the bare Polish
         `„…”` shape; `main`'s pairing is kept rather than guessed.
+
+    `classify_german_high_marks` abstains on the same empty gap, so the
+    analyzer's inch set never disagrees with this predicate.
 
     Any uncertainty therefore falls back to `main`, which is always safe.
     """
