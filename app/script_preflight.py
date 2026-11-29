@@ -1778,13 +1778,15 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         ensure_source_tokens()
         claimed = set(boundary_claimed)
         for ident in group:
-            if not source_counts[ident]:
-                continue
+            # Run the claim for EVERY spelling, not only the ones whose raw
+            # words occur in the source. A fused spelling ("gohome") has a zero
+            # primary-key count while its normalized words still reach the
+            # space- and hyphen-separated copies, and skipping it would make the
+            # verdict depend on which spelling variant was emitted (#2462).
             # Keep every copy the previous per-spelling claim credited, then
             # add the copies the shared invisible-format-character view credits,
             # so normalizing can only widen coverage: a ZWNJ spelling claims the
-            # hyphen- or space-separated copy of its line, and the verdict no
-            # longer depends on which spelling was emitted (#2462).
+            # hyphen- or space-separated copy of its line.
             phrases = [needles[ident].split()]
             normalized = _format_character_separated(needles[ident]).split()
             if normalized != phrases[0]:

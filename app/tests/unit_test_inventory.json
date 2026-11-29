@@ -15369,6 +15369,7 @@
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_unsegmented_phrase_inside_a_larger_entry_still_blocks"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_unsegmented_reduplication_downgrades_to_manual_review"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_zero_capacity_group_keeps_single_needle_checks"
+    , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_zero_primary_count_spelling_claims_punctuated_copies"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_zwnj_after_space_or_zwsp_is_fusable"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_zwsp_positions_do_not_change_capacity"
     , "tests.test_script_preflight.MixedSourceCyrillicRepairTests.test_source_backed_cyrillic_survives_mixed_prose_but_ocr_and_introductions_stay_guarded"
