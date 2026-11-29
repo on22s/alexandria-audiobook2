@@ -483,13 +483,15 @@ def _boundary_insensitive_key(phrase):
 # is enumerated, not Unicode sentence-break complete: the ellipsis, the
 # fullwidth and halfwidth forms, the Devanagari dandas, the Arabic question mark
 # and Urdu full stop, the interrobang, the reversed question mark and the
-# Ethiopic full stop are listed beside ".", "!" and "?". Greek question mark
-# U+037E is listed too, although NFKC folds it to ";" before the comparison
-# view sees it; the entry keeps the rule honest if the gap is ever inspected
-# before folding.
+# Ethiopic full stop are listed beside ".", "!" and "?".
+#
+# The Greek question mark U+037E is deliberately absent. NFKC folds it to ";"
+# before the comparison view sees it, and ";" is not a sentence end in the
+# spelling key's view, so an entry here can never match a gap: it is inert, and
+# no test could tell it apart from its own removal.
 _SENTENCE_ENDS = frozenset(
     ".!?\u2026\u3002\uff61\uff01\uff1f\u0964\u0965\u061f\u06d4"
-    "\u203d\u2e2e\u1362\u037e")
+    "\u203d\u2e2e\u1362")
 
 
 def _fused_run_gap_joins(gap):
@@ -1037,8 +1039,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             or any(piece != token
                    for piece, token in zip(tokens, source_tokens)))
 
-    def ensure_source_run_gaps():
-        """Whether the gap before each primary-key source token may join a run.
+    def ensure_source_run_gaps_and_paragraphs():
+        """Fill the gap-before-each-token lists: joinable and paragraph-only.
 
         The fused-run pass credits a run of `source_tokens` whose concatenation
         equals the group key, so it needs the gap between each pair of tokens -
@@ -1095,7 +1097,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         nonlocal normalized_source_joinable, normalized_source_paragraphs
         if normalized_source_joinable is not None:
             return
-        ensure_source_run_gaps()
+        ensure_source_run_gaps_and_paragraphs()
         if not source_run_gaps:
             normalized_source_joinable = normalized_source_paragraphs = []
             return
