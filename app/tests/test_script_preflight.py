@@ -1678,6 +1678,151 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 self.assertEqual("blocking", findings[0]["severity"])
                 self.assertEqual(1, findings[0]["details"]["source_occurrences"])
                 self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+        # The interrobang is a sentence end too (gate 3 N1). One source copy
+        # whose only spelling fuses across it is not capacity, so two emitted
+        # spellings cannot become a finding `origin/main` does not make.
+        self.assertEqual([], self._duplicate_findings(entries, '"Now\u203dHere," he said.'))
+        # A paragraph break is never relaxed, even at a key offset where the
+        # emitted line carries its own mark: "Mr." does not make two paragraphs
+        # one line. If the break were credited, the one source copy would look
+        # like a second and these two faithful spellings would block. The last
+        # source also splits a word with a ZWNJ, so the paragraph decision is
+        # mapped across a normalized word view that is not one-to-one.
+        paragraphs = (
+            ('"Mr.\n\nTo-day or to-morrow," she said.',
+             "Mr. Today or tomorrow.", "Mr. Today or to morrow."),
+            ('"Mr. \u200b\n\nTo-day or to-morrow," she said.',
+             "Mr. Today or tomorrow.", "Mr. Today or to morrow."),
+            ('"Mr.\n\nBrown\u200cson, to-day or to-morrow," she said.',
+             "Mr. Brownson today or tomorrow.", "Mr. Brownson today or to morrow."),
+        )
+        for source, first, second in paragraphs:
+            with self.subTest(paragraph=source[1:22]):
+                self.assertEqual([], self._duplicate_findings(
+                    [_entry(first, "C0"), _entry(second, "C1"),
+                     _entry("she said.")], source))
+
+    def test_a_fused_run_crosses_only_the_emitted_lines_own_marks(self):
+        """A sentence mark inside the emitted line does not stop its run (gate 3 B1).
+
+        The line's own period ("Mr.", "Stop.") belongs to every emitted spelling,
+        so the run may cross at that key offset. `origin/main` is clean on all of
+        these; the r5 head blocked them at 1/2 because the sentence rule was
+        decided on the source gap alone. The sentences above still refuse a mark
+        no emitted spelling carries, so `"Now. Here"` never becomes `Nowhere`.
+        """
+        cases = (
+            # The gate's realistic case: Victorian hyphenation, modernized two
+            # ways, with the line's abbreviation in the same spelling.
+            ('"Mr. Brown, to-day or to-morrow," she said. "Mr. Brown, today or tomorrow," he said.',
+             "Mr. Brown, today or tomorrow.", "Mr. Brown, today or to morrow."),
+            # The abbreviation last: the mark is still at the same key offset.
+            ('"To-day or to-morrow, Mr. Brown," she said. "Today or tomorrow, Mr. Brown," he said.',
+             "Today or tomorrow, Mr. Brown.", "Today or to morrow, Mr. Brown."),
+            # A sentence end that is the line's own first word.
+            ('"Stop. To-day or to-morrow," she said. "Stop. Today or tomorrow," he said.',
+             "Stop. Today or tomorrow.", "Stop. Today or to morrow."),
+            # The gate's minimal abbreviation reproducer.
+            ('"Mr. Abcd-ef," she said. "Mr. Ab cd ef," he said.',
+             "Mr. Ab cd ef.", "Mr. Abcdef."),
+        )
+        for source, first, second in cases:
+            with self.subTest(source=source[1:45]):
+                entries = [_entry(first, "C0"), _entry(second, "C1"),
+                           _entry("she said."), _entry("he said.")]
+                self.assertEqual([], self._duplicate_findings(entries, source))
+                findings = self._duplicate_findings(
+                    entries + [_entry(first, "C2")], source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+        # One source copy emitted in the two spellings is still a duplicate.
+        findings = self._duplicate_findings(
+            [_entry("Mr. Brown, today or tomorrow.", "C0"),
+             _entry("Mr. Brown, today or to morrow.", "C1"),
+             _entry("she said.")],
+            '"Mr. Brown, to-day or to-morrow," she said.')
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+        # The offset is measured in key characters, not raw token length: a
+        # ZWNJ inside the word before the line's own period must not move it.
+        findings = self._duplicate_findings(
+            [_entry("Brown\u200cson. Today or tomorrow.", "C0"),
+             _entry("Brown\u200cson. Today or to morrow.", "C1"),
+             _entry("she said.")],
+            '"Brown\u200cson. To-day or to-morrow," she said.')
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+        # The mark may belong to any emitted spelling of the group, not only to
+        # the first one scanned: here only the second spelling keeps the period.
+        findings = self._duplicate_findings(
+            [_entry("Mr Today.", "C0"), _entry("Mr. Tod-ay.", "C1"),
+             _entry("she said.")],
+            '"Mr. To-da-y," she said.')
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_a_coincidental_separator_split_phrase_is_capacity(self):
+        """A same-key phrase split by a comma is capacity, by decision (#2462 low L1).
+
+        `"Nowhere,"` carries the line once, but the two coincidental
+        `Now, here` phrases fuse to the same key, so the group's capacity is
+        three and the three emissions fit. `origin/main` blocks 1/2 here. The
+        union is the decided definition; the gate measured 0 effect on 11,309
+        real injected duplicate shapes, so this accepted behaviour is pinned
+        rather than changed.
+        """
+        source = ('"Nowhere," she said. Now, here we are, he thought. '
+                  'Now, here is the road, he thought.')
+        entries = [_entry("Nowhere.", "C0"), _entry("Nowhere.", "C1"),
+                   _entry("No where.", "C2"), _entry("she said.")]
+        self.assertEqual([], self._duplicate_findings(entries, source))
+
+    def test_a_fused_run_claims_its_source_tokens_once(self):
+        """A credited run also spends its tokens (#2462 low L2, M14).
+
+        `"No-no-no,"` carries two adjacent runs of `no` that each fuse to the
+        emitted key `nono`. Both would be credited if the pass did not add the
+        first span to `claimed`, giving a capacity of two and letting the two
+        emissions through. One unclaimed run is one copy.
+        """
+        findings = self._duplicate_findings(
+            [_entry("Nono.", "C0"), _entry("Non o.", "C1")],
+            '"No-no-no," she said.')
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_capacity_spans_include_the_fused_runs_tokens(self):
+        """Capacity spans are every spent token, not only the boundary claim (#2462 L2).
+
+        The source carries three copies of the line and four emissions exceed
+        them. The fused run credits the hyphen- and comma-split copies, so its
+        tokens must stay in `capacity_claimed`; otherwise their reuse as
+        "unspent support" turns the proven blocking finding into
+        `manual_review`.
+        """
+        source = ('"ta, da\'pepega," she said. "ta-da \u200cpepega," he said. '
+                  '"ta-da\u2060pepega," she said.')
+        findings = self._duplicate_findings(
+            [_entry("Ta-da-pepega.", "C0"), _entry("Ta-da-pepega.", "C1"),
+             _entry("Ta, da, pepega.", "C2"),
+             _entry("Ta\u200cda\u200cpepega.", "C3")], source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(3, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(4, findings[0]["details"]["all_text_occurrences"])
 
     def test_punctuated_copy_kept_for_a_tokenization_no_spelling_matches(self):
         """The raw claim keeps the copy only its own tokenization can reach (#2462).
