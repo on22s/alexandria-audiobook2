@@ -6136,6 +6136,7 @@
   ]
   , "test_epub_hidden_attribute": [
     "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_bom_first_utf16_member_with_u0000_is_refused_by_name"
+    , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_bomless_utf16_control_is_named_for_the_control"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_bomless_utf16_form_feed_is_utf16_text_not_utf32"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_bomless_utf16_member_with_leading_whitespace_reads"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_a_bomless_utf16_or_utf8_member_with_u0000_is_refused_by_name"
@@ -6158,9 +6159,10 @@
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_no_legal_utf8_document_takes_the_bomless_utf16_branch"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_punycode_declaration_with_hidden_markup_matches_origin_main"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_python_only_codecs_are_invalid_declarations"
+    , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_the_bomless_utf16_decision_decodes_the_member_once"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_the_extraction_wrapper_does_not_repeat_the_resource_name"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_the_fallback_is_strict_and_names_the_refused_member"
-    , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_the_readaloud_nav_reader_names_the_utf32_resource"
+    , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_the_readaloud_nav_reader_treats_an_out_of_spine_utf32_nav_as_advisory"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_the_readaloud_spine_path_names_the_utf32_resource"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_the_refusals_end_with_a_full_stop_without_a_resource"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_the_strict_fallback_refusal_names_the_spine_index"
@@ -6313,8 +6315,9 @@
     , "tests.test_epub_readaloud.UnknownDeclaredEncodingReaderTests.test_unreadable_spine_document_declarations_are_malformed"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_bomless_utf16_chapter_exports_like_origin_main"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_large_bom_first_utf16_svg_spine_item_exports"
-    , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_utf32_nav_fails_extraction"
-    , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_utf32_ncx_fails_extraction_and_get_ncx_points"
+    , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_nul_bearing_in_spine_nav_is_still_a_refused_chapter"
+    , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_nul_bearing_or_truncated_advisory_navigation_drops_only_the_toc"
+    , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_utf32_nav_and_ncx_are_advisory_outside_the_spine"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_validate_epub_readaloud_names_the_utf32_smil"
   ]
   , "test_epub_readaloud_conformance": [
@@ -20451,6 +20454,7 @@
     , "tests.test_voicelab_pipeline_scripts.ProfilerCsvParentPreflightTests.test_unwritable_existing_ancestor_fails_without_loading_a_model"
     , "tests.test_voicelab_pipeline_scripts.ProfilerEmptyResponseTests.test_empty_provider_responses_leave_profile_pending_and_fail_actual_cli"
     , "tests.test_voicelab_pipeline_scripts.ProfilerEmptyResponseTests.test_real_describer_cleans_valid_content_and_cli_publishes_both_profiles"
+    , "tests.test_voicelab_pipeline_scripts.ProfilerEpubNavigationTests.test_a_chapter_with_an_unreadable_declaration_is_skipped_alone"
     , "tests.test_voicelab_pipeline_scripts.ProfilerEpubNavigationTests.test_a_legal_bomless_utf16_member_returns_the_passage"
     , "tests.test_voicelab_pipeline_scripts.ProfilerEpubNavigationTests.test_a_member_with_u0000_is_skipped_with_the_named_refusal"
     , "tests.test_voicelab_pipeline_scripts.ProfilerEpubNavigationTests.test_invalid_or_external_navigation_returns_empty_without_reading_unrelated_member"

@@ -109,6 +109,7 @@ from generate_script import LLMGenParams
 from utils import file_lock, is_path_inside
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from alexandria_alignment import (
+    EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
     html_hidden_handling_applies,
@@ -843,7 +844,7 @@ def _resolve_epub_href(base_path, href):
     return path, unquote(parsed.fragment) or None
 
 
-def _get_epub3_toc_entries(zf, manifest, *, report=None):
+def _get_epub3_toc_entries(zf, manifest, *, report=None, spine_paths=()):
     decisions = []
     nav_items = [item for item in manifest.values()
                  if is_navigation_document(item['properties'])]
@@ -851,6 +852,17 @@ def _get_epub3_toc_entries(zf, manifest, *, report=None):
         try:
             # archive admitted by validate_epub_archive.
             root = parse_epub_xml(zf.read(nav_item['path']), nav_item['path'])
+        except EpubMarkupRefusal:
+            # Navigation is advisory outside the spine (#2461's rule): a nav
+            # member the shared decode refuses (a NUL, truncated BOM-less
+            # UTF-16 or UTF-32) loses only the table of contents, exactly as
+            # origin/main lost it for the malformed documents it could not
+            # parse. An in-spine nav document is a chapter, so its refusal
+            # still fails the book (review 7 MEDIUM-1).
+            if nav_item['path'] in spine_paths:
+                raise
+            decisions.append((nav_item['path'], 'missing_or_malformed_navigation'))
+            continue
         except (KeyError, ET.ParseError, EpubXmlEncodingError):
             # An unprocessable encoding declaration is malformed navigation
             # (#2370), not an unhandled import failure.
@@ -881,7 +893,8 @@ def _get_epub3_toc_entries(zf, manifest, *, report=None):
     return [], decisions
 
 
-def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, report=None):
+def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, report=None,
+                           spine_paths=()):
     spine = opf.find(f'.//{opf_ns}spine')
     toc_id = spine.get('toc') if spine is not None else None
     ncx_item = manifest.get(toc_id) if toc_id else None
@@ -893,6 +906,13 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, report=None):
     try:
         # archive admitted by validate_epub_archive.
         root = parse_epub_xml(zf.read(ncx_item['path']), ncx_item['path'])
+    except EpubMarkupRefusal:
+        # Advisory navigation outside the spine (#2461's rule), exactly as for
+        # the EPUB 3 nav above; an NCX document that is a spine chapter still
+        # refuses (review 7 MEDIUM-1).
+        if ncx_item['path'] in spine_paths:
+            raise
+        return [], [(ncx_item['path'], 'missing_or_malformed_navigation')]
     except (KeyError, ET.ParseError, EpubXmlEncodingError):
         # An unprocessable encoding declaration is malformed navigation (#2370).
         return [], [(ncx_item['path'], 'missing_or_malformed_navigation')]
@@ -1081,9 +1101,14 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 spine_ids.append(idref)
 
         # 3. Read EPUB3 navigation, falling back to EPUB2 NCX.
-        toc_entries, navigation = _get_epub3_toc_entries(zf, manifest, report=report)
+        spine_paths = {manifest[item_id]['path'] for item_id in spine_ids
+                       if item_id in manifest}
+        toc_entries, navigation = _get_epub3_toc_entries(
+            zf, manifest, report=report, spine_paths=spine_paths)
         if not toc_entries:
-            toc_entries, fallback = _get_epub2_toc_entries(zf, opf, opf_ns, manifest, report=report)
+            toc_entries, fallback = _get_epub2_toc_entries(
+                zf, opf, opf_ns, manifest, report=report,
+                spine_paths=spine_paths)
             navigation += [(None, 'epub3_unavailable_or_empty_try_epub2')] + fallback
         if report is not None:
             for resource, reason in navigation:

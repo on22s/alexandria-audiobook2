@@ -321,6 +321,9 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     "EPUB resource is UTF-32 encoded",
     "EPUB resource is not well-formed: it starts with U+0000",
     "EPUB resource is not well-formed: it contains U+0000",
+    # A BOM-less UTF-16 member whose real text contains another C0 control is
+    # named for that control (review 7 NIT-D).
+    "EPUB resource is not well-formed: it contains U+",
     "EPUB resource is truncated UTF-16",
 )
 
@@ -338,6 +341,9 @@ _EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES = (
     "EPUB resource is UTF-32 encoded",
     "EPUB resource is not well-formed: it starts with U+0000",
     "EPUB resource is not well-formed: it contains U+0000",
+    # A BOM-less UTF-16 member whose real text contains another C0 control is
+    # named for that control (review 7 NIT-D).
+    "EPUB resource is not well-formed: it contains U+",
     "EPUB resource is truncated UTF-16",
 )
 
@@ -351,6 +357,9 @@ _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     "EPUB resource is UTF-32 encoded",
     "EPUB resource is not well-formed: it starts with U+0000",
     "EPUB resource is not well-formed: it contains U+0000",
+    # A BOM-less UTF-16 member whose real text contains another C0 control is
+    # named for that control (review 7 NIT-D).
+    "EPUB resource is not well-formed: it contains U+",
     "EPUB resource is truncated UTF-16",
 )
 

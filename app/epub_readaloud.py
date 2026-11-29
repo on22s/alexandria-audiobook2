@@ -51,6 +51,7 @@ import xml.etree.ElementTree as ET
 import utils  # inserts the repo root on sys.path for alexandria_alignment users
 from alexandria_alignment import (
     EPUB_XML_DECL_MAX_BYTES,
+    EpubMarkupRefusal,
     get_epub_markup_refusal,
     html_hidden_handling_applies,
     is_html_hidden_attrs,
@@ -250,6 +251,7 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
             author = "".join(creators[0].itertext()).strip() if creators else None
             language = _get_validated_epub_language(metadata)
         toc = []
+        spine_paths = {document["path"] for document in spine}
         for item in manifest.values():
             if is_navigation_document(item['properties']):
                 if item['path'] not in member_index:
@@ -259,6 +261,15 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                     root = parse_epub_xml(_read_archive_member_bounded(
                         archive, item['path'], _get_retained_xml_limit(),
                         member_index=member_index), item['path'])
+                except EpubMarkupRefusal:
+                    # Navigation is advisory outside the spine (#2461's rule):
+                    # a nav member the shared decode refuses loses only the
+                    # table of contents. An in-spine nav document is a
+                    # chapter, so its refusal still fails the export
+                    # (review 7 MEDIUM-1).
+                    if item['path'] in spine_paths:
+                        raise
+                    continue
                 except (ET.ParseError, EpubXmlEncodingError):
                     continue
                 for nav in root.iter():
@@ -2279,7 +2290,7 @@ def _opf_dir(opf_path):
     return '' if parent == '.' else parent
 
 
-def get_ncx_points(archive_bytes, manifest, opf_path):
+def get_ncx_points(archive_bytes, manifest, opf_path, *, spine_paths=()):
     """Return nested NCX toc as [{label, href(path+fragment), children}] or []."""
     ncx_path = None
     for item in manifest.values():
@@ -2297,6 +2308,14 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
     try:
         # size-bounded archive member.
         root = parse_epub_xml(raw, ncx_path)
+    except EpubMarkupRefusal:
+        # Advisory navigation outside the spine (#2461's rule): an NCX the
+        # shared decode refuses drops only the table of contents, as
+        # origin/main did. An NCX that is a spine chapter still refuses
+        # (review 7 MEDIUM-1).
+        if ncx_path in spine_paths:
+            raise
+        return []
     except (ET.ParseError, EpubXmlEncodingError):
         return []
     nav_map = root.find('.//{%s}navMap' % 'http://www.daisy.org/z3986/2005/ncx/')
@@ -2626,7 +2645,9 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                  if is_navigation_document(item.get('properties'))]
     generated_toc_count = None
     if len(nav_items) == 0:
-        points = get_ncx_points(retained_epub_bytes, manifest, opf_path)
+        points = get_ncx_points(
+            retained_epub_bytes, manifest, opf_path,
+            spine_paths={item["path"] for item in spine})
         if not points:
             raise ValueError(
                 "Retained EPUB has no navigation document and no NCX to convert; "

@@ -1051,6 +1051,37 @@ class ProfilerEpubNavigationTests(unittest.TestCase):
                                      voice_profiler.extract_epub_passage(str(path)))
                 self.assertNotIn("U+0000", logs.getvalue())
 
+    def test_a_chapter_with_an_unreadable_declaration_is_skipped_alone(self):
+        # Review 7 LOW-1: one chapter whose unusable declaration names a codec
+        # that cannot read its bytes is extraction's #2368 refusal. The
+        # profiler used to discard the whole book's passage; it now logs the
+        # skipped chapter and keeps sampling the rest, where origin/main
+        # returned a lossy passage for the book.
+        container = ('<container><rootfiles><rootfile full-path="OEBPS/content.opf"/>'
+                     '</rootfiles></container>')
+        items = ''.join(f'<item id="c{n}" href="c{n}.xhtml"/>' for n in range(1, 7))
+        spine = ''.join(f'<itemref idref="c{n}"/>' for n in range(1, 7))
+        opf = f'<package><manifest>{items}</manifest><spine>{spine}</spine></package>'
+        clean = '<html><body><p>' + self.paragraph + '</p></body></html>'
+        broken = ('<?xml version="1.0" encoding="x-bogus"?><html><body><p>Caf'
+                  'é The quick brown fox jumps over the lazy dog.</p></body></html>')
+        expected = ((self.paragraph.strip() + " ") * 3)[:600].strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "book.epub")
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("META-INF/container.xml", container)
+                archive.writestr("OEBPS/content.opf", opf)
+                for number in range(1, 7):
+                    data = (broken.encode("cp1252") if number == 2
+                            else clean.encode("utf-8"))
+                    archive.writestr(f"OEBPS/c{number}.xhtml", data)
+            with redirect_stdout(io.StringIO()) as logs:
+                self.assertEqual(expected, voice_profiler.extract_epub_passage(str(path)))
+            message = logs.getvalue()
+            self.assertIn("skipping EPUB chapter OEBPS/c2.xhtml", message)
+            self.assertIn("unreadable encoding", message)
+            self.assertNotIn("\ufffd", message)
+
     def test_a_member_with_u0000_is_skipped_with_the_named_refusal(self):
         # Review 4 L2: the profiler's chapter decode is the shared one, so a
         # UTF-8 member with an embedded NUL, or a legal BOM-less UTF-16 member

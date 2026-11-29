@@ -2165,6 +2165,54 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 text = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2]
                 self.assertEqual('Caf\u00e9.', text)
 
+    def test_a_bomless_utf16_control_is_named_for_the_control(self):
+        # Review 7 NIT-D: a BOM-less UTF-16 member whose real text contains
+        # U+000B (or another forbidden C0 control) is refused for that
+        # control, not under the "contains U+0000" name that describes the
+        # UTF-8 misreading. origin/main narrated the NULs; the refusal is
+        # unchanged, only its name is now accurate.
+        template = ('<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                    '<title>T</title></head><body><p>a{control}b</p>'
+                    '</body></html>')
+        for label, control, codepoint in (('vt', '\x0b', 'U+000B'),
+                                          ('soh', '\x01', 'U+0001')):
+            doc = ('\t' + template.format(control=control)).encode('utf-16-le')
+            with self.subTest(case=label, site='decision'):
+                message = str(alignment.get_epub_markup_refusal(doc, 'OEBPS/ch1'))
+                self.assertIn(f'contains {codepoint}', message)
+                self.assertNotIn('U+0000', message)
+            with self.subTest(case=label, site='extraction'):
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                with self.assertRaisesRegex(
+                        ValueError,
+                        f'contains U\\+{codepoint[2:]}.*OEBPS/ch1\\.xhtml'):
+                    extract_epub_text('synthetic.epub', archive_bytes=raw)
+
+    def test_the_bomless_utf16_decision_decodes_the_member_once(self):
+        # Review 7 NIT-E: the structural check, the evidence check and the
+        # decode share one member read, so a large BOM-less UTF-16 or UTF-32
+        # member is decoded once per decision instead of two or three times.
+        template = ('<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                    '<title>T</title></head><body><p>Caf\u00e9.</p>'
+                    '</body></html>')
+        documents = (
+            ('bomless-utf16-le', ('\t' + template).encode('utf-16-le'), 1),
+            # The LE attempt decodes but does not open the document, so a BE
+            # member needs the second byte order; the reading is then reused.
+            ('bomless-utf16-be', (' ' + template).encode('utf-16-be'), 2),
+            ('bomless-utf32-le', template.encode('utf-32-le'), 1),
+        )
+        for label, doc, expected in documents:
+            with self.subTest(case=label):
+                with mock.patch.object(
+                        alignment, '_decode_utf16_text',
+                        wraps=alignment._decode_utf16_text) as decode:
+                    try:
+                        alignment._decode_epub_markup_checked(doc, 'OEBPS/ch1')
+                    except alignment.EpubMarkupRefusal:
+                        pass
+                self.assertEqual(expected, decode.call_count)
+
     def test_no_legal_utf8_document_takes_the_bomless_utf16_branch(self):
         # Review 5 B1: the branch requires the first code unit of the UTF-16
         # reading to be XML whitespace or '<', both ASCII, so the second (LE)
@@ -2256,15 +2304,19 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 ValueError, r'UTF-32.*OEBPS/ch1\.xhtml'):
             get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
 
-    def test_the_readaloud_nav_reader_names_the_utf32_resource(self):
+    def test_the_readaloud_nav_reader_treats_an_out_of_spine_utf32_nav_as_advisory(self):
+        # Review 7 MEDIUM-1: the read-along nav reader drops only the table of
+        # contents for a nav the shared decode refuses when that nav is not a
+        # spine document, matching origin/main and #2461's advisory rule.
         nav = ('<html xmlns="http://www.w3.org/1999/xhtml" '
                'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>N</title>'
                '</head><body><nav epub:type="toc"><ol><li>'
                '<a href="ch1.xhtml">Chapter One</a></li></ol></nav>'
                '</body></html>').encode('utf-32')
         raw = make_epub('Body text.', nav_document=nav)
-        with self.assertRaisesRegex(ValueError, r'UTF-32.*OEBPS/nav\.xhtml'):
-            get_spine_documents(raw)
+        bundle = get_spine_documents(raw)
+        self.assertEqual(1, len(bundle[4]))
+        self.assertEqual([], bundle[5]['toc'])
 
     def test_the_strict_fallback_refusal_names_the_spine_index(self):
         # L3 rev2: the #2368 refusal must be wrapped like every other
@@ -2658,10 +2710,11 @@ class FuzzRefusalContractTests(unittest.TestCase):
 
     def test_the_utf32_and_nul_refusals_are_expected_values(self):
         # L2 rev1 / review 3 L1: tools/fuzz/_common.py crashes on an
-        # undocumented ValueError. All four named refusals must be accepted at
-        # every site they can reach: the load_epub top level, extraction's top
+        # undocumented ValueError. Every named refusal must be accepted at
+        # every site it can reach: the load_epub top level, extraction's top
         # level (a package member), and the per-resource wrapper's cause.
-        # (The truncated-UTF-16 refusal is review 6 NIT-2.)
+        # (The truncated-UTF-16 refusal is review 6 NIT-2; the C0-control name
+        # is review 7 NIT-D.)
         import importlib
         common = importlib.import_module('tools.fuzz._common')
         messages = (
@@ -2671,7 +2724,9 @@ class FuzzRefusalContractTests(unittest.TestCase):
             "XML 1.0 does not allow: 'OEBPS/ch1.xhtml'",
             "EPUB resource is not well-formed: it contains U+0000, which "
             "XML 1.0 does not allow: 'OEBPS/ch1.xhtml'",
-            "EPUB resource is truncated UTF-16: its final code unit is "
+            "EPUB resource is not well-formed: it contains U+000B, which "
+            "XML 1.0 does not allow: 'OEBPS/ch1.xhtml'",
+            "EPUB resource is truncated UTF-16: its final character is "
             "incomplete: 'OEBPS/ch1.xhtml'",
         )
         for message in messages:
