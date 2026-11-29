@@ -45,6 +45,16 @@ Limits
   cast canonical, so the alias edge `{"JOSÉ": "ANNA"}` never pulls it into
   `ANNA`; and in `{"AL": "JOSÉ", "JOSE": "BOB"}` the target `JOSÉ` stops the
   walk, so `AL` stays on `JOSÉ` and only `JOSE` reaches `BOB`, exactly as main.
+  Alias membership ("does this spelling already carry an alias decision?")
+  uses the same order (`resolve_alias_source`): a source is followed and stops a
+  name from being a new character, while a target or a project speaker main's key
+  finds is a character of its own, even when a fold-only edge or a human
+  `alias_of` decision names the accented spelling. The human-key guard in
+  `get_safe_alias_proposals` stays deliberately conservative — it refuses a
+  fold-only automatic alias that touches a human decision's folded identity —
+  and the persona path then designs the dropped speaker, so no voice is lost
+  (#2464 r7 B3). A proposal main's key already made (`Jose -> JOSE`) is not
+  refused by that guard; only the fold's own links are.
 - A legacy alias registry may spell one variant with and without an accent when
   the chain still has one target (`{"JOSÉ": "JOSE", "JOSE": "ALICE"}`). The
   graph keeps main's behaviour and resolves the chain; the redundant edge is
@@ -69,14 +79,18 @@ MAX_ALIAS_COUNT = 10000
 MAX_ALIAS_NAME_LENGTH = 1024
 
 
-def get_validated_alias_map(value):
-    """Return a normalized copy of a string-to-string alias registry."""
+def _get_alias_shape_map(value):
+    """Validate shape and normalize strings, without identity conflict rules.
+
+    Automatic proposals are not a human registry: two fold-equal spellings may
+    arrive with different targets, and the caller's own conflict guard drops
+    the ambiguous one instead of refusing the whole run (#2464 r7 B3).
+    """
     if not isinstance(value, dict):
         raise ValueError("alias registry must be an object of string-to-string mappings")
     if len(value) > MAX_ALIAS_COUNT:
         raise ValueError(f"alias registry count exceeds {MAX_ALIAS_COUNT}")
     result = {}
-    groups = {}
     for variant, canonical in value.items():
         if not isinstance(variant, str) or not isinstance(canonical, str):
             raise ValueError("alias registry keys and targets must be strings")
@@ -87,8 +101,16 @@ def get_validated_alias_map(value):
             raise ValueError("alias registry keys and targets must be nonempty")
         if variant in result and result[variant] != canonical:
             raise ValueError(f"alias registry has conflicting targets for '{variant}'")
-        groups.setdefault(_identity_key(variant), []).append((variant, canonical))
         result[variant] = canonical
+    return result
+
+
+def get_validated_alias_map(value):
+    """Return a normalized copy of a string-to-string alias registry."""
+    result = _get_alias_shape_map(value)
+    groups = {}
+    for variant, canonical in result.items():
+        groups.setdefault(_identity_key(variant), []).append((variant, canonical))
     # Main's own conflict rule, per main-key group: two variants main already
     # read as one name may not point at two different identities. This refuses
     # `{"JOSE": "ALICE", "jose": "JOSE"}` (L1) and
@@ -720,7 +742,11 @@ class _AliasResolutionIndex:
       target or cast/roster label stops the walk. Only when main's key finds
       nothing may the folded source index link a fold-only edge. This is what
       keeps a target spelling from being pulled onto a source's edge (B2) and a
-      cast canonical from being pulled through a fold-only alias (B1).
+      cast canonical from being pulled through a fold-only alias (B1). It is
+      also the alias-*membership* answer a caller asks before treating a name
+      as a new character (`generate_personas`' persona filter): a source means
+      the name already has an alias decision, and a project speaker main keeps
+      separate answers None (#2464 r7 B3).
     * `known_names` is the set both answers see: registry sources and targets
       plus every cast/roster label the caller passed.
     """
@@ -792,6 +818,10 @@ def resolve_alias_source(name, mapping, known_names=()):
     finds anything in sources, targets or `known_names`; a target spelling is
     not a source, so the caller sees None and stops instead of following a
     fold-only hop through that target.
+
+    It is also the alias-*membership* answer (`generate_personas`' persona
+    filter): a source means the name already carries an alias decision, while a
+    target or a project speaker main's key finds is its own new character.
     """
     return get_alias_resolution_index(mapping, known_names).get_next_source(name)
 
@@ -960,6 +990,13 @@ def get_resolved_speaker_merge_map(mapping):
 def get_safe_alias_proposals(proposal_maps, roster, existing_aliases=None, flatten=True):
     """Return safe proposals, protecting existing human keys and roots.
 
+    A human decision covers its own main keys outright. A folded collision
+    protects a proposal only when the fold is what made it (the variant and its
+    target do not share main's key), so an accent/case pair main already linked
+    is not refused because some other human root happens to fold onto it
+    (#2464 r7 B3). This guard is a write rule and stays conservative; the
+    persona path designs any speaker it drops.
+
     With flatten=False, retain proposed edges after validating their terminal
     roots so a later locked check can follow intervening human root changes.
     """
@@ -967,11 +1004,29 @@ def get_safe_alias_proposals(proposal_maps, roster, existing_aliases=None, flatt
     human_roots, _ = _get_alias_roots(current, allowed_edge=is_speaker_merge_allowed)
     human_keys = {_identity_key(variant) for variant in current}
     human_keys.update(_identity_key(root) for root in human_roots.values())
+    # Main's own guard, per main key: the spellings a human decision already
+    # covers. The folded guard below is only consulted for a proposal the fold
+    # itself made (`main_key(variant) != main_key(canonical)`), so a main-key
+    # alias such as `Jose -> JOSE` is never refused because a different human
+    # root (`Josè`) shares its folded identity (#2464 r7 B3).
+    human_main_keys = {_main_identity_key(variant) for variant in current}
+    human_main_keys.update(_main_identity_key(root)
+                           for root in human_roots.values())
     choices, conflicts = {}, set()
     for proposals in proposal_maps:
-        for variant, canonical in get_validated_alias_map(proposals).items():
+        # Main-key proposals first: when two spellings of one folded identity
+        # propose the same character, the pair main's key already links is the
+        # one to follow. A fold-only variant must not take the alias from the
+        # exact spelling the script actually used (#2464 r7 B3).
+        ranked = sorted(
+            _get_alias_shape_map(proposals).items(),
+            key=lambda pair: _main_identity_key(pair[0]) != _main_identity_key(pair[1]))
+        for variant, canonical in ranked:
             key = _identity_key(variant)
-            if key in human_keys or key in conflicts:
+            main_key = _main_identity_key(variant)
+            fold_only = main_key != _main_identity_key(canonical)
+            if (main_key in human_main_keys
+                    or (fold_only and key in human_keys) or key in conflicts):
                 continue
             if not is_speaker_merge_allowed(variant, canonical):
                 print(f"  [skip] protected speaker mapping '{variant}' -> '{canonical}'")

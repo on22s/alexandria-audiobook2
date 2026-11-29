@@ -429,6 +429,118 @@ class PersonaManifestShapeTests(unittest.TestCase):
                 self.assertTrue((Path(tmp) / config['ANN']['ref_audio']).is_file())
 
 
+class PersonaFoldFallbackTests(unittest.TestCase):
+    """#2464 r7 B3: a project speaker main keeps separate still gets a persona.
+
+    An existing `JOSÉ -> ANNA` decision must not leave the plain script speaker
+    `JOSE` with neither an alias nor a persona: the human-key guard drops the
+    fold's automatic proposal, and the persona filter must then design JOSE
+    exactly as main did. The result is checked through `tts.get_resolved_speaker`,
+    the exact voice lookup rendering uses.
+    """
+
+    def _run(self, voices, speakers):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        import generate_personas as personas
+        import tts
+        with tempfile.TemporaryDirectory(prefix="aa2-persona-") as root:
+            Path(root, "annotated_script.json").write_text(json.dumps(
+                [{"speaker": speaker, "text": "Yes, I know."} for speaker in speakers],
+                ensure_ascii=False))
+            Path(root, "voice_config.json").write_text(json.dumps(voices, ensure_ascii=False))
+            designed = []
+
+            def preview(_root, _engine, config, speaker, description, ref_text, **kwargs):
+                config[speaker] = {"type": "design", "description": description,
+                                   "ref_text": ref_text, "seed": -1}
+                designed.append(speaker)
+                return True
+
+            with patch.object(personas, "get_runtime_data_dir", return_value=root), \
+                 patch.object(personas, "load_app_config", return_value={}), \
+                 patch.object(personas, "get_active_llm_config",
+                              return_value={"model_name": "fixture",
+                                            "base_url": "http://unused.invalid"}), \
+                 patch.object(personas, "ensure_ideal_settings",
+                              return_value=(False, {"context_length": 4096}, "stub")), \
+                 patch.object(personas, "make_run_client", return_value=object()), \
+                 patch.object(personas, "llm_timeout_seconds", return_value=30), \
+                 patch.object(personas, "TTSEngine"), \
+                 patch.object(personas, "request_persona_with_evidence",
+                              return_value={"description": "A warm, steady voice.",
+                                            "ref_text": "Yes, I know."}), \
+                 patch.object(personas, "_save_generated_preview", side_effect=preview), \
+                 patch.object(personas, "time", "sleep"), \
+                 patch.object(sys, "argv", ["generate_personas.py"]), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                personas.main()
+            saved = json.loads(Path(root, "voice_config.json").read_text())
+            resolved = {speaker: tts.get_resolved_speaker(speaker, saved)
+                        for speaker in speakers}
+            return saved, designed, resolved
+
+    def test_an_existing_alias_does_not_claim_the_plain_spelling(self):
+        for plain in ("JOSE", "JOSÈ", "Josè"):
+            with self.subTest(plain=plain):
+                voices = {"ANNA": {"type": "custom", "voice": "Ryan"},
+                          "JOSÉ": {"alias_of": "ANNA", "seed": -1}}
+                saved, designed, resolved = self._run(voices, [plain])
+                self.assertEqual([plain], designed)
+                self.assertEqual("design", saved[plain]["type"])
+                self.assertNotIn("alias_of", saved[plain])
+                self.assertEqual("ANNA", saved["JOSÉ"]["alias_of"])
+                self.assertEqual(plain, resolved[plain])
+
+    def test_a_main_key_spelling_of_the_alias_source_is_main_not_new(self):
+        # main's own key already reads `José` as `JOSÉ`, so main designs no
+        # persona for it; the fold must not invent one either. The exact voice
+        # lookup then misses the differently-cased key, exactly as on main.
+        voices = {"ANNA": {"type": "custom", "voice": "Ryan"},
+                  "JOSÉ": {"alias_of": "ANNA", "seed": -1}}
+        _saved, designed, resolved = self._run(voices, ["José"])
+        self.assertEqual([], designed)
+        self.assertEqual("José", resolved["José"])
+
+    def test_both_spellings_present_keeps_the_alias_and_designs_the_plain_one(self):
+        voices = {"ANNA": {"type": "custom", "voice": "Ryan"},
+                  "JOSÉ": {"alias_of": "ANNA", "seed": -1}}
+        saved, designed, resolved = self._run(voices, ["JOSÉ", "JOSE"])
+        self.assertEqual(["JOSE"], designed)
+        self.assertEqual("ANNA", resolved["JOSÉ"])
+        self.assertEqual("JOSE", resolved["JOSE"])
+        self.assertEqual("ANNA", saved["JOSÉ"]["alias_of"])
+
+    def test_a_true_explicit_alias_is_still_excluded(self):
+        voices = {"ANNA": {"type": "custom", "voice": "Ryan"},
+                  "JOSE": {"alias_of": "ANNA", "seed": -1}}
+        saved, designed, resolved = self._run(voices, ["JOSE"])
+        self.assertEqual([], designed)
+        self.assertEqual("ANNA", resolved["JOSE"])
+        self.assertEqual("ANNA", saved["JOSE"]["alias_of"])
+
+    def test_multiword_and_mixed_case_plain_spellings_get_mains_personas(self):
+        voices = {"ANNA": {"type": "custom", "voice": "Ryan"},
+                  "MARÍA": {"alias_of": "ANNA", "seed": -1}}
+        saved, designed, resolved = self._run(voices, ["MARIA", "Maria"])
+        self.assertEqual(["MARIA", "Maria"], designed)
+        for plain in ("MARIA", "Maria"):
+            self.assertEqual("design", saved[plain]["type"])
+            self.assertEqual(plain, resolved[plain])
+
+    def test_the_fold_still_merges_when_no_human_alias_exists(self):
+        # The positive control for the fold itself: without a human decision on
+        # the accented spelling the #2378 merge is the intended behaviour, and
+        # JOSE receives JOSÉ's voice through the exact lookup.
+        voices = {"ANNA": {"type": "custom", "voice": "Ryan"},
+                  "JOSÉ": {"type": "custom", "voice": "Eric"}}
+        saved, designed, resolved = self._run(voices, ["JOSE"])
+        self.assertEqual([], designed)
+        self.assertEqual("JOSÉ", saved["JOSE"]["alias_of"])
+        self.assertEqual("JOSÉ", resolved["JOSE"])
+
+
 class PersonaPersistenceExitTests(unittest.TestCase):
     def test_actual_cli_exits_nonzero_when_cast_save_fails_in_both_modes(self):
         import subprocess
