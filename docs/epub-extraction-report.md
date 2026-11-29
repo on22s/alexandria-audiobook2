@@ -147,6 +147,17 @@ Read-aloud keeps refusing an ambiguous navigation target (it already failed
 those builds on main) and names it `navigation target`, not a spine index; an
 ambiguous EPUB 3 nav document or EPUB 2 NCX names `navigation document`.
 
+Read-aloud does **not** share extraction's non-text exception. `get_spine_documents`
+refuses a missing non-navigation spine resource of any media type with
+`Missing EPUB spine resource at spine index N: '<declared>' is not in the
+archive`. `main` also refused those builds, later and with a generic message
+(`Built EPUB manifest references a missing file`, or `Spine document is
+missing` for a text item), so the outcome is unchanged while the message and the
+point of refusal differ. A unique case-variant member is recovered and now
+builds where `main` refused. Extraction keeps importing the same missing
+non-text entry as `non_html_resource`, as described above; each reader's limit
+is stated here once.
+
 ### Resource recovery rows
 
 `resource_recovery` records one row per `(href, member)` pair, not per place

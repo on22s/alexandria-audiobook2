@@ -282,9 +282,13 @@ def _ambiguous_resource_error(href, candidates, *, spine_index=None, context=Non
     else:
         subject = 'resource'
     if shared_with:
-        others = ', '.join(repr(other) for other in shared_with)
-        message = (f'Ambiguous EPUB {subject}: {href!r} and {others} '
-                   f'both match [{formatted}]')
+        # Name every declared path that folds onto this member, so the wording
+        # reads correctly for two items ("'A' and 'B' both match") and for
+        # three or more ("'A', 'B' and 'C' all match").
+        names = [repr(href)] + [repr(other) for other in shared_with]
+        listed = ', '.join(names[:-1]) + f' and {names[-1]}'
+        message = (f'Ambiguous EPUB {subject}: {listed} '
+                   f'{"both" if len(names) == 2 else "all"} match [{formatted}]')
     else:
         message = f'Ambiguous EPUB {subject}: {href!r} matches [{formatted}]'
     return EpubAmbiguousResourceError(
@@ -328,6 +332,19 @@ def get_spine_index_by_key(spine_paths):
         if path:
             index.setdefault(epub_resource_key(path), position)
     return index
+
+
+def declared_manifest_paths(manifest):
+    """Return the archive paths every manifest item declares, in item order.
+
+    The one derivation of ``declared_paths`` for :class:`EpubResourceResolver`
+    (Rule 15). Text extraction stores the declared path in ``path``; read-aloud
+    stores the resolved member in ``path`` and the declared path in
+    ``declared_path``. Both shapes name the same set, so a resolver built by
+    any reader bans the same cross-item recoveries.
+    """
+    return [item.get('declared_path') or item['path']
+            for item in manifest.values()]
 
 
 class EpubResourceResolver:
