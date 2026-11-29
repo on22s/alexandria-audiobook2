@@ -50,13 +50,10 @@ app/env/bin/python tools/fuzz/fuzz_epub_raw.py /path/to/crash-artifact
 The harnesses ignore only exceptions that the fuzzed production code documents
 as malformed-input refusals; everything else crashes the run:
 
-- **Known library bugs** are matched by the throwing function's source file and
-  function name plus the exception type. The one remaining exemption is
-  **#2371** (`ebooklib._parse_nav` `IndexError` on a multi-token/non-TOC
-  `<nav>`). The #2367, #2368, #2370, #2375 and #2377 exemptions were retired
-  with their fixes (PR #2438): a recurrence now crashes the harness instead of
-  being reported as a known bug. `ValueError` is never caught wholesale; the
-  EPUB harnesses accept only the documented message prefixes from
+- The #2367, #2368, #2370, #2375, and #2377 exemptions were retired in #2438.
+  The multi-token navigation fix retires the #2371 exemption. A recurrence now
+  fails the harness.
+- **`ValueError` refusals** are scoped to the documented message prefixes from
   `validate_epub_archive`, `get_epub_package`, `decode_epub_markup` and
   `extract_epub_text` (including the `#2375` malformed-package refusals and the
   `#2368` strict-UTF-8 fallback refusal), plus the stdlib `zipfile`

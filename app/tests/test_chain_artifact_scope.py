@@ -123,6 +123,10 @@ class ArtifactScopeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='replay scope ') as tmp:
             root=Path(tmp);folder=self.prepare(root)
             app=root/'app/experiments';app.mkdir(parents=True)
+            # Regular package so it shadows the real app/experiments when the
+            # chain inherits the verifier's absolute PYTHONPATH; otherwise
+            # replay_artifact imports the real module and sees zero producers.
+            (app/'__init__.py').write_text('')
             interpreter=root/'app/env/bin/python';interpreter.parent.mkdir(parents=True);interpreter.symlink_to(sys.executable)
             shutil.copyfile(LIB.parents[2]/'app/experiments/replay_artifact.py',app/'replay_artifact.py')
             current=folder/'current[1]*?.json'
