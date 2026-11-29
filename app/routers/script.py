@@ -1224,18 +1224,27 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     f'Missing EPUB spine resource at spine index {spine_index}: '
                     f'manifest item {item_id!r} {reason}',
                     spine_index=spine_index, item_id=item_id, resource=None)
+            # One canonical media-type value drives both spine admission
+            # and the strict-XML dispatch below (RFC 6838 sec. 4.2: MIME
+            # type/subtype is case-insensitive). Parameters are stripped
+            # from the value, never searched for HTML classification.
+            media_type = item['media_type'].split(';', 1)[0].strip().lower()
+            declared_href = item['path']
             # The EPUB 3 navigation document is a table of contents, not
             # story text. Read-aloud already skips the whole document, so
             # extraction skips it too (either one skipping only part would
             # make the two disagree about what text the book contains).
-            if is_navigation_document(item['properties']):
+            # Only an (X)HTML document can be the navigation document: a
+            # non-HTML item that also declares properties="nav" is not a
+            # table of contents and follows the non-text spine exception
+            # below (it must keep importing, as before #2324/#2325).
+            if 'html' in media_type and is_navigation_document(item['properties']):
                 # A nav item whose member is absent is still a missing
                 # resource (#2324); the deliberate skip must not hide that.
                 # An ambiguous nav document that is itself a spine entry is
                 # also a spine resource: it aborts here, naming the spine
                 # index, even though navigation ambiguity outside the spine
                 # is advisory.
-                declared_href = item['path']
                 member, recovered = resolver.resolve(declared_href, spine_index=spine_index)
                 if member is None:
                     raise EpubMissingSpineResourceError(
@@ -1256,12 +1265,6 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                                      resource=member, reason='navigation_document',
                                      **recovery_fields)
                 continue
-            # One canonical media-type value drives both spine admission
-            # and the strict-XML dispatch below (RFC 6838 sec. 4.2: MIME
-            # type/subtype is case-insensitive). Parameters are stripped
-            # from the value, never searched for HTML classification.
-            media_type = item['media_type'].split(';', 1)[0].strip().lower()
-            declared_href = item['path']
             if 'html' not in media_type:
                 # A deliberately non-text entry is never read. Resolve it so a
                 # case-recovered image reports `non_html_resource` against the
