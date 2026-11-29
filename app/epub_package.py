@@ -16,6 +16,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from alexandria_alignment import (get_epub_declared_encoding,
+                                  get_epub_markup_refusal,
                                   is_unusable_epub_codec)
 
 # EPUB 3 calls manifest `properties` a space-separated list; XML separates the
@@ -38,9 +39,27 @@ _XML_WHITESPACE = re.compile(r'[ \t\n\f\r]+')
 # an unfixed declaration class must not be mistaken for one.
 _EXPAT_MULTIBYTE_REFUSAL = 'multi-byte encodings are not supported'
 
+# ``xml.parsers.expat`` code 17 is ``XML_ERROR_XML_DECL``: a declaration that is
+# not at the start of the document. Expat raises it for a declaration after a
+# leading processing instruction, comment or DOCTYPE, all of which make the
+# document malformed; it becomes the named refusal rather than a bare
+# ParseError (#2452). A syntactically malformed declaration is code 30, not
+# this one, so the message below is exact.
+_XML_DECL_ERROR = 17
+
+# What code 17 means. The declaration is present and may name a perfectly valid
+# codec; the fault is its position, so it must not be reported as an unknown
+# encoding (review 3 N5).
+_MISPLACED_DECLARATION = 'XML declaration is not at the start of the document'
+
 
 class EpubXmlEncodingError(ValueError):
-    """An XML declaration Expat cannot process for this EPUB resource."""
+    """An XML declaration Expat cannot process for this EPUB resource.
+
+    Covers both an encoding Expat cannot honour and a declaration that is not
+    at the start of the document (see :data:`_MISPLACED_DECLARATION`): callers
+    catch one class for both, so the same reader-level handler still applies.
+    """
 
 
 def is_epub_encoding_refusal(error):
@@ -75,7 +94,7 @@ def get_epub_declaration_refusal(raw):
     SVG probe (Rule 15): both ask :func:`alexandria_alignment.is_unusable_epub_codec`
     about the declaration bytes Expat itself reads. The declaration is read to
     its closing ``?>`` (bounded by
-    :data:`alexandria_alignment._EPUB_XML_DECL_MAX_BYTES`), so padding before
+    :data:`alexandria_alignment.EPUB_XML_DECL_MAX_BYTES`), so padding before
     ``encoding=`` cannot hide a codec; a declaration still unterminated at the
     cap is refused as malformed. ``None`` means the declaration is usable or
     absent.
@@ -90,25 +109,40 @@ def get_epub_declaration_refusal(raw):
     return None
 
 
-def parse_epub_xml(raw):
+def parse_epub_xml(raw, resource=None):
     """Parse bounded EPUB XML with the one encoding-refusal decision (Rule 15).
 
-    The declaration's codec name is classified by
-    :func:`alexandria_alignment.is_unusable_epub_codec` - the same rule
+    UTF-32 markup is refused by
+    :func:`alexandria_alignment.get_epub_markup_refusal` before Expat sees it,
+    so the container, OPF, navigation, NCX and read-aloud spine readers name
+    the same UTF-32 refusal as extraction and ``load_epub`` instead of
+    reporting "malformed" (#2448). The declaration's codec name is classified
+    by :func:`alexandria_alignment.is_unusable_epub_codec` - the same rule
     :func:`alexandria_alignment.decode_epub_markup` applies to a chapter - so a
     declaration Expat would hand to Python (``punycode``, ``idna``,
     ``undefined``) is refused before it can raise raw codec text. The two
     Expat refusal classes that remain become :class:`EpubXmlEncodingError`, so
     every caller maps it to the same documented refusal or fallback per reader
-    (#2370, #2375). ``raw`` is read by the caller, so the member read stays
-    size-bounded.
+    (#2370, #2375). A declaration that is not at the start of the document -
+    after a processing instruction, comment or DOCTYPE - is malformed XML;
+    Expat reports that as ``XML_ERROR_XML_DECL`` and it takes the same named
+    refusal, whose message names the real fault instead of a codec
+    (#2452, review 3 N5). ``raw`` is read by the caller, so the member read
+    stays size-bounded; ``resource`` names the member in a refusal.
     """
+    refusal = get_epub_markup_refusal(raw, resource)
+    if refusal is not None:
+        raise refusal
     refusal = get_epub_declaration_refusal(raw)
     if refusal is not None:
         raise refusal
     try:
         # reviewed: callers bound the member read; expat is the only parser
         return ET.fromstring(raw)  # nosec B314
+    except ET.ParseError as error:
+        if getattr(error, 'code', None) == _XML_DECL_ERROR:
+            raise EpubXmlEncodingError(_MISPLACED_DECLARATION) from error
+        raise
     except (LookupError, ValueError) as error:
         refusal = get_epub_encoding_refusal(error)
         if refusal is not None:
@@ -170,8 +204,11 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     # LookupError and must not be reported as a broken declaration.
     container_xml = read_member('META-INF/container.xml')
     try:
-        container = parse_epub_xml(container_xml)
+        container = parse_epub_xml(container_xml, 'META-INF/container.xml')
     except EpubXmlEncodingError as error:
+        if str(error) == _MISPLACED_DECLARATION:
+            raise ValueError(
+                f'Invalid EPUB: container.xml: {_MISPLACED_DECLARATION}') from error
         # An unprocessable encoding declaration is a malformed package (#2375).
         raise ValueError(
             'Invalid EPUB: container.xml declares an unknown encoding') from error
@@ -185,8 +222,11 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     opf_xml = read_member(opf_path)
     repaired_metadata = False
     try:
-        package = parse_epub_xml(opf_xml)
+        package = parse_epub_xml(opf_xml, opf_path)
     except EpubXmlEncodingError as error:
+        if str(error) == _MISPLACED_DECLARATION:
+            raise ValueError(
+                f'Invalid EPUB: package document: {_MISPLACED_DECLARATION}') from error
         raise ValueError(
             'Invalid EPUB: package document declares an unknown encoding') from error
     except ET.ParseError:
@@ -196,7 +236,7 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
         if repaired == opf_xml:
             raise
         # bounded member read (size-capped, review mode).
-        package = parse_epub_xml(repaired)
+        package = parse_epub_xml(repaired, opf_path)
         repaired_metadata = True
     if include_details:
         return opf_path, package, {'rootfile_count': len(rootfiles),
@@ -365,10 +405,13 @@ class EpubResourceResolver:
     * A single recovery candidate that is itself a declared manifest path is
       never used. The declared file is treated as missing, so a text spine item
       refuses (#2324) and a navigation lookup follows its advisory rule.
-    * The OCF's reserved members are never recovery candidates either:
+    * The OCF's reserved members are never recovery candidates, unconditionally:
       ``mimetype``, every member under ``META-INF/``, and the package document.
-      They are not manifest items, so the declared-path rule above does not
-      cover them; without this exclusion a missing chapter that declared
+      The package document is named by ``META-INF/container.xml``; the resolver
+      holds names, not the container bytes, so it reserves every member whose
+      name ends ``.opf`` as well as the ``package_path`` a caller supplies. They
+      are not manifest items, so the declared-path rule above does not cover
+      them; without this exclusion a missing chapter that declared
       ``CONTENT.OPF`` would narrate the OPF metadata as a chapter (#2324). An
       exact reference to one of them still resolves as an exact member,
       exactly as before.
@@ -390,7 +433,8 @@ class EpubResourceResolver:
         reserved = {get_epub_resource_key('mimetype')}
         for name in archive_names:
             key = get_epub_resource_key(name)
-            if key.startswith(get_epub_resource_key('META-INF/')):
+            if (key.startswith(get_epub_resource_key('META-INF/'))
+                    or key.endswith('.opf')):
                 reserved.add(key)
         if isinstance(package_path, str) and package_path:
             reserved.add(get_epub_resource_key(package_path))

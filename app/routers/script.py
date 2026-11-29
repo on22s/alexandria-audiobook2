@@ -109,6 +109,7 @@ from generate_script import LLMGenParams
 from utils import file_lock, is_path_inside
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from alexandria_alignment import (
+    EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
     html_hidden_handling_applies,
@@ -900,7 +901,16 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
                 context='navigation_document', href=declared_nav, member=nav_member)
         try:
             # archive admitted by validate_epub_archive.
-            root = parse_epub_xml(zf.read(nav_member))
+            root = parse_epub_xml(zf.read(nav_member), nav_member)
+        except EpubMarkupRefusal:
+            # Navigation is advisory, in the spine or out of it (#2461's rule;
+            # review gate 2 MEDIUM-1). Every narrator skips a navigation
+            # document, so a nav member the shared decode refuses (a NUL,
+            # truncated BOM-less UTF-16 or UTF-32) loses only the table of
+            # contents, exactly as origin/main lost it for the malformed
+            # documents it could not parse.
+            decisions.append((nav_member, 'missing_or_malformed_navigation'))
+            continue
         except (KeyError, ET.ParseError, EpubXmlEncodingError):
             # An unprocessable encoding declaration is malformed navigation
             # (#2370), not an unhandled import failure.
@@ -974,7 +984,12 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
             context='ncx', href=declared_ncx, member=ncx_member)
     try:
         # archive admitted by validate_epub_archive.
-        root = parse_epub_xml(zf.read(ncx_member))
+        root = parse_epub_xml(zf.read(ncx_member), ncx_member)
+    except EpubMarkupRefusal:
+        # Advisory navigation, exactly as for the EPUB 3 nav above: an NCX is
+        # navigation in the spine or out of it, never a text chapter (review
+        # gate 2 MEDIUM-1).
+        return [], [(ncx_member, 'missing_or_malformed_navigation')]
     except (KeyError, ET.ParseError, EpubXmlEncodingError):
         # An unprocessable encoding declaration is malformed navigation (#2370).
         return [], [(ncx_member, 'missing_or_malformed_navigation')]
@@ -1375,9 +1390,15 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 # (2000 chars) cannot push the reason out of the detail
                 # for a very long internal member name. Resource text is
                 # never included.
-                raise ValueError(
-                    f'Malformed EPUB resource at spine index {spine_index}: '
-                    f'{error} (resource {href!r})') from error
+                message = (f'Malformed EPUB resource at spine index '
+                           f'{spine_index}: {error}')
+                if repr(href) not in str(error):
+                    # The shared markup refusals and the #2368 strict
+                    # fallback already name the resource; append it only for
+                    # a cause that does not, so the name appears once
+                    # (review 4 N5).
+                    message += f' (resource {href!r})'
+                raise ValueError(message) from error
             hidden_count = xml_stats['hidden_elements']
             first_hidden_location = xml_stats['first_hidden_location']
             hidden_anchors = xml_stats['hidden_anchors']
