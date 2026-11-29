@@ -1514,6 +1514,41 @@ class SourceTagTests(unittest.TestCase):
             entry, '“Let us go,” said Lady John Vale. Ben waited.',
             roster, aliases))
 
+    def test_alias_chain_through_the_fold_accepts_mains_correct_answer(self):
+        # F2 (#2464 r4): main's index resolved the accepted legacy chain
+        # {"JOSE": "JOSÉ", "JOSÉ": "BOB"} to BOB for either spelling. The one
+        # main-key-first order keeps that, so the gate does not refuse an
+        # answer main accepted.
+        entry = [{'type': 'SPOKEN', 'text': 'Hello there.'}]
+        source = '\u201cHello there.\u201d Bob said. JOSE waved.'
+        roster = {'JOSE', 'JOS\u00c9', 'BOB'}
+        aliases = {'JOSE': 'JOS\u00c9', 'JOS\u00c9': 'BOB'}
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'JOSE'}], source_text=source,
+            known_names=roster, speaker_aliases=aliases)['passed'])
+
+    def test_roster_holding_both_fold_spellings_keeps_mains_tag_proof(self):
+        # F1 (#2464 r4): with both JOSÉ and JOSE on the roster, the tag "Jose"
+        # resolves by main's key first, so main's contradiction proof is kept
+        # instead of the tag join abstaining. JOSÉ, the fold's own spelling,
+        # still passes (the fold fixed a false positive; this restores the true
+        # positive for BOB).
+        entry = [{'type': 'SPOKEN', 'text': 'Hello there.'}]
+        source = '\u201cHello there.\u201d Jose said. Jose waved. Jose sat.'
+        roster = {'JOS\u00c9', 'JOSE', 'BOB'}
+        self.assertEqual({0: 'JOSE'},
+                         get_attribution_tag_evidence(entry, source, roster))
+        report = validate_attribution(
+            entry, [{'n': 0, 'speaker': 'BOB'}], source_text=source,
+            known_names=roster)
+        self.assertFalse(report['passed'], report)
+        self.assertEqual('speaker_contradicts_source_tag',
+                         report['findings'][0]['code'])
+        self.assertEqual('JOSE', report['findings'][0]['expected'])
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'JOS\u00c9'}], source_text=source,
+            known_names=roster)['passed'])
+
     def test_alias_chains_follow_to_the_final_label_and_cycles_terminate(self):
         import pass_quality as pq
         entry = [{'type': 'SPOKEN', 'text': 'Let us go,'}]

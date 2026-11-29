@@ -1519,14 +1519,16 @@ class PrecomposedOptionalAccentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             get_validated_alias_map({"JOSÉ": "ALICE", "JOSE": "BOB"})
 
-        # Tag proofs abstain rather than silently picking one colliding roster label.
+        # Tag proofs resolve the tag by main's key first, so the colliding
+        # roster still answers main's label instead of dropping the proof
+        # (#2464 F1). The quotation text must match the source for a proof.
         from pass_quality import get_attribution_tag_proofs
         proofs, _ = get_attribution_tag_proofs(
             [{"type": "SPOKEN", "text": "Hello."}],
-            '\u201cHello,\u201d said Jose.',
+            '\u201cHello.\u201d said Jose.',
             established_names={"JOSÉ", "JOSE"},
         )
-        self.assertEqual({}, proofs)
+        self.assertEqual({"JOSE"}, {proof["speaker"] for proof in proofs.values()})
 
 
 class FoldPairResolutionAndZwjNameTests(unittest.TestCase):
@@ -1577,6 +1579,45 @@ class FoldPairResolutionAndZwjNameTests(unittest.TestCase):
                 self.assertEqual({alias: canonical}, mapping)
                 self.assertEqual(1, renamed)
                 self.assertEqual([(index, "speaker", canonical)], changes)
+
+    def test_label_index_lookup_uses_main_key_first(self):
+        # F2: the index's own lookup is the one resolution order, so a direct
+        # consumer answers like `resolve_speaker_label` and main.
+        from speaker_identity import get_speaker_label_index
+        index = get_speaker_label_index(["JOSÉ", "JOSE"])
+        self.assertEqual(1, len(index))
+        self.assertEqual(["jose"], list(index))
+        self.assertEqual("JOSÉ", index["JOSÉ"])
+        self.assertEqual("JOSÉ", index.get("JOSÉ"))
+        self.assertEqual("JOSE", index["JOSE"])
+        self.assertEqual("JOSE", index.get("JOSE"))
+        self.assertIsNone(index.resolve("NOBODY"))
+        self.assertIsNone(index.get("NOBODY"))
+        self.assertNotIn("NOBODY", index)
+        self.assertIn("JOSÉ", index)
+        self.assertIn("JOSE", index)
+        # Iteration still yields one folded-key group with the sorted-first
+        # label, for callers that group rather than resolve.
+        self.assertEqual(["JOSE"], list(index.values()))
+        case_pair = get_speaker_label_index(["ALICE", "Alice"])
+        self.assertEqual("ALICE", case_pair["Alice"])
+
+    def test_every_category_cf_code_point_counts_as_invisible(self):
+        # E: Cf is derived from the running Unicode at first use, not pinned to
+        # the interpreter the list was written on. Scan every code point so a
+        # future Cf addition cannot leave a silent-only "name" visible.
+        import unicodedata
+        from speaker_identity import (
+            _get_cf_speaker_codepoints, _is_invisible_speaker_character,
+            get_normalized_speaker_label)
+        cf = [codepoint for codepoint in range(0x110000)
+              if unicodedata.category(chr(codepoint)) == "Cf"]
+        self.assertTrue(cf)
+        self.assertEqual(frozenset(cf), _get_cf_speaker_codepoints())
+        for codepoint in cf:
+            with self.subTest(codepoint=hex(codepoint)):
+                self.assertTrue(_is_invisible_speaker_character(chr(codepoint)))
+                self.assertEqual("", get_normalized_speaker_label(chr(codepoint)))
 
     def test_normalization_stabilize_and_voice_lookup_preserve_zwj_names(self):
         from silent_word_characters import remove_silent_word_characters

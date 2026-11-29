@@ -99,6 +99,21 @@ class TestCanonical(unittest.TestCase):
         self.assertEqual(canonical("", {}), "")
         self.assertEqual(canonical(None, None), "")
 
+    def test_legacy_chain_through_the_fold_resolves_like_main(self):
+        # F2 (#2464 r4): the folded-only index stopped at the intermediate
+        # spelling. The shared main-key-first order follows the chain to BOB as
+        # main did, and the documented JOSE/ALICE chain still reads one main-key
+        # hop, exactly as main.
+        chain = {"JOSE": "JOS\u00c9", "JOS\u00c9": "BOB"}
+        self.assertEqual("BOB", canonical("JOS\u00c9", chain))
+        self.assertEqual("JOS\u00c9", canonical("JOSE", chain))
+        legacy = {"JOS\u00c9": "JOSE", "JOSE": "ALICE"}
+        self.assertEqual("JOSE", canonical("JOS\u00c9", legacy))
+        self.assertEqual("ALICE", canonical("JOSE", legacy))
+        # A spelling only the fold links now follows the fold edge; main had no
+        # match and returned the name itself.
+        self.assertEqual("BOB", canonical("JOSE", {"JOS\u00c9": "BOB"}))
+
 
 class TestFindSplits(unittest.TestCase):
 
@@ -107,6 +122,18 @@ class TestFindSplits(unittest.TestCase):
         config = {"Subaru": dict(LORA), "NATSUKI SUBARU": dict(LORA)}
         aliases = {"SUBARU": "NATSUKI SUBARU"}
         self.assertEqual(find_splits(config, aliases, {}), [])
+
+    def test_legacy_chain_through_the_fold_reports_mains_voice_split(self):
+        # F2 (#2464 r4): a config keyed JOSÉ and BOB is one character through
+        # {"JOSE": "JOSÉ", "JOSÉ": "BOB"}. Main reported the voice split; the
+        # folded-only lookup hid it.
+        aliases = {"JOSE": "JOS\u00c9", "JOS\u00c9": "BOB"}
+        config = {"JOS\u00c9": dict(LORA), "BOB": dict(CUSTOM)}
+        splits = find_splits(config, aliases, {"JOS\u00c9": 1, "BOB": 4})
+        self.assertEqual(1, len(splits), splits)
+        self.assertEqual("BOB", splits[0]["canonical"])
+        self.assertEqual({"JOS\u00c9", "BOB"}, set(splits[0]["keys"]))
+        self.assertEqual("JOS\u00c9", splits[0]["winner"])
 
     def test_different_voices_under_two_spellings_is_a_split(self):
         config = {"Anastasia": dict(LORA), "ANASTASIA": dict(CUSTOM)}

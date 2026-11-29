@@ -2138,17 +2138,25 @@ def _is_valid_tag_name(value):
 
 
 def _resolve_alias_canonical(name, aliases, alias_index=None):
-    """Follow speaker_aliases using speaker_identity's normalized key."""
+    """Follow speaker_aliases with the shared main-key-first resolution order.
+
+    Every hop asks the alias index the same way `resolve_speaker_label` does:
+    main's pre-#2378 key first, the folded key only when main's key names
+    nothing. A legacy chain main resolved to its last target
+    (`{"JOSE": "JOSÉ", "JOSÉ": "BOB"}`) therefore still ends at `BOB`, and a
+    cycle stops at the label whose turn came round again (#2464 F2).
+    """
     if not aliases or not name:
         return name
-    from speaker_identity import get_speaker_identity_key, get_speaker_label_index
+    from speaker_identity import get_speaker_label_index
     index = get_speaker_label_index(aliases.keys()) if alias_index is None else alias_index
     current, seen = name, set()
-    key = get_speaker_identity_key(current)
-    while key and key not in seen and key in index:
-        seen.add(key)
-        current = aliases[index[key]]
-        key = get_speaker_identity_key(current)
+    while current and current not in seen:
+        matched = index.resolve(current)
+        if matched is None:
+            break
+        seen.add(current)
+        current = aliases[matched]
     return current
 
 
@@ -2598,6 +2606,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 get_speaker_identity_key(
                     _resolve_alias_canonical(other, aliases, alias_index)))
     identities = {}
+    form_canonicals = []
     for label in set(established_names) | set(aliases):
         canonical = _resolve_alias_canonical(label, aliases, alias_index)
         canonical_key = get_speaker_identity_key(canonical)
@@ -2615,8 +2624,17 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             title_count = len(label.split()) - len(words)
             if title_count:
                 forms.append(" ".join(label.split()[:title_count + 1]))
-        for key in get_speaker_label_index(forms):
-            identities.setdefault(key, set()).add(canonical)
+        form_canonicals.extend((form, canonical) for form in forms)
+    # Build the canonical sets through the one ordered index, and key them by
+    # the form that index resolves to, so the tag lookup below asks the same
+    # question (main's key first, the folded key only when main's key names
+    # nothing). A roster holding both `JOSÉ` and `JOSE` therefore answers the
+    # tag `Jose` with main's `JOSE` instead of dropping the proof (#2464 F1).
+    form_index = get_speaker_label_index(form for form, _ in form_canonicals)
+    for form, canonical in form_canonicals:
+        matched = form_index.resolve(form)
+        if matched is not None:
+            identities.setdefault(matched, set()).add(canonical)
     spans = spoken_spans(source_text, "paired_quotes")
     quote_bounds = {}
     span_index = {}
@@ -2642,8 +2660,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         name = remove_silent_word_characters(name)
         if not _is_valid_tag_name(name):
             return None
-        key = next(iter(get_speaker_label_index([name])), None)
-        candidates = identities.get(key, set())
+        candidates = identities.get(form_index.resolve(name), set())
         if len(candidates) == 1:
             return next(iter(candidates))
         if not candidates and is_attested_name(name, source_text):

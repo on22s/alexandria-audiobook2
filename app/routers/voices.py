@@ -24,6 +24,7 @@ from voice_config_store import (apply_voice_config_update, get_voice_config_revi
                                 read_voice_config, VoiceConfigConflict, VoiceConfigReadError)
 from project import ProjectManager, _new_chunk_uid
 from tts import VoiceAliasResolutionError
+from speaker_identity import get_normalized_speaker_label
 
 from core import (
     AppError,
@@ -3146,7 +3147,8 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
 
     # Build profiles in importance order: narrator, then most dialogue lines.
     characters = {}
-    requested = {name.strip() for name in (request.characters or []) if name and name.strip()}
+    requested = {name.strip() for name in (request.characters or [])
+                 if get_normalized_speaker_label(name)}
     ordered_names = get_cast_importance_order(
         [name for name in samples if not requested or name in requested],
         {name: len(lines) for name, lines in samples.items()})
