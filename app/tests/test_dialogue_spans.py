@@ -782,8 +782,108 @@ class SpanTest(unittest.TestCase):
             ('„Seite 6“ sagte er…“\nKomm“, sagte sie.',
              [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er…'),
               ('SPOKEN', 'Komm, sagte sie.')]),
+            # Rev5 low 1: the next speech's closing quote can itself be
+            # digit-adjacent (a speech that ends in a number). The guard now
+            # looks between the digit mark and the closer that really ends the
+            # speech, so these fall back to main exactly like the plain forms.
+            ('„Seite 6“ sagte er.“ Ich zähle bis 8“ sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.'),
+              ('SPOKEN', 'Ich zähle bis 8 sagte sie.')]),
+            ('„Seite 6“ sagte er.“  Ich zähle bis 8“ sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.'),
+              ('SPOKEN', 'Ich zähle bis 8 sagte sie.')]),
+            ('„Seite 6“ sagte er.“\nIch zähle bis 8“ sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.'),
+              ('SPOKEN', 'Ich zähle bis 8 sagte sie.')]),
+            ('„Seite 6“ sagte er.“ 8“',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.'),
+              ('SPOKEN', '8')]),
+            ('„Seite 6“ sagte er.“8“',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.'),
+              ('SPOKEN', '8')]),
         ]
         for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"]) for row in
+                     analyze_outer_quote_regions(source)["regions"]])
+
+    def test_the_guard_is_a_no_op_when_the_nearest_closer_ends_the_speech(self):
+        # Rev5 nit 2: a later plain closer that belongs to another sentence
+        # (`Komm“` after `Dann sagte er.`) must not turn the real closer into a
+        # dropped opener. The rev4 head kept these inch marks; the r4 extension
+        # reverted them to main. The one rule keeps them again.
+        for source, expected in [
+                ('„Ein 6“ Brett.“ Dann sagte er. Komm“ sagte sie.',
+                 [('SPOKEN', 'Ein 6“ Brett.'),
+                  ('NARRATOR', 'Dann sagte er. Komm'),
+                  ('SPOKEN', 'sagte sie.')]),
+                ('„Ein 6“ Brett.“ Dann sagte er noch etwas. Komm“ sagte sie.',
+                 [('SPOKEN', 'Ein 6“ Brett.'),
+                  ('NARRATOR', 'Dann sagte er noch etwas. Komm'),
+                  ('SPOKEN', 'sagte sie.')]),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"]) for row in
+                     analyze_outer_quote_regions(source)["regions"]])
+
+    def test_the_guard_skips_a_later_mark_that_is_a_measurement(self):
+        # A later digit-adjacent `“` whose unit word finishes the measurement
+        # (`8“ wide`, at the end of the text) is narration, not the closer of a
+        # later quote, so it does not extend the guard past the real closer.
+        source = '„It is 6“ wide.“ Dann war es 8“ wide'
+        self.assertEqual(
+            [('SPOKEN', 'It is 6“ wide.'), ('NARRATOR', 'Dann war es 8'),
+             ('SPOKEN', 'wide')],
+            [(row["type"], row["text"]) for row in
+             analyze_outer_quote_regions(source)["regions"]])
+
+    def test_the_guard_gives_up_a_measurement_before_a_later_digit_closer(self):
+        # Accepted loss of the stricter rule (rev5 low 1): when the nearest
+        # closer ends the speech and the only mark after it is a digit-adjacent
+        # `8“`, the rule cannot tell that `8“ breit` measures without a German
+        # unit list, so it abstains and keeps main's pairing. Pinned so the
+        # trade-off is deliberate, not a silent regression.
+        for source, expected in [
+                ('„Ein 6“ Brett.“ Dann war es 8“ breit.',
+                 [('SPOKEN', 'Ein 6'), ('NARRATOR', 'Brett.'),
+                  ('SPOKEN', 'Dann war es 8 breit.')]),
+                ('„Ein 6“ Brett.“ Dann war es 8“ breit. Er ging.',
+                 [('SPOKEN', 'Ein 6'), ('NARRATOR', 'Brett.'),
+                  ('SPOKEN', 'Dann war es 8 breit. Er ging.')]),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"]) for row in
+                     analyze_outer_quote_regions(source)["regions"]])
+
+    def test_the_guard_holes_ahead_of_a_comma_colon_or_dash_are_unchanged(self):
+        # Pre-existing holes the new rule does not cover (#2463 r4 nit 5, rev5
+        # nit 3): only `.`, `!`, `?` and `…` count as a sentence end, so a
+        # comma, colon, semicolon, dash or blank line between the digit mark
+        # and the later closer still merges narration into the speech. Pinned
+        # so the Limits entry in the PR body stays true.
+        for source, expected in [
+                ('„Seite 6“ sagte er, Komm“, sagte sie.',
+                 [('SPOKEN', 'Seite 6“ sagte er, Komm'),
+                  ('NARRATOR', ', sagte sie.')]),
+                ('„Seite 6“ sagte er: Komm“, sagte sie.',
+                 [('SPOKEN', 'Seite 6“ sagte er: Komm'),
+                  ('NARRATOR', ', sagte sie.')]),
+                ('„Seite 6“ sagte er; Komm“, sagte sie.',
+                 [('SPOKEN', 'Seite 6“ sagte er; Komm'),
+                  ('NARRATOR', ', sagte sie.')]),
+                ('„Seite 6“ sagte er – Komm“, sagte sie.',
+                 [('SPOKEN', 'Seite 6“ sagte er – Komm'),
+                  ('NARRATOR', ', sagte sie.')]),
+                ('„Seite 6“ sagte er.“\n\nKomm“, sagte sie.',
+                 [('SPOKEN', 'Seite 6“ sagte er.'),
+                  ('SPOKEN', ', sagte sie.')]),
+        ]:
             with self.subTest(source=source):
                 self.assertEqual(
                     expected,
