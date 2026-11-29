@@ -311,7 +311,9 @@ class EpubResourceResolverTests(unittest.TestCase):
             with self.subTest(media_type=media_type):
                 self.assertTrue(is_html_document(media_type))
         for media_type in ('image/png', 'text/css', 'application/xml',
-                           'application/x-dtbncx+xml', '', None):
+                           'application/x-dtbncx+xml', '', None,
+                           # "html" only in a parameter is not the subtype.
+                           'image/svg+xml; profile=html'):
             with self.subTest(media_type=media_type):
                 self.assertFalse(is_html_document(media_type))
 
@@ -365,6 +367,45 @@ class EpubResourceResolverTests(unittest.TestCase):
             ['OPS/Two.xhtml'], declared_paths=['OPS/two.xhtml'])
         self.assertEqual(('OPS/Two.xhtml', True),
                          resolver.resolve('OPS/two.xhtml', spine_index=1))
+
+    def test_reserved_ocf_members_are_never_recovery_candidates(self):
+        # #2461 gate 2 blocker: ``mimetype``, every ``META-INF/`` member and the
+        # package document are not manifest items, so the declared-path guard
+        # does not cover them. A missing chapter that declares a case variant
+        # of one must stay missing instead of narrating that file.
+        archive_names = ['OPS/content.opf', 'mimetype',
+                         'META-INF/container.xml', 'OPS/one.xhtml']
+        resolver = EpubResourceResolver(archive_names,
+                                        package_path='OPS/content.opf')
+        for declared in ('OPS/CONTENT.OPF', 'Content.opf', 'MIMETYPE',
+                         'meta-inf/CONTAINER.XML', '../META-INF/Container.xml'):
+            with self.subTest(declared=declared):
+                self.assertEqual((None, False),
+                                 resolver.resolve(declared, spine_index=1))
+        # An exact reference to a reserved member still resolves exactly, as
+        # main read it; only recovery is excluded.
+        for exact in ('OPS/content.opf', 'mimetype', 'META-INF/container.xml'):
+            with self.subTest(exact=exact):
+                self.assertEqual((exact, False),
+                                 resolver.resolve(exact, spine_index=1))
+
+    def test_reserved_meta_inf_prefix_is_matched_by_the_shared_key(self):
+        # The reserved prefix is compared through get_epub_resource_key, the
+        # same NFC-then-casefold rule as every other path: a `Meta-Inf/`
+        # folder in the archive is still the reserved OCF directory.
+        resolver = EpubResourceResolver(['Meta-Inf/Container.XML'])
+        self.assertEqual((None, False),
+                         resolver.resolve('META-INF/CONTAINER.XML'))
+        self.assertEqual(('Meta-Inf/Container.XML', False),
+                         resolver.resolve('Meta-Inf/Container.XML'))
+
+    def test_reserved_ocf_exclusion_needs_the_package_path(self):
+        # ``mimetype`` and ``META-INF/`` are always reserved; the OPF needs the
+        # container's rootfile, which every production site passes.
+        resolver = EpubResourceResolver(['content.opf', 'mimetype'])
+        self.assertEqual((None, False), resolver.resolve('MIMETYPE'))
+        self.assertEqual(('content.opf', True),
+                         resolver.resolve('Content.opf'))
 
 
 if __name__ == '__main__':

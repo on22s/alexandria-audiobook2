@@ -117,9 +117,9 @@ from alexandria_alignment import (
 )
 from epub_package import (EpubAmbiguousResourceError,
                           EpubMissingSpineResourceError, EpubResourceResolver,
-                          EpubXmlEncodingError, declared_manifest_paths,
-                          epub_resource_key,
-                          get_epub_package, get_spine_index_by_key,
+                          EpubXmlEncodingError, get_declared_manifest_paths,
+                          get_epub_package, get_epub_resource_key,
+                          get_spine_index_by_key,
                           is_html_document, is_navigation_document,
                           is_ncx_document, parse_epub_xml, split_epub_href)
 from epub_publication import get_epub_publication_candidate, get_epub_publication_origin
@@ -868,7 +868,7 @@ def _resolve_navigation_target_and_record_ambiguity(
                 'navigation_link', resource=resource, href=href, label=label,
                 reason='ambiguous_navigation_target',
                 candidates=list(error.candidates),
-                spine_index=(spine_index_by_key or {}).get(epub_resource_key(path)))
+                spine_index=(spine_index_by_key or {}).get(get_epub_resource_key(path)))
         return None, False, True
     return resolved, recovered, False
 
@@ -878,7 +878,7 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
     if resolver is None:
         resolver = EpubResourceResolver(
             zf.namelist(),
-            declared_paths=declared_manifest_paths(manifest))
+            declared_paths=get_declared_manifest_paths(manifest))
     decisions = []
     nav_items = [item for item in manifest.values()
                  if is_navigation_document(item['properties'])]
@@ -952,7 +952,7 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
     if resolver is None:
         resolver = EpubResourceResolver(
             zf.namelist(),
-            declared_paths=declared_manifest_paths(manifest))
+            declared_paths=get_declared_manifest_paths(manifest))
     spine = opf.find(f'.//{opf_ns}spine')
     toc_id = spine.get('toc') if spine is not None else None
     ncx_item = manifest.get(toc_id) if toc_id else None
@@ -1184,7 +1184,8 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
 
         resolver = EpubResourceResolver(
             zf.namelist(),
-            declared_paths=declared_manifest_paths(manifest))
+            declared_paths=get_declared_manifest_paths(manifest),
+            package_path=opf_path)
         if report is not None:
             # Identical duplicate member names are not an ambiguity: zipfile
             # reads the last copy (main's behaviour). Name them once.
@@ -1249,18 +1250,26 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             # table of contents and follows the non-text spine exception
             # below (it must keep importing, as before #2324/#2325).
             if is_html_document(item['media_type']) and is_navigation_document(item['properties']):
-                # A nav item whose member is absent is still a missing
-                # resource (#2324); the deliberate skip must not hide that.
-                # An ambiguous nav document that is itself a spine entry is
-                # also a spine resource: it aborts here, naming the spine
-                # index, even though navigation ambiguity outside the spine
-                # is advisory.
-                member, recovered = resolver.resolve(declared_href, spine_index=spine_index)
+                # Every navigation document is advisory, a missing or
+                # ambiguous in-spine (X)HTML nav included (#2455's rule,
+                # decided for #2461 r7). A nav carries no narrated text, so an
+                # absent member drops the table of contents and the chapters
+                # still import, exactly as main imported these books. The
+                # spine row is the warning; the navigation_source rows above
+                # already name the lost nav.
+                try:
+                    member, recovered = resolver.resolve(
+                        declared_href, spine_index=spine_index)
+                except EpubAmbiguousResourceError:
+                    member, recovered = None, False
                 if member is None:
-                    raise EpubMissingSpineResourceError(
-                        f'Missing EPUB spine resource at spine index {spine_index}: '
-                        f'{declared_href!r} is not in the archive',
-                        spine_index=spine_index, item_id=item_id, resource=declared_href)
+                    skipped_paths[declared_href] = 'missing_archive_resource'
+                    if report is not None:
+                        report.apply_row('spine', index=spine_index,
+                                         item_id=item_id,
+                                         resource=declared_href,
+                                         reason='missing_archive_resource')
+                    continue
                 navigation_documents += 1
                 skipped_paths[member] = 'navigation_document'
                 if report is not None:
@@ -1417,7 +1426,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             # main's label parity: a navigation target is "in the manifest"
             # only when an item declares that path exactly. A resolved member
             # must not change the label (it can be another item's exact file).
-            manifest_paths = {item['path'] for item in manifest.values()}
+            manifest_paths = set(get_declared_manifest_paths(manifest))
             for path, fragment, label in toc_entries:
                 if path not in processed_paths:
                     report.apply_row('navigation_target', resource=path, fragment=fragment, label=label,
