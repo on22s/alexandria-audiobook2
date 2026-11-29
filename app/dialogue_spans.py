@@ -42,8 +42,496 @@ PAIRED = [
     ("«", "»"),      # guillemets (French, Russian, Italian, ...)
     ("»", "«"),      # reversed guillemets (Danish)
 ]
-# An em or en dash opening a line, the Continental convention.
-DASH_LINE = re.compile(r"^[ \t]*[—–][ \t]*(\S.*)$", re.M)
+# ONE table defines every dialogue dash: (text, length, strength). The regex,
+# the separator set, the length/strength lookups and the certification rule all
+# derive from it, so a fourth dash form cannot be recognised by one and
+# mis-measured by another (Rule 15, #2395 review 1 nit 1 / low 4). `strong`
+# certifies a line-dash convention on its own, in every context, exactly as on
+# main. `weak` (`--`) certifies only where the caller passes the whole book's
+# detected `dash_lines` convention: a chunk's own shape cannot tell dialogue
+# from a ToC row (#2447 gate 2 blocker 2). Single `-` stays out so list
+# bullets and hyphenated prose never become dialogue.
+DASH_MARKS = (
+    ("—", 1, "strong"),   # em dash
+    ("–", 1, "strong"),   # en dash
+    ("--", 2, "weak"),    # ASCII double hyphen (`---` rules excluded below)
+)
+
+
+def _dash_mark_pattern(mark):
+    """-> regex source for one table mark.
+
+    A hyphen-run mark gets boundary lookarounds so `--` never matches inside a
+    longer rule (`---`, `----`). Every other mark is matched literally.
+    """
+    escaped = re.escape(mark)
+    return rf"(?<!-){escaped}(?!-)" if set(mark) == {"-"} else escaped
+
+
+_DASH_MARK_PATTERN = "(?:" + "|".join(
+    _dash_mark_pattern(mark) for mark, _length, _strength in DASH_MARKS) + ")"
+_DASH_SEPS = frozenset(mark for mark, _length, _strength in DASH_MARKS)
+# Longest first, so a later `-` entry cannot shadow `--`.
+_DASH_BY_LENGTH = tuple(sorted(DASH_MARKS, key=lambda row: row[1], reverse=True))
+DASH_LINE = re.compile(rf"^[ \t]*{_DASH_MARK_PATTERN}[ \t]*(\S.*)$", re.M)
+
+# An epigraph attribution or signature line opens with the same dash as
+# dialogue (`--GERTRUDE STEIN _in conversation_`, `--_Ecclesiastes_`). A short
+# sequence of capitalised name words (initials and `de`/`van`/`of`-style
+# particles allowed), with no sentence-final punctuation and no lowercase word
+# other than a particle, has the SHAPE of an attribution (#2395 review 1
+# blocker 1, Rule 15). Lowercase words are refused, which subsumes the "no
+# lowercase verb" condition: only particles may be lowercase. The shape is
+# consulted for the weak `--` form only, by the ONE per-line predicate that
+# both whole-book detection and labelling use (`_weak_dash_line_is_dialogue`).
+# `—`/`–` lines never consult it, so they keep main's label in every context:
+# `— Mamo` in a quote-dense book and the `—John Smith` signature pair are
+# main's `other_convention`/SPOKEN verdicts respectively (#2447 gate 2
+# blocker 1).
+_DASH_ATTRIBUTION_PARTICLES = frozenset(
+    ("de", "van", "von", "der", "den", "da", "di", "du", "la", "le", "del",
+     "della", "dos", "das", "of", "bin", "ibn", "al", "el", "y", "e"))
+_DASH_ITALIC_NOTE = re.compile(r"[_*][^_*\r\n]+[_*]")
+_DASH_SENTENCE_END = ".!?…。！？"
+_DASH_ATTRIBUTION_MAX_WORDS = 5
+
+
+def is_dash_attribution(line):
+    """-> True when a dash-opened line's body has the shape of an attribution.
+
+    The body is the text after the dash and its padding. A fully italic body
+    (`_Ecclesiastes_`) keeps its word for the name check; an italic editorial
+    annotation after the name (`GERTRUDE STEIN _in conversation_`) is
+    decoration. Pure shape read; only weak `--` whole-book detection consults
+    it (#2447 gate 2 blocker 2), so a name-only `—` line stays speech
+    (`—Mamá`), as on main.
+    """
+    body = _DASH_ITALIC_NOTE.sub(" ", line or "").strip()
+    if not body:
+        raw = (line or "").strip()
+        if len(raw) >= 2 and raw[0] in "_*" and raw[-1] == raw[0]:
+            body = raw[1:-1].strip()
+    if not body or body[-1] in _DASH_SENTENCE_END:
+        return False
+    words = body.split()
+    if not 1 <= len(words) <= _DASH_ATTRIBUTION_MAX_WORDS:
+        return False
+    named = False
+    for word in words:
+        if word in _DASH_ATTRIBUTION_PARTICLES:
+            continue
+        if not word[0].isupper():
+            return False
+        named = True
+    return named
+
+
+def _starts_like_speech(body):
+    """-> True when a dash line's body opens like dialogue, not a continuation.
+
+    A `--` line is weak evidence, so it counts toward whole-book detection only
+    when it reads as speech: an uppercase or caseless letter, a digit, or
+    opening punctuation (`¿`, `¡`, `«`, `"`). A lower-case hard-wrap
+    continuation (`--and wept.`) never does (#2447 gate 1 blocker 2).
+    """
+    return bool(body) and not body[0].islower()
+
+
+# Whole-book detection cannot certify a chunk, so it asks whether `--` lines
+# are this book's dialogue at all; labelling asks the same per-line question
+# once the book's weak form is established. A ToC, list or diary row has the
+# same "capitalised and punctuated" shape as speech, so those are never
+# `--` evidence or `--` dialogue (#2447 gate 2 blocker 2). Kept to a handful
+# of shapes, which is enough for the gate repros: a heading word, a
+# day-and-month row, or a one-or-two word item. Attribution is the separate
+# `_weak_dash_is_attribution` question (`--J. B. Smith, Esq.`).
+_DASH_HEADING_SHAPE = re.compile(
+    r"^(?:contents|table of contents|chapter|part|book|section|act|scene|"
+    r"interlude|appendix|preface|foreword|prologue|epilogue|index)\b",
+    re.IGNORECASE)
+_DASH_DIARY_SHAPE = re.compile(r"^\d{1,2}\s+[^\W\d_]+\.\s")
+_DASH_SHORT_ITEM_WORDS = 2
+# The gate's hard-wrap repro starts directly under a line that continues the
+# sentence. Dialogue normally starts a paragraph or follows a finished line.
+# This is the establishment floor, not the detection floor: `detect_convention`
+# still needs `MIN_CONVENTION_PAIRS` (5) dash lines for ANY convention, so a
+# three- or four-line fragment is evidence but not yet a book. The effective
+# detection floor for a weak `--` book is therefore 5 (#2447 r5 low 4).
+_DASH_WEAK_FLOOR = 3
+# Prose opened with `--` (a block quote, a footnote) opens like speech too.
+# At least one third of the counted lines must carry a dialogue anchor: `?`/`!`
+# or one of the reporting verbs in the table below (Rule 15, no second list).
+# Six verse lines or six `--1. See ...` notes carry neither, so they cannot
+# establish `--` dialogue (#2447 r5 low 2).
+_DASH_ANCHOR_DIVISOR = 3
+# Paired-quote spans veto the weak `--` form only when they are AT LEAST AS
+# MANY as the counted speech-like weak lines. A real `--` novel quotes a title
+# or a letter now and then, so an absolute three-span veto left every real
+# `--` book measured (5/5) detecting nothing (#2447 gate 3 low 1). The ratio
+# still refuses a paired-quote book whose `--` asides are fewer than its quote
+# spans (#2447 r5 low 3). `—`/`–` never consult it: they certify by strength
+# as on main.
+_DASH_PAIRED_VETO_RATIO = 1
+
+
+def _weak_dash_is_attribution(body):
+    """-> True when a weak `--` body has the shape of an attribution.
+
+    ONE attribution question for detection and labelling (Rule 15, #2447 r1 /
+    gate 3 blocker 1). A signature row ends with a full stop, which
+    `is_dash_attribution` refuses by design (`--Author Name.` is spoken for
+    the strong form), so the stop is removed and the same name-shape question
+    asked. Removing this question lets a punctuated signature row become
+    `--` evidence (#2447 gate 3 nit 1).
+    """
+    stripped = (body or "").strip()
+    return (is_dash_attribution(stripped)
+            or is_dash_attribution(stripped.rstrip(".,;:!")))
+
+
+def _weak_dash_is_structural(body):
+    """-> True when a weak `--` body is a ToC/list/diary row.
+
+    Shape read for detection and labelling alike (Rule 15): these shapes have
+    the same capitalised, punctuated look as speech but are never `--`
+    dialogue. Attribution (`_weak_dash_is_attribution`) is a separate
+    question.
+    """
+    stripped = body.strip()
+    if not stripped:
+        return True
+    if (_DASH_HEADING_SHAPE.match(stripped)
+            or _DASH_DIARY_SHAPE.match(stripped)):
+        return True
+    words = stripped.split()
+    if (stripped[-1] in ".;" and len(words) <= _DASH_SHORT_ITEM_WORDS
+            and all(word[0].isupper() or word[0].isdigit() for word in words)):
+        return True
+    return False
+
+
+def _weak_dash_is_hard_wrap(text, start):
+    """-> True when a weak `--` line continues the previous line's sentence.
+
+    `--I knew it was over.` under `... and then` is a wrapped narration line,
+    not a speech line (#2447 gate 2 blocker 2). A blank line, the top of the
+    text, or a previous dash line means a real line; a previous line that ends
+    with sentence punctuation is finished. The dash forms come from the one
+    table, so a fourth form cannot be missed here (Rule 15, #2447 gate 3 nit 2).
+    """
+    line_start = text.rfind("\n", 0, start) + 1
+    previous = text[:max(0, line_start - 1)].rsplit("\n", 1)[-1].rstrip(" \t")
+    if not previous:
+        return False
+    if _line_dash_mark(previous)[0]:
+        return False
+    return previous[-1] not in ".!?…:;"
+
+
+def _weak_dash_line_is_dialogue(text, match):
+    """-> True when this weak `--` line passes every per-line dialogue filter.
+
+    ONE predicate for detection and labelling (Rule 15, #2447 gate 3 blocker 1).
+    An attribution-shaped body, a body that does not open like speech, a
+    ToC/list/diary/signature row and a hard-wrapped continuation are never
+    `--` dialogue: the same lines that cannot establish the convention in a
+    whole book must not be labelled SPOKEN when the caller supplies one.
+    `—`/`–` lines never consult it, exactly as on main.
+    """
+    body = match.group(1)
+    return (not _weak_dash_is_attribution(body)
+            and _starts_like_speech(body)
+            and not _weak_dash_is_structural(body)
+            and not _weak_dash_is_hard_wrap(text, match.start()))
+
+
+def _weak_dash_evidence(text):
+    """-> weak `--` lines that can establish `--` dialogue in a WHOLE book.
+
+    A line opens like speech, is not attribution-shaped, is not a ToC/list/
+    diary row and is not a hard-wrapped continuation — the same predicate that
+    gates labelling (`_weak_dash_line_is_dialogue`). Chunk certification never
+    uses this: it needs the caller's book-level `dash_lines` convention
+    instead (`_weak_dash_dialogue_established`).
+    """
+    for match in DASH_LINE.finditer(text):
+        if _line_dash_mark(match.group(0))[1] != "weak":
+            continue
+        if not _weak_dash_line_is_dialogue(text, match):
+            continue
+        yield match
+
+
+def _weak_dash_refused_ranges(text):
+    """-> body ranges of weak `--` lines the shared predicate refuses.
+
+    In a book whose weak `--` form IS its dialogue, a line that fails the
+    per-line predicate is dialogue-ambiguous, not narration: the model's
+    speaker is kept and the row is routed (#2447 r8 BLOCKER 1). The predicate
+    is the same one detection and labelling use, so a line can never be
+    refused here by one answer and certified there by another (Rule 15).
+    """
+    ranges = []
+    for match in DASH_LINE.finditer(text):
+        if _line_dash_mark(match.group(0))[1] != "weak":
+            continue
+        if not _weak_dash_line_is_dialogue(text, match):
+            ranges.append((match.start(1), match.end(1)))
+    return ranges
+
+
+# In a book whose whole-book convention is the weak `--` form, ANY hyphen run
+# of two or more opens the line's speech unless it joins two word characters
+# (`word--word`) that are not a reporting-verb tag. This is the ONE rule
+# (#2447 r11 BLOCKER 1) and it covers every printed opener the earlier rounds
+# found: a line-start `--`, a printed `[25]` or `25.` prefix, `(--`, a tight
+# `.--` / `?--` / `!--` after a finished sentence, `dijo:--Yo`, a `--- ` typo,
+# and an interior `?--preguntó X--.` or `días--dijo X--` tag line whose
+# opening dash the edition dropped. There is deliberately no spacing guard:
+# the tight form is also how these books open speech after narration, and the
+# guard certified such speech NARRATOR where main keeps the model's speaker.
+# Routing is the safe direction.
+_WEAK_DASH_RUN = re.compile(r"-{2,}")
+
+
+def _weak_dash_run_joins_words(text, start, stop):
+    """-> True when the hyphen run at [start, stop) is a narration join.
+
+    A word character on BOTH sides is the interruption form (`crecía--y`,
+    `word--word`), which is narration and never opens speech. One side alone
+    is a printed opener (`25.--No`, `?--preguntó`, `(--¡Animal!`).
+
+    A reporting verb on the right is the exception: `Hace días--dijo
+    Golfín--que…` is a speech tag that abuts the preceding word, not a
+    compound, so it opens speech like any other interior tag (#2447 r11
+    BLOCKER 1, the gate's no-opener class). The verb vocabulary is the one
+    dash table below, not a second list (Rule 15).
+    """
+    if not (start > 0 and stop < len(text)):
+        return False
+    left_word = text[start - 1].isalnum() or text[start - 1] == "_"
+    right_word = text[stop].isalnum() or text[stop] == "_"
+    if not (left_word and right_word):
+        return False
+    return not _DASH_VERB.match(text, stop)
+
+
+def _get_weak_dash_speech_body_start(text, start, end):
+    """-> offset of the speech a weak `--` opens on this line, or None.
+
+    The ONE opener question (Rule 15, #2447 r11 BLOCKER 1): any hyphen run of
+    two or more on the line opens speech unless a word character sits on BOTH
+    sides of it (`word--word`). A reporting verb on the right is a tag, not a
+    join (`Hace días--dijo Golfín--que…`), so it opens like the other interior
+    tags. The dash's own strength and the text before it are not consulted, so
+    `.--`, `?--`, `!--`, `(--`, `25.--No`, `25.-- No`, `dijo:--Yo` and the
+    `--- ` typo are the same opener. `start` is the first non-space character
+    of the line and `end` its end offset.
+
+    The body offset returned is where the speech itself begins (after the
+    dash and its padding). The caller routes the WHOLE line and every later
+    line of the paragraph through it, so a speech whose tag sits after a
+    dropped opening dash (`¿En dónde…?--preguntó X--.`) is routed too
+    (#2447 r9, r10, r11).
+    """
+    for run in _WEAK_DASH_RUN.finditer(text, start, end):
+        if _weak_dash_run_joins_words(text, run.start(), run.end()):
+            continue
+        body = run.end()
+        while body < end and text[body] in " \t":
+            body += 1
+        if body < end:
+            return body
+    return None
+
+
+def _weak_dash_continuation_ranges(text):
+    """-> body ranges of lines that carry or continue weak `--` speech.
+
+    Gutenberg plain text is hard-wrapped, and `DASH_LINE` captures only a
+    physical line that STARTS with `--`. A speech can also open after a colon
+    or a finished sentence inside a line, or behind a printed line number, and
+    every later line of that speech is outside every span. `mark_entries`
+    certified those lines narration and `apply_source_narration` overwrote the
+    model's speaker with NARRATOR. Main has no `--` convention on such a book
+    and keeps the model's speaker, so this is a confident wrong label (#2447
+    r9 BLOCKER 1, r10 BLOCKER 1).
+
+    In a book whose weak `--` form is its dialogue, every line that opens or
+    continues a speech before the paragraph break that ends it is routed
+    instead (dialogue ambiguity, model speaker kept), never narration.
+    Paragraphs are read with the shared `_paragraph_breaks` reading, so this
+    cannot disagree with the rest of the module about where a paragraph ends
+    (Rule 15). Openers are the one shared `_get_weak_dash_speech_body_start`
+    question, so a `word--word` interruption never starts a route. The caller
+    asks only when `_weak_dash_dialogue_established` returned True, which
+    refuses a book with any strong `—`/`–` line (`has_strong_dash_line`), so
+    every dash line inside this reading is the weak form and an em/en-dash
+    book keeps main's behaviour.
+    """
+    ranges = []
+    paragraph_start = 0
+    for at, after in _paragraph_breaks(text) + [(len(text), len(text))]:
+        seen_weak = False
+        for line in re.finditer(r"[^\r\n]+", text[paragraph_start:at]):
+            raw = line.group(0)
+            start = paragraph_start + line.start() + len(raw) - len(raw.lstrip(" \t"))
+            end = paragraph_start + line.end()
+            if get_dash_mark(text, start)[0]:
+                # Weak form only (the caller's book answer guarantees it):
+                # this line opens a new speech, so what follows may continue it.
+                seen_weak = True
+                continue
+            if seen_weak:
+                # Already inside a speech: the whole line is its continuation.
+                ranges.append((start, end))
+                continue
+            if _get_weak_dash_speech_body_start(text, start, end) is not None:
+                # The line carries a weak `--` opener anywhere in it. The WHOLE
+                # line is routed, not only the text after the dash, so a speech
+                # whose tag follows a dropped opening dash keeps the model's
+                # speaker (#2447 r11 BLOCKER 1).
+                seen_weak = True
+                ranges.append((start, end))
+        paragraph_start = after
+    return ranges
+
+
+def _weak_dash_is_anchored(body):
+    """-> True when a weak `--` body carries a dialogue anchor.
+
+    A block quote or footnote row opens with the same capitalised and
+    punctuated shape as speech, so shape alone cannot make it dialogue. A
+    `?`/`!` or a reporting verb is the evidence that a line is spoken. The
+    verb vocabulary is the single dash table below (`_DASH_VERB`), not a
+    second list (Rule 15).
+    """
+    return "?" in body or "!" in body or bool(_DASH_VERB.search(body))
+
+
+def _weak_dash_dialogue_established(text):
+    """-> True when `text` is a WHOLE book that runs `--` dialogue.
+
+    ONE whole-book question and ONE name for it (Rule 15, #2447 gate 4 nit 2):
+    at least `_DASH_WEAK_FLOOR` weak lines open like speech and pass every
+    per-line filter, paired-quote spans are fewer than those lines (the ratio
+    veto), and a third of the lines carry a dialogue anchor (`?`/`!` or a
+    reporting verb from `_DASH_VERB`). Called with a chunk it answers about the
+    chunk, so the whole-book callers pass their result down through
+    `weak_dash=` (`mark_entries`, `split_into_chunk_records`) instead of
+    asking again per chunk.
+
+    A book with even one strong `—`/`–` line is an em/en-dash book, and those
+    keep main's `--` behaviour: main never read `--` as dialogue in any
+    context, so three anchored `--` lines in an em book stay narration
+    (#2447 gate 4 nit 1).
+
+    `detect_convention` additionally requires `MIN_CONVENTION_PAIRS` (5)
+    dash lines, so the EFFECTIVE detection floor for a weak `--` book is 5:
+    three or four lines are established evidence but still too short to be a
+    book (#2447 r5 low 4).
+
+    `—`/`–` never enter this predicate: they certify on strength, exactly as
+    on main, in every context.
+    """
+    if has_strong_dash_line(text):
+        return False
+    evidence = list(_weak_dash_evidence(text))
+    if len(evidence) < _DASH_WEAK_FLOOR:
+        return False
+    if (len(_paired_spans(text)) * _DASH_PAIRED_VETO_RATIO
+            >= len(evidence)):
+        return False
+    anchored = sum(1 for match in evidence
+                   if _weak_dash_is_anchored(match.group(1)))
+    return anchored * _DASH_ANCHOR_DIVISOR >= len(evidence)
+
+
+def iter_dash_lines(text, convention=None, weak_dash=None):
+    """-> dash lines this context may treat as dialogue.
+
+    `—`/`–` always yield, exactly as on main in every context: the attribution
+    exclusion is `--`-only (#2447 gate 2 blocker 1). A weak `--` line yields
+    only when the caller passes the book's `dash_lines` convention AND the
+    weak form is the book's dialogue, and even then only when the line passes
+    the shared per-line predicate (`_weak_dash_line_is_dialogue`). A chunk
+    cannot see its book, so `weak_dash` carries the whole-book answer from
+    `mark_entries` / `split_into_chunk_records`; with it unset the question is
+    asked of `text` itself (#2447 gate 3 blocker 1).
+    """
+    if weak_dash is None:
+        weak_dash = _weak_dash_dialogue_established(text)
+    weak_certified = convention == "dash_lines" and weak_dash
+    for match in DASH_LINE.finditer(text):
+        strength = _line_dash_mark(match.group(0))[1]
+        if strength == "weak" and not (
+                weak_certified
+                and _weak_dash_line_is_dialogue(text, match)):
+            continue
+        yield match
+
+
+def count_dash_lines(text):
+    """-> dash dialogue lines in a WHOLE book, for `detect_convention`.
+
+    Strong `—`/`–` lines all count, exactly as on main, so em/en-dash books
+    keep main's detection. Weak `--` evidence counts only when
+    `_weak_dash_dialogue_established` says the book runs `--` dialogue (floor
+    + per-line filters + ratio veto + anchor), so a ToC/list/signature/
+    hard-wrap book can never become `dash_lines` on those shapes alone (#2447
+    gate 2 blocker 2). Not a certification rule: `iter_dash_lines` asks the
+    caller's convention instead.
+    """
+    strong = 0
+    for match in DASH_LINE.finditer(text):
+        if _line_dash_mark(match.group(0))[1] != "weak":
+            strong += 1
+    if not _weak_dash_dialogue_established(text):
+        return strong
+    return strong + sum(1 for _match in _weak_dash_evidence(text))
+
+
+def has_strong_dash_line(text):
+    """-> True when `text` has at least one strong (`—`/`–`) dash line.
+
+    Whole-book detection counts both strengths, so this asks the different
+    question an unchecked chunk asks: can `pass_quality` certify a dash line
+    here at all? Only the strong forms, exactly as on main (#2447 r5 nit 3).
+    Drawn from the one dash table, so a new strong form is covered once.
+    """
+    for match in DASH_LINE.finditer(text):
+        if _line_dash_mark(match.group(0))[1] == "strong":
+            return True
+    return False
+
+
+def _line_dash_mark(line):
+    """-> (length, strength) of the dialogue dash opening `line`, or (0, None).
+
+    The line-start lookup every consumer shares, so `DASH_LINE` and the
+    table's strength read cannot disagree about where a line's dash begins
+    (Rule 15, #2447 gate 3 nit 2).
+    """
+    return get_dash_mark(line, len(line) - len(line.lstrip(" \t")))
+
+
+def get_dash_mark(text, index):
+    """-> (length, strength) of a dialogue dash at `index`, or (0, None)."""
+    for mark, length, strength in _DASH_BY_LENGTH:
+        if not text.startswith(mark, index):
+            continue
+        if set(mark) == {"-"}:
+            if index > 0 and text[index - 1] == "-":
+                continue
+            if index + length < len(text) and text[index + length] == "-":
+                continue
+        return length, strength
+    return 0, None
+
+
+def get_dash_mark_length(text, index):
+    """-> length of a dialogue dash at `index` (1 for —/–, 2 for `--`), or 0."""
+    return get_dash_mark(text, index)[0]
 # Closed reporting-verb list (English, Spanish, French — past and present)
 # used to recognise narrator speech tags inside a dash-opened line (#2329).
 # It is one source of truth for the dash rule only: `pass_quality`'s
@@ -237,14 +725,29 @@ _DASH_IMPERATIVE_OBJECT_PREPOSITIONS = frozenset(
 # continuing their command (`— Allons! avoue.`, `— ¡Vamos! contesta.`;
 # #2390 gate 2 G1-c).
 _DASH_IMPERATIVE_INTRODUCERS = (",", "!", "?", "…", "...")
-_DASH_BREAK = re.compile(r"\.{3}|[—–,!?…]")
+_DASH_BREAK = re.compile(rf"\.{{3}}|{_DASH_MARK_PATTERN}|[,!?…]")
 _DASH_TAG_INTRODUCERS = "!?…"
 # A possible turn after narration, with a second dash introducing its tag.
 # Its formatting establishes uncertainty, not speech or a speaker identity.
 INTERIOR_DASH_TURN = re.compile(
-    r"[.!?。！？…][ \t]+[—–][ \t]*(\S[^—–\r\n]*?[,!?！？…])[ \t]+[—–][ \t]+\S")
+    rf"[.!?。！？…][ \t]+{_DASH_MARK_PATTERN}[ \t]*"
+    rf"(\S(?:(?!{_DASH_MARK_PATTERN})[^\r\n])*?[,!?！？…])[ \t]+"
+    rf"{_DASH_MARK_PATTERN}[ \t]+\S")
 # Script form: a speaker label, a colon, then the line.
 LABEL_LINE = re.compile(r"^[ \t]*([A-Z][A-Z .'’-]{1,30}):[ \t]+(\S.*)$", re.M)
+
+
+def _label_line_ranges(text):
+    """-> body ranges of printed `NAME: …` label lines.
+
+    Main reads a book carrying these labels as `label_lines` and voices them.
+    In a book whose `--` form is its dialogue, head's `dash_lines` does not
+    voice them, so they are routed and keep the model's speaker instead of
+    becoming a confident NARRATOR (#2447 r8 BLOCKER 2). A pure read of
+    `LABEL_LINE`, which `spoken_spans` uses for the same rows.
+    """
+    return [(match.start(2), match.end(2))
+            for match in LABEL_LINE.finditer(text)]
 
 
 # Speech marked in a way the book does not mainly use. A line found inside one
@@ -252,19 +755,31 @@ LABEL_LINE = re.compile(r"^[ \t]*([A-Z][A-Z .'’-]{1,30}):[ \t]+(\S.*)$", re.M)
 # a “double”-quote book, a dash-opened line, «guillemets», or an opening mark
 # the author never closed. `’` is also the apostrophe, so a ‘…’ pair closes
 # only at a `’` that no letter follows ("‘I don’t know,’ she said").
-OTHER_PAIRED = [
-    re.compile(r"‘((?:[^‘’\n]|’(?=\w))+)’(?!\w)"),
-    re.compile(r"«([^«»]+)»"),
-    re.compile(r"‹([^‹›\n]+)›"),
+# One self-describing `(pattern, opener, closer, kind)` table: no caller has to
+# inspect regex source to know what a pattern is (#2395 review 1 nit 2).
+# Double-guillemet directions (`«…»`, `»…«`) derive from `PAIRED` (one table,
+# Rule 15); `_other_speech_spans` refuses a match whose delimiter already opens
+# or closes a primary pair unless its body is a short note (#2399), and picks
+# one direction for `‹…›`/`›…‹`.
+_DOUBLE_GUILLEMET_PAIRS = tuple(
+    (opener, closer) for opener, closer in PAIRED if opener in ("«", "»"))
+_SINGLE_GUILLEMET_PAIRS = (("‹", "›"), ("›", "‹"))
+_OTHER_PAIRED_SPECS = (
+    (re.compile(r"‘((?:[^‘’\n]|’(?=\w))+)’(?!\w)"), "‘", "’", "single_curly"),
+    *((re.compile(rf"{opener}([^{opener}{closer}]+){closer}"), opener, closer,
+       "double_guillemet") for opener, closer in _DOUBLE_GUILLEMET_PAIRS),
+    *((re.compile(rf"{opener}([^{opener}{closer}\n]+){closer}"), opener, closer,
+       "single_guillemet") for opener, closer in _SINGLE_GUILLEMET_PAIRS),
     # Low-high single marks (‚…‘). The opener is never an apostrophe, so it
     # anchors the pair on its own; the closer is the next ‘ after it.
-    re.compile(r"‚([^‚‘\n]+)‘"),
+    (re.compile(r"‚([^‚‘\n]+)‘"), "‚", "‘", "low_high_single"),
     # German low-high is secondary speech in an otherwise non-German book; it
     # is included in PAIRED only when dense enough to be that book's convention.
     # get_other_speech_spans skips pairs already found by _paired_spans.
-    re.compile(r"„([^„“\n]+)“"),
-    re.compile(r"„([^„”\n]+)”"),
-]
+    (re.compile(r"„([^„“\n]+)“"), "„", "“", "german_low_high"),
+    (re.compile(r"„([^„”\n]+)”"), "„", "”", "polish_low_high"),
+)
+OTHER_PAIRED = [pattern for pattern, _opener, _closer, _kind in _OTHER_PAIRED_SPECS]
 # A mark here can ALSO close a different pair - `“` closes `„…“` - so a caller
 # must skip an occurrence that closes a real pair. get_other_speech_spans does.
 UNCLOSED_OPENERS = {"“": "”", "「": "」", "『": "』", "„": "“"}
@@ -325,37 +840,176 @@ def _is_unbroken(breaks, position, end):
     return index == len(breaks) or breaks[index] >= end - 1
 
 
-def _ambiguous_mark_roles(text):
-    """-> (closer offsets, opener offsets) for marks shared between pairs.
+_german_high_mark_cache = (None, None)
 
-    `“` closes `„…“` but opens `“…”`. The resolution walks the marks once with
-    an explicit count of pending `„` openers, so a padded or newline-containing
-    English quote is treated exactly like an unpadded one: edge whitespace is
-    never evidence of an orphan. A `“` closes German when
 
-      * no `”` follows it, or only whitespace sits before that `”` (an orphan),
-        and a `„` is still pending; or
-      * it has real English content but a later `“` remains to close the German
-        pair (English nested inside German, e.g. „He said “Hi” to me.“).
+# The sentence-end characters. ONE constant for the whole rule: the guard and
+# the closer walk ask the same sentence-end question, so they share the
+# predicate below (rev7 Low 2, Rule 15).
+_SENTENCE_ENDS = ".!?…"
+# A comma, semicolon, colon or dash between the digit mark and the closer is a
+# clause boundary, not part of one speech (`„Seite 6“ sagte er, Komm“`), so the
+# guard abstains and keeps main's pairing (rev7 Low 1). A hyphen counts only
+# with whitespace on one side of it, so a compound (`Brett-Form`) does not.
+_CLAUSE_SEPARATORS = ",;:–—"
 
-    Otherwise it opens English. Every lookup is by position; measured sources
-    see zero copied characters. Straight pairs are excluded: their mark is both
-    opener and closer by definition, so it is never ambiguous.
 
-    A stray `„` is recognised when its candidate `“` has real English content
-    but no later German close-capable mark in the segment: an unpadded gap
-    means the `“` opens English, while a padded one means an orphan `”` after
-    narration and the `“` closes German.
+def _final_run_start(text, start, end):
+    """-> index where the run of terminal punctuation and whitespace before `end` starts.
+
+    When `end` is the closer that ends the speech, that run is the speech's
+    own end (`„Ein 6“ Brett.“`, `„Es ist 6“ breit. “`): the closing period sits
+    directly before its closer, so it is not a sentence break before the
+    closer. The guard exempts it; the walk does not use this directly.
+    """
+    cut = end
+    while cut > start and (text[cut - 1] in _SENTENCE_ENDS
+                           or text[cut - 1].isspace()):
+        cut -= 1
+    return cut
+
+
+def _sentence_end_outside_the_final_run(text, start, end):
+    """Is a sentence end in `text[start:end]` other than the final run?
+
+    The run of terminal punctuation and whitespace directly before the closer
+    is the speech's own end (`„Ein 6“ Brett.“`, `„Es ist 6“ breit. “`), so it
+    is exempt. Every other `.`, `!`, `?` or `…` in the slice means a sentence
+    ended and more text followed before the closer: narration the source
+    dropped an opener for, whatever character follows the punctuation. The
+    r5 regex needed a word after it, so a dash, bracket, parenthesis or a
+    second quote defeated the guard (rev6 Low 1).
+
+    Bounded scans, no slice copy: `str.find` runs in C over `[start, cut)`,
+    where `text[start:cut]` copied the gap per digit-adjacent `“` (rev7
+    nit 7).
+    """
+    cut = _final_run_start(text, start, end)
+    for char in _SENTENCE_ENDS:
+        if text.find(char, start, cut) != -1:
+            return True
+    return False
+
+
+def _clause_separator_outside_the_final_run(text, start, end):
+    """Is a clause separator in `text[start:end]` other than the final run?
+
+    `,`, `;`, `:` and the en and em dash put narration and a sentence boundary
+    between the digit mark and the closer; a hyphen does the same when
+    whitespace stands on one side of it. Either way the gap is not one
+    speech, so the inch reading abstains and keeps main's pairing
+    (`„Seite 6“ sagte er, Komm“`, rev7 Low 1). The final run is exempt exactly
+    as for the sentence-end scan; the scan is bounded and copies nothing.
+    """
+    cut = _final_run_start(text, start, end)
+    for char in _CLAUSE_SEPARATORS:
+        if text.find(char, start, cut) != -1:
+            return True
+    hyphen = text.find("-", start, cut)
+    while hyphen != -1:
+        if ((hyphen > start and text[hyphen - 1].isspace())
+                or (hyphen + 1 < end and text[hyphen + 1].isspace())):
+            return True
+        hyphen = text.find("-", hyphen + 1, cut)
+    return False
+
+
+# `\w`, the same class `_has_word_character` documents, compiled once.
+_WORD_CHARACTER = re.compile(r"\w")
+
+
+def _has_word_character(text, start, end):
+    """Does `text[start:end]` hold a character a regex `\w` would match?
+
+    A gap with no word character at all (`„Seite 6“:“`, `„Seite 6“,“`,
+    `„Es ist 6““`) is not one speech holding a measurement, so the inch
+    reading abstains and keeps main's pairing (rev7 Low 1). Scanned over the
+    whole gap: the final run holds no word character, so the answer is the
+    same with or without the exemption. A bounded regex search: no copy.
+    """
+    return _WORD_CHARACTER.search(text, start, end) is not None
+
+
+def classify_german_high_marks(text):
+    """-> (closes, opens, inches) for every `“` (U+201C) in a German low-high context.
+
+    ONE shared decision for `_ambiguous_mark_roles`, `is_inch_mark` (including
+    `_paired_spans.next_closer` / `next_opener`), and
+    `pass_quality.analyze_outer_quote_regions` (Rule 15, #2357).
+
+    `closes` and `opens` are `main`'s ordinary pairing, unchanged: a German
+    speech still pairs across paragraph breaks, exactly as before. Only the
+    inch-mark decision adds to that answer:
+
+      * `inches`: a digit-adjacent `“` (number char immediately before) inside
+        an open `„` when a later `“` in the SAME paragraph and same German
+        segment (before any new `„`) can close the speech — a plain
+        closer-shaped `“`, or a later digit-adjacent `“` when
+        `is_measurement_continuation` confirms a measurement — and no
+        sentence end at all lies between that `“` and the closer that would
+        end the speech, apart from the terminal run directly before that
+        closer. The end closer is the first later closer, unless that closer
+        opens a quote which a later closer closes with no sentence end
+        between them: then the speech really ends at the later closer
+        (`„Seite 6“ sagte er.“ Komm“, sagte sie.`). Any `.`, `!`, `?` or `…`
+        in between suppresses the inch reading, whatever follows it — a word,
+        a dash, a bracket, a parenthesis or a second quote — so a dropped
+        opener never certifies a merge (`„Seite 6“ sagte er. – Komm“`,
+        `„Seite 6“ sagte er.)Komm“`, `„Seite 6“ sagte er. [Komm]“`). A period
+        that ends the speech itself sits in the terminal run directly before
+        its closer (`„Ein 6“ Brett.“ Dann …`) and is exempt, so a real inch
+        mark is kept.
+
+        A clause separator in the same gap (`,`, `;`, `:`, the en or em
+        dash, or a hyphen with whitespace on one side) suppresses the inch
+        reading too, as does a gap that holds no word character at all
+        (`„Seite 6“ sagte er, Komm“`, `„Seite 6“:“`, `„Seite 6“,“`,
+        `„Es ist 6““`): the gap is narration the source dropped an opener
+        for, so `main`'s pairing is kept (rev7 Low 1). A real inch followed
+        by a comma (`„Ein 6“ Brett, sagte er.“`) loses the inch exactly as
+        `main` does; that is accepted and listed in the Limits.
+
+        An UNPAIRED nested opener in the gap (`„Seite 6“ sagte er
+        “Komm.“ …`) suppresses the inch reading for the same reason: the
+        inch walk would swallow that renamed speech into SPOKEN. A nested
+        quotation the source pairs with `”` before the closer
+        (`„Ein 6“ Brett “Mahagoni” lang“`) is contained in the measured
+        speech, so the inch is kept (rev8 Low 1).
+
+        An empty gap before the next `”` (`„Es ist 6“”`) is the bare Polish
+        `„…”` shape, so the mark is never an inch there either and `main`'s
+        ordinary pairing decides (`„Es ist 6“” breit“ sagte er.`), matching
+        `digit_ended_german_speech_closes`.
+
+    The lookahead is paragraph-bounded, so a digit-adjacent `“` before a blank
+    line never pairs across it; ordinary pairing is not paragraph-bounded
+    (B1, #2463 r1). Every other convention is byte-identical to `main`.
+
+    With no `„` in `text` there is no German low-high context, so the empty
+    role sets are returned without scanning; `is_inch_mark` likewise keeps
+    `main`'s answer for a `“` there.
     """
     if "„" not in text:
-        # No shared mark: every `“` is unambiguously an English opener, and
-        # this scan would otherwise cost ~41 ms on a 1.4 MB English book.
-        return set(), set()
-    all_marks = [(m.start(), m.group()) for m in re.finditer(
-        "[" + "".join(re.escape(mark) for mark in QUOTE_MARKS) + "]", text)]
+        # No shared mark: no `“` is in a German low-high context, and this scan
+        # would otherwise cost ~41 ms on a 1.4 MB English book.
+        return set(), set(), set()
+    # ONE entry, last writer wins: strings are immutable, so holding the
+    # previous text only keeps at most one chunk (~1 MB) alive and a later
+    # call with a different object simply replaces it. See the cache tests.
+    global _german_high_mark_cache
+    cached_text, cached_result = _german_high_mark_cache
+    if cached_text is text:
+        return cached_result
+
+    all_marks = [(m.start(), m.group()) for m in _QUOTE_MARKS_RE.finditer(text)]
     positions = [pos for pos, _ in all_marks]
     mark_at = dict(all_marks)
     quotes = [pos for pos, mark in all_marks if mark == "“"]
+    de_openers = [pos for pos, mark in all_marks if mark == "„"]
+    para_breaks = _paragraph_break_offsets(text)
+
+    def para_of(pos):
+        return bisect_right(para_breaks, pos)
 
     def next_english_mark(pos):
         """Next mark that can pair with `“`, skipping self-paired straight ones.
@@ -379,14 +1033,152 @@ def _ambiguous_mark_roles(text):
                 return False
         return True
 
+    def is_closer_shaped_german(pos):
+        """False when `pos` is shaped like an English opener (` “Word` or `(“Word`)."""
+        if _is_opener_shaped(text, pos):
+            return False
+        if (pos > 0 and text[pos - 1] in "([{"
+                and pos + 1 < len(text) and text[pos + 1].isalpha()):
+            return False
+        return True
+
+    digit_before = {pos: (pos > 0 and is_number_char(text[pos - 1])) for pos in quotes}
     closer_candidate = {pos: can_close_german(pos) for pos in quotes}
-    # A later close-capable `“` only justifies nesting an English pair if it
-    # belongs to the SAME German segment — an intervening `„` starts a new one.
-    # Without this, `„Red“ narration ”stray „Blue.“` merges two speeches and
-    # labels the narration between them as spoken.
-    de_openers = [pos for pos, mark in all_marks if mark == "„"]
-    segment = {pos: bisect_right(de_openers, pos) for pos in quotes}
+    # The inch lookahead is bounded to the SAME paragraph and the SAME German
+    # segment — a blank line or a new `„` starts a new one. This bound applies
+    # only to the inch decision; `closes`/`opens` below stay main's.
+    plain_closers_by_seg = defaultdict(list)
+    digit_closers_by_seg = defaultdict(list)
+    # A later digit-adjacent `“` is a closer only when it does not read as a
+    # measurement (`8“ breit` is an inch mark, not the close of narration).
+    measurement_continuation = {
+        pos: is_measurement_continuation(text, pos)
+        for pos in quotes if digit_before[pos]
+    }
+    any_closers_by_seg = defaultdict(list)
+    for index, pos in enumerate(quotes):
+        if closer_candidate[pos] and is_closer_shaped_german(pos):
+            seg_key = (para_of(pos), bisect_right(de_openers, pos))
+            if digit_before[pos]:
+                digit_closers_by_seg[seg_key].append(index)
+                if measurement_continuation[pos]:
+                    continue
+            else:
+                plain_closers_by_seg[seg_key].append(index)
+            any_closers_by_seg[seg_key].append(index)
+
+    def first_later_in_seg(table, pos, after_index):
+        candidates = table.get((para_of(pos), bisect_right(de_openers, pos)), ())
+        found = bisect_left(candidates, after_index)
+        return quotes[candidates[found]] if found < len(candidates) else None
+
+    def last_later_in_seg(table, pos, after_index):
+        candidates = table.get((para_of(pos), bisect_right(de_openers, pos)), ())
+        return (quotes[candidates[-1]]
+                if candidates and candidates[-1] >= after_index else None)
+
+    # An UNPAIRED nested quote opened between the digit mark and the closer
+    # (`… sagte er “Komm.“ …`) is not part of the measured speech: an inch
+    # reading that spans it swallows that quote into SPOKEN (rev7: keep the
+    # head/main reading there). A nested English quotation the source pairs
+    # (`… “Mahagoni” …`) is contained in the speech, and the measured reading
+    # may span it, so the inch mark is kept (rev8 Low 1).
+    nested_openers = sorted(pos for pos in quotes if _is_opener_shaped(text, pos))
+
+    def holds_nested_opener(pos, end):
+        """Is an unpaired opener-shaped `“` in `text[pos:end]`?
+
+        `can_close_german` is the module's one pairing question (Rule 15): a
+        nested `“` whose own `”` closes it before the closer cannot close the
+        German speech, so it is an English quotation contained in the
+        measured speech. Only an opener with no such partner before the
+        closer is the dropped opener an inch reading must not swallow.
+        """
+        index = bisect_right(nested_openers, pos)
+        while index < len(nested_openers) and nested_openers[index] < end:
+            nested = nested_openers[index]
+            index += 1
+            partner = next_english_mark(nested)
+            if (partner is not None and partner < end
+                    and not can_close_german(nested)):
+                continue
+            return True
+        return False
+
+    def closer_ending_speech(pos, target):
+        """-> the closer that ends the speech `pos`'s inch mark continues.
+
+        A nearer closer that itself opens a quote a LATER closer closes with
+        no sentence end between them is the next speech's dropped opening
+        quote (`„Seite 6“ sagte er.“ Komm“, …`: the re-opened `Komm` closes
+        later), so the speech's real end is that later closer. When a
+        sentence ends after the nearer closer (`„Ein 6“ Brett.“ Dann sagte
+        er. Komm“ …`, whatever separator follows the sentence) the later mark
+        belongs to another sentence: the nearer closer ends this speech,
+        exactly as on the rev4 head.
+
+        The question is the guard's, asked with the same predicate: the range
+        ends at `later + 1`, because the terminal run directly before a
+        candidate closer is text between the two closers here, not the end of
+        the speech the inch mark continues, and the final-run exemption must
+        not hide it (rev7 Low 2).
+        """
+        after = bisect_right(quotes, target)
+        # Fast path: every step below only asks whether a sentence end lies
+        # before the next closer. With none before the LAST closer in the
+        # segment, no step can stop, so the speech ends there. Without it a
+        # paragraph with thousands of closers and no sentence end walks them
+        # one by one for every digit mark (measured quadratic).
+        last = last_later_in_seg(any_closers_by_seg, pos, after)
+        if last is None:
+            return target
+        if not _sentence_end_outside_the_final_run(text, target + 1, last + 1):
+            return last
+        while True:
+            later = first_later_in_seg(any_closers_by_seg, pos, after)
+            if later is None:
+                return target
+            if _sentence_end_outside_the_final_run(text, target + 1, later + 1):
+                return target
+            target = later
+            after = bisect_right(quotes, target)
+
+    def inch_mark_close(pos, after):
+        """-> the closer that makes `pos` an inch mark, or None.
+
+        The inch reading is taken ONLY when there is no sentence end at all
+        between `pos` and the closer that would end the speech, in the same
+        paragraph, apart from the run of terminal punctuation and whitespace
+        that sits directly before that closer. Whitespace, quote marks and the
+        shape of that closer do not matter, and neither does what follows the
+        sentence end (a dash, bracket, parenthesis or a second quote). No
+        clause separator may lie in the gap either, no unpaired nested opener
+        may lie before the closer, and the gap must hold at least one word
+        character. Every other case abstains and keeps main's pairing.
+        """
+        target = first_later_in_seg(plain_closers_by_seg, pos, after)
+        if target is None:
+            digit_target = first_later_in_seg(digit_closers_by_seg, pos, after)
+            if digit_target is not None and is_measurement_continuation(text, pos):
+                target = digit_target
+        if target is None:
+            return None
+        end = closer_ending_speech(pos, target)
+        if (_sentence_end_outside_the_final_run(text, pos + 1, end)
+                or _clause_separator_outside_the_final_run(text, pos + 1, end)
+                or not _has_word_character(text, pos + 1, end)
+                or holds_nested_opener(pos, end)):
+            # A sentence ended, a clause separator followed, the gap holds no
+            # word at all, or an unpaired nested opener lies before the
+            # closer: this is not one measured speech. main closes here.
+            return None
+        return target
+
+    # `main`'s ordinary pairing, unchanged: `“` closes `„…“`, opens `“…”`, and
+    # a stray padded `„` is recognised exactly as before. Paragraph breaks do
+    # NOT reset the pending `„`; only the inch lookahead above is bounded.
     closer_indices = defaultdict(list)
+    segment = {pos: bisect_right(de_openers, pos) for pos in quotes}
     for index, pos in enumerate(quotes):
         if closer_candidate[pos]:
             closer_indices[segment[pos]].append(index)
@@ -396,12 +1188,22 @@ def _ambiguous_mark_roles(text):
         found = bisect_left(candidates, after_index)
         return found < len(candidates)
 
-    closes, opens = set(), set()
+    closes, opens, inches = set(), set(), set()
     de_stack = []
     for pos, mark in all_marks:
         if mark == "„":
             de_stack.append(pos)
         elif mark == "“":
+            after = bisect_right(quotes, pos)
+            empty_gap = text.startswith("”", pos + 1)
+            if (digit_before[pos] and de_stack
+                    and not empty_gap and inch_mark_close(pos, after)):
+                # An empty gap before the next `”` (`6“”`) is the bare Polish
+                # `„…”` shape, so it abstains exactly as the analyzer's
+                # `digit_ended_german_speech_closes` does; main's ordinary
+                # pairing then keeps the text in the speech (#2463 r4 nit).
+                inches.add(pos)
+                continue
             closer = next_english_mark(pos)
             has_closer = closer is not None and mark_at[closer] == "”"
             if not closer_candidate[pos] and has_closer:
@@ -409,7 +1211,6 @@ def _ambiguous_mark_roles(text):
                 # German segment can still close the pair. With no later `“`,
                 # a real pending `„` (text directly after it) is closed here;
                 # only a whitespace-padded `„` is a stray mark.
-                after = bisect_right(quotes, pos)
                 stray = False
                 if after == len(quotes):
                     if de_stack:
@@ -444,7 +1245,88 @@ def _ambiguous_mark_roles(text):
             else:
                 closes.add(pos)
                 de_stack.pop()
+
+    result = (closes, opens, inches)
+    _german_high_mark_cache = (text, result)
+    return result
+
+
+def _ambiguous_mark_roles(text):
+    """-> (closer offsets, opener offsets) for marks shared between pairs.
+
+    Delegates to `classify_german_high_marks` so closer, English-opener and
+    inch-mark roles are decided in one place (Rule 15, #2357).
+    """
+    closes, opens, _inches = classify_german_high_marks(text)
     return closes, opens
+
+
+# A `„` pair whose content holds the other convention's closer cannot say
+# which mark closes it, so it casts no vote (`„6“”` and `„We leave at 6“.”`
+# both read either way). The ambiguous shape is exactly the digit-ended speech
+# the inch decision handles, so it must not settle the convention itself.
+_CLEAR_GERMAN_LOW_HIGH = re.compile(r"„[^„“”\n]+“(?!”)")
+_CLEAR_POLISH_LOW_HIGH = re.compile(r"„[^„“”\n]+”")
+_low_high_convention_cache = (None, None)
+
+
+def low_high_closes_with_polish_quote(text):
+    """-> True when this text's low-high dialogue closes with `”` (Polish).
+
+    `„` opens two conventions (`PAIRED`): German `„…“` and Polish `„…”`. The
+    shared inch decision is defined only for the German closer, and rev1's
+    scope decision requires every other convention to stay byte-identical to
+    `main` (#2357, #2463 rev2 finding 1). Counted, not guessed: only a pair
+    whose content holds neither closing mark votes, and the German reading
+    wins a tie because `main`'s pairing is kept whenever this returns False.
+    """
+    if "„" not in text:
+        return False
+    global _low_high_convention_cache
+    cached_text, cached_result = _low_high_convention_cache
+    if cached_text is text:
+        return cached_result
+    german = len(_CLEAR_GERMAN_LOW_HIGH.findall(text))
+    polish = len(_CLEAR_POLISH_LOW_HIGH.findall(text))
+    result = polish > german
+    _low_high_convention_cache = (text, result)
+    return result
+
+
+def digit_ended_german_speech_closes(text, position):
+    """-> may a digit-adjacent `“` at `position` close a German low-high speech?
+
+    Used by `pass_quality.analyze_outer_quote_regions` for the digit-ended
+    speech followed directly by a stray `”` (`„We leave at 6“.”`). Three
+    abstentions keep the remedy inside German low-high (#2463 rev2 finding 1,
+    rev3 finding 1):
+
+      * a text whose low-high dialogue closes with `”` is Polish, so that
+        `”` is the pair's closer and `main`'s pairing is kept;
+      * a number that begins the speech (`„6“”`) measures nothing before it,
+        and `main`'s pairing is kept there too; and
+      * an empty gap before the `”` (`„Na 6“”`, `„To ma 6“”.`) carries no
+        punctuation separating the two closers, so it is also the bare Polish
+        `„…”` shape; `main`'s pairing is kept rather than guessed.
+
+    `classify_german_high_marks` abstains on the same empty gap, so the
+    analyzer's inch set never disagrees with this predicate.
+
+    Any uncertainty therefore falls back to `main`, which is always safe.
+    """
+    if text.startswith("”", position + 1):
+        # Empty gap: `„…<digit>“”` is indistinguishable from a bare Polish
+        # `„…”` pair, so the German-only reading must not split it.
+        return False
+    return (not low_high_closes_with_polish_quote(text)
+            and _has_measured_word_before(text, position))
+
+
+def _has_measured_word_before(text, position):
+    """Is there a word between the `„` before `position` and the number there?"""
+    opener = text.rfind("„", 0, position)
+    return opener != -1 and any(
+        char.isalpha() for char in text[opener + 1:position])
 
 
 MIN_CONVENTION_PAIRS = 5
@@ -467,6 +1349,23 @@ def _count_guillemet_shapes(text, opener, closer):
     return len(opened) + len(closed)
 
 
+def _chevron_direction(text, forward_open, forward_close):
+    """-> (opener, closer) for one chevron pair in `text`, or (None, None)."""
+    first_open = text.find(forward_open)
+    first_close = text.find(forward_close)
+    if first_open == -1 and first_close == -1:
+        return None, None
+    forward = _count_guillemet_shapes(text, forward_open, forward_close)
+    reverse = _count_guillemet_shapes(text, forward_close, forward_open)
+    if forward == reverse:
+        forward_first = first_open != -1 and (
+            first_close == -1 or first_open < first_close)
+        return ((forward_open, forward_close) if forward_first
+                else (forward_close, forward_open))
+    return ((forward_open, forward_close) if forward > reverse
+            else (forward_close, forward_open))
+
+
 def get_guillemet_direction(text):
     """-> (opener, closer) for the text's guillemets, or (None, None).
 
@@ -481,16 +1380,7 @@ def get_guillemet_direction(text):
     old behaviour where the shapes say nothing (`« Bonjour »` padded on both
     sides mid-line). Pure read; the one place both modules ask this question.
     """
-    first_open, first_close = text.find("«"), text.find("»")
-    if first_open == -1 and first_close == -1:
-        return None, None
-    forward = _count_guillemet_shapes(text, "«", "»")
-    reverse = _count_guillemet_shapes(text, "»", "«")
-    if forward == reverse:
-        forward_first = first_open != -1 and (
-            first_close == -1 or first_open < first_close)
-        return ("«", "»") if forward_first else ("»", "«")
-    return ("«", "»") if forward > reverse else ("»", "«")
+    return _chevron_direction(text, "«", "»")
 
 
 def _is_opener_shaped(text, position):
@@ -530,6 +1420,18 @@ def _is_glued_opener_shaped(text, position):
     if after.isalpha():
         return not before.isalnum()
     return after in ".…'"
+
+
+def _is_closer_shaped(text, position):
+    """Does `position` sit after text and before a word boundary?
+
+    A self-paired mark (`"`, `＂`) cannot say whether it opens or closes;
+    text before it and a word boundary after it mark a closer. Shared by
+    both self-paired inside-speech branches in `is_inch_mark` (#2398).
+    """
+    following = position + 1
+    return (position > 0 and not text[position - 1].isspace()
+            and (following >= len(text) or not text[following].isalnum()))
 
 
 def _skip_spaces(text, index):
@@ -583,8 +1485,8 @@ def is_number_char(char):
 _blank_line_cache = (None, ())
 
 
-def _paragraph_end(text, position):
-    """-> offset of the blank line that ends the paragraph holding `position`."""
+def _paragraph_break_offsets(text):
+    """-> tuple of blank-line start offsets in `text`, cached by identity."""
     global _blank_line_cache
     cached_text, offsets = _blank_line_cache
     if cached_text is not text:
@@ -592,6 +1494,12 @@ def _paragraph_end(text, position):
         # quadratic on a text with no blank line at all.
         offsets = tuple(match.start() for match in BLANK_LINE.finditer(text))
         _blank_line_cache = (text, offsets)
+    return offsets
+
+
+def _paragraph_end(text, position):
+    """-> offset of the blank line that ends the paragraph holding `position`."""
+    offsets = _paragraph_break_offsets(text)
     index = bisect_right(offsets, position)
     return offsets[index] if index < len(offsets) else len(text)
 
@@ -812,11 +1720,12 @@ def is_inch_mark(text, position, mark, inside_speech=False, opener=None):
     if position <= 0 or not is_number_char(text[position - 1]):
         return False
     if mark == "“":
-        # German low-high (`„…“`) shares its closer `“` with the English
-        # opener `“…”`, so deciding a digit-preceded `“` needs the role
-        # classifier and this predicate to share one decision; scoped out to
-        # keep German low-high identical to main (#2357).
-        return False
+        # German low-high (`„…“`) shares `“` with the English opener `“…”`:
+        # delegate to the single shared classifier so `_ambiguous_mark_roles`,
+        # `is_inch_mark` and `pass_quality.analyze_outer_quote_regions` can
+        # never disagree (Rule 15, #2357). With no `„` in the text the
+        # classifier returns no inch marks, so this is `main`'s answer.
+        return position in classify_german_high_marks(text)[2]
     after = position + 1
     while after < len(text) and text[after].isspace():
         after += 1
@@ -827,14 +1736,14 @@ def is_inch_mark(text, position, mark, inside_speech=False, opener=None):
     if inside_speech and opener is not None and opener != mark:
         paragraph_end = _paragraph_end(text, position)
         closers = _closer_marks(opener)
-        next_opener = _next_mark(text, opener, position + 1, paragraph_end)
         if opener in closers:
-            # A self-paired opener (＂…＂) cannot tell its own marks apart, so
-            # any later one may be the closer.
+            # A self-paired opener (`"`, `＂`) cannot tell its own marks apart,
+            # so any later plain one may be the closer.
             bound = paragraph_end
         else:
             # A closer after the next opener of this speech belongs to that
             # speech, so only marks before it can close this one.
+            next_opener = _next_mark(text, opener, position + 1, paragraph_end)
             bound = paragraph_end if next_opener == -1 else next_opener
         next_closer = _next_plain_mark(
             text, closers, position + 1, bound)
@@ -857,7 +1766,11 @@ def is_inch_mark(text, position, mark, inside_speech=False, opener=None):
             # `“12””`: the second same mark is the real closer and this one is
             # its decoration, as main reads it.
             return False
-        return next_opener == -1 or next_closer < next_opener
+        if opener in closers:
+            # A self-paired opener has no distinct closer character; judge the
+            # later mark by shape, just like the same-mark branch below (#2398).
+            return _is_closer_shaped(text, next_closer)
+        return True
     if position + 1 >= len(text) or text[position + 1] in "\r\n":
         if inside_speech:
             return False
@@ -887,9 +1800,23 @@ def is_inch_mark(text, position, mark, inside_speech=False, opener=None):
     # it decides nothing here and this mark closes as always.
     if _is_glued_opener_shaped(text, next_position):
         return False
-    following = next_position + 1
-    return (not text[next_position - 1].isspace()
-            and (following >= len(text) or not text[following].isalnum()))
+    return _is_closer_shaped(text, next_position)
+
+
+def _has_non_inch_high_mark(text, start, end, inches):
+    """Is there a `“` in `[start, end)` that is not a shared inch mark?
+
+    `_paired_spans` asks this to decide whether a `”` belongs to a Polish
+    low-high pair. It consults the shared classifier's `inches` set so an inch
+    mark (measurement text) does not cancel the pair, while every delimiter
+    still does exactly as on `main` (#2463 L6).
+    """
+    at = text.find("“", start, end)
+    while at != -1:
+        if at not in inches:
+            return True
+        at = text.find("“", at + 1, end)
+    return False
 
 
 def _paired_spans(text):
@@ -899,9 +1826,11 @@ def _paired_spans(text):
     guillemet_opener = get_guillemet_direction(text)[0]
     breaks = starts = None
     masks = {}
-    # `“` closes „…“ but also opens “…”. Resolve each occurrence once, then skip
-    # a closer-offset when looking for openers and vice versa.
+    # `“` closes „…“, opens “…”, or acts as an inch mark. Resolve each
+    # occurrence once through the shared classifier, then skip non-openers when
+    # looking for openers and vice versa (#2357).
     closes, opens = _ambiguous_mark_roles(text)
+    inches = classify_german_high_marks(text)[2]
 
     def prepare():
         """-> (breaks, offsets where a paragraph begins), built once per call.
@@ -1004,7 +1933,9 @@ def _paired_spans(text):
             # regex did.
             def next_opener(search_from):
                 candidate = text.find(opener, search_from)
-                while candidate != -1 and (candidate in closes or candidate in used_de):
+                while candidate != -1 and (
+                        candidate in closes or candidate in inches
+                        or candidate in used_de):
                     candidate = text.find(opener, candidate + 1)
                 return candidate
 
@@ -1012,10 +1943,9 @@ def _paired_spans(text):
                 """-> the next closer offset that neither opens English nor is an inch mark, or -1.
 
                 A mark the role classifier calls an English opener (`opens`,
-                populated only for `“`) is skipped. For every convention other
-                than German low-high (`„…“`, where `is_inch_mark` returns False
-                so `main`'s behaviour is preserved, #2357), a number-preceded
-                inch mark is skipped while a real closer remains ahead.
+                populated only for `“`) is skipped. Number-preceded inch marks
+                are skipped via `is_inch_mark`, which shares
+                `classify_german_high_marks` for German low-high (`„…“`, #2357).
                 """
                 candidate = text.find(closer, search_from)
                 while candidate != -1 and (
@@ -1036,9 +1966,13 @@ def _paired_spans(text):
                 if end == -1:
                     break
                 if (opener == "„" and closer == "”"
-                        and text.find("“", position + 1, end) != -1):
-                    # An English “ opener before this ” means the mark belongs
-                    # to English speech, not to a Polish low-high pair.
+                        and _has_non_inch_high_mark(text, position + 1, end,
+                                                    inches)):
+                    # A `“` that the shared classifier does not call an inch
+                    # mark before this `”` means the mark belongs to English
+                    # or German speech, not to a Polish low-high pair. An inch
+                    # mark is measurement text and never a delimiter, so it
+                    # does not cancel the pair (#2463 L6).
                     position = next_opener(position + 1)
                     continue
                 if bad_breaks is None:
@@ -1074,7 +2008,7 @@ def detect_convention(text):
     """
     counts = {
         "paired_quotes": len(_paired_spans(text)),
-        "dash_lines": len(DASH_LINE.findall(text)),
+        "dash_lines": count_dash_lines(text),
         "label_lines": len(LABEL_LINE.findall(text)),
     }
     best = max(counts, key=counts.get)
@@ -1110,8 +2044,11 @@ def _dash_tag_clause_end(text, start, limit):
     """
     index = start
     while index < limit:
+        dash_len = get_dash_mark_length(text, index)
+        if dash_len:
+            return index + dash_len, text[index:index + dash_len]
         char = text[index]
-        if char in ",!?;:—–…":
+        if char in ",!?;:…":
             return index + 1, char
         if char == ".":
             if text.startswith("...", index):
@@ -1408,8 +2345,8 @@ def _split_dash_line_with_break(text, start, end):
             after += 1
         if after >= limit:
             break
-        if (sep in ",!?…" or sep == "...") and text[after] in "—–":
-            # `? —preguntó` / `, —dijo`: the dash introduces the tag.
+        if (sep in ",!?…" or sep == "...") and get_dash_mark_length(text, after):
+            # `? —preguntó` / `, —dijo` / `, --dijo`: the dash introduces the tag.
             scan = after
             continue
         if not _dash_tag_candidate(text, after, limit, sep):
@@ -1417,7 +2354,7 @@ def _split_dash_line_with_break(text, start, end):
             # ellipsis is speech punctuation unless a lower-case reporting
             # verb follows (#2329 finding 3). A dash with no tag is the
             # interior-dash ambiguity already tracked by #1216.
-            if sep in "—–":
+            if sep in _DASH_SEPS:
                 if first_break is None:
                     first_break = (start, match.start())
                 if split_any:
@@ -1430,7 +2367,7 @@ def _split_dash_line_with_break(text, start, end):
             continue
         if first_break is None:
             first_break = (start, match.start())
-        speech_end = match.start() if sep in "—–" else match.end()
+        speech_end = match.start() if sep in _DASH_SEPS else match.end()
         while speech_end > speech_start and text[speech_end - 1] in " \t":
             speech_end -= 1
         if speech_end <= speech_start or not _dash_tag_evidence(
@@ -1451,10 +2388,10 @@ def _split_dash_line_with_break(text, start, end):
         pending_unverified = False
         parts.append(("SPOKEN", speech_start, speech_end))
         clause_end, delimiter = _dash_tag_clause_end(text, after, limit)
-        if delimiter in "—–":
+        if delimiter in _DASH_SEPS:
             # A closing dash ends the tag and the same character resumes
             # speech (`—Hola —dijo Ana—. Vamos.`).
-            tag_end = clause_end - 1
+            tag_end = clause_end - len(delimiter)
             while tag_end > after and text[tag_end - 1] in " \t":
                 tag_end -= 1
             if tag_end > after:
@@ -1481,9 +2418,10 @@ def _split_dash_line_with_break(text, start, end):
         resume = clause_end
         while resume < limit and text[resume] in " \t":
             resume += 1
-        if resume < limit and text[resume] in "—–":
+        resume_dash = get_dash_mark_length(text, resume) if resume < limit else 0
+        if resume_dash:
             parts.append(("NARRATOR", after, resume))
-            resume += 1
+            resume += resume_dash
             while resume < limit and text[resume] in ".,;: \t":
                 resume += 1
             speech_start = scan = resume
@@ -1518,14 +2456,17 @@ def split_dash_line(text, start, end):
     return parts, ambiguous
 
 
-def dash_line_unverified_prefixes(text):
+def dash_line_unverified_prefixes(text, convention=None, weak_dash=None):
     """-> opening speech before the first interior break for ambiguous lines.
 
     The quote gate cannot vouch for the rest of an unverified dash line, but
     the opening speech is unambiguous: it must be SPOKEN (#2329 finding 5).
+    `convention` / `weak_dash` are the book's answers, exactly as for
+    `iter_dash_lines`: a whole-book caller passes them so a weak `--` line is
+    scanned under the same per-line predicate as labelling (Rule 15).
     """
     prefixes = []
-    for match in DASH_LINE.finditer(text):
+    for match in iter_dash_lines(text, convention, weak_dash):
         _parts, ambiguous, first_break, _ranges = _split_dash_line_with_break(
             text, match.start(1), match.end(1))
         if ambiguous and first_break is not None and first_break[0] < first_break[1]:
@@ -1533,7 +2474,7 @@ def dash_line_unverified_prefixes(text):
     return prefixes
 
 
-def dash_line_unverified_tails(text):
+def dash_line_unverified_tails(text, convention=None, weak_dash=None):
     """-> ranges after an unverified break on ambiguous dash lines.
 
     A period-like tag ends the tag clause, but the text after it may be the
@@ -1542,9 +2483,15 @@ def dash_line_unverified_tails(text):
     ranges become `dialogue_ambiguity`, exactly like
     `get_interior_dash_ambiguities`, and `apply_source_narration` leaves the
     model's label alone (#2390 review 1).
+
+    `convention` / `weak_dash` are the book's answers, exactly as for
+    `iter_dash_lines`. `mark_entries` passes them, so a weak `--` line in a
+    book that runs `--` dialogue is scanned at all and its ambiguous tail is
+    routed instead of becoming a confident NARRATOR claim (Rule 15, #2447
+    r7 BLOCKER 1).
     """
     ranges = []
-    for match in DASH_LINE.finditer(text):
+    for match in iter_dash_lines(text, convention, weak_dash):
         _parts, ambiguous, _break, tails = _split_dash_line_with_break(
             text, match.start(1), match.end(1))
         if ambiguous:
@@ -1552,16 +2499,20 @@ def dash_line_unverified_tails(text):
     return ranges
 
 
-def dash_line_unverified_ranges(text):
+def dash_line_unverified_ranges(text, convention=None, weak_dash=None):
     """-> ranges on ambiguous dash lines whose speaker is not vouched for.
 
     The quote gate checks one line at a time (#2390 review 3 finding 3): every
     ambiguous line contributes the text from its first unverified break to the
     line end, including a whole-line break where no tag split the line at all.
     Confident lines elsewhere in the chunk keep full region validation.
+
+    `convention` / `weak_dash` are the book's answers, exactly as for
+    `iter_dash_lines` (Rule 15). A chunk-level caller leaves them unset and
+    gets main's strong-dash-only scan.
     """
     ranges = []
-    for match in DASH_LINE.finditer(text):
+    for match in iter_dash_lines(text, convention, weak_dash):
         _parts, ambiguous, first_break, tails = _split_dash_line_with_break(
             text, match.start(1), match.end(1))
         if not ambiguous:
@@ -1573,17 +2524,22 @@ def dash_line_unverified_ranges(text):
     return ranges
 
 
-def _dash_line_spans(text):
+def _dash_line_spans(text, convention=None, weak_dash=None):
     return [
         (start, end)
-        for match in DASH_LINE.finditer(text)
+        for match in iter_dash_lines(text, convention, weak_dash)
         for kind, start, end in split_dash_line(text, match.start(1), match.end(1))[0]
         if kind == "SPOKEN"
     ]
 
 
-def spoken_spans(text, convention=None):
-    """-> sorted, non-overlapping (start, end) offsets of spoken text."""
+def spoken_spans(text, convention=None, weak_dash=None):
+    """-> sorted, non-overlapping (start, end) offsets of spoken text.
+
+    `weak_dash` is the whole-book `--` decision for a chunk that cannot see
+    its book (`mark_entries`, `split_into_chunk_records` pass it); when unset,
+    `iter_dash_lines` asks `text` itself.
+    """
     if convention is None:
         convention = detect_convention(text)
     if convention is None:
@@ -1591,7 +2547,7 @@ def spoken_spans(text, convention=None):
     if convention == "paired_quotes":
         spans = _paired_spans(text)
     elif convention == "dash_lines":
-        spans = _dash_line_spans(text)
+        spans = _dash_line_spans(text, convention, weak_dash)
     elif convention == "label_lines":
         spans = [(m.start(2), m.end(2)) for m in LABEL_LINE.finditer(text)]
     else:
@@ -1644,14 +2600,48 @@ def _unclosed_opener_spans(text, pairs):
     return spans
 
 
-def _other_speech_spans(text, convention):
+# The #2399 note shape has its OWN constants (#2447 gate 1 nit 2), not the
+# dash-attribution ones: the two questions ("is this a signature line?" and
+# "is this an inner note?") happen to share a shape today, but a dash tweak
+# must not silently change which chevron bodies surface as notes.
+_NOTE_SENTENCE_END = ".!?…。！？"
+_NOTE_PARTICLES = frozenset(
+    ("de", "van", "von", "der", "den", "da", "di", "du", "la", "le", "del",
+     "della", "dos", "das", "of", "bin", "ibn", "al", "el", "y", "e"))
+_NOTE_MAX_WORDS = 5
+
+
+def _is_note_fragment(content):
+    """-> True when a chevron pair's body reads as an inner note, not a sentence.
+
+    A note consumed by the primary-delimiter guard (`«odd»`, `«Hallo»`,
+    `«The Times»`) is a single word or a short title-shaped phrase, with no
+    sentence-final punctuation. Narration that merely lies between two
+    reversed speeches (`He walked over.`, `Two words`) has a sentence shape
+    or a lowercase non-title word and stays unflagged (#2399). A one-word
+    body must contain a letter: `«42»` is not a note (#2447 gate 1 nit 1).
+    """
+    body = content.strip()
+    if not body or body[-1] in _NOTE_SENTENCE_END:
+        return False
+    words = body.split()
+    if not 1 <= len(words) <= _NOTE_MAX_WORDS:
+        return False
+    if len(words) == 1:
+        return any(char.isalpha() for char in body)
+    return all(word in _NOTE_PARTICLES or word[0].isupper()
+               for word in words)
+
+
+def _other_speech_spans(text, convention, weak_dash=None):
     """-> (spans, no_body_opener_spans) for speech marked another way.
 
     `spans` is what get_other_speech_spans returns. `no_body_opener_spans` are
     the unclosed opener ranges with no paragraph body: not speech, so not
     returned, but mark_entries still tests a line against them so a line that
     straddles such a mark keeps main's verdict ("other convention", not
-    narration).
+    narration). `weak_dash` is the whole-book `--` decision, as in
+    `spoken_spans`.
     """
     if convention is None:
         return [], []
@@ -1668,11 +2658,31 @@ def _other_speech_spans(text, convention):
         index = bisect_right(starts, start) - 1
         return index >= 0 and merged[index][1] >= end
 
-    spans = [(m.start(1), m.end(1)) for pattern in OTHER_PAIRED for m in pattern.finditer(text)
-             if BLANK_LINE.search(text, m.start(1), m.end(1)) is None
-             and not inside_primary(m.start(1), m.end(1))]
+    # A delimiter that already opens or closes a primary pair cannot also
+    # delimit opposite-direction secondary speech across intervening narration
+    # (e.g. `»First.« narration »Second.«`, #2399). A SHORT note consumed by
+    # the same ambiguity still surfaces as on main (`»... «odd» ... »`, and
+    # German `»Er sagte: «Hallo» und ging.«`), because its body is a note
+    # fragment rather than a sentence (#2395 review 1 low 1).
+    primary_delimiters = {offset for begin, stop in pairs
+                          for offset in (begin - 1, stop)}
+    single_guillemet_opener = _chevron_direction(text, "‹", "›")[0]
+    spans = []
+    for pattern, opener, closer, kind in _OTHER_PAIRED_SPECS:
+        if kind == "single_guillemet" and opener != single_guillemet_opener:
+            continue
+        for match in pattern.finditer(text):
+            start, end = match.start(1), match.end(1)
+            if kind == "double_guillemet" and (
+                    match.start() in primary_delimiters
+                    or match.end() - 1 in primary_delimiters
+            ) and not _is_note_fragment(text[start:end]):
+                continue
+            if (BLANK_LINE.search(text, start, end) is None
+                    and not inside_primary(start, end)):
+                spans.append((start, end))
     if convention != "dash_lines":
-        spans += _dash_line_spans(text)
+        spans += _dash_line_spans(text, convention, weak_dash)
     if convention != "paired_quotes":
         spans += pairs
         return spans, []
@@ -1843,11 +2853,29 @@ def mark_entries(entries, source_text, convention=None, speaker_names=None):
     claim from `spoken: false`.
     """
     convention = detect_convention(source_text) if convention is None else convention
-    spans = spoken_spans(source_text, convention)
+    # The weak `--` question is asked once on the whole book and carried down:
+    # a chunk cannot see the book, and an em-dash book's convention name is
+    # `dash_lines` too (#2447 gate 3 blocker 1).
+    weak_dash = (convention == "dash_lines"
+                 and _weak_dash_dialogue_established(source_text))
+    spans = spoken_spans(source_text, convention, weak_dash)
     ambiguities = get_interior_dash_ambiguities(source_text, convention)
-    unverified_tails = (dash_line_unverified_tails(source_text)
+    unverified_tails = (dash_line_unverified_tails(
+                            source_text, convention, weak_dash)
                         if convention == "dash_lines" else [])
-    other_speech, no_body_openers = _other_speech_spans(source_text, convention)
+    other_speech, no_body_openers = _other_speech_spans(
+        source_text, convention, weak_dash)
+    # In a book that runs `--` dialogue, a `--` line the shared predicate
+    # refuses is dialogue-ambiguous, not narration (#2447 r8 BLOCKER 1), a
+    # printed `NAME: …` label line is main's `label_lines` speech
+    # (#2447 r8 BLOCKER 2), and the wrapped continuation lines of a `--`
+    # speech are part of that speech (#2447 r9 BLOCKER 1). All are routed, so
+    # the model's speaker is kept and none becomes a confident NARRATOR.
+    refused_weak = (_weak_dash_refused_ranges(source_text)
+                    if weak_dash else [])
+    label_lines = _label_line_ranges(source_text) if weak_dash else []
+    continued_weak = (_weak_dash_continuation_ranges(source_text)
+                      if weak_dash else [])
     # A line that straddles an unclosed opener with no paragraph body is still
     # "other convention", not narration: that was main's verdict, and this is a
     # contract fix, not a change to what reaches the audio. Those ranges are
@@ -1909,6 +2937,24 @@ def mark_entries(entries, source_text, convention=None, speaker_names=None):
                                          for span_start, span_stop in other_speech):
                     # Outside the main quotes, inside speech marked another
                     # way: not established narration, so never voiced as it.
+                    row["dialogue_ambiguity"] = "other_convention"
+                elif not overlap and any(span_start < entry_end and entry_start < span_stop
+                                         for span_start, span_stop in refused_weak):
+                    # A `--` line this book's own per-line predicate refused:
+                    # dialogue-ambiguous, so keep the model's speaker rather
+                    # than claiming narration (#2447 r8 BLOCKER 1).
+                    row["dialogue_ambiguity"] = "weak_dash_ambiguity"
+                elif not overlap and any(span_start < entry_end and entry_start < span_stop
+                                         for span_start, span_stop in continued_weak):
+                    # A wrapped continuation line of a `--` speech, which is
+                    # not itself a dash line: keep the model's speaker rather
+                    # than claiming narration (#2447 r9 BLOCKER 1).
+                    row["dialogue_ambiguity"] = "weak_dash_ambiguity"
+                elif not overlap and any(span_start < entry_end and entry_start < span_stop
+                                         for span_start, span_stop in label_lines):
+                    # main's `label_lines` speech in the same book: route it
+                    # instead of overwriting the model with NARRATOR
+                    # (#2447 r8 BLOCKER 2).
                     row["dialogue_ambiguity"] = "other_convention"
                 else:
                     row["spoken"] = bool(overlap)

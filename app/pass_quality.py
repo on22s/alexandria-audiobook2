@@ -28,9 +28,14 @@ _VALID_SEGMENT_TYPES = {"NARRATOR", "SPOKEN"}
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             PAIRED as _PAIRED, QUOTE_MARKS as _DS_QUOTE_MARKS,
+                            classify_german_high_marks as _classify_german_high_marks,
                             dash_line_unverified_prefixes as _dash_prefixes,
                             dash_line_unverified_ranges as _dash_ranges,
+                            digit_ended_german_speech_closes
+                            as _digit_ended_german_speech_closes,
+                            get_dash_mark as _get_dash_mark,
                             get_guillemet_direction as _get_guillemet_direction,
+                            has_strong_dash_line as _has_strong_dash_line,
                             is_inch_mark as _is_inch_mark,
                             is_number_char as _is_number_char,
                             split_dash_line as _split_dash_line)
@@ -708,14 +713,29 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
         closers.add(guillemet_close)
     # A dash-only book uses line dashes for dialogue; a book with any quote
     # marks uses those and treats a stray dash as narration punctuation.
+    # Only the strong `—`/`–` forms are certified here. A chunk holds no
+    # whole-book convention, so the weak ASCII `--` form abstains exactly as
+    # on main: whether `--` is this book's dialogue is settled once for the
+    # whole book (`dialogue_spans._weak_dash_dialogue_established`) and never
+    # from one chunk's shape (#2447 gate 2 blocker 2 / low 1).
     dash_is_dialogue = not any(mark in text for mark in QUOTE_MARKS)
-    quote_positions = [i for i, c in enumerate(text) if c in _QUOTE_CHARS]
-    quote_at = {i: c for i, c in enumerate(text) if c in _QUOTE_CHARS}
+    # One shared German low-high role classifier for closer, English opener,
+    # and inch-mark `“` offsets (Rule 15, #2357). Empty when `„` is absent.
+    german_closes, _german_opens, german_inches = _classify_german_high_marks(text)
+    quote_positions = None
 
     def next_quote_after(index):
+        """-> the offset of the next quote mark after `index`, or None.
+
+        Built lazily: only a German or Polish low-high speech needs it, so an
+        English or dash chunk pays no whole-text mark scan (same as `main`).
+        """
+        nonlocal quote_positions
+        if quote_positions is None:
+            quote_positions = [i for i, c in enumerate(text) if c in _QUOTE_CHARS]
         from bisect import bisect_right
         at = bisect_right(quote_positions, index)
-        return quote_at[quote_positions[at]] if at < len(quote_positions) else None
+        return quote_positions[at] if at < len(quote_positions) else None
 
     # Single-quoted speech that quotes someone in another convention (#2331).
     # Its outer convention is the single quote, so the other marks inside it
@@ -773,7 +793,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
     for index, char in enumerate(text):
         if index < skip_until:
             continue
-        if (dash_is_dialogue and not depth and char in "—–"
+        if (dash_is_dialogue and not depth
+                and _get_dash_mark(text, index)[1] == "strong"
                 and not text[text.rfind("\n", 0, index) + 1:index].strip(" \t")):
             # Continental line-dash dialogue: split at evidenced tags via the
             # single shared rule in dialogue_spans (#2329).
@@ -819,14 +840,33 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
             outer_opener = None
             open_single_close = None
             continue
+        if char == "“" and index in german_inches:
+            current.append(char)
+            saw_quote = True
+            continue
         if char == "“" and open_stack and open_stack[-1] == "„":
-            # `“` closes German, but also opens English. If a `”` follows it
-            # next, this is an English quote nested inside the German speech.
-            if next_quote_after(index) == "”":
-                # An English quote nested in a German speech is decoration:
-                # neither mark changes the region depth.
-                german_inner = True
-                continue
+            # `“` closes German but also opens English. A following `”` with
+            # real content between is an English quote nested inside the
+            # German speech and is decoration. A digit-ended German speech
+            # followed directly by a stray `”` (`„We leave at 6“.”`) closes
+            # here instead: the shared classifier calls `6“` a German closer,
+            # and an empty nested English quote is meaningless (#2357). The
+            # digit-ended reading is German low-high only; a Polish `„…”`
+            # document, a number that begins the speech, and an empty gap
+            # before the `”` keep main's pairing, which is always safe
+            # (#2463 rev2 finding 1, rev3 finding 1).
+            after = next_quote_after(index)
+            if after is not None and text[after] == "”":
+                # A following `”` with real content between is an English
+                # quote nested in the German speech; punctuation alone is
+                # not content (`„We leave at 6“.” he said` closes at `6“`).
+                if not (index in german_closes
+                        and _is_number_char(text[index - 1])
+                        and _digit_ended_german_speech_closes(text, index)
+                        and not any(ch.isalnum()
+                                    for ch in text[index + 1:after])):
+                    german_inner = True
+                    continue
             if depth == 1:
                 flush()
             depth -= 1
@@ -1409,6 +1449,14 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
                 convention = detect_convention(source_text)
             except Exception as exc:                        # noqa: BLE001
                 return [], "skipped:error:" + type(exc).__name__
+            if (convention == "dash_lines"
+                    and not _has_strong_dash_line(source_text)):
+                # The convention is the weak ASCII `--` form, which this gate
+                # cannot certify (it only understands `—`/`–`, #2447 gate 2).
+                # main reported `none_detected` for exactly these chunks, and
+                # naming a convention the gate never checked would mislead a
+                # reader comparing two clean reports (#2447 r5 nit 3).
+                convention = None
             return [], "skipped:" + (convention or "none_detected")
     findings = []
     if unverified_prefixes is not None:
@@ -1821,17 +1869,31 @@ _MARRIED_WOMAN_TITLES = frozenset({"mrs"})
 # Prediction words the tag does not carry that name a DIFFERENT person from the
 # tag's plain name, so the prefix/suffix identity join must refuse them
 # (#2388 gate 5, variant V6):
-#   - generational words: junior, senior, young, old, little distinguish a son,
-#     an elder or a child from the bare name ("John Vale Junior" is not the
-#     father "John Vale");
-#   - foreign married-woman titles: frau, madame, mme, señora/senora, signora
-#     name the wife, like the English "mrs" handled by _MARRIED_WOMAN_TITLES.
+#   - generational words: junior/jr, senior/sr, ii/iii, elder, minor, young,
+#     old, little distinguish a son, an elder or a child from the bare name
+#     ("John Vale Junior" is not the father "John Vale"); "master" belongs here
+#     too because it names a boy rather than the man;
+#   - foreign address titles: frau, madame, mme, señora/senora, signora,
+#     doña/dona, mademoiselle/mlle, fräulein/fraulein name a woman the tag's
+#     plain name does not identify. Some mark a wife (frau, madame, mme,
+#     señora, signora), doña is a respectful title of address, and
+#     mademoiselle/fräulein name an unmarried woman; in every case the title is
+#     not on the tag. Pre-#2388 refused any longer prediction whose extra word
+#     the tag lacked, which is the parity this list restores, and it costs 0
+#     measured PDNC rows. A bare tag resolves to the full roster label first,
+#     so the common "MLLE ANNE" against "said Anne." shape is saved before
+#     this check.
+# Accented and unaccented spellings are both listed because the identity fold
+# keeps the accent (NFC) and ASCII sources often type the plain spelling:
+# doña/dona and fräulein/fraulein are different identity keys.
 # An extra title that only qualifies the SAME person is deliberately absent:
 # "MARQIS DE GRIERS" against a "De Griers" tag is measured and must keep
 # joining. Keys are compared through _get_title_key (casefold, trailing ".").
 _DIFFERENT_PERSON_EXTRA_WORDS = frozenset({
     "junior", "senior", "young", "old", "little",
+    "jr", "sr", "ii", "iii", "elder", "minor", "master",
     "frau", "madame", "mme", "señora", "senora", "signora",
+    "doña", "dona", "mademoiselle", "mlle", "fräulein", "fraulein",
 })
 
 
@@ -2137,8 +2199,8 @@ def _is_same_tag_identity(speaker, expected, established_pool):
     Distinct established roster labels with different personal words (e.g.
     MARY MUSGROVE vs MRS MUSGROVE) and labels with conflicting titles (MR. vs
     MRS.) still contradict, as does a prediction whose extra word is a
-    generational or foreign married-woman marker (JOHN VALE JUNIOR, FRAU JOHN
-    VALE) against the tag's plain name.
+    generational marker or a foreign address title (JOHN VALE JUNIOR, FRAU
+    JOHN VALE) against the tag's plain name.
     """
     from speaker_identity import get_speaker_identity_key, resolve_speaker_label
     if resolve_speaker_label(speaker, [expected]):
@@ -2178,15 +2240,24 @@ def _is_same_tag_identity(speaker, expected, established_pool):
         # identity (#2388 gate 3). The shorter-tag join below still lets an
         # unestablished "Miss Vale" label join a predicted "LUCY VALE".
         return False
+    extra_words = [word for word in sp_words
+                   if word not in exp_words
+                   # "Sister" is the spelled-out form of the prediction's
+                   # "Sr." abbreviation, so a tag that strips it as a title
+                   # still carries the word (#2406 L1). The check sees only
+                   # the stripped title, so a capitalised sibling tag
+                   # ("His Sister Mary") carries it too; current main joined
+                   # that shape as well, so the carry changes nothing there.
+                   and not (_get_title_key(word) == "sr"
+                            and "sister" in exp_titles)]
     if any(_get_title_key(word) in _DIFFERENT_PERSON_EXTRA_WORDS
-           for word in sp_words if word not in exp_words):
+           for word in extra_words):
         # The prediction carries a word the tag's name does not. A generational
-        # word ("JOHN VALE JUNIOR", "YOUNG JOHN VALE") or a foreign married-
-        # woman title ("FRAU JOHN VALE") makes it a different person from the
-        # tag's plain name; the shorter-tag join below would otherwise accept
-        # it as a suffix/prefix match (#2388 gate 5, variant V6). An extra
-        # honorific ("MARQIS DE GRIERS" vs "De Griers") is not listed and
-        # keeps joining.
+        # word ("JOHN VALE JUNIOR", "YOUNG JOHN VALE") or a foreign address
+        # title ("FRAU JOHN VALE") names a different person from the tag's
+        # plain name; the shorter-tag join below would otherwise accept it as
+        # a suffix/prefix match (#2388 gate 5, variant V6). An extra honorific
+        # ("MARQIS DE GRIERS" vs "De Griers") is not listed and keeps joining.
         return False
     short, full = ((exp_words, sp_words) if len(exp_words) <= len(sp_words)
                    else (sp_words, exp_words))
