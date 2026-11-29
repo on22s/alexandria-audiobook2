@@ -1372,6 +1372,25 @@ def validate_epub_archive(path: str, *, archive_bytes: bytes | None = None) -> N
                         raise ValueError("EPUB archive has an excessive expansion ratio")
 
 
+if EPUB_AVAILABLE:
+    class _TolerantEpubReader(epub.EpubReader):
+        """ebooklib reader that tolerates valid EPUB 3 navigation shapes.
+
+        ebooklib 0.20 selects the toc nav with an exact whole-attribute XPath
+        match and indexes the result. A valid nav document may carry several
+        space-separated ``epub:type`` tokens (``landmarks toc``) or no toc nav
+        at all; ebooklib then raises ``IndexError`` while ``load_epub`` only
+        needs the spine. A missing toc is safe here because ``load_epub``
+        never reads ``book.toc`` (#2371).
+        """
+
+        def _parse_nav(self, data, base_path, navtype="toc"):
+            try:
+                return super()._parse_nav(data, base_path, navtype=navtype)
+            except IndexError:
+                return None
+
+
 def load_epub(path: str) -> str:
     if not EPUB_AVAILABLE:
         sys.exit(
@@ -1381,7 +1400,15 @@ def load_epub(path: str) -> str:
             "  pip install ebooklib beautifulsoup4"
         )
     validate_epub_archive(path)
-    book = epub.read_epub(path)
+    try:
+        book = epub.read_epub(path)
+    except IndexError:
+        # ebooklib's nav parser indexes an exact-`toc` XPath, so a valid
+        # multi-token or toc-less nav crashes it (#2371). Retry through the
+        # tolerant reader; ordinary books keep the public read_epub path.
+        reader = _TolerantEpubReader(path)
+        book = reader.load()
+        reader.process()
     parts = []
     considered_documents = 0
     every_document_entirely_hidden = True
