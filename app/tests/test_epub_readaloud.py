@@ -1058,6 +1058,23 @@ class CaseInsensitiveReadaloudResolutionTests(unittest.TestCase):
         _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
         self.assertIn('Hello synthetic world.', '\n'.join(s['text'] for s in segments))
 
+    def test_get_xhtml_segments_cannot_recover_the_package_document(self):
+        # Rev8 NIT-3: a direct caller that supplied only ``declared_paths``
+        # used to recover the OPF by case and read the package metadata. The
+        # reserved-member guard is unconditional, so the OPF is never a
+        # case-recovery candidate at this reader either. An exact reference
+        # still reaches the member, exactly as on ``main``.
+        raw = _make_source_epub()
+        with self.assertRaises(ValueError) as ctx:
+            get_xhtml_segments(
+                raw, 'OEBPS/CONTENT.OPF',
+                declared_paths=['OEBPS/CH1.XHTML', 'OEBPS/CONTENT.OPF'])
+        self.assertEqual('Spine document is missing: OEBPS/CONTENT.OPF',
+                         str(ctx.exception))
+        with self.assertRaises(ValueError) as ctx:
+            get_xhtml_segments(raw, 'OEBPS/content.opf')
+        self.assertIn('not in the XHTML namespace', str(ctx.exception))
+
     def test_spine_document_media_type_matches_a_case_recovered_items_declared_path(self):
         # main's media-type lookup compared the manifest href, so a
         # media_type=None caller naming a case-recovered item's declared path

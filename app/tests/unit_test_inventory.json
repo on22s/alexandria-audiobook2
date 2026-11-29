@@ -6354,6 +6354,7 @@
     , "tests.test_epub_readaloud.CaseInsensitiveReadaloudResolutionTests.test_epub3_case_mismatched_spine_and_nav_synchronize_and_validate"
     , "tests.test_epub_readaloud.CaseInsensitiveReadaloudResolutionTests.test_exact_references_to_reserved_ocf_members_behave_as_on_main"
     , "tests.test_epub_readaloud.CaseInsensitiveReadaloudResolutionTests.test_get_xhtml_segments_cannot_read_another_items_exact_file"
+    , "tests.test_epub_readaloud.CaseInsensitiveReadaloudResolutionTests.test_get_xhtml_segments_cannot_recover_the_package_document"
     , "tests.test_epub_readaloud.CaseInsensitiveReadaloudResolutionTests.test_reserved_ocf_members_are_never_recovered_as_spine_chapters"
     , "tests.test_epub_readaloud.CaseInsensitiveReadaloudResolutionTests.test_spine_document_media_type_matches_a_case_recovered_items_declared_path"
     , "tests.test_epub_readaloud.CaseInsensitiveReadaloudResolutionTests.test_two_missing_items_sharing_one_recovery_member_refuse_in_readaloud"
