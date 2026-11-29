@@ -255,22 +255,6 @@ def is_expected_zip_value_error(exc: BaseException) -> bool:
     return _is_zipfile_frame(frames[-1])
 
 
-def is_known_ebooklib_parse_nav_index_error(exc: IndexError) -> bool:
-    """Known bug #2371: ebooklib._parse_nav xpath('//nav[@*="toc"]')[0] IndexError.
-
-    ``_parse_nav`` has one reachable IndexError site (the ``[0]`` subscript),
-    so file+function+type is the documented call site.
-    """
-    frames = _traceback_frames(exc)
-    if not frames:
-        return False
-    last = frames[-1]
-    return (
-        _is_ebooklib_epub_frame(last)
-        and last.tb_frame.f_code.co_name == "_parse_nav"
-    )
-
-
 # ---------------------------------------------------------------------------
 # Documented ValueError refusals.
 #

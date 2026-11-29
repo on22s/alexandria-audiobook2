@@ -20,6 +20,10 @@ class ReplayLockScopeTests(unittest.TestCase):
     def execute(self, fail_first=False, real_wrapper=False):
         with tempfile.TemporaryDirectory(prefix='replay lock fixture ') as tmp:
             root = Path(tmp); app = root / 'app/experiments'; app.mkdir(parents=True)
+            # Regular package so it shadows the real app/experiments when the
+            # chain inherits the verifier's absolute PYTHONPATH; otherwise
+            # replay_artifact imports the real module and sees zero producers.
+            (app / '__init__.py').write_text('')
             python = root / 'app/env/bin/python'; python.parent.mkdir(parents=True); python.symlink_to(sys.executable)
             data = root / 'ab_test_runtime/experiments'; data.mkdir(parents=True)
             audit = root / 'ab_test_runtime/audit/artifact_structural_audit.json'; audit.parent.mkdir(parents=True)
