@@ -140,6 +140,26 @@ class DedupeStageLoggingTests(unittest.TestCase):
         self.assertEqual({"AL": "JOSÉ", "JOSE": "BOB"},
                          json.loads(registry.read_text(encoding="utf-8")))
 
+    def test_a_proposal_changes_only_the_roster_spelling_it_names(self):
+        # rev5 N4 under the r6 fallback rule: a proposal for an exact roster
+        # spelling changes that spelling only (one change, as on main). A
+        # spelling only the fold links resolves to the roster spelling the fold
+        # joins and is visible in the returned mapping (one change; main made
+        # none because its key found no roster label). The rev5 sibling rename
+        # is gone.
+        result, _ = self._run(_client('{"JOSE": "ALICE"}'),
+                              _entries("JOSÉ", "JOSE", "ALICE"))
+        self.assertEqual({"JOSE": "ALICE"}, result[0])
+        self.assertEqual(1, result[1])
+        result, _ = self._run(_client('{"JOSÉ": "ALICE"}'),
+                              _entries("JOSÉ", "JOSE", "ALICE"))
+        self.assertEqual({"JOSÉ": "ALICE"}, result[0])
+        self.assertEqual(1, result[1])
+        result, _ = self._run(_client('{"Josè": "ALICE"}'),
+                              _entries("JOSÉ", "JOSE", "ALICE"))
+        self.assertEqual({"JOSE": "ALICE"}, result[0])
+        self.assertEqual(1, result[1])
+
 
 class ComputeEtaMergeStageTests(unittest.TestCase):
     def _eta(self, logs, **state):

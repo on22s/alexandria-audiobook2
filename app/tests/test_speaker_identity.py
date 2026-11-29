@@ -1498,6 +1498,17 @@ class PrecomposedOptionalAccentTests(unittest.TestCase):
         mirror = {"AL": "JOSE", "JOSÉ": "BOB"}
         self.assertEqual(mirror, get_resolved_speaker_merge_map(mirror))
 
+    def test_graph_refused_cycle_stops_like_main(self):
+        # rev5 N3: the helper is also called with an unvalidated registry in
+        # tests. Its cycle stop is main's (a main key that comes round again),
+        # so the terminal is ALICE, exactly as main, not the intermediate
+        # spelling a label-level stop returned.
+        from pass_quality import _resolve_alias_canonical
+        self.assertEqual(
+            "ALICE",
+            _resolve_alias_canonical(
+                "Alice", {"Alice": "Элла", "Элла": "ALICE"}))
+
     def test_alias_review_reports_a_target_source_fold_collision(self):
         # r6 B2: validation passes a target/source fold collision without
         # moving either name, so the review row is the only report. The
