@@ -3,6 +3,7 @@ import os
 from pathlib import PurePosixPath, PureWindowsPath
 import re
 import sys
+import unicodedata
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
@@ -15,6 +16,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from alexandria_alignment import (get_epub_declared_encoding,
+                                  get_epub_markup_refusal,
                                   is_unusable_epub_codec)
 
 # EPUB 3 calls manifest `properties` a space-separated list; XML separates the
@@ -37,9 +39,27 @@ _XML_WHITESPACE = re.compile(r'[ \t\n\f\r]+')
 # an unfixed declaration class must not be mistaken for one.
 _EXPAT_MULTIBYTE_REFUSAL = 'multi-byte encodings are not supported'
 
+# ``xml.parsers.expat`` code 17 is ``XML_ERROR_XML_DECL``: a declaration that is
+# not at the start of the document. Expat raises it for a declaration after a
+# leading processing instruction, comment or DOCTYPE, all of which make the
+# document malformed; it becomes the named refusal rather than a bare
+# ParseError (#2452). A syntactically malformed declaration is code 30, not
+# this one, so the message below is exact.
+_XML_DECL_ERROR = 17
+
+# What code 17 means. The declaration is present and may name a perfectly valid
+# codec; the fault is its position, so it must not be reported as an unknown
+# encoding (review 3 N5).
+_MISPLACED_DECLARATION = 'XML declaration is not at the start of the document'
+
 
 class EpubXmlEncodingError(ValueError):
-    """An XML declaration Expat cannot process for this EPUB resource."""
+    """An XML declaration Expat cannot process for this EPUB resource.
+
+    Covers both an encoding Expat cannot honour and a declaration that is not
+    at the start of the document (see :data:`_MISPLACED_DECLARATION`): callers
+    catch one class for both, so the same reader-level handler still applies.
+    """
 
 
 def is_epub_encoding_refusal(error):
@@ -74,7 +94,7 @@ def get_epub_declaration_refusal(raw):
     SVG probe (Rule 15): both ask :func:`alexandria_alignment.is_unusable_epub_codec`
     about the declaration bytes Expat itself reads. The declaration is read to
     its closing ``?>`` (bounded by
-    :data:`alexandria_alignment._EPUB_XML_DECL_MAX_BYTES`), so padding before
+    :data:`alexandria_alignment.EPUB_XML_DECL_MAX_BYTES`), so padding before
     ``encoding=`` cannot hide a codec; a declaration still unterminated at the
     cap is refused as malformed. ``None`` means the declaration is usable or
     absent.
@@ -89,25 +109,40 @@ def get_epub_declaration_refusal(raw):
     return None
 
 
-def parse_epub_xml(raw):
+def parse_epub_xml(raw, resource=None):
     """Parse bounded EPUB XML with the one encoding-refusal decision (Rule 15).
 
-    The declaration's codec name is classified by
-    :func:`alexandria_alignment.is_unusable_epub_codec` - the same rule
+    UTF-32 markup is refused by
+    :func:`alexandria_alignment.get_epub_markup_refusal` before Expat sees it,
+    so the container, OPF, navigation, NCX and read-aloud spine readers name
+    the same UTF-32 refusal as extraction and ``load_epub`` instead of
+    reporting "malformed" (#2448). The declaration's codec name is classified
+    by :func:`alexandria_alignment.is_unusable_epub_codec` - the same rule
     :func:`alexandria_alignment.decode_epub_markup` applies to a chapter - so a
     declaration Expat would hand to Python (``punycode``, ``idna``,
     ``undefined``) is refused before it can raise raw codec text. The two
     Expat refusal classes that remain become :class:`EpubXmlEncodingError`, so
     every caller maps it to the same documented refusal or fallback per reader
-    (#2370, #2375). ``raw`` is read by the caller, so the member read stays
-    size-bounded.
+    (#2370, #2375). A declaration that is not at the start of the document -
+    after a processing instruction, comment or DOCTYPE - is malformed XML;
+    Expat reports that as ``XML_ERROR_XML_DECL`` and it takes the same named
+    refusal, whose message names the real fault instead of a codec
+    (#2452, review 3 N5). ``raw`` is read by the caller, so the member read
+    stays size-bounded; ``resource`` names the member in a refusal.
     """
+    refusal = get_epub_markup_refusal(raw, resource)
+    if refusal is not None:
+        raise refusal
     refusal = get_epub_declaration_refusal(raw)
     if refusal is not None:
         raise refusal
     try:
         # reviewed: callers bound the member read; expat is the only parser
         return ET.fromstring(raw)  # nosec B314
+    except ET.ParseError as error:
+        if getattr(error, 'code', None) == _XML_DECL_ERROR:
+            raise EpubXmlEncodingError(_MISPLACED_DECLARATION) from error
+        raise
     except (LookupError, ValueError) as error:
         refusal = get_epub_encoding_refusal(error)
         if refusal is not None:
@@ -169,8 +204,11 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     # LookupError and must not be reported as a broken declaration.
     container_xml = read_member('META-INF/container.xml')
     try:
-        container = parse_epub_xml(container_xml)
+        container = parse_epub_xml(container_xml, 'META-INF/container.xml')
     except EpubXmlEncodingError as error:
+        if str(error) == _MISPLACED_DECLARATION:
+            raise ValueError(
+                f'Invalid EPUB: container.xml: {_MISPLACED_DECLARATION}') from error
         # An unprocessable encoding declaration is a malformed package (#2375).
         raise ValueError(
             'Invalid EPUB: container.xml declares an unknown encoding') from error
@@ -184,8 +222,11 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     opf_xml = read_member(opf_path)
     repaired_metadata = False
     try:
-        package = parse_epub_xml(opf_xml)
+        package = parse_epub_xml(opf_xml, opf_path)
     except EpubXmlEncodingError as error:
+        if str(error) == _MISPLACED_DECLARATION:
+            raise ValueError(
+                f'Invalid EPUB: package document: {_MISPLACED_DECLARATION}') from error
         raise ValueError(
             'Invalid EPUB: package document declares an unknown encoding') from error
     except ET.ParseError:
@@ -195,13 +236,27 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
         if repaired == opf_xml:
             raise
         # bounded member read (size-capped, review mode).
-        package = parse_epub_xml(repaired)
+        package = parse_epub_xml(repaired, opf_path)
         repaired_metadata = True
     if include_details:
         return opf_path, package, {'rootfile_count': len(rootfiles),
                                    'selected_rootfile_index': 0,
                                    'narrow_refines_repair_applied': repaired_metadata}
     return opf_path, package
+
+
+NCX_MEDIA_TYPE = 'application/x-dtbncx+xml'
+
+
+def is_ncx_document(media_type):
+    """Return whether a manifest ``media-type`` value names the EPUB 2 NCX.
+
+    RFC 6838 section 4.2 makes a media type's type/subtype case-insensitive;
+    parameters after ``;`` are not part of it. The value is therefore compared
+    after dropping parameters, stripping surrounding whitespace and
+    lowercasing. One rule for text extraction and read-aloud (Rule 15).
+    """
+    return (media_type or '').split(';', 1)[0].strip().lower() == NCX_MEDIA_TYPE
 
 
 def is_navigation_document(properties):
@@ -216,3 +271,238 @@ def is_navigation_document(properties):
     One rule for extraction and read-aloud (Rule 15).
     """
     return 'nav' in _XML_WHITESPACE.split(properties or '')
+
+
+def is_html_document(media_type):
+    """Return whether a manifest ``media-type`` value names an (X)HTML document.
+
+    The one classification text extraction uses to decide whether a spine item
+    can carry story text and whether an item can be the EPUB 3 navigation
+    document. RFC 6838 section 4.2 makes a media type's type/subtype
+    case-insensitive; parameters after ``;`` are not part of it. The value is
+    therefore matched after dropping parameters, stripping surrounding
+    whitespace and lowercasing, exactly like :func:`is_ncx_document`. Matching
+    the ``html`` subtype fragment keeps both ``text/html`` and
+    ``application/xhtml+xml`` (Rule 15).
+    """
+    return 'html' in (media_type or '').split(';', 1)[0].strip().lower()
+
+
+class EpubResourceError(ValueError):
+    """An EPUB archive resource cannot be resolved cleanly."""
+
+
+class EpubAmbiguousResourceError(EpubResourceError):
+    """Two or more archive members match an EPUB resource path."""
+
+    def __init__(self, message, *, href=None, candidates=(), spine_index=None):
+        super().__init__(message)
+        self.href = href
+        self.candidates = tuple(candidates)
+        self.spine_index = spine_index
+
+
+class EpubMissingSpineResourceError(EpubResourceError):
+    """A spine entry references a missing manifest item or absent archive file."""
+
+    def __init__(self, message, *, spine_index=None, item_id=None, resource=None):
+        super().__init__(message)
+        self.spine_index = spine_index
+        self.item_id = item_id
+        self.resource = resource
+
+
+def _ambiguous_resource_error(href, candidates, *, spine_index=None, context=None,
+                              shared_with=()):
+    formatted = ', '.join(repr(candidate) for candidate in candidates)
+    if context:
+        subject = context
+    elif spine_index is not None:
+        subject = f'resource at spine index {spine_index}'
+    else:
+        subject = 'resource'
+    if shared_with:
+        # Name every declared path that folds onto this member, so the wording
+        # reads correctly for two items ("'A' and 'B' both match") and for
+        # three or more ("'A', 'B' and 'C' all match").
+        names = [repr(href)] + [repr(other) for other in shared_with]
+        listed = ', '.join(names[:-1]) + f' and {names[-1]}'
+        message = (f'Ambiguous EPUB {subject}: {listed} '
+                   f'{"both" if len(names) == 2 else "all"} match [{formatted}]')
+    else:
+        message = f'Ambiguous EPUB {subject}: {href!r} matches [{formatted}]'
+    return EpubAmbiguousResourceError(
+        message, href=href, candidates=candidates, spine_index=spine_index)
+
+
+def get_epub_resource_key(name):
+    """Return the shared comparison key for an EPUB archive path.
+
+    User-visible archive names are compared as
+    ``unicodedata.normalize("NFC", name).casefold()``, the convention
+    ``script_preflight``, ``speaker_identity`` and ``recall_core`` already use.
+    NFC first means an NFD member (common in archives made on macOS) matches
+    the NFC href the package document usually carries. One shared function
+    keeps the spine, navigation and read-aloud maps from drifting (Rule 15).
+
+    ``str.casefold`` is deliberately broader than "lowercase": it also folds
+    ``ß`` to ``ss`` and compatibility ligatures such as ``ﬁ`` to ``fi``. Those
+    are different names rather than case variants. Two or more candidates still
+    refuse, and a candidate that another manifest item declares exactly is
+    never used (see :class:`EpubResourceResolver`), so a different item's file
+    is never read as a recovery. A single fold-only candidate that no other item
+    declares is used and recorded as a recovery. A dotted capital I
+    (``'İ'.casefold()`` is ``i`` followed by U+0307) does not match a plain
+    ``i``, so such a member stays unresolved and is refused.
+    """
+    if not isinstance(name, str):
+        return name
+    return unicodedata.normalize('NFC', name).casefold()
+
+
+def get_spine_index_by_key(spine_paths):
+    """Map each spine resource path to its first spine index, by shared key.
+
+    One helper used by text extraction and read-aloud (Rule 15). ``None``
+    entries (a spine idref whose manifest item is unavailable) are skipped;
+    the first occurrence wins, matching the diagnostic use of the map.
+    """
+    index = {}
+    for position, path in enumerate(spine_paths):
+        if path:
+            index.setdefault(get_epub_resource_key(path), position)
+    return index
+
+
+def get_declared_manifest_paths(manifest):
+    """Return the archive paths every manifest item declares, in item order.
+
+    The one derivation of ``declared_paths`` for :class:`EpubResourceResolver`
+    (Rule 15). Text extraction stores the declared path in ``path``; read-aloud
+    stores the resolved member in ``path`` and the declared path in
+    ``declared_path``. Both shapes name the same set, so a resolver built by
+    any reader bans the same cross-item recoveries.
+    """
+    return [item.get('declared_path') or item['path']
+            for item in manifest.values()]
+
+
+class EpubResourceResolver:
+    """Resolve EPUB archive paths with one shared exact-then-key rule.
+
+    Shared by text extraction (spine, EPUB 3 nav, EPUB 2 NCX) and read-aloud
+    (Rule 15). Order:
+    1. Exact archive member path.
+    2. Name match on the FULL archive path using
+       :func:`get_epub_resource_key` (NFC then casefold; never filename-only: a
+       file stored in a different folder stays missing).
+
+    ``declared_paths`` are the archive paths named by the package manifest.
+    ``package_path`` is the OPF member named by ``META-INF/container.xml``. Both
+    bound case recovery so a missing item cannot be read from a file that
+    belongs to the container rather than to the spine:
+
+    * A single recovery candidate that is itself a declared manifest path is
+      never used. The declared file is treated as missing, so a text spine item
+      refuses (#2324) and a navigation lookup follows its advisory rule.
+    * The OCF's reserved members are never recovery candidates, unconditionally:
+      ``mimetype``, every member under ``META-INF/``, and the package document.
+      The package document is named by ``META-INF/container.xml``; the resolver
+      holds names, not the container bytes, so it reserves every member whose
+      name ends ``.opf`` as well as the ``package_path`` a caller supplies. They
+      are not manifest items, so the declared-path rule above does not cover
+      them; without this exclusion a missing chapter that declared
+      ``CONTENT.OPF`` would narrate the OPF metadata as a chapter (#2324). An
+      exact reference to one of them still resolves as an exact member,
+      exactly as before.
+    * When two or more distinct declared paths are absent from the archive and
+      fold onto the same undeclared member, that member is shared and resolving
+      any of those paths refuses as ambiguous.
+
+    Exactly one usable candidate at step 2 selects that member
+    (``recovered=True``). Two or more candidates at step 2 refuse with
+    :class:`EpubAmbiguousResourceError`. Identical duplicate member names are
+    not an ambiguity: the caller keeps zipfile's own choice (the last copy), and
+    :attr:`duplicate_members` names them for the extraction report. Zero
+    candidates returns ``(None, False)``.
+    """
+
+    def __init__(self, archive_names, declared_paths=(), package_path=None):
+        self._exact_counts = {}
+        archive_names = list(archive_names)
+        reserved = {get_epub_resource_key('mimetype')}
+        for name in archive_names:
+            key = get_epub_resource_key(name)
+            if (key.startswith(get_epub_resource_key('META-INF/'))
+                    or key.endswith('.opf')):
+                reserved.add(key)
+        if isinstance(package_path, str) and package_path:
+            reserved.add(get_epub_resource_key(package_path))
+        self._reserved_keys = frozenset(reserved)
+        by_key = {}
+        for name in archive_names:
+            self._exact_counts[name] = self._exact_counts.get(name, 0) + 1
+            key = get_epub_resource_key(name)
+            if key not in self._reserved_keys:
+                by_key.setdefault(key, set()).add(name)
+        self._by_key = {
+            key: tuple(sorted(names)) for key, names in by_key.items()
+        }
+        self._declared_paths = frozenset(
+            path for path in declared_paths if isinstance(path, str) and path)
+        # A declared path absent from the archive can claim at most one
+        # undeclared member. Two such paths with the same key make that member
+        # shared, so neither may read it. No declaration filter is needed here:
+        # ``resolve`` returns before this check when the single candidate is a
+        # declared path (or a reserved OCF member), so such a claim can never be
+        # used.
+        claims = {}
+        for path in self._declared_paths:
+            if self._exact_counts.get(path, 0) >= 1:
+                continue
+            candidates = self._by_key.get(get_epub_resource_key(path), ())
+            if len(candidates) == 1:
+                claims.setdefault(get_epub_resource_key(path), set()).add(path)
+        self._shared_recovery_paths = {
+            key: frozenset(paths) for key, paths in claims.items()
+            if len(paths) > 1
+        }
+
+    @property
+    def duplicate_members(self):
+        """Return ``(name, count)`` for archive names stored more than once."""
+        return tuple(sorted(
+            (name, count) for name, count in self._exact_counts.items()
+            if count > 1))
+
+    def resolve(self, path, *, spine_index=None, context=None):
+        """Return ``(member_name, recovered)``, or ``(None, False)`` if absent.
+
+        ``spine_index`` names the real spine context in a refusal. ``context``
+        names a non-spine context (for example ``'navigation target'``) and
+        takes precedence in the message while the spine index stays on the
+        exception for callers; the default message says "resource". Duplicate
+        member names resolve to the exact name without refusing.
+        """
+        if not isinstance(path, str) or not path:
+            return None, False
+        if self._exact_counts.get(path, 0) >= 1:
+            return path, False
+        candidates = self._by_key.get(get_epub_resource_key(path), ())
+        if len(candidates) == 1:
+            candidate = candidates[0]
+            if candidate in self._declared_paths:
+                # Another manifest item's exact file: not a case variant of the
+                # missing declared path. Treat the declared file as missing.
+                return None, False
+            shared = self._shared_recovery_paths.get(get_epub_resource_key(path))
+            if shared:
+                others = tuple(sorted(other for other in shared if other != path))
+                raise _ambiguous_resource_error(
+                    path, candidates, spine_index=spine_index, context=context,
+                    shared_with=others)
+            return candidate, True
+        if len(candidates) > 1:
+            raise _ambiguous_resource_error(
+                path, candidates, spine_index=spine_index, context=context)
+        return None, False

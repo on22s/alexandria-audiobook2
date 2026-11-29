@@ -143,6 +143,43 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                 with self.assertRaises(ET.ParseError):
                     extract_epub_text('synthetic.epub', archive_bytes=raw)
 
+    def test_epub_loader_tolerates_multi_token_nav_epub_type(self):
+        # ebooklib 0.20 selects the toc nav with an exact whole-attribute XPath
+        # match and indexes it, so a valid `epub:type="landmarks toc"` (or a
+        # nav document without a toc nav) raised IndexError from read_epub.
+        # load_epub only needs the spine; the toc is never read (#2371).
+        from routers.script import extract_epub_text
+        from tests.test_epub_navigation_document import navigation_epub
+
+        for nav_type in ('landmarks toc', 'landmarks'):
+            with self.subTest(nav_type=nav_type):
+                nav_body = (
+                    '<html xmlns="http://www.w3.org/1999/xhtml" '
+                    'xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                    f'<nav epub:type="{nav_type}"><ol>'
+                    '<li><a href="one.xhtml">A Cold Morning</a></li>'
+                    '<li><a href="two.xhtml">The Bridge</a></li>'
+                    '</ol></nav></body></html>'
+                )
+                raw = navigation_epub(nav_body=nav_body)
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / 'multi_nav.epub'
+                    path.write_bytes(raw)
+                    loaded = alignment.load_epub(str(path))
+                extracted, report = extract_epub_text(
+                    'synthetic.epub', archive_bytes=raw, include_report=True,
+                )
+                spine = [row for row in report['rows'] if row['kind'] == 'spine']
+                self.assertEqual(['navigation_document', 'included', 'included'],
+                                 [row['reason'] for row in spine])
+                self.assertIn('Story begins.', loaded)
+                self.assertIn('Story ends.', loaded)
+                self.assertNotIn('A Cold Morning', loaded)
+                self.assertEqual(extracted.count('Story begins.'),
+                                 loaded.count('Story begins.'))
+                self.assertEqual(extracted.count('Story ends.'),
+                                 loaded.count('Story ends.'))
+
     def test_epub_preflight_counts_decompressed_bytes_not_only_zip_headers(self):
         class UnderreportedMember:
             file_size = 1
@@ -206,6 +243,32 @@ class AlignmentCliRegressionTests(unittest.TestCase):
         with patch.object(alignment, "EPUB_AVAILABLE", False):
             with self.assertRaisesRegex(SystemExit, "EPUB support requires"):
                 alignment.load_epub("book.epub")
+
+    def test_compare_exits_non_zero_on_a_refused_source_markup(self):
+        # L4 rev1: load_epub now raises the named refusal, so compare must
+        # report it and exit non-zero instead of a traceback (#2448).
+        args = SimpleNamespace(
+            jsonl="book.jsonl", source="book.epub", output="out.jsonl",
+            threshold=0.8, review_all=False, reset=False, reset_entry=None,
+            reset_from=None, reset_range=None, also_clear_log=False,
+            source_start=None, source_start_text=None, no_auto_anchor=True,
+            review_preanchor=False,
+        )
+        # Use the class compare itself imported: this module loads
+        # alexandria_alignment dynamically, and an earlier test in the same
+        # process may already own sys.modules['alexandria_alignment'].
+        refusal = compare.EpubMarkupRefusal(
+            "EPUB resource is UTF-32 encoded, which EPUB 3.3 does not allow: "
+            "'ch1.xhtml'")
+        with patch.object(compare.argparse.ArgumentParser, "parse_args",
+                          return_value=args), \
+             patch.object(compare, "load_jsonl", return_value=[]), \
+             patch.object(compare, "get_checkpoint_identity", return_value={}), \
+             patch.object(compare, "load_source", side_effect=refusal), \
+             self.assertRaises(SystemExit) as caught:
+            compare.main()
+        self.assertIn("UTF-32", str(caught.exception))
+        self.assertNotEqual(0, caught.exception.code)
 
     def test_fresh_compare_uses_cli_threshold_for_quality_estimate(self):
         args = SimpleNamespace(

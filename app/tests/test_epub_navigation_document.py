@@ -15,7 +15,9 @@ import zipfile
 from fastapi import FastAPI
 import httpx
 import core
-from epub_package import get_epub_declared_encoding, is_navigation_document
+from epub_package import (EpubMissingSpineResourceError,
+                          get_epub_declared_encoding, is_navigation_document,
+                          is_ncx_document)
 from epub_readaloud import build_epub_readaloud
 from routers import script
 from routers.script import extract_epub_text
@@ -139,6 +141,23 @@ class EpubNavigationDocumentTests(unittest.TestCase):
                 self.assertEqual(skipped, text == 'Story begins.\n\nStory ends.')
                 self.assertEqual(not skipped, text.startswith('Navigation words.'))
 
+    def test_ncx_media_type_is_one_case_insensitive_predicate(self):
+        # Review 8 LOW-1: "is this member the NCX?" is one media-type rule
+        # (RFC 6838 sec. 4.2: type/subtype is case-insensitive, parameters are
+        # not part of it). It selects the NCX at every reader's call site.
+        for media_type, expected in (
+                ('application/x-dtbncx+xml', True),
+                (' APPLICATION/X-DTBNCX+XML ', True),
+                ('application/x-dtbncx+xml; charset=utf-8', True),
+                ('application/x-dtbncx+xml;charset=utf-8', True),
+                ('application/xhtml+xml', False),
+                ('text/html', False),
+                ('application/x-dtbncx+xmlx', False),
+                ('application/x-dtbncx', False),
+                ('', False), (None, False)):
+            with self.subTest(media_type=media_type):
+                self.assertEqual(expected, is_ncx_document(media_type))
+
     def test_xml_whitespace_tokenisation_of_properties(self):
         # XML attribute normalization rewrites CR/LF/FF before this point, so
         # the full set is checked on the shared predicate directly.
@@ -165,16 +184,21 @@ class EpubNavigationDocumentTests(unittest.TestCase):
         self.assertEqual(['navigation_document'], reasons)
 
     def test_a_nav_only_book_whose_nav_member_is_absent_is_not_navigation_only(self):
+        # The nav is advisory even in the spine (#2455's rule, decided for
+        # #2461 r7), so nothing was skipped: with no other text document the
+        # book is not navigation-only and main's generic empty refusal applies
+        # at upload instead.
         text, report, navigation_only = extract_epub_text(
             'synthetic.epub',
-            archive_bytes=navigation_epub(chapter_in_spine=False, omit_nav_member=True),
+            archive_bytes=navigation_epub(chapter_in_spine=False,
+                                          omit_nav_member=True),
             include_report=True,
             include_navigation_only=True,
         )
         self.assertEqual('', text)
-        spine = [row for row in report['rows'] if row['kind'] == 'spine']
-        self.assertEqual(['missing_archive_resource'], [row['reason'] for row in spine])
         self.assertFalse(navigation_only)
+        spine = [row for row in report['rows'] if row['kind'] == 'spine']
+        self.assertEqual('missing_archive_resource', spine[0]['reason'])
 
     def test_epub2_ncx_and_nav_outside_the_spine_are_unchanged(self):
         epub2 = extract(navigation_epub(version='2.0', nav_in_spine=False,
@@ -320,26 +344,38 @@ class EpubNavigationDocumentTests(unittest.TestCase):
         self.assertNotIn('missing_or_malformed_navigation',
                          [row.get('reason') for row in report['rows']])
 
-    def test_manifest_href_with_invalid_ipv6_authority_does_not_abort_import(self):
+    def test_external_manifest_href_is_skipped_and_a_spine_reference_is_refused(self):
         # #2377: urlsplit('http://[') raises ValueError before the href can be
-        # classified as external, aborting the whole import.
+        # classified as external. An unreferenced manifest item with that href
+        # is skipped cleanly; a spine reference to it raises the documented
+        # in-archive-href refusal (#2324), never raw "Invalid IPv6 URL".
         self.assertEqual((None, None), script._resolve_epub_href('book.opf', 'http://['))
-        raw = io.BytesIO()
-        with zipfile.ZipFile(raw, 'w') as archive:
-            archive.writestr('mimetype', 'application/epub+zip')
-            archive.writestr(
-                'META-INF/container.xml',
-                '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
-                '<rootfile full-path="book.opf"/></container>')
-            archive.writestr(
-                'book.opf',
-                '<package><manifest>'
-                '<item id="bad" href="http://[" media-type="application/xhtml+xml"/>'
-                '<item id="one" href="one.xhtml" media-type="application/xhtml+xml"/>'
-                '</manifest><spine><itemref idref="bad"/><itemref idref="one"/></spine></package>')
-            archive.writestr('one.xhtml', '<html><body><p>Story begins.</p></body></html>')
-        text, _report = extract(raw.getvalue())
+
+        def make_archive(spine_xml):
+            raw = io.BytesIO()
+            with zipfile.ZipFile(raw, 'w') as archive:
+                archive.writestr('mimetype', 'application/epub+zip')
+                archive.writestr(
+                    'META-INF/container.xml',
+                    '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                    '<rootfile full-path="book.opf"/></container>')
+                archive.writestr(
+                    'book.opf',
+                    '<package><manifest>'
+                    '<item id="bad" href="http://[" media-type="application/xhtml+xml"/>'
+                    '<item id="one" href="one.xhtml" media-type="application/xhtml+xml"/>'
+                    f'</manifest><spine>{spine_xml}</spine></package>')
+                archive.writestr('one.xhtml', '<html><body><p>Story begins.</p></body></html>')
+            return raw.getvalue()
+
+        text, _report = extract(make_archive('<itemref idref="one"/>'))
         self.assertIn('Story begins.', text)
+        with self.assertRaises(EpubMissingSpineResourceError) as ctx:
+            extract(make_archive('<itemref idref="bad"/><itemref idref="one"/>'))
+        self.assertIn('spine index 0', str(ctx.exception))
+        self.assertIn("'bad'", str(ctx.exception))
+        self.assertIn('has no in-archive href', str(ctx.exception))
+        self.assertNotIn('Invalid IPv6', str(ctx.exception))
 
     def test_epub2_properties_in_the_spine_is_still_the_navigation_document(self):
         # Non-conforming EPUB 2 carrying the EPUB 3 ``properties="nav"`` token:
@@ -351,14 +387,19 @@ class EpubNavigationDocumentTests(unittest.TestCase):
         self.assertEqual(['nav', 'one', 'two'], [row['item_id'] for row in spine])
         self.assertEqual('navigation_document', spine[0]['reason'])
 
-    def test_navigation_document_missing_from_the_archive_is_a_missing_resource(self):
-        # The deliberate nav skip must not hide a genuinely absent member:
-        # #2324 relies on the missing-resource signal.
+    def test_a_navigation_document_missing_from_the_archive_is_advisory(self):
+        # Every navigation document is advisory (#2455's rule, decided for
+        # #2461 r7): an absent in-spine nav drops the table of contents and
+        # the chapters import, exactly as main imported these books. The spine
+        # row is the warning; only the labels the nav supplied are gone.
         text, report = extract(navigation_epub(omit_nav_member=True))
         self.assertEqual('Story begins.\n\nStory ends.', text)
         spine = [row for row in report['rows'] if row['kind'] == 'spine']
-        self.assertEqual(['nav', 'one', 'two'], [row['item_id'] for row in spine])
         self.assertEqual('missing_archive_resource', spine[0]['reason'])
+        self.assertEqual('nav.xhtml', spine[0]['resource'])
+        sources = [(row['resource'], row['reason']) for row in report['rows']
+                   if row['kind'] == 'navigation_source']
+        self.assertIn(('nav.xhtml', 'missing_or_malformed_navigation'), sources)
 
     def test_navigation_only_classification_is_true_only_when_no_other_text_document_exists(self):
         for options, expected in (({'nav_in_spine': True, 'chapter_in_spine': False}, True),
@@ -366,12 +407,6 @@ class EpubNavigationDocumentTests(unittest.TestCase):
                                     'cover': True}, True),
                                   ({}, False),
                                   ({'nav_in_spine': False}, False),
-                                  # A nav document absent from the archive was
-                                  # never imported, so the book is not
-                                  # navigation-only; the missing-resource row
-                                  # carries the real signal (#2324).
-                                  ({'nav_in_spine': True, 'chapter_in_spine': False,
-                                    'omit_nav_member': True}, False),
                                   # A declared chapter that yields no text is
                                   # still a text document: not navigation-only.
                                   ({'empty_body': True}, False)):
@@ -444,17 +479,19 @@ class NavigationOnlyImportTests(unittest.IsolatedAsyncioTestCase):
                          response.json()['message_key'])
         self.assertEqual(1, extractor.call_count)
 
-    async def test_a_navigation_document_missing_from_the_archive_keeps_the_generic_refusal(self):
-        # The nav member was never in the archive, so nothing was actually
-        # skipped: the refusal names no navigation document and the extractor
-        # reports the member as missing, not as the navigation document.
+    async def test_a_navigation_document_missing_from_the_archive_is_not_a_spine_refusal(self):
+        # The nav member was never in the archive. It is advisory, so this is
+        # not a missing-spine refusal; with no other text document the book
+        # reaches main's generic empty refusal, not the navigation-only
+        # message (nothing was actually skipped).
         async with upload_client() as client:
             response = await self.post(client, navigation_epub(
                 chapter_in_spine=False, omit_nav_member=True))
         self.assertEqual(400, response.status_code, response.text)
         body = response.json()
         self.assertEqual('error.upload.epub_empty', body['message_key'])
-        self.assertEqual('No readable text content found in EPUB.', body['detail'])
+        self.assertNotIn('Missing EPUB spine resource', body['detail'])
+        self.assertNotEqual('error.upload.epub_navigation_only', body.get('message_key'))
 
     async def test_a_book_with_a_non_navigation_text_document_keeps_the_generic_refusal(self):
         # Two declared chapters whose bodies and anchors are empty: nothing is

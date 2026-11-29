@@ -95,6 +95,20 @@ class QuoteSafeCuts(unittest.TestCase):
         self.assertFalse(any(r.get("cut_inside_quote") for r in records),
                          [r["text"][:40] for r in records])
 
+    def test_a_long_german_paragraph_with_an_inch_mark_is_not_cut_at_it(self):
+        # #2357 / #2463 r1 L1: a German low-high paragraph longer than the
+        # chunk splits by the fallback space rule with the speech protected,
+        # exactly as main. The digit-adjacent `“` must not become a cut point.
+        prefix = "".join(f"„Wort{i} hier.“ sagte er.\n\n" for i in range(5))
+        body = ("„Es ist 6“ breit "
+                + "und der Weg war lang " * 800 + "Ende.“ Danach ging er.")
+        records = split_into_chunk_records(prefix + body, 3000)
+        self.assertEqual(7, len(records))
+        self.assertTrue(all(r.get("cut_inside_quote") for r in records[1:]))
+        self.assertFalse(any(r["text"].rstrip().endswith("6")
+                             for r in records))
+        self.assertFalse(any(r["text"].startswith("“") for r in records[1:]))
+
     def test_continuation_metadata_still_links_the_pieces(self):
         records = split_into_chunk_records("\n".join(LINES), 500)
         self.assertFalse(records[0]["continues_paragraph_from_previous"])

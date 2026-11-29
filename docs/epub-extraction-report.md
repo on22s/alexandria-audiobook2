@@ -13,7 +13,9 @@ hidden subtrees (`target_in_hidden_subtree`), duplicate navigation,
 duplicate-anchor first-occurrence behavior, title insertion/suppression decisions,
 omitted HTML `hidden` content in well-formed XHTML (`hidden_content` rows
 recording omitted element counts and first element location, never the hidden
-text), and skipped missing/non-HTML/empty resources.
+text), recovered case/NFC-mismatched resources (`resource_recovery` rows naming
+the declared href, the member read and every context), duplicate ZIP member names
+(`duplicate_archive_member`), and skipped missing/non-HTML/empty resources.
 
 Hidden handling applies only where the browser itself parses the document as
 XML: an `application/xhtml+xml` spine item that is well-formed XML. One shared
@@ -116,13 +118,90 @@ reported, because deciding it would need a second parse of the navigation
 member beyond the parse the extractor already made. A book whose only text
 document is its navigation document is refused at import with HTTP 400 (both
 direct upload and Calibre import go through `upload_file`), so no extraction
-report is delivered for it; a navigation document that is declared in the spine
-but absent from the archive is not counted, so such a book keeps the generic
-empty-book refusal. A navigation document missing from the archive is still
-reported as `missing_archive_resource`. Navigation outside the spine is
-reported. Content before a resolved anchor is retained. Resource character
+report is delivered for it. A navigation document that is declared in the spine
+but absent from the archive is advisory: the table of contents is dropped, the
+spine row names `missing_archive_resource`, and the chapters still import. That
+matches `main`, which imported these books, and read-aloud, which never narrates
+a navigation document. Navigation outside the spine is reported. Content before
+a resolved anchor is retained. Resource character
 positions refer to plain text before title insertion and normalization; they are
 not offsets into later edited text or audio.
+
+Every navigation document is advisory, a missing or ambiguous in-spine (X)HTML
+nav included. An ambiguous or absent navigation document, NCX, or navigation
+target never aborts an import whose reading order is intact: the ambiguity is
+recorded as a `navigation_source` row (`missing_or_malformed_navigation`) or a
+`navigation_link` row (`ambiguous_navigation_target`, with `candidates` and the
+target's `spine_index` when known), that table-of-contents entry stays
+unresolved as before, and extraction continues as it did before #2324/#2325. A
+navigation document listed in the spine is skipped whole when present; when
+absent or ambiguous it contributes no text and no table of contents, its spine
+row names `missing_archive_resource`, and the other chapters import. That is
+the same outcome `main` had for these books, and read-aloud never narrates a
+navigation document either.
+Only text spine resources stop the import: a spine entry whose manifest media
+type is not an HTML type is never read, so extraction imports the book and
+records the entry as `non_html_resource` even when its archive member is missing
+or ambiguous, as it did before #2324/#2325. An item that declares
+`properties="nav"` with a non-HTML media type is not a navigation document: it
+follows the non-text exception above and imports.
+Read-aloud keeps refusing an ambiguous **navigation target** (it already failed
+those builds on main) and names it `navigation target`, not a spine index. An
+ambiguous EPUB 3 nav document or EPUB 2 NCX is advisory there too: the table of
+contents is empty and no chapter is refused. A build still needs some usable
+navigation for valid EPUB 3 output, so it refuses when neither the nav, the NCX
+nor generated navigation can supply one; `main` failed those builds as well.
+
+Read-aloud does **not** share extraction's non-text exception. `get_spine_documents`
+refuses a missing or ambiguous non-navigation spine resource of any media type
+with `Missing EPUB spine resource at spine index N: '<declared>' is not in the
+archive` (or the shared ambiguous message). `main` also refused those builds,
+later and with a generic message (`Built EPUB manifest references a missing
+file`, or `Spine document is missing` for a text item), so the outcome is
+unchanged while the message and the point of refusal differ. A unique
+case-variant member is recovered and now builds where `main` refused. Extraction
+keeps importing the same missing non-text entry as `non_html_resource`, as
+described above; each reader's limit is stated here once.
+
+### Resource recovery rows
+
+`resource_recovery` records one row per `(href, member)` pair, not per place
+that resolved it. `contexts` lists every context in which that pair was
+recovered: `spine`, `navigation_document`, `ncx`, or `navigation_target`.
+`reason` is `normalized_full_path` (NFC then casefold; the label covers both an
+NFC-only and a case-only match); `href` is the declared path and
+`member` the archive path actually read. A recovered `spine` row also carries
+`declared_href` and `path_resolution`. The merge compares the full, untruncated
+`(href, member)` pair: a field shortened to the 512-character display limit
+still belongs to the same row and does not create a second one. Resolution is
+exact path first, then `unicodedata.normalize("NFC", name).casefold()` on the
+full path, so an NFD member matches the NFC href a package document usually
+carries. `casefold` is broader than letter case: it also folds `ß` to `ss` and
+ligatures such as `ﬁ` to `fi`. Two or more candidates still refuse. A recovery
+candidate that is another manifest item's exact declared file is never used:
+the declared file is treated as missing, so a text spine item refuses (#2324)
+and a navigation lookup falls back to its advisory result. The OCF's reserved
+members are never recovery candidates, unconditionally: `mimetype`, every
+member under `META-INF/`, and the package document (the OPF path named by
+`META-INF/container.xml`, and every member whose name ends `.opf`). They
+are not manifest items, so the cross-item rule above does not cover them; a
+missing chapter that declared `CONTENT.OPF`, `../MIMETYPE` or
+`../meta-inf/CONTAINER.XML` therefore stays missing instead of narrating the
+package metadata, the OCF media type or `container.xml`. An exact reference to
+one of those members still resolves and reads exactly as before. A single
+fold-only candidate that no other item declares is used and recorded as a
+recovery. When
+two or more distinct missing manifest items fold onto the same undeclared
+member, that member is shared and resolving any of them refuses as ambiguous.
+A dotted capital I (`'İ'.casefold()` is `i` plus U+0307) does not match a plain
+`i`, so such a spine member stays unresolved and is refused.
+
+Identical duplicate ZIP member names are not an ambiguity: extraction keeps
+zipfile's own choice (the last copy, as before this change) and records a
+`duplicate_archive_member` row with `member` and `count`. Two or more *different*
+archive names matching one href are still ambiguous and refuse when the resource
+is a text spine resource (a non-text spine entry is never read, so it keeps
+importing, as above).
 
 AA2 keeps its existing spine order, tolerant HTML parser, paragraph handling,
 navigation-title insertion, invisible-character/space normalization, and blank-line
@@ -163,3 +242,7 @@ repeated HTML titles, spine/document order, changed identities, bounded detail,
 and stale UI responses. They provide no real-book fidelity, browser layout,
 accessibility, model or listening qualification. Archive paths and labels can
 contain private information; sharing requires a separate user choice.
+
+A spine `<itemref/>` with no `idref` is still dropped silently, exactly as
+before #2324/#2325: the package is invalid and this change does not widen its
+scope to it.
