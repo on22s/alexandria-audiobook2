@@ -140,6 +140,29 @@ class DedupeStageLoggingTests(unittest.TestCase):
         self.assertEqual({"AL": "JOSÉ", "JOSE": "BOB"},
                          json.loads(registry.read_text(encoding="utf-8")))
 
+    def test_known_alias_prompt_uses_the_registry_source_for_a_target(self):
+        # r6: the known-alias prompt is built with resolve_alias_source, so the
+        # target JOSÉ is not moved onto JOSE's edge. A mutant that resolves the
+        # prompt with the general label lookup puts JOSÉ -> BOB in it.
+        registry = Path(self._tmp.name) / "aliases.json"
+        registry.write_text(json.dumps({"AL": "JOSÉ", "JOSE": "BOB"}),
+                            encoding="utf-8")
+        seen = {}
+
+        def fake_call(client, model, system, user, params, **kwargs):
+            seen["user"] = user
+            return {}
+
+        with contextlib.redirect_stdout(io.StringIO()), \
+                patch.object(review_script, "call_llm_for_object",
+                             side_effect=fake_call):
+            review_script.dedupe_speakers(
+                None, "model", _entries("AL", "JOSÉ", "JOSE", "BOB"),
+                registry_path=str(registry))
+        self.assertIn('"AL": "JOSÉ"', seen["user"])
+        self.assertIn('"JOSE": "BOB"', seen["user"])
+        self.assertNotIn('"JOSÉ": "BOB"', seen["user"])
+
     def test_a_proposal_changes_only_the_roster_spelling_it_names(self):
         # rev5 N4 under the r6 fallback rule: a proposal for an exact roster
         # spelling changes that spelling only (one change, as on main). A
