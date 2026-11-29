@@ -247,6 +247,25 @@ def _put_member(archive_bytes, name, data):
     return buffer.getvalue()
 
 
+def _with_svg_spine_item(archive_bytes, payload):
+    """Return a copy whose spine carries an extra ``OEBPS/pic.svg`` item."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as source, \
+            zipfile.ZipFile(buffer, 'w') as target:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == 'OEBPS/content.opf':
+                text = data.decode('utf-8').replace(
+                    '<item id="cover"',
+                    '<item id="svg1" href="pic.svg" '
+                    'media-type="image/svg+xml"/><item id="cover"')
+                data = text.replace(
+                    '<spine>', '<spine><itemref idref="svg1"/>').encode('utf-8')
+            target.writestr(info, data)
+        target.writestr('OEBPS/pic.svg', payload)
+    return buffer.getvalue()
+
+
 def _replace_declaration(archive_bytes, name, declaration):
     """Return a copy with ``name``'s XML declaration replaced by ``declaration``."""
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as source:
@@ -461,24 +480,9 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
                + '<g/>' * 40000 + '</svg>')
         payload = b'\xff\xfe' + ('\t' * 8 + svg).encode('utf-16-le')
         self.assertGreaterEqual(len(payload), 65539)
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as source, \
-                zipfile.ZipFile(buffer, 'w') as target:
-            for info in source.infolist():
-                data = source.read(info)
-                if info.filename == 'OEBPS/content.opf':
-                    text = data.decode('utf-8')
-                    text = text.replace(
-                        '<item id="cover"',
-                        '<item id="svg1" href="pic.svg" '
-                        'media-type="image/svg+xml"/><item id="cover"')
-                    text = text.replace('<spine>',
-                                        '<spine><itemref idref="svg1"/>')
-                    data = text.encode('utf-8')
-                target.writestr(info, data)
-            target.writestr('OEBPS/pic.svg', payload)
+        raw = _with_svg_spine_item(_make_source_epub(), payload)
         built, _report = build_epub_readaloud(
-            retained_epub_bytes=buffer.getvalue(), audio_bytes=b'\xff\xfbx',
+            retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
             audio_filename='audiobook.mp3', script_entries=_script_entries())
         validate_epub_readaloud(built)
 
@@ -630,6 +634,53 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
                     self.assertNotIn('\x00', loaded)
                     if label == 'nav-nul':
                         self.assertIn('Hello synthetic world.', loaded)
+
+    def test_a_refused_svg_spine_item_never_fails_a_reader(self):
+        # Reader audit (review gate 2b MEDIUM-1, finding 3): an SVG spine item
+        # is never narrated, so a refused member must not fail a reader for a
+        # book main handled. Extraction skips every non-HTML spine item before
+        # the shared decode, load_epub skips every non-document item, and
+        # get_spine_documents returns the spine without reading a chapter. The
+        # export's probe is the one reader that saw the bytes; it is now
+        # skipped and named (test_a_refused_svg_spine_item_is_skipped_and_named).
+        import tempfile
+        from pathlib import Path
+        import alexandria_alignment as alignment
+        from routers.script import extract_epub_text
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="10" '
+               'height="10"><g/></svg>')
+        rows = (
+            ('svg-nul', svg.replace('<g/>', '<!--\x00--><g/>').encode()),
+            ('svg-utf32', svg.encode('utf-32')),
+        )
+        for label, payload in rows:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                raw = _with_svg_spine_item(_make_source_epub(), payload)
+                text, report = extract_epub_text(
+                    'synthetic.epub', archive_bytes=raw, include_report=True)
+                self.assertIn('Hello synthetic world.', text)
+                self.assertNotIn('\x00', text)
+                self.assertIn('non_html_resource',
+                              [row.get('reason') for row in report['rows']])
+                bundle = get_spine_documents(raw)
+                self.assertEqual(
+                    ['OEBPS/pic.svg', 'OEBPS/ch1.xhtml', 'OEBPS/ch2.xhtml'],
+                    [document['path'] for document in bundle[4]])
+                if alignment.EPUB_AVAILABLE:
+                    # Same ebooklib guard as the in-spine nav test: the
+                    # qwen-readalong workflow installs none.
+                    loadable = _put_member(
+                        raw, 'META-INF/container.xml',
+                        b'<?xml version="1.0"?><container version="1.0" '
+                        b'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                        b'<rootfiles><rootfile full-path="OEBPS/content.opf" '
+                        b'media-type="application/oebps-package+xml"/>'
+                        b'</rootfiles></container>')
+                    path = Path(tmp) / 'book.epub'
+                    path.write_bytes(loadable)
+                    loaded = alignment.load_epub(str(path))
+                    self.assertIn('Hello synthetic world.', loaded)
+                    self.assertNotIn('\x00', loaded)
 
     def test_an_in_spine_ncx_is_advisory_and_never_refuses_the_book(self):
         # Review 8 LOW-1: an NCX is never a text chapter, so an NCX in the
