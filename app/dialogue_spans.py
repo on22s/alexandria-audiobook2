@@ -969,6 +969,13 @@ def classify_german_high_marks(text):
         by a comma (`„Ein 6“ Brett, sagte er.“`) loses the inch exactly as
         `main` does; that is accepted and listed in the Limits.
 
+        An UNPAIRED nested opener in the gap (`„Seite 6“ sagte er
+        “Komm.“ …`) suppresses the inch reading for the same reason: the
+        inch walk would swallow that renamed speech into SPOKEN. A nested
+        quotation the source pairs with `”` before the closer
+        (`„Ein 6“ Brett “Mahagoni” lang“`) is contained in the measured
+        speech, so the inch is kept (rev8 Low 1).
+
         An empty gap before the next `”` (`„Es ist 6“”`) is the bare Polish
         `„…”` shape, so the mark is never an inch there either and `main`'s
         ordinary pairing decides (`„Es ist 6“” breit“ sagte er.`), matching
@@ -1070,15 +1077,33 @@ def classify_german_high_marks(text):
         return (quotes[candidates[-1]]
                 if candidates and candidates[-1] >= after_index else None)
 
-    # A nested quote opened between the digit mark and the closer (`… sagte
-    # er “Komm.“ …`) is not part of the measured speech: an inch reading that
-    # spans it swallows that quote into SPOKEN (rev7: keep the head/main
-    # reading there). Only the shape matters, not which convention pairs it.
+    # An UNPAIRED nested quote opened between the digit mark and the closer
+    # (`… sagte er “Komm.“ …`) is not part of the measured speech: an inch
+    # reading that spans it swallows that quote into SPOKEN (rev7: keep the
+    # head/main reading there). A nested English quotation the source pairs
+    # (`… “Mahagoni” …`) is contained in the speech, and the measured reading
+    # may span it, so the inch mark is kept (rev8 Low 1).
     nested_openers = sorted(pos for pos in quotes if _is_opener_shaped(text, pos))
 
     def holds_nested_opener(pos, end):
+        """Is an unpaired opener-shaped `“` in `text[pos:end]`?
+
+        `can_close_german` is the module's one pairing question (Rule 15): a
+        nested `“` whose own `”` closes it before the closer cannot close the
+        German speech, so it is an English quotation contained in the
+        measured speech. Only an opener with no such partner before the
+        closer is the dropped opener an inch reading must not swallow.
+        """
         index = bisect_right(nested_openers, pos)
-        return index < len(nested_openers) and nested_openers[index] < end
+        while index < len(nested_openers) and nested_openers[index] < end:
+            nested = nested_openers[index]
+            index += 1
+            partner = next_english_mark(nested)
+            if (partner is not None and partner < end
+                    and not can_close_german(nested)):
+                continue
+            return True
+        return False
 
     def closer_ending_speech(pos, target):
         """-> the closer that ends the speech `pos`'s inch mark continues.
@@ -1127,9 +1152,9 @@ def classify_german_high_marks(text):
         that sits directly before that closer. Whitespace, quote marks and the
         shape of that closer do not matter, and neither does what follows the
         sentence end (a dash, bracket, parenthesis or a second quote). No
-        clause separator may lie in the gap either, and the gap must hold at
-        least one word character. Every other case abstains and keeps main's
-        pairing.
+        clause separator may lie in the gap either, no unpaired nested opener
+        may lie before the closer, and the gap must hold at least one word
+        character. Every other case abstains and keeps main's pairing.
         """
         target = first_later_in_seg(plain_closers_by_seg, pos, after)
         if target is None:
@@ -1144,8 +1169,8 @@ def classify_german_high_marks(text):
                 or not _has_word_character(text, pos + 1, end)
                 or holds_nested_opener(pos, end)):
             # A sentence ended, a clause separator followed, the gap holds no
-            # word at all, or a nested quote opened before the closer: this is
-            # not one measured speech. main closes here.
+            # word at all, or an unpaired nested opener lies before the
+            # closer: this is not one measured speech. main closes here.
             return None
         return target
 
