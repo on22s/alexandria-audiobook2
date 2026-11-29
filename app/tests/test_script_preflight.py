@@ -1477,6 +1477,32 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         self.assertEqual("blocking", hyphen_findings[0]["severity"])
         self.assertEqual(1, hyphen_findings[0]["details"]["source_occurrences"])
 
+    def test_zero_primary_count_spelling_claims_punctuated_copies(self):
+        """The normalized claim runs whatever a spelling's primary count (#2462).
+
+        A fused spelling ("Gohome.") occurs zero times in the primary key when
+        the source writes the line with a space and a hyphen, so skipping zero
+        counts used to leave the hyphen copy uncredited and block a clean
+        script. The claim now runs for every emitted spelling, so the verdict
+        does not depend on which spelling variant was emitted. One source copy
+        emitted in the same two spellings still blocks.
+        """
+        source = '"go home," she said. "go-home," he said.'
+        fused_then_zwnj = [_entry("Gohome.", "C0"), _entry("Go\u200chome.", "C1")]
+        zwnj_then_fused = [_entry("Go\u200chome.", "C0"), _entry("Gohome.", "C1")]
+        spaced_then_fused = [_entry("Go home.", "C0"), _entry("Gohome.", "C1")]
+        self.assertEqual([], self._duplicate_findings(fused_then_zwnj, source))
+        self.assertEqual([], self._duplicate_findings(zwnj_then_fused, source))
+        self.assertEqual([], self._duplicate_findings(spaced_then_fused, source))
+
+        one_copy_source = '"go home," she said.'
+        for entries in (fused_then_zwnj, zwnj_then_fused):
+            findings = self._duplicate_findings(entries, one_copy_source)
+            self.assertEqual(1, len(findings))
+            self.assertEqual("blocking", findings[0]["severity"])
+            self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+            self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
     def test_punctuated_copy_kept_for_a_tokenization_no_spelling_matches(self):
         """The raw claim keeps the copy only its own tokenization can reach (#2462).
 
