@@ -441,24 +441,40 @@ def get_comparison_tokens_and_gaps(text, *, word_boundaries="space",
     return tokens, fusable
 
 
-def _format_character_separated(text):
-    """ONE normalizer for invisible format characters (Unicode category Cf).
+_CF_SEPARATION_TABLE = None
+
+
+def _cf_as_space(text):
+    """Return the text with every invisible format character (Cf) as a space.
 
     Every Cf character is invisible - U+200B ZWSP, U+200C ZWNJ, U+200D ZWJ,
     U+2060 word joiner, U+FEFF BOM, the bidi controls and the rest - so a line
     and a source copy it claims must compare the same way whichever of them
     sits between two words or inside one. The spelling key joins the normalized
-    words; copy claiming splits them. Both run through this one definition, or
-    the verdict depends on which spelling the script happened to emit (#2462).
+    words; copy claiming splits them on both sides. Both sides run through this
+    one definition, or the verdict depends on which spelling the script
+    happened to emit (#2462).
+
+    The table is reused from ensure_format_translations' cached Cf inventory
+    (plus the two characters it excludes, ZWNJ and ZWJ) rather than scanning
+    the Unicode database again; the category check keeps it exactly the Cf set.
     """
-    return "".join(
-        " " if unicodedata.category(character) == "Cf" else character
-        for character in text)
+    global _CF_SEPARATION_TABLE
+    if text.isascii():
+        return text
+    if _CF_SEPARATION_TABLE is None:
+        spaced, _fused = ensure_format_translations()
+        characters = {chr(code) for code in spaced}
+        characters.update((ZERO_WIDTH_NON_JOINER, ZERO_WIDTH_JOINER))
+        _CF_SEPARATION_TABLE = str.maketrans({
+            character: " " for character in characters
+            if unicodedata.category(character) == "Cf"})
+    return text.translate(_CF_SEPARATION_TABLE)
 
 
 def _boundary_insensitive_key(phrase):
     """Spelling-independent key shared by variants of one line."""
-    return "".join(_format_character_separated(phrase).split())
+    return "".join(_cf_as_space(phrase).split())
 
 
 def _build_boundary_insensitive_matcher(source_text, *, comparison_text=None):
@@ -836,6 +852,9 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
     run_begins = max_run_words = output_word_counts = None
     out_flat = output_starts = offset_to_word = None
     source_tokens = source_positions = None
+    normalized_source_tokens = normalized_source_origins = None
+    normalized_source_positions = None
+    normalized_source_changed = False
     digit_words_unemitted = None
     number_line_view = None
 
@@ -922,6 +941,62 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         source_positions = {}
         for index, token in enumerate(source_tokens):
             source_positions.setdefault(token, []).append(index)
+
+    def ensure_normalized_source_tokens():
+        """Tokenize the source through the same invisible-character normalizer.
+
+        The union claim compares a `_cf_as_space` phrase with source tokens, so
+        the source has to run through the same function: a ZWNJ inside a source
+        token ("cd\\u200cef") otherwise leaves its copy unclaimable while the
+        needle's normalized words reach it (#2462). One character becomes one
+        space, so a token can split into several words; each word is mapped
+        back to its original token index, and a matched phrase claims the whole
+        original tokens it came from, so `claimed` stays in primary-key space.
+        """
+        nonlocal normalized_source_tokens, normalized_source_origins
+        nonlocal normalized_source_positions, normalized_source_changed
+        if normalized_source_tokens is not None:
+            return
+        tokens, origins = [], []
+        for index, token in enumerate(source_tokens):
+            for piece in _cf_as_space(token).split():
+                tokens.append(piece)
+                origins.append(index)
+        positions = {}
+        for index, piece in enumerate(tokens):
+            positions.setdefault(piece, []).append(index)
+        normalized_source_tokens = tokens
+        normalized_source_origins = origins
+        normalized_source_positions = positions
+        normalized_source_changed = (
+            len(tokens) != len(source_tokens)
+            or any(piece != token
+                   for piece, token in zip(tokens, source_tokens)))
+
+    def claim_source_copies(phrase, tokens, positions, claimed, *, origins=None):
+        """Credit every contiguous, unclaimed occurrence of `phrase`; return the count.
+
+        `positions` indexes the first word, `tokens` holds the words, and
+        `claimed` is the shared set of source positions already spent. With
+        `origins`, `tokens` is the normalized view and each word maps back to
+        its original token index, so an occurrence claims whole original
+        tokens and no copy is credited twice.
+        """
+        count = 0
+        length = len(phrase)
+        last = 0
+        for start in positions.get(phrase[0], ()):
+            if start < last or tokens[start:start + length] != phrase:
+                continue
+            stop = start + length
+            span = (range(start, stop) if origins is None
+                    else range(origins[start], origins[stop - 1] + 1))
+            if any(index in claimed for index in span):
+                continue
+            count += 1
+            claimed.update(span)
+            last = stop
+        return count
 
     def expand_run(begin, stop, index, occurrence_start, occurrence_stop):
         """Render one occurrence through consecutive source tokens.
@@ -1777,31 +1852,35 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # copy has claimed, so it can never count one source copy twice.
         ensure_source_tokens()
         claimed = set(boundary_claimed)
-        for ident in group:
-            # Run the claim for EVERY spelling, not only the ones whose raw
-            # words occur in the source. A fused spelling ("gohome") has a zero
-            # primary-key count while its normalized words still reach the
-            # space- and hyphen-separated copies, and skipping it would make the
-            # verdict depend on which spelling variant was emitted (#2462).
-            # Keep every copy the previous per-spelling claim credited, then
-            # add the copies the shared invisible-format-character view credits,
-            # so normalizing can only widen coverage: a ZWNJ spelling claims the
-            # hyphen- or space-separated copy of its line.
-            phrases = [needles[ident].split()]
-            normalized = _format_character_separated(needles[ident]).split()
-            if normalized != phrases[0]:
-                phrases.append(normalized)
-            for phrase in phrases:
-                length = len(phrase)
-                last = 0
-                for start in source_positions.get(phrase[0], ()):
-                    if (start >= last
-                            and source_tokens[start:start + length] == phrase
-                            and not any(index in claimed
-                                        for index in range(start, start + length))):
-                        capacity += 1
-                        claimed.update(range(start, start + length))
-                        last = start + length
+        raw_phrases = [needles[ident].split() for ident in group]
+        normalized_phrases = [_cf_as_space(needles[ident]).split()
+                              for ident in group]
+        # Claim every spelling's raw words first, then add the copies the
+        # shared invisible-format-character view credits. Both passes share
+        # `claimed`, so normalizing can only widen coverage: a ZWNJ spelling
+        # claims the hyphen- or space-separated copy of its line. The normalized
+        # pass runs for every spelling even when its own words contain no Cf
+        # character, because the SOURCE copy may: both sides of the claim run
+        # through `_cf_as_space`, and every normalized source word maps back to
+        # the token it came from (#2462 gate B1).
+        #
+        # Run the claim for EVERY spelling, not only the ones whose raw words
+        # occur in the source. A ZWNJ spelling ("Go\u200chome") has a zero
+        # primary-key count while its normalized words still reach the space-
+        # and hyphen-separated copies, and skipping it would make the verdict
+        # depend on which spelling variant was emitted (#2462).
+        for phrase in raw_phrases:
+            capacity += claim_source_copies(
+                phrase, source_tokens, source_positions, claimed)
+        ensure_normalized_source_tokens()
+        for raw, normalized in zip(raw_phrases, normalized_phrases):
+            # When neither side gained a word boundary, the normalized claim is
+            # the raw claim again: skip it rather than scan the same positions.
+            if not normalized_source_changed and normalized == raw:
+                continue
+            capacity += claim_source_copies(
+                normalized, normalized_source_tokens, normalized_source_positions,
+                claimed, origins=normalized_source_origins)
         capacity_claimed = claimed
         if not capacity:
             # Neither a spelling-independent copy nor a contiguous primary-key
