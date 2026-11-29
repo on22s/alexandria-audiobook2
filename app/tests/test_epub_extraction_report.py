@@ -469,6 +469,19 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
                 self.assertIn("'OPS/two.xhtml'", message)
                 self.assertIn('both match', message)
 
+    def test_three_missing_items_sharing_one_member_name_all_three(self):
+        # The shared-member wording must name every claimant for 3+ items,
+        # with "and" before the last and "all match", not "'A' and 'B', 'C'".
+        raw = _three_chapter_epub(
+            hrefs={'one': 'Two.xhtml', 'two': 'TWO.XHTML', 'three': 'tWo.xhtml'})
+        with self.assertRaises(EpubAmbiguousResourceError) as ctx:
+            self.extract(raw)
+        message = str(ctx.exception)
+        self.assertIn(
+            "'OPS/Two.xhtml', 'OPS/TWO.XHTML' and 'OPS/tWo.xhtml' "
+            "all match ['OPS/two.xhtml']", message)
+        self.assertNotIn('both match', message)
+
     def test_navigation_target_cannot_recover_another_items_exact_file(self):
         # Navigation gets the same resolver rule: a target that only folds onto
         # another manifest item's exact file stays unresolved and is reported

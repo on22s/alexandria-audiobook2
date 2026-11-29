@@ -331,15 +331,33 @@ class EpubResourceResolverTests(unittest.TestCase):
         resolver = EpubResourceResolver(
             ['OPS/two.xhtml'],
             declared_paths=['OPS/Two.xhtml', 'OPS/TWO.xhtml'])
-        for href in ('OPS/Two.xhtml', 'OPS/TWO.xhtml'):
+        for href, other in (('OPS/Two.xhtml', 'OPS/TWO.xhtml'),
+                            ('OPS/TWO.xhtml', 'OPS/Two.xhtml')):
             with self.subTest(href=href):
                 with self.assertRaises(EpubAmbiguousResourceError) as ctx:
                     resolver.resolve(href, spine_index=1)
                 message = str(ctx.exception)
-                self.assertIn('both match', message)
-                self.assertIn("'OPS/two.xhtml'", message)
+                self.assertIn(
+                    f"resource at spine index 1: {href!r} and {other!r} "
+                    "both match ['OPS/two.xhtml']",
+                    message)
                 self.assertEqual(['OPS/two.xhtml'], list(ctx.exception.candidates))
                 self.assertEqual(1, ctx.exception.spine_index)
+
+    def test_three_missing_declared_paths_sharing_one_member_name_all_three(self):
+        # Three or more missing declared paths on one member must name every
+        # one of them, with "and" before the last and "all match".
+        resolver = EpubResourceResolver(
+            ['OPS/two.xhtml'],
+            declared_paths=['OPS/Two.xhtml', 'OPS/TWO.XHTML', 'OPS/tWo.xhtml'])
+        with self.assertRaises(EpubAmbiguousResourceError) as ctx:
+            resolver.resolve('OPS/Two.xhtml', spine_index=1)
+        self.assertIn(
+            "resource at spine index 1: 'OPS/Two.xhtml', 'OPS/TWO.XHTML' and "
+            "'OPS/tWo.xhtml' all match ['OPS/two.xhtml']",
+            str(ctx.exception))
+        self.assertNotIn('both match', str(ctx.exception))
+        self.assertNotIn("' and 'OPS/TWO.XHTML',", str(ctx.exception))
 
     def test_an_undeclared_unique_fold_candidate_still_recovers(self):
         # The B1 repair must not stop the decided single-candidate recovery.

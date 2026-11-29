@@ -552,6 +552,40 @@ class CaseInsensitiveReadaloudResolutionTests(unittest.TestCase):
                 audio_filename='audiobook.mp3', script_entries=_script_entries())
         self.assertIn('spine index 1', str(build_ctx.exception))
 
+    def test_get_xhtml_segments_cannot_read_another_items_exact_file(self):
+        # The gate's reproducer through the one reader that opens chapter
+        # bytes: `OEBPS/CH1.XHTML` is absent and `OEBPS/ch1.xhtml` belongs to
+        # item c1, so the direct API must keep main's missing-document refusal
+        # instead of returning chapter one's text.
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as source:
+            opf = source.read('OEBPS/content.opf').replace(
+                b'href="ch2.xhtml"', b'href="CH1.XHTML"')
+        raw = self._without_members(
+            _put_member(_make_source_epub(), 'OEBPS/content.opf', opf),
+            {'OEBPS/ch2.xhtml'})
+        with self.assertRaises(ValueError) as ctx:
+            get_xhtml_segments(raw, 'OEBPS/CH1.XHTML')
+        self.assertEqual('Spine document is missing: OEBPS/CH1.XHTML',
+                         str(ctx.exception))
+        # The member itself is still readable by its exact name.
+        _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        self.assertIn('Hello synthetic world.', '\n'.join(s['text'] for s in segments))
+
+    def test_spine_document_media_type_matches_a_case_recovered_items_declared_path(self):
+        # main's media-type lookup compared the manifest href, so a
+        # media_type=None caller naming a case-recovered item's declared path
+        # still got its media type (and hidden handling). Restored here.
+        raw = self._rename_members(
+            _make_source_epub(), {'OEBPS/ch2.xhtml': 'OEBPS/Ch2.xhtml'})
+        _opf, _package, _namespace, manifest, spine, _meta = get_spine_documents(raw)
+        self.assertEqual('OEBPS/Ch2.xhtml', spine[1]['path'])
+        self.assertEqual('OEBPS/ch2.xhtml', spine[1]['declared_path'])
+        self.assertEqual('application/xhtml+xml',
+                         er._spine_document_media_type(raw, 'OEBPS/ch2.xhtml'))
+        _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch2.xhtml')
+        self.assertIn('Final synthetic paragraph.', '\n'.join(s['text'] for s in segments))
+
+
     def test_two_missing_items_sharing_one_recovery_member_refuse_in_readaloud(self):
         from epub_package import EpubAmbiguousResourceError
         with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as source:
