@@ -113,6 +113,11 @@ class TestCanonical(unittest.TestCase):
         # A spelling only the fold links now follows the fold edge; main had no
         # match and returned the name itself.
         self.assertEqual("BOB", canonical("JOSE", {"JOS\u00c9": "BOB"}))
+        # A target spelling main's key finds is its own answer, not a source to
+        # follow: canonical() returns the query's uppercase form, never the
+        # target's differently punctuated spelling (r6).
+        self.assertEqual("MR HOLMES",
+                         canonical("MR HOLMES", {"ALICE": "MR. HOLMES"}))
 
 
 class TestFindSplits(unittest.TestCase):
