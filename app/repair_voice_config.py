@@ -54,11 +54,15 @@ def get_canonical_alias_context(aliases):
 
 
 def get_canonical_name(name, aliases, label_index):
-    """Return the readable uppercase target using a prepared alias context."""
+    """Return the readable uppercase target using a prepared alias context.
+
+    The prepared index answers with the shared order (main's key first, the
+    folded key only when main's key names nothing), so a legacy chain
+    `{"JOSE": "JOSÉ", "JOSÉ": "BOB"}` still resolves `JOSÉ` to `BOB` (#2464 F2).
+    """
     if not name:
         return ""
-    from speaker_identity import get_speaker_identity_key
-    matched = label_index.get(get_speaker_identity_key(name))
+    matched = label_index.resolve(name)
     return (aliases[matched] if matched is not None else name).upper()
 
 

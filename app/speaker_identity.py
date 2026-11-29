@@ -28,13 +28,13 @@ Limits
   main, and one review row still reports the fold-only collision. An entry
   whose main key names no group (a spelling only the fold joined) keeps its
   spelling and is reported instead of being silently rewritten.
-- `resolve_speaker_label` resolves by main's pre-#2378 key first, so a pair
-  main already collapsed (case, punctuation, spacing) keeps main's
-  sorted-first spelling. The accent-folded key is used only when main's key
-  names no label, so a fold-only pair keeps the spelling that was asked for
-  (`JOSÉ` -> `JOSÉ`, `JOSE` -> `JOSE`). `get_speaker_label_index` still returns
-  one folded-key mapping with the sorted-first label for callers that look up a
-  folded key directly.
+- `resolve_speaker_label` and `get_speaker_label_index` share one resolution
+  order: main's pre-#2378 key first, so a pair main already collapsed (case,
+  punctuation, spacing) keeps main's sorted-first spelling. The accent-folded
+  key is used only when main's key names no label, so a fold-only pair keeps the
+  spelling that was asked for (`JOSÉ` -> `JOSÉ`, `JOSE` -> `JOSE`). Iterating
+  `get_speaker_label_index` still yields one entry per folded-key group with the
+  sorted-first label, for callers that group labels rather than resolve one.
 - A legacy alias registry may spell one variant with and without an accent when
   the chain still has one target (`{"JOSÉ": "JOSE", "JOSE": "ALICE"}`). The
   graph keeps main's behaviour and resolves the chain; the redundant edge is
@@ -132,32 +132,34 @@ def get_alias_identity_review_rows(value):
     return rows
 
 
-# Characters that render as nothing, so a label made only of them carries no
-# speaker name. This is one explicit set (Rule 15), the union of:
-# - Unicode 13.0 Default_Ignorable_Code_Point: variation selectors (VS16
-#   U+FE0F), CGJ U+034F, the Hangul fillers, tag characters and the reserved
-#   ignorable range; and
-# - every category-Cf character. The Arabic number signs (U+0600-U+0605,
-#   U+06DD) and bidi controls are Cf but not Default_Ignorable, and a Cf-only
-#   label was already empty before this set (N2), so they stay empty.
+# Characters that render as nothing but whose category is not Cf, so the
+# emptiness rule keeps them as one explicit list (Rule 15): variation selectors,
+# CGJ, the Hangul fillers, the reserved U+2060-U+206F block and the
+# tag/variation-selector planes. Category Cf itself is derived from the running
+# Unicode at first use, so a Cf code point added by a future interpreter (for
+# example U+0890/U+0891) is invisible without editing this tuple.
 # Punctuation is deliberately absent: "-" or "..." is a label the review flow
 # must still see, never an invisible name.
-_INVISIBLE_SPEAKER_RANGES = (
-    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x0600, 0x0605), (0x061C, 0x061C),
-    (0x06DD, 0x06DD), (0x070F, 0x070F), (0x08E2, 0x08E2), (0x115F, 0x1160),
-    (0x17B4, 0x17B5), (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E),
-    (0x2060, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
-    (0xFFA0, 0xFFA0), (0xFFF0, 0xFFFB), (0x110BD, 0x110BD),
-    (0x110CD, 0x110CD), (0x13430, 0x13438), (0x1BCA0, 0x1BCA3),
-    (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+_INVISIBLE_SPEAKER_EXTRA_RANGES = (
+    (0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+    (0x2060, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0),
+    (0xFFF0, 0xFFFB), (0xE0000, 0xE0FFF),
 )
 
 
+@functools.lru_cache(maxsize=1)
+def _get_cf_speaker_codepoints():
+    """Every category-Cf code point of the running Unicode, built at first use."""
+    return frozenset(codepoint for codepoint in range(0x110000)
+                     if unicodedata.category(chr(codepoint)) == "Cf")
+
+
 def _is_invisible_speaker_character(char):
-    """True for a character that renders as nothing (see the range set)."""
+    """True for a character that renders as nothing (Cf plus the extras)."""
     codepoint = ord(char)
-    return any(start <= codepoint <= end
-               for start, end in _INVISIBLE_SPEAKER_RANGES)
+    return (codepoint in _get_cf_speaker_codepoints()
+            or any(start <= codepoint <= end
+                   for start, end in _INVISIBLE_SPEAKER_EXTRA_RANGES))
 
 
 def get_normalized_speaker_label(value):
@@ -592,23 +594,8 @@ def get_main_speaker_identity_key(value):
     return _main_identity_key(value)
 
 
-def get_speaker_label_index(labels):
-    """Index normalized identities, retaining the sorted first matching label.
-
-    The index is keyed by the accent-folded identity key, which is what callers
-    that look up `get_speaker_identity_key(name)` expect. `resolve_speaker_label`
-    adds main's key order on top for a query, without changing this mapping.
-    """
-    index = {}
-    for label in sorted(labels):
-        key = _identity_key(label)
-        if key:
-            index.setdefault(key, label)
-    return index
-
-
 def _get_speaker_resolution_indexes(labels):
-    """Build the two ordered indexes behind `resolve_speaker_label`.
+    """Build the two ordered indexes behind the one resolution order.
 
     This is the order `stabilize_speaker_identities` already uses (one shared
     rule, #2464 B1): main's pre-#2378 key answers first, so every pair main
@@ -629,13 +616,57 @@ def _get_speaker_resolution_indexes(labels):
     return main_index, folded_index
 
 
+class _SpeakerLabelIndex(dict):
+    """The folded-key groups plus the shared main-key-first resolution order.
+
+    `get_speaker_label_index` returns this mapping. Iterating it yields one
+    entry per accent-folded key (the sorted-first label) for callers that group
+    labels; resolving a name through `resolve`, `get` or `[]` uses the one order
+    from `_get_speaker_resolution_indexes`, so no caller keeps a second copy of
+    it (Rule 15, #2464 B1/F2).
+    """
+
+    def __init__(self, labels):
+        main_index, folded_index = _get_speaker_resolution_indexes(labels)
+        super().__init__(folded_index)
+        self._main_index = main_index
+        self._folded_index = folded_index
+
+    def resolve(self, name):
+        """Return the label `name` resolves to, main's key first."""
+        found = self._main_index.get(_main_identity_key(name))
+        if found is None:
+            found = self._folded_index.get(_identity_key(name))
+        return found
+
+    def get(self, name, default=None):
+        found = self.resolve(name)
+        return default if found is None else found
+
+    def __getitem__(self, name):
+        found = self.resolve(name)
+        if found is None:
+            raise KeyError(name)
+        return found
+
+    def __contains__(self, name):
+        return self.resolve(name) is not None
+
+
+def get_speaker_label_index(labels):
+    """Index normalized identities with the shared main-key-first order.
+
+    Iterating the result yields one entry per accent-folded key (the
+    sorted-first label) for callers that group labels. Resolving a name through
+    `resolve`, `get` or `[]` asks main's pre-#2378 key first and the folded key
+    only when main's key names nothing, exactly like `resolve_speaker_label`.
+    """
+    return _SpeakerLabelIndex(labels)
+
+
 def resolve_speaker_label(name, labels):
     """Resolve a label using main's identity first, then the #2378 accent fold."""
-    main_index, folded_index = _get_speaker_resolution_indexes(labels)
-    found = main_index.get(_main_identity_key(name))
-    if found is None:
-        found = folded_index.get(_identity_key(name))
-    return found
+    return get_speaker_label_index(labels).resolve(name)
 
 
 def _uncertain_candidates(speaker, canonicals, identity_keys=None):

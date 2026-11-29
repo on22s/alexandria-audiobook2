@@ -67,6 +67,18 @@ class VoiceBookSnapshotTests(unittest.TestCase):
                     else:
                         self.assertEqual(1, voices._apply_voice_suggestions(result['suggestions'], None)['count'])
 
+    def test_silent_only_requested_characters_are_dropped(self):
+        # F3 (#2464 r4): a silent-only requested name is not a character, so
+        # the shared emptiness rule drops it instead of filtering every
+        # sample out.
+        with self.books() as (_root, _switch, catalog):
+            with patch.object(voices, '_build_lora_candidates',
+                              return_value=catalog):
+                result = voices._suggest_voices_impl(
+                    voices.SuggestVoicesRequest(
+                        characters=['\u00ad', '\u200b', '   ']))
+            self.assertEqual(['Alice'], list(result['suggestions']))
+
     def test_reloading_same_named_book_rejects_old_suggestion_generation(self):
         with self.books() as (root, switch, catalog):
             with patch.object(voices, '_build_lora_candidates', return_value=catalog):

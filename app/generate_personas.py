@@ -31,7 +31,8 @@ from speaker_traits import (find_state_target, get_entry_speaker, get_persona_st
                             get_state_spoken_lines,
                             get_state_version_identity, is_narrator_label, is_state_version_current)
 from speaker_identity import (is_speaker_merge_allowed, resolve_speaker_label, get_speaker_label_index,
-                              get_validated_alias_graph, get_safe_alias_proposals)
+                              get_normalized_speaker_label, get_validated_alias_graph,
+                              get_safe_alias_proposals)
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_effective_max_tokens)
 
@@ -1312,10 +1313,14 @@ class StatePublisher:
 
 def get_requested_speakers(args):
     """The speakers a run is limited to: the exact --speaker (names may hold
-    commas, #1040 review C20) or the comma-separated --speakers list."""
+    commas, #1040 review C20) or the comma-separated --speakers list. A
+    silent-only name carries no speaker, so it is dropped by the shared
+    emptiness rule (#2408, #2464 F3)."""
     if getattr(args, "speaker", ""):
-        return {args.speaker.strip()}
-    return {s.strip() for s in (getattr(args, "speakers", "") or "").split(",") if s.strip()}
+        name = args.speaker.strip()
+        return {name} if get_normalized_speaker_label(name) else set()
+    return {name.strip() for name in (getattr(args, "speakers", "") or "").split(",")
+            if get_normalized_speaker_label(name)}
 
 
 def get_pending_state_targets(script, speaker, voice, new_only=False, version_id="", *, state_targets=None):

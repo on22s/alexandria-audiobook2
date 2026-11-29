@@ -326,6 +326,18 @@ class T11CommaSpeakerTests(unittest.TestCase):
         self.assertEqual({"Smith, Jr."}, personas.get_requested_speakers(SimpleNamespace(speaker="Smith, Jr.", speakers="")))
         self.assertEqual({"A", "B"}, personas.get_requested_speakers(SimpleNamespace(speaker="", speakers="A, B,")))
 
+    def test_silent_only_requested_speakers_are_dropped(self):
+        # F3 (#2464 r4): the --speaker/--speakers set routes through the
+        # shared emptiness rule, so a silent-only name is not a speaker.
+        import generate_personas as personas
+        from types import SimpleNamespace
+        for silent in ("\u00ad", "\u200b", "\u200d", "\u2060", "   "):
+            with self.subTest(silent=repr(silent)):
+                self.assertEqual(set(), personas.get_requested_speakers(
+                    SimpleNamespace(speaker=silent, speakers="")))
+                self.assertEqual({"A"}, personas.get_requested_speakers(
+                    SimpleNamespace(speaker="", speakers=f"A,{silent},")))
+
     def test_routes_pass_the_exact_speaker(self):
         source = Path(voices_module.__file__).read_text(encoding="utf-8")
         self.assertNotIn('"--speakers", request.speaker', source)
