@@ -1599,33 +1599,81 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 self.assertEqual(2, findings[0]["details"]["source_occurrences"])
                 self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
 
-    def test_a_partly_fused_spelling_is_a_known_limit(self):
-        """KNOWN LIMIT: a partly fused spelling cannot claim a punctuated copy.
+    def test_a_fused_run_of_source_words_keeps_its_capacity(self):
+        """A punctuated copy every spelling fuses is still one copy (#2462 gate B1).
 
-        Source `"Nemi bore zuzu," … "Nemi-bore-zuzu,"` carries the line twice.
-        Emissions `Nemi borezuzu.` and `Nemiborezuzu.` are each half fused, so
-        neither matches a source copy's token sequence and the union falls back
-        to capacity 1: the mixed script blocks at 1 copy / 2 emissions even
-        though the two copies are distinct. This predates the PR — main blocks
-        the same two-emission script written in either single spelling — and
-        the gate's consistency fuzz hits this shape about 51 times in 1,500
-        cases. The pin records the current behaviour; it is not a new promise.
+        The spelling key drops every punctuation separator, so two emissions
+        that fuse different spots of one faithful copy share a group. The copy
+        is real even though no emitted spelling's words reach it, so the group
+        used to sum the emissions against a capacity of one and block. The
+        fused-run pass credits the unclaimed source words that join to the
+        group key, and the shared claimed set keeps it to one copy per run. A
+        third emission still exceeds the two copies, and one copy emitted in the
+        same two spellings still blocks.
         """
-        source = '"Nemi bore zuzu," she said. "Nemi-bore-zuzu," he said.'
-        mixed = [_entry("Nemi borezuzu.", "C0"), _entry("Nemiborezuzu.", "C1"),
-                 _entry("she said."), _entry("he said.")]
-        findings = self._duplicate_findings(mixed, source)
+        cases = (
+            # The gate's realistic case: Victorian hyphenation, modernized two
+            # ways, one emission fusing only the second hyphen.
+            ('"To-day or to-morrow," she said. "To day or to morrow," he said.',
+             "Today or tomorrow.", "Today or to morrow."),
+            # Consistency fuzz #566: an em dash and a Cf gap, emissions partly
+            # fused and ZWJ, so neither matches a source copy's token sequence.
+            ('"Tesaer—ersa\u200cloho," she said. "Tesaer\u200bersa\u200cloho," he said.',
+             "Tesae rersaloho.", "Tesaerersa\u200dloho."),
+            # Consistency fuzz #1904: NBSP and Cf copy, ZWJ and partly fused.
+            ('"Ri\xa0te, 本気," she said. "Ri\u200b\u200cte 本気," he said.',
+             "Ri\u200dte 本気.", "R ite 本気."),
+            # Collision fuzz #839: two lines with the same letters split
+            # differently, emitted fused at different spots.
+            ('"Te—momena," she said. "T, emom-ena," he said.',
+             "Te-momena.", "T\u200demom\u200dena."),
+            # Each remaining separator the gate fuzz uses: em dash, comma,
+            # newline. The first case above is the hyphen one.
+            ('"To—day or to—morrow," she said. "To day or to morrow," he said.',
+             "Today or tomorrow.", "Today or to morrow."),
+            ('"To-day, or to-morrow," she said. "To day or to morrow," he said.',
+             "Today or tomorrow.", "Today or to morrow."),
+            ('"To-day or to-morrow," she said. "To day or to\nmorrow," he said.',
+             "Today or tomorrow.", "Today or to morrow."),
+        )
+        for source, first, second in cases:
+            with self.subTest(source=source[1:40], first=first):
+                faithful = [_entry(first, "C0"), _entry(second, "C1"),
+                            _entry("she said."), _entry("he said.")]
+                self.assertEqual([], self._duplicate_findings(faithful, source))
+
+                third = faithful + [_entry(first, "C2")]
+                findings = self._duplicate_findings(third, source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+        # One copy emitted in the two spellings is still a real duplicate.
+        one_copy = '"To-day or to-morrow," she said.'
+        findings = self._duplicate_findings(
+            [_entry("Today or tomorrow.", "C0"),
+             _entry("Today or to morrow.", "C1"), _entry("she said.")], one_copy)
         self.assertEqual(1, len(findings))
         self.assertEqual("blocking", findings[0]["severity"])
         self.assertEqual(1, findings[0]["details"]["source_occurrences"])
         self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
 
-        # A single spelling of the same faithful script blocks on main too.
-        for spelling in ("Nemi borezuzu.", "Nemiborezuzu."):
-            with self.subTest(spelling=spelling):
-                uniform = [_entry(spelling, "C0"), _entry(spelling, "C1"),
-                           _entry("she said."), _entry("he said.")]
-                findings = self._duplicate_findings(uniform, source)
+    def test_a_fused_run_does_not_cross_a_sentence_end(self):
+        """The fused run stays inside one source line and one sentence (#2462).
+
+        `"Now here," … "Now. Here,"` carries the line once. The second pair of
+        words joins to the same group key, but the period ends a sentence, so
+        the run must not count it as a copy: two spellings against the one real
+        copy still block. A blank line is not one source line either, so it
+        does not join a run across a paragraph break.
+        """
+        entries = [_entry("Nowhere.", "C0"), _entry("No where.", "C1"),
+                   _entry("she said."), _entry("he said.")]
+        for source in ('"Now here," she said. "Now. Here," he said.',
+                       '"Now here," she said. "Now\n\nHere," he said.'):
+            with self.subTest(source=source[1:40]):
+                findings = self._duplicate_findings(entries, source)
                 self.assertEqual(1, len(findings))
                 self.assertEqual("blocking", findings[0]["severity"])
                 self.assertEqual(1, findings[0]["details"]["source_occurrences"])
