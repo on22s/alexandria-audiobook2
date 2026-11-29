@@ -181,8 +181,9 @@ ligatures such as `ﬁ` to `fi`. Two or more candidates still refuse. A recovery
 candidate that is another manifest item's exact declared file is never used:
 the declared file is treated as missing, so a text spine item refuses (#2324)
 and a navigation lookup falls back to its advisory result. The OCF's reserved
-members are never recovery candidates either: `mimetype`, every member under
-`META-INF/`, and the package document named by `META-INF/container.xml`. They
+members are never recovery candidates, unconditionally: `mimetype`, every
+member under `META-INF/`, and the package document (the OPF path named by
+`META-INF/container.xml`, and every member whose name ends `.opf`). They
 are not manifest items, so the cross-item rule above does not cover them; a
 missing chapter that declared `CONTENT.OPF`, `../MIMETYPE` or
 `../meta-inf/CONTAINER.XML` therefore stays missing instead of narrating the

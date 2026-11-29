@@ -485,6 +485,11 @@ class EpubResourceResolverTests(unittest.TestCase):
         # recovered either, even with no package path and no declarations.
         bare = EpubResourceResolver(['content.opf'])
         self.assertEqual((None, False), bare.resolve('Content.opf'))
+        # The explicit package path still reserves a package member whose name
+        # does not end ``.opf``.
+        packaged = EpubResourceResolver(
+            ['OPS/pkg.xml'], package_path='OPS/pkg.xml')
+        self.assertEqual((None, False), packaged.resolve('OPS/PKG.XML'))
 
 
 if __name__ == '__main__':
