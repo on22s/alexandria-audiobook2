@@ -1302,10 +1302,20 @@ class SourceTagTests(unittest.TestCase):
     def test_longer_prediction_with_a_different_person_word_is_not_joined(self):
         # FINDING 1 (#2388 gate 5). Mirror of the longer-tag guard: an
         # unestablished "said John Vale." tag used to join a LONGER established
-        # prediction carrying a generational or foreign married-woman word.
-        # Main contradicts every row below, and variant V6 keeps that verdict
-        # by refusing the join when the prediction's extra words are those
-        # markers, at no measured PDNC cost.
+        # prediction carrying a generational word or a foreign address title.
+        # Main before #2388 contradicted all 26 rows in the table below; current
+        # main passes 15 of them (the 13 added shapes, plus the two decomposed
+        # rows; SENORA and SIGNORA already contradicted on main). Variant V6
+        # keeps the pre-#2388 verdict by refusing the join when the prediction's
+        # extra words are those markers, at no measured PDNC cost. #2406 adds
+        # the common short forms of both classes (jr/sr, II/III, the elder,
+        # minor, master; doña, mademoiselle/mlle, fräulein) to the one list, and
+        # adds rows for senora and signora, which were already listed.
+        # The two decomposed rows pin that NFD input is refused; they do not
+        # discriminate the NFC fold, because with the fold's NFC step removed
+        # they still key to the plain dona/fraulein that are also listed. The
+        # fold itself is pinned by the composed/decomposed DOÑA MARIA join in
+        # test_tag_carrying_the_extra_person_word_still_joins.
         entry = [{'type': 'SPOKEN', 'text': 'Let us go,'}]
         source = '“Let us go,” said John Vale. Ben waited.'
         for label in (
@@ -1313,11 +1323,28 @@ class SourceTagTests(unittest.TestCase):
             'MADAME JOHN VALE',
             'MME JOHN VALE',
             'SEÑORA JOHN VALE',
+            'SENORA JOHN VALE',
+            'SIGNORA JOHN VALE',
             'YOUNG JOHN VALE',
             'JOHN VALE JUNIOR',
+            'JOHN VALE JR',
             'JOHN VALE SENIOR',
+            'JOHN VALE SR',
             'OLD JOHN VALE',
             'LITTLE JOHN VALE',
+            'JOHN VALE II',
+            'JOHN VALE III',
+            'JOHN VALE THE ELDER',
+            'JOHN VALE MINOR',
+            'MASTER JOHN VALE',
+            'DOÑA JOHN VALE',
+            'DONA JOHN VALE',
+            'DON\u0303A JOHN VALE',
+            'MADEMOISELLE JOHN VALE',
+            'MLLE JOHN VALE',
+            'FRÄULEIN JOHN VALE',
+            'FRAULEIN JOHN VALE',
+            'FRA\u0308ULEIN JOHN VALE',
         ):
             roster = {label, 'BEN'}
             with self.subTest(label=label):
@@ -1329,6 +1356,36 @@ class SourceTagTests(unittest.TestCase):
                 self.assertFalse(report['passed'], report)
                 self.assertEqual('speaker_contradicts_source_tag',
                                  report['findings'][0]['code'])
+        # The disclosed bare-name refusal (Limits) is pinned at the identity
+        # join with explicit evidence, the same way the LADY row pins its
+        # comparison: the tag form "Mary" resolves to the established "SR MARY"
+        # label in get_attribution_tag_proofs before this check, so the explicit
+        # "MARY" evidence is what reaches it. The prediction's extra "Sr" word
+        # then refuses the join. This head refuses; current main passes.
+        self.assertFalse(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'SR MARY'}],
+            source_text='“Let us go,” said Mary. Ben waited.',
+            known_names={'SR MARY', 'BEN'},
+            tag_evidence={0: 'MARY'})['passed'])
+        # The Spanish "Sr." = Señor abbreviation makes the same two-word
+        # plain-name shape refuse: the tag carries "Juan Lopez", the prediction
+        # adds "Sr". Pre-#2388 parity, 0 PDNC rows, and current main passes it.
+        # The single-word "SR LOPEZ" against "said Lopez." still joins because
+        # the tag resolves to the full roster label.
+        spanish_source = '“Let us go,” said Juan Lopez. Ben waited.'
+        spanish_roster = {'SR JUAN LOPEZ', 'BEN'}
+        self.assertEqual({0: 'JUAN LOPEZ'}, get_attribution_tag_evidence(
+            entry, spanish_source, spanish_roster))
+        report = validate_attribution(
+            entry, [{'n': 0, 'speaker': 'SR JUAN LOPEZ'}],
+            source_text=spanish_source, known_names=spanish_roster)
+        self.assertFalse(report['passed'], report)
+        self.assertEqual('speaker_contradicts_source_tag',
+                         report['findings'][0]['code'])
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'SR LOPEZ'}],
+            source_text='“Let us go,” said Lopez. Ben waited.',
+            known_names={'SR LOPEZ', 'BEN'})['passed'])
         # Variant M (the English married-woman title) is unchanged by V6.
         report = validate_attribution(
             entry, [{'n': 0, 'speaker': 'MRS JOHN VALE'}],
@@ -1355,6 +1412,70 @@ class SourceTagTests(unittest.TestCase):
                     entry, [{'n': 0, 'speaker': 'LADY JOHN VALE'}],
                     source_text=source, known_names={'LADY JOHN VALE', 'BEN'},
                     tag_evidence={0: evidence})['passed'])
+
+    def test_tag_carrying_the_extra_person_word_still_joins(self):
+        # The negative of the refusing table above: when the tag spells the
+        # same word, the personal words are equal and the join is unchanged
+        # (#2406). "Jr." keeps its period.
+        entry = [{'type': 'SPOKEN', 'text': 'Let us go,'}]
+        for label, tag in (
+            ('JOHN VALE JR', 'said John Vale Jr.'),
+            ('JOHN VALE SR', 'said John Vale Sr.'),
+            ('JOHN VALE II', 'said John Vale II.'),
+            ('JOHN VALE III', 'said John Vale III.'),
+            ('JOHN VALE ELDER', 'said John Vale Elder.'),
+            ('JOHN VALE MINOR', 'said John Vale Minor.'),
+            ('MASTER JOHN VALE', 'said Master John Vale.'),
+            ('MARY VALE SR', 'said Mary Vale Sr.'),
+            ('DOÑA MARIA', 'said Doña Maria.'),
+            ('DONA MARIA', 'said Dona Maria.'),
+            ('MADEMOISELLE ANNE', 'said Mademoiselle Anne.'),
+            ('MLLE ANNE', 'said Mlle Anne.'),
+            ('MLLE ANNE', 'said Mlle. Anne.'),
+            ('FRÄULEIN ANNE', 'said Fräulein Anne.'),
+            ('FRAULEIN ANNE', 'said Fraulein Anne.'),
+            ('SEÑORA ANNE', 'said Señora Anne.'),
+            ('SENORA ANNE', 'said Senora Anne.'),
+            ('SIGNORA ANNE', 'said Signora Anne.'),
+        ):
+            source = f'“Let us go,” {tag} Ben waited.'
+            roster = {label, 'BEN'}
+            with self.subTest(label=label, tag=tag):
+                self.assertEqual({0: label}, get_attribution_tag_evidence(
+                    entry, source, roster))
+                self.assertTrue(validate_attribution(
+                    entry, [{'n': 0, 'speaker': label}],
+                    source_text=source, known_names=roster)['passed'])
+        # The composed prediction and the decomposed tag evidence are the same
+        # identity only because the identity key runs NFC first. Removing that
+        # step keys the tag's DON\u0303A as "dona" while the prediction keeps
+        # "doña", so the identity words differ and the prefix/suffix comparison
+        # refuses the join; the word list is not what decides this row. The
+        # decomposed refusing rows above only pin that NFD input is refused.
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'DOÑA MARIA'}],
+            source_text='“Let us go,” said Doña Maria. Ben waited.',
+            known_names={'DOÑA MARIA', 'BEN'},
+            tag_evidence={0: 'DON\u0303A MARIA'})['passed'])
+        # "Sister" is the spelled-out form of the "SR" abbreviation (#2406
+        # L1): the tag strips the title and its evidence keeps the tag's own
+        # spelling, but the join to the established "SR MARY" is restored.
+        source = '“Let us go,” said Sister Mary. Ben waited.'
+        roster = {'SR MARY', 'BEN'}
+        self.assertEqual({0: 'SISTER MARY'},
+                         get_attribution_tag_evidence(entry, source, roster))
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'SR MARY'}],
+            source_text=source, known_names=roster)['passed'])
+        # "the Elder" cannot reach the join: the tag matcher rejects the
+        # lowercase "the" in the name, so the tag abstains instead. The verdict
+        # is still a pass, and "JOHN VALE ELDER" above covers the word itself.
+        source = '“Let us go,” said John Vale the Elder. Ben waited.'
+        roster = {'JOHN VALE THE ELDER', 'BEN'}
+        self.assertEqual({}, get_attribution_tag_evidence(entry, source, roster))
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'JOHN VALE THE ELDER'}],
+            source_text=source, known_names=roster)['passed'])
 
     def test_non_manner_ly_word_fills_the_adverb_slot(self):
         # _TAG_ADVERB accepts any lowercase -ly word ("Anna family said.").
