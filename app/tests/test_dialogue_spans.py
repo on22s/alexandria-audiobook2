@@ -1198,6 +1198,15 @@ class SpanTest(unittest.TestCase):
                 ('„Seite 6“ sagte er-Brett“, sagte sie.',
                  [('SPOKEN', 'Seite 6“ sagte er-Brett'),
                   ('NARRATOR', ', sagte sie.')]),
+                # The nearer-closer sub-shape (rev8 nit 3): the glued closer
+                # after `er` is a plain closer, a sentence ends after it, so
+                # the walk keeps `sagte er` inside SPOKEN exactly as the
+                # unglued `„Seite 6“ sagte er“` shape above. `main` and the
+                # rev6 head keep `sagte er` as NARRATOR; this is the same
+                # no-separator ambiguity, now named in the Limits.
+                ('„Seite 6“ sagte er“Komm.“ Dann ging er.“',
+                 [('SPOKEN', 'Seite 6“ sagte er'), ('NARRATOR', 'Komm.'),
+                  ('SPOKEN', 'Dann ging er.')]),
         ]:
             with self.subTest(source=source):
                 self.assertEqual(
@@ -1205,22 +1214,74 @@ class SpanTest(unittest.TestCase):
                     [(row["type"], row["text"]) for row in
                      analyze_outer_quote_regions(source)["regions"]])
 
-    def test_the_guard_abstains_when_a_nested_quote_opens_before_the_closer(self):
-        # Rev7: an inch reading must not span a nested quote. When an
-        # opener-shaped `“` sits between the digit mark and the closer, the
-        # nearer closer belongs to that nested quote, and keeping the inch
-        # would swallow it into SPOKEN. The nested-opener rule abstains and
-        # keeps head's/main's pairing.
+    def test_the_guard_abstains_when_an_unpaired_nested_quote_opens_before_the_closer(self):
+        # Rev7: an inch reading must not span an UNPAIRED nested quote. When
+        # an opener-shaped `“` with no `”` partner sits between the digit mark
+        # and the closer, the nearer closer belongs to that nested quote, and
+        # keeping the inch would swallow it into SPOKEN. The nested-opener
+        # rule abstains and keeps head's/main's pairing (rev8 Low 1 narrowed
+        # it: a nested quotation paired with `”` now keeps the inch).
         for source, expected in [
                 ('„Seite 6“ sagte er “Komm.“ Dann ging er.“',
                  [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er'),
                   ('SPOKEN', 'Komm. Dann ging er.')]),
+                ('„Seite 6“ sagte er “Komm.“',
+                 [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er'),
+                  ('SPOKEN', 'Komm.')]),
+                # A paired nested quotation does not excuse a later UNPAIRED
+                # opener in the same gap: the walk scans every nested opener,
+                # not only the first.
+                ('„Ein 6“ Brett “Zitat” und “Komm“ lang“ sagte er.',
+                 [('SPOKEN', 'Ein 6'), ('SPOKEN', 'Zitat'),
+                  ('NARRATOR', 'und'), ('SPOKEN', 'Komm lang sagte er.')]),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"]) for row in
+                     analyze_outer_quote_regions(source)["regions"]])
+
+    def test_a_paired_nested_english_quotation_keeps_the_inch(self):
+        # Rev8 Low 1: rev7 abstained whenever ANY opener-shaped `“` lay
+        # before the closer, which lost a real inch mark when the speech held
+        # an English quotation `“…”`. A nested opener whose own `”` closes it
+        # before the closer is contained in the measured speech, so the inch
+        # is kept — the reading the rev6 head had.
+        for source, expected in [
+                ('„Ein 6“ Brett “Mahagoni” lang“ sagte er.',
+                 [('SPOKEN', 'Ein 6“ Brett Mahagoni lang'),
+                  ('NARRATOR', 'sagte er.')]),
+                ('„Es ist 6“ breit “Mahagoni” lang“ sagte er.',
+                 [('SPOKEN', 'Es ist 6“ breit Mahagoni lang'),
+                  ('NARRATOR', 'sagte er.')]),
+                ('„Das Brett ist 6“ dick “Eiche” breit“ sagte er.',
+                 [('SPOKEN', 'Das Brett ist 6“ dick Eiche breit'),
+                  ('NARRATOR', 'sagte er.')]),
+                ('„Ein 6“ Brett “zitiert” lang“ sagte er.',
+                 [('SPOKEN', 'Ein 6“ Brett zitiert lang'),
+                  ('NARRATOR', 'sagte er.')]),
                 ('„Es ist 6“ breit “zitiert”“',
-                 [('SPOKEN', 'Es ist 6'), ('NARRATOR', 'breit'),
-                  ('SPOKEN', 'zitiert')]),
+                 [('SPOKEN', 'Es ist 6“ breit zitiert')]),
                 ('„Es ist 6“ breit “zitiert” und“',
-                 [('SPOKEN', 'Es ist 6'), ('NARRATOR', 'breit'),
-                  ('SPOKEN', 'zitiert'), ('NARRATOR', 'und')]),
+                 [('SPOKEN', 'Es ist 6“ breit zitiert und')]),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"]) for row in
+                     analyze_outer_quote_regions(source)["regions"]])
+
+    def test_a_sentence_end_inside_a_paired_nested_quote_still_abstains(self):
+        # Rev8 Low 1: pairing only excuses the nested opener. A sentence end
+        # inside the paired quotation is still a sentence end in the gap, so
+        # the inch reading abstains exactly as for any other mid-speech
+        # period (the r6 head's reading and main's).
+        for source, expected in [
+                ('„Ein 6“ Brett “zitiert.”“',
+                 [('SPOKEN', 'Ein 6'), ('SPOKEN', 'zitiert.')]),
+                ('„Ein 6“ Brett “zitiert.” Dann.“',
+                 [('SPOKEN', 'Ein 6'), ('SPOKEN', 'zitiert.'),
+                  ('NARRATOR', 'Dann.')]),
         ]:
             with self.subTest(source=source):
                 self.assertEqual(
