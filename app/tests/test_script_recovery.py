@@ -614,10 +614,14 @@ class RecoveryTests(unittest.TestCase):
                        {"type": "NARRATOR", "text": f"{title} Watson said."}]
             with self.subTest(title=title):
                 writer = self._fingerprinted_writer(source, entries=entries)
+                # A married-woman title names the wife, so a bare surname is a
+                # different identity (#2388). Answer with the title that the
+                # dotted tag itself supplies.
+                speaker = "MRS. WATSON" if title == "Mrs." else "WATSON"
                 response, _, _, _, _ = self._inject_http([
                     {"n": 0, "speaker": "HOLMES"},
                     {"n": 1, "speaker": "NARRATOR"},
-                    {"n": 2, "speaker": "WATSON"},
+                    {"n": 2, "speaker": speaker},
                     {"n": 3, "speaker": "NARRATOR"}], writer=writer)
                 self.assertEqual(200, response.status_code)
 
