@@ -52,7 +52,7 @@ from archive_utils import read_zip_member_bounded
 # NUL-bearing member instead of decoding it into a NUL-interleaved passage
 # (#2448, review 3 N6).
 from epub_package import parse_epub_xml
-from alexandria_alignment import decode_epub_markup
+from alexandria_alignment import EpubMarkupRefusal, decode_epub_markup
 
 # Bounds apply to expanded bytes; reference clips and passages are read in memory.
 MAX_REF_WAV_BYTES = 32 * 1024**2
@@ -468,9 +468,25 @@ def extract_epub_passage(epub_path: str, target_chars: int = 600) -> str:
                     continue
                 # One EPUB markup decision (Rule 15): a UTF-32 or NUL-bearing
                 # chapter raises the named refusal instead of being decoded
-                # into a NUL-interleaved passage (#2448, review 3 N6).
-                html_bytes = decode_epub_markup(
-                    read_member(fpath, MAX_EPUB_CHAPTER_BYTES), resource=fpath)
+                # into a NUL-interleaved passage (#2448, review 3 N6). Only the
+                # decode is caught below: the bounded member read keeps its
+                # archive-budget refusal for the whole book.
+                chapter_bytes = read_member(fpath, MAX_EPUB_CHAPTER_BYTES)
+                try:
+                    html_bytes = decode_epub_markup(chapter_bytes, resource=fpath)
+                except EpubMarkupRefusal:
+                    # The refusal is the decided whole-book outcome for a
+                    # member this pipeline cannot read (#2448).
+                    raise
+                except ValueError as error:
+                    # A chapter whose unusable declaration names a codec that
+                    # cannot read its bytes is extraction's #2368 refusal.
+                    # origin/main returned a lossy passage for the book, so
+                    # skip only this chapter instead of discarding every
+                    # chapter's passage (review 7 LOW-1).
+                    print(f"  WARNING skipping EPUB chapter {fpath}: {error}",
+                          flush=True)
+                    continue
                 p = _TextExtractor()
                 p.feed(html_bytes)
                 raw = p.text()

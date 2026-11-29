@@ -480,36 +480,104 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
             audio_filename='audiobook.mp3', script_entries=_script_entries())
         validate_epub_readaloud(built)
 
-    def test_utf32_nav_fails_extraction(self):
-        # L3 rev2 (disclosed): the one named refusal makes a refused member
-        # fail the whole book, including navigation, instead of losing only
-        # the TOC as origin/main did.
+    def test_utf32_nav_and_ncx_are_advisory_outside_the_spine(self):
+        # Review 7 MEDIUM-1 (narrowing L3 rev2): navigation outside the spine
+        # is advisory, so a nav or NCX the shared decode refuses loses only
+        # the table of contents, as origin/main did for the nav/NCX it could
+        # not parse. An in-spine nav document still refuses (below).
         from routers.script import extract_epub_text
         with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as archive:
             nav = archive.read('OEBPS/nav.xhtml')
-        raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml',
-                          nav.decode('utf-8').encode('utf-32'))
-        with self.assertRaisesRegex(
-                ValueError, r"UTF-32.*'OEBPS/nav\.xhtml'"):
-            extract_epub_text('synthetic.epub', archive_bytes=raw)
-
-    def test_utf32_ncx_fails_extraction_and_get_ncx_points(self):
-        # L3/L4 rev2: the NCX reader shares the one decision. origin/main
-        # lost only the TOC (get_ncx_points returned [] where the reader
-        # absorbed the malformed member); now the book fails by name.
-        from routers.script import extract_epub_text
+        nav_raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml',
+                              nav.decode('utf-8').encode('utf-32'))
+        text, report = extract_epub_text(
+            'synthetic.epub', archive_bytes=nav_raw, include_report=True)
+        self.assertIn('Hello synthetic world.', text)
+        self.assertEqual([], get_spine_documents(nav_raw)[5]['toc'])
+        self.assertIn('missing_or_malformed_navigation',
+                      [row.get('reason') for row in report['rows']])
         ncx = _NCX.decode('utf-8').encode('utf-32')
         manifest = {'ncx': {'path': 'OEBPS/toc.ncx',
                             'media_type': 'application/x-dtbncx+xml'}}
         raw = _add_ncx(_make_source_epub(), ncx, keep_nav=True)
-        with self.assertRaisesRegex(
-                ValueError, r"UTF-32.*'OEBPS/toc\.ncx'"):
-            get_ncx_points(raw, manifest, 'OEBPS/content.opf')
+        self.assertEqual([], get_ncx_points(raw, manifest, 'OEBPS/content.opf'))
         # Extraction prefers the nav, so a nav-less book is the NCX path.
         raw = _add_ncx(_make_source_epub(), ncx, keep_nav=False)
+        text, report = extract_epub_text(
+            'synthetic.epub', archive_bytes=raw, include_report=True)
+        self.assertIn('Hello synthetic world.', text)
+        self.assertIn('missing_or_malformed_navigation',
+                      [row.get('reason') for row in report['rows']])
+
+    def test_a_nul_bearing_or_truncated_advisory_navigation_drops_only_the_toc(self):
+        # Review 7 MEDIUM-1: a stray NUL, an NCX NUL, a truncated BOM-less
+        # UTF-16 nav and a UTF-32 nav are all advisory outside the spine --
+        # extraction imports the chapters, the read-along spine reader keeps
+        # the spine with no toc, and no NUL reaches text or a title.
+        from routers.script import extract_epub_text
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as archive:
+            nav = archive.read('OEBPS/nav.xhtml')
+        nav_text = nav.decode('utf-8')
+        ncx_text = _NCX.decode('utf-8')
+        nav_rows = (
+            ('nav-utf8-nul', nav.replace(b'Chapter One', b'Chapter\x00One')),
+            ('nav-truncated-utf16',
+             (('\t' * 8 + nav_text).encode('utf-16-le')) + b'\x00'),
+        )
+        for label, payload in nav_rows:
+            with self.subTest(case=label):
+                raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml', payload)
+                text, report = extract_epub_text(
+                    'synthetic.epub', archive_bytes=raw, include_report=True)
+                self.assertIn('Hello synthetic world.', text)
+                self.assertNotIn('\x00', text)
+                self.assertIn('missing_or_malformed_navigation',
+                              [row.get('reason') for row in report['rows']])
+                bundle = get_spine_documents(raw)
+                self.assertEqual(2, len(bundle[4]))
+                self.assertEqual([], bundle[5]['toc'])
+                for entry in bundle[5]['toc']:
+                    self.assertNotIn('\x00', entry['label'])
+        ncx_rows = (
+            ('ncx-utf8-nul', _NCX.replace(b'Chapter One', b'Chapter\x00One')),
+            ('ncx-truncated-utf16',
+             (('\t' * 8 + ncx_text).encode('utf-16-le')) + b'\x00'),
+        )
+        manifest = {'ncx': {'path': 'OEBPS/toc.ncx',
+                            'media_type': 'application/x-dtbncx+xml'}}
+        for label, payload in ncx_rows:
+            with self.subTest(case=label):
+                raw = _add_ncx(_make_source_epub(), payload, keep_nav=True)
+                self.assertEqual([], get_ncx_points(raw, manifest, 'OEBPS/content.opf'))
+                raw = _add_ncx(_make_source_epub(), payload, keep_nav=False)
+                text, report = extract_epub_text(
+                    'synthetic.epub', archive_bytes=raw, include_report=True)
+                self.assertIn('Hello synthetic world.', text)
+                self.assertNotIn('\x00', text)
+                self.assertIn('missing_or_malformed_navigation',
+                              [row.get('reason') for row in report['rows']])
+
+    def test_a_nul_bearing_in_spine_nav_is_still_a_refused_chapter(self):
+        # Review 7 MEDIUM-1: spine membership is the exception to the advisory
+        # rule. A nav document that is also a spine document is a chapter, so
+        # its refusal fails the book in extraction and in the read-along spine
+        # reader instead of dropping the table of contents.
+        from routers.script import extract_epub_text
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as archive:
+            nav = archive.read('OEBPS/nav.xhtml')
+        nav_raw = nav.replace(b'Chapter One', b'Chapter\x00One')
+        raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml', nav_raw)
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            opf = archive.read('OEBPS/content.opf').decode('utf-8')
+        raw = _put_member(
+            raw, 'OEBPS/content.opf',
+            opf.replace('<spine>', '<spine><itemref idref="nav"/>').encode('utf-8'))
         with self.assertRaisesRegex(
-                ValueError, r"UTF-32.*'OEBPS/toc\.ncx'"):
+                ValueError, r"contains U\+0000.*'OEBPS/nav\.xhtml'"):
             extract_epub_text('synthetic.epub', archive_bytes=raw)
+        with self.assertRaisesRegex(
+                ValueError, r"contains U\+0000.*'OEBPS/nav\.xhtml'"):
+            get_spine_documents(raw)
 
     def test_validate_epub_readaloud_names_the_utf32_smil(self):
         # L4 rev2: the SMIL reader shares the one decision. A future
