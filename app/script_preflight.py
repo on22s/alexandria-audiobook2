@@ -479,10 +479,17 @@ def _boundary_insensitive_key(phrase):
 
 # Terminal marks that end a sentence in the scripts the comparison key accepts.
 # A fused run of source words may not cross one: "Now. Here" is two sentences,
-# never the line "Nowhere", however the spelling key joins their words. The
-# ellipsis and the fullwidth, halfwidth, Devanagari and Arabic forms do not fold
-# to ASCII in the comparison view, so they are listed beside ".", "!" and "?".
-_SENTENCE_ENDS = frozenset(".!?\u2026\u3002\uff61\uff01\uff1f\u0964\u0965\u061f\u06d4")
+# never the line "Nowhere", however the spelling key joins their words. The set
+# is enumerated, not Unicode sentence-break complete: the ellipsis, the
+# fullwidth and halfwidth forms, the Devanagari dandas, the Arabic question mark
+# and Urdu full stop, the interrobang, the reversed question mark and the
+# Ethiopic full stop are listed beside ".", "!" and "?". Greek question mark
+# U+037E is listed too, although NFKC folds it to ";" before the comparison
+# view sees it; the entry keeps the rule honest if the gap is ever inspected
+# before folding.
+_SENTENCE_ENDS = frozenset(
+    ".!?\u2026\u3002\uff61\uff01\uff1f\u0964\u0965\u061f\u06d4"
+    "\u203d\u2e2e\u1362\u037e")
 
 
 def _fused_run_gap_joins(gap):
@@ -497,6 +504,30 @@ def _fused_run_gap_joins(gap):
     """
     return (_gap_is_one_paragraph(gap)
             and _SENTENCE_ENDS.isdisjoint(gap))
+
+
+def _emitted_sentence_offsets(text, word_boundaries="space"):
+    """Key offsets where an emitted spelling separates two words with a sentence end.
+
+    The offset is measured the way `_boundary_insensitive_key` measures the
+    group key, so it can be compared with the fused run's position: the
+    comparison words before the mark, with every Cf character read as a
+    separator. A sentence mark that belongs to the emitted line itself sits at
+    one of these offsets, and the run may cross there (gate 3 B1: "Mr. Brown",
+    "Stop. To-day"). A mark the line does not carry is never in the set, so
+    `"Now. Here"` cannot become the line `"Nowhere"`.
+    """
+    comparison = _comparison_text(text, word_boundaries=word_boundaries)
+    spans = []
+    tokens, _fusable = get_comparison_tokens_and_gaps(
+        text, comparison_text=comparison, token_spans=spans)
+    offsets = set()
+    length = 0
+    for index in range(len(tokens) - 1):
+        length += len(_boundary_insensitive_key(tokens[index]))
+        if not _SENTENCE_ENDS.isdisjoint(comparison[spans[index][1]:spans[index + 1][0]]):
+            offsets.add(length)
+    return offsets
 
 
 def _build_boundary_insensitive_matcher(source_text, *, comparison_text=None):
@@ -886,7 +917,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
     normalized_source_tokens = normalized_source_origins = None
     normalized_source_positions = None
     normalized_source_changed = False
-    source_run_gaps = normalized_source_joinable = None
+    source_run_gaps = source_run_paragraphs = None
+    normalized_source_joinable = normalized_source_paragraphs = None
     digit_words_unemitted = None
     number_line_view = None
 
@@ -1015,8 +1047,13 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         `source_tokens` withholds the pass (the sentinel empty list) rather than
         guess. Built lazily: only a group whose emissions exceed their capacity
         reads it.
+
+        Two parallel lists are kept: `source_run_gaps` applies the whole
+        joinability rule, and `source_run_paragraphs` applies only the paragraph
+        (one line) part. The sentence part may be relaxed by an emitted
+        spelling (see the group loop), the paragraph part never is.
         """
-        nonlocal source_run_gaps
+        nonlocal source_run_gaps, source_run_paragraphs
         if source_run_gaps is not None:
             return
         matcher = match_boundary_copies
@@ -1033,12 +1070,16 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                 source_text, comparison_text=comparison,
                 token_spans=token_spans)
         if tokens != source_tokens:
-            source_run_gaps = []
+            source_run_gaps = source_run_paragraphs = []
             return
         gaps = [True]
+        paragraphs = [True]
         for (_, previous_stop), (start, _stop) in zip(token_spans, token_spans[1:]):
-            gaps.append(_fused_run_gap_joins(comparison[previous_stop:start]))
+            gap = comparison[previous_stop:start]
+            gaps.append(_fused_run_gap_joins(gap))
+            paragraphs.append(_gap_is_one_paragraph(gap))
         source_run_gaps = gaps
+        source_run_paragraphs = paragraphs
 
     def ensure_normalized_source_joinable():
         """Whether the gap before each normalized source word may join a run.
@@ -1047,30 +1088,37 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         the one Cf normalizer, so that boundary is joinable; across two original
         tokens, every primary-key gap between them must be joinable. The list is
         parallel to `normalized_source_tokens`, so the fused-run pass can stop at
-        a paragraph break or a sentence end (#2462 gate B1).
+        a paragraph break or a sentence end (#2462 gate B1). A second list holds
+        the paragraph part alone, because the sentence part is relaxed where an
+        emitted spelling carries a sentence mark at the same key offset.
         """
-        nonlocal normalized_source_joinable
+        nonlocal normalized_source_joinable, normalized_source_paragraphs
         if normalized_source_joinable is not None:
             return
         ensure_source_run_gaps()
         if not source_run_gaps:
-            normalized_source_joinable = []
+            normalized_source_joinable = normalized_source_paragraphs = []
             return
         if not normalized_source_changed:
             # Every normalized word is its original token, so the two gap
             # lists line up one to one.
             normalized_source_joinable = list(source_run_gaps)
+            normalized_source_paragraphs = list(source_run_paragraphs)
             return
         joinable = [True]
+        paragraphs = [True]
         for index in range(1, len(normalized_source_tokens)):
             left = normalized_source_origins[index - 1]
             right = normalized_source_origins[index]
             if left == right:
                 joinable.append(True)
+                paragraphs.append(True)
             else:
-                joinable.append(all(source_run_gaps[gap]
-                                    for gap in range(left + 1, right + 1)))
+                span = range(left + 1, right + 1)
+                joinable.append(all(source_run_gaps[gap] for gap in span))
+                paragraphs.append(all(source_run_paragraphs[gap] for gap in span))
         normalized_source_joinable = joinable
+        normalized_source_paragraphs = paragraphs
 
     def claim_source_copies(phrase, tokens, positions, claimed, *, origins=None):
         """Credit every contiguous, unclaimed occurrence of `phrase`.
@@ -1994,12 +2042,15 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # fuses across whitespace or ZWNJ. A copy split by a hyphen, dash or
         # comma that EVERY emitted spelling fuses at that spot therefore sat in
         # the group by key while no pass counted it, so two faithful mixed
-        # spellings were summed against a capacity of one (#2462 gate B1). The
-        # key's own definition of the line is the capacity definition here, so
-        # no third separator rule appears: one unclaimed run = one copy, and the
-        # shared `claimed` set means no copy is counted twice. A run may not
-        # cross a sentence end or a paragraph break, so "Now. Here" never
-        # becomes the line "Nowhere".
+        # spellings were summed against a capacity of one (#2462 gate B1).
+        # The one joinability rule is `_fused_run_gap_joins`: the run stays
+        # inside one paragraph and stops at a sentence end. The sentence part is
+        # relaxed at a key offset where an emitted spelling of the group itself
+        # carries a sentence mark, because then the mark divides the emitted
+        # line, not the copy ("Mr. Brown", "Stop. To-day"; gate 3 B1). The
+        # paragraph part is never relaxed. So "Now. Here" never becomes the line
+        # "Nowhere" unless the script emits that mark. One unclaimed run = one
+        # copy, and the shared `claimed` set means no copy is counted twice.
         emitted_total = sum(output_counts[i] for i in group)
         if emitted_total > capacity:
             group_key = _boundary_insensitive_key(needles[group[0]])
@@ -2008,6 +2059,31 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             if normalized_source_joinable:
                 normalized_tokens = normalized_source_tokens
                 normalized_origins = normalized_source_origins
+                line_sentence_offsets = None
+
+                def get_line_sentence_offsets():
+                    """Key offsets where a spelling of this group ends a sentence.
+
+                    An emitted line's own sentence mark ("Mr.", "Stop.") is part
+                    of the line the run follows, so the run may cross there.
+                    Built from the group's character rows and cached per distinct
+                    row text; read only when the walk meets a blocked gap.
+                    """
+                    nonlocal line_sentence_offsets
+                    if line_sentence_offsets is None:
+                        line_sentence_offsets = set()
+                        by_text = {}
+                        for ident in group:
+                            for row in separate[ident]:
+                                text = str(entries[row].get("text") or "")
+                                offsets = by_text.get(text)
+                                if offsets is None:
+                                    offsets = _emitted_sentence_offsets(
+                                        text, output_boundaries)
+                                    by_text[text] = offsets
+                                line_sentence_offsets.update(offsets)
+                    return line_sentence_offsets
+
                 starts = set()
                 for cut in range(1, key_length + 1):
                     positions = normalized_source_positions.get(group_key[:cut])
@@ -2018,7 +2094,12 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     stop = start + 1
                     while length < key_length and stop < len(normalized_tokens):
                         if not normalized_source_joinable[stop]:
-                            break
+                            # The sentence part is relaxed only where the
+                            # emitted line carries a mark at this key offset;
+                            # a paragraph break is never crossed.
+                            if (not normalized_source_paragraphs[stop]
+                                    or length not in get_line_sentence_offsets()):
+                                break
                         piece = normalized_tokens[stop]
                         if (length + len(piece) > key_length
                                 or not group_key.startswith(piece, length)):
@@ -2058,16 +2139,11 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     count_group_nonoverlapping(texts[row], [phrase])
                     for phrase in row_phrases)
                 all_emitted += count_group_nonoverlapping(texts[row], row_phrases)
-                # carriers[i] only lists rows longer than needles[i], so every
-                # spelling is eligible; build the list once per row, not once
-                # per quoted part.
-                part_phrases = [needles[i].split() for i in group if row in carriers[i]]
                 for part in quoted[row]:
-                    if len(part_phrases) > 1:
-                        proven_emitted -= sum(
-                            count_group_nonoverlapping(part, [phrase])
-                            for phrase in part_phrases)
-                        proven_emitted += count_group_nonoverlapping(part, part_phrases)
+                    proven_emitted -= sum(
+                        count_group_nonoverlapping(part, [phrase])
+                        for phrase in row_phrases)
+                    proven_emitted += count_group_nonoverlapping(part, row_phrases)
         if (all_emitted > capacity + added_capacity
                 and not group_carriers
                 and not any(re.search(r"\d", needles[i]) for i in group)
