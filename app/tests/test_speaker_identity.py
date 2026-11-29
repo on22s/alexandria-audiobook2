@@ -1524,6 +1524,12 @@ class PrecomposedOptionalAccentTests(unittest.TestCase):
         self.assertEqual("JOSE", _resolve_alias_canonical("JOSE", aliases, index))
         self.assertEqual("ANNA", _resolve_alias_canonical("JOSÉ", aliases, index))
         self.assertEqual("ANNA", _resolve_alias_canonical("JOSE", aliases))
+        # The known-name set alone is enough for the helper to build the same
+        # index; dropping it reintroduces the fold-only hop (r6 mutant).
+        self.assertEqual(
+            "JOSE",
+            _resolve_alias_canonical("JOSE", aliases,
+                                     known_names={"ANNA", "JOSE"}))
 
     def test_alias_index_target_stops_a_fold_only_hop_without_a_cast(self):
         # The same decision without a cast: the registry's own target spelling
