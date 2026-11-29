@@ -1360,9 +1360,10 @@ class PrecomposedOptionalAccentTests(unittest.TestCase):
         self.assertEqual({"JOSÉ": "JOSE"}, get_resolved_speaker_merge_map(old_aliases))
 
     def test_roster_pairs_main_already_collapsed_still_canonicalise(self):
-        # H1: only a pair the accent fold NEWLY collapsed makes stabilization
-        # abstain. Case, punctuation and spacing pairs already shared a key on
-        # main and must keep canonicalising onto the first roster spelling.
+        # H1: a pair the accent fold NEWLY collapsed is reported but no longer
+        # stops main's canonicalisation. Case, punctuation and spacing pairs
+        # already shared a key on main and must keep canonicalising onto the
+        # first roster spelling, with no review row.
         cases = [
             (["ALICE", "Alice"], "alice", "ALICE"),
             (["A-LICE", "ALICE"], "alice", "A-LICE"),
