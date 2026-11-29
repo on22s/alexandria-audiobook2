@@ -1480,9 +1480,9 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
     def test_zero_primary_count_spelling_claims_punctuated_copies(self):
         """The normalized claim runs whatever a spelling's primary count (#2462).
 
-        A fused spelling ("Gohome.") occurs zero times in the primary key when
-        the source writes the line with a space and a hyphen, so skipping zero
-        counts used to leave the hyphen copy uncredited and block a clean
+        A ZWNJ spelling ("Go\\u200chome.") occurs zero times in the primary key
+        when the source writes the line with a space and a hyphen, so skipping
+        zero counts used to leave the hyphen copy uncredited and block a clean
         script. The claim now runs for every emitted spelling, so the verdict
         does not depend on which spelling variant was emitted. One source copy
         emitted in the same two spellings still blocks.
@@ -1502,6 +1502,134 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
             self.assertEqual("blocking", findings[0]["severity"])
             self.assertEqual(1, findings[0]["details"]["source_occurrences"])
             self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_source_invisible_character_copy_keeps_its_capacity(self):
+        """A ZWNJ inside a punctuated source copy is capacity, like its twin (#2462 gate B1).
+
+        The source carries the line twice: once as "Ab, cd\u200cef," and once as
+        "Ab, cd ef,". The claim normalizes the needle's words but used to read
+        the raw source tokens, where the ZWNJ stays inside "cd\\u200cef", so it
+        credited only one copy and blocked a faithful two-emission script that
+        main leaves clean. Both sides now run through the one normalizer and the
+        normalized source words map back to their original tokens. A third
+        emission still exceeds the two copies, and one punctuated copy holding
+        the ZWNJ emitted twice still blocks.
+        """
+        source = '"Ab, cd\u200cef," she said. "Ab, cd ef," he said.'
+        mixed = [_entry("Abcd ef.", "C0"), _entry("Ab\u200ccd ef.", "C1"),
+                 _entry("she said."), _entry("he said.")]
+        self.assertEqual([], self._duplicate_findings(mixed, source))
+
+        third = mixed + [_entry("Abcd ef.", "C2")]
+        findings = self._duplicate_findings(third, source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+        # The same two emissions against one copy that holds the ZWNJ.
+        one_copy = '"Ab, cd\u200cef," she said.'
+        duplicate = [_entry("Abcd ef.", "C0"), _entry("Ab\u200ccd ef.", "C1"),
+                     _entry("she said.")]
+        findings = self._duplicate_findings(duplicate, one_copy)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_invisible_characters_on_either_side_share_one_capacity(self):
+        """ZWSP and ZWNJ in the source, the emission or both stay one line (#2462 gate B1).
+
+        Each case has two source copies of one punctuated line and two emissions
+        in different spellings, so the group shares capacity 2 and is clean. A
+        third emission exceeds it and blocks; one source copy emitted in the
+        same two spellings blocks at capacity 1.
+        """
+        copies = {"plain": "Ab, cd ef", "zwsp": "Ab, cd\u200bef",
+                  "zwnj": "Ab, cd\u200cef"}
+        emissions = {"plain": "Abcd ef.", "zwsp": "Ab\u200bcd ef.",
+                     "zwnj": "Ab\u200ccd ef."}
+        # (source spelling, emission spelling): the emission spelling whose Cf
+        # character is compared with the source copy's Cf character. A plain
+        # emission beside a boundary source flattens to the fused spelling and
+        # never forms a group, so it is not a mixed-spelling case here.
+        cases = (("plain", "zwnj"), ("zwsp", "zwsp"), ("zwsp", "zwnj"),
+                 ("zwnj", "zwnj"))
+        for source_kind, emission_kind in cases:
+            with self.subTest(source=source_kind, emission=emission_kind):
+                two_copies = '"%s," she said. "Ab, cd ef," he said.' % (
+                    copies[source_kind])
+                entries = [_entry("Abcd ef.", "C0"),
+                           _entry(emissions[emission_kind], "C1"),
+                           _entry("she said."), _entry("he said.")]
+                self.assertEqual([], self._duplicate_findings(entries, two_copies))
+
+                findings = self._duplicate_findings(
+                    entries + [_entry("Abcd ef.", "C2")], two_copies)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+                one_copy = '"%s," she said.' % copies[source_kind]
+                one_entries = [_entry("Abcd ef.", "C0"),
+                               _entry(emissions[emission_kind], "C1"),
+                               _entry("she said.")]
+                findings = self._duplicate_findings(one_entries, one_copy)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+        # A Cf character in the SOURCE only: neither emitted spelling contains
+        # one, so the normalized source view is the only thing that can credit
+        # the Cf-split copy. Skipping the normalized pass when the needle is
+        # itself unchanged leaves capacity 1 and false-blocks the two copies.
+        for source_kind in ("zwsp", "zwnj"):
+            with self.subTest(source_only=source_kind):
+                two_copies = '"%s," she said. "Ab, cd ef," he said.' % (
+                    copies[source_kind])
+                entries = [_entry("Abcd ef.", "C0"), _entry("Ab cd ef.", "C1"),
+                           _entry("she said."), _entry("he said.")]
+                self.assertEqual([], self._duplicate_findings(entries, two_copies))
+                findings = self._duplicate_findings(
+                    entries + [_entry("Ab cd ef.", "C2")], two_copies)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+    def test_a_partly_fused_spelling_is_a_known_limit(self):
+        """KNOWN LIMIT: a partly fused spelling cannot claim a punctuated copy.
+
+        Source `"Nemi bore zuzu," … "Nemi-bore-zuzu,"` carries the line twice.
+        Emissions `Nemi borezuzu.` and `Nemiborezuzu.` are each half fused, so
+        neither matches a source copy's token sequence and the union falls back
+        to capacity 1: the mixed script blocks at 1 copy / 2 emissions even
+        though the two copies are distinct. This predates the PR — main blocks
+        the same two-emission script written in either single spelling — and
+        the gate's consistency fuzz hits this shape about 51 times in 1,500
+        cases. The pin records the current behaviour; it is not a new promise.
+        """
+        source = '"Nemi bore zuzu," she said. "Nemi-bore-zuzu," he said.'
+        mixed = [_entry("Nemi borezuzu.", "C0"), _entry("Nemiborezuzu.", "C1"),
+                 _entry("she said."), _entry("he said.")]
+        findings = self._duplicate_findings(mixed, source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+        # A single spelling of the same faithful script blocks on main too.
+        for spelling in ("Nemi borezuzu.", "Nemiborezuzu."):
+            with self.subTest(spelling=spelling):
+                uniform = [_entry(spelling, "C0"), _entry(spelling, "C1"),
+                           _entry("she said."), _entry("he said.")]
+                findings = self._duplicate_findings(uniform, source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
 
     def test_punctuated_copy_kept_for_a_tokenization_no_spelling_matches(self):
         """The raw claim keeps the copy only its own tokenization can reach (#2462).
