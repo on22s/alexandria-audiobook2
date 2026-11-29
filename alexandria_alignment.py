@@ -651,9 +651,8 @@ def _is_utf32_markup(raw, *, reading):
 
     ``reading`` is the caller's shared member read
     (:func:`_read_utf16_markup`), so the ambiguity check does not decode the
-    member a second time (review 7 NIT-E). Every caller has one; the former
-    ``_UNSET`` fallback was unreachable and duplicated this decision
-    (review 8 NIT-5).
+    member a second time (review 7 NIT-E). ``_UNSET`` means the caller had no
+    UTF-16 reading, so there is no UTF-16 evidence and the stride decides.
     """
     data = bytes(raw)
     if data[:4] in _UTF32_SIGNATURES:
@@ -664,7 +663,8 @@ def _is_utf32_markup(raw, *, reading):
         return False
     if not _has_utf32_code_unit_stride(data):
         return False
-    if reading is None:
+    # _UNSET is no UTF-16 evidence, so the stride alone decides (review 9 NIT-4).
+    if reading is None or reading is _UNSET:
         return True
     return reading[3] is not None
 

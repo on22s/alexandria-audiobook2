@@ -1933,6 +1933,14 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                         ValueError, r'UTF-32.*ch1\.xhtml'):
                     _load_bytes(raw)
 
+    def test_the_utf32_predicate_treats_an_unset_reading_as_no_utf16_evidence(self):
+        # Review 9 NIT-4: _is_utf32_markup must not index the _UNSET sentinel.
+        # With no shared UTF-16 reading, a BOM-less UTF-32 stride is UTF-32.
+        doc = ('<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+               '<p>Caf\u00e9.</p></body></html>').encode('utf-32-le')
+        self.assertTrue(alignment._is_utf32_markup(
+            doc, reading=alignment._UNSET))
+
     def test_whitespace_heavy_utf16_markup_is_not_mistaken_for_utf32(self):
         # L3 rev1: UTF-16 puts a NUL in every second byte, so 16 bytes of
         # leading whitespace make four code-unit strides look exactly like

@@ -250,7 +250,6 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
             author = "".join(creators[0].itertext()).strip() if creators else None
             language = _get_validated_epub_language(metadata)
         toc = []
-        spine_paths = {document["path"] for document in spine}
         for item in manifest.values():
             if is_navigation_document(item['properties']):
                 if item['path'] not in member_index:
@@ -261,15 +260,9 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                         archive, item['path'], _get_retained_xml_limit(),
                         member_index=member_index), item['path'])
                 except EpubMarkupRefusal:
-                    # Navigation is advisory outside the spine (#2461's rule):
-                    # a nav member the shared decode refuses loses only the
-                    # table of contents. An in-spine (X)HTML nav document is a
-                    # chapter, so its refusal still fails the export
-                    # (review 7 MEDIUM-1); an NCX is never a chapter, so an
-                    # in-spine NCX stays advisory (review 8 LOW-1).
-                    if (item['path'] in spine_paths
-                            and not is_ncx_document(item['media_type'])):
-                        raise
+                    # Navigation is advisory, in the spine or out of it
+                    # (#2461's rule; review gate 2 MEDIUM-1): a nav member the
+                    # shared decode refuses loses only the table of contents.
                     continue
                 except (ET.ParseError, EpubXmlEncodingError):
                     continue
@@ -2310,10 +2303,9 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
         # size-bounded archive member.
         root = parse_epub_xml(raw, ncx_path)
     except EpubMarkupRefusal:
-        # Advisory navigation outside the spine (#2461's rule): an NCX the
-        # shared decode refuses drops only the table of contents, as
-        # origin/main did. An NCX is never a text chapter, so spine membership
-        # does not make it one (review 8 LOW-1).
+        # Advisory navigation, in the spine or out of it (#2461's rule; review
+        # gate 2 MEDIUM-1): an NCX the shared decode refuses drops only the
+        # table of contents, as origin/main did.
         return []
     except (ET.ParseError, EpubXmlEncodingError):
         return []

@@ -1082,6 +1082,51 @@ class ProfilerEpubNavigationTests(unittest.TestCase):
             self.assertIn("unreadable encoding", message)
             self.assertNotIn("\ufffd", message)
 
+    def test_a_refused_chapter_is_skipped_like_the_2368_chapter(self):
+        # Review 9 LOW-1: a chapter the shared decode refuses (here a NUL
+        # inside a comment, which origin/main narrated as clean text) is
+        # logged by name and skipped, so the other chapters' passage is kept
+        # instead of the whole book becoming ''. The profiler skips one
+        # front-matter document when the spine is longer than one, so the
+        # clean chapters after the refused one are what prove it.
+        container = ('<container><rootfiles><rootfile full-path="OEBPS/content.opf"/>'
+                     '</rootfiles></container>')
+        items = ''.join(f'<item id="c{n}" href="c{n}.xhtml"/>' for n in range(1, 7))
+        spine = ''.join(f'<itemref idref="c{n}"/>' for n in range(1, 7))
+        opf = f'<package><manifest>{items}</manifest><spine>{spine}</spine></package>'
+
+        def chapter(extra_markup, marker):
+            return ('<html><body>' + extra_markup + '<p>' + self.paragraph
+                    + f' {marker}</p></body></html>')
+
+        bodies = {n: chapter('', f'Chapter {n}.') for n in range(1, 7)}
+        bodies[2] = chapter('<!--\x00-->', 'Chapter two.')
+        clean_two = chapter('', 'Chapter two.')
+        for label, bad_bytes, warning in (
+                ('comment-nul', bodies[2].encode('utf-8'), 'contains U+0000'),
+                ('nul-in-text',
+                 clean_two.replace('This', 'Th\x00is').encode('utf-8'),
+                 'contains U+0000'),
+                ('utf32', clean_two.encode('utf-32'), 'UTF-32')):
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp, "book.epub")
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("META-INF/container.xml", container)
+                    archive.writestr("OEBPS/content.opf", opf)
+                    for number in range(1, 7):
+                        data = (bad_bytes if number == 2
+                                else bodies[number].encode("utf-8"))
+                        archive.writestr(f"OEBPS/c{number}.xhtml", data)
+                with redirect_stdout(io.StringIO()) as logs:
+                    passage = voice_profiler.extract_epub_passage(str(path), 700)
+                self.assertIn('Chapter 3.', passage)
+                self.assertIn('Chapter 4.', passage)
+                self.assertNotIn('Chapter two.', passage)
+                message = logs.getvalue()
+                self.assertIn("skipping EPUB chapter OEBPS/c2.xhtml", message)
+                self.assertIn(warning, message)
+                self.assertNotIn("\x00", message)
+
     def test_a_member_with_u0000_is_skipped_with_the_named_refusal(self):
         # Review 4 L2: the profiler's chapter decode is the shared one, so a
         # UTF-8 member with an embedded NUL, or a legal BOM-less UTF-16 member
