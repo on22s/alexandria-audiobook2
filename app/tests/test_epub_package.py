@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from epub_package import (EpubAmbiguousResourceError, EpubResourceResolver,
-                          get_epub_package, is_ncx_document)
+                          get_epub_package, is_html_document, is_ncx_document)
 
 
 class EpubPackageTests(unittest.TestCase):
@@ -297,6 +297,56 @@ class EpubResourceResolverTests(unittest.TestCase):
                            'application/x-dtbncx+xml.bak', '', None):
             with self.subTest(media_type=media_type):
                 self.assertFalse(is_ncx_document(media_type))
+
+    def test_html_media_type_predicate_tolerates_case_and_parameters(self):
+        # The one HTML/non-HTML decision for spine admission and the in-spine
+        # navigation document. RFC 6838 case-insensitivity and parameters must
+        # hold, otherwise a `TEXT/HTML; charset=utf-8` nav would be classified
+        # differently from its canonical spelling (Rule 15).
+        for media_type in ('text/html',
+                           'TEXT/HTML; charset=utf-8',
+                           'application/xhtml+xml',
+                           'APPLICATION/XHTML+XML; charset=utf-8',
+                           '  application/xhtml+xml  '):
+            with self.subTest(media_type=media_type):
+                self.assertTrue(is_html_document(media_type))
+        for media_type in ('image/png', 'text/css', 'application/xml',
+                           'application/x-dtbncx+xml', '', None):
+            with self.subTest(media_type=media_type):
+                self.assertFalse(is_html_document(media_type))
+
+    def test_a_recovery_candidate_that_is_another_items_declared_file_is_missing(self):
+        # #2324 gate blocker: item `two` declares `OPS/ONE.xhtml` (absent),
+        # while `OPS/one.xhtml` is item `one`'s exact file. Reading the latter
+        # as chapter two would read chapter one twice; it must stay missing.
+        resolver = EpubResourceResolver(
+            ['OPS/one.xhtml', 'OPS/three.xhtml'],
+            declared_paths=['OPS/one.xhtml', 'OPS/ONE.xhtml', 'OPS/three.xhtml'])
+        self.assertEqual((None, False),
+                         resolver.resolve('OPS/ONE.xhtml', spine_index=1))
+
+    def test_two_missing_declared_paths_sharing_one_member_refuse_as_ambiguous(self):
+        # Two absent manifest hrefs folding onto the same undeclared member
+        # must not both read it: neither may claim a shared file.
+        resolver = EpubResourceResolver(
+            ['OPS/two.xhtml'],
+            declared_paths=['OPS/Two.xhtml', 'OPS/TWO.xhtml'])
+        for href in ('OPS/Two.xhtml', 'OPS/TWO.xhtml'):
+            with self.subTest(href=href):
+                with self.assertRaises(EpubAmbiguousResourceError) as ctx:
+                    resolver.resolve(href, spine_index=1)
+                message = str(ctx.exception)
+                self.assertIn('both match', message)
+                self.assertIn("'OPS/two.xhtml'", message)
+                self.assertEqual(['OPS/two.xhtml'], list(ctx.exception.candidates))
+                self.assertEqual(1, ctx.exception.spine_index)
+
+    def test_an_undeclared_unique_fold_candidate_still_recovers(self):
+        # The B1 repair must not stop the decided single-candidate recovery.
+        resolver = EpubResourceResolver(
+            ['OPS/Two.xhtml'], declared_paths=['OPS/two.xhtml'])
+        self.assertEqual(('OPS/Two.xhtml', True),
+                         resolver.resolve('OPS/two.xhtml', spine_index=1))
 
 
 if __name__ == '__main__':

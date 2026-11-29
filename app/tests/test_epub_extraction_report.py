@@ -425,6 +425,101 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
         self.assertIn('spine index 1', str(ctx.exception))
         self.assertIn("'OPS/two.xhtml'", str(ctx.exception))
 
+    def test_a_text_item_cannot_read_another_items_exact_file(self):
+        # #2324 gate blocker: item `two` declares `OPS/ONE.xhtml` (absent),
+        # while `OPS/one.xhtml` is item `one`'s exact file. Recovering it would
+        # read chapter one twice and lose chapter two, so it stays missing.
+        raw = _three_chapter_epub(hrefs={'two': 'ONE.xhtml'},
+                                  omit=('OPS/two.xhtml',))
+        for include_report in (True, False):
+            with self.subTest(include_report=include_report):
+                with self.assertRaises(EpubMissingSpineResourceError) as ctx:
+                    self.extract(raw, report=include_report)
+                message = str(ctx.exception)
+                self.assertIn('spine index 1', message)
+                self.assertIn("'OPS/ONE.xhtml'", message)
+
+    def test_a_text_item_cannot_read_an_image_items_exact_file(self):
+        # The same rule for a non-text item: an HTML item folding onto an
+        # image's exact file must not read the image bytes as chapter text.
+        raw = _three_chapter_epub(
+            hrefs={'two': 'PLATE.PNG'},
+            omit=('OPS/two.xhtml',),
+            extra_manifest='<item id="plate" href="plate.png" media-type="image/png"/>',
+            extra_members={'OPS/plate.png': b'\x89PNG\r\n\x1a\nsynthetic'},
+        )
+        with self.assertRaises(EpubMissingSpineResourceError) as ctx:
+            self.extract(raw)
+        self.assertIn('spine index 1', str(ctx.exception))
+        self.assertIn("'OPS/PLATE.PNG'", str(ctx.exception))
+
+    def test_two_missing_items_sharing_one_recovery_member_refuse_as_ambiguous(self):
+        # Two absent manifest hrefs folding onto the same undeclared member
+        # must not both read it. The member is shared, so neither may claim it.
+        raw = _three_chapter_epub(
+            hrefs={'one': 'Two.xhtml', 'two': 'TWO.xhtml'})
+        for include_report in (True, False):
+            with self.subTest(include_report=include_report):
+                with self.assertRaises(EpubAmbiguousResourceError) as ctx:
+                    self.extract(raw, report=include_report)
+                message = str(ctx.exception)
+                self.assertIn('spine index 0', message)
+                self.assertIn("'OPS/Two.xhtml'", message)
+                self.assertIn("'OPS/TWO.xhtml'", message)
+                self.assertIn("'OPS/two.xhtml'", message)
+                self.assertIn('both match', message)
+
+    def test_navigation_target_cannot_recover_another_items_exact_file(self):
+        # Navigation gets the same resolver rule: a target that only folds onto
+        # another manifest item's exact file stays unresolved and is reported
+        # with main's label, instead of labelling that item's file.
+        raw = _three_chapter_epub(
+            extra_manifest=('<item id="extra" href="Extra.xhtml" '
+                            'media-type="application/xhtml+xml"/>'),
+            extra_members={
+                'OPS/Extra.xhtml': '<html xmlns="http://www.w3.org/1999/xhtml">'
+                                   '<body><p>Extra words.</p></body></html>',
+            },
+            nav_links=[('one.xhtml', 'First Heading'),
+                       ('EXTRA.XHTML', 'Extra Heading'),
+                       ('three.xhtml', 'Third Heading')],
+        )
+        text, report = self.extract(raw)
+        self.assertNotIn('Extra words.', text)
+        target = next(row for row in report['rows']
+                      if row['kind'] == 'navigation_target'
+                      and row.get('label') == 'Extra Heading')
+        self.assertEqual('OPS/EXTRA.XHTML', target['resource'])
+        self.assertEqual('missing_archive_resource', target['reason'])
+        self.assertFalse(any(
+            row['kind'] == 'resource_recovery'
+            and row.get('contexts') == ['navigation_target']
+            and row.get('href') == 'OPS/EXTRA.XHTML'
+            for row in report['rows']))
+
+    def test_navigation_target_label_matches_main_when_no_item_declares_it(self):
+        # L1 / main parity: a non-spine manifest item `extra` declares
+        # `OPS/Extra.xhtml` while the archive stores `OPS/extra.xhtml`. That
+        # recovered member must not make the navigation target look "in the
+        # manifest": main called it target_not_in_manifest.
+        raw = _three_chapter_epub(
+            extra_manifest=('<item id="extra" href="Extra.xhtml" '
+                            'media-type="application/xhtml+xml"/>'),
+            extra_members={
+                'OPS/extra.xhtml': '<html xmlns="http://www.w3.org/1999/xhtml">'
+                                   '<body><p>Extra words.</p></body></html>',
+            },
+            nav_links=[('one.xhtml', 'First Heading'),
+                       ('extra.xhtml', 'Extra Heading'),
+                       ('three.xhtml', 'Third Heading')],
+        )
+        _text, report = self.extract(raw)
+        target = next(row for row in report['rows']
+                      if row['kind'] == 'navigation_target'
+                      and row.get('label') == 'Extra Heading')
+        self.assertEqual('OPS/extra.xhtml', target['resource'])
+        self.assertEqual('target_not_in_manifest', target['reason'])
+
     def test_missing_spine_member_and_missing_idref_and_linear_no_are_refused(self):
         cases = (
             ('missing_member', _three_chapter_epub(omit=('OPS/two.xhtml',)), 1, "'OPS/two.xhtml'"),

@@ -161,10 +161,15 @@ still belongs to the same row and does not create a second one. Resolution is
 exact path first, then `unicodedata.normalize("NFC", name).casefold()` on the
 full path, so an NFD member matches the NFC href a package document usually
 carries. `casefold` is broader than letter case: it also folds `ß` to `ss` and
-ligatures such as `ﬁ` to `fi`; two or more candidates still refuse, so a wrong
-member is never read. A dotted capital I (`'İ'.casefold()` is `i` plus U+0307)
-does not match a plain `i`, so such a spine member stays unresolved and is
-refused.
+ligatures such as `ﬁ` to `fi`. Two or more candidates still refuse. A recovery
+candidate that is another manifest item's exact declared file is never used:
+the declared file is treated as missing, so a text spine item refuses (#2324)
+and a navigation lookup falls back to its advisory result. A single fold-only
+candidate that no other item declares is used and recorded as a recovery. When
+two or more distinct missing manifest items fold onto the same undeclared
+member, that member is shared and resolving any of them refuses as ambiguous.
+A dotted capital I (`'İ'.casefold()` is `i` plus U+0307) does not match a plain
+`i`, so such a spine member stays unresolved and is refused.
 
 Identical duplicate ZIP member names are not an ambiguity: extraction keeps
 zipfile's own choice (the last copy, as before this change) and records a
@@ -212,3 +217,7 @@ repeated HTML titles, spine/document order, changed identities, bounded detail,
 and stale UI responses. They provide no real-book fidelity, browser layout,
 accessibility, model or listening qualification. Archive paths and labels can
 contain private information; sharing requires a separate user choice.
+
+A spine `<itemref/>` with no `idref` is still dropped silently, exactly as
+before #2324/#2325: the package is invalid and this change does not widen its
+scope to it.
