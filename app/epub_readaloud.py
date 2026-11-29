@@ -593,9 +593,10 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     so this reader cannot recover another item's exact file (#2324). Only tests
     and other direct callers go through the ``media_type=None`` path, where
     ``_spine_document_media_type`` reparses the whole OPF (package and nav)
-    for each segment call. That is O(spine) in production and O(n^2) only for
-    a test or other caller that asks for every spine file without a media
-    type. Every other media type gets its
+    for each segment call, and a caller that omits ``declared_paths`` also
+    parses the package manifest once. That is O(spine) in production, where the
+    builder passes both, and O(n^2) only for a test or other caller that asks
+    for every spine file without them. Every other media type gets its
     hidden attributes stripped before the walk, so the text is narrated
     exactly as ``origin/main`` narrated it. Well-formedness is guaranteed
     here: the document has already parsed as XML or this function raised.
