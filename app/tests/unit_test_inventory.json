@@ -6242,6 +6242,7 @@
     , "tests.test_epub_navigation_document.EpubNavigationDocumentTests.test_nav_in_spine_with_linear_no_is_still_the_navigation_document"
     , "tests.test_epub_navigation_document.EpubNavigationDocumentTests.test_navigation_document_missing_from_the_archive_is_a_missing_resource"
     , "tests.test_epub_navigation_document.EpubNavigationDocumentTests.test_navigation_only_classification_is_true_only_when_no_other_text_document_exists"
+    , "tests.test_epub_navigation_document.EpubNavigationDocumentTests.test_ncx_media_type_is_one_case_insensitive_predicate"
     , "tests.test_epub_navigation_document.EpubNavigationDocumentTests.test_only_the_whole_nav_properties_token_marks_the_navigation_document"
     , "tests.test_epub_navigation_document.EpubNavigationDocumentTests.test_padded_unusable_navigation_declarations_are_malformed"
     , "tests.test_epub_navigation_document.EpubNavigationDocumentTests.test_prose_in_a_navigation_document_is_dropped_with_the_whole_document"
@@ -6317,6 +6318,7 @@
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_large_bom_first_utf16_svg_spine_item_exports"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_nul_bearing_in_spine_nav_is_still_a_refused_chapter"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_nul_bearing_or_truncated_advisory_navigation_drops_only_the_toc"
+    , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_an_in_spine_ncx_is_advisory_and_never_refuses_the_book"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_utf32_nav_and_ncx_are_advisory_outside_the_spine"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_validate_epub_readaloud_names_the_utf32_smil"
   ]

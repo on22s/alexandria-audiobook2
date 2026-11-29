@@ -579,6 +579,74 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
                 ValueError, r"contains U\+0000.*'OEBPS/nav\.xhtml'"):
             get_spine_documents(raw)
 
+    def test_an_in_spine_ncx_is_advisory_and_never_refuses_the_book(self):
+        # Review 8 LOW-1: an NCX is never a text chapter, so an NCX in the
+        # spine keeps the advisory rule -- extraction records the malformed
+        # navigation and imports the chapters, get_ncx_points drops the toc,
+        # and the export fails only for the harmless reason that it has no
+        # navigation document to convert (as on origin/main). An in-spine
+        # (X)HTML nav still refuses (the test above). Review 8's m2b, m4b and
+        # m9 implement the old refusal and now fail these assertions.
+        from routers.script import extract_epub_text
+        ncx_text = _NCX.decode('utf-8')
+        manifest = {'ncx': {'path': 'OEBPS/toc.ncx',
+                            'media_type': 'application/x-dtbncx+xml'}}
+        cases = (
+            ('ncx-utf8-nul', _NCX.replace(b'Chapter One', b'Chapter\x00One')),
+            ('ncx-truncated-utf16',
+             (('\t' * 8 + ncx_text).encode('utf-16-le')) + b'\x00'),
+            ('ncx-utf32', _NCX.decode('utf-8').encode('utf-32')),
+        )
+        for label, payload in cases:
+            with self.subTest(case=label):
+                raw = _add_ncx(_make_source_epub(), payload, keep_nav=False)
+                with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                    opf = archive.read('OEBPS/content.opf').decode('utf-8')
+                raw = _put_member(
+                    raw, 'OEBPS/content.opf',
+                    opf.replace('<spine toc="ncx">',
+                                '<spine toc="ncx"><itemref idref="ncx"/>')
+                    .encode('utf-8'))
+                text, report = extract_epub_text(
+                    'synthetic.epub', archive_bytes=raw, include_report=True)
+                self.assertIn('Hello synthetic world.', text)
+                self.assertNotIn('\x00', text)
+                self.assertIn('missing_or_malformed_navigation',
+                              [row.get('reason') for row in report['rows']])
+                spine_reasons = {row.get('resource'): row.get('reason')
+                                 for row in report['rows']
+                                 if row.get('kind') == 'spine'}
+                self.assertEqual('non_html_resource',
+                                 spine_reasons['OEBPS/toc.ncx'])
+                self.assertEqual(
+                    [], get_ncx_points(raw, manifest, 'OEBPS/content.opf'))
+                with self.assertRaisesRegex(
+                        ValueError,
+                        'no navigation document and no NCX to convert'):
+                    build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                        audio_filename='audiobook.mp3',
+                        script_entries=_script_entries())
+        # Control: the same in-spine NCX, readable, still imports and exports.
+        raw = _add_ncx(_make_source_epub(), _NCX, keep_nav=False)
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            opf = archive.read('OEBPS/content.opf').decode('utf-8')
+        raw = _put_member(
+            raw, 'OEBPS/content.opf',
+            opf.replace('<spine toc="ncx">',
+                        '<spine toc="ncx"><itemref idref="ncx"/>')
+            .encode('utf-8'))
+        text, _report = extract_epub_text(
+            'synthetic.epub', archive_bytes=raw, include_report=True)
+        self.assertIn('Hello synthetic world.', text)
+        self.assertEqual(
+            'Chapter One',
+            get_ncx_points(raw, manifest, 'OEBPS/content.opf')[0]['label'])
+        built, _build_report = build_epub_readaloud(
+            retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+            audio_filename='audiobook.mp3', script_entries=_script_entries())
+        validate_epub_readaloud(built)
+
     def test_validate_epub_readaloud_names_the_utf32_smil(self):
         # L4 rev2: the SMIL reader shares the one decision. A future
         # ``except ValueError`` would turn this back into "Built EPUB SMIL is

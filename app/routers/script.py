@@ -117,8 +117,8 @@ from alexandria_alignment import (
     validate_epub_archive,
 )
 from epub_package import (EpubXmlEncodingError, get_epub_package,
-                         is_navigation_document, parse_epub_xml,
-                         split_epub_href)
+                         is_navigation_document, is_ncx_document,
+                         parse_epub_xml, split_epub_href)
 from epub_publication import get_epub_publication_candidate, get_epub_publication_origin
 from epub_extraction_report import EpubExtractionReport
 from project_scope_files import capture_scope_file
@@ -857,9 +857,11 @@ def _get_epub3_toc_entries(zf, manifest, *, report=None, spine_paths=()):
             # member the shared decode refuses (a NUL, truncated BOM-less
             # UTF-16 or UTF-32) loses only the table of contents, exactly as
             # origin/main lost it for the malformed documents it could not
-            # parse. An in-spine nav document is a chapter, so its refusal
-            # still fails the book (review 7 MEDIUM-1).
-            if nav_item['path'] in spine_paths:
+            # parse. An in-spine (X)HTML nav document is a chapter, so its
+            # refusal still fails the book (review 7 MEDIUM-1); an NCX is never
+            # a chapter, so an in-spine NCX stays advisory (review 8 LOW-1).
+            if (nav_item['path'] in spine_paths
+                    and not is_ncx_document(nav_item['media_type'])):
                 raise
             decisions.append((nav_item['path'], 'missing_or_malformed_navigation'))
             continue
@@ -900,7 +902,7 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, report=None,
     ncx_item = manifest.get(toc_id) if toc_id else None
     if ncx_item is None:
         ncx_item = next((item for item in manifest.values()
-                         if item['media_type'] == 'application/x-dtbncx+xml'), None)
+                         if is_ncx_document(item['media_type'])), None)
     if ncx_item is None:
         return [], [(None, 'no_epub2_navigation')]
     try:
@@ -908,9 +910,11 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, report=None,
         root = parse_epub_xml(zf.read(ncx_item['path']), ncx_item['path'])
     except EpubMarkupRefusal:
         # Advisory navigation outside the spine (#2461's rule), exactly as for
-        # the EPUB 3 nav above; an NCX document that is a spine chapter still
-        # refuses (review 7 MEDIUM-1).
-        if ncx_item['path'] in spine_paths:
+        # the EPUB 3 nav above. An NCX is never a text chapter, so an NCX in
+        # the spine is advisory too (review 8 LOW-1); only an in-spine (X)HTML
+        # navigation document still refuses.
+        if (ncx_item['path'] in spine_paths
+                and not is_ncx_document(ncx_item['media_type'])):
             raise
         return [], [(ncx_item['path'], 'missing_or_malformed_navigation')]
     except (KeyError, ET.ParseError, EpubXmlEncodingError):
