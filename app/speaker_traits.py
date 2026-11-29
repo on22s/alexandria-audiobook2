@@ -392,7 +392,8 @@ def get_established_traits(named_entries):
     attributed so far. Speakers with nothing settled are left out."""
     by_speaker = collections.defaultdict(list)
     for entry in named_entries:
-        if entry and "speaker_gender" in entry and entry.get("speaker"):
+        if (entry and "speaker_gender" in entry and entry.get("speaker")
+                and get_normalized_speaker_label(entry["speaker"])):
             by_speaker[str(entry["speaker"]).strip().upper()].append(entry)
     out = {}
     for speaker, lines in by_speaker.items():

@@ -39,7 +39,7 @@ from dialogue_spans import apply_dialogue_map, is_inch_mark
 from script_preflight import (audit_unicode_text,
                               replacement_load_is_acceptable,
                               replacement_repair_hint)
-from speaker_identity import (_main_identity_key,
+from speaker_identity import (get_main_speaker_identity_key,
                               get_normalized_speaker_label,
                               get_speaker_identity_key,
                               is_speaker_merge_allowed,
@@ -579,7 +579,7 @@ def get_cast_identity_collisions(names, alias_to_name):
     silent-character removal). The #2378 accent fold also joins accented and
     plain spellings (`JOSÉ`/`JOSE`); refusing those would reject a cast main
     loaded, so they are returned here instead and loading continues. Grouping
-    uses `_main_identity_key`, the pre-#2378 fold, so case/punctuation/spacing
+    uses `get_main_speaker_identity_key`, the pre-#2378 fold, so case/punctuation/spacing
     duplicates (`MR. SMITH`/`MR SMITH`, `LADY ST CLOUD`/`LADY ST. CLOUD`)
     stay exactly what main allowed and produce no row. One row per colliding
     canonical or alias identity: `{"kind", "variants"}` plus `"owners"` for an
@@ -589,7 +589,7 @@ def get_cast_identity_collisions(names, alias_to_name):
     canonicals = {}
     for name in names:
         canonicals.setdefault(get_speaker_identity_key(name), {}).setdefault(
-            _main_identity_key(name), name)
+            get_main_speaker_identity_key(name), name)
     for groups in canonicals.values():
         if len(groups) > 1:
             rows.append({"kind": "canonical",
@@ -597,7 +597,7 @@ def get_cast_identity_collisions(names, alias_to_name):
     aliases = {}
     for alias, owner in alias_to_name.items():
         aliases.setdefault(get_speaker_identity_key(alias), {}).setdefault(
-            _main_identity_key(alias), (alias, owner))
+            get_main_speaker_identity_key(alias), (alias, owner))
     for groups in aliases.values():
         if len({owner for _, owner in groups.values()}) > 1:
             rows.append({"kind": "alias",
@@ -606,7 +606,7 @@ def get_cast_identity_collisions(names, alias_to_name):
                                     for alias, owner in groups.values()}})
     for alias, owner in alias_to_name.items():
         for main_key, name in canonicals.get(get_speaker_identity_key(alias), {}).items():
-            if main_key != _main_identity_key(alias) and owner != name:
+            if main_key != get_main_speaker_identity_key(alias) and owner != name:
                 rows.append({"kind": "alias_canonical",
                              "variants": sorted([alias, name])})
     return sorted(rows, key=lambda row: (row["kind"], row["variants"]))
