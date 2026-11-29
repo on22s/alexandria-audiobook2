@@ -1837,17 +1837,31 @@ _MARRIED_WOMAN_TITLES = frozenset({"mrs"})
 # Prediction words the tag does not carry that name a DIFFERENT person from the
 # tag's plain name, so the prefix/suffix identity join must refuse them
 # (#2388 gate 5, variant V6):
-#   - generational words: junior, senior, young, old, little distinguish a son,
-#     an elder or a child from the bare name ("John Vale Junior" is not the
-#     father "John Vale");
-#   - foreign married-woman titles: frau, madame, mme, señora/senora, signora
-#     name the wife, like the English "mrs" handled by _MARRIED_WOMAN_TITLES.
+#   - generational words: junior/jr, senior/sr, ii/iii, elder, minor, young,
+#     old, little distinguish a son, an elder or a child from the bare name
+#     ("John Vale Junior" is not the father "John Vale"); "master" belongs here
+#     too because it names a boy rather than the man;
+#   - foreign address titles: frau, madame, mme, señora/senora, signora,
+#     doña/dona, mademoiselle/mlle, fräulein/fraulein name a woman the tag's
+#     plain name does not identify. Some mark a wife (frau, madame, mme,
+#     señora, signora), doña is a respectful title of address, and
+#     mademoiselle/fräulein name an unmarried woman; in every case the title is
+#     not on the tag. Pre-#2388 refused any longer prediction whose extra word
+#     the tag lacked, which is the parity this list restores, and it costs 0
+#     measured PDNC rows. A bare tag resolves to the full roster label first,
+#     so the common "MLLE ANNE" against "said Anne." shape is saved before
+#     this check.
+# Accented and unaccented spellings are both listed because the identity fold
+# keeps the accent (NFC) and ASCII sources often type the plain spelling:
+# doña/dona and fräulein/fraulein are different identity keys.
 # An extra title that only qualifies the SAME person is deliberately absent:
 # "MARQIS DE GRIERS" against a "De Griers" tag is measured and must keep
 # joining. Keys are compared through _get_title_key (casefold, trailing ".").
 _DIFFERENT_PERSON_EXTRA_WORDS = frozenset({
     "junior", "senior", "young", "old", "little",
+    "jr", "sr", "ii", "iii", "elder", "minor", "master",
     "frau", "madame", "mme", "señora", "senora", "signora",
+    "doña", "dona", "mademoiselle", "mlle", "fräulein", "fraulein",
 })
 
 
@@ -2153,8 +2167,8 @@ def _is_same_tag_identity(speaker, expected, established_pool):
     Distinct established roster labels with different personal words (e.g.
     MARY MUSGROVE vs MRS MUSGROVE) and labels with conflicting titles (MR. vs
     MRS.) still contradict, as does a prediction whose extra word is a
-    generational or foreign married-woman marker (JOHN VALE JUNIOR, FRAU JOHN
-    VALE) against the tag's plain name.
+    generational marker or a foreign address title (JOHN VALE JUNIOR, FRAU
+    JOHN VALE) against the tag's plain name.
     """
     from speaker_identity import get_speaker_identity_key, resolve_speaker_label
     if resolve_speaker_label(speaker, [expected]):
@@ -2194,15 +2208,24 @@ def _is_same_tag_identity(speaker, expected, established_pool):
         # identity (#2388 gate 3). The shorter-tag join below still lets an
         # unestablished "Miss Vale" label join a predicted "LUCY VALE".
         return False
+    extra_words = [word for word in sp_words
+                   if word not in exp_words
+                   # "Sister" is the spelled-out form of the prediction's
+                   # "Sr." abbreviation, so a tag that strips it as a title
+                   # still carries the word (#2406 L1). The check sees only
+                   # the stripped title, so a capitalised sibling tag
+                   # ("His Sister Mary") carries it too; current main joined
+                   # that shape as well, so the carry changes nothing there.
+                   and not (_get_title_key(word) == "sr"
+                            and "sister" in exp_titles)]
     if any(_get_title_key(word) in _DIFFERENT_PERSON_EXTRA_WORDS
-           for word in sp_words if word not in exp_words):
+           for word in extra_words):
         # The prediction carries a word the tag's name does not. A generational
-        # word ("JOHN VALE JUNIOR", "YOUNG JOHN VALE") or a foreign married-
-        # woman title ("FRAU JOHN VALE") makes it a different person from the
-        # tag's plain name; the shorter-tag join below would otherwise accept
-        # it as a suffix/prefix match (#2388 gate 5, variant V6). An extra
-        # honorific ("MARQIS DE GRIERS" vs "De Griers") is not listed and
-        # keeps joining.
+        # word ("JOHN VALE JUNIOR", "YOUNG JOHN VALE") or a foreign address
+        # title ("FRAU JOHN VALE") names a different person from the tag's
+        # plain name; the shorter-tag join below would otherwise accept it as
+        # a suffix/prefix match (#2388 gate 5, variant V6). An extra honorific
+        # ("MARQIS DE GRIERS" vs "De Griers") is not listed and keeps joining.
         return False
     short, full = ((exp_words, sp_words) if len(exp_words) <= len(sp_words)
                    else (sp_words, exp_words))
