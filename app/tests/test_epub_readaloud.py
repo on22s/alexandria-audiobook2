@@ -519,6 +519,98 @@ class CaseInsensitiveReadaloudResolutionTests(unittest.TestCase):
                 dst.writestr(name, payload, compress_type=zipfile.ZIP_DEFLATED)
         return buffer.getvalue()
 
+    @staticmethod
+    def _without_members(archive_bytes, names):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as src, \
+                zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as dst:
+            for info in src.infolist():
+                if info.filename in names:
+                    continue
+                compress = zipfile.ZIP_STORED if info.filename == 'mimetype' else zipfile.ZIP_DEFLATED
+                dst.writestr(info.filename, src.read(info.filename), compress_type=compress)
+        return buffer.getvalue()
+
+    def test_a_spine_item_cannot_read_another_items_exact_file(self):
+        # #2324 gate blocker through read-aloud: item c2 declares `CH1.XHTML`
+        # (absent) while `OEBPS/ch1.xhtml` is item c1's exact file. The build
+        # must refuse rather than give two manifest items one href.
+        from epub_package import EpubMissingSpineResourceError
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as source:
+            opf = source.read('OEBPS/content.opf').replace(
+                b'href="ch2.xhtml"', b'href="CH1.XHTML"')
+        raw = self._without_members(
+            _put_member(_make_source_epub(), 'OEBPS/content.opf', opf),
+            {'OEBPS/ch2.xhtml'})
+        with self.assertRaises(EpubMissingSpineResourceError) as ctx:
+            get_spine_documents(raw)
+        self.assertIn('spine index 1', str(ctx.exception))
+        self.assertIn("'OEBPS/CH1.XHTML'", str(ctx.exception))
+        with self.assertRaises(EpubMissingSpineResourceError) as build_ctx:
+            build_epub_readaloud(
+                retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                audio_filename='audiobook.mp3', script_entries=_script_entries())
+        self.assertIn('spine index 1', str(build_ctx.exception))
+
+    def test_two_missing_items_sharing_one_recovery_member_refuse_in_readaloud(self):
+        from epub_package import EpubAmbiguousResourceError
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as source:
+            opf = source.read('OEBPS/content.opf').replace(
+                b'href="ch1.xhtml"', b'href="Ch1.xhtml"').replace(
+                b'href="ch2.xhtml"', b'href="CH1.XHTML"')
+        raw = self._without_members(
+            _put_member(_make_source_epub(), 'OEBPS/content.opf', opf),
+            {'OEBPS/ch2.xhtml'})
+        with self.assertRaises(EpubAmbiguousResourceError) as ctx:
+            get_spine_documents(raw)
+        message = str(ctx.exception)
+        self.assertIn('spine index 0', message)
+        self.assertIn("'OEBPS/Ch1.xhtml'", message)
+        self.assertIn("'OEBPS/CH1.XHTML'", message)
+        self.assertIn("'OEBPS/ch1.xhtml'", message)
+        self.assertIn('both match', message)
+        with self.assertRaises(EpubAmbiguousResourceError):
+            build_epub_readaloud(
+                retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                audio_filename='audiobook.mp3', script_entries=_script_entries())
+
+    def test_a_text_spine_item_cannot_read_an_image_items_exact_file(self):
+        from epub_package import EpubMissingSpineResourceError
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as source:
+            opf = source.read('OEBPS/content.opf').replace(
+                b'href="ch2.xhtml"', b'href="PLATE.PNG"').replace(
+                b'<item id="cover"',
+                b'<item id="plate" href="plate.png" media-type="image/png"/>'
+                b'<item id="cover"')
+        raw = self._without_members(
+            _put_member(_make_source_epub(), 'OEBPS/content.opf', opf),
+            {'OEBPS/ch2.xhtml'})
+        raw = _put_member(raw, 'OEBPS/plate.png', b'\x89PNG\r\n\x1a\nsynthetic')
+        with self.assertRaises(EpubMissingSpineResourceError) as ctx:
+            get_spine_documents(raw)
+        self.assertIn('spine index 1', str(ctx.exception))
+        self.assertIn("'OEBPS/PLATE.PNG'", str(ctx.exception))
+
+    def test_a_navigation_target_cannot_recover_another_items_exact_file(self):
+        # A navigation target that only folds onto another manifest item's
+        # exact file stays unresolved, as on main; it is not rewritten.
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as source:
+            opf = source.read('OEBPS/content.opf').replace(
+                b'<item id="cover"',
+                b'<item id="extra" href="Extra.xhtml" '
+                b'media-type="application/xhtml+xml"/><item id="cover"')
+            nav = source.read('OEBPS/nav.xhtml').replace(
+                b'href="ch2.xhtml"', b'href="EXTRA.XHTML"')
+        raw = _put_member(_make_source_epub(), 'OEBPS/content.opf', opf)
+        raw = _put_member(raw, 'OEBPS/nav.xhtml', nav)
+        raw = _put_member(
+            raw, 'OEBPS/Extra.xhtml',
+            b'<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml">'
+            b'<body><p>Extra paragraph.</p></body></html>')
+        _opf, _pkg, _ns, _manifest, _spine, meta = get_spine_documents(raw)
+        self.assertIn('OEBPS/EXTRA.XHTML', [entry['path'] for entry in meta['toc']])
+
+
     def test_epub3_case_mismatched_spine_and_nav_synchronize_and_validate(self):
         raw = self._rename_members(
             _make_source_epub(),

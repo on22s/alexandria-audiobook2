@@ -233,6 +233,21 @@ def is_navigation_document(properties):
     return 'nav' in _XML_WHITESPACE.split(properties or '')
 
 
+def is_html_document(media_type):
+    """Return whether a manifest ``media-type`` value names an (X)HTML document.
+
+    The one classification text extraction uses to decide whether a spine item
+    can carry story text and whether an item can be the EPUB 3 navigation
+    document. RFC 6838 section 4.2 makes a media type's type/subtype
+    case-insensitive; parameters after ``;`` are not part of it. The value is
+    therefore matched after dropping parameters, stripping surrounding
+    whitespace and lowercasing, exactly like :func:`is_ncx_document`. Matching
+    the ``html`` subtype fragment keeps both ``text/html`` and
+    ``application/xhtml+xml`` (Rule 15).
+    """
+    return 'html' in (media_type or '').split(';', 1)[0].strip().lower()
+
+
 class EpubResourceError(ValueError):
     """An EPUB archive resource cannot be resolved cleanly."""
 
@@ -257,7 +272,8 @@ class EpubMissingSpineResourceError(EpubResourceError):
         self.resource = resource
 
 
-def _ambiguous_resource_error(href, candidates, *, spine_index=None, context=None):
+def _ambiguous_resource_error(href, candidates, *, spine_index=None, context=None,
+                              shared_with=()):
     formatted = ', '.join(repr(candidate) for candidate in candidates)
     if context:
         subject = context
@@ -265,9 +281,14 @@ def _ambiguous_resource_error(href, candidates, *, spine_index=None, context=Non
         subject = f'resource at spine index {spine_index}'
     else:
         subject = 'resource'
+    if shared_with:
+        others = ', '.join(repr(other) for other in shared_with)
+        message = (f'Ambiguous EPUB {subject}: {href!r} and {others} '
+                   f'both match [{formatted}]')
+    else:
+        message = f'Ambiguous EPUB {subject}: {href!r} matches [{formatted}]'
     return EpubAmbiguousResourceError(
-        f'Ambiguous EPUB {subject}: {href!r} matches [{formatted}]',
-        href=href, candidates=candidates, spine_index=spine_index)
+        message, href=href, candidates=candidates, spine_index=spine_index)
 
 
 def epub_resource_key(name):
@@ -282,8 +303,11 @@ def epub_resource_key(name):
 
     ``str.casefold`` is deliberately broader than "lowercase": it also folds
     ``ß`` to ``ss`` and compatibility ligatures such as ``ﬁ`` to ``fi``. Those
-    are different names rather than case variants, but a wrong file can never
-    be read because two or more candidates still refuse. A dotted capital I
+    are different names rather than case variants. Two or more candidates still
+    refuse, and a candidate that another manifest item declares exactly is
+    never used (see :class:`EpubResourceResolver`), so a different item's file
+    is never read as a recovery. A single fold-only candidate that no other item
+    declares is used and recorded as a recovery. A dotted capital I
     (``'İ'.casefold()`` is ``i`` followed by U+0307) does not match a plain
     ``i``, so such a member stays unresolved and is refused.
     """
@@ -316,15 +340,26 @@ class EpubResourceResolver:
        (NFC then casefold; never filename-only: a file stored in a different
        folder stays missing).
 
-    Exactly one candidate at a step selects that member (``recovered=True`` on
-    step 2). Two or more candidates at step 2 refuse with
+    ``declared_paths`` are the archive paths named by the package manifest. They
+    bound case recovery so a missing item cannot be read from a file that
+    belongs to another item:
+
+    * A single recovery candidate that is itself a declared manifest path is
+      never used. The declared file is treated as missing, so a text spine item
+      refuses (#2324) and a navigation lookup follows its advisory rule.
+    * When two or more distinct declared paths are absent from the archive and
+      fold onto the same undeclared member, that member is shared and resolving
+      any of those paths refuses as ambiguous.
+
+    Exactly one usable candidate at step 2 selects that member
+    (``recovered=True``). Two or more candidates at step 2 refuse with
     :class:`EpubAmbiguousResourceError`. Identical duplicate member names are
-    not an ambiguity: the caller keeps zipfile's own choice (the last copy),
-    and :attr:`duplicate_members` names them for the extraction report. Zero
+    not an ambiguity: the caller keeps zipfile's own choice (the last copy), and
+    :attr:`duplicate_members` names them for the extraction report. Zero
     candidates returns ``(None, False)``.
     """
 
-    def __init__(self, archive_names):
+    def __init__(self, archive_names, declared_paths=()):
         self._exact_counts = {}
         by_key = {}
         for name in archive_names:
@@ -332,6 +367,24 @@ class EpubResourceResolver:
             by_key.setdefault(epub_resource_key(name), set()).add(name)
         self._by_key = {
             key: tuple(sorted(names)) for key, names in by_key.items()
+        }
+        self._declared_paths = frozenset(
+            path for path in declared_paths if isinstance(path, str) and path)
+        # A declared path absent from the archive can claim at most one
+        # undeclared member. Two such paths with the same key make that member
+        # shared, so neither may read it.
+        claims = {}
+        for path in self._declared_paths:
+            if self._exact_counts.get(path, 0) >= 1:
+                continue
+            usable = [candidate for candidate in self._by_key.get(
+                epub_resource_key(path), ())
+                if candidate not in self._declared_paths]
+            if len(usable) == 1:
+                claims.setdefault(epub_resource_key(path), set()).add(path)
+        self._shared_recovery_paths = {
+            key: frozenset(paths) for key, paths in claims.items()
+            if len(paths) > 1
         }
 
     @property
@@ -356,7 +409,18 @@ class EpubResourceResolver:
             return path, False
         candidates = self._by_key.get(epub_resource_key(path), ())
         if len(candidates) == 1:
-            return candidates[0], True
+            candidate = candidates[0]
+            if candidate in self._declared_paths:
+                # Another manifest item's exact file: not a case variant of the
+                # missing declared path. Treat the declared file as missing.
+                return None, False
+            shared = self._shared_recovery_paths.get(epub_resource_key(path))
+            if shared:
+                others = tuple(sorted(other for other in shared if other != path))
+                raise _ambiguous_resource_error(
+                    path, candidates, spine_index=spine_index, context=context,
+                    shared_with=others)
+            return candidate, True
         if len(candidates) > 1:
             raise _ambiguous_resource_error(
                 path, candidates, spine_index=spine_index, context=context)

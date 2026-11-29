@@ -54,7 +54,8 @@ from alexandria_alignment import (
     html_hidden_handling_applies,
     is_html_hidden_attrs,
 )
-from epub_package import (EpubAmbiguousResourceError, EpubResourceResolver,
+from epub_package import (EpubAmbiguousResourceError,
+                          EpubMissingSpineResourceError, EpubResourceResolver,
                           EpubXmlEncodingError, epub_resource_key,
                           get_epub_declaration_refusal,
                           get_epub_encoding_refusal, get_epub_package,
@@ -199,7 +200,6 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
         raise ValueError("Retained EPUB bytes are missing.")
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         member_index = _get_archive_member_index(archive.infolist())
-        resolver = EpubResourceResolver(archive.namelist())
         opf_path, package = get_epub_package(
             archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True)
         namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
@@ -220,13 +220,18 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
             ref_id = itemref.get('idref')
             if ref_id:
                 spine_index_by_idref.setdefault(ref_id, idx)
-        manifest = {}
+        # Two passes: every manifest href is collected first so the shared
+        # resolver can forbid one item's case recovery from claiming another
+        # item's exact file (Rule 15, #2324).
+        manifest_items = []
+        seen_item_ids = set()
         for item in package.findall(namespace + 'manifest/' + namespace + 'item'):
             item_id, href = item.get('id'), item.get('href')
             if not item_id or not href:
                 continue
-            if item_id in manifest:
+            if item_id in seen_item_ids:
                 raise ValueError("Retained EPUB has duplicate manifest ids.")
+            seen_item_ids.add(item_id)
             parsed = split_epub_href(href)
             if parsed is None or parsed.scheme or parsed.netloc or parsed.query:
                 raise ValueError("Retained EPUB has an external manifest reference.")
@@ -234,12 +239,21 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                 raise ValueError("Retained EPUB manifest reference must not carry a fragment.")
             declared_path = _resolve_uri_path(parsed.path, str(PurePosixPath(opf_path).parent),
                                               "manifest href")
+            manifest_items.append((item_id, href, declared_path,
+                                   item.get('media-type', ''),
+                                   item.get('properties', ''),
+                                   item.get('media-overlay')))
+        resolver = EpubResourceResolver(
+            archive.namelist(),
+            declared_paths=[entry[2] for entry in manifest_items])
+        manifest = {}
+        for (item_id, href, declared_path, media_type,
+             properties, media_overlay) in manifest_items:
             spine_index = spine_index_by_idref.get(item_id)
-            media_type = item.get('media-type', '')
+            navigation_document = (is_navigation_document(properties)
+                                   or is_ncx_document(media_type))
             context = None
-            if spine_index is None and (
-                    is_navigation_document(item.get('properties'))
-                    or is_ncx_document(media_type)):
+            if spine_index is None and navigation_document:
                 # Both the EPUB 3 nav document and the EPUB 2 NCX are
                 # navigation documents, so an ambiguous match names that
                 # context rather than a generic resource.
@@ -253,12 +267,25 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                 # An orphan manifest item is never read by read-aloud, so its
                 # ambiguity must not refuse a book with an intact spine.
                 resolved_path, recovered = None, False
+            if (spine_index is not None and resolved_path is None
+                    and not navigation_document):
+                # A spine entry whose member is absent cannot be narrated.
+                # Fail loud with the shared #2324 message instead of letting
+                # the build read a case variant that belongs to another item
+                # (or fail later with a generic missing-document error). A
+                # navigation document is skipped by the builder, so it keeps
+                # its advisory behaviour.
+                raise EpubMissingSpineResourceError(
+                    f"Missing EPUB spine resource at spine index {spine_index}: "
+                    f"{declared_path!r} is not in the archive",
+                    spine_index=spine_index, item_id=item_id,
+                    resource=declared_path)
             path = resolved_path if resolved_path is not None else declared_path
             manifest[item_id] = {"path": path, "declared_path": declared_path,
                                  "recovered": recovered,
                                  "media_type": media_type,
-                                 "properties": item.get('properties', ''),
-                                 "media_overlay": item.get('media-overlay'),
+                                 "properties": properties,
+                                 "media_overlay": media_overlay,
                                  "href": href}
         spine = []
         for idx, itemref in enumerate(spine_itemrefs):
@@ -479,7 +506,7 @@ def _spine_document_media_type(archive_bytes, path):
     except (ValueError, KeyError, ET.ParseError, zipfile.BadZipFile):
         return None
     for item in spine:
-        if item['path'] == path or item.get('declared_path') == path:
+        if item['path'] == path:
             return item['media_type']
     return None
 
@@ -2321,11 +2348,15 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
         return []
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         member_index = _get_archive_member_index(archive.infolist())
-        resolver = EpubResourceResolver(archive.namelist())
-        resolved_ncx, _ = resolver.resolve(ncx_path, context='navigation document')
-        if resolved_ncx is None or resolved_ncx not in member_index:
+        resolver = EpubResourceResolver(
+            archive.namelist(),
+            declared_paths=[item.get('declared_path') or item['path']
+                            for item in manifest.values()])
+        # ``manifest`` comes from get_spine_documents, where every item path is
+        # already the resolved archive member. Re-resolving it here could only
+        # re-run the same decision, so the membership check is the whole test.
+        if ncx_path not in member_index:
             return []
-        ncx_path = resolved_ncx
         raw = _read_archive_member_bounded(
             archive, ncx_path, _get_retained_xml_limit(), member_index=member_index)
     try:
@@ -2856,7 +2887,10 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
         if nav_item_info and nav_item_info["path"] in output_members:
             output_members[nav_item_info["path"]] = _repair_recovered_nav_links(
                 output_members[nav_item_info["path"]], nav_item_info["path"],
-                EpubResourceResolver(info.filename for info in infos))
+                EpubResourceResolver(
+                    (info.filename for info in infos),
+                    declared_paths=[item["declared_path"]
+                                    for item in manifest.values()]))
     for item in manifest.values():
         if item.get('media_type') == XHTML_MEDIA_TYPE \
                 and item["path"] in output_members \
