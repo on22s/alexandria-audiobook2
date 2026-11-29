@@ -7,6 +7,7 @@ Synthetic labels and lines only.
 """
 import contextlib
 import io
+import json
 import tempfile
 import time
 import unittest
@@ -124,6 +125,20 @@ class DedupeStageLoggingTests(unittest.TestCase):
         self.assertIn("1 speaker label(s), no model call needed", merge[0])
         self.assertIn("no duplicate names found", merge[1])
         self.assertFalse(any("asking the model" in line for line in merge), merge)
+
+    def test_registry_target_stops_a_fold_only_hop(self):
+        # r6 B2: JOSÉ is a target spelling in the registry, so main's key finds
+        # it and dedupe must not move it onto JOSE's edge to BOB. Main kept
+        # AL+JOSÉ together on JOSÉ and JOSE+BOB on BOB; so does this head.
+        registry = Path(self._tmp.name) / "aliases.json"
+        registry.write_text(json.dumps({"AL": "JOSÉ", "JOSE": "BOB"}),
+                            encoding="utf-8")
+        result, _ = self._run(_client("{}"),
+                              _entries("AL", "JOSÉ", "JOSE", "BOB"),
+                              registry_path=str(registry))
+        self.assertEqual({"AL": "JOSÉ", "JOSE": "BOB"}, result[0])
+        self.assertEqual({"AL": "JOSÉ", "JOSE": "BOB"},
+                         json.loads(registry.read_text(encoding="utf-8")))
 
 
 class ComputeEtaMergeStageTests(unittest.TestCase):

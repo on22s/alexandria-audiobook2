@@ -1478,6 +1478,34 @@ class SourceTagTests(unittest.TestCase):
             entry, [{'n': 0, 'speaker': 'JOHN VALE THE ELDER'}],
             source_text=source, known_names=roster)['passed'])
 
+    def test_tag_join_answers_with_main_key_for_both_fold_spellings(self):
+        # L1 `pq_tag_join_folded`: the tag is looked up through the same ordered
+        # index as the canonical sets, so an accented tag answers its own
+        # main-key spelling (JOSÉ), not the folded group's first label.
+        entry = [{'type': 'SPOKEN', 'text': 'Hello.'}]
+        roster = {'JOSÉ', 'JOSE', 'BOB'}
+        self.assertEqual({0: 'JOSÉ'}, get_attribution_tag_evidence(
+            entry, '“Hello.” said José.', roster))
+        self.assertEqual({0: 'JOSE'}, get_attribution_tag_evidence(
+            entry, '“Hello.” said Jose.', roster))
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'JOSÉ'}],
+            source_text='“Hello.” said José.', known_names=roster)['passed'])
+        report = validate_attribution(
+            entry, [{'n': 0, 'speaker': 'BOB'}],
+            source_text='“Hello.” said José.', known_names=roster)
+        self.assertFalse(report['passed'], report)
+        self.assertEqual('speaker_contradicts_source_tag',
+                         report['findings'][0]['code'])
+
+    def test_nfc_alone_joins_composed_and_decomposed_kana(self):
+        # r6 N8: NFC is the only step that joins ガ and カ+゙; the #2378 accent
+        # fold touches only Latin/Greek/Cyrillic. Removing NFC fails this
+        # module, which the decomposed Latin rows alone could not do.
+        from speaker_identity import get_speaker_identity_key
+        self.assertEqual(get_speaker_identity_key('ガ'),
+                         get_speaker_identity_key('カ\u3099'))
+
     def test_non_manner_ly_word_fills_the_adverb_slot(self):
         # _TAG_ADVERB accepts any lowercase -ly word ("Anna family said.").
         # Kept as a disclosed limit: on PDNC it produced no false flag, and a

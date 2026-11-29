@@ -48,21 +48,24 @@ TYPE_RANK = {"lora": 3, "builtin_lora": 3, "clone": 3, "ensemble": 3, "design": 
 
 def get_canonical_alias_context(aliases):
     """Validate aliases and prepare the shared normalized lookup once."""
-    from speaker_identity import get_validated_alias_map, get_speaker_label_index
+    from speaker_identity import get_alias_resolution_index, get_validated_alias_map
     validated = get_validated_alias_map({} if aliases is None else aliases)
-    return validated, get_speaker_label_index(validated)
+    return validated, get_alias_resolution_index(validated)
 
 
 def get_canonical_name(name, aliases, label_index):
     """Return the readable uppercase target using a prepared alias context.
 
     The prepared index answers with the shared order (main's key first, the
-    folded key only when main's key names nothing), so a legacy chain
-    `{"JOSE": "JOSÉ", "JOSÉ": "BOB"}` still resolves `JOSÉ` to `BOB` (#2464 F2).
+    folded key only when main's key names nothing), over the registry's sources
+    AND targets. A target spelling is its own answer, so it is never pulled
+    through another source's fold-only edge; a legacy chain
+    `{"JOSE": "JOSÉ", "JOSÉ": "BOB"}` still resolves `JOSÉ` to `BOB` (#2464 F2,
+    r6 B2).
     """
     if not name:
         return ""
-    matched = label_index.resolve(name)
+    matched = label_index.get_next_source(name)
     return (aliases[matched] if matched is not None else name).upper()
 
 

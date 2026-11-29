@@ -47,8 +47,9 @@ class ExactShiftTests(unittest.TestCase):
     def batch(self, replies=None, **kw):
         client = kw.pop('client', None) or Client(replies or [SHIFT])
         attempts = kw.pop('attempts', [])
+        roster = kw.pop('roster', ['ALICE'])
         result = tp.attribute_batch(client, 'synthetic', kw.pop('frozen', copy.deepcopy(FROZEN)),
-            gs.LLMGenParams(structured_output='off', temperature=0.1), ['ALICE'],
+            gs.LLMGenParams(structured_output='off', temperature=0.1), roster,
             source_text=kw.pop('source', SOURCE), max_retries=kw.pop('max_retries', 0),
             repair_exact_shift=kw.pop('repair_exact_shift', True), attempt_observer=attempts.append, **kw)
         return result, attempts, client
@@ -104,6 +105,34 @@ class ExactShiftTests(unittest.TestCase):
     def test_alias_and_ambiguous_identity(self):
         self.assertIn('accepted_metadata',self.repair(answer=[SHIFT[0],{**SHIFT[1],'speaker':'ALLY'}],aliases={'ALLY':'ALICE'}))
         self.assertNotIn('accepted_metadata',self.repair(names=('ALICE JONES','ALICE SMITH')))
+
+    def test_fold_only_alias_never_pulls_an_exact_cast_canonical(self):
+        # r6 B1: JOSE is an exact cast canonical, so the fold-only alias edge
+        # {"JOSÉ": "ANNA"} is not followed. ANNA is refused for "said Jose."
+        # and the exact-shift repair writes JOSE, exactly as on main; before
+        # this fix the gate accepted ANNA and wrote it on JOSE's line.
+        cast = tp.get_cast_from_data([{"name": "ANNA", "aliases": ["JOSÉ"]},
+                                      {"name": "JOSE"}])
+        frozen = [{'type': 'SPOKEN', 'text': 'Yes,', 'uid': 'quote'},
+                  {'type': 'NARRATOR', 'text': 'said Jose.', 'uid': 'tag'}]
+        source = '“Yes,” said Jose.'
+        with self.assertRaises(tp.PassExhausted):
+            self.batch([[{'n': 0, 'speaker': 'ANNA'},
+                         {'n': 1, 'speaker': 'NARRATOR'}]],
+                       frozen=frozen, source=source,
+                       roster=['ANNA', 'JOSE'], cast=cast)
+        result, _, _ = self.batch(
+            [[{'n': 0, 'speaker': 'NARRATOR'},
+              {'n': 1, 'speaker': 'JOSE'}]],
+            frozen=frozen, source=source,
+            roster=['ANNA', 'JOSE'], cast=cast)
+        self.assertEqual(['JOSE', 'NARRATOR'],
+                         [row['speaker'] for row in result])
+        with self.assertRaises(tp.PassExhausted):
+            self.batch([[{'n': 0, 'speaker': 'NARRATOR'},
+                         {'n': 1, 'speaker': 'ANNA'}]],
+                       frozen=frozen, source=source,
+                       roster=['ANNA', 'JOSE'], cast=cast)
     def test_silent_only_tag_speaker_abstains_through_the_shared_rule(self):
         # N1: the response-side emptiness check is the shared speaker rule,
         # not a local .strip(). Every silent-only label reaches it and abstains.

@@ -2137,25 +2137,35 @@ def _is_valid_tag_name(value):
     )
 
 
-def _resolve_alias_canonical(name, aliases, alias_index=None):
+def _resolve_alias_canonical(name, aliases, alias_index=None, known_names=()):
     """Follow speaker_aliases with the shared main-key-first resolution order.
 
-    Every hop asks the alias index the same way `resolve_speaker_label` does:
-    main's pre-#2378 key first, the folded key only when main's key names
-    nothing. A legacy chain main resolved to its last target
-    (`{"JOSE": "JOSÉ", "JOSÉ": "BOB"}`) therefore still ends at `BOB`, and a
-    cycle stops at the label whose turn came round again (#2464 F2).
+    Every hop asks the one ordered index (`get_alias_resolution_index`) over the
+    registry's sources AND targets plus every `known_names` label (cast
+    canonicals and aliases, roster labels). Main's pre-#2378 key answers first;
+    the folded key is a fallback only, so a name main's key finds anywhere in
+    that set stops there (#2464 r6 B1/B2). A legacy chain main resolved to its
+    last target (`{"JOSE": "JOSÉ", "JOSÉ": "BOB"}`) therefore still ends at
+    `BOB`, while `{"JOSÉ": "ANNA"}` no longer pulls the cast canonical `JOSE`
+    into `ANNA`. Cycle detection is main's: a main key that comes round again
+    stops the walk, so the helper answers exactly as main even on a
+    graph-refused registry (#2464 rev5 N3).
     """
     if not aliases or not name:
         return name
-    from speaker_identity import get_speaker_label_index
-    index = get_speaker_label_index(aliases.keys()) if alias_index is None else alias_index
+    from speaker_identity import (get_alias_resolution_index,
+                                  get_main_speaker_identity_key)
+    index = (get_alias_resolution_index(aliases, known_names)
+             if alias_index is None else alias_index)
     current, seen = name, set()
-    while current and current not in seen:
-        matched = index.resolve(current)
+    while current:
+        key = get_main_speaker_identity_key(current)
+        if not key or key in seen:
+            break
+        seen.add(key)
+        matched = index.get_next_source(current)
         if matched is None:
             break
-        seen.add(current)
         current = aliases[matched]
     return current
 
@@ -2587,10 +2597,15 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     if not source_text:
         return {}, {}
     from dialogue_spans import get_source_match_positions, spoken_spans
-    from speaker_identity import get_speaker_identity_key, get_speaker_label_index
+    from speaker_identity import (get_alias_resolution_index,
+                                  get_speaker_identity_key,
+                                  get_speaker_label_index)
     aliases = speaker_aliases or {}
-    alias_index = get_speaker_label_index(aliases.keys())
     established_names = set(established_names)
+    # One ordered index over the registry's sources and targets plus every
+    # established/cast label. It is the same lookup every hop below makes, and a
+    # target or cast label main's key finds stops the walk (#2464 r6 B1/B2).
+    alias_index = get_alias_resolution_index(aliases, established_names)
     # Identity keys already owned by another label or alias target. A
     # title-stripped form is indexed only when it does not claim a different
     # character's key: "Lady John Vale" is John's wife, so indexing "JOHN VALE"
@@ -2883,12 +2898,14 @@ def get_exact_attribution_shift_repair(frozen_entries, response_entries, source_
     ok, _reason, ordered = index_head_check(frozen_entries, response_entries)
     if not ok or get_attribution_snapshot_digest(response_entries) is None:
         return unchanged
-    from speaker_identity import (get_normalized_speaker_label, get_speaker_label_index,
+    from speaker_identity import (get_alias_resolution_index,
+                                  get_normalized_speaker_label,
                                   resolve_speaker_label)
     source_digest = get_attribution_source_digest(source_text)
     if source_digest is None:
         return unchanged
-    alias_index = get_speaker_label_index(aliases.keys())
+    alias_index = get_alias_resolution_index(
+        aliases, set(established_names) | set(known_names))
     resolver_digest = get_attribution_snapshot_digest([
         sorted(set(established_names) | set(known_names)), aliases])
     proposed = copy.deepcopy(ordered)
@@ -3022,9 +3039,11 @@ def validate_attribution(frozen_entries, response_entries, source_text=None,
                 continue
             expected_speaker = tag_evidence.get(i - 1)
             if expected_speaker and speaker.upper() not in ("UNKNOWN", "NARRATOR", ""):
-                from speaker_identity import get_speaker_label_index, resolve_speaker_label
+                from speaker_identity import (get_alias_resolution_index,
+                                              resolve_speaker_label)
                 if alias_index is None:
-                    alias_index = get_speaker_label_index(aliases.keys())
+                    alias_index = get_alias_resolution_index(
+                        aliases, established_names)
                     established_pool = established_names | set(aliases.values())
                 canonical = _resolve_alias_canonical(speaker.upper(), aliases, alias_index)
                 expected_canonical = _resolve_alias_canonical(expected_speaker, aliases, alias_index)
