@@ -15,6 +15,11 @@ class EpubExtractionReport:
         self.omitted_rows = 0
         self.omitted_rows_by_kind = {}
         self.row_bytes_by_group = {'identity': 0, 'detail': 0}
+        # One recovery row per full ``(href, member)`` pair. Rows store the
+        # display form (fields may be shortened), so the untruncated pair is
+        # kept here: matching display strings would split a long href into two
+        # rows (the shortened row never equals the full argument).
+        self._resource_recovery_rows = {}
         # Set only when hidden omission actually applied to an included
         # resource, so a hidden-free or non-XHTML book keeps origin/main's
         # content_policy instead of claiming a policy it never exercised.
@@ -43,6 +48,48 @@ class EpubExtractionReport:
             self.rows.append(row)
             self.row_bytes += size
             self.row_bytes_by_group[group] += size
+
+    def apply_resource_recovery(self, *, context, href, member,
+                                reason='normalized_full_path', **values):
+        """Record one recovery row per ``(href, member)`` with its contexts.
+
+        The same archive member can be resolved from several places (a
+        navigation document that is also a spine entry, or a navigation target
+        that is also a spine chapter). One row with a ``contexts`` list keeps
+        consumer tallies from double-counting it while still naming every
+        context.
+
+        Merging is keyed by the *untruncated* ``(href, member)`` pair.
+        ``apply_row`` shortens strings for display, and comparing those
+        display values would miss the earlier row whenever an href is longer
+        than :data:`MAX_REPORT_FIELD_CHARS`; truncation must not decide
+        identity.
+        """
+        key = (href, member)
+        row = self._resource_recovery_rows.get(key)
+        if row is not None:
+            before = len(json.dumps(row, ensure_ascii=False).encode('utf-8')) + 2
+            contexts = row.setdefault('contexts', [])
+            if context not in contexts:
+                contexts.append(context)
+            for name, value in values.items():
+                if value is None or row.get(name) is not None:
+                    continue
+                if isinstance(value, str) and len(value) > MAX_REPORT_FIELD_CHARS:
+                    value = value[:MAX_REPORT_FIELD_CHARS]
+                    truncated = row.setdefault('truncated_fields', [])
+                    if name not in truncated:
+                        truncated.append(name)
+                row[name] = value
+            after = len(json.dumps(row, ensure_ascii=False).encode('utf-8')) + 2
+            self.row_bytes += after - before
+            self.row_bytes_by_group['detail'] += after - before
+            return
+        before_rows = len(self.rows)
+        self.apply_row('resource_recovery', contexts=[context], href=href,
+                       member=member, reason=reason, **values)
+        if len(self.rows) > before_rows:
+            self._resource_recovery_rows[key] = self.rows[-1]
 
     def get_report(self, text):
         content_policy = ('spine_order; style_script_title_not_spoken; '
