@@ -61,8 +61,8 @@ from core import (
 from lmstudio_settings import get_active_llm_config, get_current_status, get_effective_max_tokens
 from voice_manifest import get_adapter_id_alias_map, get_adapter_manifest_rows, get_resolved_adapter_id_mapping, validate_adapter_name
 from tts import (VERSION_OVERLAY_EXCLUDED, get_style_timeline_index, get_version_fields,
-                 get_voice_config_for_version, resolve_narrator_voice_config, validate_ensemble_members,
-                 voice_category, voice_is_set)
+                 get_voice_alias, get_voice_config_for_version, resolve_narrator_voice_config,
+                 validate_ensemble_members, voice_category, voice_is_set)
 from timeline_anchors import (TIMELINE_KEYS, TIMELINE_VIEW_FIELDS, ambiguous_uids, build_uid_index, delete_style_points,
                               canonical_point_payload,
                               get_anchor_uid, get_timeline_index_spelling, replace_style_point,
@@ -745,11 +745,11 @@ def get_voice_rows(script_data, voice_config):
         # Per-line gender/age from pass 2, only when the run asked for them, so
         # a book generated without the switch gets exactly the old rows.
         # Alias eligibility matches the canonical runtime
-        # (tts.get_resolved_speaker): only a non-blank string alias counts.
-        # A whitespace/non-string legacy value is ignored by the runtime, so
-        # it must not suppress persona states here either.
-        _effective_alias = entry_view.get("alias_of") or entry_view.get("alias")
-        _has_effective_alias = isinstance(_effective_alias, str) and bool(_effective_alias.strip())
+        # (tts.get_resolved_speaker): only an alias that normalizes to a
+        # non-empty label counts (tts.get_voice_alias), so a silent-only legacy
+        # value is ignored by both the runtime and this row.
+        _effective_alias = get_voice_alias(entry_view)
+        _has_effective_alias = _effective_alias is not None
         if name in state_targets and not _has_effective_alias:
             # Nullable contract: versions null/absent means no saved states.
             # A present non-object versions container (or a non-object saved
@@ -2324,10 +2324,10 @@ def _direct_source_asset(source_speaker, source_config):
             raise HTTPException(status_code=422, detail=(
                 f"Speaker '{source_speaker}' has malformed alias metadata (not text). "
                 "Restore the saved voice configuration before applying it."))
-    alias = source_config.get("alias_of") or source_config.get("alias")
-    if isinstance(alias, str) and alias.strip():
+    alias = get_voice_alias(source_config)
+    if alias is not None:
         raise HTTPException(status_code=422, detail=(
-            f"Speaker '{source_speaker}' is an alias of '{alias.strip()}'. "
+            f"Speaker '{source_speaker}' is an alias of '{alias}'. "
             "Choose a speaker with a direct base voice, then use its voice for the book."))
     if source_config.get("active_version"):
         raise HTTPException(status_code=422, detail=(
@@ -2445,13 +2445,13 @@ def _direct_source_asset(source_speaker, source_config):
 def _voice_asset_summary(config):
     data = config if isinstance(config, dict) else {}
     timeline = data.get("version_timeline")
-    # Effective-alias COMPARISON uses the canonical nonblank-string
-    # rule (DS3039): whitespace/non-string aliases are ignored by the
-    # runtime, so they must not read as an audible voice change here.
-    # The raw override-clearing disclosure in build_single_voice_proposal
-    # still inspects the stored keys directly; stored bytes are untouched.
-    _raw_alias = data.get("alias_of") or data.get("alias")
-    _effective_alias = _raw_alias if isinstance(_raw_alias, str) and _raw_alias.strip() else None
+    # Effective-alias COMPARISON uses the canonical runtime rule
+    # (tts.get_voice_alias, DS3039): a silent-only or non-string alias is
+    # ignored by the runtime, so it must not read as an audible voice change
+    # here either. The raw override-clearing disclosure in
+    # build_single_voice_proposal still inspects the stored keys directly;
+    # stored bytes are untouched.
+    _effective_alias = get_voice_alias(data)
     return {"type": data.get("type") or "custom", "voice": data.get("voice"),
             "ref_audio": data.get("ref_audio"), "ref_text": data.get("ref_text"),
             "adapter_id": data.get("adapter_id"), "adapter_path": data.get("adapter_path"),

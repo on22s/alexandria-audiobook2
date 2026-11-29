@@ -1313,9 +1313,10 @@ class SourceTagTests(unittest.TestCase):
         # adds rows for senora and signora, which were already listed.
         # The two decomposed rows pin that NFD input is refused; they do not
         # discriminate the NFC fold, because with the fold's NFC step removed
-        # they still key to the plain dona/fraulein that are also listed. The
-        # fold itself is pinned by the composed/decomposed DOÑA MARIA join in
-        # test_tag_carrying_the_extra_person_word_still_joins.
+        # they still key to the plain dona/fraulein that are also listed. NFC
+        # itself is pinned in test_speaker_identity by the kana and nukta
+        # lookups; #2460's composed/decomposed DOÑA MARIA join keys the same
+        # way without NFC, so that row does not pin it either.
         entry = [{'type': 'SPOKEN', 'text': 'Let us go,'}]
         source = '“Let us go,” said John Vale. Ben waited.'
         for label in (

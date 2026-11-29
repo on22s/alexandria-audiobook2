@@ -17,6 +17,8 @@ Limits
   precomposed accented letter to its NFD base. Vietnamese `ê`/`â`/`ă` and their
   stacked tone forms therefore merge with the plain letter too: `Lê`/`Le`,
   `Trần`/`Tran`, `Đặng`/`Đang` (`Đ`/`đ` keeps its stroke and does not fold).
+  The same rule folds Ukrainian `ї`/`і` onto `и` and Belarusian `ў` onto `у`,
+  which are separate letters rather than optional accents in those alphabets.
   Accented letters in every other script keep their key.
 - Roster pairs that already shared a key before #2378 (case, punctuation and
   spacing variants such as `Mrs Harville`/`Mrs. Harville`) still canonicalise
@@ -26,14 +28,19 @@ Limits
   main, and one review row still reports the fold-only collision. An entry
   whose main key names no group (a spelling only the fold joined) keeps its
   spelling and is reported instead of being silently rewritten.
-- `resolve_speaker_label` and `get_speaker_label_index` keep their pre-#2378
-  choice when two labels share one identity key: the sorted-first spelling
-  wins. They do not report or refuse the collision.
+- `resolve_speaker_label` resolves by main's pre-#2378 key first, so a pair
+  main already collapsed (case, punctuation, spacing) keeps main's
+  sorted-first spelling. The accent-folded key is used only when main's key
+  names no label, so a fold-only pair keeps the spelling that was asked for
+  (`JOSÉ` -> `JOSÉ`, `JOSE` -> `JOSE`). `get_speaker_label_index` still returns
+  one folded-key mapping with the sorted-first label for callers that look up a
+  folded key directly.
 - A legacy alias registry may spell one variant with and without an accent when
   the chain still has one target (`{"JOSÉ": "JOSE", "JOSE": "ALICE"}`). The
   graph keeps main's behaviour and resolves the chain; the redundant edge is
   reported as a row by `get_alias_identity_review_rows` instead of raising. Two
-  different targets for one folded identity are still refused.
+  different targets for one folded identity are now refused (a new fail-loud
+  refusal, because the fold is what makes the ambiguity visible).
 """
 
 import copy
@@ -42,9 +49,7 @@ import re
 import unicodedata
 from difflib import SequenceMatcher
 
-from silent_word_characters import (ZERO_WIDTH_JOINER,
-                                    map_word_boundaries_to_spaces,
-                                    remove_silent_word_characters)
+from silent_word_characters import remove_silent_word_characters
 
 
 MAX_ALIAS_COUNT = 10000
@@ -71,19 +76,30 @@ def get_validated_alias_map(value):
             raise ValueError(f"alias registry has conflicting targets for '{variant}'")
         groups.setdefault(_identity_key(variant), []).append((variant, canonical))
         result[variant] = canonical
-    # Two different identities under one folded key are refused exactly as
-    # before the accent fold. A pair that only the fold collapsed is different:
-    # a legacy registry may hold `{"JOSÉ": "JOSE", "JOSE": "ALICE"}`, which main
-    # read as one chain to ALICE. Keep that readable (both spellings resolve to
-    # the one target) and report the redundant edge as a review row instead of
-    # raising on a file main accepted (L2).
+    # Main's own conflict rule, per main-key group: two variants main already
+    # read as one name may not point at two different identities. This refuses
+    # `{"JOSE": "ALICE", "jose": "JOSE"}` (L1) and
+    # `{"JOSE": "ALICE", "jose": "JOSÉ", "JOSÉ": "ALICE"}` (L2) with main's
+    # exact message before the accent fold can soften either one.
+    main_groups = {}
+    for variant, canonical in result.items():
+        main_groups.setdefault(_main_identity_key(variant), []).append(
+            (variant, canonical))
+    for edges in main_groups.values():
+        if len({_main_identity_key(canonical) for _, canonical in edges}) > 1:
+            raise ValueError(
+                f"alias registry has conflicting normalized targets for '{edges[-1][0]}'")
+    # A pair that only the fold collapsed is different: a legacy registry may
+    # hold `{"JOSÉ": "JOSE", "JOSE": "ALICE"}`, which main read as one chain to
+    # ALICE. Keep that readable (both spellings resolve to the one target) and
+    # report the redundant edge as a review row instead of raising on a file
+    # main accepted. Two different targets for one folded identity
+    # (`{"JOSÉ": "ALICE", "JOSE": "BOB"}`) are now refused: the fold makes the
+    # ambiguity visible, so this is a new fail-loud refusal, not main's.
     for key, edges in groups.items():
         targets = {_identity_key(canonical) for _, canonical in edges}
         if len(targets) < 2:
             continue
-        if len({_main_identity_key(variant) for variant, _ in edges}) < 2:
-            raise ValueError(
-                f"alias registry has conflicting normalized targets for '{edges[-1][0]}'")
         if len(targets - {key}) > 1:
             raise ValueError(
                 f"alias registry has conflicting normalized targets for '{edges[0][0]}'")
@@ -145,20 +161,25 @@ def _is_invisible_speaker_character(char):
 
 
 def get_normalized_speaker_label(value):
-    # Remove silent characters BEFORE collapsing whitespace: a silent character
-    # between two spaces would otherwise survive the collapse as a lone " ".
-    # Map ZWSP to a space and drop ZWJ too so silent-only labels ("\u00ad",
-    # "\u200b", "\u200d", "\u2060") all normalize to "" under one rule (#2408).
-    cleaned = map_word_boundaries_to_spaces(
-        remove_silent_word_characters(str(value or ""))
-    ).replace(ZERO_WIDTH_JOINER, "")
-    normalized = " ".join(cleaned.split())
+    """Main's label normalization, plus one emptiness answer (#2408).
+
+    For a non-empty label the returned string is exactly what main returned:
+    soft hyphens and word joiners are deleted and whitespace runs collapse to
+    one space, but a ZWJ or ZWSP inside a real name is part of that name and is
+    kept byte for byte (Sinhala `ශ්‍රී`, Malayalam `അവന്‍`, Devanagari `क्‍ष`).
+    The invisible-character set is consulted only to decide emptiness: a label
+    made entirely of invisible characters, or of whitespace between them,
+    carries no speaker name (#2408, #2464 B2).
+    """
+    normalized = " ".join(remove_silent_word_characters(str(value or "")).split())
     # A label of characters that render as nothing - category Cf (ZWNJ, BOM,
     # bidi controls), Default_Ignorable Mn (VS16, CGJ) or a Hangul filler -
     # carries no name either. The one set above answers both classes, so an
-    # empty-looking label can never be looked up or canonicalised (N2, F4).
-    # An invisible character inside a real name is kept.
-    if normalized and all(_is_invisible_speaker_character(char) for char in normalized):
+    # empty-looking label can never be looked up or canonicalised. Whitespace
+    # between two invisible runs is skipped, or `"\ufe0f \ufe0f"` would pass as
+    # a name. An invisible character inside a real name is kept.
+    if all(char.isspace() or _is_invisible_speaker_character(char)
+           for char in normalized):
         return ""
     return normalized
 
@@ -560,8 +581,24 @@ def get_speaker_identity_key(value):
     return _identity_key(value)
 
 
+def get_main_speaker_identity_key(value):
+    """Public pre-#2378 identity fold, for callers outside this module (#2464 N8).
+
+    Main's own key, before the accent fold. `three_pass_generate` uses it to
+    split a fold-collapsed cast group back into main's groups; the alias graph
+    uses it to keep main's cycle refusal. Keep it in step with
+    `get_speaker_identity_key`; it is not persisted.
+    """
+    return _main_identity_key(value)
+
+
 def get_speaker_label_index(labels):
-    """Index normalized identities, retaining the sorted first matching label."""
+    """Index normalized identities, retaining the sorted first matching label.
+
+    The index is keyed by the accent-folded identity key, which is what callers
+    that look up `get_speaker_identity_key(name)` expect. `resolve_speaker_label`
+    adds main's key order on top for a query, without changing this mapping.
+    """
     index = {}
     for label in sorted(labels):
         key = _identity_key(label)
@@ -570,9 +607,35 @@ def get_speaker_label_index(labels):
     return index
 
 
+def _get_speaker_resolution_indexes(labels):
+    """Build the two ordered indexes behind `resolve_speaker_label`.
+
+    This is the order `stabilize_speaker_identities` already uses (one shared
+    rule, #2464 B1): main's pre-#2378 key answers first, so every pair main
+    matched resolves to exactly the spelling main chose - including the
+    sorted-first spelling for case/punctuation/spacing pairs. The folded key
+    answers only when main's key names nothing, which is a pair the #2378 fold
+    alone joined (`JOSÉ`/`JOSE`); the query then keeps its own spelling rather
+    than being pulled to the other one.
+    """
+    main_index, folded_index = {}, {}
+    for label in sorted(labels):
+        main_key = _main_identity_key(label)
+        if main_key:
+            main_index.setdefault(main_key, label)
+        folded_key = _identity_key(label)
+        if folded_key:
+            folded_index.setdefault(folded_key, label)
+    return main_index, folded_index
+
+
 def resolve_speaker_label(name, labels):
-    """Resolve a label using generation's NFC/casefold/word identity rules."""
-    return get_speaker_label_index(labels).get(_identity_key(name))
+    """Resolve a label using main's identity first, then the #2378 accent fold."""
+    main_index, folded_index = _get_speaker_resolution_indexes(labels)
+    found = main_index.get(_main_identity_key(name))
+    if found is None:
+        found = folded_index.get(_identity_key(name))
+    return found
 
 
 def _uncertain_candidates(speaker, canonicals, identity_keys=None):
