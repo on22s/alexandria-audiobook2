@@ -655,15 +655,27 @@ class SpanTest(unittest.TestCase):
                      spoken_spans(case, "paired_quotes")])
         # Rev3 finding 1: the same reproducers without a German/Polish prefix
         # are byte-identical to `main` too. `main` pairs the digit mark as the
-        # Polish closer and keeps the following text in the speech.
-        for body, expected in [
-                ('„Na 6“” powiedziała.', 'Na 6'),
-                ('„To ma 6“”. Dalej był tekst.', 'To ma 6')]:
+        # Polish closer and keeps the following text in the speech. Rev4 nit 4:
+        # the spans alone are inert, so assert the analyzer's regions and
+        # repairs here too; that makes this test kill the empty-gap mutant
+        # (`M_empty_gap`) on its own instead of relying on `test_pass_quality`.
+        for body, expected, spoken in [
+                ('„Na 6“” powiedziała.', 'Na 6', 'Na 6 powiedziała.'),
+                ('„To ma 6“”. Dalej był tekst.', 'To ma 6',
+                 'To ma 6. Dalej był tekst.')]:
             with self.subTest(bare=body):
                 self.assertEqual(
                     [expected],
                     [body[a:b] for a, b in
                      spoken_spans(body, "paired_quotes")])
+                analysis = analyze_outer_quote_regions(body)
+                self.assertEqual(
+                    [('SPOKEN', spoken)],
+                    [(row["type"], row["text"])
+                     for row in analysis["regions"]])
+                self.assertEqual(
+                    ["inferred_missing_close_quote"],
+                    [repair["code"] for repair in analysis["repairs"]])
 
     def test_is_inch_mark_has_one_answer_without_german_low_high(self):
         # L3 (#2463 r1): with no `„` in the text, `is_inch_mark` keeps main's
@@ -745,6 +757,31 @@ class SpanTest(unittest.TestCase):
             ('„Seite 6“ sagte er.“Komm“, sagte sie.',
              [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.'),
               ('SPOKEN', 'Komm, sagte sie.')]),
+            # Rev4 low 1: the opening quote can be glued to the sentence end
+            # (so it is the lookahead's target) and be followed by any amount
+            # of whitespace before the next word. A fixed window stopped one
+            # character short and still merged the narration.
+            ('„Seite 6“ sagte er.“ Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.'),
+              ('SPOKEN', 'Komm, sagte sie.')]),
+            ('„Seite 6“ sagte er.“  Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.'),
+              ('SPOKEN', 'Komm, sagte sie.')]),
+            ('„Seite 6“ sagte er.“\tKomm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.'),
+              ('SPOKEN', 'Komm, sagte sie.')]),
+            ('„Seite 6“ sagte er.“\nKomm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.'),
+              ('SPOKEN', 'Komm, sagte sie.')]),
+            ('„Seite 6“ sagte er!“ Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er!'),
+              ('SPOKEN', 'Komm, sagte sie.')]),
+            ('„Seite 6“ sagte er?“  Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er?'),
+              ('SPOKEN', 'Komm, sagte sie.')]),
+            ('„Seite 6“ sagte er…“\nKomm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er…'),
+              ('SPOKEN', 'Komm, sagte sie.')]),
         ]
         for source, expected in cases:
             with self.subTest(source=source):
@@ -774,6 +811,24 @@ class SpanTest(unittest.TestCase):
             ["inferred_missing_close_quote"],
             [repair["code"] for repair in
              analyze_outer_quote_regions(source)["repairs"]])
+
+    def test_an_empty_gap_before_a_later_closer_abstains_like_the_analyzer(self):
+        # Rev4 nit 3: the analyzer's digit-ended close abstains on an empty
+        # gap (`6“”`), but the shared classifier still called the mark an inch
+        # when the same paragraph held a later plain closer. The empty gap is
+        # the bare Polish `„…”` shape, so the classifier must abstain there
+        # too: the inch set stays empty and `main`'s ordinary pairing decides.
+        for source, expected in [
+                ('„Es ist 6“” breit“ sagte er.', ['Es ist 6']),
+                ('„Es ist 6“” und 8“ breit“ sagte er.', ['Es ist 6'])]:
+            with self.subTest(source=source):
+                _closes, _opens, inches = (
+                    dialogue_spans.classify_german_high_marks(source))
+                self.assertEqual(set(), inches)
+                self.assertEqual(
+                    expected,
+                    [source[a:b] for a, b in
+                     spoken_spans(source, "paired_quotes")])
 
     def test_the_paragraph_bound_is_used_only_by_the_inch_lookahead(self):
         # M02 (#2463 r1): re-adding the paragraph bound to `can_close_german`
