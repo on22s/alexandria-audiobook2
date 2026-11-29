@@ -227,7 +227,8 @@ class EpubReportUploadTests(unittest.IsolatedAsyncioTestCase):
 
 def _three_chapter_epub(*, navigation='epub3', rename=None, omit=(), extra_members=None,
                         spine_refs=None, extra_manifest='', nav_links=None,
-                        nav_in_spine=False, hrefs=None, duplicate_members=None):
+                        nav_in_spine=False, hrefs=None, duplicate_members=None,
+                        declare_ncx_toc=True, ncx_media_type='application/x-dtbncx+xml'):
     """Build a synthetic 3-chapter EPUB under OPS/ for #2324 and #2325 tests."""
     rename = dict(rename or {})
     hrefs = dict(hrefs or {})
@@ -251,7 +252,7 @@ def _three_chapter_epub(*, navigation='epub3', rename=None, omit=(), extra_membe
         nav_member = 'OPS/nav.xhtml'
         spine_toc = ''
     else:
-        nav_item = '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+        nav_item = f'<item id="ncx" href="toc.ncx" media-type="{ncx_media_type}"/>'
         nav_body = (
             '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>'
             + ''.join(
@@ -261,7 +262,7 @@ def _three_chapter_epub(*, navigation='epub3', rename=None, omit=(), extra_membe
             + '</navMap></ncx>'
         )
         nav_member = 'OPS/toc.ncx'
-        spine_toc = ' toc="ncx"'
+        spine_toc = ' toc="ncx"' if declare_ncx_toc else ''
     manifest_xml = (
         nav_item
         + f'<item id="one" href="{hrefs.get("one", "one.xhtml")}" media-type="application/xhtml+xml"/>'
@@ -382,6 +383,24 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
         for recovery in recoveries.values():
             self.assertEqual('normalized_full_path', recovery['reason'])
 
+    def test_epub2_ncx_fallback_tolerates_a_case_variant_media_type_without_toc_attribute(self):
+        # The EPUB 2 fallback scan is reached only when spine@toc is absent or
+        # names an unknown id. It must use the shared is_ncx_document rule, so
+        # a case-variant media type still supplies the table of contents.
+        raw = _three_chapter_epub(
+            navigation='epub2', declare_ncx_toc=False,
+            ncx_media_type='Application/X-DTBNCX+XML')
+        text, report = self.extract(raw)
+        self.assertEqual(self.extract(raw, False), text)
+        self.assertEqual(
+            'First Heading\n\nChapter one words.\n\n'
+            'Second Heading\n\nChapter two words.\n\n'
+            'Third Heading\n\nChapter three words.',
+            text)
+        sources = [(row['resource'], row['reason']) for row in report['rows']
+                   if row['kind'] == 'navigation_source']
+        self.assertIn(('OPS/toc.ncx', 'selected_epub2_navigation'), sources)
+
     def test_ambiguous_case_match_is_refused_naming_spine_href_and_candidates(self):
         raw = _three_chapter_epub(
             rename={'OPS/two.xhtml': 'OPS/Two.xhtml'},
@@ -464,6 +483,40 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
         self.assertEqual('non_html_resource', plate_row['reason'])
         self.assertFalse(any(row['kind'] == 'resource_recovery'
                              for row in report['rows']))
+
+    def test_non_text_item_declaring_nav_property_is_not_a_navigation_document(self):
+        # Only an (X)HTML document can be the EPUB 3 navigation document. A
+        # non-HTML item that also declares properties="nav" is not a table of
+        # contents: it follows the non-text spine exception, so an ambiguous
+        # or missing image still imports (as main did) and records the spine
+        # row under that exception.
+        cases = {
+            'ambiguous': {
+                'OPS/Plate.png': b'\x89PNG\r\n\x1a\nsynthetic',
+                'OPS/PLATE.png': b'\x89PNG\r\n\x1a\nsynthetic',
+            },
+            'missing': {},
+        }
+        for label, members in cases.items():
+            with self.subTest(case=label):
+                raw = _three_chapter_epub(
+                    extra_manifest=(
+                        '<item id="plate" href="plate.png" media-type="image/png" properties="nav"/>'),
+                    extra_members=members,
+                    spine_refs=['<itemref idref="one"/>', '<itemref idref="plate"/>',
+                                '<itemref idref="two"/>', '<itemref idref="three"/>'],
+                )
+                text, report = self.extract(raw)
+                self.assertEqual(self.extract(raw, False), text)
+                self.assertIn('Chapter one words.', text)
+                self.assertIn('Chapter two words.', text)
+                self.assertIn('Chapter three words.', text)
+                plate_row = next(row for row in report['rows']
+                                 if row['kind'] == 'spine' and row['item_id'] == 'plate')
+                self.assertEqual('OPS/plate.png', plate_row['resource'])
+                self.assertEqual('non_html_resource', plate_row['reason'])
+                self.assertFalse(any(row['kind'] == 'resource_recovery'
+                                     for row in report['rows']))
 
     def test_ambiguous_navigation_target_does_not_abort_an_intact_reading_order(self):
         raw = _three_chapter_epub(

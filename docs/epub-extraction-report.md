@@ -138,9 +138,11 @@ stop the import: a spine entry whose manifest media type is not an HTML type is
 never read, so extraction imports the book and records the entry as
 `non_html_resource` even when its archive member is missing or ambiguous, as it
 did before #2324/#2325. An EPUB 3 navigation document (`properties="nav"`)
-listed in the spine is a text spine resource: an ambiguous one refuses with its
-spine index (a missing one already does, above), because the reading order
-itself is in doubt.
+listed in the spine and carrying an HTML media type is a text spine resource: an
+ambiguous one refuses with its spine index (a missing one already does, above),
+because the reading order itself is in doubt. An item that declares
+`properties="nav"` with a non-HTML media type is not a navigation document: it
+follows the non-text exception above and imports.
 Read-aloud keeps refusing an ambiguous navigation target (it already failed
 those builds on main) and names it `navigation target`, not a spine index; an
 ambiguous EPUB 3 nav document or EPUB 2 NCX names `navigation document`.
