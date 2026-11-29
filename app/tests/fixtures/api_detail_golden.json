@@ -701,7 +701,7 @@
     "f\"Speaker '{source_speaker}' holds a Voice Design description, which would create a new voice. Choose a speaker whose saved asset is direct (custom, LoRA, clone or saved designed reference), then use its voice for the book.\"",
     "f\"Speaker '{source_speaker}' is a LoRA voice without an adapter identity. Choose a complete direct base asset, then use its voice for the book.\"",
     "f\"Speaker '{source_speaker}' is a clone voice without reference audio and text. Choose a complete direct base asset, then use its voice for the book.\"",
-    "f\"Speaker '{source_speaker}' is an alias of '{alias.strip()}'. Choose a speaker with a direct base voice, then use its voice for the book.\"",
+    "f\"Speaker '{source_speaker}' is an alias of '{alias}'. Choose a speaker with a direct base voice, then use its voice for the book.\"",
     "f\"Speaker '{source_speaker}' is an ensemble. Choose a speaker with one direct base voice, then use its voice for the book.\"",
     "f\"Speaker '{source_speaker}' is not in the active script.\"",
     "f\"Speaker '{source_speaker}' speaks with a selected version. Choose a speaker whose base voice is direct, then use its voice for the book.\"",
