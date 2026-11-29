@@ -1405,7 +1405,8 @@ def load_epub(path: str) -> str:
     except IndexError:
         # ebooklib's nav parser indexes an exact-`toc` XPath, so a valid
         # multi-token or toc-less nav crashes it (#2371). Retry through the
-        # tolerant reader; ordinary books keep the public read_epub path.
+        # tolerant reader, which suppresses IndexError only in _parse_nav.
+        # The retry still raises an IndexError from other reader steps.
         reader = _TolerantEpubReader(path)
         book = reader.load()
         reader.process()
