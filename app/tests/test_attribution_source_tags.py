@@ -1446,12 +1446,12 @@ class SourceTagTests(unittest.TestCase):
                 self.assertTrue(validate_attribution(
                     entry, [{'n': 0, 'speaker': label}],
                     source_text=source, known_names=roster)['passed'])
-        # The composed prediction and the decomposed tag evidence are the same
-        # identity only because the identity key runs NFC first. Removing that
-        # step keys the tag's DON\u0303A as "dona" while the prediction keeps
-        # "doña", so the identity words differ and the prefix/suffix comparison
-        # refuses the join; the word list is not what decides this row. The
-        # decomposed refusing rows above only pin that NFD input is refused.
+        # The composed prediction and the decomposed tag evidence are one
+        # identity through the accent fold: both key to "dona" (#2378). Before
+        # that fold the equality depended on the NFC step; without it the tag's
+        # DON\u0303A keyed as "dona" while the prediction kept "doña". The word
+        # list is not what decides this row. The decomposed refusing rows above
+        # only pin that NFD input is refused.
         self.assertTrue(validate_attribution(
             entry, [{'n': 0, 'speaker': 'DOÑA MARIA'}],
             source_text='“Let us go,” said Doña Maria. Ben waited.',

@@ -1851,9 +1851,10 @@ _MARRIED_WOMAN_TITLES = frozenset({"mrs"})
 #     measured PDNC rows. A bare tag resolves to the full roster label first,
 #     so the common "MLLE ANNE" against "said Anne." shape is saved before
 #     this check.
-# Accented and unaccented spellings are both listed because the identity fold
-# keeps the accent (NFC) and ASCII sources often type the plain spelling:
-# doña/dona and fräulein/fraulein are different identity keys.
+# Accented and unaccented spellings are both listed. The extra words reach
+# this set as identity keys, and #2378's accent fold keys doña/dona (also
+# fräulein/fraulein and señora/senora) to the plain spelling, so the accented
+# entries are redundant here (they no longer name a distinct key) but kept.
 # An extra title that only qualifies the SAME person is deliberately absent:
 # "MARQIS DE GRIERS" against a "De Griers" tag is measured and must keep
 # joining. Keys are compared through _get_title_key (casefold, trailing ".").
