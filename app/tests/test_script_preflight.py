@@ -1682,6 +1682,14 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         # whose only spelling fuses across it is not capacity, so two emitted
         # spellings cannot become a finding `origin/main` does not make.
         self.assertEqual([], self._duplicate_findings(entries, '"Now\u203dHere," he said.'))
+        # The reversed question mark and the Ethiopic full stop are sentence
+        # ends as well (gate 4 N2). Removing either from the set fuses
+        # `Now<mark>Here` into the key `nowhere`, credits the copy, and turns
+        # this clean faithful pair into a false block, so each is pinned here.
+        for mark in ("\u2e2e", "\u1362"):
+            with self.subTest(mark=hex(ord(mark))):
+                self.assertEqual([], self._duplicate_findings(
+                    entries, '"Now%sHere," he said.' % mark))
         # A paragraph break is never relaxed, even at a key offset where the
         # emitted line carries its own mark: "Mr." does not make two paragraphs
         # one line. If the break were credited, the one source copy would look
@@ -1771,6 +1779,61 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         self.assertEqual("blocking", findings[0]["severity"])
         self.assertEqual(1, findings[0]["details"]["source_occurrences"])
         self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_a_fused_run_relaxes_only_at_the_emitted_lines_own_mark_offset(self):
+        """Both halves of the gate-3 exception are load-bearing (gate 4 L-a).
+
+        The run may cross a sentence gap only where an emitted spelling of the
+        group carries its own mark at that same key offset, and only where the
+        gap holds a sentence end. Dropping either half leaves a behaviour
+        difference, so each case below fails if its half is removed.
+
+        Case 1 pins the offset. The source's "Stop." sits at key offset 4, but
+        neither emitted line has a mark there, so the second copy must not fuse.
+        `Stop. Nowhere.` and `Stop. No where.` are one real copy in two
+        spellings and block 1/2. Relaxing at any offset fuses the second copy,
+        raises capacity to 2, and makes the pair clean.
+
+        Case 2 pins the sentence-end requirement. Neither emitted spelling has a
+        sentence mark anywhere, so the source's `Ab. Cd-ef` and `Ab. Cdef` stay
+        two separate sentences. Treating any non-space gap as an emitted mark
+        lets the run fuse first across the periods and then across the commas,
+        credits one copy, and makes the clean pair here block 1/2.
+        """
+        cases = (
+            ('"Stop. Now here," she said. "Stop now. Here," he said.',
+             "Stop. Nowhere.", "Stop. No where."),
+            ('"Ab. Cd-ef," she said. "Ab. Cdef," he said.',
+             "Ab, cdef.", "Abcd, ef."),
+        )
+        for source, first, second in cases:
+            with self.subTest(source=source[1:40]):
+                findings = self._duplicate_findings(
+                    [_entry(first, "C0"), _entry(second, "C1"),
+                     _entry("she said."), _entry("he said.")], source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_a_coincidental_sentence_split_phrase_is_capacity(self):
+        """The accepted union over-credit crosses the line's own sentence mark.
+
+        The line is in the source once (`"Stop. Ab cd ef,"`). Two narration
+        sentences repeat `stop. Abcd-ef` - the same key across the line's own
+        sentence mark, so neither is a copy. The decided union counts them as
+        capacity, so the one copy plus the two coincidental phrases is three and
+        the three emissions fit. `origin/main` blocks 1/2. This is the accepted
+        L1 over-credit one separator class further (gate 4 L-b): the measured
+        effect on 11,309 injected real PDNC duplicates is zero, so it is pinned
+        as accepted behaviour, not changed.
+        """
+        source = ('"Stop. Ab cd ef," she said. He came to a stop. Abcd-ef rose. '
+                  'They came to a stop. Abcd-ef fell.')
+        entries = [_entry("Stop. Ab cd ef.", "C0"),
+                   _entry("Stop. Ab cd ef.", "C1"),
+                   _entry("Stop. Abcdef.", "C2"), _entry("she said.")]
+        self.assertEqual([], self._duplicate_findings(entries, source))
 
     def test_a_coincidental_separator_split_phrase_is_capacity(self):
         """A same-key phrase split by a comma is capacity, by decision (#2462 low L1).
