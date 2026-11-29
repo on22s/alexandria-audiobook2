@@ -477,9 +477,34 @@ def _boundary_insensitive_key(phrase):
     return "".join(_cf_as_space(phrase).split())
 
 
+# Terminal marks that end a sentence in the scripts the comparison key accepts.
+# A fused run of source words may not cross one: "Now. Here" is two sentences,
+# never the line "Nowhere", however the spelling key joins their words. The
+# ellipsis and the fullwidth, halfwidth, Devanagari and Arabic forms do not fold
+# to ASCII in the comparison view, so they are listed beside ".", "!" and "?".
+_SENTENCE_ENDS = frozenset(".!?\u2026\u3002\uff61\uff01\uff1f\u0964\u0965\u061f\u06d4")
+
+
+def _fused_run_gap_joins(gap):
+    """Whether two source words divided by `gap` may join one fused run.
+
+    The run must stay inside one source line and one sentence. The project's one
+    line definition, `_gap_is_one_paragraph`, is the line test: a soft wrap stays
+    one line, a blank line or U+2029 ends it. A sentence end in the gap stops the
+    run too. Every other separator - space, hyphen, dash, comma, a Cf character -
+    may join, because the spelling key itself already treats it as one separator
+    for the same line (#2462 gate B1).
+    """
+    return (_gap_is_one_paragraph(gap)
+            and _SENTENCE_ENDS.isdisjoint(gap))
+
+
 def _build_boundary_insensitive_matcher(source_text, *, comparison_text=None):
+    comparison = (comparison_text if comparison_text is not None
+                  else _comparison_text(source_text))
+    token_spans = []
     tokens, fusable = get_comparison_tokens_and_gaps(
-        source_text, comparison_text=comparison_text)
+        source_text, comparison_text=comparison, token_spans=token_spans)
     fused_parts = []
     start_to_index = {}
     end_to_index = {}
@@ -524,6 +549,12 @@ def _build_boundary_insensitive_matcher(source_text, *, comparison_text=None):
             else:
                 search_from = start + 1
 
+    # The matcher has already tokenized this source and classified every gap;
+    # the fused-run pass reuses that one walk instead of paying for a second.
+    # These attributes are the matcher's own analysis, never a caller value.
+    match_occurrences.source_comparison = comparison
+    match_occurrences.source_tokens = tokens
+    match_occurrences.source_token_spans = token_spans
     return match_occurrences
 
 
@@ -855,6 +886,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
     normalized_source_tokens = normalized_source_origins = None
     normalized_source_positions = None
     normalized_source_changed = False
+    source_run_gaps = normalized_source_joinable = None
     digit_words_unemitted = None
     number_line_view = None
 
@@ -973,16 +1005,87 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             or any(piece != token
                    for piece, token in zip(tokens, source_tokens)))
 
-    def claim_source_copies(phrase, tokens, positions, claimed, *, origins=None):
-        """Credit every contiguous, unclaimed occurrence of `phrase`; return the count.
+    def ensure_source_run_gaps():
+        """Whether the gap before each primary-key source token may join a run.
 
-        `positions` indexes the first word, `tokens` holds the words, and
-        `claimed` is the shared set of source positions already spent. With
-        `origins`, `tokens` is the normalized view and each word maps back to
-        its original token index, so an occurrence claims whole original
-        tokens and no copy is credited twice.
+        The fused-run pass credits a run of `source_tokens` whose concatenation
+        equals the group key, so it needs the gap between each pair of tokens -
+        which `source.split()` has thrown away. The comparison tokenizer is the
+        one definition of those gaps; a token list that does not line up with
+        `source_tokens` withholds the pass (the sentinel empty list) rather than
+        guess. Built lazily: only a group whose emissions exceed their capacity
+        reads it.
+        """
+        nonlocal source_run_gaps
+        if source_run_gaps is not None:
+            return
+        matcher = match_boundary_copies
+        if matcher is not None:
+            comparison = matcher.source_comparison
+            tokens = matcher.source_tokens
+            token_spans = matcher.source_token_spans
+        else:
+            comparison = source_comparison_text
+            if comparison is None:
+                comparison = _comparison_text(source_text)
+            token_spans = []
+            tokens, _fusable = get_comparison_tokens_and_gaps(
+                source_text, comparison_text=comparison,
+                token_spans=token_spans)
+        if tokens != source_tokens:
+            source_run_gaps = []
+            return
+        gaps = [True]
+        for (_, previous_stop), (start, _stop) in zip(token_spans, token_spans[1:]):
+            gaps.append(_fused_run_gap_joins(comparison[previous_stop:start]))
+        source_run_gaps = gaps
+
+    def ensure_normalized_source_joinable():
+        """Whether the gap before each normalized source word may join a run.
+
+        A word split out of one primary-key token is joined to its siblings by
+        the one Cf normalizer, so that boundary is joinable; across two original
+        tokens, every primary-key gap between them must be joinable. The list is
+        parallel to `normalized_source_tokens`, so the fused-run pass can stop at
+        a paragraph break or a sentence end (#2462 gate B1).
+        """
+        nonlocal normalized_source_joinable
+        if normalized_source_joinable is not None:
+            return
+        ensure_source_run_gaps()
+        if not source_run_gaps:
+            normalized_source_joinable = []
+            return
+        if not normalized_source_changed:
+            # Every normalized word is its original token, so the two gap
+            # lists line up one to one.
+            normalized_source_joinable = list(source_run_gaps)
+            return
+        joinable = [True]
+        for index in range(1, len(normalized_source_tokens)):
+            left = normalized_source_origins[index - 1]
+            right = normalized_source_origins[index]
+            if left == right:
+                joinable.append(True)
+            else:
+                joinable.append(all(source_run_gaps[gap]
+                                    for gap in range(left + 1, right + 1)))
+        normalized_source_joinable = joinable
+
+    def claim_source_copies(phrase, tokens, positions, claimed, *, origins=None):
+        """Credit every contiguous, unclaimed occurrence of `phrase`.
+
+        `positions` indexes the first word and `tokens` holds the words.
+        `claimed` is the shared set of source positions already spent; this call
+        reads it and does NOT modify it. Returns `(count, claimed_positions)`,
+        where `claimed_positions` is the set of positions this call credited, so
+        the caller merges them into `claimed` (Rule 17). With `origins`, `tokens`
+        is the normalized view and each word maps back to its original token
+        index, so an occurrence claims whole original tokens and no copy is
+        credited twice.
         """
         count = 0
+        credited = set()
         length = len(phrase)
         last = 0
         for start in positions.get(phrase[0], ()):
@@ -994,9 +1097,9 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             if any(index in claimed for index in span):
                 continue
             count += 1
-            claimed.update(span)
+            credited.update(span)
             last = stop
-        return count
+        return count, credited
 
     def expand_run(begin, stop, index, occurrence_start, occurrence_stop):
         """Render one occurrence through consecutive source tokens.
@@ -1870,17 +1973,66 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # and hyphen-separated copies, and skipping it would make the verdict
         # depend on which spelling variant was emitted (#2462).
         for phrase in raw_phrases:
-            capacity += claim_source_copies(
+            count, credited = claim_source_copies(
                 phrase, source_tokens, source_positions, claimed)
+            capacity += count
+            claimed.update(credited)
         ensure_normalized_source_tokens()
         for raw, normalized in zip(raw_phrases, normalized_phrases):
             # When neither side gained a word boundary, the normalized claim is
             # the raw claim again: skip it rather than scan the same positions.
             if not normalized_source_changed and normalized == raw:
                 continue
-            capacity += claim_source_copies(
+            count, credited = claim_source_copies(
                 normalized, normalized_source_tokens, normalized_source_positions,
                 claimed, origins=normalized_source_origins)
+            capacity += count
+            claimed.update(credited)
+        # THIRD PASS: a run of unclaimed source words that joins to the group
+        # key. The two claims above can only reach a copy whose word sequence
+        # equals some emitted spelling's words, and the boundary matcher only
+        # fuses across whitespace or ZWNJ. A copy split by a hyphen, dash or
+        # comma that EVERY emitted spelling fuses at that spot therefore sat in
+        # the group by key while no pass counted it, so two faithful mixed
+        # spellings were summed against a capacity of one (#2462 gate B1). The
+        # key's own definition of the line is the capacity definition here, so
+        # no third separator rule appears: one unclaimed run = one copy, and the
+        # shared `claimed` set means no copy is counted twice. A run may not
+        # cross a sentence end or a paragraph break, so "Now. Here" never
+        # becomes the line "Nowhere".
+        emitted_total = sum(output_counts[i] for i in group)
+        if emitted_total > capacity:
+            group_key = _boundary_insensitive_key(needles[group[0]])
+            key_length = len(group_key)
+            ensure_normalized_source_joinable()
+            if normalized_source_joinable:
+                normalized_tokens = normalized_source_tokens
+                normalized_origins = normalized_source_origins
+                starts = set()
+                for cut in range(1, key_length + 1):
+                    positions = normalized_source_positions.get(group_key[:cut])
+                    if positions:
+                        starts.update(positions)
+                for start in sorted(starts):
+                    length = len(normalized_tokens[start])
+                    stop = start + 1
+                    while length < key_length and stop < len(normalized_tokens):
+                        if not normalized_source_joinable[stop]:
+                            break
+                        piece = normalized_tokens[stop]
+                        if (length + len(piece) > key_length
+                                or not group_key.startswith(piece, length)):
+                            break
+                        length += len(piece)
+                        stop += 1
+                    if length != key_length:
+                        continue
+                    span = range(normalized_origins[start],
+                                 normalized_origins[stop - 1] + 1)
+                    if any(index in claimed for index in span):
+                        continue
+                    capacity += 1
+                    claimed.update(span)
         capacity_claimed = claimed
         if not capacity:
             # Neither a spelling-independent copy nor a contiguous primary-key
