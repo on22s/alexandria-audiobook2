@@ -843,19 +843,30 @@ def _is_unbroken(breaks, position, end):
 _german_high_mark_cache = (None, None)
 
 
-# A sentence end inside what would otherwise be a measurement, followed by
-# further words: `. “Komm`, `.“  Komm`, `.“\nKomm` and `.Komm` all end a
-# sentence and continue with a word. Whitespace and the next speech's opening
-# `“` between the punctuation and that word do not matter, and the shorter
-# `[.!?…]`-plus-whitespace form is not enough: a speech's own closing period
-# sits directly before its closer (`„Ein 6“ Brett.“`, `„Es ist 6“ breit.“`) and
-# is not a sentence break before the closer.
-_SENTENCE_BREAK_MIDSPEECH = re.compile(r"[.!?…]\s*[\"'”’“]?\s*\w")
-
-# The r6 rule counts ANY of these between the digit mark and the closer, not
-# only one followed by a word: a dash, bracket, parenthesis or second quote
-# after the sentence end must not hide it (rev6 Low 1).
+# The sentence-end characters. ONE constant for the whole rule: the guard and
+# the closer walk ask the same sentence-end question, so they share the
+# predicate below (rev7 Low 2, Rule 15).
 _SENTENCE_ENDS = ".!?…"
+# A comma, semicolon, colon or dash between the digit mark and the closer is a
+# clause boundary, not part of one speech (`„Seite 6“ sagte er, Komm“`), so the
+# guard abstains and keeps main's pairing (rev7 Low 1). A hyphen counts only
+# with whitespace on one side of it, so a compound (`Brett-Form`) does not.
+_CLAUSE_SEPARATORS = ",;:–—"
+
+
+def _final_run_start(text, start, end):
+    """-> index where the run of terminal punctuation and whitespace before `end` starts.
+
+    When `end` is the closer that ends the speech, that run is the speech's
+    own end (`„Ein 6“ Brett.“`, `„Es ist 6“ breit. “`): the closing period sits
+    directly before its closer, so it is not a sentence break before the
+    closer. The guard exempts it; the walk does not use this directly.
+    """
+    cut = end
+    while cut > start and (text[cut - 1] in _SENTENCE_ENDS
+                           or text[cut - 1].isspace()):
+        cut -= 1
+    return cut
 
 
 def _sentence_end_outside_the_final_run(text, start, end):
@@ -868,12 +879,55 @@ def _sentence_end_outside_the_final_run(text, start, end):
     dropped an opener for, whatever character follows the punctuation. The
     r5 regex needed a word after it, so a dash, bracket, parenthesis or a
     second quote defeated the guard (rev6 Low 1).
+
+    Bounded scans, no slice copy: `str.find` runs in C over `[start, cut)`,
+    where `text[start:cut]` copied the gap per digit-adjacent `“` (rev7
+    nit 7).
     """
-    cut = end
-    while cut > start and (text[cut - 1] in _SENTENCE_ENDS
-                           or text[cut - 1].isspace()):
-        cut -= 1
-    return any(char in _SENTENCE_ENDS for char in text[start:cut])
+    cut = _final_run_start(text, start, end)
+    for char in _SENTENCE_ENDS:
+        if text.find(char, start, cut) != -1:
+            return True
+    return False
+
+
+def _clause_separator_outside_the_final_run(text, start, end):
+    """Is a clause separator in `text[start:end]` other than the final run?
+
+    `,`, `;`, `:` and the en and em dash put narration and a sentence boundary
+    between the digit mark and the closer; a hyphen does the same when
+    whitespace stands on one side of it. Either way the gap is not one
+    speech, so the inch reading abstains and keeps main's pairing
+    (`„Seite 6“ sagte er, Komm“`, rev7 Low 1). The final run is exempt exactly
+    as for the sentence-end scan; the scan is bounded and copies nothing.
+    """
+    cut = _final_run_start(text, start, end)
+    for char in _CLAUSE_SEPARATORS:
+        if text.find(char, start, cut) != -1:
+            return True
+    hyphen = text.find("-", start, cut)
+    while hyphen != -1:
+        if ((hyphen > start and text[hyphen - 1].isspace())
+                or (hyphen + 1 < end and text[hyphen + 1].isspace())):
+            return True
+        hyphen = text.find("-", hyphen + 1, cut)
+    return False
+
+
+# `\w`, the same class `_has_word_character` documents, compiled once.
+_WORD_CHARACTER = re.compile(r"\w")
+
+
+def _has_word_character(text, start, end):
+    """Does `text[start:end]` hold a character a regex `\w` would match?
+
+    A gap with no word character at all (`„Seite 6“:“`, `„Seite 6“,“`,
+    `„Es ist 6““`) is not one speech holding a measurement, so the inch
+    reading abstains and keeps main's pairing (rev7 Low 1). Scanned over the
+    whole gap: the final run holds no word character, so the answer is the
+    same with or without the exemption. A bounded regex search: no copy.
+    """
+    return _WORD_CHARACTER.search(text, start, end) is not None
 
 
 def classify_german_high_marks(text):
@@ -905,6 +959,15 @@ def classify_german_high_marks(text):
         that ends the speech itself sits in the terminal run directly before
         its closer (`„Ein 6“ Brett.“ Dann …`) and is exempt, so a real inch
         mark is kept.
+
+        A clause separator in the same gap (`,`, `;`, `:`, the en or em
+        dash, or a hyphen with whitespace on one side) suppresses the inch
+        reading too, as does a gap that holds no word character at all
+        (`„Seite 6“ sagte er, Komm“`, `„Seite 6“:“`, `„Seite 6“,“`,
+        `„Es ist 6““`): the gap is narration the source dropped an opener
+        for, so `main`'s pairing is kept (rev7 Low 1). A real inch followed
+        by a comma (`„Ein 6“ Brett, sagte er.“`) loses the inch exactly as
+        `main` does; that is accepted and listed in the Limits.
 
         An empty gap before the next `”` (`„Es ist 6“”`) is the bare Polish
         `„…”` shape, so the mark is never an inch there either and `main`'s
@@ -1002,6 +1065,21 @@ def classify_german_high_marks(text):
         found = bisect_left(candidates, after_index)
         return quotes[candidates[found]] if found < len(candidates) else None
 
+    def last_later_in_seg(table, pos, after_index):
+        candidates = table.get((para_of(pos), bisect_right(de_openers, pos)), ())
+        return (quotes[candidates[-1]]
+                if candidates and candidates[-1] >= after_index else None)
+
+    # A nested quote opened between the digit mark and the closer (`… sagte
+    # er “Komm.“ …`) is not part of the measured speech: an inch reading that
+    # spans it swallows that quote into SPOKEN (rev7: keep the head/main
+    # reading there). Only the shape matters, not which convention pairs it.
+    nested_openers = sorted(pos for pos in quotes if _is_opener_shaped(text, pos))
+
+    def holds_nested_opener(pos, end):
+        index = bisect_right(nested_openers, pos)
+        return index < len(nested_openers) and nested_openers[index] < end
+
     def closer_ending_speech(pos, target):
         """-> the closer that ends the speech `pos`'s inch mark continues.
 
@@ -1010,15 +1088,32 @@ def classify_german_high_marks(text):
         quote (`„Seite 6“ sagte er.“ Komm“, …`: the re-opened `Komm` closes
         later), so the speech's real end is that later closer. When a
         sentence ends after the nearer closer (`„Ein 6“ Brett.“ Dann sagte
-        er. Komm“ …`) the later mark belongs to another sentence: the nearer
-        closer ends this speech, exactly as on the rev4 head.
+        er. Komm“ …`, whatever separator follows the sentence) the later mark
+        belongs to another sentence: the nearer closer ends this speech,
+        exactly as on the rev4 head.
+
+        The question is the guard's, asked with the same predicate: the range
+        ends at `later + 1`, because the terminal run directly before a
+        candidate closer is text between the two closers here, not the end of
+        the speech the inch mark continues, and the final-run exemption must
+        not hide it (rev7 Low 2).
         """
         after = bisect_right(quotes, target)
+        # Fast path: every step below only asks whether a sentence end lies
+        # before the next closer. With none before the LAST closer in the
+        # segment, no step can stop, so the speech ends there. Without it a
+        # paragraph with thousands of closers and no sentence end walks them
+        # one by one for every digit mark (measured quadratic).
+        last = last_later_in_seg(any_closers_by_seg, pos, after)
+        if last is None:
+            return target
+        if not _sentence_end_outside_the_final_run(text, target + 1, last + 1):
+            return last
         while True:
             later = first_later_in_seg(any_closers_by_seg, pos, after)
             if later is None:
                 return target
-            if _SENTENCE_BREAK_MIDSPEECH.search(text[target + 1:later]):
+            if _sentence_end_outside_the_final_run(text, target + 1, later + 1):
                 return target
             target = later
             after = bisect_right(quotes, target)
@@ -1031,8 +1126,10 @@ def classify_german_high_marks(text):
         paragraph, apart from the run of terminal punctuation and whitespace
         that sits directly before that closer. Whitespace, quote marks and the
         shape of that closer do not matter, and neither does what follows the
-        sentence end (a dash, bracket, parenthesis or a second quote).
-        Every other case abstains and keeps main's pairing.
+        sentence end (a dash, bracket, parenthesis or a second quote). No
+        clause separator may lie in the gap either, and the gap must hold at
+        least one word character. Every other case abstains and keeps main's
+        pairing.
         """
         target = first_later_in_seg(plain_closers_by_seg, pos, after)
         if target is None:
@@ -1042,10 +1139,13 @@ def classify_german_high_marks(text):
         if target is None:
             return None
         end = closer_ending_speech(pos, target)
-        if _sentence_end_outside_the_final_run(text, pos + 1, end):
-            # A sentence ended before the closer (whatever follows it): this
-            # is narration the source dropped an opener for, not a
-            # measurement. main closes here.
+        if (_sentence_end_outside_the_final_run(text, pos + 1, end)
+                or _clause_separator_outside_the_final_run(text, pos + 1, end)
+                or not _has_word_character(text, pos + 1, end)
+                or holds_nested_opener(pos, end)):
+            # A sentence ended, a clause separator followed, the gap holds no
+            # word at all, or a nested quote opened before the closer: this is
+            # not one measured speech. main closes here.
             return None
         return target
 
