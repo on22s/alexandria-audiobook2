@@ -607,26 +607,29 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
                     [document['path'] for document in bundle[4]])
                 self.assertEqual([], bundle[5]['toc'])
                 self.assertEqual([], get_ncx_points(raw, manifest, bundle[0]))
-                # ebooklib's loader needs the rootfile media type that the
-                # shared fixture omits; gate 2 built the same shape.
-                loadable = _put_member(
-                    raw, 'META-INF/container.xml',
-                    b'<?xml version="1.0"?><container version="1.0" '
-                    b'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
-                    b'<rootfiles><rootfile full-path="OEBPS/content.opf" '
-                    b'media-type="application/oebps-package+xml"/>'
-                    b'</rootfiles></container>')
-                path = Path(tmp) / 'book.epub'
-                path.write_bytes(loadable)
-                try:
-                    loaded = alignment.load_epub(str(path))
-                except IndexError:
-                    # ebooklib cannot index these nav bytes on head or
-                    # origin/main (gate 2 table); it is not this PR's refusal.
-                    loaded = ''
-                self.assertNotIn('\x00', loaded)
-                if label == 'nav-nul':
-                    self.assertIn('Hello synthetic world.', loaded)
+                if alignment.EPUB_AVAILABLE:
+                    # load_epub needs ebooklib. The qwen-readalong workflow
+                    # installs none, while the unit shards and the local run do,
+                    # so the parity assertion runs wherever the reader can.
+                    loadable = _put_member(
+                        raw, 'META-INF/container.xml',
+                        b'<?xml version="1.0"?><container version="1.0" '
+                        b'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                        b'<rootfiles><rootfile full-path="OEBPS/content.opf" '
+                        b'media-type="application/oebps-package+xml"/>'
+                        b'</rootfiles></container>')
+                    path = Path(tmp) / 'book.epub'
+                    path.write_bytes(loadable)
+                    try:
+                        loaded = alignment.load_epub(str(path))
+                    except IndexError:
+                        # ebooklib cannot index these nav bytes on head or
+                        # origin/main (gate 2 table); it is not this PR's
+                        # refusal.
+                        loaded = ''
+                    self.assertNotIn('\x00', loaded)
+                    if label == 'nav-nul':
+                        self.assertIn('Hello synthetic world.', loaded)
 
     def test_an_in_spine_ncx_is_advisory_and_never_refuses_the_book(self):
         # Review 8 LOW-1: an NCX is never a text chapter, so an NCX in the
