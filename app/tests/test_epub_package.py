@@ -101,6 +101,72 @@ class EpubPackageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'unknown encoding'):
                     get_epub_package(archive)
 
+    def test_utf32_container_and_opf_are_refused_by_name(self):
+        # L1 rev1: the package readers share the one UTF-32 decision, so a
+        # UTF-32 container or OPF is named as UTF-32, not reported as a bare
+        # Expat parse error (#2448).
+        container = ('<container xmlns="urn:oasis:names:tc:opendocument:'
+                     'xmlns:container"><rootfiles><rootfile full-path="book.opf"/>'
+                     '</rootfiles></container>')
+        with self.assertRaisesRegex(
+                ValueError, r'UTF-32.*META-INF/container\.xml'), \
+                self.archive(container=container.encode('utf-32')) as archive:
+            get_epub_package(archive)
+        with self.assertRaisesRegex(
+                ValueError, r'UTF-32.*book\.opf'), \
+                self.archive('<package/>'.encode('utf-32')) as archive:
+            get_epub_package(archive)
+
+    def test_a_stylesheet_pi_before_the_declaration_is_a_named_refusal(self):
+        # #2452 N1 / review 3 N5: a real declaration after a PI is malformed
+        # XML. Expat's XML_ERROR_XML_DECL is mapped to the named refusal, not a
+        # bare ParseError; the PI's bogus encoding is not what decides it.
+        self._assert_misplaced_declaration_refused('<?xml-stylesheet type="text/xsl" '
+                                                   'href="s.xsl" encoding="idna"?>')
+
+    def test_a_comment_before_the_declaration_is_a_named_refusal(self):
+        # Review 3 N5: Expat code 17 also covers a declaration after a comment,
+        # so the message must name the position, not an unknown encoding.
+        self._assert_misplaced_declaration_refused('<!--lead-->')
+
+    def test_a_doctype_before_the_declaration_is_a_named_refusal(self):
+        # Review 3 N5: and after a DOCTYPE.
+        self._assert_misplaced_declaration_refused('<!DOCTYPE html>')
+
+    def _assert_misplaced_declaration_refused(self, leading):
+        for declaration in ('<?xml version="1.0" encoding="utf-8"?>',
+                            '<?xml version="1.0" encoding="idna"?>'):
+            container = (leading + declaration +
+                         '<container xmlns="urn:oasis:names:tc:opendocument:'
+                         'xmlns:container"><rootfiles><rootfile '
+                         'full-path="book.opf"/></rootfiles></container>')
+            with self.subTest(site='container', leading=leading,
+                              declaration=declaration), \
+                    self.archive(container=container) as archive:
+                with self.assertRaisesRegex(
+                        ValueError,
+                        'XML declaration is not at the start of the document'):
+                    get_epub_package(archive)
+            with self.subTest(site='opf', leading=leading,
+                              declaration=declaration), \
+                    self.archive(leading + declaration + '<package/>') as archive:
+                with self.assertRaisesRegex(
+                        ValueError,
+                        'XML declaration is not at the start of the document'):
+                    get_epub_package(archive)
+
+    def test_a_stylesheet_pi_without_a_declaration_is_not_refused(self):
+        # Guard the #2452 fix from overreach: a PI alone is not the XML
+        # declaration, so its encoding pseudo-attribute cannot refuse a
+        # well-formed package.
+        pi = ('<?xml-stylesheet type="text/xsl" href="s.xsl" '
+              'encoding="idna"?>')
+        container = (pi + '<container xmlns="urn:oasis:names:tc:opendocument:'
+                     'xmlns:container"><rootfiles><rootfile '
+                     'full-path="book.opf"/></rootfiles></container>')
+        with self.archive(container=container) as archive:
+            self.assertEqual('book.opf', get_epub_package(archive)[0])
+
     def test_a_utf16_document_with_a_python_only_declaration_is_refused(self):
         # The declaration bytes are UTF-16, so only a prolog decoded with the
         # BOM/signature encoding can name the codec; the same shared decision
@@ -399,13 +465,26 @@ class EpubResourceResolverTests(unittest.TestCase):
         self.assertEqual(('Meta-Inf/Container.XML', False),
                          resolver.resolve('Meta-Inf/Container.XML'))
 
-    def test_reserved_ocf_exclusion_needs_the_package_path(self):
-        # ``mimetype`` and ``META-INF/`` are always reserved; the OPF needs the
-        # container's rootfile, which every production site passes.
-        resolver = EpubResourceResolver(['content.opf', 'mimetype'])
+    def test_reserved_ocf_package_document_is_never_recovered(self):
+        # The OPF half of the reserved-member guard is unconditional: a caller
+        # that supplies only ``declared_paths`` still cannot recover the
+        # package document, whatever case the missing item declared. Exact
+        # references to it remain readable because ``resolve`` checks the exact
+        # name first.
+        resolver = EpubResourceResolver(
+            ['OPS/content.opf', 'mimetype', 'OPS/one.xhtml'],
+            declared_paths=['OPS/one.xhtml', 'OPS/CONTENT.OPF'])
         self.assertEqual((None, False), resolver.resolve('MIMETYPE'))
-        self.assertEqual(('content.opf', True),
-                         resolver.resolve('Content.opf'))
+        self.assertEqual((None, False),
+                         resolver.resolve('OPS/CONTENT.OPF'))
+        self.assertEqual((None, False),
+                         resolver.resolve('opS/Content.opf'))
+        self.assertEqual(('OPS/content.opf', False),
+                         resolver.resolve('OPS/content.opf'))
+        # A case variant of a package document outside the manifest is not
+        # recovered either, even with no package path and no declarations.
+        bare = EpubResourceResolver(['content.opf'])
+        self.assertEqual((None, False), bare.resolve('Content.opf'))
 
 
 if __name__ == '__main__':
