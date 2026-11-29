@@ -20,9 +20,12 @@ Limits
   Accented letters in every other script keep their key.
 - Roster pairs that already shared a key before #2378 (case, punctuation and
   spacing variants such as `Mrs Harville`/`Mrs. Harville`) still canonicalise
-  onto the first roster spelling exactly as they did. Only a pair the accent
-  fold newly collapsed makes `stabilize_speaker_identities` abstain and report
-  the collision.
+  onto the first roster spelling exactly as they did. A key the accent fold
+  newly collapsed is split by main's key first: each group keeps main's own
+  first-match canonical, so a matching entry is canonicalised exactly as on
+  main, and one review row still reports the fold-only collision. An entry
+  whose main key names no group (a spelling only the fold joined) keeps its
+  spelling and is reported instead of being silently rewritten.
 - `resolve_speaker_label` and `get_speaker_label_index` keep their pre-#2378
   choice when two labels share one identity key: the sorted-first spelling
   wins. They do not report or refuse the collision.
@@ -113,6 +116,34 @@ def get_alias_identity_review_rows(value):
     return rows
 
 
+# Characters that render as nothing, so a label made only of them carries no
+# speaker name. This is one explicit set (Rule 15), the union of:
+# - Unicode 13.0 Default_Ignorable_Code_Point: variation selectors (VS16
+#   U+FE0F), CGJ U+034F, the Hangul fillers, tag characters and the reserved
+#   ignorable range; and
+# - every category-Cf character. The Arabic number signs (U+0600-U+0605,
+#   U+06DD) and bidi controls are Cf but not Default_Ignorable, and a Cf-only
+#   label was already empty before this set (N2), so they stay empty.
+# Punctuation is deliberately absent: "-" or "..." is a label the review flow
+# must still see, never an invisible name.
+_INVISIBLE_SPEAKER_RANGES = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x0600, 0x0605), (0x061C, 0x061C),
+    (0x06DD, 0x06DD), (0x070F, 0x070F), (0x08E2, 0x08E2), (0x115F, 0x1160),
+    (0x17B4, 0x17B5), (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E),
+    (0x2060, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0), (0xFFF0, 0xFFFB), (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD), (0x13430, 0x13438), (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+)
+
+
+def _is_invisible_speaker_character(char):
+    """True for a character that renders as nothing (see the range set)."""
+    codepoint = ord(char)
+    return any(start <= codepoint <= end
+               for start, end in _INVISIBLE_SPEAKER_RANGES)
+
+
 def get_normalized_speaker_label(value):
     # Remove silent characters BEFORE collapsing whitespace: a silent character
     # between two spaces would otherwise survive the collapse as a lone " ".
@@ -122,11 +153,12 @@ def get_normalized_speaker_label(value):
         remove_silent_word_characters(str(value or ""))
     ).replace(ZERO_WIDTH_JOINER, "")
     normalized = " ".join(cleaned.split())
-    # A label of format characters only (ZWNJ, BOM, bidi controls, ...) carries
-    # no name either: category Cf is a display hint, never a letter. This is
-    # the same emptiness answer as whitespace, so an empty-looking label can
-    # never be looked up or canonicalised (N2). Cf inside a real name is kept.
-    if normalized and all(unicodedata.category(char) == "Cf" for char in normalized):
+    # A label of characters that render as nothing - category Cf (ZWNJ, BOM,
+    # bidi controls), Default_Ignorable Mn (VS16, CGJ) or a Hangul filler -
+    # carries no name either. The one set above answers both classes, so an
+    # empty-looking label can never be looked up or canonicalised (N2, F4).
+    # An invisible character inside a real name is kept.
+    if normalized and all(_is_invisible_speaker_character(char) for char in normalized):
         return ""
     return normalized
 
@@ -150,15 +182,24 @@ def stabilize_speaker_identities(entries, established_speakers=None):
             key = _identity_key(value)
             canonical_keys[value] = key
             roster_by_key.setdefault(key, []).append(value)
-    # Two distinct roster labels sharing one non-empty identity key are only
-    # ambiguous when the #2378 accent fold is what collapsed them. Pairs main
+    # Two distinct roster labels sharing one non-empty identity key are only a
+    # collision when the #2378 accent fold is what joined them. Pairs main
     # already collapsed (case, punctuation, spacing; `Mrs Harville`/`Mrs.
-    # Harville`) keep main's first-match canonicalisation (#2464 H1).
-    ambiguous_roster_keys = set()
+    # Harville`) keep main's first-match canonicalisation (#2464 H1). For a key
+    # the fold newly joined, split its spellings by main's own key first: each
+    # group still carries main's first-match canonical, so an entry matching one
+    # group canonicalises exactly as on main, and the fold-only collision is
+    # reported below (#2464 F1).
+    fold_collided_groups = {}
+    main_identity_index = {}
     for key, values in roster_by_key.items():
-        if (key and len(values) > 1
-                and len({_main_identity_key(value) for value in values}) > 1):
-            ambiguous_roster_keys.add(key)
+        groups = {}
+        for value in values:
+            groups.setdefault(_main_identity_key(value), []).append(value)
+        if key and len(groups) > 1:
+            fold_collided_groups[key] = groups
+            for group in groups.values():
+                main_identity_index.setdefault(_main_identity_key(group[0]), group[0])
         else:
             identity_index[key] = values[0]
 
@@ -167,7 +208,7 @@ def stabilize_speaker_identities(entries, established_speakers=None):
     # time it finishes the better-formed spelling may have vanished - which is
     # exactly how `RUDEUS` disappeared behind `R UDEUS`.
     seen = []
-    reported_ambiguous_keys = set()
+    reported_fold_keys = set()
     for index, entry in enumerate(repaired, 1):
         if not isinstance(entry, dict):
             continue
@@ -178,31 +219,49 @@ def stabilize_speaker_identities(entries, established_speakers=None):
         stripped = get_normalized_speaker_label(original)
         if stripped:
             seen.append(stripped)
+        key = _identity_key(stripped) if stripped else ""
+        fold_collision = bool(key) and key in fold_collided_groups
         # An empty-looking label is never looked up or canonicalised, not even
         # against a punctuation-only label whose `_identity_key` is also "".
-        exact = identity_index.get(_identity_key(stripped)) if stripped else None
+        if not stripped:
+            exact = None
+        elif fold_collision:
+            # Main's key names the group its canonicalisation targeted. An entry
+            # whose main key names no roster group is a spelling only the fold
+            # joined, so it keeps its spelling and is reported below.
+            exact = main_identity_index.get(_main_identity_key(stripped))
+        else:
+            exact = identity_index.get(key)
         if exact:
             canonical = exact
         else:
             canonical = stripped
             if canonical:
                 key = _identity_key(canonical)
-                others = ([c for c in canonicals if c != canonical]
-                          if key in ambiguous_roster_keys else canonicals)
-                candidates = _uncertain_candidates(canonical, others, canonical_keys)
-                # One record per colliding key, not one per line carrying it:
-                # a chunk repeating the same pair must not duplicate the row.
-                if candidates and (key not in ambiguous_roster_keys
-                                   or key not in reported_ambiguous_keys):
-                    review.append({"entry_number": index, "speaker": canonical,
-                                   "candidates": candidates})
-                    if key in ambiguous_roster_keys:
-                        reported_ambiguous_keys.add(key)
+                if key not in fold_collided_groups:
+                    candidates = _uncertain_candidates(canonical, canonicals,
+                                                       canonical_keys)
+                    if candidates:
+                        review.append({"entry_number": index, "speaker": canonical,
+                                       "candidates": candidates})
                 if canonical not in canonical_keys:
                     canonicals.append(canonical)
                     canonical_keys[canonical] = key
-                if key not in ambiguous_roster_keys:
+                if key not in fold_collided_groups:
                     identity_index.setdefault(key, canonical)
+        # One record per colliding key, not one per line carrying it: a chunk
+        # repeating the same pair must not duplicate the row. The row names the
+        # other main-key groups of this folded key, so it still reports a pair
+        # whose entry was canonicalised exactly as main did (F1).
+        if fold_collision and key not in reported_fold_keys:
+            reported_fold_keys.add(key)
+            own_main_key = _main_identity_key(stripped)
+            candidates = [
+                {"speaker": group[0], "similarity": 1.0}
+                for main_key, group in sorted(fold_collided_groups[key].items())
+                if main_key != own_main_key]
+            review.append({"entry_number": index, "speaker": canonical,
+                           "candidates": candidates})
         if canonical and canonical != original:
             entry["speaker"] = canonical
             changes.append({"type": "speaker_identity", "entry_number": index,
@@ -488,9 +547,10 @@ def _identity_key(value):
 def _main_identity_key(value):
     """The key main produced before #2378: the same fold minus the accent one.
 
-    `stabilize_speaker_identities` uses it only to tell a roster pair the accent
-    fold newly collapsed from a pair main already collapsed (case, spacing,
-    punctuation). Keep it in step with `_identity_key`; it is not persisted.
+    `stabilize_speaker_identities` uses it to split a folded roster key back
+    into main's own canonicalisation groups, `get_cast_from_data` to report only
+    the duplicates the fold newly created, and the alias graph to keep main's
+    cycle refusal. Keep it in step with `_identity_key`; it is not persisted.
     """
     return _identity_key_impl(value, fold_optional_accents=False)
 
@@ -576,13 +636,16 @@ def is_speaker_merge_allowed(variant, canonical):
 def _get_alias_roots(mapping, *, allowed_edge=None):
     """Return terminal labels and variants whose paths reach a cycle.
 
-    With allowed_edge, traversal stops at an edge it refuses and reports that
-    edge's canonical as the terminal label. Callers that pass no predicate keep
-    the permissive legacy read behaviour.
+    Variants are indexed by main's key, not the accent-folded key: a two-edge
+    loop between two spellings of one accent identity (`{"JOSÉ": "JOSE",
+    "JOSE": "JOSÉ"}`) is the cycle main refused, and the fold must not hide it
+    (#2464 F3). With allowed_edge, traversal stops at an edge it refuses and
+    reports that edge's canonical as the terminal label. Callers that pass no
+    predicate keep the permissive legacy read behaviour.
     """
     index = {}
     for variant in sorted(mapping):
-        index.setdefault(_identity_key(variant), variant)
+        index.setdefault(_main_identity_key(variant), variant)
     roots, cyclic = {}, set()
     for variant in mapping:
         current, seen = variant, set()
@@ -595,7 +658,7 @@ def _get_alias_roots(mapping, *, allowed_edge=None):
                 break
             seen.add(current)
             canonical = mapping[current]
-            following = index.get(_identity_key(canonical))
+            following = index.get(_main_identity_key(canonical))
             terminal = following if following is not None else canonical
             if allowed_edge is not None and not allowed_edge(current, terminal):
                 roots.update((alias, terminal) for alias in seen)
@@ -646,8 +709,10 @@ def get_resolved_speaker_merge_map(mapping):
     for variant in sorted(cyclic):
         print(f"  [skip] alias cycle reached from '{variant}'")
     index = {}
+    # Same identity as `_get_alias_roots`: main's key, so an accent-spelled
+    # variant follows the pair main resolved (F3).
     for variant in sorted(mapping):
-        index.setdefault(_identity_key(variant), variant)
+        index.setdefault(_main_identity_key(variant), variant)
     resolved = {}
     for variant in mapping:
         if variant in cyclic:
@@ -658,7 +723,7 @@ def get_resolved_speaker_merge_map(mapping):
             if not is_speaker_merge_allowed(current, canonical):
                 break
             target = canonical
-            following = index.get(_identity_key(canonical))
+            following = index.get(_main_identity_key(canonical))
             if following is None or following == current:
                 break
             current = following

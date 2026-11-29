@@ -2023,7 +2023,7 @@ class QuoteContextRescueTests(unittest.TestCase):
             roster=[])
         self.assertEqual("ALICE", kept_real[0]["speaker"])
 
-    def test_cast_validation_rejects_silent_only_and_accent_colliding_entries(self):
+    def test_cast_validation_refuses_only_what_main_refused_and_reports_accents(self):
         # #2408: silent-character-only cast names are refused like whitespace.
         for label in ("\u00ad", "\u200b", "\u200d", "\u2060", "   "):
             with self.subTest(label=repr(label)):
@@ -2034,26 +2034,63 @@ class QuoteContextRescueTests(unittest.TestCase):
                     tp.attested_new_speakers(
                         [{"speaker": label, "text": "Hello."}], set(), None),
                 )
-        # #2378: two distinct cast members whose keys now collapse fail loud.
+        # F2: main refused only the same label twice (after trim/upper); a
+        # case- or punctuation-variant pair main loaded still loads.
+        for first, second in (("MR. SMITH", "MR SMITH"),
+                              ("LADY ST CLOUD", "LADY ST. CLOUD")):
+            with self.subTest(first=first):
+                loaded = tp.get_cast_from_data([
+                    {"name": first, "aliases": []},
+                    {"name": second, "aliases": []},
+                ])
+                self.assertEqual([first, second], loaded["names"])
+                self.assertEqual([], loaded["identity_collisions"])
+        # An accent-only duplicate main loaded is reported, not refused.
+        accent = tp.get_cast_from_data([
+            {"name": "JOSÉ", "aliases": []},
+            {"name": "JOSE", "aliases": []},
+        ])
+        self.assertEqual(["JOSÉ", "JOSE"], accent["names"])
+        self.assertEqual([{"kind": "canonical", "variants": ["JOSE", "JOSÉ"]}],
+                         accent["identity_collisions"])
+        # An accent-only alias claimed by two characters is reported too.
+        aliases = tp.get_cast_from_data([
+            {"name": "ALICE", "aliases": ["JOSÉ"]},
+            {"name": "BOB", "aliases": ["JOSE"]},
+        ])
+        self.assertEqual(
+            [{"kind": "alias", "variants": ["JOSE", "JOSÉ"],
+              "owners": {"JOSE": "BOB", "JOSÉ": "ALICE"}}],
+            aliases["identity_collisions"])
+        # An accent-only alias against another character's canonical name.
+        alias_canonical = tp.get_cast_from_data([
+            {"name": "JOSÉ", "aliases": []},
+            {"name": "CARLOS", "aliases": ["JOSE"]},
+        ])
+        self.assertEqual(
+            [{"kind": "alias_canonical", "variants": ["JOSE", "JOSÉ"]}],
+            alias_canonical["identity_collisions"])
+        # The same label twice stays refused, as on main.
         with self.assertRaisesRegex(ValueError, "duplicate canonical cast name"):
             tp.get_cast_from_data([
-                {"name": "JOSÉ", "aliases": []},
                 {"name": "JOSE", "aliases": []},
-            ])
-        with self.assertRaisesRegex(ValueError, "cast alias collides with canonical name"):
-            tp.get_cast_from_data([
-                {"name": "JOSÉ", "aliases": []},
-                {"name": "CARLOS", "aliases": ["JOSE"]},
+                {"name": " jose ", "aliases": []},
             ])
         with self.assertRaisesRegex(ValueError, "duplicate cast alias ownership"):
             tp.get_cast_from_data([
-                {"name": "ALICE", "aliases": ["JOSÉ"]},
-                {"name": "BOB", "aliases": ["JOSE"]},
+                {"name": "ALICE", "aliases": ["ALLY"]},
+                {"name": "BOB", "aliases": ["ally"]},
+            ])
+        with self.assertRaisesRegex(ValueError, "cast alias collides with canonical name"):
+            tp.get_cast_from_data([
+                {"name": "JOSE", "aliases": []},
+                {"name": "CARLOS", "aliases": ["JOSE"]},
             ])
         # Same character listing accented and plain spellings as its own alias stays valid.
         same = tp.get_cast_from_data([{"name": "JOSÉ", "aliases": ["JOSE"]}])
         self.assertEqual(["JOSÉ"], same["names"])
         self.assertEqual({"JOSE": "JOSÉ"}, same["alias_to_name"])
+        self.assertEqual([], same["identity_collisions"])
 
 
 if __name__ == "__main__":
