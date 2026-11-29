@@ -50,14 +50,16 @@ import xml.etree.ElementTree as ET
 
 import utils  # inserts the repo root on sys.path for alexandria_alignment users
 from alexandria_alignment import (
-    _EPUB_XML_DECL_MAX_BYTES,
+    EPUB_XML_DECL_MAX_BYTES,
+    EpubMarkupRefusal,
+    get_epub_markup_refusal,
     html_hidden_handling_applies,
     is_html_hidden_attrs,
 )
 from epub_package import (EpubXmlEncodingError, get_epub_declaration_refusal,
                          get_epub_encoding_refusal, get_epub_package,
-                         is_navigation_document, parse_epub_xml,
-                         split_epub_href)
+                         is_navigation_document, is_ncx_document,
+                         parse_epub_xml, split_epub_href)
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -80,7 +82,6 @@ CONTAINER_NS = "urn:oasis:names:tc:opendocument:xmlns:container"
 EPUB3_MEDIA_TYPE = "application/oebps-package+xml"
 SMIL_MEDIA_TYPE = "application/smil+xml"
 XHTML_MEDIA_TYPE = "application/xhtml+xml"
-NCX_MEDIA_TYPE = "application/x-dtbncx+xml"
 
 _NOTIFIER = "AA2 read-aloud export (source-preserving; generated audio overlay, never a text-only substitute)"
 
@@ -256,7 +257,13 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                 try:
                     # size-bounded archive member.
                     root = parse_epub_xml(_read_archive_member_bounded(
-                        archive, item['path'], _get_retained_xml_limit(), member_index=member_index))
+                        archive, item['path'], _get_retained_xml_limit(),
+                        member_index=member_index), item['path'])
+                except EpubMarkupRefusal:
+                    # Navigation is advisory, in the spine or out of it
+                    # (#2461's rule; review gate 2 MEDIUM-1): a nav member the
+                    # shared decode refuses loses only the table of contents.
+                    continue
                 except (ET.ParseError, EpubXmlEncodingError):
                     continue
                 for nav in root.iter():
@@ -500,8 +507,10 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
             raise ValueError(f"Spine document is missing: {path}")
         raw = _read_archive_member_bounded(archive, path, max_xml_bytes, member_index=member_index)
     try:
-        # size-bounded archive member.
-        root = parse_epub_xml(raw)
+        # size-bounded archive member. UTF-32 is refused by name before Expat
+        # sees the bytes, so it keeps the shared refusal instead of becoming
+        # "Spine document is malformed" (#2448).
+        root = parse_epub_xml(raw, path)
     except (ET.ParseError, EpubXmlEncodingError) as error:
         # An unprocessable encoding declaration is malformed input here, not
         # an unhandled ValueError (#2370).
@@ -1177,7 +1186,7 @@ def get_epub_language_from_path(retained_path):
                          % str(error)[:256]) from error
 
 
-def _svg_has_text(stream, cancel_check=None):
+def _svg_has_text(stream, cancel_check=None, resource=None):
     """Streaming SVG text probe with a custom no-tree XML target.
 
     Uses stdlib ``XMLParser`` with a lightweight target (never a
@@ -1192,7 +1201,15 @@ def _svg_has_text(stream, cancel_check=None):
     which the SVG spine probe skips like any other malformed SVG.
     The target retains no tree or text. Expat may still buffer a
     single large XML token; chunked input is not a constant-memory
-    guarantee for arbitrary attributes or markup.
+    guarantee for arbitrary attributes or markup. UTF-32 and a decoded
+    U+0000 are refused by the shared markup decision before the stream is
+    fed, so they are named rather than skipped as malformed (#2448). A
+    truncated BOM-less UTF-16 member is refused by the whole-member read,
+    which this probe never performs: its bounded slice may end mid code unit
+    (review 6 NIT-2). An SVG spine item is never narrated, so
+    ``build_epub_readaloud`` skips a member refused here like a malformed
+    one, names it in ``skipped_spine_items`` and keeps the export (review
+    gate 2b MEDIUM-1).
     """
     class _Target:
         def __init__(self):
@@ -1235,8 +1252,13 @@ def _svg_has_text(stream, cancel_check=None):
     # classifier's own bound plus a UTF-8 BOM, so the probe's declaration
     # extent is exactly the tree parser's and not a few bytes tighter (review
     # 3 N4). The extra bytes only shift the following chunks.
-    chunk = stream.read(_EPUB_XML_DECL_MAX_BYTES + 3)
+    chunk = stream.read(EPUB_XML_DECL_MAX_BYTES + 3)
     if chunk:
+        # ``partial``: this is a bounded slice, so a BOM-less UTF-16 document
+        # cut mid code unit is not truncated input (review 6 NIT-2).
+        refusal = get_epub_markup_refusal(chunk, resource, partial=True)
+        if refusal is not None:
+            raise refusal
         refusal = get_epub_declaration_refusal(chunk)
         if refusal is not None:
             raise refusal
@@ -2044,7 +2066,7 @@ def validate_epub_readaloud(archive_bytes):
                     archive, path, _get_retained_xml_limit(), member_index=member_index)
                 try:
                     # size-bounded archive member.
-                    root = parse_epub_xml(raw)
+                    root = parse_epub_xml(raw, path)
                 except (ET.ParseError, EpubXmlEncodingError) as error:
                     raise ValueError("Built EPUB XHTML is malformed.") from error
                 ids = set()
@@ -2122,7 +2144,7 @@ def validate_epub_readaloud(archive_bytes):
                 archive, smil_path, MAX_EPUB_READALOUD_XML_BYTES, member_index=member_index)
             try:
                 # size-bounded archive member.
-                smil_root = parse_epub_xml(raw)
+                smil_root = parse_epub_xml(raw, smil_path)
             except (ET.ParseError, EpubXmlEncodingError) as error:
                 raise ValueError("Built EPUB SMIL is malformed.") from error
             if not smil_root.get('version'):
@@ -2272,7 +2294,7 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
     """Return nested NCX toc as [{label, href(path+fragment), children}] or []."""
     ncx_path = None
     for item in manifest.values():
-        if item.get('media_type') == NCX_MEDIA_TYPE:
+        if is_ncx_document(item.get('media_type')):
             ncx_path = item['path']
             break
     if ncx_path is None:
@@ -2285,7 +2307,12 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
             archive, ncx_path, _get_retained_xml_limit(), member_index=member_index)
     try:
         # size-bounded archive member.
-        root = parse_epub_xml(raw)
+        root = parse_epub_xml(raw, ncx_path)
+    except EpubMarkupRefusal:
+        # Advisory navigation, in the spine or out of it (#2461's rule; review
+        # gate 2 MEDIUM-1): an NCX the shared decode refuses drops only the
+        # table of contents, as origin/main did.
+        return []
     except (ET.ParseError, EpubXmlEncodingError):
         return []
     nav_map = root.find('.//{%s}navMap' % 'http://www.daisy.org/z3986/2005/ncx/')
@@ -2392,6 +2419,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             raise ValueError("Retained EPUB manifest fallback chains are unsupported; failing closed.")
     output_members = {}
     smil_records = []
+    skipped_spine_items = []
     modified_xhtml = {}
     cursor = 0
     carry = None  # a span group the previous spine document left open
@@ -2411,7 +2439,14 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             # no tree): text-free SVGs of any size under the archive-
             # wide declared budget are tolerated as before; any
             # <text> content still refuses. Malformed XML keeps the
-            # original tolerant skip; missing members likewise.
+            # original tolerant skip; missing members likewise. An SVG
+            # spine item is never narrated (this probe only asks whether
+            # it has <text>), so a member the shared decode refuses is
+            # skipped like a malformed one and named in the report,
+            # instead of failing the whole export of a book origin/main
+            # exported (review gate 2b MEDIUM-1; the same rule as
+            # navigation, r9). The shared decode still refuses the bytes,
+            # so no U+0000 reaches narration.
             with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as _src:
                 try:
                     _info = _src.getinfo(spine_item["path"])
@@ -2421,9 +2456,16 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                     continue
                 try:
                     with _src.open(_info) as _stream:
-                        if _svg_has_text(_stream, cancel_check=cancel_check):
+                        if _svg_has_text(_stream, cancel_check=cancel_check,
+                                         resource=spine_item["path"]):
                             raise ValueError(
                                 "SVG spine documents with text are unsupported; failing closed.")
+                except EpubMarkupRefusal as error:
+                    skipped_spine_items.append({
+                        "resource": spine_item["path"],
+                        "reason": "refused_svg_markup",
+                        "message": str(error)})
+                    continue
                 except (KeyError, ET.ParseError, EpubXmlEncodingError):
                     continue
             continue
@@ -2583,7 +2625,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     if guide_el is not None:
         package.remove(guide_el)
     ncx_id = next((item.get('id') for item in manifest_el.findall(namespace + 'item')
-                   if item.get('media-type') == NCX_MEDIA_TYPE), None)
+                   if is_ncx_document(item.get('media-type'))), None)
     if ncx_id is not None:
         spine_el.set('toc', ncx_id)
     elif spine_el.get('toc') is not None:
@@ -2614,7 +2656,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                  if is_navigation_document(item.get('properties'))]
     generated_toc_count = None
     if len(nav_items) == 0:
-        points = get_ncx_points(retained_epub_bytes, manifest, opf_path)
+        points = get_ncx_points(
+            retained_epub_bytes, manifest, opf_path)
         if not points:
             raise ValueError(
                 "Retained EPUB has no navigation document and no NCX to convert; "
@@ -2722,7 +2765,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             raise ValueError("Retained EPUB lacks META-INF/container.xml.") from error
     try:
         # size-bounded archive member.
-        container = parse_epub_xml(container_raw)
+        container = parse_epub_xml(container_raw, 'META-INF/container.xml')
     except (ET.ParseError, EpubXmlEncodingError) as error:
         raise ValueError("Retained EPUB container is malformed.") from error
     container_ns = container.tag.split('}')[0] + '}' if '}' in container.tag else ''
@@ -2792,6 +2835,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
               "audio_filename": audio_path_in_epub,
               "spine_documents": len(smil_records),
               "smil_files": validation["smil_files"],
+              "skipped_spine_items": skipped_spine_items,
               "title": meta["title"], "author": meta["author"], "language": meta["language"],
               "toc_entries": toc_entries,
               "bytes": len(epub_bytes)}
