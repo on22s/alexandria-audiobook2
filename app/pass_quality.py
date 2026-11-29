@@ -2101,7 +2101,15 @@ def is_attested_name(name, source_text, min_attestations=MIN_NAME_ATTESTATIONS):
 
 _SILENT_IN_WORD = "".join(SILENT_WORD_CHARACTERS)
 _TAG_WORD = r"[^\W\d_][\w’'" + _SILENT_IN_WORD + r"-]*"
-_TAG_NAME = rf"{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,3}}?"
+# A period-terminated title is part of the name, not the whole name (#2386):
+# _TAG_WORD cannot cross the period, so "said Mr. Vale." used to stop at
+# "Mr" and the direct tag was rejected as a bare title. Only the dotted
+# titles the identity vocabulary already knows are admitted here, so an
+# out-of-vocabulary abbreviation keeps main's abstention instead of becoming
+# evidence for a different character.
+_TAG_DOTTED_TITLE = r"(?:mr|mrs|ms|dr)\."
+_TAG_NAME = (rf"(?:{_TAG_DOTTED_TITLE}[ \t]+)?"
+            rf"{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,3}}?")
 _TAG_ADVERB = r"(?-i:[a-z][\w’'" + _SILENT_IN_WORD + r"-]*ly)"
 _TAG_OBJECT_PRONOUNS = frozenset({
     "him", "her", "them", "me", "us", "you", "himself", "herself",

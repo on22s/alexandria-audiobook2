@@ -773,6 +773,34 @@ def is_kana_letter(ch):
     return unicodedata.name(ch, "").startswith(KANA_NAME_PREFIXES)
 
 
+def get_sentence_chunk_cut(text, limit):
+    """Return the last sentence boundary at or before ``limit``, or None.
+
+    Reuses the aligner's abbreviation-aware splitter (Rule 15) so chunk
+    boundaries land between sentences instead of at the last space (#2465).
+    The returned cut includes the whitespace before the next sentence, leaving
+    every codepoint in exactly one piece. ``None`` means a single sentence is
+    longer than the budget; the caller then has to fall back to a word or hard
+    limit, because a chunk cannot be unbounded.
+    """
+    from qwen_align import split_sentences
+
+    cut = None
+    for _start, end in split_sentences(text):
+        if end > limit:
+            break
+        boundary = end
+        while boundary < len(text) and text[boundary].isspace():
+            boundary += 1
+        if boundary > limit:
+            # The separator would push the chunk over the cap. Keep an earlier
+            # boundary instead of leaving leading whitespace, which the TTS
+            # text normalizer removes and would lose from the source.
+            break
+        cut = boundary
+    return cut
+
+
 def get_chunk_char_limit(text, base=MAX_CHUNK_CHARS):
     """Return the TTS chunk character limit, reduced for Chinese and Japanese.
 
@@ -867,10 +895,15 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
         remaining = chunk["text"]
         limit = get_chunk_char_limit(chunk["text"], max_chars) if cjk_limits else max_chars
         while len(remaining) > limit:
-            boundaries = list(re.finditer(r"\s+|[.!?。！？]", remaining[:limit]))
-            cut = boundaries[-1].end() if boundaries else limit
-            if cut < max(1, limit // 2):
-                cut = limit
+            cut = get_sentence_chunk_cut(remaining, limit)
+            if cut is None:
+                # A single sentence exceeds the budget. Keep the existing
+                # bounded word split as the last resort; sentence punctuation
+                # and clause separators are not boundaries on their own.
+                boundaries = list(re.finditer(r"\s+", remaining[:limit]))
+                cut = boundaries[-1].end() if boundaries else limit
+                if cut < max(1, limit // 2):
+                    cut = limit
             piece = {**chunk, "text": remaining[:cut]}
             piece.pop("pause_after", None)
             bounded.append(piece)

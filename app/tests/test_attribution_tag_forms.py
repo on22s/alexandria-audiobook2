@@ -37,6 +37,18 @@ class TagFormsTests(unittest.TestCase):
     def test_unattested_long_source_abstains(self):
         self.assertEqual({}, self.evidence('said Imaginary.', [], 'ordinary prose ' * 2000))
 
+    def test_period_titles_are_part_of_the_name(self):
+        # #2386: _TAG_WORD cannot cross the title's period, so the direct read
+        # used to stop at "Mr" and reject it as a bare title. A dotted title
+        # followed by a name must resolve that name instead.
+        for title in ('Mr.', 'Mrs.', 'Ms.', 'Dr.'):
+            name = f'{title.upper()} VALE'
+            for tag in (f'said {title} Vale.', f'{title} Vale said.'):
+                with self.subTest(tag=tag):
+                    self.assertEqual({0: name}, self.evidence(tag, [name, 'BEN']))
+        # The title still needs a name: a bare title is not evidence.
+        self.assertEqual({}, self.evidence('said Mr.', ['MR. VALE']))
+
     def test_pronouns_and_title_alone_do_not_become_names(self):
         for tag in ('said He.', 'said She.', 'said Lord.'):
             self.assertEqual({}, self.evidence(tag, ['LORD HENRY WOTTON'], tag * 3))
