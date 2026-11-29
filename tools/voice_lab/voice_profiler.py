@@ -474,16 +474,12 @@ def extract_epub_passage(epub_path: str, target_chars: int = 600) -> str:
                 chapter_bytes = read_member(fpath, MAX_EPUB_CHAPTER_BYTES)
                 try:
                     html_bytes = decode_epub_markup(chapter_bytes, resource=fpath)
-                except EpubMarkupRefusal:
-                    # The refusal is the decided whole-book outcome for a
-                    # member this pipeline cannot read (#2448).
-                    raise
-                except ValueError as error:
-                    # A chapter whose unusable declaration names a codec that
-                    # cannot read its bytes is extraction's #2368 refusal.
-                    # origin/main returned a lossy passage for the book, so
-                    # skip only this chapter instead of discarding every
-                    # chapter's passage (review 7 LOW-1).
+                except (EpubMarkupRefusal, ValueError) as error:
+                    # A refused chapter is extraction's #2368 refusal, so skip
+                    # only this chapter and sample the rest (review 9 LOW-1);
+                    # discarding the whole book's passage replaced a clean
+                    # reading with an empty one when the refusal was in a
+                    # comment. origin/main returned a lossy passage instead.
                     print(f"  WARNING skipping EPUB chapter {fpath}: {error}",
                           flush=True)
                     continue

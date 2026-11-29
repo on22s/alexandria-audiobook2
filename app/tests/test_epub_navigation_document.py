@@ -143,7 +143,7 @@ class EpubNavigationDocumentTests(unittest.TestCase):
     def test_ncx_media_type_is_one_case_insensitive_predicate(self):
         # Review 8 LOW-1: "is this member the NCX?" is one media-type rule
         # (RFC 6838 sec. 4.2: type/subtype is case-insensitive, parameters are
-        # not part of it). It decides the in-spine exception for navigation.
+        # not part of it). It selects the NCX at every reader's call site.
         for media_type, expected in (
                 ('application/x-dtbncx+xml', True),
                 (' APPLICATION/X-DTBNCX+XML ', True),

@@ -254,9 +254,6 @@ def is_ncx_document(media_type):
     parameters after ``;`` are not part of it. The value is therefore compared
     after dropping parameters, stripping surrounding whitespace and
     lowercasing. One rule for text extraction and read-aloud (Rule 15).
-
-    An NCX is navigation, never a text chapter, so an NCX in the spine keeps
-    the advisory rule for a refused navigation document (review 8 LOW-1).
     """
     return (media_type or '').split(';', 1)[0].strip().lower() == NCX_MEDIA_TYPE
 
