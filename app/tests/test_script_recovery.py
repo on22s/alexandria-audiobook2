@@ -614,16 +614,66 @@ class RecoveryTests(unittest.TestCase):
                        {"type": "NARRATOR", "text": f"{title} Watson said."}]
             with self.subTest(title=title):
                 writer = self._fingerprinted_writer(source, entries=entries)
-                # A married-woman title names the wife, so a bare surname is a
-                # different identity (#2388). Answer with the title that the
-                # dotted tag itself supplies.
-                speaker = "MRS. WATSON" if title == "Mrs." else "WATSON"
-                response, _, _, _, _ = self._inject_http([
+                # #2476 F1: a roster holding only the bare surname keeps
+                # main's accepted answer for every title. The dotted in-
+                # vocabulary titles resolve through the identity index to
+                # WATSON; out-of-vocabulary titles produce no evidence and the
+                # answer passes the ordinary checks.
+                response, _, checkpoint_after, _, _ = self._inject_http([
                     {"n": 0, "speaker": "HOLMES"},
                     {"n": 1, "speaker": "NARRATOR"},
-                    {"n": 2, "speaker": speaker},
+                    {"n": 2, "speaker": "WATSON"},
                     {"n": 3, "speaker": "NARRATOR"}], writer=writer)
                 self.assertEqual(200, response.status_code)
+                checkpoint = json.loads(checkpoint_after)
+                self.assertEqual("WATSON", checkpoint["named"][3]["speaker"])
+        # The dotted source spelling is attested and stays accepted (main's
+        # behavior); pin it and its checkpoint name, since the old test hid
+        # this direction by changing the accepted answer.
+        entries = [{"type": "SPOKEN", "text": "Go now,"},
+                   {"type": "NARRATOR", "text": "said Holmes."},
+                   {"type": "SPOKEN", "text": "Gone,"},
+                   {"type": "NARRATOR", "text": "Mrs. Watson said."}]
+        writer = self._fingerprinted_writer(source, entries=entries)
+        response, _, checkpoint_after, _, _ = self._inject_http([
+            {"n": 0, "speaker": "HOLMES"},
+            {"n": 1, "speaker": "NARRATOR"},
+            {"n": 2, "speaker": "MRS. WATSON"},
+            {"n": 3, "speaker": "NARRATOR"}], writer=writer)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("MRS. WATSON",
+                         json.loads(checkpoint_after)["named"][3]["speaker"])
+
+    def test_dotted_title_own_tag_pins_the_refused_replies_and_checkpoint(self):
+        # #2476 F1: pin both directions through the real recovery route. The
+        # bare surname is accepted, the dotted source spelling is attested but
+        # not established, the undotted spelling is unattested, and another
+        # roster character contradicts the tag. A refusal leaves both
+        # artifacts byte-identical.
+        source = _long_source(ATTESTED)
+        for title in ("Mrs.", "Mr."):
+            entries = [{"type": "SPOKEN", "text": "Go now,"},
+                       {"type": "NARRATOR", "text": "said Holmes."},
+                       {"type": "SPOKEN", "text": "Gone,"},
+                       {"type": "NARRATOR", "text": f"{title} Watson said."}]
+            for answer, code in (
+                    ("MRS WATSON", "speaker_not_in_source"),
+                    ("HOLMES", "speaker_contradicts_source_tag")):
+                with self.subTest(title=title, answer=answer):
+                    writer = self._fingerprinted_writer(source, entries=entries)
+                    response, before, after, manifest_before, manifest_after = \
+                        self._inject_http([
+                            {"n": 0, "speaker": "HOLMES"},
+                            {"n": 1, "speaker": "NARRATOR"},
+                            {"n": 2, "speaker": answer},
+                            {"n": 3, "speaker": "NARRATOR"}], writer=writer)
+                    self.assertEqual(422, response.status_code)
+                    self.assertEqual(
+                        [code],
+                        [finding["code"]
+                         for finding in response.json()["detail"]["findings"]])
+                    self.assertEqual(before, after)
+                    self.assertEqual(manifest_before, manifest_after)
 
     def test_roster_only_lowercase_attestation_is_refused_like_live(self):
         source = _long_source(['She planted a rose by the wall.', 'Another rose grew near the gate.'])

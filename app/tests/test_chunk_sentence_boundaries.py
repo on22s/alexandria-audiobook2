@@ -1,14 +1,21 @@
 """Chunks split between sentences, never at a comma or an abbreviation (#2465)."""
 
 import unittest
+from unittest.mock import patch
 
-from project import group_into_chunks
+import qwen_align
+from project import (MIN_SENTENCE_CHUNK_CHARS, SENTENCE_CUT_LOOKAHEAD,
+                     get_sentence_chunk_cut, group_into_chunks)
 
 
 def chunk_texts(text, max_chars):
     return [chunk["text"] for chunk in group_into_chunks(
         [{"speaker": "NARRATOR", "text": text, "instruct": ""}],
         max_chars=max_chars)]
+
+
+LONG_SENTENCE = ("The long road went on past the hills and the river " * 25
+                 + "at last.")
 
 
 class SentenceChunkBoundaryTests(unittest.TestCase):
@@ -60,6 +67,131 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
             self.assertLessEqual(len(chunk), 40)
         self.assertEqual(" ".join(text.split()),
                          " ".join(" ".join(chunks).split()))
+
+    def test_cut_includes_the_separator_after_the_current_sentence(self):
+        # M4: dropping the separator scan returns 4 here, not 5.
+        self.assertEqual(5, get_sentence_chunk_cut("One. Two three four.", 10))
+        self.assertEqual(6, get_sentence_chunk_cut("One.  Two three four.", 10))
+        self.assertEqual(5, get_sentence_chunk_cut("One.\nTwo three four.", 10))
+        self.assertIsNone(get_sentence_chunk_cut("One two three", 10))
+
+    def test_sentence_end_before_the_cap_is_usable_when_its_spaces_cross_it(self):
+        # M5: without the cap the separator run would return 24 (> limit).
+        text = "One." + " " * 20 + "Two words here."
+        cut = get_sentence_chunk_cut(text, 10)
+        self.assertEqual(10, cut)
+        self.assertLessEqual(cut, 10)
+
+    def test_tiny_leading_sentence_uses_the_bounded_fallback(self):
+        # The review's five-character reproduction: "Yes. " alone is a new TTS
+        # shape main never produced. Because the following sentence is itself
+        # over the budget, the bounded fallback wins and the result matches
+        # main's [495, 498, 295].
+        text = "Yes. " + LONG_SENTENCE
+        chunks = chunk_texts(text, 500)
+        self.assertEqual([495, 498, 295], [len(chunk) for chunk in chunks])
+        self.assertTrue(chunks[0].startswith("Yes. The long road"))
+        self.assertGreaterEqual(min(len(chunk) for chunk in chunks),
+                                MIN_SENTENCE_CHUNK_CHARS)
+
+    def test_short_whole_sentence_is_kept_when_the_next_sentence_fits(self):
+        text = ("Yes. The second sentence fits here. " + LONG_SENTENCE)
+        chunks = chunk_texts(text, 200)
+        self.assertEqual("Yes. The second sentence fits here. ", chunks[0])
+        self.assertTrue(chunks[1].startswith("The long road"))
+
+    def test_hard_caps_hold_for_sentence_and_fallback_cuts(self):
+        for limit in (8, 20, 60, 200):
+            with self.subTest(limit=limit):
+                chunks = chunk_texts(
+                    "Yes. " + LONG_SENTENCE + " No. " + LONG_SENTENCE, limit)
+                self.assertTrue(chunks)
+                self.assertLessEqual(max(len(chunk) for chunk in chunks), limit)
+
+    def test_ambiguous_no_and_etc_end_a_sentence_before_a_confident_start(self):
+        self.assertEqual([(0, 11), (11, 29)], qwen_align.split_sentences(
+            "He said no. The road went on.", accept_ambiguous_starts=True))
+        self.assertEqual([(0, 29)], qwen_align.split_sentences(
+            "He said no. The road went on."))
+        self.assertEqual([(0, 41), (41, 59)], qwen_align.split_sentences(
+            "He packed the ropes, maps, and food, etc. The road went on.",
+            accept_ambiguous_starts=True))
+        no_text = "He said no. " + LONG_SENTENCE
+        no_chunks = chunk_texts(no_text, 200)
+        self.assertEqual("He said no. ", no_chunks[0])
+        self.assertTrue(no_chunks[1].startswith("The long road"))
+        etc_text = "He packed the ropes, maps, and food, etc. " + LONG_SENTENCE
+        etc_chunks = chunk_texts(etc_text, 200)
+        self.assertEqual("He packed the ropes, maps, and food, etc. ", etc_chunks[0])
+
+    def test_ambiguous_starts_keep_names_numbers_decimals_and_acronyms_together(self):
+        cases = {
+            "St. John waited. He left.": 16,
+            "No. 3 was empty. The road went on.": 16,
+            "It cost 3.50 euros. Cheap.": 19,
+            "The U.S. Army marched. He left.": 22,
+        }
+        for text, first_end in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(first_end,
+                                 qwen_align.split_sentences(
+                                     text, accept_ambiguous_starts=True)[0][1])
+        # An honorific followed by a word that happens to be a sentence opener
+        # is still an honorific: only no./etc. are promoted.
+        for text, first_end in (("Mr. Then arrived. He left.", 17),
+                                ("Dr. Vale waited. He left.", 16)):
+            with self.subTest(text=text):
+                self.assertEqual(first_end, qwen_align.split_sentences(
+                    text, accept_ambiguous_starts=True)[0][1])
+        # A lowercase opener is not high-confidence and stays in one sentence.
+        self.assertEqual([(0, 29)], qwen_align.split_sentences(
+            "He said no. the road went on.", accept_ambiguous_starts=True))
+        # A dotted acronym with a confident starter still ends its sentence.
+        self.assertEqual([(0, 8), (8, 22)], qwen_align.split_sentences(
+            "The U.S. He was there.", accept_ambiguous_starts=True))
+
+    def test_boundary_scan_is_bounded_per_piece_not_the_whole_suffix(self):
+        lengths = []
+
+        def record(text, *args, **kwargs):
+            lengths.append(len(text))
+            return original(text, *args, **kwargs)
+
+        original = qwen_align.split_sentences
+        for text, limit in (
+                (("Sentence number one is here. " * 4000)[:100000], 200),
+                (("The road " * 30000)[:225000], 500)):
+            with self.subTest(length=len(text), limit=limit):
+                lengths.clear()
+                with patch.object(qwen_align, "split_sentences", side_effect=record):
+                    chunks = chunk_texts(text, limit)
+                self.assertTrue(lengths)
+                self.assertTrue(chunks)
+                self.assertLessEqual(max(lengths), limit + SENTENCE_CUT_LOOKAHEAD)
+                # A whole-suffix scan would reach 100k/225k on the first call.
+                self.assertLessEqual(sum(lengths), 3 * len(text))
+
+    def test_legacy_profile_reproduces_the_pre_sentence_cuts(self):
+        # Main's stored layout for this synthetic paragraph. The legacy profile
+        # is the ONE implementation of the old cut, and delivery retry/scope
+        # partition use it to recognise chunks saved before #2465.
+        text = ("The rain fell hard against the window while the old house settled "
+                "and the wind pushed at every shutter. Mara counted the drops on the "
+                "glass and waited for the storm to pass before she lit the lamp. "
+                "Then she left the room without a word, and the door closed behind "
+                "her. Outside the road turned to mud and the last cart of the day "
+                "rolled slowly toward the village, its wheels throwing water. "
+                "Nobody followed her that night, and the house stayed quiet until "
+                "morning. " * 3)
+        entries = [{"speaker": "NARRATOR", "text": text, "instruct": ""}]
+        legacy = [chunk["text"] for chunk in group_into_chunks(
+            entries, max_chars=500, sentence_cuts=False)]
+        current = chunk_texts(text, 500)
+        self.assertEqual([495, 499, 397], [len(chunk) for chunk in legacy])
+        self.assertNotEqual([len(chunk) for chunk in legacy],
+                            [len(chunk) for chunk in current])
+        for chunk in legacy:
+            self.assertLessEqual(len(chunk), 500)
 
 
 if __name__ == "__main__":
