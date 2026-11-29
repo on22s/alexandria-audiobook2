@@ -50,14 +50,20 @@ import xml.etree.ElementTree as ET
 
 import utils  # inserts the repo root on sys.path for alexandria_alignment users
 from alexandria_alignment import (
-    _EPUB_XML_DECL_MAX_BYTES,
+    EPUB_XML_DECL_MAX_BYTES,
+    EpubMarkupRefusal,
+    get_epub_markup_refusal,
     html_hidden_handling_applies,
     is_html_hidden_attrs,
 )
-from epub_package import (EpubXmlEncodingError, get_epub_declaration_refusal,
-                         get_epub_encoding_refusal, get_epub_package,
-                         is_navigation_document, parse_epub_xml,
-                         split_epub_href)
+from epub_package import (EpubAmbiguousResourceError,
+                          EpubMissingSpineResourceError, EpubResourceResolver,
+                          EpubXmlEncodingError, get_declared_manifest_paths,
+                          get_epub_declaration_refusal,
+                          get_epub_encoding_refusal, get_epub_package,
+                          get_epub_resource_key, get_spine_index_by_key,
+                          is_navigation_document, is_ncx_document,
+                          parse_epub_xml, split_epub_href)
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -80,7 +86,6 @@ CONTAINER_NS = "urn:oasis:names:tc:opendocument:xmlns:container"
 EPUB3_MEDIA_TYPE = "application/oebps-package+xml"
 SMIL_MEDIA_TYPE = "application/smil+xml"
 XHTML_MEDIA_TYPE = "application/xhtml+xml"
-NCX_MEDIA_TYPE = "application/x-dtbncx+xml"
 
 _NOTIFIER = "AA2 read-aloud export (source-preserving; generated audio overlay, never a text-only substitute)"
 
@@ -192,6 +197,61 @@ def _text_node_text(node):
     return "".join(node.itertext())
 
 
+def _read_manifest_items(opf_path, package, namespace):
+    """Return each OPF manifest item as a declared-path tuple.
+
+    Every entry is ``(item_id, href, declared_path, media_type, properties,
+    media_overlay)`` in document order. :func:`get_spine_documents` and the
+    direct-call fallback of :func:`get_xhtml_segments` share this read, so the
+    ``declared_paths`` handed to :class:`EpubResourceResolver` cannot drift
+    between them (Rule 15). Duplicate ids and external references refuse
+    exactly as before.
+    """
+    manifest_items = []
+    seen_item_ids = set()
+    for item in package.findall(namespace + 'manifest/' + namespace + 'item'):
+        item_id, href = item.get('id'), item.get('href')
+        if not item_id or not href:
+            continue
+        if item_id in seen_item_ids:
+            raise ValueError("Retained EPUB has duplicate manifest ids.")
+        seen_item_ids.add(item_id)
+        parsed = split_epub_href(href)
+        if parsed is None or parsed.scheme or parsed.netloc or parsed.query:
+            raise ValueError("Retained EPUB has an external manifest reference.")
+        if parsed.fragment:
+            raise ValueError("Retained EPUB manifest reference must not carry a fragment.")
+        declared_path = _resolve_uri_path(parsed.path, str(PurePosixPath(opf_path).parent),
+                                          "manifest href")
+        manifest_items.append((item_id, href, declared_path,
+                               item.get('media-type', ''),
+                               item.get('properties', ''),
+                               item.get('media-overlay')))
+    return manifest_items
+
+
+def _get_declared_manifest_paths(archive_bytes):
+    """Return ``(package_path, declared_paths)`` for a direct caller.
+
+    The builder already holds both values and passes them; this parse is only
+    for a caller that names one path without them. It reads the package
+    manifest alone, so the resolver is still bound when a spine entry
+    elsewhere is missing. The shared package parser refuses the shapes it
+    always refused (duplicate manifest ids, an external reference); a direct
+    caller that passes no ``declared_paths`` therefore now gets that refusal
+    where ``main`` read the exact member. No production caller takes this path.
+    """
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+        opf_path, package = get_epub_package(
+            archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True)
+        namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
+        manifest_items = _read_manifest_items(opf_path, package, namespace)
+    declared_paths = [declared_path
+                      for (_item_id, _href, declared_path, _media_type,
+                           _properties, _media_overlay) in manifest_items]
+    return opf_path, declared_paths
+
+
 def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_BYTES):
     """Parse spine, manifest and navigation without extracting to disk."""
     if not isinstance(archive_bytes, bytes) or not archive_bytes:
@@ -212,33 +272,80 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
         # on output (version 3.0, manifest media-overlay association,
         # SMIL-clock media:duration, generated nav from NCX). Package/nav
         # metadata is preserved; NCX and resource bytes are retained.
-        manifest = {}
-        for item in package.findall(namespace + 'manifest/' + namespace + 'item'):
-            item_id, href = item.get('id'), item.get('href')
-            if not item_id or not href:
-                continue
-            if item_id in manifest:
-                raise ValueError("Retained EPUB has duplicate manifest ids.")
-            parsed = split_epub_href(href)
-            if parsed is None or parsed.scheme or parsed.netloc or parsed.query:
-                raise ValueError("Retained EPUB has an external manifest reference.")
-            if parsed.fragment:
-                raise ValueError("Retained EPUB manifest reference must not carry a fragment.")
-            path = _resolve_uri_path(parsed.path, str(PurePosixPath(opf_path).parent),
-                                     "manifest href")
-            manifest[item_id] = {"path": path, "media_type": item.get('media-type', ''),
-                                 "properties": item.get('properties', ''),
-                                 "media_overlay": item.get('media-overlay'),
-                                 "href": href}
+        spine_itemrefs = package.findall(namespace + 'spine/' + namespace + 'itemref')
+        spine_index_by_idref = {}
+        for idx, itemref in enumerate(spine_itemrefs):
+            ref_id = itemref.get('idref')
+            if ref_id:
+                spine_index_by_idref.setdefault(ref_id, idx)
+        # Two passes: every manifest href is collected first so the shared
+        # resolver can forbid one item's case recovery from claiming another
+        # item's exact file (Rule 15, #2324).
+        manifest_items = _read_manifest_items(opf_path, package, namespace)
+        manifest = {
+            item_id: {"path": declared_path, "declared_path": declared_path,
+                      "recovered": False, "media_type": media_type,
+                      "properties": properties, "media_overlay": media_overlay,
+                      "href": href}
+            for (item_id, href, declared_path, media_type,
+                 properties, media_overlay) in manifest_items
+        }
+        resolver = EpubResourceResolver(
+            archive.namelist(),
+            declared_paths=get_declared_manifest_paths(manifest),
+            package_path=opf_path)
+        for (item_id, href, declared_path, media_type,
+             properties, media_overlay) in manifest_items:
+            spine_index = spine_index_by_idref.get(item_id)
+            navigation_document = (is_navigation_document(properties)
+                                   or is_ncx_document(media_type))
+            context = None
+            if spine_index is None and navigation_document:
+                # Both the EPUB 3 nav document and the EPUB 2 NCX are
+                # navigation documents, so an ambiguous match names that
+                # context rather than a generic resource.
+                context = 'navigation document'
+            try:
+                resolved_path, recovered = resolver.resolve(
+                    declared_path, spine_index=spine_index, context=context)
+            except EpubAmbiguousResourceError:
+                if not navigation_document and spine_index is not None:
+                    raise
+                # A navigation document is advisory, in the spine or out of it
+                # (#2455's rule, decided for #2461 r7): an ambiguous nav loses
+                # only the table of contents. An orphan manifest item is never
+                # read by read-aloud, so its ambiguity must not refuse a book
+                # with an intact spine either.
+                resolved_path, recovered = None, False
+            if (spine_index is not None and resolved_path is None
+                    and not navigation_document):
+                # A spine entry whose member is absent cannot be narrated.
+                # Fail loud with the shared #2324 message instead of letting
+                # the build read a case variant that belongs to another item
+                # (or fail later with a generic missing-document error). A
+                # navigation document is skipped by the builder, so it keeps
+                # its advisory behaviour.
+                raise EpubMissingSpineResourceError(
+                    f"Missing EPUB spine resource at spine index {spine_index}: "
+                    f"{declared_path!r} is not in the archive",
+                    spine_index=spine_index, item_id=item_id,
+                    resource=declared_path)
+            manifest[item_id]["path"] = (
+                resolved_path if resolved_path is not None else declared_path)
+            manifest[item_id]["recovered"] = recovered
         spine = []
-        for itemref in package.findall(namespace + 'spine/' + namespace + 'itemref'):
+        for idx, itemref in enumerate(spine_itemrefs):
             idref = itemref.get('idref')
             item = manifest.get(idref) if idref else None
             if item is None:
                 raise ValueError("Retained EPUB spine references a missing manifest item.")
-            spine.append({"idref": idref, "path": item["path"], "media_type": item["media_type"],
+            spine.append({"idref": idref, "path": item["path"],
+                          "declared_path": item["declared_path"],
+                          "media_type": item["media_type"],
                           "media_overlay": itemref.get('media-overlay'),
                           "linear": itemref.get('linear') != 'no'})
+        spine_index_by_key = get_spine_index_by_key(
+            item["path"] for item in spine)
         metadata = package.find(namespace + 'metadata')
         title = author = language = None
         if metadata is not None:
@@ -256,7 +363,13 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                 try:
                     # size-bounded archive member.
                     root = parse_epub_xml(_read_archive_member_bounded(
-                        archive, item['path'], _get_retained_xml_limit(), member_index=member_index))
+                        archive, item['path'], _get_retained_xml_limit(),
+                        member_index=member_index), item['path'])
+                except EpubMarkupRefusal:
+                    # Navigation is advisory, in the spine or out of it
+                    # (#2461's rule; review gate 2 MEDIUM-1): a nav member the
+                    # shared decode refuses loses only the table of contents.
+                    continue
                 except (ET.ParseError, EpubXmlEncodingError):
                     continue
                 for nav in root.iter():
@@ -276,7 +389,14 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                             continue
                         base = PurePosixPath(item['path']).parent
                         target = _resolve_uri_path(parsed.path, str(base), "nav href")
-                        toc.append({"path": target,
+                        # A navigation target is refused with its own real
+                        # context even when it also names a spine entry; the
+                        # spine index stays on the exception for callers.
+                        resolved_target, _ = resolver.resolve(
+                            target, context='navigation target',
+                            spine_index=spine_index_by_key.get(
+                                get_epub_resource_key(target)))
+                        toc.append({"path": resolved_target if resolved_target is not None else target,
                                     "fragment": _decode_uri_fragment(parsed.fragment, "nav href") or None,
                                     "label": label})
                     return (opf_path, package, namespace, manifest, spine,
@@ -438,7 +558,10 @@ def _spine_document_media_type(archive_bytes, path):
     except (ValueError, KeyError, ET.ParseError, zipfile.BadZipFile):
         return None
     for item in spine:
-        if item['path'] == path:
+        # Match the declared path too: main compared the manifest's href, so a
+        # caller naming the declared path of a case-recovered item keeps the
+        # item's media type (and therefore its hidden handling).
+        if item['path'] == path or item.get('declared_path') == path:
             return item['media_type']
     return None
 
@@ -472,19 +595,28 @@ def _first_visible_body(root):
 
 
 def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML_BYTES,
-                       *, media_type=None):
+                       *, media_type=None, declared_paths=None, package_path=None):
     """Return (root_element, segments[{fragment, text}]) for one spine file.
 
     Hidden handling is scoped by the one shared predicate
     (:func:`alexandria_alignment.html_hidden_handling_applies`): it applies
     only to a well-formed ``application/xhtml+xml`` spine item. The media type
     comes from the OPF unless the caller (the read-aloud builder, which
-    already has it) passes ``media_type``. Every production caller passes it;
-    only tests go through the ``media_type=None`` path, where
+    already has it) passes ``media_type``. The builder also passes
+    ``declared_paths`` and ``package_path`` from its manifest; a direct caller
+    that omits them gets both from a package-manifest parse, which keeps the
+    shared resolver bound so this reader cannot recover another item's exact
+    file or a reserved OCF member (#2324). That parse uses the shared package
+    parser, so it also refuses the package shapes the parser always refused
+    (duplicate manifest ids, an external reference) where ``main`` read the
+    exact member; only a direct caller takes this path, never the builder.
+    Only tests
+    and other direct callers go through the ``media_type=None`` path, where
     ``_spine_document_media_type`` reparses the whole OPF (package and nav)
-    for each segment call. That is O(spine) in production and O(n^2) only for
-    a test or other caller that asks for every spine file without a media
-    type. Every other media type gets its
+    for each segment call, and a caller that omits ``declared_paths`` also
+    parses the package manifest once. That is O(spine) in production, where the
+    builder passes both, and O(n^2) only for a test or other caller that asks
+    for every spine file without them. Every other media type gets its
     hidden attributes stripped before the walk, so the text is narrated
     exactly as ``origin/main`` narrated it. Well-formedness is guaranteed
     here: the document has already parsed as XML or this function raised.
@@ -494,14 +626,21 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     if media_type is None:
         media_type = _spine_document_media_type(archive_bytes, path)
     apply_hidden = html_hidden_handling_applies(media_type, xml_well_formed=True)
+    if declared_paths is None:
+        package_path, declared_paths = _get_declared_manifest_paths(archive_bytes)
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         member_index = _get_archive_member_index(archive.infolist())
-        if path not in member_index:
+        resolved_path, _ = EpubResourceResolver(
+            archive.namelist(), declared_paths=declared_paths,
+            package_path=package_path).resolve(path)
+        if resolved_path is None or resolved_path not in member_index:
             raise ValueError(f"Spine document is missing: {path}")
-        raw = _read_archive_member_bounded(archive, path, max_xml_bytes, member_index=member_index)
+        raw = _read_archive_member_bounded(archive, resolved_path, max_xml_bytes, member_index=member_index)
     try:
-        # size-bounded archive member.
-        root = parse_epub_xml(raw)
+        # size-bounded archive member. UTF-32 is refused by name before Expat
+        # sees the bytes, so it keeps the shared refusal instead of becoming
+        # "Spine document is malformed" (#2448).
+        root = parse_epub_xml(raw, path)
     except (ET.ParseError, EpubXmlEncodingError) as error:
         # An unprocessable encoding declaration is malformed input here, not
         # an unhandled ValueError (#2370).
@@ -1177,7 +1316,7 @@ def get_epub_language_from_path(retained_path):
                          % str(error)[:256]) from error
 
 
-def _svg_has_text(stream, cancel_check=None):
+def _svg_has_text(stream, cancel_check=None, resource=None):
     """Streaming SVG text probe with a custom no-tree XML target.
 
     Uses stdlib ``XMLParser`` with a lightweight target (never a
@@ -1192,7 +1331,15 @@ def _svg_has_text(stream, cancel_check=None):
     which the SVG spine probe skips like any other malformed SVG.
     The target retains no tree or text. Expat may still buffer a
     single large XML token; chunked input is not a constant-memory
-    guarantee for arbitrary attributes or markup.
+    guarantee for arbitrary attributes or markup. UTF-32 and a decoded
+    U+0000 are refused by the shared markup decision before the stream is
+    fed, so they are named rather than skipped as malformed (#2448). A
+    truncated BOM-less UTF-16 member is refused by the whole-member read,
+    which this probe never performs: its bounded slice may end mid code unit
+    (review 6 NIT-2). An SVG spine item is never narrated, so
+    ``build_epub_readaloud`` skips a member refused here like a malformed
+    one, names it in ``skipped_spine_items`` and keeps the export (review
+    gate 2b MEDIUM-1).
     """
     class _Target:
         def __init__(self):
@@ -1235,8 +1382,13 @@ def _svg_has_text(stream, cancel_check=None):
     # classifier's own bound plus a UTF-8 BOM, so the probe's declaration
     # extent is exactly the tree parser's and not a few bytes tighter (review
     # 3 N4). The extra bytes only shift the following chunks.
-    chunk = stream.read(_EPUB_XML_DECL_MAX_BYTES + 3)
+    chunk = stream.read(EPUB_XML_DECL_MAX_BYTES + 3)
     if chunk:
+        # ``partial``: this is a bounded slice, so a BOM-less UTF-16 document
+        # cut mid code unit is not truncated input (review 6 NIT-2).
+        refusal = get_epub_markup_refusal(chunk, resource, partial=True)
+        if refusal is not None:
+            raise refusal
         refusal = get_epub_declaration_refusal(chunk)
         if refusal is not None:
             raise refusal
@@ -2044,7 +2196,7 @@ def validate_epub_readaloud(archive_bytes):
                     archive, path, _get_retained_xml_limit(), member_index=member_index)
                 try:
                     # size-bounded archive member.
-                    root = parse_epub_xml(raw)
+                    root = parse_epub_xml(raw, path)
                 except (ET.ParseError, EpubXmlEncodingError) as error:
                     raise ValueError("Built EPUB XHTML is malformed.") from error
                 ids = set()
@@ -2122,7 +2274,7 @@ def validate_epub_readaloud(archive_bytes):
                 archive, smil_path, MAX_EPUB_READALOUD_XML_BYTES, member_index=member_index)
             try:
                 # size-bounded archive member.
-                smil_root = parse_epub_xml(raw)
+                smil_root = parse_epub_xml(raw, smil_path)
             except (ET.ParseError, EpubXmlEncodingError) as error:
                 raise ValueError("Built EPUB SMIL is malformed.") from error
             if not smil_root.get('version'):
@@ -2272,20 +2424,32 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
     """Return nested NCX toc as [{label, href(path+fragment), children}] or []."""
     ncx_path = None
     for item in manifest.values():
-        if item.get('media_type') == NCX_MEDIA_TYPE:
+        if is_ncx_document(item.get('media_type')):
             ncx_path = item['path']
             break
     if ncx_path is None:
         return []
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         member_index = _get_archive_member_index(archive.infolist())
+        resolver = EpubResourceResolver(
+            archive.namelist(),
+            declared_paths=get_declared_manifest_paths(manifest),
+            package_path=opf_path)
+        # ``manifest`` comes from get_spine_documents, where every item path is
+        # already the resolved archive member. Re-resolving it here could only
+        # re-run the same decision, so the membership check is the whole test.
         if ncx_path not in member_index:
             return []
         raw = _read_archive_member_bounded(
             archive, ncx_path, _get_retained_xml_limit(), member_index=member_index)
     try:
         # size-bounded archive member.
-        root = parse_epub_xml(raw)
+        root = parse_epub_xml(raw, ncx_path)
+    except EpubMarkupRefusal:
+        # Advisory navigation, in the spine or out of it (#2461's rule; review
+        # gate 2 MEDIUM-1): an NCX the shared decode refuses drops only the
+        # table of contents, as origin/main did.
+        return []
     except (ET.ParseError, EpubXmlEncodingError):
         return []
     nav_map = root.find('.//{%s}navMap' % 'http://www.daisy.org/z3986/2005/ncx/')
@@ -2324,6 +2488,9 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
                 or parsed_href.query):
             raise ValueError("Retained EPUB NCX has an external NCX reference.")
         full = _resolve_uri_path(parsed_href.path, ncx_dir, "NCX href")
+        resolved_full, _ = resolver.resolve(full, context='navigation target')
+        if resolved_full is not None:
+            full = resolved_full
         return {"label": label, "href": href, "full": full,
                 "fragment": _decode_uri_fragment(parsed_href.fragment, "NCX href") or None,
                 "children": children}
@@ -2341,6 +2508,46 @@ def _nav_links_href(full, fragment, nav_dir):
     rel = posixpath.relpath(full, nav_dir) if nav_dir not in ('', '.') else full
     encoded = _encode_uri_path(rel)
     return f"{encoded}#{_encode_uri_fragment(fragment)}" if fragment else encoded
+
+
+def _repair_recovered_nav_links(nav_bytes, nav_path, resolver):
+    """Rewrite toc links whose path matched an archive member only by case."""
+    try:
+        root = parse_epub_xml(nav_bytes)
+    except (ET.ParseError, EpubXmlEncodingError):
+        return nav_bytes
+    nav_dir = str(PurePosixPath(nav_path).parent)
+    nav_dir = '' if nav_dir == '.' else nav_dir
+    changed = False
+    for el in root.iter():
+        if _local(el.tag) != 'nav':
+            continue
+        nav_type = el.get('{%s}type' % OPS_NS) or el.get('epub:type') or ''
+        if 'toc' not in nav_type.split():
+            continue
+        for link in el.iter():
+            if _local(link.tag) != 'a':
+                continue
+            href = link.get('href') or ''
+            parsed = split_epub_href(href)
+            if (not href or parsed is None or parsed.scheme
+                    or parsed.netloc or parsed.query or not parsed.path):
+                continue
+            try:
+                target = _resolve_uri_path(parsed.path, nav_dir, "nav href")
+                fragment = _decode_uri_fragment(parsed.fragment, "nav href") or None
+            except ValueError:
+                continue
+            resolved, recovered = resolver.resolve(target, context='navigation target')
+            if recovered and resolved is not None:
+                link.set('href', _nav_links_href(resolved, fragment, nav_dir))
+                changed = True
+    if not changed:
+        return nav_bytes
+    ET.register_namespace('', XHTML_NS)
+    ET.register_namespace('epub', OPS_NS)
+    nav_xml = ET.tostring(root, encoding="unicode")
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + nav_xml).encode("utf-8")
 
 
 def _ensure_not_cancelled(cancel_check):
@@ -2387,11 +2594,13 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     (opf_path, package, namespace, manifest, spine, meta) = get_spine_documents(retained_epub_bytes)
     if not spine:
         raise ValueError("Retained EPUB has no spine documents.")
+    declared_paths = get_declared_manifest_paths(manifest)
     for item in package.findall(namespace + 'manifest/' + namespace + 'item'):
         if item.get('fallback') is not None:
             raise ValueError("Retained EPUB manifest fallback chains are unsupported; failing closed.")
     output_members = {}
     smil_records = []
+    skipped_spine_items = []
     modified_xhtml = {}
     cursor = 0
     carry = None  # a span group the previous spine document left open
@@ -2411,7 +2620,14 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             # no tree): text-free SVGs of any size under the archive-
             # wide declared budget are tolerated as before; any
             # <text> content still refuses. Malformed XML keeps the
-            # original tolerant skip; missing members likewise.
+            # original tolerant skip; missing members likewise. An SVG
+            # spine item is never narrated (this probe only asks whether
+            # it has <text>), so a member the shared decode refuses is
+            # skipped like a malformed one and named in the report,
+            # instead of failing the whole export of a book origin/main
+            # exported (review gate 2b MEDIUM-1; the same rule as
+            # navigation, r9). The shared decode still refuses the bytes,
+            # so no U+0000 reaches narration.
             with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as _src:
                 try:
                     _info = _src.getinfo(spine_item["path"])
@@ -2421,9 +2637,16 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                     continue
                 try:
                     with _src.open(_info) as _stream:
-                        if _svg_has_text(_stream, cancel_check=cancel_check):
+                        if _svg_has_text(_stream, cancel_check=cancel_check,
+                                         resource=spine_item["path"]):
                             raise ValueError(
                                 "SVG spine documents with text are unsupported; failing closed.")
+                except EpubMarkupRefusal as error:
+                    skipped_spine_items.append({
+                        "resource": spine_item["path"],
+                        "reason": "refused_svg_markup",
+                        "message": str(error)})
+                    continue
                 except (KeyError, ET.ParseError, EpubXmlEncodingError):
                     continue
             continue
@@ -2433,7 +2656,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             # Cover / non-content spine items keep no overlay.
             continue
         root, segments, _full = get_xhtml_segments(
-            retained_epub_bytes, spine_item["path"], media_type=mtype)
+            retained_epub_bytes, spine_item["path"], media_type=mtype,
+            declared_paths=declared_paths, package_path=opf_path)
         if not segments:
             # Image-only / empty XHTML (cover, title page): no narration
             # required and no chunks consumed; real visible text still maps.
@@ -2583,7 +2807,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     if guide_el is not None:
         package.remove(guide_el)
     ncx_id = next((item.get('id') for item in manifest_el.findall(namespace + 'item')
-                   if item.get('media-type') == NCX_MEDIA_TYPE), None)
+                   if is_ncx_document(item.get('media-type'))), None)
     if ncx_id is not None:
         spine_el.set('toc', ncx_id)
     elif spine_el.get('toc') is not None:
@@ -2614,7 +2838,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                  if is_navigation_document(item.get('properties'))]
     generated_toc_count = None
     if len(nav_items) == 0:
-        points = get_ncx_points(retained_epub_bytes, manifest, opf_path)
+        points = get_ncx_points(
+            retained_epub_bytes, manifest, opf_path)
         if not points:
             raise ValueError(
                 "Retained EPUB has no navigation document and no NCX to convert; "
@@ -2688,6 +2913,9 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     mod_meta.text = modified
     manifest_by_href = {}
     for item in manifest_el.findall(namespace + 'item'):
+        item_info = manifest.get(item.get('id'))
+        if item_info and item_info.get('recovered'):
+            item.set('href', _relative_to_opf(item_info['path'], base_dir))
         manifest_by_href[item.get('href')] = item
     for record in smil_records:
         xhtml_href = _relative_to_opf(record["spine_path"], base_dir)
@@ -2722,7 +2950,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             raise ValueError("Retained EPUB lacks META-INF/container.xml.") from error
     try:
         # size-bounded archive member.
-        container = parse_epub_xml(container_raw)
+        container = parse_epub_xml(container_raw, 'META-INF/container.xml')
     except (ET.ParseError, EpubXmlEncodingError) as error:
         raise ValueError("Retained EPUB container is malformed.") from error
     container_ns = container.tag.split('}')[0] + '}' if '}' in container.tag else ''
@@ -2760,6 +2988,15 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 # large member is never materialized in memory. No new
                 # asset-size cap is invented; bytes are preserved.
                 retained_stream.append(info.filename)
+    if generated_toc_count is None and len(nav_items) == 1:
+        nav_item_info = manifest.get(nav_items[0].get('id'))
+        if nav_item_info and nav_item_info["path"] in output_members:
+            output_members[nav_item_info["path"]] = _repair_recovered_nav_links(
+                output_members[nav_item_info["path"]], nav_item_info["path"],
+                EpubResourceResolver(
+                    (info.filename for info in infos),
+                    declared_paths=get_declared_manifest_paths(manifest),
+                    package_path=opf_path))
     for item in manifest.values():
         if item.get('media_type') == XHTML_MEDIA_TYPE \
                 and item["path"] in output_members \
@@ -2792,6 +3029,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
               "audio_filename": audio_path_in_epub,
               "spine_documents": len(smil_records),
               "smil_files": validation["smil_files"],
+              "skipped_spine_items": skipped_spine_items,
               "title": meta["title"], "author": meta["author"], "language": meta["language"],
               "toc_entries": toc_entries,
               "bytes": len(epub_bytes)}

@@ -909,7 +909,8 @@ class ArchiveBoundTests(unittest.TestCase):
                     self.assertEqual(_ensure_html5_doctype(original.read("OEBPS/aux0.xhtml")), built.read("OEBPS/aux0.xhtml"))
 
     def test_large_ncx_and_missing_optional_ncx_keep_previous_behavior(self):
-        from epub_readaloud import get_ncx_points, NCX_MEDIA_TYPE
+        from epub_readaloud import get_ncx_points
+        from epub_package import NCX_MEDIA_TYPE
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("OEBPS/toc.ncx", b'<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/">'
@@ -1816,6 +1817,96 @@ class DeepSeekV3Tests(_FixtureMixin):
         tspan = big.replace(b"</svg>", b"<text><tspan>hi</tspan></text></svg>")
         self.assertTrue(_svg_has_text(io.BytesIO(tspan)))
 
+    def test_a_refused_svg_spine_item_is_skipped_and_named(self):
+        # Gate 2b MEDIUM-1: an SVG spine item is never narrated (the
+        # streaming probe only asks whether it has <text>), so a member the
+        # shared decode refuses is skipped like a malformed one and named in
+        # the report, instead of failing the whole export of a book
+        # origin/main exported and validated. The shared decode still refuses
+        # the bytes, so no U+0000 reaches narration or an exported text
+        # member.
+        from alexandria_alignment import get_epub_markup_refusal
+        from epub_readaloud import build_epub_readaloud, validate_epub_readaloud
+        from tests.test_epub_readaloud import (_make_source_epub, _script_entries,
+                                               _with_svg_spine_item)
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="10" '
+               'height="10"><g/></svg>')
+        # A whole BOM-less UTF-16 member with a trailing odd byte is the
+        # named truncated-UTF-16 refusal at every whole-member reader, but the
+        # streaming probe's bounded slice may end mid code unit (review 6
+        # NIT-2), so this document is read, not refused: it must not abort the
+        # export either.
+        truncated = ('\t' + svg).encode('utf-16-le') + b'\x00'
+        self.assertIn('truncated UTF-16',
+                      str(get_epub_markup_refusal(truncated, 'OEBPS/pic.svg')))
+        rows = (
+            ('nul-in-comment', svg.replace(
+                '<g/>', '<!--\x00--><g/>').encode(), 'contains U+0000'),
+            ('utf32', svg.encode('utf-32'), 'UTF-32'),
+            ('truncated-utf16', truncated, None),
+        )
+        for name, payload, named in rows:
+            raw = _with_svg_spine_item(_make_source_epub(), payload)
+            with self.subTest(case=name):
+                built, report = build_epub_readaloud(
+                    retained_epub_bytes=raw,
+                    audio_bytes=b'\xff\xfbx', audio_filename='audiobook.mp3',
+                    script_entries=_script_entries())
+                self.assertEqual(2, report['spine_documents'])
+                validate_epub_readaloud(built)
+                skipped = report['skipped_spine_items']
+                if named is None:
+                    self.assertEqual([], skipped)
+                else:
+                    self.assertEqual(1, len(skipped))
+                    self.assertEqual('OEBPS/pic.svg', skipped[0]['resource'])
+                    self.assertEqual('refused_svg_markup',
+                                     skipped[0]['reason'])
+                    self.assertIn(named, skipped[0]['message'])
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    for member in archive.namelist():
+                        if member.endswith(('.xhtml', '.opf', '.smil')):
+                            self.assertNotIn(b'\x00', archive.read(member))
+
+    def test_a_large_bom_first_utf16_svg_is_not_refused_as_utf32(self):
+        # BLOCKER rev2: the streaming probe classifies the first
+        # EPUB_XML_DECL_MAX_BYTES + 3 = 65,539 bytes, an odd slice, so the
+        # UTF-16 exclusion could never fire and a legal BOM-first UTF-16LE SVG
+        # of 64 KiB or more was refused as UTF-32 (it aborted the read-aloud
+        # export, where origin/main exported the book). A UTF-16 BOM decides,
+        # and a partial trailing code unit is not part of the decision.
+        from epub_readaloud import _svg_has_text
+
+        def textfree_svg(size):
+            head = b'\xff\xfe' + (
+                '\t' * 8 + '<svg xmlns="http://www.w3.org/2000/svg">'
+            ).encode('utf-16-le')
+            tail = '</svg>'.encode('utf-16-le')
+            # '<g/>' is four code units, eight bytes, in UTF-16.
+            repeats = (size - len(head) - len(tail)) // 8
+            padding = size - len(head) - len(tail) - 8 * repeats
+            return (head + '<g/>'.encode('utf-16-le') * repeats
+                    + (' ' * (padding // 2)).encode('utf-16-le') + tail)
+
+        # 65,538 bytes is the largest whole first chunk; 65,540 and 65,630
+        # give the odd 65,539-byte chunk, whose last code unit is cut.
+        for size in (65538, 65540, 65630):
+            payload = textfree_svg(size)
+            self.assertEqual(size, len(payload))
+            with self.subTest(size=size):
+                self.assertFalse(_svg_has_text(io.BytesIO(payload),
+                                               resource='OEBPS/pic.svg'))
+        # Without a BOM the 65,539-byte odd slice still reads as UTF-16 text,
+        # so it is never named UTF-32. Review 5 B1 reads it as UTF-16 at the
+        # one decode too: the slice is a legal UTF-16 SVG, so the probe scans
+        # it and finds no text instead of refusing a book origin/main exported.
+        for size in (65540, 65630):
+            payload = textfree_svg(size)[2:]
+            self.assertEqual(size - 2, len(payload))
+            with self.subTest(size=size, bom=False):
+                self.assertFalse(_svg_has_text(io.BytesIO(payload),
+                                               resource='OEBPS/pic.svg'))
+
     def test_zip64_known_size_stream(self):
         import zipfile as _zf
         from epub_readaloud import _stream_retained_member
@@ -2252,7 +2343,7 @@ class SvgFirstTests(unittest.TestCase):
         suffix = b' encoding="utf-8"?>'
         body = (b'<svg xmlns="http://www.w3.org/2000/svg">'
                 b'<text>spoken</text></svg>')
-        pad = (er._EPUB_XML_DECL_MAX_BYTES + 2) - len(prefix) - len(suffix)
+        pad = (er.EPUB_XML_DECL_MAX_BYTES + 2) - len(prefix) - len(suffix)
         payload = prefix + b' ' * pad + suffix + body
         self.assertGreater(len(prefix) + pad + len(suffix), 64 * 1024)
         self.assertLessEqual(len(prefix) + pad + len(suffix),

@@ -745,19 +745,247 @@ class InchMarkTests(unittest.TestCase):
                          self._regions(german + '„Zimmer 5“ sagte er. (“nein”).'))
 
     def test_german_inch_mark_speech_agrees_with_the_source_map(self):
-        # German low-high (`„…“`) is scoped out to match `main` (#2357): both
-        # the analyzer and `spoken_spans` end the speech at `6“` without
-        # dropping it or merging into a later speech.
-        prefix = '„Hallo.“ sagte er.\n\n„Guten Tag.“ sagte sie.\n\n'
-        for body in ('„It is 6“ wide“ she said.',
-                     '„It is 6“ wide“, sagte er.',
-                     '„It is 6“ wide.“ Er ging.'):
+        # German low-high (`„…“`) uses the shared `classify_german_high_marks`
+        # decision (#2357): inch marks stay inside SPOKEN, narration stays
+        # NARRATOR, and `analyze_outer_quote_regions` agrees with `spoken_spans`.
+        prefix = '„A“, sagte er. „B“, sagte sie. „C.“ „D.“ „E.“ '
+        clean_cases = (
+            ('„It is 6“ wide“ she said.',
+             [('SPOKEN', 'It is 6“ wide'), ('NARRATOR', 'she said.')]),
+            ('„It is 6“ wide“, sagte er.',
+             [('SPOKEN', 'It is 6“ wide'), ('NARRATOR', ', sagte er.')]),
+            ('„It is 6“ wide.“ Er ging.',
+             [('SPOKEN', 'It is 6“ wide.'), ('NARRATOR', 'Er ging.')]),
+            ('„It is 6“ wide“... Er ging.',
+             [('SPOKEN', 'It is 6“ wide'), ('NARRATOR', '... Er ging.')]),
+            ('„It is 6“ by 8“ board“ he said.',
+             [('SPOKEN', 'It is 6“ by 8“ board'), ('NARRATOR', 'he said.')]),
+            ('„Es ist 6“ breit“, sagte er. Dann „Komm“, sagte sie.',
+             [('SPOKEN', 'Es ist 6“ breit'), ('NARRATOR', ', sagte er. Dann'),
+              ('SPOKEN', 'Komm'), ('NARRATOR', ', sagte sie.')]),
+            ('„Es ist 6“ breit“, sagte er.\n\n„Komm“, sagte sie.',
+             [('SPOKEN', 'Es ist 6“ breit'), ('NARRATOR', ', sagte er.'),
+              ('SPOKEN', 'Komm'), ('NARRATOR', ', sagte sie.')]),
+            ('„Es ist 6“ breit“, sagte er.\n\nEr ging. „Komm“, sagte sie.',
+             [('SPOKEN', 'Es ist 6“ breit'), ('NARRATOR', ', sagte er.\n\nEr ging.'),
+              ('SPOKEN', 'Komm'), ('NARRATOR', ', sagte sie.')]),
+            ('„Es ist 6“ und 8“ breit“, sagte er.',
+             [('SPOKEN', 'Es ist 6“ und 8“ breit'), ('NARRATOR', ', sagte er.')]),
+            ('„Zimmer 5“ sagte er. (“nein”). „Gut.“ sagte sie.',
+             [('SPOKEN', 'Zimmer 5'), ('NARRATOR', 'sagte er. ('),
+              ('SPOKEN', 'nein'), ('NARRATOR', ').'),
+              ('SPOKEN', 'Gut.'), ('NARRATOR', 'sagte sie.')]),
+        )
+        for body, expected_tail in clean_cases:
             with self.subTest(body=body):
                 source = prefix + body
-                self.assertIn(("SPOKEN", "It is 6"), self._regions(source))
-                self.assertEqual(['Hallo.', 'Guten Tag.', 'It is 6'],
-                                 [source[a:b] for a, b in
-                                  spoken_spans(source, "paired_quotes")])
+                analysis = analyze_outer_quote_regions(source)
+                self.assertEqual([], analysis["repairs"])
+                regions = [(row["type"], row["text"]) for row in analysis["regions"]]
+                self.assertEqual(expected_tail, regions[-len(expected_tail):])
+                self.assertEqual(
+                    [row["text"] for row in analysis["regions"] if row["type"] == "SPOKEN"],
+                    [source[a:b] for a, b in spoken_spans(source, "paired_quotes")])
+                if not any("“" in row["text"] for row in analysis["regions"]
+                           if row["type"] == "SPOKEN"):
+                    # The gate's delimiter predicate is `main`'s: a stripped
+                    # entry with no `„` still reads a digit-adjacent `“` as a
+                    # delimiter, so only the rows without one can pass here.
+                    self.assertTrue(validate_segment_quality(
+                        source, analysis["regions"],
+                        quote_analysis=analysis)["passed"])
+
+        # Documented limit, unchanged from `main`'s predicate: a SPOKEN entry
+        # that keeps a German inch mark fails closed as `mixed_quote_region`
+        # because `is_inch_mark("“")` is false outside a `„` context (L3).
+        inch_source = prefix + '„Es ist 6“ breit“, sagte er.'
+        inch_analysis = analyze_outer_quote_regions(inch_source)
+        inch_report = validate_segment_quality(
+            inch_source, inch_analysis["regions"], quote_analysis=inch_analysis)
+        self.assertFalse(inch_report["passed"])
+        self.assertIn("mixed_quote_region",
+                      {finding["code"] for finding in inch_report["findings"]})
+
+        # Number ending the speech (`6“.”`) closes at `6“` and leaves narration
+        # as NARRATOR while surfacing the stray `”` as an unmatched-closer repair.
+        end_digit = prefix + '„We leave at 6“.” he said'
+        analysis = analyze_outer_quote_regions(end_digit)
+        self.assertEqual(
+            [('SPOKEN', 'We leave at 6'), ('NARRATOR', '. he said')],
+            [(row["type"], row["text"]) for row in analysis["regions"]][-2:])
+        self.assertEqual(
+            [row["text"] for row in analysis["regions"] if row["type"] == "SPOKEN"],
+            [end_digit[a:b] for a, b in spoken_spans(end_digit, "paired_quotes")])
+        self.assertEqual(["ignored_unmatched_close_quote"],
+                         [repair["code"] for repair in analysis["repairs"]])
+
+    def test_polish_low_high_region_matches_main(self):
+        # B2 (#2463 r1, rev2 finding 1): the German inch decision is scoped to
+        # `„` closed by `“`. Every Polish `„…”` shape keeps main's regions and
+        # repairs exactly, including the empty inner pair `„Na 6“”` that the
+        # digit-ended German close override used to split.
+        prefix = '\n\n'.join(f'„Witaj{i}”, powiedziała.'
+                             for i in range(5)) + '\n\n'
+        for body, expected in [
+                ('„To ma 6“ szerokości”.',
+                 [('SPOKEN', 'To ma 6 szerokości.')]),
+                ('„Na 6“” powiedziała.',
+                 [('SPOKEN', 'Na 6 powiedziała.')]),
+                ('„To ma 6“”. Dalej był tekst.',
+                 [('SPOKEN', 'To ma 6. Dalej był tekst.')])]:
+            with self.subTest(body=body):
+                analysis = analyze_outer_quote_regions(prefix + body)
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"])
+                     for row in analysis["regions"]][-len(expected):])
+                self.assertEqual(["inferred_missing_close_quote"],
+                                 [repair["code"]
+                                  for repair in analysis["repairs"]])
+        # Rev3 finding 1: without the prefix these are byte-identical to
+        # `main` too — one speech region and the same repair. The empty gap
+        # between `“` and `”` is the bare Polish `„…”` shape, so the German
+        # digit-ended close abstains.
+        for body, expected in [
+                ('„Na 6“” powiedziała.',
+                 [('SPOKEN', 'Na 6 powiedziała.')]),
+                ('„To ma 6“”. Dalej był tekst.',
+                 [('SPOKEN', 'To ma 6. Dalej był tekst.')])]:
+            with self.subTest(bare=body):
+                analysis = analyze_outer_quote_regions(body)
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"])
+                     for row in analysis["regions"]])
+                self.assertEqual(["inferred_missing_close_quote"],
+                                 [repair["code"]
+                                  for repair in analysis["repairs"]])
+
+    def test_the_low_high_convention_tie_keeps_the_german_reading(self):
+        # Rev3 finding 4: the convention vote must be strictly Polish
+        # (`polish > german`). One clear pair of each convention is a tie, and
+        # a tie keeps the German digit-ended reading. The `>=` mutant abstains
+        # on the tie; the `> 0` mutant abstains on any incidental Polish pair.
+        # Both mutants turn the target speech back into `main`'s
+        # `SPOKEN 'We leave at 6. he said'`, so both are killed here.
+        tie = '„Tak” powiedziała. „We leave at 6“.” he said'
+        self.assertEqual(
+            [('SPOKEN', 'Tak'), ('NARRATOR', 'powiedziała.'),
+             ('SPOKEN', 'We leave at 6'), ('NARRATOR', '. he said')],
+            [(row["type"], row["text"])
+             for row in analyze_outer_quote_regions(tie)["regions"]])
+        self.assertEqual(
+            ["ignored_unmatched_close_quote"],
+            [repair["code"]
+             for repair in analyze_outer_quote_regions(tie)["repairs"]])
+        # German outnumbers Polish: the `> 0` mutant still abstains here.
+        german_majority = ('„Gut“ sagte er. „Schön“ sagte sie. '
+                           '„Tak” powiedziała. „We leave at 6“.” he said')
+        self.assertEqual(
+            [('SPOKEN', 'Gut'), ('NARRATOR', 'sagte er.'),
+             ('SPOKEN', 'Schön'), ('NARRATOR', 'sagte sie.'),
+             ('SPOKEN', 'Tak'), ('NARRATOR', 'powiedziała.'),
+             ('SPOKEN', 'We leave at 6'), ('NARRATOR', '. he said')],
+            [(row["type"], row["text"])
+             for row in analyze_outer_quote_regions(german_majority)["regions"]])
+
+    def test_a_number_only_speech_keeps_mains_pairing(self):
+        # Rev2 finding 1: the digit-ended German close needs a word measured
+        # before the number. A speech that is only the number (`„6“”`, the
+        # fuzz's Polish shape) measures nothing, so main's pairing is kept;
+        # accepting it would split the speech at the digit.
+        for body, spoken in [('„6“”', '6'),
+                             ('„6.5“”', '6.5'),
+                             ('„1945“”', '1945')]:
+            with self.subTest(body=body):
+                analysis = analyze_outer_quote_regions(body)
+                self.assertEqual(
+                    [('SPOKEN', spoken)],
+                    [(row["type"], row["text"])
+                     for row in analysis["regions"]])
+                self.assertEqual(["inferred_missing_close_quote"],
+                                 [repair["code"]
+                                  for repair in analysis["repairs"]])
+
+    def test_an_empty_gap_before_a_later_closer_keeps_mains_pairing(self):
+        # Rev4 nit 3: this shape has a later plain closer, so the classifier
+        # used to call the digit mark an inch even though the same `“”` gap
+        # without one abstained. The classifier now abstains on every empty
+        # gap (the bare Polish `„…”` shape), so the analyzer is main's.
+        for source, expected, repairs in [
+                ('„Es ist 6“” breit“ sagte er.',
+                 [('SPOKEN', 'Es ist 6 breit'), ('NARRATOR', 'sagte er.')],
+                 []),
+                ('„Es ist 6“” und 8“ breit“ sagte er.',
+                 [('SPOKEN', 'Es ist 6 und 8'), ('NARRATOR', 'breit'),
+                  ('SPOKEN', 'sagte er.')],
+                 ["inferred_missing_close_quote"])]:
+            with self.subTest(source=source):
+                analysis = analyze_outer_quote_regions(source)
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"])
+                     for row in analysis["regions"]])
+                self.assertEqual(
+                    repairs,
+                    [repair["code"] for repair in analysis["repairs"]])
+
+    def test_a_polish_document_keeps_the_digit_ended_german_close_out(self):
+        # Rev4 low 2 (M_no_polish_convention): the empty-gap abstention runs
+        # before this one, so only a non-empty gap exercises the Polish
+        # convention vote. Five clear Polish pairs plus `„Na 6“.”` keep main's
+        # pairing; dropping the vote splits `Jest dobrze.` off as narration.
+        prefix = ''.join(f'„{letter}” powiedziała. ' for letter in 'ABCDE')
+        source = prefix + '„Na 6“.” Jest dobrze.'
+        analysis = analyze_outer_quote_regions(source)
+        self.assertEqual(
+            [('SPOKEN', 'A powiedziała. B powiedziała. C powiedziała. '
+                        'D powiedziała. E powiedziała. Na 6. Jest dobrze.')],
+            [(row["type"], row["text"]) for row in analysis["regions"]])
+        self.assertEqual(["inferred_missing_close_quote"],
+                         [repair["code"] for repair in analysis["repairs"]])
+
+    def test_a_number_first_speech_keeps_the_digit_ended_close_out(self):
+        # Rev4 low 2 (M_no_measurement_lead): an empty gap is not enough to
+        # exercise the measurement-lead abstention, so this speech uses a
+        # punctuation gap. `„6“.”` measures nothing before the number; with
+        # the abstention dropped the speech closes at `6“` and the narration
+        # starts at the full stop.
+        prefix = ''.join(f'„{letter}“ sagte er. ' for letter in 'ABCDE')
+        source = prefix + '„6“.” he said'
+        analysis = analyze_outer_quote_regions(source)
+        self.assertEqual(
+            [('SPOKEN', '6. he said')],
+            [(row["type"], row["text"]) for row in analysis["regions"]][-1:])
+        self.assertEqual(["inferred_missing_close_quote"],
+                         [repair["code"] for repair in analysis["repairs"]])
+
+    def test_an_opener_shaped_quote_is_not_a_measurement_closer(self):
+        # Rev4 low 2 (M_no_closer_shape): the `“` before `Komm` is shaped like
+        # an English opener (` “Word`), so it cannot close the speech. With
+        # the shape test dropped it becomes the nearest closer, the guard sees
+        # no sentence end before it, and `6“` turns into an inch mark.
+        source = '„Es ist 6“ “Komm. Noch was“ sagte er.'
+        analysis = analyze_outer_quote_regions(source)
+        self.assertEqual(
+            [('SPOKEN', 'Es ist 6'), ('SPOKEN', 'Komm. Noch was sagte er.')],
+            [(row["type"], row["text"]) for row in analysis["regions"]])
+        self.assertEqual(["inferred_missing_close_quote"],
+                         [repair["code"] for repair in analysis["repairs"]])
+
+    def test_a_digit_ended_german_speech_with_narration_measurement_is_unchanged(self):
+        # L5 (#2463 r1): pre-existing on `main` and deliberately unchanged --
+        # the analyzer certifies `breit.` as SPOKEN because the narration `8“`
+        # is read as an opener after the closed speech.
+        source = '„Zimmer 5“ sagte er. Das Brett war 8“ breit.'
+        analysis = analyze_outer_quote_regions(source)
+        self.assertEqual(
+            [('SPOKEN', 'Zimmer 5'),
+             ('NARRATOR', 'sagte er. Das Brett war 8'),
+             ('SPOKEN', 'breit.')],
+            [(row["type"], row["text"]) for row in analysis["regions"]])
+        self.assertEqual(["inferred_missing_close_quote"],
+                         [repair["code"] for repair in analysis["repairs"]])
 
     def test_full_width_inch_mark_keeps_measurement_without_inverting(self):
         # Full-width quotes (`＂…＂`) keep the inch mark as text and do not

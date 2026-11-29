@@ -292,7 +292,7 @@ _UTF16_32_CODECS = frozenset({
 # its closing ``?>``, with a generous byte cap so a hostile member cannot make
 # the classifier scan the whole file. A declaration still unterminated at the
 # cap is malformed; both consumers treat that as the documented refusal.
-_EPUB_XML_DECL_MAX_BYTES = 64 * 1024
+EPUB_XML_DECL_MAX_BYTES = 64 * 1024
 
 
 def is_unusable_epub_codec(name):
@@ -318,14 +318,14 @@ def is_unusable_epub_codec(name):
             or codec.name in _PYTHON_ONLY_CODECS)
 
 
-def _epub_xml_declaration_span(prolog):
+def _find_epub_xml_declaration_span(prolog):
     """Return ``(end, unterminated)`` for a leading XML declaration.
 
     ``end`` is the index just past the declaration's closing ``?>`` in
     ``prolog``, or None when the document does not start with one.
     ``unterminated`` is True when a declaration starts but its ``?>`` is not
     inside ``prolog``; callers pass a prolog already bounded by
-    :data:`_EPUB_XML_DECL_MAX_BYTES`.
+    :data:`EPUB_XML_DECL_MAX_BYTES`.
 
     Only ``<?xml`` followed by whitespace is the declaration: a processing
     instruction whose target merely begins with the same letters
@@ -349,7 +349,7 @@ def get_epub_declared_encoding(raw):
     ``present`` is True when the document carries an encoding declaration.
     ``name`` is then the declaration text, or None when that text is not an
     ASCII name. ``unterminated`` is True when a declaration starts but its
-    closing ``?>`` is not found within :data:`_EPUB_XML_DECL_MAX_BYTES`: the
+    closing ``?>`` is not found within :data:`EPUB_XML_DECL_MAX_BYTES`: the
     declaration is malformed and both consumers refuse it.
 
     The declaration is read to its closing ``?>``, not a fixed 256/512-byte
@@ -359,22 +359,22 @@ def get_epub_declared_encoding(raw):
     encoding a BOM or UTF-16 byte signature selects, so a declaration Expat
     would hand to Python is classified from the same bytes Expat reads; a
     UTF-8 BOM is skipped. The declaration's extent is
-    :func:`_epub_xml_declaration_span`, shared with the strict fallback.
+    :func:`_find_epub_xml_declaration_span`, shared with the strict fallback.
     """
     if not isinstance(raw, (bytes, bytearray)):
         return None, False, False
     raw = bytes(raw)
     if raw.startswith(b'\xef\xbb\xbf'):
-        head = raw[3:3 + _EPUB_XML_DECL_MAX_BYTES].decode('latin-1')
+        head = raw[3:3 + EPUB_XML_DECL_MAX_BYTES].decode('latin-1')
     elif raw.startswith((b'\xff\xfe', b'\xfe\xff')):
-        head = raw[:_EPUB_XML_DECL_MAX_BYTES].decode('utf-16', errors='replace')
+        head = raw[:EPUB_XML_DECL_MAX_BYTES].decode('utf-16', errors='replace')
     elif raw.startswith(b'<\x00'):
-        head = raw[:_EPUB_XML_DECL_MAX_BYTES].decode('utf-16-le', errors='replace')
+        head = raw[:EPUB_XML_DECL_MAX_BYTES].decode('utf-16-le', errors='replace')
     elif raw.startswith(b'\x00<'):
-        head = raw[:_EPUB_XML_DECL_MAX_BYTES].decode('utf-16-be', errors='replace')
+        head = raw[:EPUB_XML_DECL_MAX_BYTES].decode('utf-16-be', errors='replace')
     else:
-        head = raw[:_EPUB_XML_DECL_MAX_BYTES].decode('latin-1')
-    end, unterminated = _epub_xml_declaration_span(head)
+        head = raw[:EPUB_XML_DECL_MAX_BYTES].decode('latin-1')
+    end, unterminated = _find_epub_xml_declaration_span(head)
     if end is None:
         if not unterminated:
             return None, False, False
@@ -419,8 +419,8 @@ def _decode_head_encoding(raw: bytes) -> tuple[str, bool]:
     is not an ASCII codec name this build can look up: a non-ASCII name, a name
     containing NUL, or no such codec. It is also False for a Python-only
     transform codec, and for a UTF-16/UTF-32 declaration that does not fit the
-    bytes (see :func:`_declared_multibyte_encoding_fits`). The returned codec
-    is then the fallback, UTF-8 with BOM handling. A codec that passes this
+    bytes (see :func:`_declared_multibyte_encoding_fits`). The returned
+    codec is then the fallback, UTF-8 with BOM handling. A codec that passes this
     classification can still refuse the document's bytes; that is decided on
     the real bytes in :func:`_read_epub_markup`.
     """
@@ -451,24 +451,403 @@ def _decode_head_encoding(raw: bytes) -> tuple[str, bool]:
     return encoding, True
 
 
-def _read_epub_markup(raw: bytes, *, resource=None) -> tuple[str, bool]:
-    """Return ``(text, declared_usable)`` for an item's one encoding sniff.
+class EpubMarkupRefusal(ValueError):
+    """Markup this pipeline refuses to read or narrate.
 
-    The declared codec - or the BOM / declaration default - is tried first
-    with ``errors='replace'``, the extraction contract. A codec can pass the
-    name lookup and still refuse the bytes (``punycode``); that is the same
+    Shared by every EPUB reader (Rule 15) so a UTF-32 member is named the same
+    way by extraction, ``load_epub`` and the Expat readers (#2448), and so a
+    document that starts with U+0000, or a BOM-first UTF-16 document that
+    contains one, is named for what it is rather than for UTF-32.
+    """
+
+
+_UTF32_SIGNATURES = (
+    codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE,
+    b'\x00\x00\xff\xfe', b'\xfe\xff\x00\x00',
+)
+
+# A BOM-less UTF-32 document opens with four-byte code units whose most
+# significant byte is zero. Two complete units (8 bytes) are enough and at most
+# four are inspected: the zero bytes alone are ambiguous with UTF-16, which puts
+# them in the same positions for whitespace-heavy text. The shared UTF-16
+# reading removes that ambiguity.
+_UTF32_STRIDE_UNITS = 4
+
+# A slice handed to the guard can end in the middle of a UTF-16 code unit or of
+# a surrogate pair. Three bytes is the most that can be cut: one byte of a code
+# unit, one code unit of a surrogate pair, or both.
+_UTF16_PARTIAL_TRAILING_BYTES = 3
+
+# The only C0 controls that can appear in UTF-16 text that is not UTF-32 noise:
+# tab, LF, form feed (HTML whitespace) and CR.
+_UTF16_TEXT_C0_CHARACTERS = frozenset((0x09, 0x0A, 0x0C, 0x0D))
+
+# "The caller did not pass this reading", distinct from a computed ``None``
+# ("the bytes have no UTF-16 reading"). One member read is shared through the
+# decision so a large BOM-less UTF-16 member is decoded once (review 7 NIT-E).
+_UNSET = object()
+
+
+def _is_utf16_text_character(character):
+    """Return whether ``character`` is compatible with UTF-16 text.
+
+    A ``True`` answer also means the character does not indicate a UTF-32
+    reading of the bytes: UTF-32 decoded as UTF-16 yields U+0000 for every BMP
+    code point and a U+0001..U+0010 control for every supplementary one, so
+    those are the characters that separate UTF-16 text from UTF-32 noise.
+    U+0000 is never legal XML. Of the other C0 controls, only tab, LF, form
+    feed and CR are tolerated: form feed (U+000C) is HTML whitespace and
+    ``text/html`` members with it were narrated by ``origin/main``; the rest,
+    including U+000B, keep the refusal that removes the NUL-interleaved
+    misreading (#2448). A leading form feed is still refused as UTF-32, because
+    the document-opening check strips only XML ``S`` before ``<``; tolerating
+    it there would reintroduce NUL narration (review 4 N3).
+    """
+    codepoint = ord(character)
+    if codepoint == 0x00:
+        return False
+    if codepoint < 0x20 and codepoint not in _UTF16_TEXT_C0_CHARACTERS:
+        return False
+    return True
+
+
+def _decode_utf16_text(raw, encoding):
+    """Decode ``raw`` as UTF-16 text, tolerating a partial trailing unit.
+
+    The streaming SVG probe hands the markup decision a fixed-size slice, so
+    the slice's last code unit can be cut in half, or a surrogate pair can be
+    cut after its first unit. Such a tail is not part of the decision: drop up
+    to :data:`_UTF16_PARTIAL_TRAILING_BYTES` trailing bytes and decode again.
+    Return ``(text, trimmed_bytes)``, or ``None`` when the bytes are not
+    UTF-16 text in ``encoding``. The whole-member caller
+    (:func:`_decode_bomless_utf16_markup_text`) refuses a non-zero
+    ``trimmed_bytes`` (review 6 NIT-2); only the streaming slice may use it.
+    """
+    for trim in range(_UTF16_PARTIAL_TRAILING_BYTES + 1):
+        candidate = raw[:len(raw) - trim] if trim else raw
+        if len(candidate) % 2:
+            continue
+        try:
+            return candidate.decode(encoding), trim
+        except UnicodeDecodeError:
+            continue
+    return None
+
+
+def _read_utf16_markup(raw):
+    """Return the UTF-16 reading of ``raw`` that opens a document, or ``None``.
+
+    Markup opens with optional XML whitespace (and an optional BOM), then
+    ``<``. UTF-16 places one NUL in every pair of ASCII characters, which is
+    exactly the zero-byte stride UTF-32 detection looks for, so one reading
+    serves both decisions (review 7 NIT-E): the caller decodes the member once
+    and reuses the text instead of decoding it again for the evidence check and
+    again for the decode.
+
+    The result is ``(encoding, text, trimmed_bytes, forbidden_codepoint)``;
+    ``text`` has a leading BOM removed, ``forbidden_codepoint`` is the first
+    character :func:`_is_utf16_text_character` rejects (``None`` when the text
+    is compatible), and only one byte order can open a document, so the first
+    match is the whole answer.
+    """
+    for encoding in ('utf-16-le', 'utf-16-be'):
+        decoded = _decode_utf16_text(raw, encoding)
+        if decoded is None:
+            continue
+        text, trimmed = decoded
+        if text.startswith('\ufeff'):
+            text = text[1:]
+        if not text.lstrip(' \t\r\n').startswith('<'):
+            continue
+        forbidden = next(
+            (ord(character) for character in text
+             if not _is_utf16_text_character(character)), None)
+        return encoding, text, trimmed, forbidden
+    return None
+
+
+def _decode_bomless_utf16_markup_text(raw, *, resource=None, partial=False,
+                                      reading=_UNSET):
+    """Return the text of a BOM-less, undeclared UTF-16 member, or ``None``.
+
+    One decision for both the shared decode and ``load_epub``'s narration
+    (Rule 15): XML 1.0 reads a BOM-less entity as UTF-8, so only bytes that
+    :func:`_read_utf16_markup` accepts as UTF-16 markup take this
+    branch, and no legal UTF-8 document can (see
+    :func:`_decode_epub_markup_text`). A BOM, a ``<\\0``/``\\0<`` signature or
+    a declaration Expat can read is handled by :func:`_decode_head_encoding`
+    exactly as before, so this helper only serves the shape whose NULs would
+    otherwise be refused (review 5 B1).
+
+    ``reading`` is the shared member read
+    (:func:`_read_utf16_markup`) when the caller already has it, so the member
+    is decoded once for the whole decision (review 7 NIT-E); ``_UNSET`` computes
+    it here. ``partial`` is True only for a bounded stream slice, whose final
+    code unit may be cut (the streaming SVG probe). A whole member that needed
+    the tolerant tail trim (an odd length, or a trailing lone surrogate) is
+    truncated UTF-16, so it raises :func:`_get_truncated_utf16_refusal`
+    instead of being silently trimmed (review 6 NIT-2).
+    """
+    data = bytes(raw)
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE,
+                        b'\xef\xbb\xbf', b'<\x00', b'\x00<')):
+        return None
+    if b'\x00' not in data[:4] or get_epub_declared_encoding(data)[1]:
+        return None
+    if reading is _UNSET:
+        reading = _read_utf16_markup(data)
+    if reading is None:
+        return None
+    _encoding, text, trimmed, forbidden = reading
+    if forbidden is not None:
+        return None
+    if trimmed and not partial:
+        raise _get_truncated_utf16_refusal(resource)
+    return text
+
+
+def _has_utf32_code_unit_stride(raw):
+    """Return whether ``raw`` opens with UTF-32 code units in one byte order."""
+    if len(raw) < 2 * 4:
+        return False
+    units = min(len(raw) // 4, _UTF32_STRIDE_UNITS)
+    for little_endian in (True, False):
+        for index in range(units):
+            unit = raw[index * 4:(index + 1) * 4]
+            if little_endian:
+                high_byte = unit[3]
+                codepoint = unit[0] | unit[1] << 8 | unit[2] << 16
+            else:
+                high_byte = unit[0]
+                codepoint = unit[1] << 16 | unit[2] << 8 | unit[3]
+            if high_byte or codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+                break
+        else:
+            return True
+    return False
+
+
+def _is_utf32_markup(raw, *, reading):
+    """Return whether ``raw`` is UTF-32 markup, which EPUB 3.3 does not allow.
+
+    The four signatures are the four byte orders of a UTF-32 BOM (``FF FE 00
+    00``, ``00 00 FE FF``, ``00 00 FF FE`` and ``FE FF 00 00``). A BOM-first
+    document is then decided by its BOM: ``FF FE`` not followed by ``00 00`` is
+    UTF-16LE, and ``FE FF`` is UTF-16BE unless the four bytes are the ``FE FF 00
+    00`` UTF-32 BOM refused above. That matters for a sliced buffer (the
+    streaming SVG probe), whose odd length would otherwise defeat the UTF-16
+    exclusion below.
+
+    A BOM-less UTF-32 document instead opens with consecutive four-byte code
+    units whose most significant byte is zero; the first unit may begin with
+    any character (``<``, whitespace or a non-ASCII letter), which the older
+    three-NUL rule missed (#2448). XML 1.0 appendix F's unusual-octet-order
+    detection prefixes are not entries here; a document that opens with one is
+    still refused by the leading-U+0000 decision or this code-unit stride. The
+    patterns are checked before UTF-16 because UTF-32LE's BOM (``FF FE 00 00``)
+    begins with UTF-16LE's, and the caller's shared UTF-16 reading
+    (:func:`_read_utf16_markup`) excludes the UTF-16 text whose zero bytes look
+    the same.
+
+    ``reading`` is the caller's shared member read
+    (:func:`_read_utf16_markup`), so the ambiguity check does not decode the
+    member a second time (review 7 NIT-E). ``_UNSET`` means the caller had no
+    UTF-16 reading, so there is no UTF-16 evidence and the stride decides.
+    """
+    data = bytes(raw)
+    if data[:4] in _UTF32_SIGNATURES:
+        return True
+    if data[:2] in (b'\xff\xfe', b'\xfe\xff'):
+        # A UTF-16 BOM. Both UTF-32 BOM orders with these prefixes were
+        # refused above, so no byte-order guess is needed here.
+        return False
+    if not _has_utf32_code_unit_stride(data):
+        return False
+    # _UNSET is no UTF-16 evidence, so the stride alone decides (review 9 NIT-4).
+    if reading is None or reading is _UNSET:
+        return True
+    return reading[3] is not None
+
+
+def _get_utf32_refusal(resource=None):
+    """Return the named refusal for a UTF-32 EPUB markup resource."""
+    message = 'EPUB resource is UTF-32 encoded, which EPUB 3.3 does not allow'
+    if resource:
+        return EpubMarkupRefusal(f'{message}: {resource!r}')
+    return EpubMarkupRefusal(f'{message}.')
+
+
+def _get_leading_nul_refusal(resource=None):
+    """Return the named refusal for markup whose first character is U+0000."""
+    message = ('EPUB resource is not well-formed: it starts with U+0000, which '
+               'XML 1.0 does not allow')
+    if resource:
+        return EpubMarkupRefusal(f'{message}: {resource!r}')
+    return EpubMarkupRefusal(f'{message}.')
+
+
+def _get_embedded_nul_refusal(resource=None):
+    """Return the named refusal for markup that contains U+0000.
+
+    U+0000 is never a legal XML (or HTML) character, so a decoded U+0000 is
+    refused as malformed instead of being narrated, whatever the encoding path
+    that produced it: a UTF-16 BOM, a BOM-less UTF-16 member that does not
+    open a UTF-16 document (read as UTF-8), a UTF-8 member or a declared codec
+    (#2448, review 3 L1, review 4 L2).
+    """
+    message = ('EPUB resource is not well-formed: it contains U+0000, which '
+               'XML 1.0 does not allow')
+    if resource:
+        return EpubMarkupRefusal(f'{message}: {resource!r}')
+    return EpubMarkupRefusal(f'{message}.')
+
+
+def _get_truncated_utf16_refusal(resource=None):
+    """Return the named refusal for a whole BOM-less UTF-16 member cut short.
+
+    :func:`_decode_utf16_text` tolerates a partial trailing code unit because
+    the streaming SVG probe hands the decision a fixed-size slice. A whole
+    member that only decodes after that trim (an odd length, or a trailing
+    lone surrogate) is genuinely malformed, not sliced, so it is named instead
+    of silently losing its last byte (review 6 NIT-2). ``origin/main``
+    narrated NULs from such a chapter at extraction and refused the read-along
+    as malformed, so no clean reading is lost.
+    """
+    message = ('EPUB resource is truncated UTF-16: its final character is '
+               'incomplete')
+    if resource:
+        return EpubMarkupRefusal(f'{message}: {resource!r}')
+    return EpubMarkupRefusal(f'{message}.')
+
+
+def _get_control_character_refusal(codepoint, resource=None):
+    """Return the named refusal for markup containing an illegal C0 control.
+
+    A BOM-less UTF-16 member whose text contains U+000B (or another C0 control
+    XML 1.0 forbids besides U+0000) fails the UTF-16 text rule, falls through
+    to the UTF-8 reading and would be named for the NULs of that misreading.
+    The refusal is the same either way, but the name should say what is
+    actually wrong with the document (review 7 NIT-D). U+0000 keeps its own
+    name, :func:`_get_embedded_nul_refusal`.
+    """
+    message = (f'EPUB resource is not well-formed: it contains '
+               f'U+{codepoint:04X}, which XML 1.0 does not allow')
+    if resource:
+        return EpubMarkupRefusal(f'{message}: {resource!r}')
+    return EpubMarkupRefusal(f'{message}.')
+
+
+def _get_epub_markup_structure_refusal(raw, resource=None, *, reading):
+    """Return the refusal decided from the bytes alone, or ``None``.
+
+    UTF-32 markup is refused by :func:`_is_utf32_markup`; a document that
+    starts with U+0000 is refused separately, because a UTF-16 document can
+    begin with it while also tripping the old three-NUL byte test. Every
+    three-NUL prefix that does not begin with U+0000 is a single valid
+    UTF-32LE code unit, so UTF-32 is named only for bytes that fit it.
+    ``reading`` is the caller's shared member read (review 7 NIT-E), which the
+    one caller always has (review 8 NIT-5).
+    """
+    data = bytes(raw)
+    if _is_utf32_markup(data, reading=reading):
+        return _get_utf32_refusal(resource)
+    prefix = data[:4]
+    if prefix.count(0) >= 3:
+        if prefix[:1] == b'\x00':
+            return _get_leading_nul_refusal(resource)
+        return _get_utf32_refusal(resource)
+    return None
+
+
+def _read_utf16_markup_for_decision(data):
+    """Return the UTF-16 reading the shared decision may reuse, or ``_UNSET``.
+
+    The reading is only needed for a member whose bytes could be BOM-less
+    UTF-16: a NUL in the first four bytes, no BOM, no usable declaration.
+    Computing it once here and passing it down keeps a large BOM-less UTF-16
+    member to one decode per decision (review 7 NIT-E). Ordinary UTF-8
+    members never pay for the UTF-16 attempt.
+
+    The result is ``None`` when the member was eligible but has no UTF-16
+    markup reading, so the caller does not decode it again; ``_UNSET`` means
+    this member could not take the BOM-less branch at all.
+    """
+    if b'\x00' not in data[:4]:
+        return _UNSET
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE,
+                        b'\xef\xbb\xbf')):
+        return _UNSET
+    if get_epub_declared_encoding(data)[1]:
+        return _UNSET
+    return _read_utf16_markup(data)
+
+
+def _get_utf16_control_refusal(reading, resource=None):
+    """Name an illegal C0 control found in a BOM-less UTF-16 reading, or None.
+
+    The UTF-8 fallback's U+0000 name describes the misreading, not the
+    document: a BOM-less UTF-16 member whose real text contains U+000B has no
+    U+000B in the decoded UTF-8 text at all (the NULs of the wrong reading are
+    what the caller sees). When the member did decode as UTF-16 markup except
+    for a forbidden control, name that control instead (review 7 NIT-D). A
+    real U+0000 keeps the embedded-NUL name, and ``_UNSET``/``None`` mean there
+    is no reading to name.
+    """
+    if reading is _UNSET or reading is None:
+        return None
+    codepoint = reading[3]
+    if codepoint is None or codepoint == 0x00:
+        return None
+    return _get_control_character_refusal(codepoint, resource)
+
+
+def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
+                             reading=_UNSET):
+    """Return ``(text, declared_usable, bomless_utf16)`` for one encoding sniff.
+
+    A BOM-less UTF-16 member that opens a document but has no BOM, no
+    ``<\\0``/``\\0<`` signature and no readable declaration is decoded with
+    the code unit order :func:`_read_utf16_markup` found, exactly as
+    ``origin/main``'s Expat readers read it (review 5 B1). ``bomless_utf16``
+    is True only on that branch, so a caller that narrates the text itself
+    (``load_epub``) can hand it to its own HTML parser without a second sniff
+    (reviews 5 N3 and 6 LOW-1). A whole member that only decodes after the
+    slice tolerance trims its tail raises the truncated-UTF-16 refusal;
+    ``partial`` marks the streaming probe's bounded slice, the only caller
+    allowed to trim (review 6 NIT-2). ``reading`` is the shared member read
+    when the caller already has it (review 7 NIT-E). Every other item uses the
+    declared codec, or the BOM / declaration default, tried first with
+    ``errors='replace'``, the extraction contract. A codec can pass the name
+    lookup and still refuse the bytes (``punycode``); that is the same
     unusable declaration as an unknown name. In both cases the fallback reads
     the document as **strict** UTF-8 and rewrites the declaration to match
-    (#2368): a replacement character from the fallback would be narrated, so a
-    real non-UTF-8 document with a broken declaration is refused by name
+    (#2368): a replacement character from the fallback would be narrated, so
+    a real non-UTF-8 document with a broken declaration is refused by name
     instead. The unusable declaration itself is metadata, so its bytes are
     discarded before the strict body decode. Valid declared codecs never take
     this path and stay byte-identical to ``origin/main``.
     """
     encoding, declared_usable = _decode_head_encoding(raw)
+    # A BOM-less UTF-16 member that opens with XML whitespace has no BOM, no
+    # ``<\0``/``\0<`` byte signature and no declaration this sniffer can see
+    # (the NUL between every character hides it), so the draft fell through to
+    # UTF-8 and refused the decoded NULs. ``origin/main``'s read-aloud reader
+    # (Expat) read those chapters as UTF-16 and exported the book end to end,
+    # so the one decode now uses the code unit order
+    # :func:`_read_utf16_markup` found instead of losing the read-along
+    # path (review 5 B1). No legal UTF-8 document can take this branch: the
+    # first code unit of UTF-16 markup is XML whitespace or ``<``, both ASCII,
+    # so the second (LE) or first (BE) byte is U+0000, which legal UTF-8 never
+    # contains. A declaration that is visible here (any 8-bit or UTF-8
+    # document) keeps the existing decision, and any decoded U+0000 is still
+    # refused by the callers.
+    bomless_utf16 = _decode_bomless_utf16_markup_text(
+        raw, resource=resource, partial=partial, reading=reading)
+    if bomless_utf16 is not None:
+        return bomless_utf16, True, True
     if declared_usable:
         try:
-            return raw.decode(encoding, errors='replace'), True
+            return raw.decode(encoding, errors='replace'), True, False
         except (LookupError, ValueError, UnicodeError):
             pass
     try:
@@ -479,20 +858,92 @@ def _read_epub_markup(raw: bytes, *, resource=None) -> tuple[str, bool]:
         # by itself refuse an otherwise valid UTF-8 resource. The strip uses
         # the shared declaration extent (Rule 15), so a padded declaration
         # recovers exactly like the unpadded form and like origin/main.
-        prolog = raw[:_EPUB_XML_DECL_MAX_BYTES].decode('latin-1')
-        end, _unterminated = _epub_xml_declaration_span(prolog)
+        prolog = raw[:EPUB_XML_DECL_MAX_BYTES].decode('latin-1')
+        end, _unterminated = _find_epub_xml_declaration_span(prolog)
         if end is not None:
             try:
                 body = raw[end:].decode('utf-8-sig')
             except UnicodeDecodeError:
                 body = None
             if body is not None:
-                return ('<?xml version="1.0" encoding="utf-8"?>' + body, False)
+                return ('<?xml version="1.0" encoding="utf-8"?>' + body, False, False)
         label = f' {resource!r}' if resource else ''
         raise ValueError(
             'EPUB resource declares an unreadable encoding and is not valid '
             f'UTF-8:{label}') from error
-    return _normalize_xml_declaration_to_utf8(text), False
+    return _normalize_xml_declaration_to_utf8(text), False, False
+
+
+def _decode_epub_markup_checked(raw, resource=None, *, partial=False):
+    """Return ``(text, declared_usable, bomless_utf16)`` or raise the refusal.
+
+    The one member read: the structural refusals are decided on the bytes and
+    the decoded U+0000 on the shared decode, so a caller that needs the
+    decoded text (``load_epub`` narrates it through ebooklib and hands the
+    same text to its hidden scan) does not sniff the same member twice
+    (reviews 5 N3 and 6 LOW-1). A whole BOM-less UTF-16 member whose final
+    code unit is incomplete raises the truncated-UTF-16 refusal; ``partial``
+    marks the streaming SVG probe's bounded slice, the only caller that may
+    end in the middle of a code unit (review 6 NIT-2). An unusable
+    declaration propagates :func:`_decode_epub_markup_text`'s ``ValueError``.
+    """
+    data = bytes(raw)
+    reading = _read_utf16_markup_for_decision(data)
+    refusal = _get_epub_markup_structure_refusal(
+        data, resource, reading=reading)
+    if refusal is not None:
+        raise refusal
+    text, declared_usable, bomless_utf16 = _decode_epub_markup_text(
+        data, resource=resource, partial=partial, reading=reading)
+    if '\x00' in text:
+        control = _get_utf16_control_refusal(reading, resource)
+        if control is not None:
+            raise control
+        raise _get_embedded_nul_refusal(resource)
+    return text, declared_usable, bomless_utf16
+
+
+def get_epub_markup_refusal(raw, resource=None, *, partial=False):
+    """Return the named refusal for EPUB markup this pipeline will not read.
+
+    One decision for extraction, ``load_epub``, every Expat reader, the
+    streaming SVG probe and the profiler (Rule 15), over the one member read
+    of :func:`_decode_epub_markup_checked`. The member is decoded exactly as
+    extraction will decode it, and a decoded U+0000 is the embedded-NUL
+    refusal, never UTF-32: a UTF-16 BOM, a declared codec, a plain UTF-8
+    member and a BOM-less UTF-16 member that does not open a UTF-16 document
+    all reach the same check. A whole BOM-less UTF-16 member that only decodes
+    after the slice tolerance trims its tail is the truncated-UTF-16 refusal;
+    ``partial`` is True only for the streaming probe's bounded slice, which
+    may legitimately end mid code unit (review 6 NIT-2). All four refusals are
+    illegal XML, and none may reach narration (#2448, review 4 L2).
+    """
+    try:
+        _decode_epub_markup_checked(raw, resource, partial=partial)
+    except EpubMarkupRefusal as refusal:
+        return refusal
+    except (LookupError, ValueError, UnicodeError):
+        # An unusable declaration is extraction's separate #2368 refusal; the
+        # shared decision names only what the decoded text decides.
+        return None
+    return None
+
+
+def _read_epub_markup(raw: bytes, *, resource=None) -> tuple[str, bool]:
+    """Return ``(text, declared_usable)`` for an item's one encoding sniff.
+
+    The structural refusals of :func:`get_epub_markup_refusal` are decided on
+    the bytes first: EPUB 3.3 permits only UTF-8 and UTF-16, and UTF-32LE's
+    BOM would otherwise be read as UTF-16, narrating NULs between every
+    character (#2448). The shared decoding rule lives in
+    :func:`_decode_epub_markup_text`; its final text is checked for U+0000, so
+    a NUL is refused whatever the encoding path, including a BOM-less UTF-16
+    member that does not open a UTF-16 document and is therefore read as UTF-8
+    (review 4 L2).
+    """
+    text, declared_usable, _bomless_utf16 = _decode_epub_markup_checked(
+        raw, resource)
+    return text, declared_usable
 
 
 def decode_epub_markup(raw, *, resource=None):
@@ -505,8 +956,9 @@ def decode_epub_markup(raw, *, resource=None):
     (#2368) and never narrates a fallback replacement character. EPUB 3.3
     requires XML resources to be UTF-8 or UTF-16, so UTF-8 is the
     spec-recommended recovery when the declaration cannot be used.
-    ``strip_hidden_xml`` declines those documents separately, which keeps
-    ``load_epub``'s origin/main output unchanged.
+    ``load_epub`` declines hidden handling separately for those documents
+    (it passes the checked read's ``declared_usable`` to the scan), which
+    keeps ``load_epub``'s origin/main output unchanged.
     """
     if isinstance(raw, str):
         return raw
@@ -823,7 +1275,10 @@ def strip_hidden_xml(content):
     A thin load-facing wrapper over :func:`cut_xml_subtrees`, the one XML
     walk shared with script extraction (Rule 15). It adds only the EPUB byte
     decoding, declines a declaration that cannot decode the document, and maps
-    a parse failure to ``None`` instead of an exception.
+    a parse failure to ``None`` instead of an exception. ``load_epub`` passes
+    the text of its own checked read (review 6 LOW-1), so a spine member is
+    decoded once; it applies the same declaration decline before calling, and
+    ``str`` input skips the byte path here.
     """
     if not isinstance(content, str):
         try:
@@ -917,6 +1372,25 @@ def validate_epub_archive(path: str, *, archive_bytes: bytes | None = None) -> N
                         raise ValueError("EPUB archive has an excessive expansion ratio")
 
 
+if EPUB_AVAILABLE:
+    class _TolerantEpubReader(epub.EpubReader):
+        """ebooklib reader that tolerates valid EPUB 3 navigation shapes.
+
+        ebooklib 0.20 selects the toc nav with an exact whole-attribute XPath
+        match and indexes the result. A valid nav document may carry several
+        space-separated ``epub:type`` tokens (``landmarks toc``) or no toc nav
+        at all; ebooklib then raises ``IndexError`` while ``load_epub`` only
+        needs the spine. A missing toc is safe here because ``load_epub``
+        never reads ``book.toc`` (#2371).
+        """
+
+        def _parse_nav(self, data, base_path, navtype="toc"):
+            try:
+                return super()._parse_nav(data, base_path, navtype=navtype)
+            except IndexError:
+                return None
+
+
 def load_epub(path: str) -> str:
     if not EPUB_AVAILABLE:
         sys.exit(
@@ -926,7 +1400,16 @@ def load_epub(path: str) -> str:
             "  pip install ebooklib beautifulsoup4"
         )
     validate_epub_archive(path)
-    book = epub.read_epub(path)
+    try:
+        book = epub.read_epub(path)
+    except IndexError:
+        # ebooklib's nav parser indexes an exact-`toc` XPath, so a valid
+        # multi-token or toc-less nav crashes it (#2371). Retry through the
+        # tolerant reader, which suppresses IndexError only in _parse_nav.
+        # The retry still raises an IndexError from other reader steps.
+        reader = _TolerantEpubReader(path)
+        book = reader.load()
+        reader.process()
     parts = []
     considered_documents = 0
     every_document_entirely_hidden = True
@@ -951,6 +1434,29 @@ def load_epub(path: str) -> str:
             # (&#9;, &#10;, &#13;, &#12;) stays unsplit inside EpubHtml.properties.
             continue
         media_type = getattr(item, 'media_type', '')
+        content = getattr(item, 'content', None) or b''
+        # ``ebooklib``/lxml decodes a BOM-less UTF-16 chapter as UTF-8, which
+        # loses its text (``origin/main`` narrated whitespace here). The
+        # shared decode reads that shape as UTF-16 and reports it on the one
+        # member read, so narrate the same text the extraction and read-along
+        # readers see (review 5 B1). The hidden scan below receives this same
+        # text instead of the bytes, so a spine member is decoded once
+        # (reviews 5 N3 and 6 LOW-1).
+        decoded_text = None
+        declared_usable = False
+        bomless_utf16 = False
+        try:
+            (decoded_text, declared_usable,
+             bomless_utf16) = _decode_epub_markup_checked(
+                content, item.get_name())
+        except EpubMarkupRefusal:
+            raise
+        except (LookupError, ValueError, UnicodeError):
+            # An unusable declaration keeps origin/main's ebooklib narration.
+            # ``declared_usable`` stays False so the hidden scan declines too.
+            pass
+        if bomless_utf16 and decoded_text is not None:
+            item.content = decoded_text.encode('utf-8')
         considered_documents += 1
         # One predicate (Rule 15) decides hidden handling for every path:
         # application/xhtml+xml AND well-formed XML. The well-formedness answer
@@ -962,8 +1468,13 @@ def load_epub(path: str) -> str:
             # Decide hidden regions from the raw XML, never from ebooklib's
             # HTML reserialization: that parser lowercases attribute names and
             # applies HTML implied-end rules, which would leak hidden text and
-            # hide visible text (review gate 1, findings 1-2).
-            hidden_scan = strip_hidden_xml(getattr(item, 'content', None) or b'')
+            # hide visible text (review gate 1, findings 1-2). The walk gets
+            # the already-decoded text, so the member is not decoded twice;
+            # an unusable declaration (the case the guard above caught) still
+            # declines hidden handling, which ``strip_hidden_xml`` would
+            # otherwise decide only on the bytes.
+            if declared_usable:
+                hidden_scan = strip_hidden_xml(decoded_text)
         hidden_applies = html_hidden_handling_applies(
             media_type, xml_well_formed=hidden_scan is not None)
         item_hidden = False

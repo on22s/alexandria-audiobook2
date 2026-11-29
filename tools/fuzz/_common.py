@@ -255,22 +255,6 @@ def is_expected_zip_value_error(exc: BaseException) -> bool:
     return _is_zipfile_frame(frames[-1])
 
 
-def is_known_ebooklib_parse_nav_index_error(exc: IndexError) -> bool:
-    """Known bug #2371: ebooklib._parse_nav xpath('//nav[@*="toc"]')[0] IndexError.
-
-    ``_parse_nav`` has one reachable IndexError site (the ``[0]`` subscript),
-    so file+function+type is the documented call site.
-    """
-    frames = _traceback_frames(exc)
-    if not frames:
-        return False
-    last = frames[-1]
-    return (
-        _is_ebooklib_epub_frame(last)
-        and last.tb_frame.f_code.co_name == "_parse_nav"
-    )
-
-
 # ---------------------------------------------------------------------------
 # Documented ValueError refusals.
 #
@@ -312,6 +296,24 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     # (#2368): the declaration is unreadable and the bytes are not UTF-8, so
     # there is no decoded text that could be narrated truthfully.
     "EPUB resource declares an unreadable encoding",
+    # alexandria_alignment.get_epub_markup_refusal's documented refusals
+    # (#2448): EPUB 3.3 forbids UTF-32, XML 1.0 forbids a leading U+0000, and
+    # a BOM-first UTF-16 member that decodes to U+0000 is not well-formed; a
+    # whole BOM-less UTF-16 member cut mid code unit is truncated UTF-16
+    # (review 6 NIT-2). All may be raised at a package member
+    # (container/OPF) as well as inside the per-resource wrapper below.
+    "EPUB resource is UTF-32 encoded",
+    "EPUB resource is not well-formed: it starts with U+0000",
+    "EPUB resource is not well-formed: it contains U+0000",
+    # A BOM-less UTF-16 member whose real text contains another C0 control is
+    # named for that control (review 7 NIT-D).
+    "EPUB resource is not well-formed: it contains U+",
+    "EPUB resource is truncated UTF-16",
+    # app.epub_package.EpubResourceResolver and extract_epub_text spine
+    # admission refusals (#2324, #2325): missing spine manifest items or
+    # archive members, and ambiguous case-insensitive resource matches.
+    "Missing EPUB spine resource at spine index ",
+    "Ambiguous EPUB resource",
 )
 
 # extract_epub_text's per-spine-resource wrapper (app/routers/script.py). The
@@ -324,6 +326,14 @@ _EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES = (
     "invalid XML: ",
     "invalid XML while ",
     "unclosed <",
+    # alexandria_alignment.get_epub_markup_refusal (#2448, review 6 NIT-2).
+    "EPUB resource is UTF-32 encoded",
+    "EPUB resource is not well-formed: it starts with U+0000",
+    "EPUB resource is not well-formed: it contains U+0000",
+    # A BOM-less UTF-16 member whose real text contains another C0 control is
+    # named for that control (review 7 NIT-D).
+    "EPUB resource is not well-formed: it contains U+",
+    "EPUB resource is truncated UTF-16",
 )
 
 # alexandria_alignment.load_epub: archive admission, then its own two spine
@@ -332,6 +342,14 @@ _EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES = (
 _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     "EPUB spine references missing document: ",
     "EPUB has no readable spine documents",
+    # alexandria_alignment.get_epub_markup_refusal (#2448, review 6 NIT-2).
+    "EPUB resource is UTF-32 encoded",
+    "EPUB resource is not well-formed: it starts with U+0000",
+    "EPUB resource is not well-formed: it contains U+0000",
+    # A BOM-less UTF-16 member whose real text contains another C0 control is
+    # named for that control (review 7 NIT-D).
+    "EPUB resource is not well-formed: it contains U+",
+    "EPUB resource is truncated UTF-16",
 )
 
 
