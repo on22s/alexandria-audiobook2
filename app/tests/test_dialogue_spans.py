@@ -571,6 +571,39 @@ class SpanTest(unittest.TestCase):
                          [source[a:b] for a, b in
                           spoken_spans(source, "paired_quotes")])
 
+    def test_a_bracketed_english_reply_is_not_a_later_german_closer(self):
+        # With no sentence end between the digit mark and the bracket reply
+        # (`sagte er (“nein”).`), only the bracket branch of
+        # `is_closer_shaped_german` stops `(“` from being read as a later
+        # German closer for `5“`. All three bracket kinds equal `main`, with
+        # and without a closing `”`.
+        cases = [
+            ('„Zimmer 5“ sagte er (“nein”).',
+             [('SPOKEN', 'Zimmer 5'), ('NARRATOR', 'sagte er ('),
+              ('SPOKEN', 'nein'), ('NARRATOR', ').')]),
+            ('„Zimmer 5“ sagte er [“nein”].',
+             [('SPOKEN', 'Zimmer 5'), ('NARRATOR', 'sagte er ['),
+              ('SPOKEN', 'nein'), ('NARRATOR', '].')]),
+            ('„Zimmer 5“ sagte er {“nein”}.',
+             [('SPOKEN', 'Zimmer 5'), ('NARRATOR', 'sagte er {'),
+              ('SPOKEN', 'nein'), ('NARRATOR', '}.')]),
+            ('„Zimmer 5“ sagte er (“nein',
+             [('SPOKEN', 'Zimmer 5'), ('NARRATOR', 'sagte er ('),
+              ('SPOKEN', 'nein')]),
+            ('„Zimmer 5“ sagte er [“nein',
+             [('SPOKEN', 'Zimmer 5'), ('NARRATOR', 'sagte er ['),
+              ('SPOKEN', 'nein')]),
+            ('„Zimmer 5“ sagte er {“nein',
+             [('SPOKEN', 'Zimmer 5'), ('NARRATOR', 'sagte er {'),
+              ('SPOKEN', 'nein')]),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"]) for row in
+                     analyze_outer_quote_regions(source)["regions"]])
+
     def test_a_german_speech_holding_an_inch_mark_keeps_full_speech(self):
         # German low-high (`„…“`) shares `“` with the English opener `“…”`:
         # `classify_german_high_marks` decides closer vs opener vs inch mark in
@@ -809,6 +842,112 @@ class SpanTest(unittest.TestCase):
                     [(row["type"], row["text"]) for row in
                      analyze_outer_quote_regions(source)["regions"]])
 
+    def test_a_sentence_end_before_a_dash_bracket_or_second_quote_keeps_mains_reading(self):
+        # Rev6 Low 1: the r5 regex needed a word right after the sentence end,
+        # so a dash, bracket, parenthesis or second quote before the word hid
+        # it and narration stayed SPOKEN. The r6 rule counts ANY `.`, `!`, `?`
+        # or `…` between the digit mark and the closer, whatever follows it;
+        # only the terminal run immediately before the closer is exempt. All
+        # of these are byte-identical to `main`.
+        cases = [
+            ('„Seite 6“ sagte er. – Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er. – Komm'),
+              ('SPOKEN', ', sagte sie.')]),
+            ('„Seite 6“ sagte er. — Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er. — Komm'),
+              ('SPOKEN', ', sagte sie.')]),
+            ('„Seite 6“ sagte er! – Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er! – Komm'),
+              ('SPOKEN', ', sagte sie.')]),
+            ('„Seite 6“ sagte er? – Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er? – Komm'),
+              ('SPOKEN', ', sagte sie.')]),
+            ('„Seite 6“ sagte er… – Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er… – Komm'),
+              ('SPOKEN', ', sagte sie.')]),
+            ('„Seite 6“ sagte er. (Komm)“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er. (Komm)'),
+              ('SPOKEN', ', sagte sie.')]),
+            # The `.)` shape from rev5 nit 3.
+            ('„Seite 6“ sagte er.)Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.)Komm'),
+              ('SPOKEN', ', sagte sie.')]),
+            ('„Seite 6“ sagte er. [Komm]“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er. [Komm]'),
+              ('SPOKEN', ', sagte sie.')]),
+            ('„Seite 6“ sagte er. »Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.'),
+              ('SPOKEN', 'Komm, sagte sie.')]),
+            # A second quote character after the sentence end.
+            ('„Seite 6“ sagte er.“ “Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.'),
+              ('SPOKEN', 'Komm, sagte sie.')]),
+            # No further speech: the whole remainder is narration.
+            ('„Seite 6“ sagte er. – Komm“',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er. – Komm')]),
+            ('„Seite 6“ sagte er.)Komm“',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er.)Komm')]),
+            ('„Seite 6“ sagte er. [Komm]“',
+             [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er. [Komm]')]),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"]) for row in
+                     analyze_outer_quote_regions(source)["regions"]])
+
+    def test_a_terminal_run_with_whitespace_before_the_closer_keeps_the_inch(self):
+        # The exemption covers the run of terminal punctuation plus optional
+        # whitespace directly before the closer, so a space or tab between the
+        # speech's own full stop and its closer does not abstain.
+        cases = [
+            ('„Es ist 6“ breit. “',
+             [('SPOKEN', 'Es ist 6“ breit.')]),
+            ('„Ein 6“ Brett. “',
+             [('SPOKEN', 'Ein 6“ Brett.')]),
+            ('„Es ist 6“ breit.\t“',
+             [('SPOKEN', 'Es ist 6“ breit.')]),
+            ('„Es ist 6“ breit. “ Dann ging er.',
+             [('SPOKEN', 'Es ist 6“ breit.'), ('NARRATOR', 'Dann ging er.')]),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"]) for row in
+                     analyze_outer_quote_regions(source)["regions"]])
+
+    def test_a_speech_tag_directly_before_the_closer_reads_as_speech(self):
+        # Rev6 nit 2, an accepted limit shared with `„Ein 6“ Brett.“`: a
+        # sentence whose only content is a speech tag directly before the
+        # closer has exactly the shape of a real inch mark followed by the
+        # speech's own end, so no syntactic rule in this design separates
+        # them. The inch reading is kept and the tag stays SPOKEN. Pinned so
+        # the Limits entry in the PR body stays true.
+        cases = [
+            ('„Seite 6“ sagte er.“',
+             [('SPOKEN', 'Seite 6“ sagte er.')]),
+            ('„Seite 6“ sagte er!“',
+             [('SPOKEN', 'Seite 6“ sagte er!')]),
+            ('„Seite 6“ sagte er?“',
+             [('SPOKEN', 'Seite 6“ sagte er?')]),
+            ('„Seite 6“ sagte er…“',
+             [('SPOKEN', 'Seite 6“ sagte er…')]),
+            ('„Seite 6“ sagte er.“ „Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6“ sagte er.'), ('SPOKEN', 'Komm'),
+              ('NARRATOR', ', sagte sie.')]),
+            ('„Seite 6“ sagte er!“ „Komm“, sagte sie.',
+             [('SPOKEN', 'Seite 6“ sagte er!'), ('SPOKEN', 'Komm'),
+              ('NARRATOR', ', sagte sie.')]),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"]) for row in
+                     analyze_outer_quote_regions(source)["regions"]])
+
     def test_the_guard_is_a_no_op_when_the_nearest_closer_ends_the_speech(self):
         # Rev5 nit 2: a later plain closer that belongs to another sentence
         # (`Komm“` after `Dann sagte er.`) must not turn the real closer into a
@@ -823,6 +962,45 @@ class SpanTest(unittest.TestCase):
                  [('SPOKEN', 'Ein 6“ Brett.'),
                   ('NARRATOR', 'Dann sagte er noch etwas. Komm'),
                   ('SPOKEN', 'sagte sie.')]),
+                # The sentence end that separates the nearer closer from the
+                # later mark can itself have lost its space (`.Komm`).
+                ('„Ein 6“ Brett.“ Dann sagte er.Komm“ sagte sie.',
+                 [('SPOKEN', 'Ein 6“ Brett.'),
+                  ('NARRATOR', 'Dann sagte er.Komm'),
+                  ('SPOKEN', 'sagte sie.')]),
+                # The later speech's dropped opening quote sits behind a `“`
+                # that is opener-shaped, so the nearer closer is still the one
+                # that ends the speech; the sentence end before the next word
+                # is seen through that quote (`. “Komm`).
+                ('„Ein 6“ Brett.“ Dann sagte er. “Komm“ sagte sie.',
+                 [('SPOKEN', 'Ein 6“ Brett.'),
+                  ('NARRATOR', 'Dann sagte er.'),
+                  ('SPOKEN', 'Komm sagte sie.')]),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    expected,
+                    [(row["type"], row["text"]) for row in
+                     analyze_outer_quote_regions(source)["regions"]])
+
+    def test_a_nearer_closer_opening_a_single_sentence_quote_keeps_mains_pairing(self):
+        # When the nearer closer opens a quote that a later closer closes with
+        # no sentence end between them, the rule says the speech really ends at
+        # the later closer. Here the reopened quote is a single-sentence tag
+        # (`Dann sagte er.`), so the sentence end before the dropped-opener
+        # speech is not a break between the two closers, and the inch reading
+        # abstains exactly as on `main`. Pinned so the conservative choice is
+        # deliberate.
+        for source, expected in [
+                ('„Ein 6“ Brett.“ Dann sagte er.“ Komm“ sagte sie.',
+                 [('SPOKEN', 'Ein 6'), ('NARRATOR', 'Brett.'),
+                  ('SPOKEN', 'Dann sagte er. Komm sagte sie.')]),
+                ('„Ein 6“ Brett.“ Dann sagte er!“ Komm“ sagte sie.',
+                 [('SPOKEN', 'Ein 6'), ('NARRATOR', 'Brett.'),
+                  ('SPOKEN', 'Dann sagte er! Komm sagte sie.')]),
+                ('„Ein 6“ Brett.“ Dann.“ Komm“ sagte sie.',
+                 [('SPOKEN', 'Ein 6'), ('NARRATOR', 'Brett.'),
+                  ('SPOKEN', 'Dann. Komm sagte sie.')]),
         ]:
             with self.subTest(source=source):
                 self.assertEqual(
@@ -862,11 +1040,12 @@ class SpanTest(unittest.TestCase):
                      analyze_outer_quote_regions(source)["regions"]])
 
     def test_the_guard_holes_ahead_of_a_comma_colon_or_dash_are_unchanged(self):
-        # Pre-existing holes the new rule does not cover (#2463 r4 nit 5, rev5
-        # nit 3): only `.`, `!`, `?` and `…` count as a sentence end, so a
-        # comma, colon, semicolon, dash or blank line between the digit mark
-        # and the later closer still merges narration into the speech. Pinned
-        # so the Limits entry in the PR body stays true.
+        # Pre-existing holes the rule does not cover (#2463 r4 nit 5, rev5
+        # nit 3): a comma, colon, semicolon or a dash with NO sentence end
+        # before it does not end a sentence, so a dash between the digit mark
+        # and the later closer still merges narration into the speech. A dash
+        # AFTER a sentence end is covered by the r6 rule. Pinned so the Limits
+        # entry in the PR body stays true.
         for source, expected in [
                 ('„Seite 6“ sagte er, Komm“, sagte sie.',
                  [('SPOKEN', 'Seite 6“ sagte er, Komm'),

@@ -852,6 +852,29 @@ _german_high_mark_cache = (None, None)
 # is not a sentence break before the closer.
 _SENTENCE_BREAK_MIDSPEECH = re.compile(r"[.!?…]\s*[\"'”’“]?\s*\w")
 
+# The r6 rule counts ANY of these between the digit mark and the closer, not
+# only one followed by a word: a dash, bracket, parenthesis or second quote
+# after the sentence end must not hide it (rev6 Low 1).
+_SENTENCE_ENDS = ".!?…"
+
+
+def _sentence_end_outside_the_final_run(text, start, end):
+    """Is a sentence end in `text[start:end]` other than the final run?
+
+    The run of terminal punctuation and whitespace directly before the closer
+    is the speech's own end (`„Ein 6“ Brett.“`, `„Es ist 6“ breit. “`), so it
+    is exempt. Every other `.`, `!`, `?` or `…` in the slice means a sentence
+    ended and more text followed before the closer: narration the source
+    dropped an opener for, whatever character follows the punctuation. The
+    r5 regex needed a word after it, so a dash, bracket, parenthesis or a
+    second quote defeated the guard (rev6 Low 1).
+    """
+    cut = end
+    while cut > start and (text[cut - 1] in _SENTENCE_ENDS
+                           or text[cut - 1].isspace()):
+        cut -= 1
+    return any(char in _SENTENCE_ENDS for char in text[start:cut])
+
 
 def classify_german_high_marks(text):
     """-> (closes, opens, inches) for every `“` (U+201C) in a German low-high context.
@@ -869,19 +892,19 @@ def classify_german_high_marks(text):
         segment (before any new `„`) can close the speech — a plain
         closer-shaped `“`, or a later digit-adjacent `“` when
         `is_measurement_continuation` confirms a measurement — and no
-        sentence end followed by further words lies between that `“` and the
-        closer that would end the speech. The end closer is the first later
-        closer, unless that closer opens a quote which a later closer closes
-        with no sentence end between them: then the speech really ends at the
-        later closer (`„Seite 6“ sagte er.“ Komm“, sagte sie.`). The sentence
-        end is recognised whether or not a space follows it (`.` directly
-        followed by a word is a common dropped-space defect) and whether or
-        not the next speech's opening `“` intervenes (`. “Komm` / `.“Komm`),
-        with any amount of whitespace after that quote (`. “Komm` /
-        `.“  Komm` / `.“\nKomm`), so a dropped opener never certifies a merge.
-        A period that ends the speech itself sits directly before its closer
-        (`„Ein 6“ Brett.“ Dann …`) and is not a mid-speech sentence break, so
-        a real inch mark is kept.
+        sentence end at all lies between that `“` and the closer that would
+        end the speech, apart from the terminal run directly before that
+        closer. The end closer is the first later closer, unless that closer
+        opens a quote which a later closer closes with no sentence end
+        between them: then the speech really ends at the later closer
+        (`„Seite 6“ sagte er.“ Komm“, sagte sie.`). Any `.`, `!`, `?` or `…`
+        in between suppresses the inch reading, whatever follows it — a word,
+        a dash, a bracket, a parenthesis or a second quote — so a dropped
+        opener never certifies a merge (`„Seite 6“ sagte er. – Komm“`,
+        `„Seite 6“ sagte er.)Komm“`, `„Seite 6“ sagte er. [Komm]“`). A period
+        that ends the speech itself sits in the terminal run directly before
+        its closer (`„Ein 6“ Brett.“ Dann …`) and is exempt, so a real inch
+        mark is kept.
 
         An empty gap before the next `”` (`„Es ist 6“”`) is the bare Polish
         `„…”` shape, so the mark is never an inch there either and `main`'s
@@ -1003,11 +1026,13 @@ def classify_german_high_marks(text):
     def inch_mark_close(pos, after):
         """-> the closer that makes `pos` an inch mark, or None.
 
-        The inch reading is taken ONLY when no sentence end followed by more
-        words lies between `pos` and the closer that would end the speech, in
-        the same paragraph. Whitespace, quote marks and the shape of that
-        closer do not matter. Every other case abstains and keeps main's
-        pairing.
+        The inch reading is taken ONLY when there is no sentence end at all
+        between `pos` and the closer that would end the speech, in the same
+        paragraph, apart from the run of terminal punctuation and whitespace
+        that sits directly before that closer. Whitespace, quote marks and the
+        shape of that closer do not matter, and neither does what follows the
+        sentence end (a dash, bracket, parenthesis or a second quote).
+        Every other case abstains and keeps main's pairing.
         """
         target = first_later_in_seg(plain_closers_by_seg, pos, after)
         if target is None:
@@ -1017,10 +1042,10 @@ def classify_german_high_marks(text):
         if target is None:
             return None
         end = closer_ending_speech(pos, target)
-        if _SENTENCE_BREAK_MIDSPEECH.search(text[pos + 1:end]):
-            # A sentence ended and more words followed (possibly behind the
-            # opening quote of the next speech): this is narration the source
-            # dropped an opener for, not a measurement. main closes here.
+        if _sentence_end_outside_the_final_run(text, pos + 1, end):
+            # A sentence ended before the closer (whatever follows it): this
+            # is narration the source dropped an opener for, not a
+            # measurement. main closes here.
             return None
         return target
 
