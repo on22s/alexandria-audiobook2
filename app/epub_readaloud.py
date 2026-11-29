@@ -56,12 +56,12 @@ from alexandria_alignment import (
 )
 from epub_package import (EpubAmbiguousResourceError,
                           EpubMissingSpineResourceError, EpubResourceResolver,
-                          EpubXmlEncodingError, declared_manifest_paths,
-                          epub_resource_key,
+                          EpubXmlEncodingError, get_declared_manifest_paths,
                           get_epub_declaration_refusal,
                           get_epub_encoding_refusal, get_epub_package,
-                          get_spine_index_by_key, is_navigation_document,
-                          is_ncx_document, parse_epub_xml, split_epub_href)
+                          get_epub_resource_key, get_spine_index_by_key,
+                          is_navigation_document, is_ncx_document,
+                          parse_epub_xml, split_epub_href)
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -195,7 +195,7 @@ def _text_node_text(node):
     return "".join(node.itertext())
 
 
-def _read_manifest_items(archive, opf_path, package, namespace):
+def _read_manifest_items(opf_path, package, namespace):
     """Return each OPF manifest item as a declared-path tuple.
 
     Every entry is ``(item_id, href, declared_path, media_type, properties,
@@ -228,23 +228,26 @@ def _read_manifest_items(archive, opf_path, package, namespace):
     return manifest_items
 
 
-def _declared_manifest_paths(archive_bytes):
-    """Declared manifest paths for a direct :func:`get_xhtml_segments` call.
+def _get_declared_manifest_paths(archive_bytes):
+    """Return ``(package_path, declared_paths)`` for a direct caller.
 
-    The builder already holds the manifest and passes its paths; this parse is
-    only for a caller that names one path without one. It reads the package
+    The builder already holds both values and passes them; this parse is only
+    for a caller that names one path without them. It reads the package
     manifest alone, so the resolver is still bound when a spine entry
-    elsewhere is missing.
+    elsewhere is missing. The shared package parser refuses the shapes it
+    always refused (duplicate manifest ids, an external reference); a direct
+    caller that passes no ``declared_paths`` therefore now gets that refusal
+    where ``main`` read the exact member. No production caller takes this path.
     """
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         opf_path, package = get_epub_package(
             archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True)
         namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
-        manifest_items = _read_manifest_items(archive, opf_path, package, namespace)
-    manifest = {item_id: {"declared_path": declared_path}
-                for (item_id, _href, declared_path, _media_type,
-                     _properties, _media_overlay) in manifest_items}
-    return declared_manifest_paths(manifest)
+        manifest_items = _read_manifest_items(opf_path, package, namespace)
+    declared_paths = [declared_path
+                      for (_item_id, _href, declared_path, _media_type,
+                           _properties, _media_overlay) in manifest_items]
+    return opf_path, declared_paths
 
 
 def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_BYTES):
@@ -276,7 +279,7 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
         # Two passes: every manifest href is collected first so the shared
         # resolver can forbid one item's case recovery from claiming another
         # item's exact file (Rule 15, #2324).
-        manifest_items = _read_manifest_items(archive, opf_path, package, namespace)
+        manifest_items = _read_manifest_items(opf_path, package, namespace)
         manifest = {
             item_id: {"path": declared_path, "declared_path": declared_path,
                       "recovered": False, "media_type": media_type,
@@ -287,7 +290,8 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
         }
         resolver = EpubResourceResolver(
             archive.namelist(),
-            declared_paths=declared_manifest_paths(manifest))
+            declared_paths=get_declared_manifest_paths(manifest),
+            package_path=opf_path)
         for (item_id, href, declared_path, media_type,
              properties, media_overlay) in manifest_items:
             spine_index = spine_index_by_idref.get(item_id)
@@ -303,10 +307,13 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                 resolved_path, recovered = resolver.resolve(
                     declared_path, spine_index=spine_index, context=context)
             except EpubAmbiguousResourceError:
-                if spine_index is not None or context is not None:
+                if not navigation_document and spine_index is not None:
                     raise
-                # An orphan manifest item is never read by read-aloud, so its
-                # ambiguity must not refuse a book with an intact spine.
+                # A navigation document is advisory, in the spine or out of it
+                # (#2455's rule, decided for #2461 r7): an ambiguous nav loses
+                # only the table of contents. An orphan manifest item is never
+                # read by read-aloud, so its ambiguity must not refuse a book
+                # with an intact spine either.
                 resolved_path, recovered = None, False
             if (spine_index is not None and resolved_path is None
                     and not navigation_document):
@@ -380,7 +387,7 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                         resolved_target, _ = resolver.resolve(
                             target, context='navigation target',
                             spine_index=spine_index_by_key.get(
-                                epub_resource_key(target)))
+                                get_epub_resource_key(target)))
                         toc.append({"path": resolved_target if resolved_target is not None else target,
                                     "fragment": _decode_uri_fragment(parsed.fragment, "nav href") or None,
                                     "label": label})
@@ -580,7 +587,7 @@ def _first_visible_body(root):
 
 
 def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML_BYTES,
-                       *, media_type=None, declared_paths=None):
+                       *, media_type=None, declared_paths=None, package_path=None):
     """Return (root_element, segments[{fragment, text}]) for one spine file.
 
     Hidden handling is scoped by the one shared predicate
@@ -588,9 +595,14 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     only to a well-formed ``application/xhtml+xml`` spine item. The media type
     comes from the OPF unless the caller (the read-aloud builder, which
     already has it) passes ``media_type``. The builder also passes
-    ``declared_paths`` from its manifest; a direct caller that omits them gets
-    them from a package-manifest parse, which keeps the shared resolver bound
-    so this reader cannot recover another item's exact file (#2324). Only tests
+    ``declared_paths`` and ``package_path`` from its manifest; a direct caller
+    that omits them gets both from a package-manifest parse, which keeps the
+    shared resolver bound so this reader cannot recover another item's exact
+    file or a reserved OCF member (#2324). That parse uses the shared package
+    parser, so it also refuses the package shapes the parser always refused
+    (duplicate manifest ids, an external reference) where ``main`` read the
+    exact member; only a direct caller takes this path, never the builder.
+    Only tests
     and other direct callers go through the ``media_type=None`` path, where
     ``_spine_document_media_type`` reparses the whole OPF (package and nav)
     for each segment call, and a caller that omits ``declared_paths`` also
@@ -607,11 +619,12 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         media_type = _spine_document_media_type(archive_bytes, path)
     apply_hidden = html_hidden_handling_applies(media_type, xml_well_formed=True)
     if declared_paths is None:
-        declared_paths = _declared_manifest_paths(archive_bytes)
+        package_path, declared_paths = _get_declared_manifest_paths(archive_bytes)
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         member_index = _get_archive_member_index(archive.infolist())
         resolved_path, _ = EpubResourceResolver(
-            archive.namelist(), declared_paths=declared_paths).resolve(path)
+            archive.namelist(), declared_paths=declared_paths,
+            package_path=package_path).resolve(path)
         if resolved_path is None or resolved_path not in member_index:
             raise ValueError(f"Spine document is missing: {path}")
         raw = _read_archive_member_bounded(archive, resolved_path, max_xml_bytes, member_index=member_index)
@@ -2397,7 +2410,8 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
         member_index = _get_archive_member_index(archive.infolist())
         resolver = EpubResourceResolver(
             archive.namelist(),
-            declared_paths=declared_manifest_paths(manifest))
+            declared_paths=get_declared_manifest_paths(manifest),
+            package_path=opf_path)
         # ``manifest`` comes from get_spine_documents, where every item path is
         # already the resolved archive member. Re-resolving it here could only
         # re-run the same decision, so the membership check is the whole test.
@@ -2552,7 +2566,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     (opf_path, package, namespace, manifest, spine, meta) = get_spine_documents(retained_epub_bytes)
     if not spine:
         raise ValueError("Retained EPUB has no spine documents.")
-    declared_paths = declared_manifest_paths(manifest)
+    declared_paths = get_declared_manifest_paths(manifest)
     for item in package.findall(namespace + 'manifest/' + namespace + 'item'):
         if item.get('fallback') is not None:
             raise ValueError("Retained EPUB manifest fallback chains are unsupported; failing closed.")
@@ -2600,7 +2614,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             continue
         root, segments, _full = get_xhtml_segments(
             retained_epub_bytes, spine_item["path"], media_type=mtype,
-            declared_paths=declared_paths)
+            declared_paths=declared_paths, package_path=opf_path)
         if not segments:
             # Image-only / empty XHTML (cover, title page): no narration
             # required and no chunks consumed; real visible text still maps.
@@ -2937,7 +2951,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 output_members[nav_item_info["path"]], nav_item_info["path"],
                 EpubResourceResolver(
                     (info.filename for info in infos),
-                    declared_paths=declared_manifest_paths(manifest)))
+                    declared_paths=get_declared_manifest_paths(manifest),
+                    package_path=opf_path))
     for item in manifest.values():
         if item.get('media_type') == XHTML_MEDIA_TYPE \
                 and item["path"] in output_members \

@@ -552,6 +552,97 @@ class CaseInsensitiveReadaloudResolutionTests(unittest.TestCase):
                 audio_filename='audiobook.mp3', script_entries=_script_entries())
         self.assertIn('spine index 1', str(build_ctx.exception))
 
+    def _reserved_claim_book(self, href):
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as source:
+            opf = source.read('OEBPS/content.opf').replace(
+                b'href="ch2.xhtml"', f'href="{href}"'.encode())
+        return self._without_members(
+            _put_member(_make_source_epub(), 'OEBPS/content.opf', opf),
+            {'OEBPS/ch2.xhtml'})
+
+    def test_reserved_ocf_members_are_never_recovered_as_spine_chapters(self):
+        # #2461 gate 2 blocker in read-aloud: a missing chapter that declares
+        # a case variant of the OPF, mimetype or container.xml must stay
+        # missing, not be narrated from the container's own file.
+        from epub_package import EpubMissingSpineResourceError
+        for href, declared in (('CONTENT.OPF', 'OEBPS/CONTENT.OPF'),
+                               ('../MIMETYPE', 'MIMETYPE'),
+                               ('../meta-inf/CONTAINER.XML',
+                                'meta-inf/CONTAINER.XML')):
+            with self.subTest(href=href):
+                raw = self._reserved_claim_book(href)
+                with self.assertRaises(EpubMissingSpineResourceError) as ctx:
+                    get_spine_documents(raw)
+                message = str(ctx.exception)
+                self.assertIn('spine index 1', message)
+                self.assertIn(repr(declared), message)
+                with self.assertRaises(EpubMissingSpineResourceError):
+                    build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                        audio_filename='audiobook.mp3',
+                        script_entries=_script_entries())
+
+    def _nav_in_spine_book(self):
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as source:
+            opf = source.read('OEBPS/content.opf').replace(
+                b'<spine><itemref idref="c1"/>',
+                b'<spine><itemref idref="nav"/><itemref idref="c1"/>')
+        return _put_member(_make_source_epub(), 'OEBPS/content.opf', opf)
+
+    def test_a_missing_in_spine_navigation_document_is_advisory(self):
+        # Every navigation document is advisory (#2455's rule, decided for
+        # #2461 r7): a missing in-spine nav loses only the table of contents.
+        # main imported the book and no narrated text is lost.
+        raw = self._without_members(self._nav_in_spine_book(),
+                                    {'OEBPS/nav.xhtml'})
+        _opf, _package, _namespace, _manifest, spine, meta = (
+            get_spine_documents(raw))
+        self.assertEqual(['OEBPS/nav.xhtml', 'OEBPS/ch1.xhtml',
+                          'OEBPS/ch2.xhtml'], [item['path'] for item in spine])
+        self.assertEqual([], meta.get('toc') or [])
+
+    def test_an_ambiguous_in_spine_navigation_document_is_advisory(self):
+        # The gate found this shape refusing in read-aloud while extraction
+        # imported it; both are advisory now.
+        raw = self._rename_members(self._nav_in_spine_book(),
+                                   {'OEBPS/nav.xhtml': 'OEBPS/Nav.xhtml'})
+        raw = _put_member(
+            raw, 'OEBPS/NAV.xhtml',
+            b'<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" '
+            b'xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+            b'<nav epub:type="toc"><a href="ch1.xhtml">Chapter One</a>'
+            b'</nav></body></html>')
+        _opf, _package, _namespace, _manifest, spine, meta = (
+            get_spine_documents(raw))
+        self.assertEqual(['OEBPS/nav.xhtml', 'OEBPS/ch1.xhtml',
+                          'OEBPS/ch2.xhtml'], [item['path'] for item in spine])
+        self.assertEqual([], meta.get('toc') or [])
+
+    def test_exact_references_to_reserved_ocf_members_behave_as_on_main(self):
+        # An exact reference still resolves to that member, as main read it;
+        # only case recovery is excluded. The build then refuses exactly where
+        # main refused (the member is not an XHTML chapter).
+        cases = (
+            ('content.opf', 'OEBPS/content.opf',
+             'Spine document is not in the XHTML namespace'),
+            ('../mimetype', 'mimetype', 'Spine document is malformed'),
+            ('../META-INF/container.xml', 'META-INF/container.xml',
+             'Spine document is not in the XHTML namespace'),
+        )
+        for href, member, message in cases:
+            with self.subTest(href=href):
+                raw = self._reserved_claim_book(href)
+                _opf, _package, _namespace, _manifest, spine, _meta = (
+                    get_spine_documents(raw))
+                self.assertEqual(member, spine[1]['path'])
+                with self.assertRaises(ValueError) as ctx:
+                    build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                        audio_filename='audiobook.mp3',
+                        script_entries=_script_entries())
+                self.assertIn(message, str(ctx.exception))
+                self.assertIn(member, str(ctx.exception))
+
     def test_get_xhtml_segments_cannot_read_another_items_exact_file(self):
         # The gate's reproducer through the one reader that opens chapter
         # bytes: `OEBPS/CH1.XHTML` is absent and `OEBPS/ch1.xhtml` belongs to
@@ -584,7 +675,6 @@ class CaseInsensitiveReadaloudResolutionTests(unittest.TestCase):
                          er._spine_document_media_type(raw, 'OEBPS/ch2.xhtml'))
         _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch2.xhtml')
         self.assertIn('Final synthetic paragraph.', '\n'.join(s['text'] for s in segments))
-
 
     def test_two_missing_items_sharing_one_recovery_member_refuse_in_readaloud(self):
         from epub_package import EpubAmbiguousResourceError
@@ -643,7 +733,6 @@ class CaseInsensitiveReadaloudResolutionTests(unittest.TestCase):
             b'<body><p>Extra paragraph.</p></body></html>')
         _opf, _pkg, _ns, _manifest, _spine, meta = get_spine_documents(raw)
         self.assertIn('OEBPS/EXTRA.XHTML', [entry['path'] for entry in meta['toc']])
-
 
     def test_epub3_case_mismatched_spine_and_nav_synchronize_and_validate(self):
         raw = self._rename_members(
@@ -781,8 +870,11 @@ class CaseInsensitiveReadaloudResolutionTests(unittest.TestCase):
         self.assertIn("'OEBPS/CH2.xhtml'", message)
         self.assertIn("'OEBPS/Ch2.xhtml'", message)
 
-    def test_ambiguous_ncx_document_names_the_navigation_context(self):
-        from epub_package import EpubAmbiguousResourceError
+    def test_an_ambiguous_ncx_document_is_advisory(self):
+        # Every navigation document is advisory (#2455's rule, decided for
+        # #2461 r7): an ambiguous NCX loses only the table of contents. The
+        # build then names the missing navigation it needs for EPUB 3 output,
+        # as main's builds failed too; no narrated chapter is affected.
         ncx = (
             b'<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
             b'<navMap><navPoint id="n1"><navLabel><text>Chapter One</text></navLabel>'
@@ -807,16 +899,18 @@ class CaseInsensitiveReadaloudResolutionTests(unittest.TestCase):
             dst.writestr('OEBPS/Toc.ncx', ncx, compress_type=zipfile.ZIP_DEFLATED)
             dst.writestr('OEBPS/TOC.ncx', ncx, compress_type=zipfile.ZIP_DEFLATED)
         raw = buffer.getvalue()
-        with self.assertRaises(EpubAmbiguousResourceError) as ctx:
-            get_spine_documents(raw)
-        message = str(ctx.exception)
-        self.assertIn('Ambiguous EPUB navigation document:', message)
-        self.assertNotIn('spine index', message)
-        with self.assertRaises(EpubAmbiguousResourceError) as build_ctx:
+        _opf, _package, _namespace, manifest, spine, meta = get_spine_documents(raw)
+        self.assertEqual(['OEBPS/ch1.xhtml', 'OEBPS/ch2.xhtml'],
+                         [item['path'] for item in spine])
+        self.assertEqual('OEBPS/toc.ncx', manifest['ncx']['path'])
+        self.assertEqual([], meta.get('toc') or [])
+        # With no usable nav and no XHTML nav to generate from, the build's
+        # own output rule refuses; main's builds failed here too.
+        with self.assertRaises(ValueError) as build_ctx:
             build_epub_readaloud(
                 retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
                 audio_filename='audiobook.mp3', script_entries=_script_entries())
-        self.assertIn('Ambiguous EPUB navigation document:',
+        self.assertIn('no navigation document and no NCX',
                       str(build_ctx.exception))
 
     def test_ambiguous_orphan_manifest_item_does_not_refuse_readaloud(self):

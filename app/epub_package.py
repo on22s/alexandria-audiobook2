@@ -295,7 +295,7 @@ def _ambiguous_resource_error(href, candidates, *, spine_index=None, context=Non
         message, href=href, candidates=candidates, spine_index=spine_index)
 
 
-def epub_resource_key(name):
+def get_epub_resource_key(name):
     """Return the shared comparison key for an EPUB archive path.
 
     User-visible archive names are compared as
@@ -330,11 +330,11 @@ def get_spine_index_by_key(spine_paths):
     index = {}
     for position, path in enumerate(spine_paths):
         if path:
-            index.setdefault(epub_resource_key(path), position)
+            index.setdefault(get_epub_resource_key(path), position)
     return index
 
 
-def declared_manifest_paths(manifest):
+def get_declared_manifest_paths(manifest):
     """Return the archive paths every manifest item declares, in item order.
 
     The one derivation of ``declared_paths`` for :class:`EpubResourceResolver`
@@ -353,17 +353,25 @@ class EpubResourceResolver:
     Shared by text extraction (spine, EPUB 3 nav, EPUB 2 NCX) and read-aloud
     (Rule 15). Order:
     1. Exact archive member path.
-    2. Name match on the FULL archive path using :func:`epub_resource_key`
-       (NFC then casefold; never filename-only: a file stored in a different
-       folder stays missing).
+    2. Name match on the FULL archive path using
+       :func:`get_epub_resource_key` (NFC then casefold; never filename-only: a
+       file stored in a different folder stays missing).
 
-    ``declared_paths`` are the archive paths named by the package manifest. They
+    ``declared_paths`` are the archive paths named by the package manifest.
+    ``package_path`` is the OPF member named by ``META-INF/container.xml``. Both
     bound case recovery so a missing item cannot be read from a file that
-    belongs to another item:
+    belongs to the container rather than to the spine:
 
     * A single recovery candidate that is itself a declared manifest path is
       never used. The declared file is treated as missing, so a text spine item
       refuses (#2324) and a navigation lookup follows its advisory rule.
+    * The OCF's reserved members are never recovery candidates either:
+      ``mimetype``, every member under ``META-INF/``, and the package document.
+      They are not manifest items, so the declared-path rule above does not
+      cover them; without this exclusion a missing chapter that declared
+      ``CONTENT.OPF`` would narrate the OPF metadata as a chapter (#2324). An
+      exact reference to one of them still resolves as an exact member,
+      exactly as before.
     * When two or more distinct declared paths are absent from the archive and
       fold onto the same undeclared member, that member is shared and resolving
       any of those paths refuses as ambiguous.
@@ -376,12 +384,23 @@ class EpubResourceResolver:
     candidates returns ``(None, False)``.
     """
 
-    def __init__(self, archive_names, declared_paths=()):
+    def __init__(self, archive_names, declared_paths=(), package_path=None):
         self._exact_counts = {}
+        archive_names = list(archive_names)
+        reserved = {get_epub_resource_key('mimetype')}
+        for name in archive_names:
+            key = get_epub_resource_key(name)
+            if key.startswith(get_epub_resource_key('META-INF/')):
+                reserved.add(key)
+        if isinstance(package_path, str) and package_path:
+            reserved.add(get_epub_resource_key(package_path))
+        self._reserved_keys = frozenset(reserved)
         by_key = {}
         for name in archive_names:
             self._exact_counts[name] = self._exact_counts.get(name, 0) + 1
-            by_key.setdefault(epub_resource_key(name), set()).add(name)
+            key = get_epub_resource_key(name)
+            if key not in self._reserved_keys:
+                by_key.setdefault(key, set()).add(name)
         self._by_key = {
             key: tuple(sorted(names)) for key, names in by_key.items()
         }
@@ -389,16 +408,17 @@ class EpubResourceResolver:
             path for path in declared_paths if isinstance(path, str) and path)
         # A declared path absent from the archive can claim at most one
         # undeclared member. Two such paths with the same key make that member
-        # shared, so neither may read it.
+        # shared, so neither may read it. No declaration filter is needed here:
+        # ``resolve`` returns before this check when the single candidate is a
+        # declared path (or a reserved OCF member), so such a claim can never be
+        # used.
         claims = {}
         for path in self._declared_paths:
             if self._exact_counts.get(path, 0) >= 1:
                 continue
-            usable = [candidate for candidate in self._by_key.get(
-                epub_resource_key(path), ())
-                if candidate not in self._declared_paths]
-            if len(usable) == 1:
-                claims.setdefault(epub_resource_key(path), set()).add(path)
+            candidates = self._by_key.get(get_epub_resource_key(path), ())
+            if len(candidates) == 1:
+                claims.setdefault(get_epub_resource_key(path), set()).add(path)
         self._shared_recovery_paths = {
             key: frozenset(paths) for key, paths in claims.items()
             if len(paths) > 1
@@ -424,14 +444,14 @@ class EpubResourceResolver:
             return None, False
         if self._exact_counts.get(path, 0) >= 1:
             return path, False
-        candidates = self._by_key.get(epub_resource_key(path), ())
+        candidates = self._by_key.get(get_epub_resource_key(path), ())
         if len(candidates) == 1:
             candidate = candidates[0]
             if candidate in self._declared_paths:
                 # Another manifest item's exact file: not a case variant of the
                 # missing declared path. Treat the declared file as missing.
                 return None, False
-            shared = self._shared_recovery_paths.get(epub_resource_key(path))
+            shared = self._shared_recovery_paths.get(get_epub_resource_key(path))
             if shared:
                 others = tuple(sorted(other for other in shared if other != path))
                 raise _ambiguous_resource_error(

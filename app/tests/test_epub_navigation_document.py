@@ -166,18 +166,21 @@ class EpubNavigationDocumentTests(unittest.TestCase):
         self.assertEqual(['navigation_document'], reasons)
 
     def test_a_nav_only_book_whose_nav_member_is_absent_is_not_navigation_only(self):
-        # A nav document in the spine whose archive member is missing stops the
-        # import as a missing spine resource (#2324) rather than being masked
-        # as a skipped navigation document.
-        with self.assertRaises(EpubMissingSpineResourceError) as ctx:
-            extract_epub_text(
-                'synthetic.epub',
-                archive_bytes=navigation_epub(chapter_in_spine=False, omit_nav_member=True),
-                include_report=True,
-                include_navigation_only=True,
-            )
-        self.assertIn('spine index 0', str(ctx.exception))
-        self.assertIn("'nav.xhtml'", str(ctx.exception))
+        # The nav is advisory even in the spine (#2455's rule, decided for
+        # #2461 r7), so nothing was skipped: with no other text document the
+        # book is not navigation-only and main's generic empty refusal applies
+        # at upload instead.
+        text, report, navigation_only = extract_epub_text(
+            'synthetic.epub',
+            archive_bytes=navigation_epub(chapter_in_spine=False,
+                                          omit_nav_member=True),
+            include_report=True,
+            include_navigation_only=True,
+        )
+        self.assertEqual('', text)
+        self.assertFalse(navigation_only)
+        spine = [row for row in report['rows'] if row['kind'] == 'spine']
+        self.assertEqual('missing_archive_resource', spine[0]['reason'])
 
     def test_epub2_ncx_and_nav_outside_the_spine_are_unchanged(self):
         epub2 = extract(navigation_epub(version='2.0', nav_in_spine=False,
@@ -366,13 +369,19 @@ class EpubNavigationDocumentTests(unittest.TestCase):
         self.assertEqual(['nav', 'one', 'two'], [row['item_id'] for row in spine])
         self.assertEqual('navigation_document', spine[0]['reason'])
 
-    def test_navigation_document_missing_from_the_archive_is_a_missing_resource(self):
-        # The deliberate nav skip must not hide a genuinely absent member:
-        # #2324 refuses the missing spine resource instead of dropping it.
-        with self.assertRaises(EpubMissingSpineResourceError) as ctx:
-            extract(navigation_epub(omit_nav_member=True))
-        self.assertIn('spine index 0', str(ctx.exception))
-        self.assertIn("'nav.xhtml'", str(ctx.exception))
+    def test_a_navigation_document_missing_from_the_archive_is_advisory(self):
+        # Every navigation document is advisory (#2455's rule, decided for
+        # #2461 r7): an absent in-spine nav drops the table of contents and
+        # the chapters import, exactly as main imported these books. The spine
+        # row is the warning; only the labels the nav supplied are gone.
+        text, report = extract(navigation_epub(omit_nav_member=True))
+        self.assertEqual('Story begins.\n\nStory ends.', text)
+        spine = [row for row in report['rows'] if row['kind'] == 'spine']
+        self.assertEqual('missing_archive_resource', spine[0]['reason'])
+        self.assertEqual('nav.xhtml', spine[0]['resource'])
+        sources = [(row['resource'], row['reason']) for row in report['rows']
+                   if row['kind'] == 'navigation_source']
+        self.assertIn(('nav.xhtml', 'missing_or_malformed_navigation'), sources)
 
     def test_navigation_only_classification_is_true_only_when_no_other_text_document_exists(self):
         for options, expected in (({'nav_in_spine': True, 'chapter_in_spine': False}, True),
@@ -452,18 +461,19 @@ class NavigationOnlyImportTests(unittest.IsolatedAsyncioTestCase):
                          response.json()['message_key'])
         self.assertEqual(1, extractor.call_count)
 
-    async def test_a_navigation_document_missing_from_the_archive_refuses_as_a_missing_spine_resource(self):
-        # The nav member was never in the archive, so nothing was actually
-        # skipped: the refusal names the missing spine resource (#2324), never
-        # the navigation-only message.
+    async def test_a_navigation_document_missing_from_the_archive_is_not_a_spine_refusal(self):
+        # The nav member was never in the archive. It is advisory, so this is
+        # not a missing-spine refusal; with no other text document the book
+        # reaches main's generic empty refusal, not the navigation-only
+        # message (nothing was actually skipped).
         async with upload_client() as client:
             response = await self.post(client, navigation_epub(
                 chapter_in_spine=False, omit_nav_member=True))
         self.assertEqual(400, response.status_code, response.text)
         body = response.json()
+        self.assertEqual('error.upload.epub_empty', body['message_key'])
+        self.assertNotIn('Missing EPUB spine resource', body['detail'])
         self.assertNotEqual('error.upload.epub_navigation_only', body.get('message_key'))
-        self.assertIn('Missing EPUB spine resource at spine index 0', body['detail'])
-        self.assertIn("'nav.xhtml'", body['detail'])
 
     async def test_a_book_with_a_non_navigation_text_document_keeps_the_generic_refusal(self):
         # Two declared chapters whose bodies and anchors are empty: nothing is

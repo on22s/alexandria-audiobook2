@@ -533,6 +533,47 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
         self.assertEqual('OPS/extra.xhtml', target['resource'])
         self.assertEqual('target_not_in_manifest', target['reason'])
 
+    def test_reserved_ocf_members_are_never_recovered_as_spine_chapters(self):
+        # #2461 gate 2 blocker: ``mimetype``, every ``META-INF/`` member and
+        # the package document are not manifest items, so the declared-path
+        # guard does not cover them. A missing text chapter that declares a
+        # case variant of one must refuse (#2324) instead of narrating the OPF
+        # metadata, the OCF media type or container.xml.
+        cases = (
+            ('opf', 'CONTENT.OPF', 'OPS/CONTENT.OPF'),
+            ('mimetype', '../MIMETYPE', 'MIMETYPE'),
+            ('container', '../meta-inf/CONTAINER.XML',
+             'meta-inf/CONTAINER.XML'),
+        )
+        for label, href, declared in cases:
+            with self.subTest(case=label):
+                raw = _three_chapter_epub(hrefs={'two': href})
+                with self.assertRaises(EpubMissingSpineResourceError) as ctx:
+                    self.extract(raw)
+                self.assertIn('spine index 1', str(ctx.exception))
+                self.assertIn(repr(declared), str(ctx.exception))
+
+    def test_exact_references_to_reserved_ocf_members_behave_as_on_main(self):
+        # An exact (non-recovered) reference is still read: main read these
+        # members too. Only case recovery is excluded.
+        cases = (
+            ('opf', 'content.opf', 'OPS/content.opf', 'urn:test:2324-2325'),
+            ('mimetype', '../mimetype', 'mimetype', 'application/epub+zip'),
+            ('container', '../META-INF/container.xml', 'META-INF/container.xml', None),
+        )
+        for label, href, member, expected in cases:
+            with self.subTest(case=label):
+                text, report = self.extract(_three_chapter_epub(hrefs={'two': href}))
+                spine_two = next(row for row in report['rows']
+                                 if row['kind'] == 'spine' and row['item_id'] == 'two')
+                self.assertEqual(member, spine_two['resource'])
+                self.assertNotIn('declared_href', spine_two)
+                if expected is None:
+                    # container.xml carries no text: main reported the same row.
+                    self.assertEqual('no_readable_text', spine_two['reason'])
+                else:
+                    self.assertIn(expected, text)
+
     def test_missing_spine_member_and_missing_idref_and_linear_no_are_refused(self):
         cases = (
             ('missing_member', _three_chapter_epub(omit=('OPS/two.xhtml',)), 1, "'OPS/two.xhtml'"),
@@ -677,11 +718,10 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
         self.assertFalse(any(row['kind'] == 'resource_recovery'
                              for row in report['rows']))
 
-    def test_ambiguous_navigation_document_in_the_spine_refuses_as_a_spine_resource(self):
-        # A nav document listed in the spine is also a spine resource. Its
-        # ambiguity is not advisory: the reading order names a file that cannot
-        # be chosen, so the import refuses with the spine index (the same rule
-        # that refuses a missing in-spine nav document).
+    def test_ambiguous_navigation_document_in_the_spine_is_advisory(self):
+        # Every navigation document is advisory (#2455's rule, decided for
+        # #2461 r7), an in-spine (X)HTML nav included. An ambiguous nav loses
+        # only the table of contents; the chapters import, as main did.
         raw = _three_chapter_epub(
             nav_in_spine=True,
             rename={'OPS/nav.xhtml': 'OPS/Nav.xhtml'},
@@ -691,13 +731,20 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
         )
         for include_report in (True, False):
             with self.subTest(include_report=include_report):
-                with self.assertRaises(EpubAmbiguousResourceError) as ctx:
-                    self.extract(raw, report=include_report)
-                message = str(ctx.exception)
-                self.assertIn('spine index 0', message)
-                self.assertIn("'OPS/nav.xhtml'", message)
-                self.assertIn("'OPS/NAV.xhtml'", message)
-                self.assertIn("'OPS/Nav.xhtml'", message)
+                result = self.extract(raw, report=include_report)
+                text = result[0] if include_report else result
+                self.assertIn('Chapter one words.', text)
+                self.assertIn('Chapter two words.', text)
+                self.assertIn('Chapter three words.', text)
+                self.assertNotIn('First Heading', text)
+                self.assertNotIn('Other nav.', text)
+        _text, report = self.extract(raw)
+        spine = [row for row in report['rows'] if row['kind'] == 'spine']
+        self.assertEqual('missing_archive_resource', spine[0]['reason'])
+        self.assertEqual('OPS/nav.xhtml', spine[0]['resource'])
+        sources = [(row['resource'], row['reason']) for row in report['rows']
+                   if row['kind'] == 'navigation_source']
+        self.assertIn(('OPS/nav.xhtml', 'missing_or_malformed_navigation'), sources)
 
     def test_ambiguous_ncx_document_does_not_abort_import(self):
         raw = _three_chapter_epub(
