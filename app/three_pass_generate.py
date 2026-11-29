@@ -39,7 +39,8 @@ from dialogue_spans import apply_dialogue_map, is_inch_mark
 from script_preflight import (audit_unicode_text,
                               replacement_load_is_acceptable,
                               replacement_repair_hint)
-from speaker_identity import (get_normalized_speaker_label,
+from speaker_identity import (_main_identity_key,
+                              get_normalized_speaker_label,
                               get_speaker_identity_key,
                               is_speaker_merge_allowed,
                               stabilize_speaker_identities)
@@ -571,16 +572,59 @@ def is_cast_alias_allowed(alias, name):
     return is_speaker_merge_allowed(alias, name) and alias != "UNKNOWN"
 
 
+def get_cast_identity_collisions(names, alias_to_name):
+    """Accent-only cast identity collisions main accepted, for review.
+
+    Main refused only exact duplicate labels (after trim, upper-case and
+    silent-character removal). The #2378 accent fold also joins accented and
+    plain spellings (`JOSÉ`/`JOSE`); refusing those would reject a cast main
+    loaded, so they are returned here instead and loading continues. Grouping
+    uses `_main_identity_key`, the pre-#2378 fold, so case/punctuation/spacing
+    duplicates (`MR. SMITH`/`MR SMITH`, `LADY ST CLOUD`/`LADY ST. CLOUD`)
+    stay exactly what main allowed and produce no row. One row per colliding
+    canonical or alias identity: `{"kind", "variants"}` plus `"owners"` for an
+    alias claimed by two characters.
+    """
+    rows = []
+    canonicals = {}
+    for name in names:
+        canonicals.setdefault(get_speaker_identity_key(name), {}).setdefault(
+            _main_identity_key(name), name)
+    for groups in canonicals.values():
+        if len(groups) > 1:
+            rows.append({"kind": "canonical",
+                         "variants": [groups[key] for key in sorted(groups)]})
+    aliases = {}
+    for alias, owner in alias_to_name.items():
+        aliases.setdefault(get_speaker_identity_key(alias), {}).setdefault(
+            _main_identity_key(alias), (alias, owner))
+    for groups in aliases.values():
+        if len({owner for _, owner in groups.values()}) > 1:
+            rows.append({"kind": "alias",
+                         "variants": [groups[key][0] for key in sorted(groups)],
+                         "owners": {alias: owner
+                                    for alias, owner in groups.values()}})
+    for alias, owner in alias_to_name.items():
+        for main_key, name in canonicals.get(get_speaker_identity_key(alias), {}).items():
+            if main_key != _main_identity_key(alias) and owner != name:
+                rows.append({"kind": "alias_canonical",
+                             "variants": sorted([alias, name])})
+    return sorted(rows, key=lambda row: (row["kind"], row["variants"]))
+
+
 def get_cast_from_data(data):
     """The one cast validator, for a file (load_cast) and an edited list (the
     app's PUT /api/cast_list) alike. Returns load_cast's dict without the
-    file hash, which only a file has."""
+    file hash, which only a file has.
+
+    Duplicate labels are refused only when main refused them (the same label
+    twice after trim/upper/silent-removal); an accent-only collision main
+    loaded is returned in `identity_collisions` for review, not raised."""
     if isinstance(data, dict):          # cast_list.py output: {"cast": [...], "provenance"}
         data = data.get("cast")
     if not isinstance(data, list) or not data:
         raise ValueError("must be a non-empty JSON list")
     names, groups, alias_to_name = [], [], {}
-    name_keys, alias_keys = {}, {}
     for item in data:
         if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
                 or not get_normalized_speaker_label(item["name"])
@@ -590,11 +634,13 @@ def get_cast_from_data(data):
         name = remove_silent_word_characters(item["name"].strip().upper())
         if not name:
             raise ValueError(f"bad entry {item!r}")
-        name_key = get_speaker_identity_key(name)
-        if name in names or (name_key and name_key in name_keys):
+        # Main refused only the same label twice. Refusing by identity key here
+        # would also reject case/punctuation pairs main loaded (`MR. SMITH`/
+        # `MR SMITH`, `LADY ST CLOUD`/`LADY ST. CLOUD`), so the exact label is
+        # the refusal key and `get_cast_identity_collisions` reports only the
+        # accent-only duplicates the fold newly created (F2).
+        if name in names:
             raise ValueError(f"duplicate canonical cast name: {name}")
-        if name_key:
-            name_keys[name_key] = name
         aliases = []
         for alias in item.get("aliases", []):
             alias = remove_silent_word_characters(alias.strip().upper())
@@ -605,22 +651,15 @@ def get_cast_from_data(data):
         for alias in aliases:
             if not is_cast_alias_allowed(alias, name):
                 raise ValueError(f"protected cast alias: {alias} -> {name}")
-            alias_key = get_speaker_identity_key(alias)
-            if ((alias in alias_to_name and alias_to_name[alias] != name)
-                    or (alias_key and alias_key in alias_keys
-                        and alias_keys[alias_key] != name)):
+            if alias in alias_to_name and alias_to_name[alias] != name:
                 raise ValueError(f"duplicate cast alias ownership: {alias}")
             alias_to_name[alias] = name
-            if alias_key:
-                alias_keys[alias_key] = name
     for alias, name in alias_to_name.items():
-        alias_key = get_speaker_identity_key(alias)
-        if (alias in names
-                or (alias_key and alias_key in name_keys
-                    and name_keys[alias_key] != name)):
+        if alias in names:
             raise ValueError(f"cast alias collides with canonical name: {alias} -> {name}")
     return {"names": names, "alias_groups": groups, "alias_to_name": alias_to_name,
-            "known_names": frozenset(names) | frozenset(alias_to_name)}
+            "known_names": frozenset(names) | frozenset(alias_to_name),
+            "identity_collisions": get_cast_identity_collisions(names, alias_to_name)}
 
 
 def default_instruct(entry):

@@ -1377,17 +1377,47 @@ class PrecomposedOptionalAccentTests(unittest.TestCase):
                                  [row["speaker"] for row in out["entries"]])
                 self.assertEqual([], out["review"])
 
-    def test_accent_fold_roster_collision_is_reported(self):
-        # The other side of H1: JOSÉ/JOSE differ on main's key and only the
-        # accent fold merges them, so stabilization abstains and reports.
+    def test_accent_fold_roster_collision_canonicalises_as_main_and_is_reported(self):
+        # H1 + F1: JOSÉ/JOSE differ on main's key and only the accent fold joins
+        # them, so one review row reports the collision. The entry still takes
+        # the canonical of its own main-key group exactly as it did on main.
         out = stabilize_speaker_identities(
             [_entry("Jose")], established_speakers=["JOSÉ", "JOSE"])
-        self.assertEqual(["Jose"], [row["speaker"] for row in out["entries"]])
-        self.assertEqual([], out["changes"])
+        self.assertEqual(["JOSE"], [row["speaker"] for row in out["entries"]])
+        self.assertEqual(1, len(out["changes"]))
         self.assertEqual(1, len(out["review"]))
-        self.assertEqual("Jose", out["review"][0]["speaker"])
-        self.assertEqual({"JOSE", "JOSÉ"},
-                         {cand["speaker"] for cand in out["review"][0]["candidates"]})
+        self.assertEqual("JOSE", out["review"][0]["speaker"])
+        self.assertEqual(["JOSÉ"],
+                         [cand["speaker"] for cand in out["review"][0]["candidates"]])
+
+    def test_mixed_roster_key_keeps_each_main_group_canonical(self):
+        # F1: a key holding both a pair main already collapsed (JOSE/Jose) and
+        # an accent-only spelling (JOSÉ) is grouped by main's key first, so the
+        # entry takes its own group's canonical and one row reports JOSÉ/JOSE.
+        roster = ["JOSÉ", "JOSE", "Jose"]
+        for entry, expected, report_speaker, candidates in (
+                ("jose", "JOSE", "JOSE", ["JOSÉ"]),
+                ("Jose", "JOSE", "JOSE", ["JOSÉ"]),
+                ("José", "JOSÉ", "JOSÉ", ["JOSE"])):
+            with self.subTest(entry=entry):
+                out = stabilize_speaker_identities(
+                    [_entry(entry)], established_speakers=roster)
+                self.assertEqual([expected],
+                                 [row["speaker"] for row in out["entries"]])
+                self.assertEqual(1, len(out["review"]))
+                self.assertEqual(report_speaker, out["review"][0]["speaker"])
+                self.assertEqual(candidates,
+                                 [cand["speaker"]
+                                  for cand in out["review"][0]["candidates"]])
+        # A spelling only the fold joins names no main-key group: it keeps its
+        # own spelling and is still reported instead of silently rewritten.
+        joined = "JOSÊ"
+        out = stabilize_speaker_identities(
+            [_entry(joined)], established_speakers=roster)
+        self.assertEqual([joined], [row["speaker"] for row in out["entries"]])
+        self.assertEqual(1, len(out["review"]))
+        self.assertEqual(["JOSE", "JOSÉ"],
+                         [cand["speaker"] for cand in out["review"][0]["candidates"]])
 
     def test_vietnamese_optional_accents_fold_as_documented(self):
         # N3: the limits name the common Vietnamese merges users will hit.
@@ -1424,19 +1454,41 @@ class PrecomposedOptionalAccentTests(unittest.TestCase):
         # A registry with no fold collision reports no rows.
         self.assertEqual([], get_alias_identity_review_rows({"ALICE": "ALICIA"}))
 
-    def test_colliding_roster_entries_fail_loud_instead_of_silently_picking_one(self):
-        # Two distinct roster entries that now fold to one key must NOT silently
-        # rewrite one onto the other; stabilization keeps each entry intact and
-        # reports one review record for the colliding key.
+    def test_alias_two_cycle_across_the_fold_still_raises(self):
+        # F3: main raised a cycle for {"JOSÉ": "JOSE", "JOSE": "JOSÉ"}. The
+        # graph is traversed on main's key, so the fold cannot turn the loop
+        # into a self-edge or hide it.
+        cycle = {"JOSÉ": "JOSE", "JOSE": "JOSÉ"}
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            get_validated_alias_graph(cycle)
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            get_saveable_alias_graph(cycle)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual({}, get_resolved_speaker_merge_map(cycle))
+
+    def test_merge_map_follows_main_key_chain_across_the_fold(self):
+        # F3: the flattening traversal uses the same main-key identity, so a
+        # legacy chain through an accented spelling still reaches ALICE exactly
+        # as on main. A new-key index would stop at JOSÉ.
+        legacy = {"JOSÉ": "ALICE", "JOSE": "JOSÉ"}
+        self.assertEqual(legacy, get_validated_alias_graph(legacy))
+        self.assertEqual({"JOSÉ": "ALICE", "JOSE": "ALICE"},
+                         get_resolved_speaker_merge_map(legacy))
+
+    def test_colliding_roster_entries_canonicalise_as_main_and_report_once(self):
+        # F1: two entries that fold to one key are each rewritten onto the
+        # canonical of their own main-key group, exactly as on main, while one
+        # review record for the colliding key still reports the fold.
         entries = [_entry("Jose"), _entry("José")]
         out = stabilize_speaker_identities(entries, established_speakers=["JOSÉ", "JOSE"])
-        self.assertEqual(["Jose", "José"], [entry["speaker"] for entry in out["entries"]])
-        self.assertEqual([], out["changes"])
+        self.assertEqual(["JOSE", "JOSÉ"],
+                         [entry["speaker"] for entry in out["entries"]])
+        self.assertEqual(2, len(out["changes"]))
         self.assertEqual(1, len(out["review"]))
         self.assertEqual(1, out["review"][0]["entry_number"])
-        self.assertEqual("Jose", out["review"][0]["speaker"])
-        self.assertEqual({"JOSE", "JOSÉ"},
-                         {cand["speaker"] for cand in out["review"][0]["candidates"]})
+        self.assertEqual("JOSE", out["review"][0]["speaker"])
+        self.assertEqual(["JOSÉ"],
+                         [cand["speaker"] for cand in out["review"][0]["candidates"]])
         self.assertEqual(1.0, out["review"][0]["candidates"][0]["similarity"])
 
         exact_entries = [_entry("JOSE"), _entry("JOSÉ")]
@@ -1506,6 +1558,34 @@ class UnifiedSpeakerEmptinessTests(unittest.TestCase):
             [_entry("-")], established_speakers=["\u200c"])
         self.assertEqual(["-"], [row["speaker"] for row in out["entries"]])
         self.assertEqual([], out["changes"])
+
+    def test_default_ignorable_mn_labels_count_as_empty(self):
+        # F4: VS16 and CGJ are category Mn, not Cf, but they render as nothing
+        # and are Default_Ignorable. The one shared set makes them empty exactly
+        # like whitespace and Cf, so they can neither name a speaker nor capture
+        # a punctuation-only line.
+        from speaker_identity import get_normalized_speaker_label
+        labels = ("\ufe0f", "\u034f", "\ufe0f\u034f", "\u180b", "\u180f",
+                  "\u115f", "\u3164", "\ufe00", " \ufe0f\u034f ")
+        for label in labels:
+            with self.subTest(label=repr(label)):
+                self.assertEqual("", get_normalized_speaker_label(label))
+                with self.assertRaises(ValueError):
+                    get_validated_alias_map({label: "ALICE"})
+                with self.assertRaises(ValueError):
+                    get_validated_alias_map({"ALICE": label})
+        # Punctuation is a visible label, not an invisible name.
+        self.assertEqual("-", get_normalized_speaker_label("-"))
+        self.assertEqual("...", get_normalized_speaker_label("..."))
+        # An invisible character inside a real name stays part of that name.
+        self.assertEqual("A\ufe0fB", get_normalized_speaker_label("A\ufe0fB"))
+        # The invisible-only roster label can no longer capture "-".
+        for label in ("\ufe0f", "\u034f"):
+            with self.subTest(roster=repr(label)):
+                out = stabilize_speaker_identities(
+                    [_entry("-")], established_speakers=[label])
+                self.assertEqual(["-"], [row["speaker"] for row in out["entries"]])
+                self.assertEqual([], out["changes"])
 
     def test_core_line_counts_and_known_labels_ignore_silent_only_speakers(self):
         import core
