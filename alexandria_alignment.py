@@ -1427,7 +1427,6 @@ def load_epub(path: str) -> str:
             # An unusable declaration keeps origin/main's ebooklib narration.
             # ``declared_usable`` stays False so the hidden scan declines too.
             pass
-        text = decoded_text
         if bomless_utf16 and decoded_text is not None:
             item.content = decoded_text.encode('utf-8')
         considered_documents += 1

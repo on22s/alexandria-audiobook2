@@ -1201,9 +1201,15 @@ def _svg_has_text(stream, cancel_check=None, resource=None):
     which the SVG spine probe skips like any other malformed SVG.
     The target retains no tree or text. Expat may still buffer a
     single large XML token; chunked input is not a constant-memory
-    guarantee for arbitrary attributes or markup. UTF-32 is refused by the
-    shared markup decision before the stream is fed, so it is named rather
-    than skipped as malformed (#2448).
+    guarantee for arbitrary attributes or markup. UTF-32 and a decoded
+    U+0000 are refused by the shared markup decision before the stream is
+    fed, so they are named rather than skipped as malformed (#2448). A
+    truncated BOM-less UTF-16 member is refused by the whole-member read,
+    which this probe never performs: its bounded slice may end mid code unit
+    (review 6 NIT-2). An SVG spine item is never narrated, so
+    ``build_epub_readaloud`` skips a member refused here like a malformed
+    one, names it in ``skipped_spine_items`` and keeps the export (review
+    gate 2b MEDIUM-1).
     """
     class _Target:
         def __init__(self):
@@ -2413,6 +2419,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             raise ValueError("Retained EPUB manifest fallback chains are unsupported; failing closed.")
     output_members = {}
     smil_records = []
+    skipped_spine_items = []
     modified_xhtml = {}
     cursor = 0
     carry = None  # a span group the previous spine document left open
@@ -2432,7 +2439,14 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             # no tree): text-free SVGs of any size under the archive-
             # wide declared budget are tolerated as before; any
             # <text> content still refuses. Malformed XML keeps the
-            # original tolerant skip; missing members likewise.
+            # original tolerant skip; missing members likewise. An SVG
+            # spine item is never narrated (this probe only asks whether
+            # it has <text>), so a member the shared decode refuses is
+            # skipped like a malformed one and named in the report,
+            # instead of failing the whole export of a book origin/main
+            # exported (review gate 2b MEDIUM-1; the same rule as
+            # navigation, r9). The shared decode still refuses the bytes,
+            # so no U+0000 reaches narration.
             with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as _src:
                 try:
                     _info = _src.getinfo(spine_item["path"])
@@ -2446,6 +2460,12 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                                          resource=spine_item["path"]):
                             raise ValueError(
                                 "SVG spine documents with text are unsupported; failing closed.")
+                except EpubMarkupRefusal as error:
+                    skipped_spine_items.append({
+                        "resource": spine_item["path"],
+                        "reason": "refused_svg_markup",
+                        "message": str(error)})
+                    continue
                 except (KeyError, ET.ParseError, EpubXmlEncodingError):
                     continue
             continue
@@ -2815,6 +2835,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
               "audio_filename": audio_path_in_epub,
               "spine_documents": len(smil_records),
               "smil_files": validation["smil_files"],
+              "skipped_spine_items": skipped_spine_items,
               "title": meta["title"], "author": meta["author"], "language": meta["language"],
               "toc_entries": toc_entries,
               "bytes": len(epub_bytes)}

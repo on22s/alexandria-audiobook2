@@ -1817,15 +1817,56 @@ class DeepSeekV3Tests(_FixtureMixin):
         tspan = big.replace(b"</svg>", b"<text><tspan>hi</tspan></text></svg>")
         self.assertTrue(_svg_has_text(io.BytesIO(tspan)))
 
-    def test_a_utf32_svg_is_refused_by_name(self):
-        # L1 rev1: the streaming SVG probe is an Expat entry point too, so it
-        # shares the one UTF-32 decision instead of skipping the member.
-        from epub_readaloud import _svg_has_text
-        svg = ('<svg xmlns="http://www.w3.org/2000/svg">'
-               '<text>spoken</text></svg>')
-        with self.assertRaisesRegex(ValueError, r'UTF-32.*OEBPS/pic\.svg'):
-            _svg_has_text(io.BytesIO(svg.encode('utf-32')),
-                          resource='OEBPS/pic.svg')
+    def test_a_refused_svg_spine_item_is_skipped_and_named(self):
+        # Gate 2b MEDIUM-1: an SVG spine item is never narrated (the
+        # streaming probe only asks whether it has <text>), so a member the
+        # shared decode refuses is skipped like a malformed one and named in
+        # the report, instead of failing the whole export of a book
+        # origin/main exported and validated. The shared decode still refuses
+        # the bytes, so no U+0000 reaches narration or an exported text
+        # member.
+        from alexandria_alignment import get_epub_markup_refusal
+        from epub_readaloud import build_epub_readaloud, validate_epub_readaloud
+        from tests.test_epub_readaloud import (_make_source_epub, _script_entries,
+                                               _with_svg_spine_item)
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="10" '
+               'height="10"><g/></svg>')
+        # A whole BOM-less UTF-16 member with a trailing odd byte is the
+        # named truncated-UTF-16 refusal at every whole-member reader, but the
+        # streaming probe's bounded slice may end mid code unit (review 6
+        # NIT-2), so this document is read, not refused: it must not abort the
+        # export either.
+        truncated = ('\t' + svg).encode('utf-16-le') + b'\x00'
+        self.assertIn('truncated UTF-16',
+                      str(get_epub_markup_refusal(truncated, 'OEBPS/pic.svg')))
+        rows = (
+            ('nul-in-comment', svg.replace(
+                '<g/>', '<!--\x00--><g/>').encode(), 'contains U+0000'),
+            ('utf32', svg.encode('utf-32'), 'UTF-32'),
+            ('truncated-utf16', truncated, None),
+        )
+        for name, payload, named in rows:
+            raw = _with_svg_spine_item(_make_source_epub(), payload)
+            with self.subTest(case=name):
+                built, report = build_epub_readaloud(
+                    retained_epub_bytes=raw,
+                    audio_bytes=b'\xff\xfbx', audio_filename='audiobook.mp3',
+                    script_entries=_script_entries())
+                self.assertEqual(2, report['spine_documents'])
+                validate_epub_readaloud(built)
+                skipped = report['skipped_spine_items']
+                if named is None:
+                    self.assertEqual([], skipped)
+                else:
+                    self.assertEqual(1, len(skipped))
+                    self.assertEqual('OEBPS/pic.svg', skipped[0]['resource'])
+                    self.assertEqual('refused_svg_markup',
+                                     skipped[0]['reason'])
+                    self.assertIn(named, skipped[0]['message'])
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    for member in archive.namelist():
+                        if member.endswith(('.xhtml', '.opf', '.smil')):
+                            self.assertNotIn(b'\x00', archive.read(member))
 
     def test_a_large_bom_first_utf16_svg_is_not_refused_as_utf32(self):
         # BLOCKER rev2: the streaming probe classifies the first
