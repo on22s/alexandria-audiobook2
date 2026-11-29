@@ -34,13 +34,26 @@ Limits
   key is used only when main's key names no label, so a fold-only pair keeps the
   spelling that was asked for (`JOSÉ` -> `JOSÉ`, `JOSE` -> `JOSE`). Iterating
   `get_speaker_label_index` still yields one entry per folded-key group with the
-  sorted-first label, for callers that group labels rather than resolve one.
+  sorted-first label, for callers that group labels rather than resolve one;
+  iteration and lookup are deliberately different views (see `_SpeakerLabelIndex`).
+- THE ACCENT FOLD IS A FALLBACK, NEVER A LINK AROUND MAIN'S KEY (Rule 15).
+  Every lookup and every alias/chain traversal asks one question: does main's
+  pre-#2378 key find a match anywhere in the names known to this operation
+  (cast canonicals, cast aliases, alias-registry sources AND targets, roster
+  labels)? If it does, the answer is main's answer and the fold is not followed.
+  The fold may link two names only when main's key finds nothing. `JOSE` is a
+  cast canonical, so the alias edge `{"JOSÉ": "ANNA"}` never pulls it into
+  `ANNA`; and in `{"AL": "JOSÉ", "JOSE": "BOB"}` the target `JOSÉ` stops the
+  walk, so `AL` stays on `JOSÉ` and only `JOSE` reaches `BOB`, exactly as main.
 - A legacy alias registry may spell one variant with and without an accent when
   the chain still has one target (`{"JOSÉ": "JOSE", "JOSE": "ALICE"}`). The
   graph keeps main's behaviour and resolves the chain; the redundant edge is
   reported as a row by `get_alias_identity_review_rows` instead of raising. Two
   different targets for one folded identity are now refused (a new fail-loud
-  refusal, because the fold is what makes the ambiguity visible).
+  refusal, because the fold is what makes the ambiguity visible). A fold
+  collision that only joins a target spelling to a source spelling
+  (`{"AL": "JOSÉ", "JOSE": "BOB"}`) is also reported, because validation now
+  passes it without the fold moving either name.
 """
 
 import copy
@@ -107,28 +120,41 @@ def get_validated_alias_map(value):
 
 
 def get_alias_identity_review_rows(value):
-    """One review row per folded identity whose variant edges main kept apart.
+    """One review row per folded identity whose names main kept apart.
 
     `{"JOSÉ": "JOSE", "JOSE": "ALICE"}` passes `get_validated_alias_map` and
     resolves exactly as on main, but its first edge is now an identity edge.
-    Rows name every colliding variant spelling and target so a review shows the
-    fold collision that main could not see (L2) instead of the collision being
-    silent. Input that main itself refused still raises.
+    Rows name every colliding spelling and the target each one carries, so a
+    review shows the fold collision that main could not see (L2) instead of the
+    collision being silent. Input that main itself refused still raises.
+
+    A target spelling is part of the collision too (#2464 r6). In
+    `{"AL": "JOSÉ", "JOSE": "BOB"}` the target `JOSÉ` and the source `JOSE`
+    share one folded identity while main keeps them apart; validation passes
+    it, and the fold must not move `JOSÉ` onto `JOSE`'s edge, so this row is the
+    only report. A row appears only when the colliding names carry at least two
+    different target identities: `{"JOSÉ": "ALICE", "JOSE": "ALICE"}` is one
+    target and stays silent.
     """
     mapping = get_validated_alias_map(value)
+    names = get_alias_name_set(mapping)
+    # A source follows its edge; a name that is only a target (or a roster
+    # label) stops on itself under the fold-is-a-fallback rule.
+    edges = {name: mapping.get(name, name) for name in names}
     groups = {}
-    for variant, canonical in mapping.items():
-        groups.setdefault(_identity_key(variant), []).append((variant, canonical))
+    for name in names:
+        if not name:
+            continue
+        groups.setdefault(_identity_key(name), []).append(name)
     rows = []
     for key in sorted(groups):
-        edges = groups[key]
-        if len(edges) < 2:
+        colliding = sorted(groups[key])
+        if len(colliding) < 2:
             continue
-        if len({_identity_key(canonical) for _, canonical in edges}) < 2:
+        if len({_identity_key(edges[name]) for name in colliding}) < 2:
             continue
-        edges = sorted(edges)
-        rows.append({"variants": [variant for variant, _ in edges],
-                     "targets": {variant: canonical for variant, canonical in edges}})
+        rows.append({"variants": colliding,
+                     "targets": {name: edges[name] for name in colliding}})
     return rows
 
 
@@ -149,7 +175,13 @@ _INVISIBLE_SPEAKER_EXTRA_RANGES = (
 
 @functools.lru_cache(maxsize=1)
 def _get_cf_speaker_codepoints():
-    """Every category-Cf code point of the running Unicode, built at first use."""
+    """Every category-Cf code point of the running Unicode, built at first use.
+
+    The scan walks all 1,114,112 code points once (about 95 ms on this
+    interpreter), then every later call is a cached frozenset lookup (about
+    0.008 ms). It is a one-time process cost, not a per-label one (#2464 rev5
+    N5).
+    """
     return frozenset(codepoint for codepoint in range(0x110000)
                      if unicodedata.category(chr(codepoint)) == "Cf")
 
@@ -619,11 +651,17 @@ def _get_speaker_resolution_indexes(labels):
 class _SpeakerLabelIndex(dict):
     """The folded-key groups plus the shared main-key-first resolution order.
 
-    `get_speaker_label_index` returns this mapping. Iterating it yields one
-    entry per accent-folded key (the sorted-first label) for callers that group
-    labels; resolving a name through `resolve`, `get` or `[]` uses the one order
-    from `_get_speaker_resolution_indexes`, so no caller keeps a second copy of
-    it (Rule 15, #2464 B1/F2).
+    `get_speaker_label_index` returns this mapping. ITERATION AND LOOKUP ARE
+    TWO DIFFERENT VIEWS ON PURPOSE (#2464 rev5 N2). Iterating it (and
+    `items()`/`values()`/`len()`) yields one entry per accent-folded key with
+    the sorted-first label, for callers that GROUP labels
+    (`generate_personas.unique_identity`). Resolving a name through `resolve`,
+    `get` or `[]` uses the one order from `_get_speaker_resolution_indexes`, so
+    no caller keeps a second copy of it (Rule 15, #2464 B1/F2). For
+    `["JOSÉ", "Jose"]`, `list(items()) == [("jose", "JOSÉ")]` while
+    `index["jose"] == "Jose"`: the first answers "which group is this?", the
+    second "which label did main's key choose?". A caller must not iterate and
+    then look up by the iterated key; no current caller does.
     """
 
     def __init__(self, labels):
@@ -667,6 +705,100 @@ def get_speaker_label_index(labels):
 def resolve_speaker_label(name, labels):
     """Resolve a label using main's identity first, then the #2378 accent fold."""
     return get_speaker_label_index(labels).resolve(name)
+
+
+class _AliasResolutionIndex:
+    """The one ordered index every alias lookup and chain traversal asks.
+
+    Three answers, all from the same known-name set (#2464 r6, Rule 15):
+
+    * `resolve(name)` is the general lookup: main's pre-#2378 key first, the
+      folded key only when main's key names nothing. Used by tag/form lookups
+      and by `get_canonical_name`, exactly like `_SpeakerLabelIndex.resolve`.
+    * `get_next_source(name)` is the chain traversal: if main's key finds any
+      known name, main's own source index answers — a source is followed, and a
+      target or cast/roster label stops the walk. Only when main's key finds
+      nothing may the folded source index link a fold-only edge. This is what
+      keeps a target spelling from being pulled onto a source's edge (B2) and a
+      cast canonical from being pulled through a fold-only alias (B1).
+    * `known_names` is the set both answers see: registry sources and targets
+      plus every cast/roster label the caller passed.
+    """
+
+    def __init__(self, aliases, known_names=()):
+        aliases = aliases or {}
+        self._aliases = aliases
+        self._known_names = get_alias_name_set(aliases) | set(known_names or ())
+        self._known_index = None
+        self._main_sources = {}
+        self._folded_sources = {}
+        for source in sorted(aliases):
+            main_key = _main_identity_key(source)
+            if main_key:
+                self._main_sources.setdefault(main_key, source)
+            folded_key = _identity_key(source)
+            if folded_key:
+                self._folded_sources.setdefault(folded_key, source)
+        self._known_main_keys = {_main_identity_key(name)
+                                 for name in self._known_names
+                                 if _main_identity_key(name)}
+
+    def resolve(self, name):
+        """Return the label `name` resolves to, main's key first."""
+        if self._known_index is None:
+            self._known_index = get_speaker_label_index(self._known_names)
+        return self._known_index.resolve(name)
+
+    def get_next_source(self, name):
+        """Return the alias source `name` continues through, or None to stop."""
+        if not name:
+            return None
+        main_key = _main_identity_key(name)
+        if main_key and main_key in self._known_main_keys:
+            return self._main_sources.get(main_key)
+        folded_key = _identity_key(name)
+        return self._folded_sources.get(folded_key) if folded_key else None
+
+
+def get_alias_name_set(mapping):
+    """Every name an alias mapping mentions: its sources AND its targets.
+
+    This is the known-name set the fold rule needs (#2464 r6). Main's key on a
+    target is still a match, so a target spelling must stop a fold-only hop;
+    an alias traversal that indexed sources only would move the target.
+    """
+    mapping = mapping or {}
+    return set(mapping) | set(mapping.values())
+
+
+def get_alias_resolution_index(aliases, known_names=()):
+    """Build the one ordered index an alias traversal or alias lookup asks.
+
+    Sources and targets of the registry are always included, plus every
+    cast/roster label the caller knows. The folded key is a fallback in this
+    index exactly as in `_SpeakerLabelIndex.resolve`: a name main's key finds
+    anywhere in the set is answered by main's key, and the fold is consulted
+    only when main's key names nothing.
+    """
+    return _AliasResolutionIndex(aliases, known_names)
+
+
+def resolve_alias_source(name, mapping, known_names=()):
+    """Return the alias source `name` resolves to, or None.
+
+    The one alias-traversal answer for callers that hold a registry and need
+    the source label to look up (`dedupe_speakers`, `_get_alias_roots`,
+    `get_resolved_speaker_merge_map`). It is main's answer whenever main's key
+    finds anything in sources, targets or `known_names`; a target spelling is
+    not a source, so the caller sees None and stops instead of following a
+    fold-only hop through that target.
+    """
+    return get_alias_resolution_index(mapping, known_names).get_next_source(name)
+
+
+def _get_alias_chain_source(name, index):
+    """One alias-traversal decision: the source `name` continues through."""
+    return index.get_next_source(name)
 
 
 def _uncertain_candidates(speaker, canonicals, identity_keys=None):
@@ -730,16 +862,16 @@ def is_speaker_merge_allowed(variant, canonical):
 def _get_alias_roots(mapping, *, allowed_edge=None):
     """Return terminal labels and variants whose paths reach a cycle.
 
-    Variants are indexed by main's key, not the accent-folded key: a two-edge
-    loop between two spellings of one accent identity (`{"JOSÉ": "JOSE",
-    "JOSE": "JOSÉ"}`) is the cycle main refused, and the fold must not hide it
-    (#2464 F3). With allowed_edge, traversal stops at an edge it refuses and
-    reports that edge's canonical as the terminal label. Callers that pass no
-    predicate keep the permissive legacy read behaviour.
+    Every step asks the shared ordered index over the registry's sources AND
+    targets (`get_alias_resolution_index`), so the fold is a fallback here too:
+    a target or a cast label main's key finds stops the walk, and only a name
+    main's key cannot find may follow a fold-only edge (#2464 r6 B2). That keeps
+    main's answer for `{"AL": "JOSÉ", "JOSE": "BOB"}`: `AL` stops on `JOSÉ`
+    and only `JOSE` reaches `BOB`. With allowed_edge, traversal stops at an edge
+    it refuses and reports that edge's canonical as the terminal label. Callers
+    that pass no predicate keep the permissive legacy read behaviour.
     """
-    index = {}
-    for variant in sorted(mapping):
-        index.setdefault(_main_identity_key(variant), variant)
+    index = get_alias_resolution_index(mapping)
     roots, cyclic = {}, set()
     for variant in mapping:
         current, seen = variant, set()
@@ -752,7 +884,7 @@ def _get_alias_roots(mapping, *, allowed_edge=None):
                 break
             seen.add(current)
             canonical = mapping[current]
-            following = index.get(_main_identity_key(canonical))
+            following = _get_alias_chain_source(canonical, index)
             terminal = following if following is not None else canonical
             if allowed_edge is not None and not allowed_edge(current, terminal):
                 roots.update((alias, terminal) for alias in seen)
@@ -802,11 +934,10 @@ def get_resolved_speaker_merge_map(mapping):
     _, cyclic = _get_alias_roots(mapping)
     for variant in sorted(cyclic):
         print(f"  [skip] alias cycle reached from '{variant}'")
-    index = {}
-    # Same identity as `_get_alias_roots`: main's key, so an accent-spelled
-    # variant follows the pair main resolved (F3).
-    for variant in sorted(mapping):
-        index.setdefault(_main_identity_key(variant), variant)
+    # Same traversal decision as `_get_alias_roots`: the ordered index over
+    # sources and targets, so a target/roster label stops a fold-only hop
+    # (#2464 r6 B2).
+    index = get_alias_resolution_index(mapping)
     resolved = {}
     for variant in mapping:
         if variant in cyclic:
@@ -817,7 +948,7 @@ def get_resolved_speaker_merge_map(mapping):
             if not is_speaker_merge_allowed(current, canonical):
                 break
             target = canonical
-            following = index.get(_main_identity_key(canonical))
+            following = _get_alias_chain_source(canonical, index)
             if following is None or following == current:
                 break
             current = following

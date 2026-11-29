@@ -1488,6 +1488,54 @@ class PrecomposedOptionalAccentTests(unittest.TestCase):
         self.assertEqual({"JOSÉ": "ALICE", "JOSE": "ALICE"},
                          get_resolved_speaker_merge_map(legacy))
 
+    def test_alias_target_stops_a_fold_only_hop(self):
+        # r6 B2: `JOSÉ` is a target spelling, so main's key finds it and the
+        # fold must not move it onto the source `JOSE`'s edge. AL stays on
+        # JOSÉ; only JOSE reaches BOB, exactly as on main.
+        registry = {"AL": "JOSÉ", "JOSE": "BOB"}
+        self.assertEqual(registry, get_validated_alias_graph(registry))
+        self.assertEqual(registry, get_resolved_speaker_merge_map(registry))
+        mirror = {"AL": "JOSE", "JOSÉ": "BOB"}
+        self.assertEqual(mirror, get_resolved_speaker_merge_map(mirror))
+
+    def test_alias_review_reports_a_target_source_fold_collision(self):
+        # r6 B2: validation passes a target/source fold collision without
+        # moving either name, so the review row is the only report. The
+        # "two distinct targets" filter still keeps a shared target silent.
+        self.assertEqual(
+            [{"variants": ["JOSE", "JOSÉ"],
+              "targets": {"JOSE": "BOB", "JOSÉ": "JOSÉ"}}],
+            get_alias_identity_review_rows({"AL": "JOSÉ", "JOSE": "BOB"}))
+        self.assertEqual(
+            [{"variants": ["JOSE", "JOSÉ"],
+              "targets": {"JOSE": "JOSE", "JOSÉ": "BOB"}}],
+            get_alias_identity_review_rows({"AL": "JOSE", "JOSÉ": "BOB"}))
+        self.assertEqual(
+            [], get_alias_identity_review_rows({"JOSÉ": "ALICE", "JOSE": "ALICE"}))
+
+    def test_cast_canonical_stops_a_fold_only_alias_edge(self):
+        # r6 B1: `JOSE` is an exact cast canonical, so main's key finds it in
+        # the known set and the alias edge {"JOSÉ": "ANNA"} is not followed.
+        # Without the cast the same registry is the allowed fold-only link.
+        from pass_quality import _resolve_alias_canonical
+        from speaker_identity import get_alias_resolution_index
+        aliases = {"JOSÉ": "ANNA"}
+        index = get_alias_resolution_index(aliases, {"ANNA", "JOSE"})
+        self.assertEqual("JOSE", _resolve_alias_canonical("JOSE", aliases, index))
+        self.assertEqual("ANNA", _resolve_alias_canonical("JOSÉ", aliases, index))
+        self.assertEqual("ANNA", _resolve_alias_canonical("JOSE", aliases))
+
+    def test_alias_index_target_stops_a_fold_only_hop_without_a_cast(self):
+        # The same decision without a cast: the registry's own target spelling
+        # is a known name, so the mirror registry does not move it either.
+        from pass_quality import _resolve_alias_canonical
+        from speaker_identity import get_alias_resolution_index
+        aliases = {"AL": "JOSÉ", "JOSE": "BOB"}
+        index = get_alias_resolution_index(aliases)
+        self.assertEqual(["JOSÉ", "JOSÉ", "BOB"],
+                         [_resolve_alias_canonical(name, aliases, index)
+                          for name in ("AL", "JOSÉ", "JOSE")])
+
     def test_colliding_roster_entries_canonicalise_as_main_and_report_once(self):
         # F1: two entries that fold to one key are each rewritten onto the
         # canonical of their own main-key group, exactly as on main, while one
@@ -1601,6 +1649,12 @@ class FoldPairResolutionAndZwjNameTests(unittest.TestCase):
         self.assertEqual(["JOSE"], list(index.values()))
         case_pair = get_speaker_label_index(["ALICE", "Alice"])
         self.assertEqual("ALICE", case_pair["Alice"])
+        # N2: iteration and lookup are different views, deliberately. A group's
+        # value may be a different spelling from the one main's key chooses.
+        mixed = get_speaker_label_index(["JOSÉ", "Jose"])
+        self.assertEqual([("jose", "JOSÉ")], list(mixed.items()))
+        self.assertEqual("Jose", mixed["jose"])
+        self.assertEqual("JOSÉ", mixed["JOSÉ"])
 
     def test_every_category_cf_code_point_counts_as_invisible(self):
         # E: Cf is derived from the running Unicode at first use, not pinned to
@@ -1815,7 +1869,8 @@ class UnifiedSpeakerEmptinessTests(unittest.TestCase):
         # a punctuation-only line.
         from speaker_identity import get_normalized_speaker_label
         labels = ("\ufe0f", "\u034f", "\ufe0f\u034f", "\u180b", "\u180f",
-                  "\u115f", "\u3164", "\ufe00", " \ufe0f\u034f ")
+                  "\u115f", "\u3164", "\ufe00", " \ufe0f\u034f ",
+                  "\U000e0100", "\u17b4")
         for label in labels:
             with self.subTest(label=repr(label)):
                 self.assertEqual("", get_normalized_speaker_label(label))

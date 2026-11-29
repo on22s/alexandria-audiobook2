@@ -65,6 +65,7 @@ from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_genera
 from generation_checkpoint_shards import remove_generation_shard_checkpoint, get_generation_checkpoint_artifacts
 from utils import file_lock, atomic_json_write, safe_load_json, run_rocm_smi_json, get_runtime_data_dir, get_app_config_path
 from speaker_identity import (get_normalized_speaker_label,
+                              resolve_alias_source,
                               resolve_speaker_label, get_validated_alias_map,
                               is_group_speaker_label as _is_group_label,
                               is_speaker_merge_allowed, get_resolved_speaker_merge_map,
@@ -1689,7 +1690,7 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
     # Pre-seed forced merges from the alias file for labels present in this script
     forced_map = {}
     for actual in speakers:
-        variant = resolve_speaker_label(actual, registry)
+        variant = resolve_alias_source(actual, registry, speakers)
         canonical = registry.get(variant)
         if canonical and actual != canonical and is_speaker_merge_allowed(actual, canonical):
             forced_map[actual] = canonical
@@ -1757,7 +1758,7 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
         if not actual or actual == canonical:
             continue
         # A removed human alias must not be restored by the in-flight model.
-        if resolve_speaker_label(actual, initial_registry) is not None:
+        if resolve_alias_source(actual, initial_registry, speakers) is not None:
             continue
         proposals.append({actual: canonical})
 
@@ -1768,7 +1769,7 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
         resolved = get_resolved_speaker_merge_map(updated)
         clean = {}
         for actual in speakers:
-            variant = resolve_speaker_label(actual, resolved)
+            variant = resolve_alias_source(actual, resolved, speakers)
             canonical = resolved.get(variant)
             if canonical and actual != canonical and is_speaker_merge_allowed(actual, canonical):
                 clean[actual] = canonical
