@@ -143,6 +143,38 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                 with self.assertRaises(ET.ParseError):
                     extract_epub_text('synthetic.epub', archive_bytes=raw)
 
+    def test_epub_loader_tolerates_multi_token_nav_epub_type(self):
+        # ebooklib 0.20 selects the toc nav with an exact whole-attribute XPath
+        # match and indexes it, so a valid `epub:type="landmarks toc"` (or a
+        # nav document without a toc nav) raised IndexError from read_epub.
+        # load_epub only needs the spine; the toc is never read (#2371).
+        from routers.script import extract_epub_text
+        from tests.test_epub_navigation_document import navigation_epub
+
+        for nav_type in ('landmarks toc', 'landmarks'):
+            with self.subTest(nav_type=nav_type):
+                nav_body = (
+                    '<html xmlns="http://www.w3.org/1999/xhtml" '
+                    'xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                    f'<nav epub:type="{nav_type}"><ol>'
+                    '<li><a href="one.xhtml">A Cold Morning</a></li>'
+                    '<li><a href="two.xhtml">The Bridge</a></li>'
+                    '</ol></nav></body></html>'
+                )
+                raw = navigation_epub(nav_body=nav_body)
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / 'multi_nav.epub'
+                    path.write_bytes(raw)
+                    loaded = alignment.load_epub(str(path))
+                extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
+                self.assertIn('Story begins.', loaded)
+                self.assertIn('Story ends.', loaded)
+                self.assertNotIn('A Cold Morning', loaded)
+                self.assertEqual(extracted.count('Story begins.'),
+                                 loaded.count('Story begins.'))
+                self.assertEqual(extracted.count('Story ends.'),
+                                 loaded.count('Story ends.'))
+
     def test_epub_preflight_counts_decompressed_bytes_not_only_zip_headers(self):
         class UnderreportedMember:
             file_size = 1
