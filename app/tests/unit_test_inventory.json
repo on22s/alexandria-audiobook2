@@ -14093,6 +14093,7 @@
     , "tests.test_review_dedupe_progress.ComputeEtaMergeStageTests.test_review_still_in_its_batch_loop_is_unaffected"
     , "tests.test_review_dedupe_progress.DedupeStageLoggingTests.test_a_proposal_changes_only_the_roster_spelling_it_names"
     , "tests.test_review_dedupe_progress.DedupeStageLoggingTests.test_exhausted_call_is_not_reported_as_an_empty_success"
+    , "tests.test_review_dedupe_progress.DedupeStageLoggingTests.test_known_alias_prompt_uses_the_registry_source_for_a_target"
     , "tests.test_review_dedupe_progress.DedupeStageLoggingTests.test_no_duplicates_still_reports_the_outcome_and_duration"
     , "tests.test_review_dedupe_progress.DedupeStageLoggingTests.test_one_label_prints_no_call_and_never_asks_the_model"
     , "tests.test_review_dedupe_progress.DedupeStageLoggingTests.test_raising_call_reports_the_failure_and_falls_back_to_known_aliases"
