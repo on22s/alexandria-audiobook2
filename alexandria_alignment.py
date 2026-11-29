@@ -469,8 +469,8 @@ _UTF32_SIGNATURES = (
 # A BOM-less UTF-32 document opens with four-byte code units whose most
 # significant byte is zero. Two complete units (8 bytes) are enough and at most
 # four are inspected: the zero bytes alone are ambiguous with UTF-16, which puts
-# them in the same positions for whitespace-heavy text. _decodes_as_utf16_xml
-# removes that ambiguity.
+# them in the same positions for whitespace-heavy text. The shared UTF-16
+# reading removes that ambiguity.
 _UTF32_STRIDE_UNITS = 4
 
 # A slice handed to the guard can end in the middle of a UTF-16 code unit or of
@@ -566,37 +566,13 @@ def _read_utf16_markup(raw):
     return None
 
 
-def _get_utf16_markup_encoding(raw):
-    """Return the UTF-16 code unit order ``raw`` reads as markup, or ``None``.
-
-    Genuine UTF-32 text does not pass: its highest code-unit half decodes as
-    UTF-16 to U+0000 (BMP) or a U+0001..U+0010 control (supplementary), both of
-    which :func:`_is_utf16_text_character` rejects. A partial trailing code
-    unit or surrogate pair is tolerated because the SVG probe passes a slice.
-
-    The answer is the code unit order itself, not just a flag, because the one
-    decode (:func:`_decode_epub_markup_text`) uses it for a BOM-less document
-    that has no declaration and no ``<\\0``/``\\0<`` signature (review 5 B1).
-    """
-    reading = _read_utf16_markup(raw)
-    if reading is None:
-        return None
-    encoding, _text, _trimmed, forbidden = reading
-    return None if forbidden is not None else encoding
-
-
-def _decodes_as_utf16_xml(raw):
-    """Return whether ``raw`` is UTF-16 markup that opens a legal document."""
-    return _get_utf16_markup_encoding(raw) is not None
-
-
 def _decode_bomless_utf16_markup_text(raw, *, resource=None, partial=False,
                                       reading=_UNSET):
     """Return the text of a BOM-less, undeclared UTF-16 member, or ``None``.
 
     One decision for both the shared decode and ``load_epub``'s narration
     (Rule 15): XML 1.0 reads a BOM-less entity as UTF-8, so only bytes that
-    :func:`_get_utf16_markup_encoding` accepts as UTF-16 markup take this
+    :func:`_read_utf16_markup` accepts as UTF-16 markup take this
     branch, and no legal UTF-8 document can (see
     :func:`_decode_epub_markup_text`). A BOM, a ``<\\0``/``\\0<`` signature or
     a declaration Expat can read is handled by :func:`_decode_head_encoding`
@@ -651,7 +627,7 @@ def _has_utf32_code_unit_stride(raw):
     return False
 
 
-def _is_utf32_markup(raw, *, reading=_UNSET):
+def _is_utf32_markup(raw, *, reading):
     """Return whether ``raw`` is UTF-32 markup, which EPUB 3.3 does not allow.
 
     The four signatures are the four byte orders of a UTF-32 BOM (``FF FE 00
@@ -669,12 +645,15 @@ def _is_utf32_markup(raw, *, reading=_UNSET):
     detection prefixes are not entries here; a document that opens with one is
     still refused by the leading-U+0000 decision or this code-unit stride. The
     patterns are checked before UTF-16 because UTF-32LE's BOM (``FF FE 00 00``)
-    begins with UTF-16LE's, and :func:`_decodes_as_utf16_xml` excludes the
-    UTF-16 text whose zero bytes look the same.
+    begins with UTF-16LE's, and the caller's shared UTF-16 reading
+    (:func:`_read_utf16_markup`) excludes the UTF-16 text whose zero bytes look
+    the same.
 
     ``reading`` is the caller's shared member read
     (:func:`_read_utf16_markup`), so the ambiguity check does not decode the
-    member a second time (review 7 NIT-E); ``_UNSET`` computes it here.
+    member a second time (review 7 NIT-E). Every caller has one; the former
+    ``_UNSET`` fallback was unreachable and duplicated this decision
+    (review 8 NIT-5).
     """
     data = bytes(raw)
     if data[:4] in _UTF32_SIGNATURES:
@@ -685,8 +664,6 @@ def _is_utf32_markup(raw, *, reading=_UNSET):
         return False
     if not _has_utf32_code_unit_stride(data):
         return False
-    if reading is _UNSET:
-        return not _decodes_as_utf16_xml(data)
     if reading is None:
         return True
     return reading[3] is not None
@@ -760,7 +737,7 @@ def _get_control_character_refusal(codepoint, resource=None):
     return EpubMarkupRefusal(f'{message}.')
 
 
-def _get_epub_markup_structure_refusal(raw, resource=None, *, reading=_UNSET):
+def _get_epub_markup_structure_refusal(raw, resource=None, *, reading):
     """Return the refusal decided from the bytes alone, or ``None``.
 
     UTF-32 markup is refused by :func:`_is_utf32_markup`; a document that
@@ -768,7 +745,8 @@ def _get_epub_markup_structure_refusal(raw, resource=None, *, reading=_UNSET):
     begin with it while also tripping the old three-NUL byte test. Every
     three-NUL prefix that does not begin with U+0000 is a single valid
     UTF-32LE code unit, so UTF-32 is named only for bytes that fit it.
-    ``reading`` is the caller's shared member read (review 7 NIT-E).
+    ``reading`` is the caller's shared member read (review 7 NIT-E), which the
+    one caller always has (review 8 NIT-5).
     """
     data = bytes(raw)
     if _is_utf32_markup(data, reading=reading):
@@ -829,7 +807,7 @@ def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
 
     A BOM-less UTF-16 member that opens a document but has no BOM, no
     ``<\\0``/``\\0<`` signature and no readable declaration is decoded with
-    the code unit order :func:`_get_utf16_markup_encoding` found, exactly as
+    the code unit order :func:`_read_utf16_markup` found, exactly as
     ``origin/main``'s Expat readers read it (review 5 B1). ``bomless_utf16``
     is True only on that branch, so a caller that narrates the text itself
     (``load_epub``) can hand it to its own HTML parser without a second sniff
@@ -856,7 +834,7 @@ def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
     # UTF-8 and refused the decoded NULs. ``origin/main``'s read-aloud reader
     # (Expat) read those chapters as UTF-16 and exported the book end to end,
     # so the one decode now uses the code unit order
-    # :func:`_get_utf16_markup_encoding` found instead of losing the read-along
+    # :func:`_read_utf16_markup` found instead of losing the read-along
     # path (review 5 B1). No legal UTF-8 document can take this branch: the
     # first code unit of UTF-16 markup is XML whitespace or ``<``, both ASCII,
     # so the second (LE) or first (BE) byte is U+0000, which legal UTF-8 never

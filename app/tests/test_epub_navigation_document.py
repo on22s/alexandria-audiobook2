@@ -15,7 +15,8 @@ import zipfile
 from fastapi import FastAPI
 import httpx
 import core
-from epub_package import get_epub_declared_encoding, is_navigation_document
+from epub_package import (get_epub_declared_encoding, is_navigation_document,
+                          is_ncx_document)
 from epub_readaloud import build_epub_readaloud
 from routers import script
 from routers.script import extract_epub_text
@@ -138,6 +139,23 @@ class EpubNavigationDocumentTests(unittest.TestCase):
                     nav_properties=properties, nav_body=nav_body))
                 self.assertEqual(skipped, text == 'Story begins.\n\nStory ends.')
                 self.assertEqual(not skipped, text.startswith('Navigation words.'))
+
+    def test_ncx_media_type_is_one_case_insensitive_predicate(self):
+        # Review 8 LOW-1: "is this member the NCX?" is one media-type rule
+        # (RFC 6838 sec. 4.2: type/subtype is case-insensitive, parameters are
+        # not part of it). It decides the in-spine exception for navigation.
+        for media_type, expected in (
+                ('application/x-dtbncx+xml', True),
+                (' APPLICATION/X-DTBNCX+XML ', True),
+                ('application/x-dtbncx+xml; charset=utf-8', True),
+                ('application/x-dtbncx+xml;charset=utf-8', True),
+                ('application/xhtml+xml', False),
+                ('text/html', False),
+                ('application/x-dtbncx+xmlx', False),
+                ('application/x-dtbncx', False),
+                ('', False), (None, False)):
+            with self.subTest(media_type=media_type):
+                self.assertEqual(expected, is_ncx_document(media_type))
 
     def test_xml_whitespace_tokenisation_of_properties(self):
         # XML attribute normalization rewrites CR/LF/FF before this point, so

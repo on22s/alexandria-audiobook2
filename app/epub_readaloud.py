@@ -58,8 +58,8 @@ from alexandria_alignment import (
 )
 from epub_package import (EpubXmlEncodingError, get_epub_declaration_refusal,
                          get_epub_encoding_refusal, get_epub_package,
-                         is_navigation_document, parse_epub_xml,
-                         split_epub_href)
+                         is_navigation_document, is_ncx_document,
+                         parse_epub_xml, split_epub_href)
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -82,7 +82,6 @@ CONTAINER_NS = "urn:oasis:names:tc:opendocument:xmlns:container"
 EPUB3_MEDIA_TYPE = "application/oebps-package+xml"
 SMIL_MEDIA_TYPE = "application/smil+xml"
 XHTML_MEDIA_TYPE = "application/xhtml+xml"
-NCX_MEDIA_TYPE = "application/x-dtbncx+xml"
 
 _NOTIFIER = "AA2 read-aloud export (source-preserving; generated audio overlay, never a text-only substitute)"
 
@@ -264,10 +263,12 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                 except EpubMarkupRefusal:
                     # Navigation is advisory outside the spine (#2461's rule):
                     # a nav member the shared decode refuses loses only the
-                    # table of contents. An in-spine nav document is a
+                    # table of contents. An in-spine (X)HTML nav document is a
                     # chapter, so its refusal still fails the export
-                    # (review 7 MEDIUM-1).
-                    if item['path'] in spine_paths:
+                    # (review 7 MEDIUM-1); an NCX is never a chapter, so an
+                    # in-spine NCX stays advisory (review 8 LOW-1).
+                    if (item['path'] in spine_paths
+                            and not is_ncx_document(item['media_type'])):
                         raise
                     continue
                 except (ET.ParseError, EpubXmlEncodingError):
@@ -2290,11 +2291,11 @@ def _opf_dir(opf_path):
     return '' if parent == '.' else parent
 
 
-def get_ncx_points(archive_bytes, manifest, opf_path, *, spine_paths=()):
+def get_ncx_points(archive_bytes, manifest, opf_path):
     """Return nested NCX toc as [{label, href(path+fragment), children}] or []."""
     ncx_path = None
     for item in manifest.values():
-        if item.get('media_type') == NCX_MEDIA_TYPE:
+        if is_ncx_document(item.get('media_type')):
             ncx_path = item['path']
             break
     if ncx_path is None:
@@ -2311,10 +2312,8 @@ def get_ncx_points(archive_bytes, manifest, opf_path, *, spine_paths=()):
     except EpubMarkupRefusal:
         # Advisory navigation outside the spine (#2461's rule): an NCX the
         # shared decode refuses drops only the table of contents, as
-        # origin/main did. An NCX that is a spine chapter still refuses
-        # (review 7 MEDIUM-1).
-        if ncx_path in spine_paths:
-            raise
+        # origin/main did. An NCX is never a text chapter, so spine membership
+        # does not make it one (review 8 LOW-1).
         return []
     except (ET.ParseError, EpubXmlEncodingError):
         return []
@@ -2614,7 +2613,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     if guide_el is not None:
         package.remove(guide_el)
     ncx_id = next((item.get('id') for item in manifest_el.findall(namespace + 'item')
-                   if item.get('media-type') == NCX_MEDIA_TYPE), None)
+                   if is_ncx_document(item.get('media-type'))), None)
     if ncx_id is not None:
         spine_el.set('toc', ncx_id)
     elif spine_el.get('toc') is not None:
@@ -2646,8 +2645,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     generated_toc_count = None
     if len(nav_items) == 0:
         points = get_ncx_points(
-            retained_epub_bytes, manifest, opf_path,
-            spine_paths={item["path"] for item in spine})
+            retained_epub_bytes, manifest, opf_path)
         if not points:
             raise ValueError(
                 "Retained EPUB has no navigation document and no NCX to convert; "

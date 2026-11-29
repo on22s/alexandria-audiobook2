@@ -2230,7 +2230,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             with self.subTest(doc=doc[:24]):
                 self.assertIsNone(
                     alignment._decode_bomless_utf16_markup_text(doc))
-                self.assertFalse(alignment._decodes_as_utf16_xml(doc))
+                reading = alignment._read_utf16_markup(doc)
+                self.assertTrue(reading is None or reading[3] is not None)
 
     def test_load_epub_decodes_each_spine_document_once(self):
         # Review 6 LOW-1: load_epub's guard read and its hidden scan are the
