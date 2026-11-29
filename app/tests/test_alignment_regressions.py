@@ -166,7 +166,12 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                     path = Path(tmp) / 'multi_nav.epub'
                     path.write_bytes(raw)
                     loaded = alignment.load_epub(str(path))
-                extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
+                extracted, report = extract_epub_text(
+                    'synthetic.epub', archive_bytes=raw, include_report=True,
+                )
+                spine = [row for row in report['rows'] if row['kind'] == 'spine']
+                self.assertEqual(['navigation_document', 'included', 'included'],
+                                 [row['reason'] for row in spine])
                 self.assertIn('Story begins.', loaded)
                 self.assertIn('Story ends.', loaded)
                 self.assertNotIn('A Cold Morning', loaded)
