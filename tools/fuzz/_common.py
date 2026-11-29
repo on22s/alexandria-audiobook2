@@ -325,6 +325,11 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     # named for that control (review 7 NIT-D).
     "EPUB resource is not well-formed: it contains U+",
     "EPUB resource is truncated UTF-16",
+    # app.epub_package.EpubResourceResolver and extract_epub_text spine
+    # admission refusals (#2324, #2325): missing spine manifest items or
+    # archive members, and ambiguous case-insensitive resource matches.
+    "Missing EPUB spine resource at spine index ",
+    "Ambiguous EPUB resource",
 )
 
 # extract_epub_text's per-spine-resource wrapper (app/routers/script.py). The
