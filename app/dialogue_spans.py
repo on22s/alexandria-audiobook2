@@ -843,12 +843,13 @@ def _is_unbroken(breaks, position, end):
 _german_high_mark_cache = (None, None)
 
 
-# A sentence end can be followed by the next speech's opening `“` before the
-# words continue (`„Seite 6“ sagte er. “Komm“, sagte sie.`), with or without a
-# space. When that quote is the inch lookahead's target (`. “Komm` /
-# `.“Komm`) and the same segment closes it later, the caller widens the slice
-# to the target's first following word character: the `\s*\w` tail can need
-# any amount of whitespace there, not a fixed number of characters.
+# A sentence end inside what would otherwise be a measurement, followed by
+# further words: `. “Komm`, `.“  Komm`, `.“\nKomm` and `.Komm` all end a
+# sentence and continue with a word. Whitespace and the next speech's opening
+# `“` between the punctuation and that word do not matter, and the shorter
+# `[.!?…]`-plus-whitespace form is not enough: a speech's own closing period
+# sits directly before its closer (`„Ein 6“ Brett.“`, `„Es ist 6“ breit.“`) and
+# is not a sentence break before the closer.
 _SENTENCE_BREAK_MIDSPEECH = re.compile(r"[.!?…]\s*[\"'”’“]?\s*\w")
 
 
@@ -867,14 +868,20 @@ def classify_german_high_marks(text):
         an open `„` when a later `“` in the SAME paragraph and same German
         segment (before any new `„`) can close the speech — a plain
         closer-shaped `“`, or a later digit-adjacent `“` when
-        `is_measurement_continuation` confirms a measurement — and the text
-        between them holds no sentence end followed by further words. The
-        sentence end is recognised whether or not a space follows it (`.`
-        directly followed by a word is a common dropped-space defect) and
-        whether or not the next speech's opening `“` intervenes
-        (`. “Komm` / `.“Komm`), with any amount of whitespace after that
-        quote (`. “Komm` / `.“  Komm` / `.“\nKomm`), so a dropped opener
-        never certifies a merge (`„Seite 6“ sagte er. “Komm“, sagte sie.`).
+        `is_measurement_continuation` confirms a measurement — and no
+        sentence end followed by further words lies between that `“` and the
+        closer that would end the speech. The end closer is the first later
+        closer, unless that closer opens a quote which a later closer closes
+        with no sentence end between them: then the speech really ends at the
+        later closer (`„Seite 6“ sagte er.“ Komm“, sagte sie.`). The sentence
+        end is recognised whether or not a space follows it (`.` directly
+        followed by a word is a common dropped-space defect) and whether or
+        not the next speech's opening `“` intervenes (`. “Komm` / `.“Komm`),
+        with any amount of whitespace after that quote (`. “Komm` /
+        `.“  Komm` / `.“\nKomm`), so a dropped opener never certifies a merge.
+        A period that ends the speech itself sits directly before its closer
+        (`„Ein 6“ Brett.“ Dann …`) and is not a mid-speech sentence break, so
+        a real inch mark is kept.
 
         An empty gap before the next `”` (`„Es ist 6“”`) is the bare Polish
         `„…”` shape, so the mark is never an inch there either and `main`'s
@@ -949,21 +956,59 @@ def classify_german_high_marks(text):
     # only to the inch decision; `closes`/`opens` below stay main's.
     plain_closers_by_seg = defaultdict(list)
     digit_closers_by_seg = defaultdict(list)
+    # A later digit-adjacent `“` is a closer only when it does not read as a
+    # measurement (`8“ breit` is an inch mark, not the close of narration).
+    measurement_continuation = {
+        pos: is_measurement_continuation(text, pos)
+        for pos in quotes if digit_before[pos]
+    }
+    any_closers_by_seg = defaultdict(list)
     for index, pos in enumerate(quotes):
         if closer_candidate[pos] and is_closer_shaped_german(pos):
             seg_key = (para_of(pos), bisect_right(de_openers, pos))
             if digit_before[pos]:
                 digit_closers_by_seg[seg_key].append(index)
+                if measurement_continuation[pos]:
+                    continue
             else:
                 plain_closers_by_seg[seg_key].append(index)
+            any_closers_by_seg[seg_key].append(index)
 
     def first_later_in_seg(table, pos, after_index):
         candidates = table.get((para_of(pos), bisect_right(de_openers, pos)), ())
         found = bisect_left(candidates, after_index)
         return quotes[candidates[found]] if found < len(candidates) else None
 
+    def closer_ending_speech(pos, target):
+        """-> the closer that ends the speech `pos`'s inch mark continues.
+
+        A nearer closer that itself opens a quote a LATER closer closes with
+        no sentence end between them is the next speech's dropped opening
+        quote (`„Seite 6“ sagte er.“ Komm“, …`: the re-opened `Komm` closes
+        later), so the speech's real end is that later closer. When a
+        sentence ends after the nearer closer (`„Ein 6“ Brett.“ Dann sagte
+        er. Komm“ …`) the later mark belongs to another sentence: the nearer
+        closer ends this speech, exactly as on the rev4 head.
+        """
+        after = bisect_right(quotes, target)
+        while True:
+            later = first_later_in_seg(any_closers_by_seg, pos, after)
+            if later is None:
+                return target
+            if _SENTENCE_BREAK_MIDSPEECH.search(text[target + 1:later]):
+                return target
+            target = later
+            after = bisect_right(quotes, target)
+
     def inch_mark_close(pos, after):
-        """-> the closer that makes `pos` an inch mark, or None."""
+        """-> the closer that makes `pos` an inch mark, or None.
+
+        The inch reading is taken ONLY when no sentence end followed by more
+        words lies between `pos` and the closer that would end the speech, in
+        the same paragraph. Whitespace, quote marks and the shape of that
+        closer do not matter. Every other case abstains and keeps main's
+        pairing.
+        """
         target = first_later_in_seg(plain_closers_by_seg, pos, after)
         if target is None:
             digit_target = first_later_in_seg(digit_closers_by_seg, pos, after)
@@ -971,28 +1016,7 @@ def classify_german_high_marks(text):
                 target = digit_target
         if target is None:
             return None
-        # A word after the target matters only when the target is the next
-        # speech's dropped opening quote. That is the case when another
-        # closer-shaped `“` later in the same German segment closes the
-        # speech the target opens (`.“Komm` / `.“ Komm`: the trailing `“`
-        # closes `Komm`). When the target is the LAST closer in its segment
-        # it ends the speech, so the word after it is narration
-        # (`„Ein 6“ Brett.“ Dann …`): reading that as "more words after the
-        # sentence end" would suppress a real inch mark.
-        candidates = plain_closers_by_seg.get(
-            (para_of(pos), bisect_right(de_openers, pos)), ())
-        later_closer = bisect_left(candidates, bisect_right(quotes, target))
-        end = target + 2
-        if later_closer < len(candidates):
-            # Include the target and all the whitespace after it, up to and
-            # including the first word character. A fixed offset is either
-            # one character short (`.“  Komm`) or blind to a newline
-            # (`.“\nKomm`); ending at that word shows the whole gap.
-            end = target + 1
-            while end < len(text) and text[end].isspace():
-                end += 1
-            if end < len(text):
-                end += 1
+        end = closer_ending_speech(pos, target)
         if _SENTENCE_BREAK_MIDSPEECH.search(text[pos + 1:end]):
             # A sentence ended and more words followed (possibly behind the
             # opening quote of the next speech): this is narration the source
