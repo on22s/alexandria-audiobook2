@@ -32,7 +32,7 @@ from speaker_traits import (find_state_target, get_entry_speaker, get_persona_st
                             get_state_version_identity, is_narrator_label, is_state_version_current)
 from speaker_identity import (is_speaker_merge_allowed, resolve_speaker_label, get_speaker_label_index,
                               get_normalized_speaker_label, get_validated_alias_graph,
-                              get_safe_alias_proposals)
+                              get_safe_alias_proposals, resolve_alias_source)
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_effective_max_tokens)
 
@@ -79,6 +79,24 @@ def get_exact_alias_match(speaker, existing_names):
                if speaker.strip().casefold() == name.strip().casefold()
                or is_speaker_merge_allowed(speaker, name)]
     return resolve_speaker_label(speaker, allowed)
+
+
+def get_unique_speakers(selected_speakers, resolved_aliases, voice_config,
+                        original_aliases):
+    """Speakers that still need a persona: no registry name of their own.
+
+    A spelling is an existing character only when main's key finds an alias
+    source for it (`resolve_alias_source`), so a project speaker the fold could
+    match to an accented alias stays a new character (#2464 r7 B3). The run's own
+    speakers and the configured keys are the known names: the person the caller
+    already has is never claimed by a fold-only edge. The human-alias guard in
+    `get_safe_alias_proposals` may drop a folded proposal for the same spelling;
+    the speaker then reaches this filter and is designed, so no voice is lost.
+    """
+    known_names = list(voice_config) + list(selected_speakers)
+    return [speaker for speaker in selected_speakers
+            if speaker not in resolved_aliases
+            and resolve_alias_source(speaker, original_aliases, known_names) is None]
 
 
 def honorifics_are_distinguishing(allowed):
@@ -1577,8 +1595,8 @@ def main():
         return
 
     if args.advanced:
-        selected_speakers = [speaker for speaker in selected_speakers
-                             if resolve_speaker_label(speaker, original_aliases) is None]
+        selected_speakers = get_unique_speakers(
+            selected_speakers, {}, voice_config, original_aliases)
         if not selected_speakers:
             print("No unique speakers to process; existing aliases are preserved.")
             return
@@ -1725,9 +1743,8 @@ def main():
         voice_config[speaker] = voice_entry
 
     # Step 3: Generate personas for remaining truly unique speakers
-    unique_speakers = [s for s in selected_speakers
-                       if s not in resolved_aliases
-                       and resolve_speaker_label(s, original_aliases) is None]
+    unique_speakers = get_unique_speakers(
+        selected_speakers, resolved_aliases, voice_config, original_aliases)
     print(f"Generating personas for {len(unique_speakers)} unique speakers...")
 
     if args.advanced:

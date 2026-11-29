@@ -163,6 +163,40 @@ class DedupeStageLoggingTests(unittest.TestCase):
         self.assertIn('"JOSE": "BOB"', seen["user"])
         self.assertNotIn('"JOSÉ": "BOB"', seen["user"])
 
+    def test_known_alias_prompt_keeps_a_project_speaker_out_of_a_fold_edge(self):
+        # gate-3 N1: the forced-map lookup passes the script's speakers as known
+        # names, so JOSE is not pulled into JOSÉ's edge to BOB. A mutant that
+        # drops `speakers` puts `"JOSE": "BOB"` in the model prompt.
+        registry = Path(self._tmp.name) / "aliases.json"
+        registry.write_text(json.dumps({"JOSÉ": "BOB"}), encoding="utf-8")
+        seen = {}
+
+        def fake_call(client, model, system, user, params, **kwargs):
+            seen["user"] = user
+            return {}
+
+        with contextlib.redirect_stdout(io.StringIO()), \
+                patch.object(review_script, "call_llm_for_object",
+                             side_effect=fake_call):
+            review_script.dedupe_speakers(
+                None, "model", _entries("JOSE", "JOSÉ", "BOB"),
+                registry_path=str(registry))
+        self.assertIn('"JOSÉ": "BOB"', seen["user"])
+        self.assertNotIn('"JOSE": "BOB"', seen["user"])
+
+    def test_removed_alias_guard_is_absorbed_by_the_human_key_guard(self):
+        # gate-3 N1: dropping `speakers` from the removed-alias guard only makes
+        # it skip a proposal the human-key guard drops anyway, so the survivor is
+        # equivalent. The fold-collided human source still blocks the proposal.
+        registry = Path(self._tmp.name) / "aliases.json"
+        registry.write_text(json.dumps({"JOSÉ": "ANNA"}), encoding="utf-8")
+        result, _ = self._run(_client('{"JOSE": "BOB"}'),
+                              _entries("JOSE", "ANNA"),
+                              registry_path=str(registry))
+        self.assertEqual({}, result[0])
+        self.assertEqual({"JOSÉ": "ANNA"},
+                         json.loads(registry.read_text(encoding="utf-8")))
+
     def test_a_proposal_changes_only_the_roster_spelling_it_names(self):
         # rev5 N4 under the r6 fallback rule: a proposal for an exact roster
         # spelling changes that spelling only (one change, as on main). A

@@ -2328,7 +2328,7 @@ def _direct_source_asset(source_speaker, source_config):
     alias = get_voice_alias(source_config)
     if alias is not None:
         raise HTTPException(status_code=422, detail=(
-            f"Speaker '{source_speaker}' is an alias of '{alias}'. "
+            f"Speaker '{source_speaker}' is an alias of '{alias.strip()}'. "
             "Choose a speaker with a direct base voice, then use its voice for the book."))
     if source_config.get("active_version"):
         raise HTTPException(status_code=422, detail=(

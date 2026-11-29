@@ -1743,6 +1743,63 @@ class FoldPairResolutionAndZwjNameTests(unittest.TestCase):
             get_validated_alias_map({"JOSÉ": "ALICE", "JOSE": "BOB"})
 
 
+    def test_proposal_guard_refuses_only_the_folds_own_links(self):
+        # B3 (#2464 r7): the human-key guard refuses an automatic alias the fold
+        # made (`JOSE -> JOSÉ` against a human `JOSÉ` source), so the persona
+        # path designs JOSE. A proposal main's own key already made
+        # (`Jose -> JOSE`) is not refused because an unrelated human root
+        # (`Josè`) happens to fold onto it.
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual({}, get_safe_alias_proposals(
+                [{"JOSE": "JOSÉ"}], ["ANNA", "JOSÉ", "JOSE"],
+                {"JOSÉ": "ANNA"}))
+            self.assertEqual({"Jose": "JOSE"}, get_safe_alias_proposals(
+                [{"Jose": "JOSE"}], ["JOSE", "Josè", "Sofía", "AL"],
+                {"Sofía": "Josè"}))
+            # The human root is still protected when the proposal is not a
+            # main-key pair.
+            self.assertEqual({}, get_safe_alias_proposals(
+                [{"B": "C"}], ["B", "C"], {"A": "B"}))
+
+    def test_conflicting_fold_proposals_do_not_refuse_the_whole_run(self):
+        # Two fold-equal spellings may reach the automatic proposal map with
+        # two targets (a script with JOSÈ, Jose and Josè). The saved registry's
+        # conflict rule must not abort persona generation; the guard keeps the
+        # main-key proposal and drops the other.
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual({"Jose": "JOSE"}, get_safe_alias_proposals(
+                [{"Jose": "JOSE", "JOSÈ": "JOSE", "Josè": "JOSÈ"}],
+                ["JOSE", "JOSÈ", "Josè", "MARÍA"]))
+            # A shape error is still a shape error.
+            for bad in ([], "BOB", {"JOSE": None}, {"JOSE": ""},
+                        {"JOSE": "ALICE", " JOSE ": "BOB"}):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    get_safe_alias_proposals([bad], ["JOSE"])
+
+
+    def test_a_main_key_proposal_wins_over_a_fold_only_one_in_either_order(self):
+        # `Jose -> JOSE` is main's own key link; `JOSÉ -> JOSE` is the fold's.
+        # When both propose the same character, the main-key proposal wins
+        # regardless of arrival order, so the alias lands on the spelling the
+        # script actually used (#2464 r7 B3).
+        with contextlib.redirect_stdout(io.StringIO()):
+            for mapping in ({"JOS\u00c9": "JOSE", "Jose": "JOSE"},
+                            {"Jose": "JOSE", "JOS\u00c9": "JOSE"}):
+                with self.subTest(mapping=mapping):
+                    self.assertEqual({"Jose": "JOSE"}, get_safe_alias_proposals(
+                        [mapping], ["JOSE", "JOS\u00c9", "Jose"]))
+
+    def test_a_main_key_proposal_onto_a_human_source_is_refused(self):
+        # Main's own guard: a spelling a human decision already covers may not
+        # be re-decided by an automatic proposal, even when the fold adds
+        # nothing. This is kept from main (#2464 r7 B3, Rule 9).
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual({}, get_safe_alias_proposals(
+                [{"ALICE": "alice"}], ["ALICE", "alice"], {"ALICE": "BOB"}))
+            self.assertEqual({}, get_safe_alias_proposals(
+                [{"ALICE": "BOB"}], ["ALICE", "BOB"], {"ALICE": "BOB"}))
+
+
 class SilentLabelSiteBranchTests(unittest.TestCase):
     """One discriminating test per routed #2408 site the gate flagged (L1)."""
 
