@@ -229,6 +229,12 @@ _PYTHON_CODEC_DECLARATIONS = tuple(
 _UNUSABLE_DECLARATIONS = ((_BOGUS_DECLARATION,)
                           + _MULTIBYTE_DECLARATIONS
                           + _PYTHON_CODEC_DECLARATIONS)
+# A chapter reader decodes a multi-byte declaration through the shared chapter
+# codec decision (#2450), so only the declarations that decision refuses remain
+# unusable for a spine document. Navigation, SMIL and container readers keep
+# the full list above because they must preserve their Expat-only behavior.
+_SPINE_UNUSABLE_DECLARATIONS = ((_BOGUS_DECLARATION,)
+                                + _PYTHON_CODEC_DECLARATIONS)
 _NCX = (b'<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
         b'<navMap><navPoint id="n1"><navLabel><text>Chapter One</text></navLabel>'
         b'<content src="ch1.xhtml"/></navPoint></navMap></ncx>')
@@ -369,7 +375,7 @@ class UnknownDeclaredEncodingReaderTests(unittest.TestCase):
             get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
 
     def test_unreadable_spine_document_declarations_are_malformed(self):
-        for declaration in _UNUSABLE_DECLARATIONS:
+        for declaration in _SPINE_UNUSABLE_DECLARATIONS:
             with self.subTest(declaration=declaration):
                 raw = _replace_declaration(_make_source_epub(), 'OEBPS/ch1.xhtml',
                                            declaration)
@@ -416,6 +422,160 @@ class UnknownDeclaredEncodingReaderTests(unittest.TestCase):
                             retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
                             audio_filename='audiobook.mp3',
                             script_entries=_script_entries())
+
+
+_LEGACY_CHAPTER_ENCODINGS = (
+    ('shift_jis', 'shift_jis', '日本語'),
+    ('euc-jp', 'euc-jp', '日本語'),
+    ('gb18030', 'gb18030', '中文'),
+    ('big5', 'big5', '中文'),
+    ('utf-7', 'utf-7', 'Café'),
+)
+# Ordinary encodings stay the control group: they were already readable, so
+# the fix must not change their segment text, ids or export output.
+_CHAPTER_ENCODING_CONTROLS = (
+    ('utf8', 'utf-8', 'Café'),
+    ('utf16-bom-utf16-declaration', 'utf-16', 'Café'),
+    ('utf16-le-no-bom', 'utf-16-le', 'Café'),
+    ('utf16-be-no-bom', 'utf-16-be', 'Café'),
+)
+
+
+def _chapter_markup(*, encoding, word, hidden=False, namespace=True):
+    """Synthetic XHTML chapter with a declared codec and known fragment ids."""
+    hidden_p = ('<p id="hidden" hidden="">Hidden synthetic text.</p>'
+                if hidden else '')
+    xmlns = ' xmlns="http://www.w3.org/1999/xhtml"' if namespace else ''
+    return (f'<?xml version="1.0" encoding="{encoding}"?>'
+            f'<html{xmlns}><head><title>Chapter One</title></head><body>'
+            f'<h1 id="h1">Chapter One</h1>'
+            f'<p id="p1">Synthetic {word} line.</p>'
+            f'{hidden_p}'
+            f'<p id="p2">Second synthetic line.</p></body></html>')
+
+
+class LegacyDeclaredChapterEncodingTests(unittest.TestCase):
+    """#2450: read-aloud reads chapters in the codecs extraction already reads."""
+
+    def _legacy_book(self, label, codec, word, *, hidden=False):
+        encoding = 'utf_16' if label == 'utf16-bom-utf16-declaration' else codec
+        markup = _chapter_markup(encoding=encoding, word=word, hidden=hidden)
+        return _put_member(_make_source_epub(), 'OEBPS/ch1.xhtml',
+                           markup.encode(codec))
+
+    def test_declared_chapters_render_segments_and_fragment_ids(self):
+        for label, codec, word in (_LEGACY_CHAPTER_ENCODINGS
+                                   + _CHAPTER_ENCODING_CONTROLS):
+            with self.subTest(case=label):
+                raw = self._legacy_book(label, codec, word)
+                root, segments, full_text = get_xhtml_segments(
+                    raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual('{%s}html' % er.XHTML_NS, root.tag)
+                self.assertEqual(['h1', 'p1', 'p2'],
+                                 [segment['fragment'] for segment in segments])
+                self.assertEqual(
+                    ['Chapter One', f'Synthetic {word} line.',
+                     'Second synthetic line.'],
+                    [segment['text'] for segment in segments])
+                self.assertEqual(
+                    'Chapter One\nSynthetic %s line.\nSecond synthetic line.'
+                    % word, full_text)
+                self.assertNotIn('\ufffd', full_text)
+
+    def test_declared_chapter_text_matches_the_utf8_control(self):
+        from routers.script import extract_epub_text
+        for label, codec, word in (_LEGACY_CHAPTER_ENCODINGS
+                                   + _CHAPTER_ENCODING_CONTROLS):
+            with self.subTest(case=label):
+                control = _put_member(
+                    _make_source_epub(), 'OEBPS/ch1.xhtml',
+                    _chapter_markup(encoding='utf-8', word=word,
+                                    hidden=True).encode('utf-8'))
+                control_text = extract_epub_text(
+                    'synthetic.epub', archive_bytes=control)
+                control_segments = [
+                    segment['text'] for segment in get_xhtml_segments(
+                        control, 'OEBPS/ch1.xhtml')[1]]
+                self.assertNotIn('Hidden synthetic text.', control_text)
+                raw = self._legacy_book(label, codec, word, hidden=True)
+                extracted = extract_epub_text(
+                    'synthetic.epub', archive_bytes=raw)
+                segments = [
+                    segment['text'] for segment in get_xhtml_segments(
+                        raw, 'OEBPS/ch1.xhtml')[1]]
+                self.assertEqual(control_text, extracted)
+                self.assertEqual(control_segments, segments)
+                self.assertNotIn('Hidden synthetic text.', extracted)
+                self.assertNotIn('Hidden synthetic text.', '\n'.join(segments))
+
+    def test_declared_chapter_exports_and_validates(self):
+        for label, codec, word in (_LEGACY_CHAPTER_ENCODINGS
+                                   + _CHAPTER_ENCODING_CONTROLS):
+            with self.subTest(case=label):
+                raw = self._legacy_book(label, codec, word, hidden=True)
+                entries = []
+                frame = 0
+                for path in ('OEBPS/ch1.xhtml', 'OEBPS/ch2.xhtml'):
+                    _root, segments, _full = get_xhtml_segments(raw, path)
+                    for segment in segments:
+                        entries.append({
+                            'index': len(entries),
+                            'prepared_text': segment['text'],
+                            'start_frame': frame,
+                            'end_frame': frame + 24000,
+                            'sample_rate': 24000})
+                        frame += 24240
+                built, report = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                    audio_filename='audiobook.mp3', script_entries=entries)
+                self.assertEqual(2, report['spine_documents'])
+                self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    xhtml = archive.read('OEBPS/ch1.xhtml').decode('utf-8')
+                    smil = archive.read('OEBPS/ch1.smil').decode('utf-8')
+                self.assertTrue(xhtml.startswith(
+                    '<?xml version="1.0" encoding="UTF-8"?>'))
+                self.assertNotIn('encoding="%s"' % codec, xhtml)
+                self.assertIn('Synthetic %s line.' % word, xhtml)
+                for fragment in ('#h1', '#p1', '#p2'):
+                    self.assertIn(fragment, smil)
+                self.assertNotIn('#hidden', smil)
+
+    def test_declared_chapter_keeps_malformed_and_unusable_refusals(self):
+        body = _chapter_markup(encoding='shift_jis', word='日本語')
+        malformed = body.replace('</p>', '</div>', 1).encode('shift_jis')
+        wrong_utf16 = _chapter_markup(
+            encoding='utf-16', word='Café').encode('cp1252')
+        no_namespace = _chapter_markup(
+            encoding='shift_jis', word='日本語', namespace=False).encode('shift_jis')
+        lone_surrogate = (
+            b'<?xml version="1.0" encoding="utf-7"?>'
+            b'<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+            b'<p>Synthetic +2AA- line.</p></body></html>')
+        cases = (
+            ('unknown-codec', body.replace('shift_jis', 'bogus').encode('shift_jis')),
+            ('punycode', body.replace('shift_jis', 'punycode').encode('shift_jis')),
+            ('malformed-xml', malformed),
+            ('wrong-utf16-over-8bit', wrong_utf16),
+            ('utf7-lone-surrogate', lone_surrogate),
+        )
+        for label, payload in cases:
+            with self.subTest(case=label):
+                raw = _put_member(_make_source_epub(), 'OEBPS/ch1.xhtml',
+                                  payload)
+                with self.assertRaisesRegex(
+                        ValueError,
+                        '^Spine document is malformed: OEBPS/ch1.xhtml$'):
+                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        raw = _put_member(_make_source_epub(), 'OEBPS/ch1.xhtml',
+                          no_namespace)
+        with self.assertRaisesRegex(
+                ValueError,
+                '^Spine document is not in the XHTML namespace: OEBPS/ch1.xhtml$'):
+            get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        raw = self._legacy_book(*_LEGACY_CHAPTER_ENCODINGS[0])
+        with self.assertRaisesRegex(ValueError, 'exceeds 64-byte limit'):
+            get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', max_xml_bytes=64)
 
 
 def _add_ncx(archive_bytes, ncx_bytes, *, keep_nav,
