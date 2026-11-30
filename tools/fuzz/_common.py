@@ -59,6 +59,15 @@ def configure_sys_path() -> None:
             sys.path.insert(0, entry)
 
 
+def _corpus_has_inputs(path: Path) -> bool:
+    """Return whether a corpus directory holds at least one regular file."""
+    try:
+        with os.scandir(path) as entries:
+            return any(entry.is_file() for entry in entries)
+    except OSError:
+        return False
+
+
 def default_fuzz_argv(argv: list[str], *, corpus_name: str,
                       timeout_seconds: int = 5,
                       rss_limit_mb: int = 2048,
@@ -74,6 +83,16 @@ def default_fuzz_argv(argv: list[str], *, corpus_name: str,
     by the checked-in seed directory, so newly discovered units are written to
     the scratch directory and never dirty ``tools/fuzz/corpus/``.
 
+    An explicit positional corpus that contains no files would otherwise start
+    libFuzzer from an empty corpus: fuzzed bytes almost never parse as a ZIP
+    container, so coverage stays far below what the synthetic seeds reach. When
+    every positional corpus directory is empty (and no replay file was passed),
+    the checked-in seed directory is appended read-only after it, so the run
+    still enters ordinary EPUB/TXT parsing and the explicit directory remains
+    the writable output. If the checked-in seed corpus is also missing or empty,
+    the run prints a warning that coverage will be limited instead of silently
+    pretending the empty corpus is representative.
+
     ``atheris.Fuzz()`` terminates the process inside libFuzzer, so Python
     ``atexit`` handlers and ``finally`` blocks after it never run: the scratch
     directory is deliberately left behind and its path is printed so a local
@@ -86,12 +105,12 @@ def default_fuzz_argv(argv: list[str], *, corpus_name: str,
         args = [argv[0]]
 
     flags: set[str] = set()
-    has_positional = False
+    positional_args: list[str] = []
     after_double_dash = False
 
     for idx, arg in enumerate(argv[1:], start=1):
         if after_double_dash:
-            has_positional = True
+            positional_args.append(arg)
             args.append(arg)
             continue
         if arg == "--":
@@ -122,7 +141,7 @@ def default_fuzz_argv(argv: list[str], *, corpus_name: str,
             flags.add(arg.split("=", 1)[0])
             args.append(arg)
         else:
-            has_positional = True
+            positional_args.append(arg)
             args.append(arg)
 
     if "-timeout" not in flags:
@@ -132,8 +151,8 @@ def default_fuzz_argv(argv: list[str], *, corpus_name: str,
     if "-max_len" not in flags:
         args.append(f"-max_len={max_len}")
 
-    if not has_positional and "-help" not in flags:
-        seed_dir = CORPUS_ROOT / corpus_name
+    seed_dir = CORPUS_ROOT / corpus_name
+    if "-help" not in flags and not positional_args:
         if seed_dir.is_dir():
             scratch = tempfile.mkdtemp(prefix=f"aa2-fuzz-{corpus_name}-")
             print(
@@ -144,6 +163,27 @@ def default_fuzz_argv(argv: list[str], *, corpus_name: str,
             # First corpus directory receives new inputs; seed_dir stays read-only.
             args.append(scratch)
             args.append(str(seed_dir))
+    elif "-help" not in flags:
+        # A replay file is a single input, not a corpus directory: leave it alone.
+        replaying = any(Path(arg).is_file() for arg in positional_args)
+        if not replaying and not any(_corpus_has_inputs(Path(arg)) for arg in positional_args):
+            if _corpus_has_inputs(seed_dir):
+                print(
+                    f"aa2-fuzz: explicit corpus {', '.join(positional_args)} is empty; "
+                    f"adding checked-in synthetic seeds from {seed_dir} so the run "
+                    "still reaches ordinary parsing",
+                    file=sys.stderr,
+                )
+                # Appended last, so the first explicit corpus stays writable.
+                args.append(str(seed_dir))
+            else:
+                print(
+                    f"aa2-fuzz: WARNING explicit corpus {', '.join(positional_args)} "
+                    f"is empty and checked-in seed corpus {seed_dir} is missing or "
+                    "empty; libFuzzer will start from an empty corpus, so coverage "
+                    "will be limited",
+                    file=sys.stderr,
+                )
     return args
 
 
