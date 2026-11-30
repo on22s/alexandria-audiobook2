@@ -1824,6 +1824,45 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                                       archive_bytes=make_epub('', raw_document=doc,
                                                               toc_links=[])))
 
+    def test_an_ascii_declaration_over_utf8_keeps_visible_text_when_hidden_material_is_removed(self):
+        # #2409: ``encoding="ascii"`` is a *usable* declaration, so the shared
+        # decode honours it with U+FFFD substitutions; extraction narrates
+        # those replacement characters (#2504). load_epub's ordinary narration
+        # reads the member through ebooklib, which keeps the literal UTF-8
+        # text, so removing a hidden paragraph must not turn Café into
+        # replacement characters.
+        plain = (b'<?xml version="1.0" encoding="ascii"?>'
+                 b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                 b'<title>T</title></head><body><p>Caf\xc3\xa9.</p>'
+                 b'<p>After.</p></body></html>')
+        hidden = plain.replace(b'<p>After.</p>',
+                               b'<p hidden="">SECRET</p><p>After.</p>')
+        plain_text = _load_bytes(make_epub('', raw_document=plain, toc_links=[]))
+        hidden_text = _load_bytes(make_epub('', raw_document=hidden, toc_links=[]))
+        self.assertIn('Café.', hidden_text)
+        self.assertNotIn('\ufffd', hidden_text)
+        self.assertNotIn('SECRET', hidden_text)
+        # Hidden removal is the only difference; the visible text is unchanged.
+        self.assertEqual(_normalised(plain_text), _normalised(hidden_text))
+
+    def test_strip_hidden_xml_distinguishes_decode_refusal_from_replacement(self):
+        # The docstring's None contract: an unusable declaration over bytes
+        # that are not strict UTF-8 declines hidden handling, while a *usable*
+        # declaration that cannot decode every byte is honoured with U+FFFD
+        # and still returns a cut (#2409, #2504).
+        body = (b'<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+                b'<p>Caf\xc3\xa9.</p><p hidden="">SECRET</p></body></html>')
+        self.assertIsNone(alignment.strip_hidden_xml(
+            b'<?xml version="1.0" encoding="bogus"?>'
+            b'<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+            b'<p>Caf\xe9.</p><p hidden="">SECRET</p></body></html>'))
+        cut = alignment.strip_hidden_xml(
+            b'<?xml version="1.0" encoding="ascii"?>' + body)
+        self.assertIsNotNone(cut)
+        self.assertTrue(cut.saw_hidden)
+        self.assertIn('Caf\ufffd', cut.visible)
+        self.assertNotIn('SECRET', cut.visible)
+
     def test_a_utf16_declaration_over_non_utf8_bytes_refuses_that_member(self):
         # A wrong UTF-16 declaration over real 8-bit text is not recoverable as
         # UTF-8; the member is refused by name instead of narrating mojibake.

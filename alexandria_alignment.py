@@ -1281,17 +1281,12 @@ def strip_hidden_xml(content):
 
     The cut carries the substituted document text and the hidden/skip answers
     (``saw_hidden``, ``hidden_text_removed``, ``visible_text_remains``,
-    ``saw_visible_element``). ``None`` means the content is not well-formed
-    under the extraction pass's own Expat configuration, so the shared
-    predicate (:func:`html_hidden_handling_applies`) declines hidden handling.
+    ``saw_visible_element``). Return ``None`` if the shared EPUB decoder or
+    XML walk refuses the input. A usable codec may insert U+FFFD for bytes
+    it cannot decode. Those substitutions can appear in a successful cut.
 
-    A thin load-facing wrapper over :func:`cut_xml_subtrees`, the one XML
-    walk shared with script extraction (Rule 15). It adds only the EPUB byte
-    decoding, declines a declaration that cannot decode the document, and maps
-    a parse failure to ``None`` instead of an exception. ``load_epub`` passes
-    the text of its own checked read (review 6 LOW-1), so a spine member is
-    decoded once; it applies the same declaration decline before calling, and
-    ``str`` input skips the byte path here.
+    Strings go directly to :func:`cut_xml_subtrees`. ``load_epub`` supplies
+    checked text from its own member read.
     """
     if not isinstance(content, str):
         try:
@@ -1452,9 +1447,7 @@ def load_epub(path: str) -> str:
         # loses its text (``origin/main`` narrated whitespace here). The
         # shared decode reads that shape as UTF-16 and reports it on the one
         # member read, so narrate the same text the extraction and read-along
-        # readers see (review 5 B1). The hidden scan below receives this same
-        # text instead of the bytes, so a spine member is decoded once
-        # (reviews 5 N3 and 6 LOW-1).
+        # readers see (review 5 B1). The hidden scan also uses that UTF-16 text.
         decoded_text = None
         declared_usable = False
         bomless_utf16 = False
@@ -1481,13 +1474,19 @@ def load_epub(path: str) -> str:
             # Decide hidden regions from the raw XML, never from ebooklib's
             # HTML reserialization: that parser lowercases attribute names and
             # applies HTML implied-end rules, which would leak hidden text and
-            # hide visible text (review gate 1, findings 1-2). The walk gets
-            # the already-decoded text, so the member is not decoded twice;
-            # an unusable declaration (the case the guard above caught) still
-            # declines hidden handling, which ``strip_hidden_xml`` would
-            # otherwise decide only on the bytes.
+            # hide visible text (review gate 1, findings 1-2). Reuse the checked
+            # text here. An unusable declaration still declines hidden handling.
             if declared_usable:
-                hidden_scan = strip_hidden_xml(decoded_text)
+                scan_text = decoded_text
+                if not bomless_utf16 and '\ufffd' in decoded_text:
+                    # When checked text contains replacements but the
+                    # bytes are valid UTF-8, keep the literal text ebooklib
+                    # would narrate without the hidden cut (#2409).
+                    try:
+                        scan_text = content.decode('utf-8-sig')
+                    except UnicodeDecodeError:
+                        pass
+                hidden_scan = strip_hidden_xml(scan_text)
         hidden_applies = html_hidden_handling_applies(
             media_type, xml_well_formed=hidden_scan is not None)
         item_hidden = False
