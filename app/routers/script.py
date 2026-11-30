@@ -5941,7 +5941,10 @@ def get_current_cast_list():
 
 @router.get("/api/cast_list")
 async def get_cast_list():
-    """The selected book's cast list, or {"cast": null} when it has none."""
+    """Return the selected book's cast list, or {"cast": null} if absent.
+
+    Includes identity_collisions when validation reports accent-fold conflicts.
+    """
     return await asyncio.to_thread(get_current_cast_list)
 
 
@@ -5955,11 +5958,10 @@ def save_current_cast_list(update: CastListUpdate):
             previous = safe_load_json(path, default={})
             provenance = dict((previous.get("provenance") or {}) if isinstance(previous, dict) else {})
             provenance["edited"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-            save_cast_list(path, update.cast, provenance, lock=False)
+            collisions = save_cast_list(path, update.cast, provenance, lock=False)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Cast list refused: {exc}") from exc
     result = {"status": "saved", "count": len(update.cast)}
-    collisions = get_saved_cast_identity_collisions(update.cast)
     if collisions:
         result["identity_collisions"] = collisions
     return result
@@ -5967,8 +5969,10 @@ def save_current_cast_list(update: CastListUpdate):
 
 @router.post("/api/cast_list")
 async def save_cast_list_endpoint(update: CastListUpdate):
-    """Save a hand-edited list. Refused, and nothing written, if generation
-    would refuse it."""
+    """Save a hand-edited cast list that passes generation validation.
+
+    Includes identity_collisions when validation reports accent-fold conflicts.
+    """
     return await asyncio.to_thread(save_current_cast_list, update)
 
 
