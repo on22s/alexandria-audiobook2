@@ -5757,6 +5757,9 @@ class OutputContractThresholdAndNullDefaultTests(unittest.TestCase):
         eleven_spans = three_lines + "\n" + "\n".join(f"“Unlabelled {i}.”" for i in range(8))
         self.assertTrue(uses_speaker_labels(ten_spans, speaker_names=["ALICE"]))
         self.assertFalse(uses_speaker_labels(eleven_spans, speaker_names=["ALICE"]))
+        whitespace_pairs = three_lines + "\n" + "“ ”\n" * 8
+        self.assertEqual(3, len(spoken_spans(whitespace_pairs)))
+        self.assertFalse(uses_speaker_labels(whitespace_pairs, speaker_names=["ALICE"]))
         six_spans = three_lines + "\n" + "\n".join(f"“Unlabelled {i}.”" for i in range(3))
         seven_spans = three_lines + "\n" + "\n".join(f"“Unlabelled {i}.”" for i in range(4))
         self.assertTrue(uses_speaker_labels(six_spans, threshold=0.5, speaker_names=["ALICE"]))

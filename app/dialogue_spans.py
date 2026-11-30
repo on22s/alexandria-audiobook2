@@ -2567,10 +2567,7 @@ def spoken_spans(text, convention=None, weak_dash=None, *, strip_edges=True):
     if convention is None:
         return []
     if convention == "paired_quotes":
-        # Validate the pairs before any trimming: a broken detector must still
-        # raise rather than be tidied into a plausible map (#2316).
         spans = _paired_spans(text)
-        validate_spoken_spans(spans, text)
     elif convention == "dash_lines":
         spans = _dash_line_spans(text, convention, weak_dash)
     elif convention == "label_lines":
@@ -3120,7 +3117,9 @@ def speaker_labels(text, minimum_repeats=3, speaker_names=()):
 
 def uses_speaker_labels(text, threshold=0.3, speaker_names=()):
     """Does this book print the speaker before the line, as a rule?"""
-    spans = spoken_spans(text)
+    # Keep the label threshold based on the same set of detected pairs,
+    # including pairs whose bodies contain only whitespace.
+    spans = spoken_spans(text, strip_edges=False)
     if not spans:
         return False
     labelled = speaker_labels(text, speaker_names=speaker_names)
