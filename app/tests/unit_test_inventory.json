@@ -286,6 +286,7 @@
   , "test_alignment_regressions": [
     "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_auto_anchor_keeps_earliest_high_confidence_prose"
     , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_auto_anchor_prefers_strong_prose_over_weak_intro_match"
+    , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_blank_media_type_is_not_an_html_declaration_in_either_reader"
     , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_checkpoint_rejects_changed_source_input_or_output"
     , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_compare_exits_non_zero_on_a_refused_source_markup"
     , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_compare_rejects_unsafe_auto_approval_thresholds"
@@ -304,7 +305,9 @@
     , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_html_properties_come_from_the_loaded_opf_manifest_item"
     , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_mashup_word_does_not_duplicate_pause_markers"
     , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_missing_epub_dependency_exits_with_install_instructions"
+    , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_opf_namespaced_metadata_item_is_not_a_manifest_item"
     , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_preanchor_keeps_do_not_suppress_quality_check"
+    , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_prefixed_direct_manifest_item_is_read_by_both_readers"
     , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_proper_noun_boundary_policy_is_per_call"
     , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_quality_estimate_advances_at_the_callers_threshold"
     , "tests.test_alignment_regressions.AlignmentCliRegressionTests.test_repeated_exact_phrase_prefers_match_nearest_cursor"
