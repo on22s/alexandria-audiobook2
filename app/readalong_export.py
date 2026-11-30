@@ -1125,6 +1125,9 @@ _ACTIVE_BINDING_STATE = {
     'damaged_script': 'active_damaged_script',
     'unverifiable_state': 'active_unverifiable_state',
 }
+_READALOUD_STATE_RESTORE_ADVICE = (
+    "Restore the active book's 'state.json' from a matching backup "
+    "before retrying the export.")
 
 
 def _active_binding_state(code):
@@ -1335,8 +1338,7 @@ def _retained_epub_missing_message(source_txt, uploads_dir, saved_chain_state=No
         reason = _SAVED_SOURCE_REFUSAL_REASONS.get(saved_chain_state)
         if reason is not None:
             state_recovery = (
-                " Restore the active book's 'state.json' from a matching backup "
-                "before retrying the export."
+                " " + _READALOUD_STATE_RESTORE_ADVICE
                 if saved_chain_state == 'active_unverifiable_state' else "")
             return (head + " %s, so re-uploading the EPUB cannot reattach this saved "
                     "book. Restore the original EPUB there as a matching "
@@ -1898,12 +1900,25 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
     pending_receipt = str(staging.path / "readaloud.receipt.json")
     retain = [False]
     try:
-        source_snapshot = ExportSourceSnapshot(manager, chunks, cancel_check)
-        # App seam: required receipt from captured snapshot facts; located
-        # retained bytes are hash-verified in-memory provenance (see
-        # _locate_retained_epub). Receipt joins the same transaction below.
-        app_receipt = _require_app_source_receipt(source_snapshot)
-        captured_source = _captured_source_path(source_snapshot)
+        try:
+            source_snapshot = ExportSourceSnapshot(manager, chunks, cancel_check)
+            # App seam: required receipt from captured snapshot facts; located
+            # retained bytes are hash-verified in-memory provenance (see
+            # _locate_retained_epub). Receipt joins the same transaction below.
+            app_receipt = _require_app_source_receipt(source_snapshot)
+            captured_source = _captured_source_path(source_snapshot)
+        except (OSError, ValueError) as error:
+            # Capture can fail before the retained-source lookup reaches its
+            # recovery guidance. Check the state only to explain that refusal.
+            from project_scope_exports import read_book_state_bounded
+            try:
+                state = read_book_state_bounded(manager.root_dir)
+            except (OSError, ValueError, RecursionError):
+                state = {}
+            selected_source = state.get('input_file_path')
+            if not isinstance(selected_source, str) or not selected_source:
+                raise ValueError(f"{error} {_READALOUD_STATE_RESTORE_ADVICE}") from error
+            raise
         from core import UPLOADS_DIR
         retained_bytes, located_source = _locate_retained_epub(
             manager, cancel_check, source_txt=captured_source,
