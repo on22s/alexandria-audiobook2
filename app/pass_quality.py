@@ -1368,111 +1368,78 @@ def _later_tag_subject_is_person(prefix_tag, lead):
 def _later_single_quote_role(text, opener, closer):
     """Identify reporting tags and quoted references in prose.
 
-    A role of None preserves the existing allowance for a complete unadopted
-    quote. It does not force an untagged quote into either role.
-    `_LATER_ROLE_AMBIGUOUS` is the third answer: the text is a later quote whose
-    role the bounded evidence cannot settle. The gate then certifies neither a
-    SPOKEN nor a NARRATOR row, so an unknown tag or title abstains instead of
-    becoming a wrong reading.
+    A later single quote can be speech, a reference, or ambiguous. The gate
+    certifies neither role without evidence that distinguishes the two.
     """
     if text[opener] not in _SINGLE_QUOTE_OPEN_CLOSE:
         return None
     prefix = text[max(0, opener - 160):opener]
     suffix_end = min(closer + 161, len(text))
     suffix = text[closer + 1:suffix_end]
-    lead = _LATER_TAG_CLAUSE_BREAK.split(prefix)[-1].strip()
+    paragraph = _PARAGRAPH_BREAK.split(prefix)[-1]
+    lead = _LATER_TAG_CLAUSE_BREAK.split(
+        _CONTINUATION_LINE_WRAP.sub(" ", paragraph))[-1].strip()
     content = text[opener + 1:closer].rstrip()
-    marked_speech = content.endswith((",", "?", "!"))
-    attached = marked_speech or suffix.lstrip().startswith(",")
+    prose = _fold_continuation_line_wraps(suffix)
+    attached = content.endswith((",", "?", "!")) or prose.lstrip().startswith(",")
     prefix_tag = _LATER_SPEECH_TAG_PREFIX.fullmatch(lead)
     tag_lead = lead
     coordinated = _LATER_COORDINATED_TAG_PREFIX.fullmatch(_LATER_TAG_OPENER.sub("", lead))
     if coordinated:
-        # Check the reporting predicate using the same rules as a direct tag.
         tag_lead = f"{coordinated['subject']} {coordinated['report']}"
         prefix_tag = _LATER_SPEECH_TAG_PREFIX.fullmatch(tag_lead)
-    continues_prose = _LATER_INLINE_PROSE.match(suffix)
-    following = suffix.lstrip()
-    terminal_marks = (".", "?", "!")
-    sentence_break = ((content.endswith(terminal_marks) and following[:1].isupper())
-                      or (following.startswith(terminal_marks)
-                          and following[1:].lstrip()[:1].isupper()))
-    if attached or not lead:
-        suffix_tag = _LATER_SPEECH_TAG_SUFFIX.match(suffix)
-        if suffix_tag:
-            # In "the title 'Hamlet', she said, was banned", the tag is
-            # parenthetical and the quoted words still name the subject.
-            if (not marked_speech and suffix.lstrip().startswith(",")
-                    and _LATER_APPOSITIVE_CONTINUATION.match(suffix, suffix_tag.end())
-                    and (_LEXICAL_LABEL_CONTEXT.search(lead)
-                         or _LATER_NOMINAL_LEAD.fullmatch(lead))):
+    verb = ((prefix_tag["verb"] or prefix_tag["inverted_verb"] or "")
+            if prefix_tag else "")
+    ambiguous = verb.casefold() in _LATER_AMBIGUOUS_TAG_VERBS
+    suffix_tag = _LATER_SPEECH_TAG_SUFFIX.match(prose) if attached or not lead else None
+    parenthetical_tail = ""
+    if suffix_tag and prose.lstrip().startswith(","):
+        after_tag = prose[suffix_tag.end():].lstrip()
+        if after_tag.startswith(","):
+            parenthetical_tail = after_tag[1:]
+
+    if ambiguous:
+        # Destination evidence applies even with an intervening reporting
+        # clause, as in "'The Odyssey', he said, to her reading list."
+        destination = _LATER_READING_LIST_DESTINATION.match(parenthetical_tail or prose)
+        if destination and (destination["punctuation"] or (
+                suffix_end == len(text) and not _PARAGRAPH_BREAK.search(suffix))):
+            return "NARRATOR"
+    if suffix_tag:
+        if parenthetical_tail.strip():
+            if _LEXICAL_LABEL_CONTEXT.search(lead) or _LATER_NOMINAL_LEAD.fullmatch(lead):
                 return "NARRATOR"
-            return "SPOKEN"
+            if ambiguous:
+                return _LATER_ROLE_AMBIGUOUS
+        return "SPOKEN"
     if prefix_tag:
-        verb = prefix_tag.group("verb") or prefix_tag.group("inverted_verb") or ""
-        ambiguous = verb.casefold() in _LATER_AMBIGUOUS_TAG_VERBS
-        nominal = prefix_tag.group("nominal_subject")
-        # A reporting comma after a personal subject supports "the old woman
-        # continued", while "the list continued" can introduce a quoted name.
-        # The separator is not required for a known personal head: the quote
-        # directly follows the tag in "the old woman added 'Run'".
-        nominal_head = _LATER_NOMINAL_COMPLEMENT.split(nominal, maxsplit=1)[0] if nominal else ""
-        personal_tag = bool(
-            nominal_head and _LATER_PERSONAL_HEAD.search(nominal_head))
-        subject_is_person = (personal_tag
-                             or _later_tag_subject_is_person(prefix_tag, tag_lead))
+        subject_is_person = _later_tag_subject_is_person(prefix_tag, tag_lead)
         if coordinated:
-            other_subjects = coordinated["others"] or ""
             others = re.split(r",|[ \t]+and[ \t]+",
-                              other_subjects, flags=re.IGNORECASE)
+                              coordinated["others"] or "", flags=re.IGNORECASE)
             if not subject_is_person or any(
                     name.strip().casefold() in _LATER_IMPERSONAL_PRONOUNS for name in others):
                 return _LATER_ROLE_AMBIGUOUS
-        # A single line break can wrap the same attribution. The shared fold
-        # stops at a blank line. Only the actual source end can close an
-        # unpunctuated reading-list destination.
-        prose = _fold_continuation_line_wraps(suffix)
-        if ambiguous and subject_is_person:
-            destination = _LATER_READING_LIST_DESTINATION.match(prose)
-            if destination and (destination["punctuation"] or (
-                    suffix_end == len(text) and not _PARAGRAPH_BREAK.search(suffix))):
+        if ambiguous:
+            nominal = prefix_tag["nominal_subject"]
+            if nominal and _LATER_INANIMATE_HEAD.search(
+                    _LATER_NOMINAL_COMPLEMENT.split(nominal, maxsplit=1)[0]):
                 return "NARRATOR"
-            # A conjoined action or a new sentence can follow a quoted title
-            # as readily as a spoken line. Neither settles an ambiguous verb.
-            if sentence_break or _LATER_CONJOINED_PROSE.match(prose):
-                return _LATER_ROLE_AMBIGUOUS
-        if attached:
-            return "SPOKEN"
-        if subject_is_person and _LATER_TAG_TRAILING_ADVERB.match(prose):
-            # An adverb ("very quietly", "more than once") modifies the speech
-            # act, so it keeps the tag speech even after an ambiguous verb.
-            return "SPOKEN"
-        if subject_is_person and _LATER_TAG_TRAILING_MODIFIER.match(prose):
-            # A prepositional phrase after an unambiguous reporting tag is a
-            # modifier of the speech act ("said 'Run' from the hall"). After an
-            # ambiguous verb it can be that verb's own complement ("added 'Run'
-            # to the list").
-            return _LATER_ROLE_AMBIGUOUS if ambiguous else "SPOKEN"
-        if ambiguous and not sentence_break:
-            # A wrap alone does not make a quoted title into reported speech.
-            # Keep the prose test across a wrap unless punctuation and the
-            # next capital both support a sentence break.
-            continues_prose = _LATER_INLINE_PROSE.match(prose)
-        if not continues_prose and (not ambiguous or not nominal or personal_tag):
-            return "SPOKEN"
-        if ambiguous and nominal and not personal_tag:
-            if _LATER_INANIMATE_HEAD.search(nominal_head):
-                return "NARRATOR"
-            # An unknown nominal head can be a person ("the author added,
-            # 'Run'") or a thing ("the index continued, 'Hamlet'"). The
-            # helper cannot settle it, so the gate must not certify either.
+            # Adding or repeating something can describe speech or a quoted
+            # reference. Punctuation and adverbs do not resolve that choice.
             return _LATER_ROLE_AMBIGUOUS
-        return "NARRATOR"
+        ends_sentence = content.endswith((".", "?", "!")) and suffix.lstrip()[:1].isupper()
+        if attached or ends_sentence or (subject_is_person and (
+                _LATER_TAG_TRAILING_ADVERB.match(prose)
+                or _LATER_TAG_TRAILING_MODIFIER.match(prose))):
+            return "SPOKEN"
+        return "NARRATOR" if _LATER_INLINE_PROSE.match(suffix) else "SPOKEN"
+    continues_prose = _LATER_INLINE_PROSE.match(suffix)
     if (_LATER_REFERENCE_PREPOSITION.search(lead)
             or _get_quote_role(prefix, content, suffix)
             or (lead and not _QUOTED_CLAUSE_END.search(content) and continues_prose)):
         return "NARRATOR"
-    return None
+    return _LATER_ROLE_AMBIGUOUS
 
 
 def _attribution_marks(source_text, adopted_spans, unadopted_spans):
@@ -1573,6 +1540,15 @@ def _uncertain_narration_evidence(source_text, adopted_spans,
 
 def _without_quoted_spans(text, source_text, spans):
     """Remove later quoted speech text from an analysed narration region."""
+    start = source_text.find(text)
+    if start >= 0 and source_text.find(text, start + 1) == -1:
+        end = start + len(text)
+        for opener, closer in sorted(spans, reverse=True):
+            if start <= opener <= closer < end:
+                text = text[:opener - start] + " " + text[closer + 1 - start:]
+        return text
+    # Some analysis regions have transformed delimiters. Without source
+    # offsets, remove all matching copies rather than certifying the wrong one.
     for opener, closer in spans:
         quoted = source_text[opener:closer + 1]
         if quoted:
@@ -1729,6 +1705,43 @@ def _matches_unadopted_single_quote_span(text, spans, source_text):
                for _opener, start, end, _closer in spans)
 
 
+def _later_quote_role_conflicts(source_text, entries, speech, references, ambiguous):
+    """Check each row against the source occurrence it could represent."""
+    protected = ([(opener + 1, closer, "SPOKEN") for opener, closer in speech]
+                 + [(start, end, "NARRATOR") for _, start, end, _ in references]
+                 + [(start, end, _LATER_ROLE_AMBIGUOUS)
+                    for _, start, end, _ in ambiguous])
+    if not protected:
+        return {}
+    source = [(word, match.start(), match.end())
+              for match in re.finditer(r"\S+", source_text)
+              if (word := normalize_text(match.group()))]
+    words = [word for word, _, _ in source]
+    parts = [normalize_text(str(entry.get("text") or "")).split()
+             if isinstance(entry, dict) else [] for entry in entries]
+    ordered = words == [word for part in parts for word in part]
+    cursor = 0
+    conflicts = {}
+    for number, (entry, part) in enumerate(zip(entries, parts), 1):
+        if not part:
+            continue
+        width = len(part)
+        # A faithful ordered response identifies each occurrence separately.
+        # Otherwise a matching row must be safe at every plausible placement.
+        starts = (cursor,) if ordered else (
+            index for index in range(len(words) - width + 1)
+            if words[index] == part[0] and words[index:index + width] == part)
+        cursor += width
+        for index in starts:
+            row_start = source[index][1]
+            row_end = source[index + width - 1][2]
+            for start, end, role in protected:
+                if row_start < end and start < row_end and role != entry.get("type"):
+                    if number not in conflicts or role == _LATER_ROLE_AMBIGUOUS:
+                        conflicts[number] = role
+    return conflicts
+
+
 def _contiguous_spoken_groups(entries):
     """-> runs of consecutive SPOKEN entries as one text per run.
 
@@ -1867,6 +1880,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
     # review 2). Only a targeted chunk reports them.
     unadopted_spans = source_analysis.get("unadopted_single_quote_spans") or []
     ambiguous_quotes = []
+    later_role_conflicts = {}
     if (source_analysis.get("uncertain_single_quoted_speech")
             and adopted_spans):
         # A mixed-convention span can hold an earlier `…s’` attribution
@@ -1880,6 +1894,8 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
          ambiguous_spans) = _uncertain_narration_evidence(
             source_text, adopted_spans, unadopted_spans)
         if uncertain_suffixes:
+            later_role_conflicts = _later_quote_role_conflicts(
+                source_text, entries, later_speech_spans, quoted_prose_spans, ambiguous_spans)
             for _, start, end, _ in ambiguous_spans:
                 quote = normalize_text(source_text[start:end])
                 if quote:
@@ -1926,7 +1942,9 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         expected = inside if entry.get("type") == "SPOKEN" else outside
         other = outside if entry.get("type") == "SPOKEN" else inside
         ambiguity_message = None
-        if any(_region_contains_entry([text], quote) for quote in ambiguous_quotes):
+        role_conflict = later_role_conflicts.get(number)
+        if (role_conflict == _LATER_ROLE_AMBIGUOUS
+                or any(_region_contains_entry([text], quote) for quote in ambiguous_quotes)):
             ambiguity_message = "The source does not establish whether the later quoted text is speech or narration."
         if _has_quote_delimiter(
                 text, expected + other,
@@ -1945,6 +1963,13 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
             # analyzer did not adopt. The model's split of them is right even
             # though they sit in the analyzer's NARRATOR text (#2331 review 2).
             in_expected = True
+        if in_expected and role_conflict:
+            findings.append({
+                "code": "quote_region_misclassified", "entry_number": number,
+                "message": (ambiguity_message or
+                            "This occurrence of the quoted text has a different role in the source."),
+            })
+            continue
         if not in_expected and _region_contains_entry(other, text):
             findings.append({"code": "quote_region_misclassified", "entry_number": number,
                              "message": ambiguity_message or "SPOKEN text must originate inside quotes and NARRATOR text outside quotes."})
@@ -2979,11 +3004,9 @@ _LATER_TAG_PERSON = (
     rf"(?-i:(?=[A-Z]){_TAG_WORD}(?:[ \t]+(?=[A-Z]){_TAG_WORD}){{0,3}}))"
 )
 _LATER_TAG_SUBJECT = rf"(?:{_LATER_TAG_PERSON}|{_CONTINUATION_LONG_SUBJECT})"
-_LATER_TAG_CLAUSE_BREAK = re.compile(r"[.!?…][ \t]+|[\r\n]")
+_LATER_TAG_CLAUSE_BREAK = re.compile(r"[.!?…][ \t]+")
 _LATER_CONJUNCTION = r"(?:and|but|or|then)\b"
 _LATER_INLINE_PROSE = re.compile(rf"^[ \t]+(?!{_LATER_CONJUNCTION})[^\W\d_]", re.IGNORECASE)
-_LATER_CONJOINED_PROSE = re.compile(
-    rf"^(?:[ \t]+|[ \t]*[,;][ \t]*){_LATER_CONJUNCTION}", re.IGNORECASE)
 # One closed-class preposition alternation for both uses below (Rule 15):
 # a trailing modifier of a reporting tag (`She said 'Run' from the hall.`) and
 # a reference lead (`She sighed across 'Hamlet'.`). Prepositions are a closed
@@ -3024,7 +3047,6 @@ _LATER_INANIMATE_HEAD = re.compile(
     r"painting|paintings|statue|statues|image|images|story|stories)\Z",
     re.IGNORECASE)
 _LATER_IMPERSONAL_PRONOUNS = frozenset({"it"})
-_LATER_APPOSITIVE_CONTINUATION = re.compile(r"[ \t]*,[ \t]+[^\W\d_]")
 # Up to two degree words before an `-ly` adverb covers degree stacks ("very
 # very quietly", "rather too loudly") without listing every degree phrase. The
 # degree class is closed, so an arbitrary clause word ("was quietly") does not

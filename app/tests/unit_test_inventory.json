@@ -8692,6 +8692,7 @@
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_possessive_and_elision_before_the_real_closer"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_quotes_forced_keeps_the_gate_log_line"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_realistic_mixed_convention_closer_still_abstains"
+    , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_repeated_title_after_speech_retains_its_narration"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_residual_reference_prepositions_keep_titles_in_narration"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_residual_trailing_modifiers_keep_a_reporting_tag_speech"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_second_issue_example_is_not_presegmented_inside_out"
@@ -8709,7 +8710,7 @@
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_the_yes_family_truthful_row_passes_the_gate"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_tis_and_twas_straight_openers_keep_main_behaviour"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_unanadopted_span_does_not_whitelist_a_double_quoted_chunk"
-    , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_uncertain_narration_keeps_its_attribution_and_untagged_readings"
+    , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_uncertain_narration_needs_evidence_for_untagged_later_quotes"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_unresolved_nested_single_quote_abstains_from_adoption"
   ]
   , "test_issue_2397_mark_entries_none_text": [
@@ -8731,6 +8732,7 @@
     , "tests.test_issue_2407_pasted_recovery_quotes.AnalysisFreeQuoteGateTests.test_the_analysis_itself_certifies_the_truthful_split"
     , "tests.test_issue_2407_pasted_recovery_quotes.AnalysisFreeQuoteGateTests.test_truthful_row_passes_both_gate_paths"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_refusal_keeps_the_checkpoint_then_accepts_the_truthful_paste"
+    , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_repeated_title_cannot_borrow_later_speech_during_recovery"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_uncertain_quote_refusals_preserve_the_recovery_checkpoint"
   ]
   , "test_issue_628_whitespace_entries": [

@@ -2297,7 +2297,7 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('', '‘Run,’', ' she promised.'),
                     ('', '‘Run,’', ' she said quietly and left.'),
                     ('Then she said, ', '‘Run’', '.'),
-                    ('Then Anna added, ', '‘Run’', '.'),
+                    ('Then Anna said, ', '‘Run’', '.'),
                     ('Then she laughed, ', '‘Run’', '.'),
                     ('Then she went on, ', '‘Run’', '.'),
                     ('Then the very tall old woman said, ', '‘Run’', '.'),
@@ -2307,10 +2307,10 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('Then she told the old woman in the grey coat, ', '‘Run’', '.'),
                     ('Then told the old woman in the grey coat, ', '‘Run’', '.'),
                     ('Then said the old woman, ', '‘Run’', '.'),
-                    ('Then the old woman in the grey coat added, ', '‘Run’', '.'),
-                    ('Then the old woman continued, ', '‘Run’', '.'),
-                    ('Then the very tall old woman recalled, ', '‘Run’', '.'),
-                    ('Then the old woman remembered, ', '‘Run’', '.'),
+                    ('Then the old woman in the grey coat said, ', '‘Run’', '.'),
+                    ('Then the old woman shouted, ', '‘Run’', '.'),
+                    ('Then the very tall old woman warned, ', '‘Run’', '.'),
+                    ('Then the old woman answered, ', '‘Run’', '.'),
                     ('She said ', '‘Run’', ' quietly.'),
                     ('She said ', '‘Run’', ' very quietly.'),
                     ('She said ', '‘Run’', ' rather loudly.'),
@@ -2335,8 +2335,8 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('She said ', '‘Go.’', '\r\nBecause the door was shut, nobody moved.'),
                     ('Anna, Ben and Cara said ', '‘Go.’', ' And she left.'),
                     ('Anna, Ben, and Cara said ', '‘Go.’', '\r\nAnd she left.'),
-                    ('She repeated ', '‘Run!’', ' to the reading list committee.'),
-                    ('She continued ', '‘Run’', '\n\nFrom the steps she watched.'),
+                    ('She shouted ', '‘Run!’', ' to the reading list committee.'),
+                    ('She said ', '‘Run’', '\n\nFrom the steps she watched.'),
                     ('Then she said, ', '‘Run’', ' and left.')):
                 chunk = f'‘Yes’ {narration} {prefix}{quoted}{trailing}'
                 analysis = analyze_outer_quote_regions(chunk)
@@ -2370,9 +2370,12 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             'barked disagreed'
         ).split()
         for verb in verbs:
-            for text in (f'‘Run,’ she {verb}.', f'Then she {verb}, ‘Run’.'):
+            for text, role in (
+                    (f'‘Run,’ she {verb}.', 'SPOKEN'),
+                    (f'Then she {verb}, ‘Run’.',
+                     pq._LATER_ROLE_AMBIGUOUS if verb in ('recalled', 'remembered') else 'SPOKEN')):
                 with self.subTest(text=text):
-                    self.assertEqual('SPOKEN', pq._later_single_quote_role(
+                    self.assertEqual(role, pq._later_single_quote_role(
                         text, text.index('‘'), text.index('’')))
 
     def test_later_quoted_references_stay_in_narration(self):
@@ -2403,9 +2406,10 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('She added ', 'Who Goes There?', ' to her reading list.'),
                     ('She added ', 'The Odyssey', '\n to her reading list.'),
                     ('She added ', 'The Odyssey', '\r\n to her reading list.'),
-                    ('She added ', 'The Odyssey', '\nwhich she had loved since childhood.'),
-                    ('She added ', 'The Odyssey', '\r\nThe book was old.'),
-                    ('She added ', 'The Odyssey.', '\nwhich she had loved since childhood.'),
+                    ('She added\n', 'The Odyssey', ' to her reading list.'),
+                    ('She added\r\n', 'The Odyssey', ' to her reading list.'),
+                    ('She added ', 'The Odyssey', ', he said, to her reading list.'),
+                    ('She added ', 'Who Goes There?', ', he said, to her reading list.'),
                     ('She added, ', 'Hamlet', ' into her reading list'),
                     ('She added, ', 'Hamlet', ' into her reading list.'),
                     ('She added, ', 'Hamlet', ' onto the reading list.'),
@@ -2528,12 +2532,12 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         # dash separator is the same tag. An `-ing` complement does not hide
         # the personal head.
         first = {"type": "SPOKEN", "text": "Yes"}
-        for lead in ("Then the old woman added",
-                     "Then the old woman continued",
-                     "Then the old woman recalled",
-                     "Then the old woman added —",
-                     "Then the man carrying the lantern added,",
-                     "Then the woman holding the baby added,"):
+        for lead in ("Then the old woman said",
+                     "Then the old woman shouted",
+                     "Then the old woman replied",
+                     "Then the old woman said —",
+                     "Then the man carrying the lantern said,",
+                     "Then the woman holding the baby said,"):
             chunk = f"{MIXED_NARRATION_ONE_SENTENCE} {lead} ‘Run’."
             analysis = analyze_outer_quote_regions(chunk)
             opener = chunk.index("‘Run’")
@@ -2577,6 +2581,20 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             ("Anna, Ben and Cara added", "Run!", " and left."),
             ("She added", "Go.", "\nThe room fell silent."),
             ("Anna, Ben and Cara added", "Go.", " And she left."),
+            ("She added", "The Odyssey.", ""),
+            ("She added", "Where Is Home?", ""),
+            ("Anna and Ben added", "The Odyssey", "."),
+            ("She added", "The Odyssey", "; the catalog was now complete."),
+            ("She added", "The Odyssey", ": the catalog was now complete."),
+            ("She added", "The Odyssey", ", the first book on the cart."),
+            ("She added", "The Odyssey", ", he said, before shelving the book."),
+            ("She added", "The Odyssey", " again after the duplicate was deleted."),
+            ("The woman added", "The Odyssey", " silently to the catalog."),
+            ("Anna and Ben added", "The Odyssey", " first, before the other books."),
+            ("She added", "The Odyssey", "\u00a0and filed it."),
+            ("She added", "The Odyssey", "\nwhich she had loved since childhood."),
+            ("She added", "The Odyssey", "\r\nThe book was old."),
+            ("She added", "The Odyssey.", "\nwhich she had loved since childhood."),
             ("Their job was to enter titles into the catalog. She added",
              "The Odyssey", " and filed the entry under Classics."),
             ("Their job was to enter titles into the catalog. Anna and Ben added",
@@ -2603,7 +2621,7 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                 speech = [first,
                           {"type": "NARRATOR", "text": f"{MIXED_NARRATION_READING} {lead}"},
                           {"type": "SPOKEN", "text": quoted}]
-                if suffix.strip() != ".":
+                if suffix.strip() not in ("", "."):
                     speech.append({"type": "NARRATOR", "text": suffix.strip()})
                 joined = [first, {"type": "NARRATOR",
                                   "text": f"{MIXED_NARRATION_READING} {tail}"}]
@@ -2646,6 +2664,22 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     self.assertFalse(validate_segment_quality(
                         chunk, bad, **kwargs)["passed"])
 
+    def test_repeated_title_after_speech_retains_its_narration(self):
+        lead = MIXED_NARRATION_READING + " Anna said"
+        title = "She entered the title ‘The Odyssey.’ in the catalog."
+        source = f"‘Yes’ {lead} ‘The Odyssey.’ {title}"
+        correct = [{"type": "SPOKEN", "text": "Yes"},
+                   {"type": "NARRATOR", "text": lead},
+                   {"type": "SPOKEN", "text": "The Odyssey."},
+                   {"type": "NARRATOR", "text": title}]
+        wrong = correct[:-1] + [{"type": "NARRATOR", "text": "She entered the title"},
+                                {"type": "SPOKEN", "text": "The Odyssey."},
+                                {"type": "NARRATOR", "text": "in the catalog."}]
+        for kwargs in ({}, {"quote_analysis": analyze_outer_quote_regions(source)}):
+            report = validate_segment_quality(source, correct, **kwargs)
+            self.assertTrue(report["passed"], report["findings"])
+            self.assertFalse(validate_segment_quality(source, wrong, **kwargs)["passed"])
+
     def test_nested_possessive_never_marks_an_attribution_boundary(self):
         chunk = '‘Yes’ she said, repeating “the boss’ said no” to the jurors’ faces.'
         spans = [(0, 1, len(chunk), len(chunk))]
@@ -2656,7 +2690,7 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         text = 'She said v2.1 was ready. Then she spoke.'
         self.assertEqual(text.index(' Then'), pq._sentence_end_after(text, 0))
 
-    def test_uncertain_narration_keeps_its_attribution_and_untagged_readings(self):
+    def test_uncertain_narration_needs_evidence_for_untagged_later_quotes(self):
         narration = MIXED_NARRATION_READING
         first = {'type': 'SPOKEN', 'text': 'Yes'}
         for end in (' ‘Run.’', ' Later ‘Hamlet’ was banned.'):
@@ -2666,8 +2700,9 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             for kwargs in ({}, {'quote_analysis': analysis}):
                 with self.subTest(end=end, backed=bool(kwargs)):
                     report = validate_segment_quality(chunk, rows, **kwargs)
-                    self.assertTrue(report['passed'], report['findings'])
-        self.assertIsNone(pq._later_single_quote_role('Before. ‘Run.’', 8, 13))
+                    self.assertEqual('Hamlet' in end, report['passed'], report['findings'])
+        self.assertEqual(pq._LATER_ROLE_AMBIGUOUS,
+                         pq._later_single_quote_role('Before. ‘Run.’', 8, 13))
 
         chunk = f'‘Yes’ {narration}'
         analysis = analyze_outer_quote_regions(chunk)
