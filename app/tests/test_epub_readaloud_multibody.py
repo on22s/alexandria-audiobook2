@@ -241,6 +241,8 @@ class MultiBodySegmentationTests(unittest.TestCase):
                 ('<head/><p>Alpha.</p><span>Inline flow</span><p>Omega.</p>',
                  'Alpha. Inline flow Omega.', 'html'),
                 ('<head><title>Metadata</title><body><p>HEAD BODY</p></body></head>',
+                 'HEAD BODY', 'p'),
+                ('<head><title>Metadata</title><div><body><p>HEAD BODY</p></body></div></head>',
                  'HEAD BODY', 'p')):
             raw = _make_epub(f'<html xmlns="{XHTML_NS}">{markup}</html>', toc_label=text)
             with self.subTest(anchor=anchor_tag, text=text):
@@ -257,6 +259,44 @@ class MultiBodySegmentationTests(unittest.TestCase):
                             audio_filename='audiobook.mp3', script_entries=_script_entries([text]),
                             aligned_rows=_aligned_rows([text]) if qwen else None)
                         validate_epub_readaloud(result)
+
+    def test_bodyless_title_is_spoken_only_with_a_matching_navigation_label(self):
+        prefix = f'<html xmlns="{XHTML_NS}"><head><title>Chapter One</title></head>'
+        for loose, expected in (('', 'Alpha.'), (' Bare tail', 'Alpha. Bare tail')):
+            doc = f'{prefix}<p>Alpha.</p>{loose}</html>'
+            raw = _make_epub(doc, toc_label='Chapter One')
+            with self.subTest(loose=bool(loose)):
+                _root, segments, text = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual([expected], [segment['text'] for segment in segments])
+                self.assertEqual(expected, text)
+        doc = f'{prefix}<p>Alpha.</p> Bare tail</html>'
+        entries = _script_entries(['Chapter One Alpha. Bare tail'])
+        raw = _make_epub(doc, toc_label='Chapter One')
+        exported, _report = build_epub_readaloud(
+            retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
+            audio_filename='audiobook.mp3', script_entries=entries)
+        validate_epub_readaloud(exported)
+        unconfirmed = _make_epub(doc, toc_label='Different title')
+        with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
+            build_epub_readaloud(
+                retained_epub_bytes=unconfirmed, audio_bytes=b'\xff\xfbmp3',
+                audio_filename='audiobook.mp3', script_entries=entries)
+
+    def test_head_root_uses_visible_body_and_skips_script_bodies(self):
+        for middle in (
+                '<body><p>Flow.</p></body>',
+                '<script><body><p>Script text.</p></body></script><body><p>Flow.</p></body>'):
+            raw = _make_epub(f'<head xmlns="{XHTML_NS}">{middle}</head>', toc_label='Flow.')
+            with self.subTest(middle=middle):
+                _root, segments, text = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(['Flow.'], [segment['text'] for segment in segments])
+                self.assertEqual('Flow.', text)
+                for qwen in (False, True):
+                    output, _report = build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
+                        audio_filename='audiobook.mp3', script_entries=_script_entries(['Flow.']),
+                        aligned_rows=_aligned_rows(['Flow.']) if qwen else None)
+                    validate_epub_readaloud(output)
 
     def test_hidden_attributes_are_narrated_only_outside_xhtml(self):
         # Rule 15 scope: a non-XHTML media type keeps origin/main's documented

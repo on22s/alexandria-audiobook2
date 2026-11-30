@@ -102,6 +102,7 @@ _CONTAINER = {"body", "div", "section", "article", "main", "header", "footer",
               "aside", "figure", "ul", "ol", "dl", "table", "thead", "tbody",
               "tfoot", "tr", "fieldset", "nav", "hgroup"}
 _EXCLUDE = {"script", "style"}
+_EXCLUDE_METADATA = _EXCLUDE | {"head"}
 
 
 def _local(tag):
@@ -410,24 +411,24 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                  "source_version": major})
 
 
-def _visible_pieces(node):
-    """Yield visible text-node strings of a subtree in order (skip script/style/hidden)."""
+def _visible_pieces(node, excluded_tags=_EXCLUDE):
+    """Yield visible text-node strings of a subtree in order."""
     if node.text:
         yield node.text
     for child in node:
-        if _local(child.tag) in _EXCLUDE or _is_hidden_element(child):
+        if _local(child.tag) in excluded_tags or _is_hidden_element(child):
             if child.tail:
                 yield child.tail
             continue
         if _local(child.tag) in _BLOCK or _local(child.tag) in _CONTAINER:
             yield " "
-            yield from _visible_pieces(child)
+            yield from _visible_pieces(child, excluded_tags)
             yield " "
         elif _local(child.tag) == RUBY_TAG:
             # Spoken form, by the same rule as script extraction (ruby_text).
             yield _get_ruby_element_spoken_text(child)
         else:
-            yield from _visible_pieces(child)
+            yield from _visible_pieces(child, excluded_tags)
         if child.tail:
             yield child.tail
 
@@ -511,11 +512,11 @@ def _get_ruby_element_spoken_text(ruby):
     return collector.get_spoken_text()
 
 
-def _visible_text(node):
-    return " ".join("".join(_visible_pieces(node)).split())
+def _visible_text(node, excluded_tags=_EXCLUDE):
+    return " ".join("".join(_visible_pieces(node, excluded_tags)).split())
 
 
-def _direct_pieces(node, is_root=True):
+def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE):
     """Text outside BLOCK/CONTAINER descendants (tails of blocks included)."""
     if not is_root and (_local(node.tag) in _BLOCK or _local(node.tag) in _CONTAINER):
         return ""
@@ -523,7 +524,7 @@ def _direct_pieces(node, is_root=True):
     if node.text:
         out.append(node.text)
     for child in node:
-        if _local(child.tag) in _EXCLUDE or _is_hidden_element(child):
+        if _local(child.tag) in excluded_tags or _is_hidden_element(child):
             if child.tail:
                 out.append(child.tail)
             continue
@@ -531,14 +532,14 @@ def _direct_pieces(node, is_root=True):
             if child.tail:
                 out.append(child.tail)
             continue
-        out.append(_direct_pieces(child, is_root=False))
+        out.append(_direct_pieces(child, is_root=False, excluded_tags=excluded_tags))
         if child.tail:
             out.append(child.tail)
     return "".join(out)
 
 
-def _has_direct_text(node):
-    return bool(" ".join(_direct_pieces(node).split()))
+def _has_direct_text(node, excluded_tags=_EXCLUDE):
+    return bool(" ".join(_direct_pieces(node, excluded_tags=excluded_tags).split()))
 
 
 def _has_block_descendant(node):
@@ -570,7 +571,7 @@ def _spine_document_media_type(archive_bytes, path):
 
 
 def _first_visible_body(root):
-    """Return ``(saw_body, body)``: the first ``<body>`` with no hidden ancestor.
+    """Return whether a body exists, the first visible body, and whether it is in head.
 
     ``get_xhtml_segments`` segments the whole document so that every visible
     body and the flow content around it are narrated in document order. This
@@ -584,17 +585,19 @@ def _first_visible_body(root):
     exist and all are hidden, the document contributes no segments.
     """
     saw_body = False
-    stack = [(root, False)]
+    stack = [(root, False, False)]
     while stack:
-        element, hidden_ancestor = stack.pop()
-        element_hidden = hidden_ancestor or _is_hidden_element(element)
-        if _local(element.tag) == 'body':
+        element, hidden_ancestor, in_head = stack.pop()
+        tag = _local(element.tag)
+        element_hidden = hidden_ancestor or tag in _EXCLUDE or _is_hidden_element(element)
+        in_head = in_head or tag == 'head'
+        if tag == 'body':
             saw_body = True
             if not element_hidden:
-                return True, element
+                return True, element, in_head
         for child in reversed(list(element)):
-            stack.append((child, element_hidden))
-    return saw_body, None
+            stack.append((child, element_hidden, in_head))
+    return saw_body, None, False
 
 
 def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML_BYTES,
@@ -605,8 +608,8 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     and any visible flow elements beside the bodies are returned in document
     order. The walk skips metadata, scripts, styles, and hidden subtrees.
     A bodyless document can keep its legacy root fragment for loose flow.
-    If the flow walk finds no segments, a visible body directly inside
-    ``head`` can supply them. The surrounding metadata stays out.
+    If the flow walk finds no segments, a visible body inside ``head`` can
+    supply them. The surrounding metadata stays out.
 
     Hidden handling is scoped by the one shared predicate
     (:func:`alexandria_alignment.html_hidden_handling_applies`): it applies
@@ -686,32 +689,33 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
             seen_ids.add(element_id)
     if _is_hidden_element(root):
         return root, [], ""
-    saw_body, body = _first_visible_body(root)
+    saw_body, body, body_in_head = _first_visible_body(root)
     if saw_body and body is None:
         # Bodies exist, but every one sits inside a hidden subtree. There is
         # no visible segment root, so there is nothing to narrate.
         return root, [], ""
     segments = []
 
-    def _emit(el):
-        text = _visible_text(el)
+    def _emit(el, excluded_tags=_EXCLUDE):
+        text = _visible_text(el, excluded_tags)
         if not text:
             return
         segments.append({"fragment": el.get('id') or None, "text": text, "element": el})
 
     def _process(el):
         tag = _local(el.tag)
-        if tag in _EXCLUDE or tag == 'head' or _is_hidden_element(el):
+        if tag in _EXCLUDE_METADATA or _is_hidden_element(el):
             return
         if tag == 'html':
             # A bodyless chapter can need the root fragment for loose text
-            # and inline elements. Keep that fallback when it adds no
-            # metadata text. Other chapters use finer-grained fragments.
-            if (el is root and not saw_body and _has_direct_text(el)
-                    and not any(_local(child.tag) == 'head'
-                                and not _is_hidden_element(child) and _visible_text(child)
-                                for child in el)):
-                _emit(el)
+            # and inline elements. Keep metadata out of the fragment text.
+            if el is root and not saw_body and _has_direct_text(el, _EXCLUDE_METADATA):
+                _emit(el, _EXCLUDE_METADATA)
+                head = el.find(f'{{{XHTML_NS}}}head')
+                if segments and head is not None and not _is_hidden_element(head):
+                    title = head.find(f'{{{XHTML_NS}}}title')
+                    if title is not None and not _is_hidden_element(title):
+                        segments[-1]["bodyless_title"] = _visible_text(title)
                 return
             for child in el:
                 _process(child)
@@ -731,8 +735,7 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
 
     try:
         _process(root)
-        if not segments and body is not None and any(
-                _local(child.tag) == 'head' and body in child for child in root):
+        if not segments and body_in_head:
             # Older books can place their only body inside a head element.
             _process(body)
     except RecursionError as error:
@@ -897,7 +900,8 @@ def _get_span_group(segment_words, first, script_words, cursor, *, carried=None,
 
 def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=None, require_full_coverage=False,
                         allow_span=False, optional_titles=None, carry=None, allow_open_end=False,
-                        source_normalizations=None, initial_consumed_normalizations=None):
+                        source_normalizations=None, initial_consumed_normalizations=None,
+                        allow_joined_title=False):
     """Map each spine segment to a contiguous chunk range or fail closed.
 
     script_entries: [{index, prepared_text, start_frame, end_frame}]
@@ -929,6 +933,10 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
     of those labels, is the chunk consumed with no highlight and the
     segment retried; a heading that is really in the text always maps
     first.
+
+    Chunk-timed exports may also map a bodyless root's title and visible
+    flow together when its title matches a navigation label and one chunk
+    contains exactly the title followed by the flow.
 
     ``allow_open_end`` lets the last span group stay open when the
     document ends inside a chunk (a chapter split across files); its rows
@@ -1046,6 +1054,12 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                 if end_candidate is not None:
                     consumed.update(used)
                     mapped_spoken = candidate_spoken
+        if end_candidate is None and allow_joined_title and (title := segment.get("bodyless_title")):
+            title_words = get_spoken_words(title)
+            labels = (optional_titles or {}).get(segment_index, ())
+            if (title_words and any(title_words == get_spoken_words(label) for label in labels)
+                    and script_words[cursor] == title_words + source_words):
+                end_candidate = cursor + 1
         if end_candidate is None:
             # A chunk runs on past this segment: the first chunk overruns
             # it, or a later chunk carries on into the next segment.
@@ -2735,7 +2749,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                                                  spine_item["path"]),
             carry=carry, allow_open_end=True,
             source_normalizations=source_normalizations,
-            initial_consumed_normalizations=consumed_normalizations)
+            initial_consumed_normalizations=consumed_normalizations,
+            allow_joined_title=aligned_rows is None)
         if not mapping:
             continue
         carry = get_open_group_carry(mapping)
