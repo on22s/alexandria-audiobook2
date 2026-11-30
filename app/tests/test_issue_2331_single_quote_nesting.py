@@ -2609,6 +2609,8 @@ class SingleQuotedSpeechTests(unittest.TestCase):
              "Who Goes There?", " The entry went under Classics."),
             ("She repeated", "Run", " to the reading list committee."),
             ("She repeated", "Run", " to the reading list" + " " * 141 + "committee."),
+            ("She said the word", "Stop", " was banned."),
+            ("She whispered the password", "Silver birch", " would expire at dawn."),
         )
         for lead, quoted, suffix in cases:
             tail = f"{lead} ‘{quoted}’{suffix}"

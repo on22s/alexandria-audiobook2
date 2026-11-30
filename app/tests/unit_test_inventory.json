@@ -8731,6 +8731,8 @@
     , "tests.test_issue_2407_pasted_recovery_quotes.AnalysisFreeQuoteGateTests.test_single_quoted_speech_without_a_nested_pair_stays_unchecked"
     , "tests.test_issue_2407_pasted_recovery_quotes.AnalysisFreeQuoteGateTests.test_the_analysis_itself_certifies_the_truthful_split"
     , "tests.test_issue_2407_pasted_recovery_quotes.AnalysisFreeQuoteGateTests.test_truthful_row_passes_both_gate_paths"
+    , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_catalog_titles_and_reported_words_keep_their_source_roles"
+    , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_edited_title_cannot_reuse_the_utterance_evidence"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_refusal_keeps_the_checkpoint_then_accepts_the_truthful_paste"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_repeated_title_cannot_borrow_later_speech_during_recovery"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_uncertain_quote_refusals_preserve_the_recovery_checkpoint"
