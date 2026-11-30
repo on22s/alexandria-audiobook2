@@ -432,6 +432,62 @@ def _walk_single_quote_openers_between(text, start, end, ambiguous, limit,
     return False
 
 
+def _record_mixed_convention_sibling(text, start, end, closer, ambiguous, memo):
+    """Record a complete other-convention candidate that nests a paired quote.
+
+    The continuing single-quoted speech can hold a closed quotation in the other
+    single-quote convention (`‘Yes’ she said, holding 'Exhibit “A”' …`). When
+    the candidate's own closer lies before the next mark of the continuing
+    convention, the candidate is either that nested quotation or a sibling
+    speech. The possessive lookahead cannot settle it, so the candidate's opener
+    is recorded and the chunk is never certified (#2446).
+
+    The caller bounds `end` at the paragraph/span limit when no later closer
+    exists, or at the later same-convention mark when it is itself
+    possessive-shaped. Both shapes certified a wrong split before #2446 while
+    the nested reading was the truthful one (`‘Yes’ she said …`).
+    """
+    if ambiguous is None:
+        return
+    key = ("mixed", start, end, closer)
+    if memo is not None and key in memo:
+        cached = memo[key]
+    else:
+        cached = None
+        from bisect import bisect_left
+        if memo is None:
+            openers = [index for index, char in enumerate(text)
+                       if char in _SINGLE_QUOTE_OPEN_CLOSE
+                       and _is_single_quote_opener(text, index)]
+        else:
+            openers = _single_quote_opener_positions(text, memo)
+        for position in openers[bisect_left(openers, start + 1):
+                                bisect_left(openers, end)]:
+            char = text[position]
+            if char == closer:
+                # The same convention's candidate is the later closer this
+                # lookahead already walked; only the other one is a sibling.
+                continue
+            own = _find_single_quote_closer(
+                text, position + 1, end,
+                _SINGLE_QUOTE_OPEN_CLOSE[char], None, memo)
+            if own != -1 and _contains_paired_quote_cached(
+                    text, position + 1, own, memo):
+                cached = position
+                break
+        if memo is not None:
+            memo[key] = cached
+    if cached is not None:
+        ambiguous.append(cached)
+
+
+def _is_possessive_shaped_closer(text, index):
+    """Is the mark at `index` an `…s’`/`…s'` that can read as a closer?"""
+    previous = text[index - 1] if index else ""
+    following = text[index + 1] if index + 1 < len(text) else ""
+    return previous.lower() == "s" and following.isspace()
+
+
 def _record_possessive_continuation(text, index, opener, limit, ambiguous=None,
                                     memo=None):
     """Is the `…s’`/`…s'` mark at `index` a possessive with a later closer?
@@ -477,7 +533,22 @@ def _walk_possessive_continuation(text, index, opener, limit, ambiguous, memo):
     later = _find_single_quote_closer(
         text, index + 1, limit, closer, ambiguous, memo)
     if later == -1:
+        # No later same-convention closer in the paragraph. A complete
+        # other-convention quotation between here and the paragraph end is the
+        # British multi-paragraph / chunk-end mixed shape: the mark can close
+        # this speech or a longer speech can continue past the paragraph. The
+        # paragraph bound is decided, so abstain instead of certifying the
+        # sibling split (#2446).
+        _record_mixed_convention_sibling(
+            text, index, limit, closer, ambiguous, memo)
         return False
+    if _is_possessive_shaped_closer(text, later):
+        # The later mark is itself an `…s’`, so a complete other-convention
+        # quotation before it has the same two readings. With no settled
+        # closer the span stays as the marks say but is never certified
+        # (#2446).
+        _record_mixed_convention_sibling(
+            text, index, later, closer, ambiguous, memo)
     if _record_single_quote_opener_between(
             text, index + 1, later, ambiguous, limit, closer, memo):
         return False
@@ -1217,7 +1288,9 @@ def _region_has_number_mark(region, token):
     return False
 
 
-def _get_allowed_nested_quote_positions(text, adopted_spans, source_text):
+def _get_allowed_nested_quote_positions(text, adopted_spans, source_text,
+                                        allow_span_substring=False,
+                                        extra_sources=()):
     """-> positions in `text` of quote marks that are content, not delimiters.
 
     A mark is allowed only where the row reproduces an adopted single-quoted
@@ -1225,6 +1298,13 @@ def _get_allowed_nested_quote_positions(text, adopted_spans, source_text):
     text, and each of that span's quote characters is allowed at the matching
     position. A row that keeps the outer delimiters, or merely repeats the same
     character elsewhere, is not covered, so `mixed_quote_region` still fires.
+
+    `allow_span_substring` also maps a row that is itself an exact substring of
+    the span content. An uncertain mixed-convention chunk can be split at an
+    earlier `…s’` closer (`‘Yes’ she said …`), so the truthful narration row is
+    only the span's suffix, not its whole content (#2446). `extra_sources`
+    names additional source texts whose exact substrings keep their quote
+    marks as content (the narration suffix past the span's wrong closer).
     """
     allowed = set()
     for _opener, content_start, content_end, _closer in adopted_spans:
@@ -1240,7 +1320,57 @@ def _get_allowed_nested_quote_positions(text, adopted_spans, source_text):
                 if source_text[position] in _QUOTE_CHARS:
                     allowed.add(offset + position - base)
             offset = text.find(content, offset + 1)
+        if not allow_span_substring:
+            continue
+        offset = content.find(text)
+        if offset == -1:
+            continue
+        for position, char in enumerate(text):
+            if (char in _QUOTE_CHARS
+                    and source_text[base + offset + position] in _QUOTE_CHARS):
+                allowed.add(position)
+    for source in extra_sources:
+        offset = source.find(text)
+        if offset == -1:
+            continue
+        for position, char in enumerate(text):
+            if char in _QUOTE_CHARS and source[offset + position] in _QUOTE_CHARS:
+                allowed.add(position)
     return allowed
+
+
+# A sentence-final `…s’`/`…s'` followed by a reporting attribution: the truthful
+# reading splits the mixed-convention span there (`‘Yes’ she said, holding
+# 'Exhibit “A”' …`). Reuses the gate's own reporting-verb table (Rule 15).
+_ATTRIBUTION_AFTER_CLOSER = re.compile(
+    rf"^\s*(?:[\w’'-]+\s+){{0,3}}{_REPORTING_VERBS}\b", re.IGNORECASE)
+
+
+def _uncertain_narration_suffixes(source_text, adopted_spans):
+    """-> the narration readings of an uncertain mixed-convention span (#2446).
+
+    An adopted span can hold an earlier `…s’` mark followed by a reporting
+    attribution (`Yes’ she said, …`). The analysis cannot settle which mark
+    closes the speech, so both readings stay open and the gate accepts the
+    narration from that mark to the end of the chunk as narration. A
+    possessive inside the speech (`The dogs’ 'game “fetch”' …`) has no
+    attribution after it and is not offered as narration.
+    """
+    suffixes = []
+    for _opener, content_start, content_end, _closer in adopted_spans:
+        content = source_text[content_start:content_end]
+        for position, char in enumerate(content):
+            if char not in _SINGLE_QUOTE_OPEN_CLOSE.values():
+                continue
+            previous = content[position - 1] if position else ""
+            following = (content[position + 1]
+                         if position + 1 < len(content) else "")
+            if not previous or previous.isspace() or not following.isspace():
+                continue
+            suffix = source_text[content_start + position + 1:].strip()
+            if suffix and _ATTRIBUTION_AFTER_CLOSER.match(suffix):
+                suffixes.append(suffix)
+    return suffixes
 
 
 def _has_quote_delimiter(text, region_texts, allowed_positions=frozenset()):
@@ -1497,6 +1627,16 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
     # Complete single-quoted speeches the analysis did not adopt (#2331
     # review 2). Only a targeted chunk reports them.
     unadopted_spans = source_analysis.get("unadopted_single_quote_spans") or []
+    if (source_analysis.get("uncertain_single_quoted_speech")
+            and adopted_spans):
+        # A mixed-convention span can hold an earlier `…s’` attribution
+        # (`‘Yes’ she said, holding 'Exhibit “A”' …`). The analysis abstains,
+        # so the gate accepts that narration reading too (#2446).
+        uncertain_suffixes = _uncertain_narration_suffixes(
+            source_text, adopted_spans)
+        outside = outside + uncertain_suffixes
+    else:
+        uncertain_suffixes = []
     # In a targeted chunk the adopted span's single-quote delimiters are real
     # delimiters. A row that keeps only the nested pair as SPOKEN and puts the
     # span's own words in NARRATOR is inside out (#2331 review 4 finding 3).
@@ -1520,10 +1660,15 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
             continue
         expected = inside if entry.get("type") == "SPOKEN" else outside
         other = outside if entry.get("type") == "SPOKEN" else inside
+        narrator_relaxed = (entry.get("type") == "NARRATOR"
+                            and bool(source_analysis.get(
+                                "uncertain_single_quoted_speech")))
         if _has_quote_delimiter(
                 text, expected + other,
-                _get_allowed_nested_quote_positions(text, adopted_spans,
-                                                   source_text)):
+                _get_allowed_nested_quote_positions(
+                    text, adopted_spans, source_text,
+                    allow_span_substring=narrator_relaxed,
+                    extra_sources=uncertain_suffixes if narrator_relaxed else ())):
             findings.append({"code": "mixed_quote_region", "entry_number": number,
                              "message": "An entry combines quote delimiters with narration or dialogue; split at the quote boundary."})
             continue
