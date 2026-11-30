@@ -400,8 +400,8 @@ def get_completion_extra_body(provider_defaults, request):
     provider_defaults = dict(provider_defaults or {})
     request_body = dict(request.get("extra_body") or {})
     for key in _SAMPLING_KEYS:
-        if (key in request and key in request_body
-                and request_body[key] == provider_defaults.get(key)):
+        if (key in request and key in request_body and key in provider_defaults
+                and request_body[key] == provider_defaults[key]):
             request_body.pop(key)
     defaults = {
         key: value for key, value in provider_defaults.items()
