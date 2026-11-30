@@ -105,6 +105,21 @@ is not in that class: `load_epub` returns the empty visible text, as it did
 before this feature, instead of raising the hidden-specific error. A book with
 no considered spine documents keeps the existing `no readable spine documents`
 refusal.
+A spine `itemref` with `linear="no"` is outside the EPUB primary reading
+order, and extraction, `load_epub` and read-aloud make that one shared decision.
+The whole document is skipped, including any prose it carries, so the script
+never holds text the read-aloud EPUB has no document for. The spine row names
+the reason `non_linear_spine_item`, and a navigation target that points at the
+skipped document carries the same reason. The attribute is read exactly as
+EPUB defines it: it defaults to `yes`, only the exact value `no` is non-linear,
+and an explicit `yes` or any other (invalid) value keeps the historic "narrate"
+outcome in every path. A non-linear entry is resolved before it is skipped, so a
+missing or ambiguous archive member still refuses with the same diagnostic as a
+linear entry. Read-aloud preserves the document's bytes in the built EPUB but
+emits no SMIL overlay for it. A script saved before this rule was shared can
+still contain that document's text; read-aloud then fails closed instead of
+placing the audio against the wrong document, and the book must be re-imported
+for the saved text to match.
 Navigation targets pointing only to
 anchors inside a hidden subtree do not resolve into visible text and do not
 insert navigation labels; they are reported with reason

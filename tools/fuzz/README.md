@@ -87,3 +87,10 @@ decode (`get_epub_xhtml_text` → `alexandria_alignment.decode_epub_markup`) and
 chapter decoding (the original `seed_01`/`seed_04`
 only exercise container/OPF handling because their generated chapters are
 absent or non-HTML).
+
+`tools/fuzz/corpus/epub_parity/` includes the #2350 regression seeds
+`regression_2350_non_nav_linear_no.bin` (a non-navigation nav-candidate spine
+document with `linear="no"`, which extraction used to narrate while
+`load_epub` skipped it) and `regression_2350_non_linear_chapter.bin` (one
+`linear="no"` story chapter, so parity mode generates the non-linear chapter
+shape).

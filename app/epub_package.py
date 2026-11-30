@@ -322,6 +322,20 @@ def is_navigation_document(properties):
     return 'nav' in _XML_WHITESPACE.split(properties or '')
 
 
+def is_linear_spine_item(itemref):
+    """Return whether an OPF spine ``itemref`` is in the primary reading order.
+
+    EPUB 3 defines ``linear`` on a spine ``itemref``: it defaults to ``yes``,
+    and only the exact value ``no`` takes the document out of the primary
+    reading order. A missing attribute, an explicit ``yes`` and any other
+    (invalid) value are all read as linear, the interpretation ``load_epub`` and
+    read-aloud already used. One rule for text extraction and read-aloud
+    (Rule 15), so a non-linear document is never narrated by one path and
+    skipped by the other.
+    """
+    return itemref.get('linear') != 'no'
+
+
 def is_html_document(media_type):
     """Return whether a manifest ``media-type`` value names an (X)HTML document.
 
