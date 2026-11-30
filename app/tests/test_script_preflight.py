@@ -12,7 +12,7 @@ from fastapi import HTTPException
 
 from alexandria_alignment import is_same_number, is_spelled_number
 from chunk_quality import validate_chunk_quality
-from dialogue_spans import spoken_spans
+from dialogue_spans import classify_german_high_marks, spoken_spans
 import generate_script
 from routers import scripts_library
 from script_preflight import (audit_script, audit_unicode_text,
@@ -24,7 +24,7 @@ from script_preflight import (audit_script, audit_unicode_text,
                               _comparison_offset_map, _comparison_text,
                               _number_spelling_digit_lines,
                               _raw_number_gap,
-                              _well_formed_quotation_span)
+                              _trusted_quotation_start)
 from script_repair import build_deterministic_repair
 from speaker_repair import apply_speaker_selections, build_speaker_review
 from content_repair import apply_content_selections, build_content_review
@@ -2247,19 +2247,18 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         body = spoken_spans(mixed, "paired_quotes")[0]
         self.assertEqual(" and left, he told them. She said ",
                          mixed[body[0]:body[1]])
-        self.assertFalse(_well_formed_quotation_span(mixed, *body))
+        self.assertIsNone(_trusted_quotation_start(mixed, *body))
         balanced = 'She said "gone away" and left, he told them.'
         balanced_body = spoken_spans(balanced, "paired_quotes")[0]
-        self.assertTrue(_well_formed_quotation_span(balanced, *balanced_body))
+        self.assertEqual(balanced_body[0], _trusted_quotation_start(balanced, *balanced_body))
         curly = 'She said \u201cgone away\u201d and left, he told them.'
         curly_body = spoken_spans(curly, "paired_quotes")[0]
-        self.assertTrue(_well_formed_quotation_span(curly, *curly_body))
+        self.assertEqual(curly_body[0], _trusted_quotation_start(curly, *curly_body))
         nested = 'She said "gone \u00abaway\u00bb" and left, he told them.'
         nested_spans = spoken_spans(nested, "paired_quotes")
         self.assertTrue(nested_spans)
         for nested_body in nested_spans:
-            self.assertTrue(
-                _well_formed_quotation_span(nested, *nested_body))
+            self.assertEqual(nested_body[0], _trusted_quotation_start(nested, *nested_body))
 
         spellings = ("She said gone away and left, he told them.",
                      "Shesaidgoneawayandleft,hetoldthem.")
@@ -2288,7 +2287,7 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                          'She said "gone away" and left, he told them. '
                          'She said "gone away" and left, he told them.')
         bogus = spoken_spans(straight_open, "paired_quotes")[0]
-        self.assertFalse(_well_formed_quotation_span(straight_open, *bogus))
+        self.assertIsNone(_trusted_quotation_start(straight_open, *bogus))
         entries = [_entry(spellings[0], "C0"), _entry(spellings[1], "C1"),
                    _entry(spellings[0], "C2")]
         self.assertEqual(
@@ -2302,40 +2301,58 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
     def test_ocr_closer_does_not_extend_a_distinct_pair_to_the_next_copy(self):
         spellings = ("She said gone away and left, he told them.",
                      "Shesaidgoneawayandleft,hetoldthem.")
-        for opener, closer in (("«", "»"), ("„", "“"), ("“", "”"), ("»", "«")):
-            damaged = f'She said {opener}gone away" and left, he told them.'
+        for opener, closer in (("«", "»"), ("„", "“"), ("„", "”"), ("“", "”"), ("»", "«")):
+            wrong_closer = "”" if opener in "«»" else "»"
+            damaged_endings = ('" and', '!" and', ' " and', '"and', ' and',
+                               f'{wrong_closer} and')
             intact = f'She said {opener}gone away{closer} and left, he told them.'
-            for copies, emissions in ((3, 2), (3, 3), (2, 3)):
-                source = " ".join([damaged] + [intact] * (copies - 1))
-                blocks = emissions > copies
-                for order in (spellings, spellings[::-1]):
-                    with self.subTest(opener=opener, copies=copies,
-                                      emissions=emissions, first=order[0]):
-                        entries = [_entry(order[i % 2], f"C{i}") for i in range(emissions)]
-                        findings = self._duplicate_findings(entries, source)
-                        if blocks:
-                            self.assertEqual(1, len(findings))
-                            self.assertEqual(copies, findings[0]["details"]["source_occurrences"])
-                            self.assertEqual(emissions, findings[0]["details"]["all_text_occurrences"])
-                        else:
-                            self.assertEqual([], findings)
-                        self.assertEqual(blocks, "source_unsupported_contained_duplicate" in
-                                         {f["code"] for f in validate_chunk_quality(
-                                             source, entries)["findings"]})
-                        self.assertEqual(blocks, "contained_source_duplicate" in
-                                         {f["code"] for f in audit_script(entries, source)["findings"]})
+            for ending in damaged_endings:
+                damaged = f'She said {opener}gone away{ending} left, he told them.'
+                for copies, emissions in ((3, 2), (3, 3), (2, 3)):
+                    for order in (spellings, spellings[::-1]):
+                        with self.subTest(pair=opener + closer, ending=ending,
+                                          copies=copies, emissions=emissions, first=order[0]):
+                            self._check_ocr_copy_claims(damaged, intact, copies, emissions, order)
 
+    def _check_ocr_copy_claims(self, damaged, intact, copies, emissions, order):
+        source = " ".join([damaged] + [intact] * (copies - 1))
+        blocks = emissions > copies
+        entries = [_entry(order[i % 2], f"C{i}") for i in range(emissions)]
+        findings = self._duplicate_findings(entries, source)
+        if blocks:
+            self.assertEqual(1, len(findings))
+            self.assertEqual(copies, findings[0]["details"]["source_occurrences"])
+            self.assertEqual(emissions, findings[0]["details"]["all_text_occurrences"])
+        else:
+            self.assertEqual([], findings)
+        self.assertEqual(blocks, "source_unsupported_contained_duplicate" in
+                         {f["code"] for f in validate_chunk_quality(source, entries)["findings"]})
+        self.assertEqual(blocks, "contained_source_duplicate" in
+                         {f["code"] for f in audit_script(entries, source)["findings"]})
+
+    def test_distinct_quote_body_preserves_nesting_and_paragraph_reopenings(self):
         controls = (
             '«Use the 6" ruler, then say «gone away» aloud.»',
             '«She said "stay here" and then said «gone away» aloud.»',
+            '«He said "I said "hi"" then «go» away»',
             '«Use the 6" ruler.\n\n«Then say gone away.»',
+            '“She said „Stay here“ and then left.”',
         )
         for source in controls:
             with self.subTest(source=source):
                 spans = spoken_spans(source, "paired_quotes")
                 self.assertTrue(spans)
-                self.assertTrue(all(_well_formed_quotation_span(source, *span)
-                                    for span in spans))
+                roles = classify_german_high_marks(source)[:2]
+                self.assertEqual([span[0] for span in spans],
+                                 [_trusted_quotation_start(source, *span, roles)
+                                  for span in spans])
+
+    def test_narrowed_ocr_span_preserves_later_adjacent_quote_boundaries(self):
+        source = '«First! «Go» «home!»'
+        bodies = [
+            source[_trusted_quotation_start(source, start, stop):stop]
+            for start, stop in spoken_spans(source, "paired_quotes")]
+        self.assertEqual(["Go", "home!"], bodies)
 
     def test_a_claim_contains_whole_quotation_bodies(self):
         """The containment rule behind both gates, case by case (#2462 r9, r10).

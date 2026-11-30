@@ -46,7 +46,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from review_startup import ReviewStartupTrace, CURRENT as REVIEW_STARTUP, read_trace, get_failure_log_path
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from speaker_identity import get_saveable_alias_graph
+from speaker_identity import get_normalized_speaker_label, get_saveable_alias_graph
 from alias_registry_apply import alias_registry_admission
 from diagnostics import redact_text
 from llm_provider import (MANUAL_DATA_DIR_ENV, manual_llm_dir, is_manual_request_owner_alive,
@@ -3864,7 +3864,8 @@ def _ensure_failed_unit_shape(checkpoint):
     if "roster" in failed:
         roster = failed["roster"]
         if not isinstance(roster, list) or any(
-                not isinstance(name, str) or not name.strip() for name in roster):
+                not isinstance(name, str) or not get_normalized_speaker_label(name)
+                for name in roster):
             _refuse_recovery_evidence()
     if "indices" in failed:
         indices = failed["indices"]
@@ -5599,7 +5600,8 @@ async def get_character_aliases():
 async def save_character_aliases(aliases: Dict[str, str]):
     """Overwrite the alias map (lets the user correct discovered nicknames before review)."""
     with alias_registry_admission(DATA_DIR):
-        cleaned = {k: v for k, v in aliases.items() if k.strip() and v.strip()}
+        cleaned = {k: v for k, v in aliases.items()
+                   if get_normalized_speaker_label(k) and get_normalized_speaker_label(v)}
         try:
             cleaned = get_saveable_alias_graph(cleaned)
         except ValueError as error:

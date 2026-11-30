@@ -10,7 +10,8 @@ from collections import Counter
 from functools import lru_cache
 from heapq import heappop, heappush
 
-from dialogue_spans import BLANK_LINE, PAIRED, is_inch_mark, spoken_spans
+from dialogue_spans import (BLANK_LINE, PAIRED, classify_german_high_marks,
+                            is_inch_mark, spoken_spans)
 from silent_word_characters import (
     SILENT_WORD_CHARACTERS, WORD_BOUNDARIES, ZERO_WIDTH_JOINER,
     ZERO_WIDTH_NON_JOINER, remove_silent_word_characters)
@@ -22,8 +23,6 @@ from alexandria_alignment import is_same_number, is_spelled_number
 
 
 _CYRILLIC_RE = re.compile(r"[\u0400-\u04ff]")
-_SELF_PAIRED_QUOTE_RE = re.compile(
-    "[" + re.escape("".join(opener for opener, closer in PAIRED if opener == closer)) + "]")
 # `\w` includes UNDERSCORE, and Project Gutenberg marks italics with it:
 # the source says "explain _myself_", so the token was "_myself_" and never
 # matched the model's "myself". 23 of the 28 public-domain novels use the
@@ -866,52 +865,51 @@ def _number_spelling_digit_lines(tokens, fusable, words, digit_index):
     return lines
 
 
-def _well_formed_quotation_span(text, start, stop):
-    """Whether the marks around one paired-quote body read as a quotation.
+def _trusted_quotation_start(text, start, stop, high_mark_roles=((), ())):
+    """Return the usable start of a parser span, or None if it has no body.
 
-    `start` and `stop` are the offsets `spoken_spans` returns, so the opening
-    mark is `text[start - 1]` and the closing mark is `text[stop]`. A distinct
-    pair must be one row of `PAIRED`. A self-paired mark (straight `"` or
-    full-width `＂`) cannot say which end opens, so its shape decides: the
-    opening mark is not glued to a word on its left, and the closing mark is
-    followed by a word boundary. A normal balanced or nested quotation
-    satisfies both tests; a continued speech that re-opens at a paragraph and
-    ends with a space before its closer still does, because only the mark's
-    neighbours are read.
-
-    An OCR closer can also leave a distinct pair open (`«gone away"`). If an
-    orphan straight closer is followed by a second outer opener in the same
-    paragraph, the selected closing mark belongs to the later copy. The
-    duplicate gate skips that span. Shared parser behavior is tracked in #2507.
+    Self-paired marks need the shape of an opener and closer at the two ends.
+    With distinct marks, a same-paragraph opener followed by the only closer
+    can belong to a later quotation after an unclosed one. Keep the later
+    body, which preserves its boundary for duplicate claims. An additional
+    closer before the next opener supports nesting. A paragraph reopening
+    can continue the earlier speech. This check is local to the duplicate
+    gate. The parser's other callers are tracked in #2507.
     """
     if start <= 0 or stop >= len(text):
-        return False
+        return None
     opener = text[start - 1]
     closer = text[stop]
     if (opener, closer) not in PAIRED:
-        return False
+        return None
     if opener == closer:
         before = text[start - 2] if start >= 2 else "\n"
         after = text[stop + 1] if stop + 1 < len(text) else "\n"
-        return not before.isalnum() and not after.isalnum()
+        return start if not before.isalnum() and not after.isalnum() else None
 
-    next_opener = text.find(opener, start, stop)
-    if next_opener == -1 or BLANK_LINE.search(text, start, next_opener):
-        # A continued paragraph can repeat the opening mark.
-        return True
-    open_marks = set()
-    for match in _SELF_PAIRED_QUOTE_RE.finditer(text, start, next_opener):
-        mark, position = match.group(), match.start()
-        inside = mark in open_marks
-        if is_inch_mark(text, position, mark, inside):
-            continue
-        if inside:
-            open_marks.remove(mark)
-        elif text[position - 1].isalnum() and not text[position + 1].isalnum():
-            return False
-        else:
-            open_marks.add(mark)
-    return True
+    high_closers, high_openers = high_mark_roles
+    body_start = previous_opening = start
+    position = text.find(opener, start, stop)
+    while position != -1:
+        if position not in high_closers:
+            if not BLANK_LINE.search(text, previous_opening, position):
+                body_start = position + 1
+            previous_opening = position + 1
+        position = text.find(opener, position + 1, stop)
+    if body_start == start:
+        return start
+
+    next_opening = text.find(opener, stop + 1)
+    while next_opening in high_closers:
+        next_opening = text.find(opener, next_opening + 1)
+    limit = len(text) if next_opening == -1 else next_opening
+    extra_closer = text.find(closer, stop + 1, limit)
+    while extra_closer != -1:
+        if (extra_closer not in high_openers
+                and not is_inch_mark(text, extra_closer, closer, True, opener=opener)):
+            return start
+        extra_closer = text.find(closer, extra_closer + 1, limit)
+    return body_start if body_start < stop else None
 
 
 def _claim_crosses_source_boundary(span_start, span_stop, hard_boundaries,
@@ -1260,18 +1258,18 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         token_spans = matcher.source_token_spans
         starts = [start for start, _stop in token_spans]
         ends = [stop for _start, stop in token_spans]
-        # The quotation bodies are used as hard units below, so a body the
-        # parity paired across narration (a mismatched OCR quote pair) must not
-        # become one: it owns no quoted words and would reject the faithful
-        # claims that cross it (#2462 review 10 F2). `_well_formed_quotation_span`
-        # keeps every balanced and nested pair and drops only a body whose own
-        # marks are not a quotation.
-        quotation_spans = [
-            (span_start, span_stop)
-            for span_start, span_stop in spoken_spans(source_text, "paired_quotes")
-            if _well_formed_quotation_span(source_text, span_start, span_stop)]
+        # German closing high marks share a glyph with English opening marks.
+        # Use the same roles as the parser when checking for a repeated opener.
+        high_mark_roles = (classify_german_high_marks(source_text)[:2]
+                           if "„" in source_text else ((), ()))
+        quotation_spans = []
         ranges = []
-        for span_start, span_stop in quotation_spans:
+        for parsed_start, span_stop in spoken_spans(source_text, "paired_quotes"):
+            span_start = _trusted_quotation_start(
+                source_text, parsed_start, span_stop, high_mark_roles)
+            if span_start is None:
+                continue
+            quotation_spans.append((span_start, span_stop))
             low = bisect_left(positions, span_start)
             if low >= len(positions) or positions[low] != span_start:
                 continue

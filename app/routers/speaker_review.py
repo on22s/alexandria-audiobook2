@@ -19,7 +19,7 @@ from config_settings import load_app_config
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
 from lmstudio_settings import get_active_llm_config
 from routers.scripts_library import _build_saved_scripts_list, _require_saved_book_name
-from speaker_identity import get_validated_alias_graph
+from speaker_identity import get_alias_identity_review_rows, get_validated_alias_graph
 from alias_registry_apply import alias_task_lease
 from speaker_review import (SCHEMA, SOURCE_REVISION, PROMPT, MODES, MAX_PAIRS, MAX_ATTEMPTS,
     WARNING, digest, validate_entries, get_checkpoint_prefix, get_candidates,
@@ -193,6 +193,10 @@ def _capture_locked(selection):
     candidates = admitted
     aliases_raw = _read_bytes(core.CHARACTER_ALIASES_PATH, missing=True)
     aliases = get_validated_alias_graph(json.loads(aliases_raw) if aliases_raw is not None else {})
+    # An old registry whose accent spellings now fold to one identity stays
+    # readable (main's graph behaviour); show the redundant edge as a review
+    # row instead of silently hiding the fold (L2 of #2464).
+    alias_identity_review = get_alias_identity_review_rows(aliases)
     input_raw = (_read_bytes(state['input_file_path'], missing=True)
                  if isinstance(state.get('input_file_path'), str) and state['input_file_path'] else None)
     provenance = {'schema': SCHEMA, 'source_revision': SOURCE_REVISION,
@@ -211,6 +215,7 @@ def _capture_locked(selection):
         'candidates': [{**candidate, 'can_apply': False,
                         'apply_refusal': 'Both review modes must first agree'} for candidate in candidates],
         'skipped': skipped[:500], 'skipped_count': len(skipped),
+        'alias_identity_review': alias_identity_review,
         'call_count': len(candidates) * len(MODES), 'profile': public_profile, 'limits': LIMITS,
         'entries': len(prediction), 'total': len(source),
         'source_alignment': ('frozen generation text/type' if selection['source'] == 'checkpoint' or

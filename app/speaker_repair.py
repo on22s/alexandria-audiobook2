@@ -3,6 +3,7 @@
 import copy
 
 from script_preflight import is_possible_misattributed_narration
+from speaker_identity import get_normalized_speaker_label
 
 
 def build_speaker_review(entries):
@@ -45,7 +46,7 @@ def apply_speaker_selections(entries, selections):
         new_speaker = str(selection["new_speaker"] or "").strip()
         if current != expected:
             raise ValueError(f"Entry {number} speaker changed from the previewed value.")
-        if not new_speaker:
+        if not get_normalized_speaker_label(new_speaker):
             raise ValueError(f"Entry {number} needs a non-empty new speaker.")
         if new_speaker == current:
             continue
