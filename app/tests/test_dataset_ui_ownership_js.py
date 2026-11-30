@@ -1,15 +1,95 @@
 """Exercise delayed Dataset Builder callbacks with actual frontend functions."""
 
+import os
 from pathlib import Path
 import subprocess
+import tempfile
+import threading
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 
 SOURCE = Path(__file__).resolve().parent.parent / "static/js/app-workbench.js"
 
 
+class _NeverStartingNode:
+    """A Node process that never reaches the scenario's startup handshake."""
+
+    def __init__(self, argv, **kwargs):
+        self.returncode = None
+
+    def poll(self):
+        return None
+
+    def kill(self):
+        self.returncode = -9
+
+    def communicate(self, timeout=None):
+        return '', 'PHASE 0.5 setup\n'
+
+
+class _DelayedStartNode:
+    """A Node process whose startup outlasts the scenario operation bound."""
+
+    def __init__(self, argv, **kwargs):
+        self.ready = Path(kwargs['env']['AA2_SCENARIO_READY'])
+        self.returncode = None
+        self._timer = threading.Timer(0.3, self._start)
+        self._timer.start()
+
+    def _start(self):
+        self.ready.write_text('')
+        self.returncode = 0
+
+    def poll(self):
+        return self.returncode
+
+    def kill(self):
+        self.returncode = -9
+
+    def communicate(self, timeout=None):
+        return '', 'PHASE 0.3 scenario-start\n'
+
+
+def _node_phase_trace(trace, *, started=False):
+    if isinstance(trace, bytes):
+        trace = trace.decode('utf-8', errors='replace')
+    return trace or ('No Node phase trace available after the scenario started.' if started
+                     else 'No Node phase marker received (process startup/setup).')
+
+
+def _kill_and_collect(process, *, drain_timeout=5):
+    """Kill Node and return its phase trace without waiting on a surviving child.
+
+    A killed process normally closes its pipes at once. A grandchild that
+    inherited them can keep communicate() blocked forever, so drain under a
+    bound. Keep the partial trace when the platform includes it in the timeout.
+    """
+    process.kill()
+    try:
+        _, trace = process.communicate(timeout=drain_timeout)
+    except subprocess.TimeoutExpired as error:
+        trace = error.stderr if error.stderr is not None else error.output
+    return trace
+
+
+def _await_node_scenario_start(process, ready, *, startup_timeout):
+    deadline = time.monotonic() + startup_timeout
+    while not ready.exists():
+        if process.poll() is not None:
+            return
+        if time.monotonic() >= deadline:
+            trace = _kill_and_collect(process)
+            raise AssertionError(
+                f'Node scenario did not start within {startup_timeout}s; phase trace:\n'
+                + _node_phase_trace(trace))
+        time.sleep(0.02)
+
+
 class DatasetUiOwnershipJsTests(unittest.TestCase):
+    # Other modules borrow run_scenario as an unbound method; the startup helpers
+    # stay module-level so they do not depend on this class's type.
     def test_project_switch_cannot_publish_old_rows_or_metadata_while_destination_loads(self):
         self.run_scenario(r'''
 let finished=false;process.on('beforeExit',()=>assert(finished,'switch assertions must finish'));const warnings=[];context.showToast=(...args)=>warnings.push(args);
@@ -676,15 +756,75 @@ const retainedText=text;run("dsbCurrentProject='Other';");tick(['old owner']);as
             self.run_scenario("setScenarioPhase('unfinished-await'); await new Promise(() => {});")
 
     def test_scenario_timeout_reports_the_last_phase(self):
-        error = subprocess.TimeoutExpired('node', 20, stderr=b'PHASE 1.0 held-response\n')
-        with patch.object(subprocess, 'run', side_effect=error):
-            with self.assertRaisesRegex(AssertionError, 'held-response'):
-                self.run_scenario('')
+        with self.assertRaisesRegex(AssertionError, 'held-response'):
+            self.run_scenario(
+                "setScenarioPhase('held-response'); setInterval(() => {}, 1000); await new Promise(() => {});",
+                timeout=1)
 
-    def run_scenario(self, scenario, *, timeout=20):
+    def test_scenario_startup_is_bounded_separately_from_the_scenario(self):
+        with patch.object(subprocess, 'Popen', _NeverStartingNode):
+            with self.assertRaisesRegex(
+                    AssertionError, r'(?s)did not start within 0.05s.*PHASE 0.5 setup'):
+                self.run_scenario('', startup_timeout=0.05)
+
+    def test_scenario_startup_allowance_is_not_spent_on_the_scenario_bound(self):
+        # A cold Windows spawn can outlast the scenario's 20s operation bound.
+        # Model that cost as startup: the scenario itself must still get its own
+        # 0.05s before it is killed, so this must complete instead of timing out.
+        with patch.object(subprocess, 'Popen', _DelayedStartNode):
+            self.run_scenario('', timeout=0.05, startup_timeout=5)
+
+    def test_scenario_timeout_kills_node_and_bounds_pipe_drain(self):
+        for stderr, expected in (
+            (b'PHASE 0.1 scenario-start\n', 'PHASE 0.1 scenario-start'),
+            (None, 'No Node phase trace available after the scenario started.'),
+        ):
+            process = Mock()
+            process.communicate.side_effect = [
+                subprocess.TimeoutExpired('node', 1),
+                subprocess.TimeoutExpired('node', 5, stderr=stderr),
+            ]
+
+            def start_node(*args, **kwargs):
+                Path(kwargs['env']['AA2_SCENARIO_READY']).touch()
+                return process
+
+            with self.subTest(stderr=stderr), patch.object(
+                    subprocess, 'Popen', side_effect=start_node):
+                with self.assertRaisesRegex(
+                        AssertionError, rf'(?s)timed out after 1s.*{expected}'):
+                    self.run_scenario('', timeout=1)
+                self.assertEqual([call.communicate(timeout=1), call.kill(),
+                                  call.communicate(timeout=5)], process.mock_calls)
+
+    def test_node_exit_before_the_handshake_fails_even_with_status_zero(self):
+        for exit_code, trace, expected in (
+            (0, '', r'(?s)exited before the scenario started.*No Node phase marker'),
+            (3, 'node could not launch', 'node could not launch'),
+        ):
+            process = Mock(returncode=exit_code)
+            process.poll.return_value = exit_code
+            process.communicate.return_value = ('', trace)
+            with self.subTest(exit_code=exit_code), patch.object(
+                    subprocess, 'Popen', return_value=process):
+                with self.assertRaisesRegex(AssertionError, expected):
+                    self.run_scenario('')
+                process.kill.assert_not_called()
+
+    def run_scenario(self, scenario, *, timeout=20, startup_timeout=60):
+        # CONDITION THE SCENARIO, NOT THE SPAWN. #2412: both held-save scenarios
+        # timed out at exactly 20s on windows-portability with "No Node phase
+        # marker received (process startup/setup)", then the third scenario in
+        # this module passed in four seconds. Node had not executed its first
+        # statement, so a cold Windows spawn, not the scenario, consumed the
+        # budget. The startup handshake is bounded separately (and generously,
+        # like start_adapter_fixture_process in test_support); the scenario body
+        # keeps its original operation bound so a genuinely stuck scenario still
+        # fails there. Node writes the ready file at scenario-start.
         setup = r'''
 const assert = require('assert');
 const scenarioStarted = performance.now();
+const scenarioReadyFile = process.env.AA2_SCENARIO_READY || '';
 let scenarioPhase = 'setup';
 function setScenarioPhase(name) {
     scenarioPhase = name;
@@ -763,21 +903,29 @@ process.on('beforeExit', () => {
 });
 (async () => {
 setScenarioPhase('scenario-start');
+if (scenarioReadyFile) fs.writeFileSync(scenarioReadyFile, '');
 ''' + scenario + r'''
 scenarioCompleted = true;
 setScenarioPhase('scenario-complete');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 '''
-        try:
-            result = subprocess.run(["node", "-e", script, str(SOURCE), str(SOURCE.with_name("app-core.js"))],
-                                    capture_output=True, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired as error:
-            trace = error.stderr or ''
-            if isinstance(trace, bytes):
-                trace = trace.decode('utf-8', errors='replace')
-            trace = trace or 'No Node phase marker received (process startup/setup).'
-            raise self.failureException(f'Node scenario timed out after {timeout}s; phase trace:\n{trace}') from None
-        self.assertEqual(0, result.returncode, result.stderr)
+        with tempfile.TemporaryDirectory() as ready_root:
+            ready = Path(ready_root) / 'scenario-start'
+            process = subprocess.Popen(
+                ["node", "-e", script, str(SOURCE), str(SOURCE.with_name("app-core.js"))],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                env={**os.environ, 'AA2_SCENARIO_READY': str(ready)})
+            _await_node_scenario_start(process, ready, startup_timeout=startup_timeout)
+            try:
+                _, trace = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as error:
+                trace = _kill_and_collect(process) or error.stderr
+                raise self.failureException(
+                    f'Node scenario timed out after {timeout}s; phase trace:\n'
+                    + _node_phase_trace(trace, started=ready.exists())) from None
+            self.assertEqual(0, process.returncode, trace)
+            self.assertTrue(ready.exists(), 'Node exited before the scenario started.\n'
+                            + _node_phase_trace(trace))
 
     def test_debounced_metadata_and_rows_stay_with_originating_project(self):
         self.run_scenario(r'''
