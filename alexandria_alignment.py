@@ -1041,7 +1041,7 @@ def _normalize_xml_declaration_to_utf8(text: str) -> str:
     return _XML_DECL_ENCODING_RE.sub(r'\1utf-8\3', text, count=1)
 
 
-def encode_epub_markup_as_utf8(text: str) -> bytes:
+def encode_epub_markup_as_utf8(text: str, *, preserve_declaration_limit=False) -> bytes:
     """Encode decoded EPUB markup as UTF-8 with a matching XML declaration.
 
     ``decode_epub_markup`` returns a chapter's own text and leaves the XML
@@ -1051,8 +1051,20 @@ def encode_epub_markup_as_utf8(text: str) -> bytes:
     re-encode it: otherwise the parser decodes UTF-8 bytes as the old codec.
     One normaliser serves both (Rule 15); this changes only the declaration,
     never document text.
+
+    Retained export validates the original declaration before decoding.
+    With ``preserve_declaration_limit``, compact XML declaration whitespace
+    if rewriting a short encoding name would push it past the byte limit.
     """
-    return _normalize_xml_declaration_to_utf8(text).encode('utf-8')
+    text = _normalize_xml_declaration_to_utf8(text)
+    if preserve_declaration_limit and len(text) > EPUB_XML_DECL_MAX_BYTES:
+        # A validated declaration is ASCII and grows by at most the length of
+        # the replacement name. The decoded body is outside this window.
+        prolog = text[:EPUB_XML_DECL_MAX_BYTES + len('utf-8')]
+        end, _unterminated = _find_epub_xml_declaration_span(prolog)
+        if end is not None and end > EPUB_XML_DECL_MAX_BYTES:
+            text = re.sub(r'[ \t\r\n]+', ' ', prolog[:end]) + text[end:]
+    return text.encode('utf-8')
 
 
 def _utf8_markup(visible: str) -> bytes:

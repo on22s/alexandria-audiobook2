@@ -6507,6 +6507,7 @@
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_retained_declarations_conflicting_with_byte_encoding_keep_refusal"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_retained_literal_replacement_character_survives"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_retained_transport_normalization_preserves_original_decoding"
+    , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_short_declared_encoding_can_be_rewritten_at_the_byte_limit"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_undecodable_auxiliary_bytes_are_not_replaced"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_unreadable_auxiliary_xhtml_keeps_the_output_refusal"
     , "tests.test_epub_readaloud.UnknownDeclaredEncodingReaderTests.test_a_utf8_bom_does_not_hide_a_padded_declaration"

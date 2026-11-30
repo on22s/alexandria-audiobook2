@@ -1251,7 +1251,8 @@ def _normalize_retained_xhtml(raw, path):
     """
     try:
         return encode_epub_markup_as_utf8(
-            decode_epub_markup(raw, resource=path, errors='strict'))
+            decode_epub_markup(raw, resource=path, errors='strict'),
+            preserve_declaration_limit=True)
     except ValueError:
         return raw
 
@@ -2251,6 +2252,7 @@ def validate_epub_readaloud(archive_bytes):
         if nav_root is None:
             raise ValueError("Built EPUB nav document is not an XHTML manifest item.")
         toc_links = 0
+        toc_entries = 0
         toc_found = False
         for el in nav_root.iter():
             if _local(el.tag) == 'nav' and (
@@ -2269,6 +2271,8 @@ def validate_epub_readaloud(archive_bytes):
                         if target not in names:
                             raise ValueError(f"Built EPUB nav link is unresolved: {href}")
                         toc_links += 1
+                        if ''.join(a.itertext()).strip():
+                            toc_entries += 1
         if not toc_found:
             raise ValueError("Built EPUB nav document has no epub:type toc nav element.")
         if not toc_links:
@@ -2401,7 +2405,8 @@ def validate_epub_readaloud(archive_bytes):
                 continue
             if cur[1] < prev[2]:
                 raise ValueError("Built EPUB SMIL clips overlap across documents.")
-        return {"smil_files": len(smil_paths), "files": len(names)}
+        return {"smil_files": len(smil_paths), "files": len(names),
+                "toc_entries": toc_entries}
 
 
 def _fresh_id(by_id, base):
@@ -2875,7 +2880,6 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     # Nav: preserve an existing EPUB 3 nav; otherwise generate from NCX.
     nav_items = [item for item in manifest_el.findall(namespace + 'item')
                  if is_navigation_document(item.get('properties'))]
-    generated_toc_count = None
     if len(nav_items) == 0:
         points = get_ncx_points(
             retained_epub_bytes, manifest, opf_path)
@@ -2920,8 +2924,6 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
         ET.SubElement(manifest_el, namespace + 'item',
                       {'id': nav_id, 'href': _relative_to_opf(nav_path, base_dir),
                        'media-type': XHTML_MEDIA_TYPE, 'properties': 'nav'})
-        generated_toc_count = sum(1 for _ in html.iter()
-                                  if _local(_.tag) == 'a')
     elif len(nav_items) != 1:
         raise ValueError("Retained EPUB must declare exactly one nav item.")
     for record in smil_records:
@@ -3030,7 +3032,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 # large member is never materialized in memory. No new
                 # asset-size cap is invented; bytes are preserved.
                 retained_stream.append(info.filename)
-    if generated_toc_count is None and len(nav_items) == 1:
+    if len(nav_items) == 1:
         nav_item_info = manifest.get(nav_items[0].get('id'))
         if nav_item_info and nav_item_info["path"] in output_members:
             output_members[nav_item_info["path"]] = _repair_recovered_nav_links(
@@ -3065,7 +3067,6 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                         source, out, name, cancel_check=cancel_check)
     epub_bytes = buffer.getvalue()
     validation = validate_epub_readaloud(epub_bytes)
-    toc_entries = generated_toc_count if generated_toc_count is not None else len(meta["toc"])
     report = {"source_sha256": hashlib.sha256(retained_epub_bytes).hexdigest(),
               "audio_sha256": hashlib.sha256(audio_bytes).hexdigest(),
               "audio_filename": audio_path_in_epub,
@@ -3073,7 +3074,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
               "smil_files": validation["smil_files"],
               "skipped_spine_items": skipped_spine_items,
               "title": meta["title"], "author": meta["author"], "language": meta["language"],
-              "toc_entries": toc_entries,
+              "toc_entries": validation["toc_entries"],
               "bytes": len(epub_bytes)}
     return epub_bytes, report
 

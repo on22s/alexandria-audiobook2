@@ -687,6 +687,7 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
         raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml', nav)
         built, report = self._build(raw)
         self.assertEqual(2, report['spine_documents'])
+        self.assertEqual(2, report['toc_entries'])
         self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
         with zipfile.ZipFile(io.BytesIO(built)) as archive:
             output = archive.read('OEBPS/nav.xhtml')
@@ -790,6 +791,31 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(built)) as archive:
             self.assertEqual(start + padding + b'encoding="utf-8"?>' + body,
                              archive.read('OEBPS/aux.xhtml'))
+
+    def test_short_declared_encoding_can_be_rewritten_at_the_byte_limit(self):
+        raw = _with_retained_pages(_make_source_epub(), 'utf-8')
+        start = b'<?xml version="1.0"'
+        limit = alignment.EPUB_XML_DECL_MAX_BYTES
+        for member in ('OEBPS/aux.xhtml', 'OEBPS/nav.xhtml'):
+            links = ('<nav epub:type="toc"><ol><li><a href="ch1.xhtml">Open</a>'
+                     '</li></ol></nav>' if member.endswith('/nav.xhtml') else '')
+            body = ('<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml" '
+                    'xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                    f'{links}<p>Café.</p></body></html>')
+            for declared, codec in (('L1', 'latin-1'), ('X', 'utf-8')):
+                end = f' encoding="{declared}" standalone="yes"?>'.encode('ascii')
+                padding = b' ' * (limit - len(start) - len(end))
+                with self.subTest(member=member, declared=declared):
+                    payload = start + padding + end + body.encode(codec)
+                    built, _ = self._build(_put_member(raw, member, payload))
+                    with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                        self.assertEqual(
+                            b'<?xml version="1.0" encoding="utf-8" standalone="yes"?>'
+                            + body.encode('utf-8'),
+                            archive.read(member))
+                    oversized = start + b' ' + padding + end + body.encode(codec)
+                    with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
+                        self._build(_put_member(raw, member, oversized))
 
     def test_retained_declarations_conflicting_with_byte_encoding_keep_refusal(self):
         raw = _with_retained_pages(_make_source_epub(), 'utf-8')
