@@ -15452,6 +15452,7 @@
   , "test_saved_script_retained_epub": [
     "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_active_binding_path_drift_withholds_the_reupload_and_route_refuses"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_active_script_io_error_stops_upload_before_changing_progress"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_active_script_requires_both_published_proofs_to_reattach"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_active_selection_drift_withholds_the_reupload_and_route_refuses"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_active_selection_reads_poll_cancellation"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_binding_canonical_with_wrong_bytes_still_scans_for_the_match"
@@ -15471,6 +15472,7 @@
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_message_builder_uses_the_active_script_digest_like_the_upload_route"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_missing_active_binding_keeps_the_route_refusal_but_still_locates"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_missing_or_damaged_active_script_names_the_script_in_guidance"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_missing_or_malformed_active_state_withholds_reupload"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_missing_retained_bytes_with_a_verified_binding_offers_the_reupload"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_missing_retained_bytes_without_a_binding_offers_only_the_restore"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_old_save_without_companions_offers_only_the_restore"

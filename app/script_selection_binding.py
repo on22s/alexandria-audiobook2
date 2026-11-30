@@ -587,7 +587,7 @@ def get_active_reattachment_digest(data_dir, saved_script_path, *, cancel_check=
     from book_state_transaction import get_book_operation_token
 
     try:
-        state = _read_selection_state(data_dir, required=False, cancel_check=cancel_check)
+        state = _read_selection_state(data_dir, required=True, cancel_check=cancel_check)
     except (OSError, ValueError) as error:
         raise SavedSourceResolutionError(
             'unverifiable_state', 'Active selection state cannot be verified.') from error

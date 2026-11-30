@@ -445,6 +445,59 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                 self.assertFalse((root / "chunks.json").exists())
                 self.assertEqual(1, len(list(root.glob("chunks.json.stale-*"))))
 
+    def test_missing_or_malformed_active_state_withholds_reupload(self):
+        for contents in (None, b"{"):
+            with self.subTest(contents=contents), self.fixture() as (root, api, epub_bytes):
+                self.upload_and_load(api, root, epub_bytes)
+                self.bind_saved_script(root)
+                state_file = root / "state.json"
+                saved = json.loads(state_file.read_text())["input_file_path"]
+                if contents is None:
+                    state_file.unlink()
+                else:
+                    state_file.write_bytes(contents)
+                self.only_retained_upload(root).unlink()
+
+                origin, state, missing = readalong_export._saved_book_origin_state(
+                    str(root), saved)
+                self.assertIsNotNone(origin)
+                self.assertEqual(("active_unverifiable_state", False), (state, missing))
+                message = readalong_export._retained_epub_missing_message(
+                    saved, str(core.UPLOADS_DIR), state, source_file_missing=missing)
+                self.assertIn("selection state cannot be verified", message)
+                self.assertNotIn("re-upload the byte-identical EPUB", message)
+
+    def test_active_script_requires_both_published_proofs_to_reattach(self):
+        from script_selection_binding import BINDING_NAME
+
+        for changed in ("bytes", "entries"):
+            with self.subTest(changed=changed), self.fixture() as (root, api, epub_bytes):
+                self.upload_and_load(api, root, epub_bytes)
+                self.bind_saved_script(root)
+                self.render_chunks(root)
+                state_file = root / "state.json"
+                saved = json.loads(state_file.read_text())["input_file_path"]
+                if changed == "bytes":
+                    # Formatting changes the byte digest without changing entries.
+                    script = root / "annotated_script.json"
+                    script.write_bytes(script.read_bytes() + b"\n")
+                else:
+                    # Stale entry proof with the published script bytes untouched.
+                    binding_file = root / BINDING_NAME
+                    binding = json.loads(binding_file.read_text())
+                    binding["published_entries_sha256"] = "0" * 64
+                    binding_file.write_text(json.dumps(binding))
+                self.only_retained_upload(root).unlink()
+
+                self.assertEqual(
+                    ("active_changed_script", False),
+                    readalong_export._saved_book_reattachment_state(str(root), saved))
+                response = self.post_upload(api, "Synthetic.epub", epub_bytes,
+                                            select_active=True)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertTrue(json.loads(state_file.read_text())["script_selection_pending"])
+                self.assertFalse((root / "chunks.json").exists())
+
     def test_missing_or_damaged_active_script_names_the_script_in_guidance(self):
         cases = (
             (None, "active_missing_script", "has no published script"),
