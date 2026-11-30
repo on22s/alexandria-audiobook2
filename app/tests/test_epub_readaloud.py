@@ -1,4 +1,5 @@
 """AA2 EPUB 3 read-aloud (#1779) — source-preserving SMIL, fail-closed mapping."""
+import codecs
 import io
 import zipfile
 import unittest
@@ -737,6 +738,8 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
                 b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Appendix.'
                 b'</p></body></html>')
         start = b'<?xml version="1.0" encoding="'
+        oversized = start + b'X' * (
+            alignment.EPUB_XML_DECL_MAX_BYTES + 1 - len(start) - 3) + b'"?>' + body
         declarations = (
             ('invalid encoding syntax', start + b'utf 8"?>' + body),
             ('NUL in encoding', start + b'utf\x00-8"?>' + body),
@@ -744,8 +747,11 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
             ('unrelated invalid byte', start + b'Unknown-Synthetic" extra="\xff"?>' + body),
             ('malformed declaration with UTF-8 BOM',
              b'\xef\xbb\xbf' + start + b'utf 8"?>' + body),
-            ('over the byte limit', start + b'X' * (
-                alignment.EPUB_XML_DECL_MAX_BYTES + 1 - len(start) - 3) + b'"?>' + body),
+            ('over the byte limit', oversized),
+            ('invalid encoding after two UTF-8 BOMs',
+             codecs.BOM_UTF8 * 2 + start + b'utf 8"?>' + body),
+            ('oversized declaration after two UTF-8 BOMs',
+             codecs.BOM_UTF8 * 2 + oversized),
         )
         for case, payload in declarations:
             with self.subTest(case=case):
@@ -755,6 +761,13 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
         utf16 = (start + b'utf 16"?>' + body).decode('ascii').encode('utf-16')
         with self.assertRaisesRegex(ValueError, 'EPUB resource is not well-formed'):
             self._build(_put_member(raw, 'OEBPS/aux.xhtml', utf16))
+        malformed = (start + b'utf 8"?>' + body).decode('ascii')
+        for encoding, bom in (('utf-16-le', codecs.BOM_UTF16_LE),
+                              ('utf-16-be', codecs.BOM_UTF16_BE)):
+            with self.subTest(case='invalid encoding after two BOMs', encoding=encoding):
+                payload = bom * 2 + malformed.encode(encoding)
+                with self.assertRaisesRegex(ValueError, 'EPUB resource is not well-formed'):
+                    self._build(_put_member(raw, 'OEBPS/aux.xhtml', payload))
 
     def test_retained_declaration_at_the_read_limit_can_be_normalized(self):
         raw = _with_retained_pages(_make_source_epub(), 'utf-8')
@@ -782,7 +795,9 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
         for label, payload, usable in (
                 ('unusable declaration', auxiliary.replace(b'"utf-8"', b'"bogus"', 1), False),
                 ('uppercase declaration without BOM', uppercase, True),
-                ('UTF-8 BOM and uppercase declaration', b'\xef\xbb\xbf' + uppercase, True)):
+                ('UTF-8 BOM and uppercase declaration', codecs.BOM_UTF8 + uppercase, True),
+                ('single UTF-16 BOM', auxiliary.decode('utf-8').replace(
+                    'encoding="utf-8"', 'encoding="utf-16"', 1).encode('utf-16'), True)):
             with self.subTest(case=label):
                 _, declared_usable = alignment._read_epub_markup(payload, errors='strict')
                 self.assertIs(usable, declared_usable)

@@ -404,6 +404,11 @@ def get_epub_declared_encoding(raw):
 
 def _check_retained_epub_xml_declaration(raw):
     """Check the original declaration before normalizing its encoding."""
+    # Decoding consumes the first BOM. Refuse a second one before the
+    # normalizer can remove it and expose an unchecked declaration.
+    if raw.startswith((codecs.BOM_UTF8 * 2, codecs.BOM_UTF16_LE * 2,
+                       codecs.BOM_UTF16_BE * 2)):
+        raise ValueError('Duplicate XML byte order mark')
     declaration, unterminated = _read_epub_xml_declaration(raw)
     if unterminated:
         raise ValueError('XML declaration does not end within the read limit')
