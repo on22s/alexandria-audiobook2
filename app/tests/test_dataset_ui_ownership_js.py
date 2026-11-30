@@ -778,8 +778,8 @@ const retainedText=text;run("dsbCurrentProject='Other';");tick(['old owner']);as
         for original_stderr, drain_stderr, expected in (
             (None, b'PHASE 0.1 scenario-start\n', 'PHASE 0.1 scenario-start'),
             (None, None, 'No Node phase trace available after the scenario started.'),
-            # The drain cannot supply a trace, so the timed-out scenario's own
-            # stderr must survive instead of the startup/setup placeholder.
+            # Model a drain timeout that carries no stderr to pin the fallback
+            # to the original timeout's trace.
             (b'PHASE 0.2 original-timeout\n', None, 'PHASE 0.2 original-timeout'),
         ):
             process = Mock()
