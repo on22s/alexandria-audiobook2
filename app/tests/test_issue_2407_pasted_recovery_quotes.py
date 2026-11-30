@@ -183,6 +183,10 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("Anna, Ben and Cara added", "The Odyssey", " and left.", "SPOKEN"),
                 ("Anna, Ben and Cara added", "The Odyssey", ", and left.", "SPOKEN"),
                 ("Anna, Ben, and Cara added", "The Odyssey", "; and left.", "SPOKEN"),
+                ("She added", "The Odyssey.", "", "SPOKEN"),
+                ("The woman added", "The Odyssey", " silently to the catalog.", "SPOKEN"),
+                ("She added", "The Odyssey", ", he said, to her reading list.", "SPOKEN"),
+                ("She added\n", "The Odyssey", " to her reading list.", "SPOKEN"),
                 ("Their job was to enter titles into the catalog. She added",
                  "The Odyssey", " and filed the entry under Classics.", "SPOKEN"),
                 ("Their job was to enter titles into the catalog. Anna and Ben added",
@@ -207,8 +211,9 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                         rows.extend((
                             {"type": "NARRATOR", "text": f"{narration} {lead}"},
                             {"type": "SPOKEN", "text": quote},
-                            {"type": "NARRATOR", "text": suffix.strip()},
                         ))
+                        if suffix.strip():
+                            rows.append({"type": "NARRATOR", "text": suffix.strip()})
                     else:
                         rows.append({"type": "NARRATOR", "text": f"{narration} {tail}"})
                     refused = script.apply_manual_recovery(
@@ -217,6 +222,26 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                     self.assertEqual(before, harness.snapshot())
                 finally:
                     harness.close()
+
+    def test_repeated_title_cannot_borrow_later_speech_during_recovery(self):
+        narration = "she said, displaying 'card “North”' to the guides’ faces."
+        lead = f"{narration} She entered the title"
+        source = f"‘Yes’ {lead} ‘The Odyssey.’ in the catalog. Anna said ‘The Odyssey.’"
+        harness = self._failed_segment_harness(source)
+        before = harness.snapshot()
+        checkpoint = Path(three_pass_checkpoint_path(str(harness.script_path)))
+        token = script.get_script_recovery_token(json.loads(checkpoint.read_text()))
+        first = {"type": "SPOKEN", "text": "Yes"}
+        title = {"type": "SPOKEN", "text": "The Odyssey."}
+        wrong = [first, {"type": "NARRATOR", "text": lead}, title,
+                 {"type": "NARRATOR", "text": "in the catalog. Anna said"}, title]
+        refusal = script.apply_manual_recovery(wrong, "manual", expected_checkpoint_token=token)
+        self.assertFalse(refusal["accepted"], refusal)
+        self.assertEqual(before, harness.snapshot())
+        correct = [first, {"type": "NARRATOR",
+                           "text": f"{lead} ‘The Odyssey.’ in the catalog. Anna said"}, title]
+        result = script.apply_manual_recovery(correct, "manual", expected_checkpoint_token=token)
+        self.assertTrue(result["accepted"], result)
 
 
 if __name__ == "__main__":
