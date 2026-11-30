@@ -6500,6 +6500,7 @@
     , "tests.test_epub_readaloud.MalformedHrefReaderTests.test_a_malformed_nav_href_is_skipped_like_an_external_link"
     , "tests.test_epub_readaloud.MalformedHrefReaderTests.test_a_malformed_ncx_content_src_is_the_documented_external_refusal"
     , "tests.test_epub_readaloud.MalformedHrefReaderTests.test_a_malformed_retained_smil_href_is_the_documented_refusal"
+    , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_generated_navigation_report_includes_unlabelled_nested_points"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_legacy_auxiliary_pages_export_like_the_utf8_control"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_legacy_navigation_document_exports_in_the_same_copy_path"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_malformed_retained_declarations_are_not_normalized"

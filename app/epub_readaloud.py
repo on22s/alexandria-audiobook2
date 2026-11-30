@@ -2252,7 +2252,7 @@ def validate_epub_readaloud(archive_bytes):
         if nav_root is None:
             raise ValueError("Built EPUB nav document is not an XHTML manifest item.")
         toc_links = 0
-        toc_entries = 0
+        labelled_toc_entries = 0
         toc_found = False
         for el in nav_root.iter():
             if _local(el.tag) == 'nav' and (
@@ -2272,7 +2272,7 @@ def validate_epub_readaloud(archive_bytes):
                             raise ValueError(f"Built EPUB nav link is unresolved: {href}")
                         toc_links += 1
                         if ''.join(a.itertext()).strip():
-                            toc_entries += 1
+                            labelled_toc_entries += 1
         if not toc_found:
             raise ValueError("Built EPUB nav document has no epub:type toc nav element.")
         if not toc_links:
@@ -2406,7 +2406,7 @@ def validate_epub_readaloud(archive_bytes):
             if cur[1] < prev[2]:
                 raise ValueError("Built EPUB SMIL clips overlap across documents.")
         return {"smil_files": len(smil_paths), "files": len(names),
-                "toc_entries": toc_entries}
+                "toc_links": toc_links, "labelled_toc_entries": labelled_toc_entries}
 
 
 def _fresh_id(by_id, base):
@@ -3067,6 +3067,9 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                         source, out, name, cancel_check=cancel_check)
     epub_bytes = buffer.getvalue()
     validation = validate_epub_readaloud(epub_bytes)
+    # Retained nav counts have always required labels. NCX conversion has
+    # counted every generated link, including unlabelled nested points.
+    toc_entries = validation["labelled_toc_entries" if nav_items else "toc_links"]
     report = {"source_sha256": hashlib.sha256(retained_epub_bytes).hexdigest(),
               "audio_sha256": hashlib.sha256(audio_bytes).hexdigest(),
               "audio_filename": audio_path_in_epub,
@@ -3074,7 +3077,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
               "smil_files": validation["smil_files"],
               "skipped_spine_items": skipped_spine_items,
               "title": meta["title"], "author": meta["author"], "language": meta["language"],
-              "toc_entries": validation["toc_entries"],
+              "toc_entries": toc_entries,
               "bytes": len(epub_bytes)}
     return epub_bytes, report
 
