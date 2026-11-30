@@ -285,6 +285,40 @@ class DeliveryFallbackTests(unittest.TestCase):
                 get_delivery_retry_chunks(before, before, edited)
         self.assertEqual(1, len(calls))
 
+    def test_pre_2495_sentence_layout_survives_delivery_retry(self):
+        # #2495: a chunks.json written after #2465, before terminal clock and
+        # company abbreviations were accepted, cut at the last space. That
+        # exact layout still needs a matching profile; current builds prefer
+        # the abbreviation boundary.
+        from delivery_review import get_delivery_retry_chunks
+        from project import group_into_chunks
+        text = "word " * 97 + "roads at 5 p.m. The door closed."
+        before = [dict(speaker="NARRATOR", text=text, instruct="Neutral.",
+                       instruct_unchecked=True)]
+        legacy = group_into_chunks(before, include_source_indices=True,
+                                   terminal_abbreviations=False)
+        current = group_into_chunks(before, include_source_indices=True)
+        self.assertEqual([496, 21], [len(row["text"]) for row in legacy])
+        self.assertEqual([500, 16], [len(row["text"]) for row in current])
+        self.assertNotEqual([row["text"] for row in legacy],
+                            [row["text"] for row in current])
+        stored = [dict(row, id=i, uid=f"pre-2495-{i}", status="done",
+                       audio_path=f"voicelines/pre-2495-{i}.wav")
+                  for i, row in enumerate(legacy)]
+        original = copy.deepcopy(stored)
+        retried = get_delivery_retry_chunks(before, before, stored)
+        self.assertEqual([row["text"] for row in stored],
+                         [row["text"] for row in retried])
+        self.assertEqual([row["uid"] for row in stored],
+                         [row["uid"] for row in retried])
+        self.assertEqual([row["audio_path"] for row in stored],
+                         [row["audio_path"] for row in retried])
+        self.assertEqual(original, stored)
+        edited = copy.deepcopy(stored)
+        edited[0]["text"] = "Editor correction."
+        with self.assertRaisesRegex(ValueError, "Editor text or delivery changed"):
+            get_delivery_retry_chunks(before, before, edited)
+
     def test_source_mapping_retains_native_speech_splits_and_default_output(self):
         from project import group_into_chunks
         entries = [dict(self.rows[0], instruct="Neutral."),
