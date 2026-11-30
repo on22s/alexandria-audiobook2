@@ -190,7 +190,9 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                 "Vale Inc. announced its results.",
                 "Vale Co. Ltd. announced its results.",
                 "She left at five p.m. The door closed.",
-                "It was p.m. The door closed."):
+                "It was p.m. The door closed.",
+                "Co. The door closed.",
+                "Inc. The door closed."):
             with self.subTest(text=text):
                 self.assertEqual([(0, len(text))], qwen_align.split_sentences(
                     text, accept_ambiguous_starts=True))
@@ -213,15 +215,18 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
         cases = {
             "She left at 5 p.m. The door closed.": (
                 18, [17, 18, 19],
-                ["She left at 5 p.m.", "The door closed."]),
+                ["She left at 5 p.m.", "The door closed."],
+                ["She left at 5 ", "p.m. The door ", "closed."]),
             "They hired Vale Co. The door closed.": (
                 19, [18, 19, 20],
-                ["They hired Vale Co.", "The door closed."]),
+                ["They hired Vale Co.", "The door closed."],
+                ["They hired Vale ", "Co. The door ", "closed."]),
             "They hired Vale Inc. The door closed.": (
                 20, [19, 20, 21],
-                ["They hired Vale Inc.", "The door closed."]),
+                ["They hired Vale Inc.", "The door closed."],
+                ["They hired Vale ", "Inc. The door ", "closed."]),
         }
-        for text, (boundary, adjacent, chunks) in cases.items():
+        for text, (boundary, adjacent, chunks, below) in cases.items():
             with self.subTest(text=text):
                 self.assertIsNone(get_sentence_chunk_cut(text, boundary - 1))
                 self.assertEqual(boundary, get_sentence_chunk_cut(text, boundary))
@@ -229,6 +234,10 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                                  get_sentence_chunk_cut(text, boundary + 1))
                 self.assertEqual(chunks, [chunk.strip() for chunk in
                                           chunk_texts(text, boundary)])
+                # One character below the boundary keeps the old word cut.
+                # A suffix left at the start of the continuation must not
+                # become a tiny chunk of its own.
+                self.assertEqual(below, chunk_texts(text, boundary - 1))
                 for limit in adjacent:
                     with self.subTest(limit=limit):
                         pieces = chunk_texts(text, limit)
@@ -245,11 +254,9 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                 18: ["She left at 5 ", "p.m. The door ", "closed."],
             },
             "They hired Vale Co. The door closed.": {
-                18: ["They hired Vale ", "Co. The door ", "closed."],
                 19: ["They hired Vale ", "Co. The door ", "closed."],
             },
             "They hired Vale Inc. The door closed.": {
-                19: ["They hired Vale ", "Inc. The door ", "closed."],
                 20: ["They hired Vale ", "Inc. The door ", "closed."],
             },
         }
