@@ -800,6 +800,7 @@
     , "tests.test_attribution_source_tags.SourceTagTests.test_dash_attached_tag_is_own_tag_but_never_direct_evidence"
     , "tests.test_attribution_source_tags.SourceTagTests.test_exact_accent_tag_evidence_rejects_the_other_established_spelling"
     , "tests.test_attribution_source_tags.SourceTagTests.test_fail_and_fallback_keep_existing_policies"
+    , "tests.test_attribution_source_tags.SourceTagTests.test_folded_alias_evidence_and_answer_lookup_keep_exact_personal_names"
     , "tests.test_attribution_source_tags.SourceTagTests.test_guillemets_and_low_high_quote_pairs"
     , "tests.test_attribution_source_tags.SourceTagTests.test_issue_2332_rows_and_w1_tag_forms"
     , "tests.test_attribution_source_tags.SourceTagTests.test_keep_exhaustion_is_flagged_and_cannot_seed_roster"
@@ -6752,6 +6753,7 @@
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_continuation_evidence_is_validation_only_and_not_fed_to_exact_shift_repair"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_default_requests_match_opt_in_prompts_schema_and_budgets"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_disabled_continuity_failure_summary_behavior_preserved"
+    , "tests.test_exact_attribution_shift.ExactShiftTests.test_dotted_answer_keeps_exact_personal_evidence_over_folded_alias"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_dotted_tag_spelling_precedes_folded_cast_matches"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_exact_accent_tag_evidence_rejects_the_other_cast_identity"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_false_default_still_rejects_the_shift_without_new_metadata"
@@ -6777,6 +6779,7 @@
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_repeated_quote_narration_and_wrong_or_partial_narration"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_runtime_split_forwards_opt_in_without_stale_parent_proposal"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_silent_only_tag_speaker_abstains_through_the_shared_rule"
+    , "tests.test_exact_attribution_shift.ExactShiftTests.test_single_folded_alias_does_not_supply_undotted_tag_evidence"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_spoken_only_no_manufactured_shift_and_no_spoken_early_return"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_strict_snapshot_rejects_cycles_and_excessive_depth"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_strict_snapshot_rejects_json_coercion_collisions_and_subclasses"
@@ -12431,7 +12434,8 @@
     , "tests.test_property_speaker_identity.SeparatorTests.test_spacing_and_punctuation_do_not_change_the_key"
   ]
   , "test_property_speaker_identity_differential": [
-    "tests.test_property_speaker_identity_differential.DeterministicAccentTagEvidenceTests.test_split_roster_contradicts_like_main_and_the_fallback_survives"
+    "tests.test_property_speaker_identity_differential.DeterministicAccentTagEvidenceTests.test_folded_alias_and_dotted_lookup_keep_mains_spelling"
+    , "tests.test_property_speaker_identity_differential.DeterministicAccentTagEvidenceTests.test_split_roster_contradicts_like_main_and_the_fallback_survives"
     , "tests.test_property_speaker_identity_differential.DeterministicPersonaRepairTests.test_fold_only_canonical_source_and_known_key_control"
     , "tests.test_property_speaker_identity_differential.DeterministicPersonaRepairTests.test_persona_selection_and_voice_entries"
     , "tests.test_property_speaker_identity_differential.DeterministicPersonaRepairTests.test_repair_report_and_apply_keep_configured_voices"

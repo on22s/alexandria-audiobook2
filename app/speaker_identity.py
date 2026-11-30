@@ -64,7 +64,11 @@ Limits
   source tag written as one of them contradicts an answer naming the other,
   even though their folded keys match; the fold remains a fallback for a
   spelling the roster does not establish. Normal case/composed spellings,
-  explicit aliases, and the unique fallback are unchanged.
+  explicit aliases, and the unique fallback are unchanged. Source-tag and
+  answer lookup share one form/identity index (#2509): an undotted tag whose
+  fold only reaches an alias's bare form keeps the source-attested spelling
+  instead of the alias target, and a dotted answer prefers exact personal-name
+  evidence over a fold-only alias hop. An exact saved alias target still wins.
 - A legacy alias registry may spell one variant with and without an accent when
   the chain still has one target (`{"JOSÉ": "JOSE", "JOSE": "ALICE"}`). The
   graph keeps main's behaviour and resolves the chain; the redundant edge is

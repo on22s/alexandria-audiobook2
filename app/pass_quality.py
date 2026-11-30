@@ -2727,6 +2727,108 @@ def _get_silent_folded_source_spans(source_text, needle_text):
             for position in positions]
 
 
+def _get_attribution_name_resolution(established_names, aliases, alias_index):
+    """Build the form/identity index shared by tag and answer lookup.
+
+    The index is built exactly as the tag proof has always built it: every
+    established label and alias source contributes its own form, its first and
+    last word, its title-stripped personal name, and its titled first word.
+    `form_index` answers with main's pre-#2378 key first, so a roster holding
+    both `JOSÉ` and `JOSE` resolves `Jose` to main's `JOSE` (#2464 F1).
+
+    `established_forms` keeps only the forms a directly established label (a
+    cast canonical or roster label, not an alias source) supplies. An undotted
+    tag whose spelling only folds onto an alias's bare form must keep the
+    source-attested spelling rather than taking the alias target (#2509); a
+    fold onto a directly established spelling still resolves that speaker
+    (the #2464 unique fallback).
+    """
+    from speaker_identity import (get_speaker_identity_key,
+                                  get_speaker_label_index)
+    aliases = aliases or {}
+    # Identity keys already owned by another label or alias target. A
+    # title-stripped form is indexed only when it does not claim a different
+    # character's key: "Lady John Vale" is John's wife, so indexing "JOHN VALE"
+    # for her would make his own tag abstain (#2388 gate 1). The comparison is
+    # by resolved identity, so another spelling of the same character is safe.
+    claimed_keys = {}
+    for other in sorted(set(established_names) | set(aliases)
+                        | set(aliases.values()), key=str):
+        other_key = get_speaker_identity_key(other)
+        if other_key:
+            claimed_keys.setdefault(
+                other_key,
+                get_speaker_identity_key(
+                    _resolve_alias_canonical(other, aliases, alias_index)))
+    alias_sources = set(aliases)
+    form_canonicals = []
+    established_form_canonicals = []
+    for label in set(established_names) | alias_sources:
+        canonical = _resolve_alias_canonical(label, aliases, alias_index)
+        canonical_key = get_speaker_identity_key(canonical)
+        titles, words = _get_speaker_title_and_words(label)
+        forms = [label]
+        if words:
+            forms.extend([words[0], words[-1]])
+            if len(words) > 1 and not _MARRIED_WOMAN_TITLES.intersection(titles):
+                stripped = " ".join(words)
+                claimed = claimed_keys.get(get_speaker_identity_key(stripped))
+                if claimed is None or claimed == canonical_key:
+                    forms.append(stripped)
+            # Keep the title with the first personal component (Lord Henry),
+            # but never treat a title alone as a character identity.
+            title_count = len(label.split()) - len(words)
+            if title_count:
+                forms.append(" ".join(label.split()[:title_count + 1]))
+        form_canonicals.extend((form, canonical) for form in forms)
+        if label in established_names and label not in alias_sources:
+            established_form_canonicals.extend((form, canonical) for form in forms)
+    # Build the canonical sets through the one ordered index, and key them by
+    # the form that index resolves to, so the tag lookup below asks the same
+    # question (main's key first, the folded key only when main's key names
+    # nothing).
+    form_index = get_speaker_label_index(form for form, _ in form_canonicals)
+    identities = {}
+    for form, canonical in form_canonicals:
+        matched = form_index.resolve(form)
+        if matched is not None:
+            identities.setdefault(matched, set()).add(canonical)
+    established_forms = {form_index.resolve(form)
+                         for form, _ in established_form_canonicals}
+    established_forms.discard(None)
+    # The dotted-title fallback also considers established alias targets.
+    identity_labels = sorted(set(established_names) | set(aliases)
+                             | set(aliases.values()), key=str)
+    return form_index, identities, established_forms, identity_labels
+
+
+def _resolve_attribution_answer(name, aliases, alias_index, established_names):
+    """Resolve an answer label through the tag's exact personal-name evidence.
+
+    The alias graph alone follows a fold-only edge such as `MR. JOSÉ -> ANNA`
+    for the answer `MR. JOSE`, while the source tag `Mr. Jose` keeps the exact
+    personal name JOSE (#2509). A dotted answer therefore uses the same
+    title/personal lookup as the tag before the fold-only alias hop. An exact
+    whole-form alias or a non-dotted label keeps the alias-only answer main
+    used, so exact saved alias targets are unchanged.
+    """
+    from speaker_identity import get_main_speaker_identity_key
+    resolved = _resolve_alias_canonical(name, aliases, alias_index)
+    if not _is_dotted_title_name(name):
+        return resolved
+    form_index, identities, _established_forms, identity_labels = (
+        _get_attribution_name_resolution(established_names, aliases, alias_index))
+    matched_form = form_index.resolve(name)
+    if (matched_form is not None
+            and get_main_speaker_identity_key(matched_form)
+            == get_main_speaker_identity_key(name)):
+        return resolved
+    candidates = identities.get(matched_form, ())
+    personal = _resolve_dotted_tag_speaker(
+        name, identity_labels, candidates, aliases, alias_index)
+    return resolved if personal is None else personal
+
+
 def get_attribution_tag_proofs(entries, source_text, established_names=(),
                                speaker_aliases=None):
     """Map batch indexes to uniquely resolved tags on the quotations they follow.
@@ -2745,62 +2847,16 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         return {}, {}
     from dialogue_spans import get_source_match_positions, spoken_spans
     from speaker_identity import (get_alias_resolution_index,
-                                  get_main_speaker_identity_key,
-                                  get_speaker_identity_key,
-                                  get_speaker_label_index)
+                                  get_main_speaker_identity_key)
     aliases = speaker_aliases or {}
     established_names = set(established_names)
     # One ordered index over the registry's sources and targets plus every
     # established/cast label. It is the same lookup every hop below makes, and a
     # target or cast label main's key finds stops the walk (#2464 r6 B1/B2).
     alias_index = get_alias_resolution_index(aliases, established_names)
-    # Identity keys already owned by another label or alias target. A
-    # title-stripped form is indexed only when it does not claim a different
-    # character's key: "Lady John Vale" is John's wife, so indexing "JOHN VALE"
-    # for her would make his own tag abstain (#2388 gate 1). The comparison is
-    # by resolved identity, so another spelling of the same character is safe.
-    claimed_keys = {}
-    for other in sorted(set(established_names) | set(aliases)
-                        | set(aliases.values()), key=str):
-        other_key = get_speaker_identity_key(other)
-        if other_key:
-            claimed_keys.setdefault(
-                other_key,
-                get_speaker_identity_key(
-                    _resolve_alias_canonical(other, aliases, alias_index)))
-    identities = {}
-    form_canonicals = []
-    for label in set(established_names) | set(aliases):
-        canonical = _resolve_alias_canonical(label, aliases, alias_index)
-        canonical_key = get_speaker_identity_key(canonical)
-        titles, words = _get_speaker_title_and_words(label)
-        forms = [label]
-        if words:
-            forms.extend([words[0], words[-1]])
-            if len(words) > 1 and not _MARRIED_WOMAN_TITLES.intersection(titles):
-                stripped = " ".join(words)
-                claimed = claimed_keys.get(get_speaker_identity_key(stripped))
-                if claimed is None or claimed == canonical_key:
-                    forms.append(stripped)
-            # Keep the title with the first personal component (Lord Henry),
-            # but never treat a title alone as a character identity.
-            title_count = len(label.split()) - len(words)
-            if title_count:
-                forms.append(" ".join(label.split()[:title_count + 1]))
-        form_canonicals.extend((form, canonical) for form in forms)
-    # Build the canonical sets through the one ordered index, and key them by
-    # the form that index resolves to, so the tag lookup below asks the same
-    # question (main's key first, the folded key only when main's key names
-    # nothing). A roster holding both `JOSÉ` and `JOSE` therefore answers the
-    # tag `Jose` with main's `JOSE` instead of dropping the proof (#2464 F1).
-    form_index = get_speaker_label_index(form for form, _ in form_canonicals)
-    for form, canonical in form_canonicals:
-        matched = form_index.resolve(form)
-        if matched is not None:
-            identities.setdefault(matched, set()).add(canonical)
-    # The dotted-title fallback also considers established alias targets.
-    identity_labels = sorted(set(established_names) | set(aliases)
-                             | set(aliases.values()), key=str)
+    # The tag and answer paths share one form/identity index (#2509, Rule 15).
+    form_index, identities, established_forms, identity_labels = (
+        _get_attribution_name_resolution(established_names, aliases, alias_index))
     spans = spoken_spans(source_text, "paired_quotes")
     quote_bounds = {}
     span_index = {}
@@ -2829,13 +2885,17 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         matched_form = form_index.resolve(name)
         candidates = identities.get(matched_form, ())
         dotted_title = _is_dotted_title_name(name)
-        if not dotted_title and len(candidates) == 1:
-            return next(iter(candidates))
         exact_form = (
             matched_form is not None
             and get_main_speaker_identity_key(matched_form)
             == get_main_speaker_identity_key(name)
         )
+        if not dotted_title and len(candidates) == 1:
+            if exact_form or matched_form in established_forms:
+                return next(iter(candidates))
+            # A fold-only match must not take its evidence from an alias's
+            # bare form when main's key finds no spelling of the tag itself.
+            # Fall through to the source-attested spelling (#2509).
         if dotted_title:
             # #2386 / F4: a dotted candidate must already be an established
             # identity. Source attestation can confirm a bare name but cannot
@@ -3072,6 +3132,7 @@ def get_exact_attribution_shift_repair(frozen_entries, response_entries, source_
         return unchanged
     alias_index = get_alias_resolution_index(
         aliases, set(established_names) | set(known_names))
+    answer_established = set(established_names) | set(known_names)
     resolver_digest = get_attribution_snapshot_digest([
         sorted(set(established_names) | set(known_names)), aliases])
     proposed = copy.deepcopy(ordered)
@@ -3094,7 +3155,8 @@ def get_exact_attribution_shift_repair(frozen_entries, response_entries, source_
         expected = _resolve_alias_canonical(proof["speaker"], aliases, alias_index)
         if (name in ("", "UNKNOWN", "NARRATOR")
                 or not resolve_speaker_label(
-                    _resolve_alias_canonical(name, aliases, alias_index), [expected])):
+                    _resolve_attribution_answer(
+                        name, aliases, alias_index, answer_established), [expected])):
             continue
         text = frozen_entries[index + 1].get("text", "")
         if not isinstance(text, str) or not text or text != text.strip(" \t"):
@@ -3211,7 +3273,8 @@ def validate_attribution(frozen_entries, response_entries, source_text=None,
                     alias_index = get_alias_resolution_index(
                         aliases, established_names)
                     established_pool = established_names | set(aliases.values())
-                canonical = _resolve_alias_canonical(speaker.upper(), aliases, alias_index)
+                canonical = _resolve_attribution_answer(
+                    speaker.upper(), aliases, alias_index, established_names)
                 expected_canonical = _resolve_alias_canonical(expected_speaker, aliases, alias_index)
                 if (resolve_speaker_label(canonical, established_pool)
                         and not _is_same_tag_identity(canonical, expected_canonical, established_pool)):
