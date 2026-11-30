@@ -105,7 +105,14 @@ def _main_dedupe_mapping(speakers, registry):
 
 def _main_tag_proof(tag, known_names, aliases):
     """main's single-word tag proof, with main's own form construction."""
-    from pass_quality import _MARRIED_WOMAN_TITLES, _get_speaker_title_and_words
+    from pass_quality import (_MARRIED_WOMAN_TITLES, _SOURCE_SPEECH_TAG,
+                              _get_speaker_title_and_words)
+    # main only reads a tag the sentence-level tag matcher recognizes. Without
+    # this guard the reconstruction could claim evidence main abstains on (a
+    # combining mark after the tag's final letter stops the matcher), and the
+    # differential would report a false difference (#2464 r8, reference N6).
+    if not _SOURCE_SPEECH_TAG.match(f" said {tag}."):
+        return None
     aliases = aliases or {}
     claimed_keys = {}
     for other in sorted(set(known_names) | set(aliases) | set(aliases.values()), key=str):
@@ -270,8 +277,7 @@ def _head_persona_flow(voice_config, selected_speakers):
     original = generate_personas.get_validated_voice_alias_map(config)
     proposals = {}
     for speaker in selected_speakers:
-        match = generate_personas.get_exact_alias_match(
-            speaker, [name for name in config if name != speaker])
+        match = generate_personas.get_exact_alias_proposal(speaker, config)
         if match:
             proposals[speaker] = match
     resolved = get_safe_alias_proposals(
@@ -487,6 +493,17 @@ class DifferentialAttributionTests(unittest.TestCase):
             self.assertTrue(expected_words and expected_words <= answer_words,
                             (known, aliases, answer, main_proof,
                              answer_canonical, expected_canonical))
+            pool = set(known) | set(aliases.values())
+            answer_identity = resolve_speaker_label(answer_canonical, pool)
+            expected_identity = resolve_speaker_label(expected_canonical, pool)
+            self.assertFalse(
+                answer_identity is not None and expected_identity is not None
+                and answer_identity != expected_identity
+                and get_speaker_identity_key(answer_canonical)
+                == get_speaker_identity_key(expected_canonical),
+                (known, aliases, answer, main_proof,
+                 answer_canonical, expected_canonical,
+                 answer_identity, expected_identity))
 
     @given(context=contexts(), tag=st.sampled_from(_TAG_NAMES))
     def test_exact_shift_repair_writes_mains_speaker_or_a_fold_only_target(
@@ -561,6 +578,19 @@ class DeterministicPersonaRepairTests(unittest.TestCase):
         ("fold_merge_no_human_alias", {"ANNA": {"type": "custom", "voice": "Ryan"},
                                        "JOSÉ": {"type": "custom", "voice": "Eric"}},
          ["JOSE"]),
+        # #2464 A1: the target has its own configured entry, so the accent
+        # sibling must not claim it. Main designs the target and keeps both
+        # direct voices; both directions of the pair are checked.
+        ("configured_pair_plain_target", {"JOSE": {"type": "custom", "voice": "Ryan",
+                                                   "seed": 4},
+                                          "JOSÉ": {"type": "custom", "voice": "Eric",
+                                                   "seed": 5}},
+         ["JOSE"]),
+        ("configured_pair_accent_target", {"JOSE": {"type": "custom", "voice": "Ryan",
+                                                    "seed": 4},
+                                           "JOSÉ": {"type": "custom", "voice": "Eric",
+                                                    "seed": 5}},
+         ["JOSÉ"]),
     )
 
     def test_persona_selection_and_voice_entries(self):
@@ -625,6 +655,43 @@ class DeterministicPersonaRepairTests(unittest.TestCase):
         self.assertEqual("BOB", head_canonical("JOSE", registry))
         self.assertEqual("JOSE", head_canonical("JOSE", registry, ["JOSE"]))
         self.assertEqual(_main_canonical("JOSE", registry), "JOSE")
+
+
+class DeterministicAccentTagEvidenceTests(unittest.TestCase):
+    """#2464 A2: exact accent tag evidence beats the fold on a split roster.
+
+    Sol gate 4 reproduced `attribute_batch` returning JOSE for a source that
+    says José while the roster carries both spellings. The gate must contradict
+    the other established identity exactly as main does, and keep accepting the
+    fold's unique fallback when only one spelling is established.
+    """
+
+    def test_split_roster_contradicts_like_main_and_the_fallback_survives(self):
+        from pass_quality import validate_attribution
+        entry = [{'type': 'SPOKEN', 'text': 'Yes,'}]
+        split = {'JOSE', 'JOSÉ', 'BOB'}
+        cases = (
+            # (source, tag evidence, answer, roster, accepted, main proof)
+            ('“Yes,” said José.', 'JOSÉ', 'JOSE', split, False, 'JOSÉ'),
+            ('“Yes,” said Jose.', 'JOSE', 'JOSÉ', split, False, 'JOSE'),
+            ('“Yes,” said José.', 'JOSÉ', 'JOSÉ', split, True, 'JOSÉ'),
+            ('“Yes,” said Jose.', 'JOSE', 'JOSE', split, True, 'JOSE'),
+            ('“Yes,” said José.', 'JOSE', 'JOSÉ', {'JOSE'}, True, None),
+            ('“Yes,” said Jose.', 'JOSÉ', 'JOSE', {'JOSÉ'}, True, None),
+        )
+        for source, evidence, answer, roster, accepted, main_proof in cases:
+            with self.subTest(source=source, answer=answer, roster=roster):
+                report = validate_attribution(
+                    entry, [{'n': 0, 'speaker': answer}],
+                    source_text=source, known_names=roster)
+                self.assertEqual(accepted, report['passed'], report)
+                if accepted:
+                    continue
+                self.assertEqual('speaker_contradicts_source_tag',
+                                 report['findings'][0]['code'])
+                self.assertEqual(evidence, report['findings'][0]['expected'])
+                self.assertFalse(_main_gate_accepts(
+                    answer, main_proof, {}, roster))
 
 
 class ProfileTests(unittest.TestCase):

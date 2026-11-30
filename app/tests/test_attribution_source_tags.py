@@ -1558,9 +1558,14 @@ class SourceTagTests(unittest.TestCase):
     def test_roster_holding_both_fold_spellings_keeps_mains_tag_proof(self):
         # F1 (#2464 r4): with both JOSÉ and JOSE on the roster, the tag "Jose"
         # resolves by main's key first, so main's contradiction proof is kept
-        # instead of the tag join abstaining. JOSÉ, the fold's own spelling,
-        # still passes (the fold fixed a false positive; this restores the true
-        # positive for BOB).
+        # instead of the tag join abstaining.
+        #
+        # #2464 A2: once the roster establishes BOTH spellings as different
+        # characters, the exact tag spelling is authoritative. JOSÉ is the
+        # other established identity here, so the fold can no longer accept
+        # it against the tag's JOSE (main refused it too); a roster with only
+        # JOSE keeps the fold fallback, pinned in the accent-evidence test
+        # below.
         entry = [{'type': 'SPOKEN', 'text': 'Hello there.'}]
         source = '\u201cHello there.\u201d Jose said. Jose waved. Jose sat.'
         roster = {'JOS\u00c9', 'JOSE', 'BOB'}
@@ -1573,9 +1578,70 @@ class SourceTagTests(unittest.TestCase):
         self.assertEqual('speaker_contradicts_source_tag',
                          report['findings'][0]['code'])
         self.assertEqual('JOSE', report['findings'][0]['expected'])
-        self.assertTrue(validate_attribution(
+        report = validate_attribution(
             entry, [{'n': 0, 'speaker': 'JOS\u00c9'}], source_text=source,
+            known_names=roster)
+        self.assertFalse(report['passed'], report)
+        self.assertEqual('speaker_contradicts_source_tag',
+                         report['findings'][0]['code'])
+        self.assertEqual('JOSE', report['findings'][0]['expected'])
+
+    def test_exact_accent_tag_evidence_rejects_the_other_established_spelling(self):
+        # #2464 A2 (Sol gate 4, high): the source writes the exact accent, so
+        # the tag names one established identity and the answer names another.
+        # The fold joins their keys, but it must not override exact evidence.
+        # Both directions of the pair are checked, plus the cases that must
+        # keep working: ordinary case normalization, an explicit compatible
+        # alias, and the fold fallback when the roster establishes only one of
+        # the two spellings.
+        entry = [{'type': 'SPOKEN', 'text': 'Yes,'}]
+        roster = {'JOSE', 'JOS\u00c9', 'BOB'}
+        accented = '\u201cYes,\u201d said Jos\u00e9.'
+        plain = '\u201cYes,\u201d said Jose.'
+        self.assertEqual({0: 'JOS\u00c9'},
+                         get_attribution_tag_evidence(entry, accented, roster))
+        self.assertEqual({0: 'JOSE'},
+                         get_attribution_tag_evidence(entry, plain, roster))
+        for source, expected, wrong, right in (
+            (accented, 'JOS\u00c9', 'JOSE', 'JOS\u00c9'),
+            (plain, 'JOSE', 'JOS\u00c9', 'JOSE'),
+        ):
+            with self.subTest(source=source):
+                report = validate_attribution(
+                    entry, [{'n': 0, 'speaker': wrong}], source_text=source,
+                    known_names=roster)
+                self.assertFalse(report['passed'], report)
+                self.assertEqual('speaker_contradicts_source_tag',
+                                 report['findings'][0]['code'])
+                self.assertEqual(expected, report['findings'][0]['expected'])
+                self.assertTrue(validate_attribution(
+                    entry, [{'n': 0, 'speaker': right}], source_text=source,
+                    known_names=roster)['passed'])
+        # Ordinary spelling normalization is not the accent fold: a case
+        # variant of the tag's own spelling is the same established identity,
+        # while a case variant of the other spelling still contradicts.
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'jos\u00e9'}], source_text=accented,
             known_names=roster)['passed'])
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'Jose'}], source_text=plain,
+            known_names=roster)['passed'])
+        self.assertFalse(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'Jose'}], source_text=accented,
+            known_names=roster)['passed'])
+        # An explicit compatible alias is a human decision, so the two
+        # spellings are one character and the answer is not a contradiction.
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'JOSE'}], source_text=accented,
+            known_names=roster, speaker_aliases={'JOSE': 'JOS\u00c9'})['passed'])
+        # The unique fallback: with only one of the two spellings
+        # established, an accent variant of it is the same character.
+        for only, source in (({'JOSE'}, accented), ({'JOS\u00c9'}, plain)):
+            with self.subTest(only=only, source=source):
+                other = ({'JOS\u00c9'} if only == {'JOSE'} else {'JOSE'}).pop()
+                self.assertTrue(validate_attribution(
+                    entry, [{'n': 0, 'speaker': other}], source_text=source,
+                    known_names=only)['passed'])
 
     def test_alias_chains_follow_to_the_final_label_and_cycles_terminate(self):
         import pass_quality as pq

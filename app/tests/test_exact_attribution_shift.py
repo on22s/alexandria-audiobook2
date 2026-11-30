@@ -133,6 +133,45 @@ class ExactShiftTests(unittest.TestCase):
                          {'n': 1, 'speaker': 'ANNA'}]],
                        frozen=frozen, source=source,
                        roster=['ANNA', 'JOSE'], cast=cast)
+    def test_exact_accent_tag_evidence_rejects_the_other_cast_identity(self):
+        # #2464 A2 (Sol gate 4, high): two cast rows establish JOSE and JOSÉ as
+        # different characters and the source writes the exact accent. A reply
+        # naming the other row must contradict the tag and exhaust the retry
+        # budget, in the native gate and in the exact-shift path alike. With
+        # only JOSE in scope, the accent variant is one identity through the
+        # fold fallback, so the accepted control keeps working.
+        cast = tp.get_cast_from_data([{'name': 'JOSE'}, {'name': 'JOSÉ'}])
+        source = '“Yes,” said José.'
+        frozen = [{'type': 'SPOKEN', 'text': 'Yes,', 'uid': 'quote'},
+                  {'type': 'NARRATOR', 'text': 'said José.', 'uid': 'tag'}]
+        wrong = [{'n': 0, 'speaker': 'JOSE'}, {'n': 1, 'speaker': 'NARRATOR'}]
+        right = [{'n': 0, 'speaker': 'JOSÉ'}, {'n': 1, 'speaker': 'NARRATOR'}]
+        for exact_shift in (False, True):
+            with self.subTest(repair_exact_shift=exact_shift):
+                attempts = []
+                with self.assertRaises(tp.PassExhausted):
+                    self.batch([wrong], frozen=frozen, source=source,
+                               roster=list(cast['names']), cast=cast,
+                               repair_exact_shift=exact_shift,
+                               attempts=attempts)
+                self.assertEqual(['speaker_contradicts_source_tag'],
+                                 attempts[0]['failure_codes'])
+                result, _, _ = self.batch(
+                    [right], frozen=frozen, source=source,
+                    roster=list(cast['names']), cast=cast,
+                    repair_exact_shift=exact_shift)
+                self.assertEqual(['JOSÉ', 'NARRATOR'],
+                                 [row['speaker'] for row in result])
+        # The unique fallback, through the same batch: only JOSE is
+        # established, so the accented answer is the fold's spelling of it.
+        for exact_shift in (False, True):
+            with self.subTest(repair_exact_shift=exact_shift, fallback=True):
+                result, _, _ = self.batch(
+                    [right], frozen=frozen, source=source, roster=['JOSE'],
+                    repair_exact_shift=exact_shift)
+                self.assertEqual(['JOSÉ', 'NARRATOR'],
+                                 [row['speaker'] for row in result])
+
     def test_silent_only_tag_speaker_abstains_through_the_shared_rule(self):
         # N1: the response-side emptiness check is the shared speaker rule,
         # not a local .strip(). Every silent-only label reaches it and abstains.

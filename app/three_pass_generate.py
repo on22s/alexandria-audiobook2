@@ -550,12 +550,20 @@ def load_cast(path):
     """A supplied cast list: [{"name": str, "aliases": [str, ...]}, ...], bare or
     under "cast" as build_cast_list.py writes it.
 
-    Returns {"names", "alias_groups", "alias_to_name", "known_names", "sha256"},
-    all upper-case. The names go on the pass-2 roster ahead of the attested
-    ones, bypassing MIN_ROSTER_ATTESTATIONS, because a person or a separate pass
-    (experiments/build_cast_list.py) supplied them: the capitalisation gate can
-    never admit "the stranger", which is how The Invisible Man's protagonist
-    lost 99 lines to UNKNOWN in stage 0 (2026-09-28). A malformed file raises.
+    Returns {"names", "alias_groups", "alias_to_name", "known_names",
+    "identity_collisions", "sha256"}, all upper-case except
+    `identity_collisions`. The names go on the pass-2 roster ahead of the
+    attested ones, bypassing MIN_ROSTER_ATTESTATIONS, because a person or a
+    separate pass (experiments/build_cast_list.py) supplied them: the
+    capitalisation gate can never admit "the stranger", which is how The
+    Invisible Man's protagonist lost 99 lines to UNKNOWN in stage 0
+    (2026-09-28). A malformed file raises.
+
+    `identity_collisions` lists the accent-only cast collisions the #2378 fold
+    joins and main accepted (see `get_cast_identity_collisions`): one row per
+    colliding canonical or alias identity, with `kind`, `variants` and, for an
+    alias two characters claim, `owners`. It is review data, not a refusal, and
+    no route returns it today; UI wiring is tracked in #2468.
     """
     with open(path, "rb") as handle:
         raw = handle.read()

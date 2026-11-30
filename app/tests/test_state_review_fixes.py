@@ -329,14 +329,31 @@ class T11CommaSpeakerTests(unittest.TestCase):
     def test_silent_only_requested_speakers_are_dropped(self):
         # F3 (#2464 r4): the --speaker/--speakers set routes through the
         # shared emptiness rule, so a silent-only name is not a speaker.
+        # #2464 A3: an omitted selector answers None (all cast), while a
+        # provided selector that filters down to nothing stays an empty set so
+        # the run does no work.
         import generate_personas as personas
         from types import SimpleNamespace
+        self.assertIsNone(personas.get_requested_speakers(
+            SimpleNamespace(speaker="", speakers="")))
+        self.assertIsNone(personas.get_requested_speakers(
+            SimpleNamespace(speaker="", speakers=",")))
         for silent in ("\u00ad", "\u200b", "\u200d", "\u2060", "   "):
             with self.subTest(silent=repr(silent)):
                 self.assertEqual(set(), personas.get_requested_speakers(
                     SimpleNamespace(speaker=silent, speakers="")))
                 self.assertEqual({"A"}, personas.get_requested_speakers(
                     SimpleNamespace(speaker="", speakers=f"A,{silent},")))
+                if silent.strip():
+                    # An invisible-only entry was provided, so the request is
+                    # an empty scope: no work, not the whole cast.
+                    self.assertEqual(set(), personas.get_requested_speakers(
+                        SimpleNamespace(speaker="", speakers=f"{silent},")))
+                else:
+                    # Whitespace only is an explicitly empty list, which is
+                    # main's all-cast contract.
+                    self.assertIsNone(personas.get_requested_speakers(
+                        SimpleNamespace(speaker="", speakers=f"{silent},")))
 
     def test_routes_pass_the_exact_speaker(self):
         source = Path(voices_module.__file__).read_text(encoding="utf-8")

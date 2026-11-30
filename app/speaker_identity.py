@@ -17,8 +17,9 @@ Limits
   precomposed accented letter to its NFD base. Vietnamese `ê`/`â`/`ă` and their
   stacked tone forms therefore merge with the plain letter too: `Lê`/`Le`,
   `Trần`/`Tran`, `Đặng`/`Đang` (`Đ`/`đ` keeps its stroke and does not fold).
-  The same rule folds Ukrainian `ї`/`і` onto `и` and Belarusian `ў` onto `у`,
-  which are separate letters rather than optional accents in those alphabets.
+  The same rule folds Ukrainian `ї` onto `і` (which keeps `и` distinct) and
+  Belarusian `ў` onto `у`, which are separate letters rather than optional
+  accents in those alphabets.
   Accented letters in every other script keep their key.
 - Roster pairs that already shared a key before #2378 (case, punctuation and
   spacing variants such as `Mrs Harville`/`Mrs. Harville`) still canonicalise
@@ -54,7 +55,16 @@ Limits
   fold-only automatic alias that touches a human decision's folded identity —
   and the persona path then designs the dropped speaker, so no voice is lost
   (#2464 r7 B3). A proposal main's key already made (`Jose -> JOSE`) is not
-  refused by that guard; only the fold's own links are.
+  refused by that guard; only the fold's own links are. Targeted persona
+  generation applies the same rule to the configured entries: a spelling the
+  voice config already carries keeps its own direct voice, and only a speaker
+  with no entry of its own may be served by the accent sibling (#2464 A1).
+- Exact source-tag evidence outranks the fold (#2464 A2). When the roster (with
+  the alias targets) establishes both spellings as different characters, a
+  source tag written as one of them contradicts an answer naming the other,
+  even though their folded keys match; the fold remains a fallback for a
+  spelling the roster does not establish. Normal case/composed spellings,
+  explicit aliases, and the unique fallback are unchanged.
 - A legacy alias registry may spell one variant with and without an accent when
   the chain still has one target (`{"JOSÉ": "JOSE", "JOSE": "ALICE"}`). The
   graph keeps main's behaviour and resolves the chain; the redundant edge is

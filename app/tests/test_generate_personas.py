@@ -439,7 +439,7 @@ class PersonaFoldFallbackTests(unittest.TestCase):
     the exact voice lookup rendering uses.
     """
 
-    def _run(self, voices, speakers):
+    def _run(self, voices, speakers, argv=None):
         import contextlib
         import io
         from unittest.mock import patch
@@ -473,12 +473,12 @@ class PersonaFoldFallbackTests(unittest.TestCase):
                                             "ref_text": "Yes, I know."}), \
                  patch.object(personas, "_save_generated_preview", side_effect=preview), \
                  patch.object(personas, "time", "sleep"), \
-                 patch.object(sys, "argv", ["generate_personas.py"]), \
+                 patch.object(sys, "argv", argv or ["generate_personas.py"]), \
                  contextlib.redirect_stdout(io.StringIO()):
                 personas.main()
             saved = json.loads(Path(root, "voice_config.json").read_text())
             resolved = {speaker: tts.get_resolved_speaker(speaker, saved)
-                        for speaker in speakers}
+                        for speaker in set(speakers) | set(voices)}
             return saved, designed, resolved
 
     def test_an_existing_alias_does_not_claim_the_plain_spelling(self):
@@ -539,6 +539,84 @@ class PersonaFoldFallbackTests(unittest.TestCase):
         self.assertEqual([], designed)
         self.assertEqual("JOSÉ", saved["JOSE"]["alias_of"])
         self.assertEqual("JOSÉ", resolved["JOSE"])
+
+    def test_a_configured_target_keeps_its_own_voice_and_is_designed(self):
+        # #2464 A1 (Sol gate 4, high): the targeted speaker has its own
+        # configured entry, so excluding it from the candidate list must not
+        # let the accent sibling claim it. Main designs the target and keeps
+        # both direct voices; head used to save `alias_of` and send the target
+        # to the sibling's voice. Both directions are the same defect.
+        seeded = {"JOSE": {"type": "custom", "voice": "Ryan", "seed": 4},
+                  "JOSÉ": {"type": "custom", "voice": "Eric", "seed": 5}}
+        for target, sibling in (("JOSE", "JOSÉ"), ("JOSÉ", "JOSE")):
+            with self.subTest(target=target):
+                saved, designed, resolved = self._run(
+                    seeded, [target],
+                    ["generate_personas.py", "--speaker", target])
+                self.assertEqual([target], designed)
+                self.assertEqual("design", saved[target]["type"])
+                self.assertNotIn("alias_of", saved[target])
+                self.assertEqual(seeded[sibling], saved[sibling])
+                self.assertEqual(target, resolved[target])
+                self.assertEqual(sibling, resolved[sibling])
+
+    def test_the_fold_still_serves_a_target_without_its_own_entry(self):
+        # The positive control #2464 A1 must not take away: the target has no
+        # configured entry of its own, so the accent sibling still serves it
+        # through the fold (the disclosed #2378 merge). Seeded and unseeded
+        # sibling entries behave the same.
+        for sibling_value in ({"type": "custom", "voice": "Eric"},
+                              {"type": "custom", "voice": "Eric", "seed": 5}):
+            with self.subTest(sibling=sibling_value):
+                voices = {"JOSÉ": sibling_value}
+                saved, designed, resolved = self._run(
+                    voices, ["JOSE"],
+                    ["generate_personas.py", "--speaker", "JOSE"])
+                self.assertEqual([], designed)
+                self.assertEqual("JOSÉ", saved["JOSE"]["alias_of"])
+                self.assertEqual("JOSÉ", resolved["JOSE"])
+
+    def test_an_alias_check_proposal_does_not_replace_a_configured_voice(self):
+        # #2464 A1 also reaches the --alias-check path: the batch resolution
+        # asks for JOSE -> JOSÉ, but JOSE has its own configured entry, so the
+        # run designs JOSE and keeps both direct voices instead of writing a
+        # fold-only alias over the configured one.
+        from unittest.mock import patch
+        import generate_personas as personas
+        voices = {"JOSE": {"type": "custom", "voice": "Ryan", "seed": 4},
+                  "JOSÉ": {"type": "custom", "voice": "Eric", "seed": 5}}
+        with patch.object(personas, "_resolve_aliases_batch",
+                          return_value={"JOSE": "JOSÉ"}):
+            saved, designed, resolved = self._run(
+                voices, ["JOSE"],
+                ["generate_personas.py", "--speaker", "JOSE", "--alias-check"])
+        self.assertEqual(["JOSE"], designed)
+        self.assertNotIn("alias_of", saved["JOSE"])
+        self.assertEqual(voices["JOSÉ"], saved["JOSÉ"])
+        self.assertEqual("JOSE", resolved["JOSE"])
+        self.assertEqual("JOSÉ", resolved["JOSÉ"])
+
+    def test_a_selector_scopes_the_run_after_silent_names_are_dropped(self):
+        # #2464 A3 (Sol gate 4, high): a provided selector that filters down to
+        # nothing must not widen back to the whole cast. Omission still means
+        # every speaker, a mixed list runs only its valid names, and an
+        # explicitly empty list keeps the existing public contract (all cast).
+        voices = {"ANNA": {"type": "custom", "voice": "Ryan", "seed": 1},
+                  "BOB": {"type": "custom", "voice": "Eric", "seed": 2}}
+        for arguments, expected in (
+            ([], ["ANNA", "BOB"]),
+            (["--speakers", ""], ["ANNA", "BOB"]),
+            (["--speakers", ","], ["ANNA", "BOB"]),
+            (["--speaker", "ANNA"], ["ANNA"]),
+            (["--speakers", "\u00ad"], []),
+            (["--speaker", "\u00ad"], []),
+            (["--speakers", "\u00ad,ANNA"], ["ANNA"]),
+        ):
+            with self.subTest(arguments=arguments):
+                saved, designed, _resolved = self._run(
+                    voices, ["ANNA", "BOB"], ["generate_personas.py", *arguments])
+                self.assertEqual(expected, designed)
+                self.assertEqual({"ANNA", "BOB"}, set(saved))
 
 
 class PersonaPersistenceExitTests(unittest.TestCase):
@@ -849,6 +927,9 @@ class EmptyPersonaSelectionTests(unittest.TestCase):
                       for speaker in ("NARRATOR", "ALICE")}
         cases = ((entries, {}, ["--speakers", "MISSING"], "No speakers to process."),
                  (entries, {}, ["--advanced", "--speakers", "MISSING"], "No speakers to process."),
+                 (entries, {}, ["--speaker", "\u00ad"], "No speakers to process."),
+                 (entries, {}, ["--advanced", "--speaker", "\u00ad"], "No speakers to process."),
+                 (entries, {}, ["--speakers", "\u00ad"], "No speakers to process."),
                  ([], {}, [], "No speakers to process."),
                  (entries, configured, ["--new-only"], "No speakers to process."),
                  (entries, {"ALICE": {"alias_of": "NARRATOR"}},
