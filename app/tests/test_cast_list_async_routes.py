@@ -13,6 +13,7 @@ from fastapi import FastAPI
 
 from cast_list import get_cast_list_path, save_cast_list
 from routers import script
+from three_pass_generate import get_cast_from_data
 from utils import atomic_json_write, file_lock
 
 
@@ -73,7 +74,9 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         result = (await self.client.get('/api/cast_list')).json()
         self.assertEqual(accent, result['cast'])
         self.assertEqual(collision, result['identity_collisions'])
-        saved = (await self.client.post('/api/cast_list', json={'cast': accent})).json()
+        with patch('three_pass_generate.get_cast_from_data', wraps=get_cast_from_data) as validate:
+            saved = (await self.client.post('/api/cast_list', json={'cast': accent})).json()
+        validate.assert_called_once_with(accent)
         self.assertEqual({'status': 'saved', 'count': 2, 'identity_collisions': collision}, saved)
         # Case/punctuation variants main itself collapsed are not fold rows, and
         # their payload is exactly the pre-#2468 shape a consumer already reads.
