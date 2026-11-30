@@ -2136,13 +2136,21 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 entries = [_entry(order[0], "C0"), _entry(order[1], "C1")]
                 self.assertEqual(
                     [], self._duplicate_findings(entries, two_quoted))
-                findings = self._duplicate_findings(
-                    entries + [_entry(order[0], "C2")], two_quoted)
+                excess = entries + [_entry(order[0], "C2")]
+                findings = self._duplicate_findings(excess, two_quoted)
                 self.assertEqual(1, len(findings))
                 self.assertEqual(
                     2, findings[0]["details"]["source_occurrences"])
                 self.assertEqual(
                     3, findings[0]["details"]["all_text_occurrences"])
+                self.assertIn(
+                    "source_unsupported_contained_duplicate",
+                    {finding["code"] for finding in
+                     validate_chunk_quality(two_quoted, excess)["findings"]})
+                self.assertIn(
+                    "contained_source_duplicate",
+                    {finding["code"]
+                     for finding in audit_script(excess, two_quoted)["findings"]})
 
         # The same line with the words joined by a ZWNJ, the source written in
         # typographic quotes, and a copy lost to OCR: each is still one copy.
@@ -2290,6 +2298,44 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         self.assertEqual(1, len(findings))
         self.assertEqual(3, findings[0]["details"]["source_occurrences"])
         self.assertEqual(4, findings[0]["details"]["all_text_occurrences"])
+
+    def test_ocr_closer_does_not_extend_a_distinct_pair_to_the_next_copy(self):
+        spellings = ("She said gone away and left, he told them.",
+                     "Shesaidgoneawayandleft,hetoldthem.")
+        for opener, closer in (("«", "»"), ("„", "“"), ("“", "”"), ("»", "«")):
+            damaged = f'She said {opener}gone away" and left, he told them.'
+            intact = f'She said {opener}gone away{closer} and left, he told them.'
+            for copies, emissions in ((3, 2), (3, 3), (2, 3)):
+                source = " ".join([damaged] + [intact] * (copies - 1))
+                blocks = emissions > copies
+                for order in (spellings, spellings[::-1]):
+                    with self.subTest(opener=opener, copies=copies,
+                                      emissions=emissions, first=order[0]):
+                        entries = [_entry(order[i % 2], f"C{i}") for i in range(emissions)]
+                        findings = self._duplicate_findings(entries, source)
+                        if blocks:
+                            self.assertEqual(1, len(findings))
+                            self.assertEqual(copies, findings[0]["details"]["source_occurrences"])
+                            self.assertEqual(emissions, findings[0]["details"]["all_text_occurrences"])
+                        else:
+                            self.assertEqual([], findings)
+                        self.assertEqual(blocks, "source_unsupported_contained_duplicate" in
+                                         {f["code"] for f in validate_chunk_quality(
+                                             source, entries)["findings"]})
+                        self.assertEqual(blocks, "contained_source_duplicate" in
+                                         {f["code"] for f in audit_script(entries, source)["findings"]})
+
+        controls = (
+            '«Use the 6" ruler, then say «gone away» aloud.»',
+            '«She said "stay here" and then said «gone away» aloud.»',
+            '«Use the 6" ruler.\n\n«Then say gone away.»',
+        )
+        for source in controls:
+            with self.subTest(source=source):
+                spans = spoken_spans(source, "paired_quotes")
+                self.assertTrue(spans)
+                self.assertTrue(all(_well_formed_quotation_span(source, *span)
+                                    for span in spans))
 
     def test_a_claim_contains_whole_quotation_bodies(self):
         """The containment rule behind both gates, case by case (#2462 r9, r10).
