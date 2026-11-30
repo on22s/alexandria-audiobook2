@@ -1416,9 +1416,11 @@ def _later_single_quote_role(text, opener, closer):
             nominal_head and _LATER_PERSONAL_HEAD.search(nominal_head))
         subject_is_person = (personal_tag
                              or _later_tag_subject_is_person(prefix_tag, tag_lead))
+        other_subjects = ""
         if coordinated:
+            other_subjects = coordinated["others"] or ""
             others = re.split(r",|[ \t]+and[ \t]+",
-                              coordinated["others"] or "", flags=re.IGNORECASE)
+                              other_subjects, flags=re.IGNORECASE)
             if not subject_is_person or any(
                     name.strip().casefold() in _LATER_IMPERSONAL_PRONOUNS for name in others):
                 return _LATER_ROLE_AMBIGUOUS
@@ -1431,6 +1433,10 @@ def _later_single_quote_role(text, opener, closer):
             if destination and (destination["punctuation"] or (
                     suffix_end == len(text) and not _PARAGRAPH_BREAK.search(suffix))):
                 return "NARRATOR"
+            # A comma-separated subject list and a conjoined action give no
+            # evidence that an ambiguous verb introduced a spoken quote.
+            if other_subjects.startswith(",") and _LATER_CONJOINED_PROSE.match(prose):
+                return _LATER_ROLE_AMBIGUOUS
         if attached:
             return "SPOKEN"
         if subject_is_person and _LATER_TAG_TRAILING_ADVERB.match(prose):
@@ -2970,7 +2976,9 @@ _LATER_TAG_PERSON = (
 )
 _LATER_TAG_SUBJECT = rf"(?:{_LATER_TAG_PERSON}|{_CONTINUATION_LONG_SUBJECT})"
 _LATER_TAG_CLAUSE_BREAK = re.compile(r"[.!?…][ \t]+|[\r\n]")
-_LATER_INLINE_PROSE = re.compile(r"^[ \t]+(?!(?:and|but|or|then)\b)[^\W\d_]", re.IGNORECASE)
+_LATER_CONJUNCTION = r"(?:and|but|or|then)\b"
+_LATER_INLINE_PROSE = re.compile(rf"^[ \t]+(?!{_LATER_CONJUNCTION})[^\W\d_]", re.IGNORECASE)
+_LATER_CONJOINED_PROSE = re.compile(rf"^[ \t]+{_LATER_CONJUNCTION}", re.IGNORECASE)
 # One closed-class preposition alternation for both uses below (Rule 15):
 # a trailing modifier of a reporting tag (`She said 'Run' from the hall.`) and
 # a reference lead (`She sighed across 'Hamlet'.`). Prepositions are a closed

@@ -180,6 +180,7 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("Then she paused, turned, and said", "Go", " from the steps.", "NARRATOR"),
                 ("Anna and Ben said", "Go", " from the steps.", "NARRATOR"),
                 ("Anna, Ben, and Cara said", "Go", " from the steps.", "NARRATOR"),
+                ("Anna, Ben and Cara added", "The Odyssey", " and left.", "SPOKEN"),
                 ("She said", "Go.", "\nThe room fell silent.", "NARRATOR"),
                 ("She repeated", "Go", " to the reading list" + " " * 141 + "committee.",
                  "NARRATOR")):
