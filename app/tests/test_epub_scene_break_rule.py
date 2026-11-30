@@ -6,14 +6,7 @@ scene-break marker (``speech_policy.SCENE_BREAK_MARKER``) where the rule is a
 real break, and the existing speech pipeline turns that marker into a pause
 instead of narrating it.
 
-These tests use synthetic XHTML only. The acceptance side of the rule was
-checked against public-domain chapter XHTML. In Standard Ebooks editions, all
-85 ``<hr/>`` elements (Austen 6, Stoker 57, Melville 5, Du Bois 10, Grahame 4,
-Doyle 1, Shelley 1, Bronte 1; Gulliver, Oz and Dorian Gray have none) sit
-between two prose paragraphs, and extraction over the eleven books adds exactly
-one marker per rule while leaving every word token unchanged. A Project
-Gutenberg HTML edition of Moby Dick uses ``<hr>`` under its title block and
-above its transcriber's notes, which is why those two contexts are ignored.
+The tests use synthetic XHTML.
 """
 import io
 import unittest
@@ -117,6 +110,23 @@ class SceneBreakExtractionTests(unittest.TestCase):
         text = extract('<p>Scene one.</p><hr/><hr/><hr/><p>Scene two.</p>')
         self.assertEqual(1, text.count(SCENE_BREAK_MARKER))
 
+    def test_separate_rules_in_nested_blocks_each_make_a_marker(self):
+        text = extract('<section><div><p>Scene one.</p><hr/></div>'
+                       '<blockquote><p>Scene two.</p><hr/>'
+                       '<p>Scene three.</p></blockquote></section>')
+        self.assertEqual(
+            ('\n\n' + SCENE_BREAK_MARKER + '\n\n').join(
+                ('Scene one.', 'Scene two.', 'Scene three.')),
+            text)
+
+    def test_rule_between_prose_and_back_matter_is_kept(self):
+        text = extract('<p>Final scene.</p><hr/>'
+                       '<section epub:type="backmatter">'
+                       '<h4>Transcriber’s Notes</h4><p>A note.</p></section>')
+        self.assertEqual(1, text.count(SCENE_BREAK_MARKER))
+        self.assertLess(text.index(SCENE_BREAK_MARKER),
+                        text.index('Transcriber’s Notes'))
+
     def test_rule_under_a_heading_is_not_a_break(self):
         for body in ('<h2>Chapter Two</h2><hr/><p>Body text.</p>',
                      '<h2>Chapter Two</h2><p></p><hr/><p>Body text.</p>',
@@ -159,8 +169,7 @@ class SceneBreakExtractionTests(unittest.TestCase):
                             '</p><hr/><p>Scene two.</p>'))
 
     def test_rule_beside_a_silent_glyph_ornament_keeps_its_pause(self):
-        # A glyph like "❦" or "—" is not a scene-break rendering, so it
-        # carries no pause on its own; the rule is the only scene break here.
+        # These glyphs need the rule's marker to pause in a single entry.
         for ornament in ('❦ ❦ ❦', '—', '✿ ✿'):
             with self.subTest(ornament=ornament):
                 text = extract('<p>Scene one.</p><hr/><p>' + ornament +
@@ -208,6 +217,23 @@ class SceneBreakPauseTests(unittest.TestCase):
              for part in get_speakable_entries(annotate(ornament))],
             [(part['text'], part.get('pause_after'))
              for part in get_speakable_entries(annotate(rule))])
+
+    def test_decorated_ornament_beside_a_rule_keeps_the_printed_pause(self):
+        for ornament in ('(* * *)', '[◆]', '— ◆ —'):
+            left = '<p>Scene one.</p>'
+            divider = f'<p>{ornament}</p>'
+            right = '<p>Scene two.</p>'
+            printed = extract(left + divider + right)
+            expected, _ = split_on_unspeakable(whole_entry(printed),
+                                                EXPLICIT_SILENCE_MS)
+            self.assertEqual([EXPLICIT_SILENCE_MS], pauses(expected))
+            for middle in ('<hr/>' + divider, divider + '<hr/>'):
+                with self.subTest(ornament=ornament, middle=middle):
+                    text = extract(left + middle + right)
+                    parts, _ = split_on_unspeakable(whole_entry(text),
+                                                    EXPLICIT_SILENCE_MS)
+                    self.assertEqual(expected, parts)
+                    self.assertEqual(printed, text)
 
     def test_lone_rule_paragraph_makes_no_entry_of_its_own(self):
         parts = get_speakable_entries(
