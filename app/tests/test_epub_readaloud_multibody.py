@@ -300,6 +300,32 @@ class MultiBodySegmentationTests(unittest.TestCase):
                         retained_epub_bytes=source, audio_bytes=b'\xff\xfbmp3',
                         audio_filename='audiobook.mp3', script_entries=_script_entries(texts))
 
+    def test_bodyless_block_chapter_keeps_chunk_timed_root_and_qwen_paragraphs(self):
+        doc = (f'<html xmlns="{XHTML_NS}"><head><title>Chapter One</title></head>'
+               '<p id="first">Alpha.</p><p id="second">Bare tail.</p></html>')
+        raw = _make_epub(doc, toc_label='Chapter One')
+        for qwen in (False, True):
+            with self.subTest(qwen=qwen):
+                texts = ['Alpha.', 'Bare tail.'] if qwen else ['Chapter One Alpha. Bare tail.']
+                output, _report = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
+                    audio_filename='audiobook.mp3', script_entries=_script_entries(texts),
+                    aligned_rows=_aligned_rows(texts) if qwen else None)
+                validate_epub_readaloud(output)
+                with zipfile.ZipFile(io.BytesIO(output)) as archive:
+                    xhtml = ET.fromstring(archive.read('OEBPS/ch1.xhtml'))
+                    smil = ET.fromstring(archive.read('OEBPS/ch1.smil'))
+                targets = [item.get('src').split('#', 1)[1]
+                           for item in smil.findall(f'.//{{{SMIL_NS}}}text')]
+                if qwen:
+                    self.assertEqual(2, len(targets))
+                    for paragraph, target in zip(xhtml.findall(f'{{{XHTML_NS}}}p'), targets):
+                        self.assertTrue(any(node.get('id') == target for node in paragraph.iter()))
+                else:
+                    self.assertEqual([xhtml.get('id')], targets)
+                self.assertEqual('Chapter One', xhtml.findtext(
+                    f'{{{XHTML_NS}}}head/{{{XHTML_NS}}}title'))
+
     def test_bodyless_title_does_not_join_for_qwen(self):
         doc = (f'<html xmlns="{XHTML_NS}"><head><title>Chapter One</title></head>'
                '<span>First sentence here.</span> Then a second sentence follows.</html>')
