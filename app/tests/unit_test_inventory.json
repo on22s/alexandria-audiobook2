@@ -6375,6 +6375,20 @@
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_a_navigation_only_book_names_the_skipped_navigation_document"
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_a_navigation_only_refusal_uses_the_single_extraction_pass"
   ]
+  , "test_epub_non_linear_spine": [
+    "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_a_missing_non_linear_member_still_refuses"
+    , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_a_nav_plus_only_a_non_linear_chapter_is_not_navigation_only"
+    , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_a_normal_book_without_linear_attributes_is_unchanged"
+    , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_a_stale_script_from_a_prior_import_fails_closed"
+    , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_an_ambiguous_non_linear_member_still_refuses"
+    , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_extraction_alignment_and_readaloud_agree_on_narrated_chapters"
+    , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_in_spine_navigation_with_linear_no_keeps_the_navigation_reason"
+    , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_is_linear_spine_item_is_the_one_shared_rule"
+    , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_missing_explicit_and_malformed_linear_values_are_narrated"
+    , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_non_linear_document_is_skipped_and_reported"
+    , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_readaloud_spine_carries_the_shared_linear_decision"
+    , "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_spine_order_and_manifest_membership_are_preserved"
+  ]
   , "test_epub_package": [
     "tests.test_epub_package.EpubPackageTests.test_a_comment_before_the_declaration_is_a_named_refusal"
     , "tests.test_epub_package.EpubPackageTests.test_a_declaration_beyond_the_read_limit_is_malformed"
