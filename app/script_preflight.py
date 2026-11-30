@@ -865,16 +865,15 @@ def _number_spelling_digit_lines(tokens, fusable, words, digit_index):
     return lines
 
 
-def _trusted_quotation_start(text, start, stop, high_mark_roles=((), ())):
-    """Return the usable start of a parser span, or None if it has no body.
+def _trusted_quotation_range(text, start, stop, high_mark_roles=((), ()), *, limit=None):
+    """Return the supported quotation body, or None when no body is proven.
 
     Self-paired marks need the shape of an opener and closer at the two ends.
-    With distinct marks, a same-paragraph opener followed by the only closer
-    can belong to a later quotation after an unclosed one. Keep the later
-    body, which preserves its boundary for duplicate claims. An additional
-    closer before the next opener supports nesting. A paragraph reopening
-    can continue the earlier speech. This check is local to the duplicate
-    gate. The parser's other callers are tracked in #2507.
+    Distinct marks can close later nested quotes after an earlier unclosed
+    opener. Match closing marks to the most recent openings within the
+    parser span. Adjacent copies of a closer are one closing event for
+    duplicate counting. Paragraph reopenings do not start another body.
+    Do not extend into a different recognized body.
     """
     if start <= 0 or stop >= len(text):
         return None
@@ -885,31 +884,44 @@ def _trusted_quotation_start(text, start, stop, high_mark_roles=((), ())):
     if opener == closer:
         before = text[start - 2] if start >= 2 else "\n"
         after = text[stop + 1] if stop + 1 < len(text) else "\n"
-        return start if not before.isalnum() and not after.isalnum() else None
+        return (start, stop) if not before.isalnum() and not after.isalnum() else None
 
     high_closers, high_openers = high_mark_roles
-    body_start = previous_opening = start
+    openings = [start]
+    previous_opening = start
     position = text.find(opener, start, stop)
     while position != -1:
         if position not in high_closers:
             if not BLANK_LINE.search(text, previous_opening, position):
-                body_start = position + 1
+                openings.append(position + 1)
             previous_opening = position + 1
         position = text.find(opener, position + 1, stop)
-    if body_start == start:
-        return start
+    if len(openings) == 1:
+        return start, stop
 
-    next_opening = text.find(opener, stop + 1)
+    limit = len(text) if limit is None else limit
+    next_opening = text.find(opener, stop + 1, limit)
     while next_opening in high_closers:
-        next_opening = text.find(opener, next_opening + 1)
-    limit = len(text) if next_opening == -1 else next_opening
+        next_opening = text.find(opener, next_opening + 1, limit)
+    if next_opening != -1:
+        limit = next_opening
+    paragraph_break = BLANK_LINE.search(text, stop + 1, limit)
+    if paragraph_break is not None:
+        limit = paragraph_break.start()
+
+    matched = 1
+    body_end = previous_closer = stop
     extra_closer = text.find(closer, stop + 1, limit)
-    while extra_closer != -1:
+    while extra_closer != -1 and matched < len(openings):
         if (extra_closer not in high_openers
                 and not is_inch_mark(text, extra_closer, closer, True, opener=opener)):
-            return start
+            if extra_closer != previous_closer + 1:
+                matched += 1
+                body_end = extra_closer
+            previous_closer = extra_closer
         extra_closer = text.find(closer, extra_closer + 1, limit)
-    return body_start if body_start < stop else None
+    body_start = openings[-matched]
+    return (body_start, body_end) if body_start < body_end else None
 
 
 def _claim_crosses_source_boundary(span_start, span_stop, hard_boundaries,
@@ -1264,11 +1276,14 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                            if "„" in source_text else ((), ()))
         quotation_spans = []
         ranges = []
-        for parsed_start, span_stop in spoken_spans(source_text, "paired_quotes"):
-            span_start = _trusted_quotation_start(
-                source_text, parsed_start, span_stop, high_mark_roles)
-            if span_start is None:
+        parsed_spans = spoken_spans(source_text, "paired_quotes")
+        for index, (parsed_start, parsed_stop) in enumerate(parsed_spans):
+            limit = parsed_spans[index + 1][0] - 1 if index + 1 < len(parsed_spans) else None
+            trusted = _trusted_quotation_range(
+                source_text, parsed_start, parsed_stop, high_mark_roles, limit=limit)
+            if trusted is None:
                 continue
+            span_start, span_stop = trusted
             quotation_spans.append((span_start, span_stop))
             low = bisect_left(positions, span_start)
             if low >= len(positions) or positions[low] != span_start:
