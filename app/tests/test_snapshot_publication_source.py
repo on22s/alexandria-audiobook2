@@ -112,20 +112,27 @@ class SnapshotPublicationSourceTests(unittest.TestCase):
             original = script.get_saved_publication_source_bytes; threads = []
             def paused(*args, **kwargs):
                 threads.append(threading.get_ident()); entered.set()
-                if not release.wait(3):
+                # Hold the reader until the test says so. The timeout only
+                # unblocks a genuinely synchronous reader that has wedged the
+                # event loop; it never releases a reader that is still held
+                # while /ping is answered.
+                if not release.wait(10):
                     raise TimeoutError('fixture snapshot reader not released')
                 return original(*args, **kwargs)
             async def run():
+                loop_thread = threading.get_ident()
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(api), base_url='http://fixture') as client:
                     task = asyncio.create_task(client.post('/api/generate_script/snapshot', json={'name': 'snapshot'}))
-                    watchdog = threading.Timer(.5, release.set); watchdog.start()
                     try:
-                        self.assertTrue(await asyncio.to_thread(entered.wait, 2))
-                        self.assertEqual({'ok': True}, (await client.get('/ping')).json())
-                        self.assertFalse(release.is_set()); self.assertFalse(task.done())
-                        self.assertTrue(all(value != threading.get_ident() for value in threads))
+                        self.assertTrue(await asyncio.to_thread(entered.wait, 10))
+                        response = await asyncio.wait_for(client.get('/ping'), 10)
+                        self.assertEqual({'ok': True}, response.json())
+                        self.assertFalse(release.is_set())
+                        self.assertFalse(task.done())
+                        self.assertTrue(threads)
+                        self.assertTrue(all(value != loop_thread for value in threads))
                     finally:
-                        release.set(); watchdog.cancel(); response = await task
+                        release.set(); response = await task
                     self.assertEqual(200, response.status_code, response.text)
             with patch.object(script, 'get_saved_publication_source_bytes', side_effect=paused):
                 asyncio.run(run())
