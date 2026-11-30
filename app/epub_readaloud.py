@@ -589,7 +589,9 @@ def _first_visible_body(root):
     while stack:
         element, hidden_ancestor, in_head = stack.pop()
         tag = _local(element.tag)
-        element_hidden = hidden_ancestor or tag in _EXCLUDE or _is_hidden_element(element)
+        if tag in _EXCLUDE:
+            continue
+        element_hidden = hidden_ancestor or _is_hidden_element(element)
         in_head = in_head or tag == 'head'
         if tag == 'body':
             saw_body = True
@@ -935,8 +937,9 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
     first.
 
     Chunk-timed exports may also map a bodyless root's title and visible
-    flow together when its title matches a navigation label and one chunk
-    contains exactly the title followed by the flow.
+    flow together when its title matches a navigation label, the first
+    chunk starts with the title and some flow, and the contiguous chunks
+    cover exactly the title followed by the flow.
 
     ``allow_open_end`` lets the last span group stay open when the
     document ends inside a chunk (a chapter split across files); its rows
@@ -1057,9 +1060,11 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
         if end_candidate is None and allow_joined_title and (title := segment.get("bodyless_title")):
             title_words = get_spoken_words(title)
             labels = (optional_titles or {}).get(segment_index, ())
-            if (title_words and any(title_words == get_spoken_words(label) for label in labels)
-                    and script_words[cursor] == title_words + source_words):
-                end_candidate = cursor + 1
+            first_chunk = script_words[cursor]
+            if (title_words and len(first_chunk) > len(title_words)
+                    and first_chunk[:len(title_words)] == title_words
+                    and any(title_words == get_spoken_words(label) for label in labels)):
+                end_candidate = _match_chunks(title_words + source_words)
         if end_candidate is None:
             # A chunk runs on past this segment: the first chunk overruns
             # it, or a later chunk carries on into the next segment.
