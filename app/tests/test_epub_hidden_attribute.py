@@ -1535,8 +1535,9 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
 
     def test_unknown_declared_encoding_still_hides_in_extraction(self):
         # #2368: extraction decodes with a UTF-8 fallback instead of aborting
-        # the import, so a hidden paragraph is still omitted. load_epub keeps
-        # declining hidden handling and narrates it like origin/main.
+        # the import, so a hidden paragraph is still omitted. #2514 makes
+        # load_epub use that same recovered text for its hidden cut, so
+        # alignment removes the paragraph too instead of narrating it.
         raw_doc = (
             b'<?xml version="1.0" encoding="bogus"?>\n'
             b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title>'
@@ -1547,7 +1548,10 @@ class HtmlHiddenExtractionTests(unittest.TestCase):
         text = extract_epub_text('synthetic.epub', archive_bytes=raw)
         self.assertNotIn('SECRET', text)
         self.assertIn('Before.', text)
-        self.assertIn('SECRET', _load_bytes(raw))
+        loaded = _load_bytes(raw)
+        self.assertNotIn('SECRET', loaded)
+        self.assertIn('Before.', loaded)
+        self.assertIn('After.', loaded)
 
     def test_bad_encoding_name_load_stays_byte_identical_to_origin_main(self):
         # Merge gate 3 finding 1: a hidden-free XHTML item whose declaration
@@ -1782,17 +1786,110 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             '\n \n \n \n \n Café. \n \n \n',
             _load_bytes(make_epub('', raw_document=doc, toc_links=[])))
 
-    def test_punycode_declaration_with_hidden_markup_matches_origin_main(self):
-        # The unusable declaration must be *declined*, not merely decoded: if
-        # hidden handling ran, the hidden paragraph would be dropped, while
-        # origin/main narrates it. Pin main's exact output.
+    def test_punycode_declaration_with_hidden_markup_preserves_the_cut(self):
+        # #2514: an unusable declaration over valid UTF-8 is recovered as
+        # strict UTF-8. Hidden handling runs on that recovered text, exactly as
+        # extraction already did, so the hidden paragraph is omitted rather
+        # than narrated.
         doc = (b'<?xml version="1.0" encoding="punycode"?>'
                b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title>'
                b'</head><body><p>Caf\xc3\xa9.</p><p hidden="">SECRET</p>'
                b'<p>After.</p></body></html>')
         self.assertEqual(
-            '\n \n \n \n \n Café. \n SECRET \n After. \n \n \n',
+            '\n \n \n \n \n Café. \n After. \n \n \n',
             _load_bytes(make_epub('', raw_document=doc, toc_links=[])))
+
+    def test_an_unusable_declaration_removes_hidden_markup_from_recovered_utf8_text(self):
+        # #2514: extraction and load_epub must take the same hidden cut from
+        # the strict-UTF-8 fallback that recovers an unusable declaration.
+        declarations = (
+            b'<?xml version="1.0" encoding="bogus"?>',
+            b'<?xml version="1.0" encoding="punycode"?>',
+            b'<?xml version="1.0" encoding="\xe9"?>',
+        )
+        for declaration in declarations:
+            with self.subTest(declaration=declaration):
+                doc = (
+                    declaration
+                    + b'\n<html xmlns="http://www.w3.org/1999/xhtml">'
+                    b'<head><title>t</title></head><body>'
+                    b'<p>Before caf\xc3\xa9.</p><p hidden="">SECRET</p>'
+                    b'<p>After.</p></body></html>')
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                self.assertEqual(
+                    'Before café.\n\nAfter.',
+                    extract_epub_text('synthetic.epub', archive_bytes=raw))
+                loaded = _load_bytes(raw)
+                self.assertEqual('Before café. After.', _normalised(loaded))
+                self.assertNotIn('SECRET', loaded)
+                self.assertNotIn('\ufffd', loaded)
+
+    def test_an_unusable_declaration_preserves_a_literal_replacement_character(self):
+        # The literal U+FFFD control: a real U+FFFD in the recovered UTF-8
+        # text is source text, not a decode failure, so hidden omission still
+        # applies and the visible character is preserved exactly.
+        doc = (
+            b'<?xml version="1.0" encoding="bogus"?>\n'
+            b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title>'
+            b'</head><body><p>Caf\xef\xbf\xbd.</p><p hidden="">SECRET</p>'
+            b'<p>After.</p></body></html>')
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        self.assertEqual(
+            'Caf\ufffd.\n\nAfter.',
+            extract_epub_text('synthetic.epub', archive_bytes=raw))
+        loaded = _load_bytes(raw)
+        self.assertEqual('Caf\ufffd. After.', _normalised(loaded))
+        self.assertNotIn('SECRET', loaded)
+
+    def test_an_unusable_declaration_over_a_wholly_hidden_chapter_refuses_load(self):
+        # A wholly hidden chapter keeps the existing XHTML behavior: extraction
+        # has no chapter text and load_epub raises the hidden-specific refusal.
+        doc = (
+            b'<?xml version="1.0" encoding="bogus"?>\n'
+            b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title>'
+            b'</head><body><p hidden="">SECRET</p></body></html>')
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        self.assertEqual(
+            '', extract_epub_text('synthetic.epub', archive_bytes=raw))
+        with self.assertRaisesRegex(
+                ValueError, r'no readable text after omitting HTML hidden elements'):
+            _load_bytes(raw)
+
+    def test_an_unusable_declaration_with_malformed_markup_keeps_the_refusal(self):
+        # The recovered document is still malformed XML. Extraction keeps its
+        # named refusal and load_epub keeps narrating the member as it did on
+        # origin/main: hidden handling must not suppress text on malformed
+        # markup (#2514 preserves that contract).
+        doc = (
+            b'<?xml version="1.0" encoding="bogus"?>\n'
+            b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title>'
+            b'</head><body><p>Before.</p><div hidden=""><p>SECRET</div>'
+            b'<p>After.</p></body></html>')
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        with self.assertRaisesRegex(
+                ValueError, r'^Malformed EPUB resource at spine index 0: '):
+            extract_epub_text('synthetic.epub', archive_bytes=raw)
+        loaded = _load_bytes(raw)
+        self.assertIn('SECRET', loaded)
+        self.assertIn('Before.', loaded)
+        self.assertIn('After.', loaded)
+        self.assertNotIn('no readable text after omitting', loaded)
+
+    def test_an_unusable_declaration_over_non_utf8_bytes_still_narrates_hidden(self):
+        # If the recovered bytes are not valid UTF-8 there is no fallback text
+        # to scan. Extraction refuses the member and load_epub keeps
+        # origin/main's ebooklib narration, hidden text included.
+        doc = (
+            b'<?xml version="1.0" encoding="bogus"?>\n'
+            b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title>'
+            b'</head><body><p>Caf\xe9.</p><p hidden="">SECRET</p>'
+            b'<p>After.</p></body></html>')
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        with self.assertRaisesRegex(ValueError, 'unreadable encoding'):
+            extract_epub_text('synthetic.epub', archive_bytes=raw)
+        loaded = _load_bytes(raw)
+        self.assertIn('SECRET', loaded)
+        self.assertIn('After.', loaded)
 
     def test_python_only_codecs_are_invalid_declarations(self):
         # L1 rev2: these pass codecs.lookup() and several decode 8-bit bytes
@@ -2763,6 +2860,65 @@ class HtmlHiddenReadaloudParityTests(unittest.TestCase):
              for kind, value in events],
             [(kind, value if isinstance(value, str) else _local(value.tag))
              for kind, value in _inline_events(segment_minus['element'])])
+
+
+class HtmlMediaTypeHiddenPolicyTests(unittest.TestCase):
+    """#2514 decision: ``text/html`` hidden content stays narrated.
+
+    The shared XML cut is exact only where the browser parses the document as
+    XML. For ``text/html`` the browser applies HTML5 tree construction, which
+    can move text out of a hidden element (a hidden paragraph containing a
+    block, a hidden table cell containing a caption, fostered table content).
+    XML containment would omit that visible text, so #2326's review rejected it
+    and #2514 keeps the documented leak: hidden text is narrated, never a
+    visible drop. These controls pin that decision separately from the XHTML
+    fixtures and keep the malformed-markup behavior unchanged.
+    """
+
+    def test_well_formed_text_html_hidden_is_narrated_by_every_reader(self):
+        body = ('<p>Before café.</p><p hidden="">SECRET</p>'
+                '<p>After.</p>')
+        raw = make_epub(body, media_type='text/html', toc_links=[])
+        extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
+        self.assertEqual('Before café.\n\nSECRET\n\nAfter.', extracted)
+        _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        self.assertIn('SECRET', [segment['text'] for segment in segments])
+        loaded = _load_bytes(raw)
+        self.assertEqual('Before café. SECRET After.', _normalised(loaded))
+
+    def test_text_html_literal_replacement_character_is_preserved(self):
+        # The literal U+FFFD control for the HTML path: source text is kept and
+        # the hidden paragraph is still narrated exactly as before.
+        body = ('<p>Caf\ufffd.</p><p hidden="">SECRET</p><p>After.</p>')
+        raw = make_epub(body, media_type='text/html', toc_links=[])
+        self.assertEqual(
+            'Caf\ufffd.\n\nSECRET\n\nAfter.',
+            extract_epub_text('synthetic.epub', archive_bytes=raw))
+        loaded = _load_bytes(raw)
+        self.assertEqual('Caf\ufffd. SECRET After.', _normalised(loaded))
+
+    def test_text_html_wholly_hidden_chapter_is_narrated_not_refused(self):
+        body = '<p hidden="">SECRET</p>'
+        raw = make_epub(body, media_type='text/html', toc_links=[])
+        self.assertEqual(
+            'SECRET', extract_epub_text('synthetic.epub', archive_bytes=raw))
+        _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        self.assertIn('SECRET', [segment['text'] for segment in segments])
+        self.assertEqual('SECRET', _normalised(_load_bytes(raw)))
+
+    def test_malformed_text_html_keeps_its_documented_behavior(self):
+        # Malformed text/html keeps the tolerant extraction and narration.
+        # Read-aloud still refuses a non-XML chapter, exactly as before.
+        for body in ('<p>Start.</p><p hidden>Secret.</p><p>End.</p>',
+                     '<p>Start.</p><div hidden=""><p>Secret</div><p>End.</p>'):
+            with self.subTest(body=body):
+                raw = make_epub(body, media_type='text/html', toc_links=[])
+                self.assertIn(
+                    'Secret', extract_epub_text('synthetic.epub', archive_bytes=raw))
+                self.assertIn('Secret', _load_bytes(raw))
+                with self.assertRaisesRegex(
+                        ValueError, r'^Spine document is malformed: OEBPS/ch1.xhtml$'):
+                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
 
 
 class FuzzRefusalContractTests(unittest.TestCase):
