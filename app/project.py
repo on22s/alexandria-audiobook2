@@ -744,6 +744,10 @@ def get_speakable_entries(script_entries, review_sink=None):
 # "Ugh" at the other 3; without the comma, 5 of 5 rendered clean (#1121, #1122).
 LEADING_SEPARATORS = re.compile(r"^[\s,;:]+")
 JOINS_WITHOUT_SPACE = re.compile(r"^[,;:.!?]")
+# The same separators anywhere in a chunk. Merging adds only a space and
+# splitting only moves these characters to a later piece's start, so removing
+# them leaves a key that every grouping profile reproduces (#2496).
+CHUNK_CONTENT_SEPARATORS = re.compile(r"[\s,;:]")
 
 
 def get_tts_chunk_text(text):
@@ -851,7 +855,7 @@ def get_bounded_word_chunk_cut(text, limit):
     return cut
 
 
-def get_chunk_grouping_profiles():
+def get_chunk_grouping_profiles(script_entries=None):
     """Ordered grouping parameters, current rules first.
 
     A stored ``chunks.json`` is reconstructed by the first profile that matches
@@ -859,15 +863,80 @@ def get_chunk_grouping_profiles():
     a layout written before #2465 (``sentence_cuts`` False), a #2465 sentence
     layout before terminal abbreviations were accepted (#2495), the CJK limits
     (#1353) or narration coalescing.
+
+    Given ``script_entries``, profiles that cannot change this script's result
+    are dropped. A reduced CJK limit needs a Han or kana letter. Coalescing
+    cannot change grouping when the raw spoken flags are all missing or all
+    booleans. Retain both coalescing profiles for other legacy flags (#2496).
     """
+    cjk_limits_values = (True, False)
+    coalesce_values = (True, False)
+    if script_entries is not None:
+        entries = [entry for entry in script_entries if isinstance(entry, dict)]
+        if not any(isinstance(entry.get("text"), str)
+                   and not entry["text"].isascii()
+                   and any(not char.isascii() and is_han_or_kana_letter(char)
+                           for char in entry["text"])
+                   for entry in entries):
+            cjk_limits_values = (True,)
+        # Heading splits can turn True into False. Older non-boolean flags
+        # need strict equality, including null versus an absent key.
+        if (all("spoken" not in entry for entry in entries)
+                or all(type(entry.get("spoken")) is bool for entry in entries)):
+            coalesce_values = (True,)
     for sentence_cuts, terminal_abbreviations in (
             (True, True), (True, False), (False, True)):
-        for cjk_limits, coalesce_unlocated in (
-                (True, True), (True, False), (False, True), (False, False)):
-            yield {"cjk_limits": cjk_limits,
-                   "coalesce_unlocated": coalesce_unlocated,
-                   "sentence_cuts": sentence_cuts,
-                   "terminal_abbreviations": terminal_abbreviations}
+        for cjk_limits in cjk_limits_values:
+            for coalesce_unlocated in coalesce_values:
+                yield {"cjk_limits": cjk_limits,
+                       "coalesce_unlocated": coalesce_unlocated,
+                       "sentence_cuts": sentence_cuts,
+                       "terminal_abbreviations": terminal_abbreviations}
+
+
+def get_chunk_content_key(rows):
+    """Ordered chunk text with separators removed, or None if unmeasurable.
+
+    A merge may add a space. A split piece may drop leading ``,;:`` and
+    whitespace. These changes leave the same key for every grouping profile
+    of one script. A different stored key proves no profile can reconstruct it.
+    """
+    if not rows:
+        return None
+    parts = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            return None
+        parts.append(CHUNK_CONTENT_SEPARATORS.sub("", row["text"]))
+    return "".join(parts)
+
+
+def find_stored_chunk_grouping(script_entries, chunks, matches):
+    """First distinct grouping profile that reconstructs ``chunks``, or None.
+
+    ``matches(groups, chunks)`` applies the caller's authored fields. Merging
+    and splitting only move separators between chunks, so a stored layout whose
+    content key differs from the first grouping cannot match any profile. That
+    case stops after the first grouping instead of retrying every historical
+    profile (#2496); a layout that differs only by separators still gets the
+    full comparison.
+
+    Returns ``(profile, groups)`` or ``(None, None)``.
+    """
+    first = True
+    for profile in get_chunk_grouping_profiles(script_entries):
+        groups = group_into_chunks(script_entries, include_source_indices=True,
+                                   **profile)
+        if matches(groups, chunks):
+            return profile, groups
+        if first:
+            first = False
+            stored_key = get_chunk_content_key(chunks)
+            grouped_key = get_chunk_content_key(groups)
+            if (stored_key is not None and grouped_key is not None
+                    and stored_key != grouped_key):
+                return None, None
+    return None, None
 
 
 def get_chunk_char_limit(text, base=MAX_CHUNK_CHARS):

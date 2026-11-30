@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import project
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 from tests.test_three_pass_generate import _client_returning
@@ -227,7 +228,12 @@ class DeliveryFallbackTests(unittest.TestCase):
                        audio_path=f"voicelines/legacy-{i}.wav")
                   for i, row in enumerate(legacy)]
         original = copy.deepcopy(stored)
-        retried = get_delivery_retry_chunks(before, before, stored)
+        with patch.object(project, 'group_into_chunks', wraps=group_into_chunks) as grouped:
+            retried = get_delivery_retry_chunks(before, before, stored)
+        trials_to_legacy = next(
+            index for index, profile in enumerate(project.get_chunk_grouping_profiles(before), 1)
+            if not profile['sentence_cuts'])
+        self.assertEqual(trials_to_legacy, grouped.call_count)
         self.assertEqual([row["text"] for row in stored],
                          [row["text"] for row in retried])
         self.assertEqual([row["uid"] for row in stored],
@@ -241,6 +247,43 @@ class DeliveryFallbackTests(unittest.TestCase):
         edited[1]["text"] = "Editor correction."
         with self.assertRaisesRegex(ValueError, "Editor text or delivery changed"):
             get_delivery_retry_chunks(before, before, edited)
+
+    def test_edited_long_layout_is_refused_after_one_grouping(self):
+        # #2496: an edited stored chunk cannot match any grouping profile, so
+        # delivery retry must not regroup the whole script once per profile.
+        from delivery_review import get_delivery_retry_chunks
+        from project import group_into_chunks
+        text = (
+            "The rain fell hard against the window while the old house settled "
+            "and the wind pushed at every shutter. Mara counted the drops on the "
+            "glass and waited for the storm to pass before she lit the lamp. "
+            "Then she left the room without a word, and the door closed behind "
+            "her. Outside the road turned to mud and the last cart of the day "
+            "rolled slowly toward the village, its wheels throwing water. "
+            "Nobody followed her that night, and the house stayed quiet until "
+            "morning. " * 3)
+        before = [dict(speaker="NARRATOR", text="Prelude.", instruct="Neutral.",
+                       instruct_unchecked=True),
+                  dict(speaker="ALICE", text=text, instruct="Neutral.",
+                       instruct_unchecked=True)]
+        stored = [dict(row, id=i, uid=f"edited-{i}", status="done",
+                       audio_path=f"voicelines/edited-{i}.wav")
+                  for i, row in enumerate(group_into_chunks(
+                      before, include_source_indices=True))]
+        self.assertEqual(stored, get_delivery_retry_chunks(before, before, stored))
+        edited = copy.deepcopy(stored)
+        edited[-1]["text"] = "Editor correction."
+        calls = []
+        new_grouping = project.group_into_chunks
+
+        def counted(*args, **kwargs):
+            calls.append(kwargs)
+            return new_grouping(*args, **kwargs)
+
+        with patch.object(project, "group_into_chunks", counted):
+            with self.assertRaisesRegex(ValueError, "Editor text or delivery changed"):
+                get_delivery_retry_chunks(before, before, edited)
+        self.assertEqual(1, len(calls))
 
     def test_pre_2495_sentence_layout_survives_delivery_retry(self):
         # #2495: a chunks.json written after #2465, before terminal clock and
