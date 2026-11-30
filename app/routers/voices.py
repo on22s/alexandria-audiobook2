@@ -3146,11 +3146,18 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
     usage = get_cast_adapter_usage(lib, cast_name, identities)
 
     # Build profiles in importance order: narrator, then most dialogue lines.
-    characters = {}
-    requested = {name.strip() for name in (request.characters or [])
+    # A provided selector scopes the run even when it filtered down to nothing,
+    # so an all-silent request returns no suggestions instead of widening to
+    # the whole cast (#2464 A3). An omitted or explicitly empty list still
+    # means "every character", main's public contract for this route.
+    entries = [name for name in (request.characters or [])
+               if isinstance(name, str) and name.strip()]
+    selection_provided = bool(entries)
+    requested = {name.strip() for name in entries
                  if get_normalized_speaker_label(name)}
+    characters = {}
     ordered_names = get_cast_importance_order(
-        [name for name in samples if not requested or name in requested],
+        [name for name in samples if not selection_provided or name in requested],
         {name: len(lines) for name, lines in samples.items()})
     for speaker in ordered_names:
         lines = samples[speaker]

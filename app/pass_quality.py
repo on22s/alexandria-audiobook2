@@ -2220,8 +2220,23 @@ def _is_same_tag_identity(speaker, expected, established_pool):
     MRS.) still contradict, as does a prediction whose extra word is a
     generational marker or a foreign address title (JOHN VALE JUNIOR, FRAU
     JOHN VALE) against the tag's plain name.
+
+    A fold-only match does not override exact evidence: when the roster (with
+    the alias targets) establishes BOTH labels as different characters, the
+    source named one of them and the other is a contradiction, even though the
+    accent fold would join their keys (#2464 A2). The fold remains a fallback
+    for a spelling the roster does not establish, which is why both the
+    single-label lookup and the per-word comparison ask the established pool
+    before they can accept the pair.
     """
     from speaker_identity import get_speaker_identity_key, resolve_speaker_label
+    resolved_speaker = resolve_speaker_label(speaker, established_pool)
+    resolved_expected = resolve_speaker_label(expected, established_pool)
+    if (resolved_speaker is not None and resolved_expected is not None
+            and resolved_speaker != resolved_expected
+            and get_speaker_identity_key(speaker)
+            == get_speaker_identity_key(expected)):
+        return False
     if resolve_speaker_label(speaker, [expected]):
         return True
     sp_titles, sp_raw_words = _get_speaker_title_and_words(speaker)

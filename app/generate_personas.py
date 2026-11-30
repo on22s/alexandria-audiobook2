@@ -32,7 +32,8 @@ from speaker_traits import (find_state_target, get_entry_speaker, get_persona_st
                             get_state_version_identity, is_narrator_label, is_state_version_current)
 from speaker_identity import (is_speaker_merge_allowed, resolve_speaker_label, get_speaker_label_index,
                               get_normalized_speaker_label, get_validated_alias_graph,
-                              get_safe_alias_proposals, resolve_alias_source)
+                              get_safe_alias_proposals, resolve_alias_source,
+                              get_main_speaker_identity_key, get_speaker_identity_key)
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_effective_max_tokens)
 
@@ -79,6 +80,43 @@ def get_exact_alias_match(speaker, existing_names):
                if speaker.strip().casefold() == name.strip().casefold()
                or is_speaker_merge_allowed(speaker, name)]
     return resolve_speaker_label(speaker, allowed)
+
+
+def is_fold_only_claim_on_configured_name(speaker, candidate, voice_config):
+    """True when an accent-only match would replace a configured voice.
+
+    `get_exact_alias_match` excludes the speaker itself from the candidate
+    list, which is right: a name is not its own alias. That exclusion must not
+    also forget that the configured entries already carry this spelling, or a
+    fold-only sibling claims it and the saved `alias_of` sends the speaker to
+    the sibling's voice (#2464 A1). Main's pre-#2378 key tells the two shapes
+    apart: it matches case/punctuation variants, so those aliases stay
+    exactly main's, and it cannot match an accent-only sibling, which is the
+    shape this guard refuses. A speaker with no configured entry keeps the
+    disclosed #2378 fold fallback and is still served by the sibling.
+    """
+    speaker_key = get_main_speaker_identity_key(speaker)
+    if not speaker_key or speaker_key == get_main_speaker_identity_key(candidate):
+        return False
+    if get_speaker_identity_key(speaker) != get_speaker_identity_key(candidate):
+        return False  # a different name, not an accent-only spelling
+    return any(get_main_speaker_identity_key(name) == speaker_key
+               for name in voice_config)
+
+
+def get_exact_alias_proposal(speaker, voice_config):
+    """The step-1 alias proposal for one speaker, or None.
+
+    This is the one answer the persona path and the differential share: the
+    exact-name heuristic, minus the accent-only claim on a spelling the config
+    already carries (#2464 A1).
+    """
+    heuristic_alias = get_exact_alias_match(
+        speaker, [name for name in voice_config if name != speaker])
+    if heuristic_alias and is_fold_only_claim_on_configured_name(
+            speaker, heuristic_alias, voice_config):
+        return None
+    return heuristic_alias
 
 
 def get_unique_speakers(selected_speakers, resolved_aliases, voice_config,
@@ -1330,15 +1368,26 @@ class StatePublisher:
 
 
 def get_requested_speakers(args):
-    """The speakers a run is limited to: the exact --speaker (names may hold
-    commas, #1040 review C20) or the comma-separated --speakers list. A
-    silent-only name carries no speaker, so it is dropped by the shared
-    emptiness rule (#2408, #2464 F3)."""
+    """The speakers a run is limited to, or None when the run is not limited.
+
+    None means no selector was provided (the default empty `--speaker` and
+    `--speakers`), so every script speaker stays a candidate. A selector that
+    WAS provided and filters down to nothing is an empty set, not None: an
+    explicit request for nobody must do no work instead of widening to the
+    whole cast (#2464 A3). The exact `--speaker` wins because names may hold
+    commas (#1040 review C20); a silent-only name carries no speaker, so the
+    shared emptiness rule drops it (#2408, #2464 F3).
+    """
     if getattr(args, "speaker", ""):
         name = args.speaker.strip()
         return {name} if get_normalized_speaker_label(name) else set()
-    return {name.strip() for name in (getattr(args, "speakers", "") or "").split(",")
-            if get_normalized_speaker_label(name)}
+    speakers = getattr(args, "speakers", "") or ""
+    entries = [name.strip() for name in speakers.split(",") if name.strip()]
+    if not entries:
+        # An explicitly empty list is the existing all-cast contract, exactly
+        # as `--speakers ""` and the API's `characters: []` answer.
+        return None
+    return {name for name in entries if get_normalized_speaker_label(name)}
 
 
 def get_pending_state_targets(script, speaker, voice, new_only=False, version_id="", *, state_targets=None):
@@ -1561,7 +1610,8 @@ def main():
     state_targets = get_persona_state_targets(script) if args.advanced or args.state_version else {}
     requested = get_requested_speakers(args)
     if args.state_version:
-        if not any(find_state_target(state_targets, speaker, args.state_version) for speaker in requested):
+        if not any(find_state_target(state_targets, speaker, args.state_version)
+                   for speaker in (requested or ())):
             raise ValueError("Character state changed before persona generation started")
 
     # Collect sample lines per speaker + first-appearance narrator context
@@ -1587,7 +1637,10 @@ def main():
     if args.new_only:
         selected_speakers = [s for s in selected_speakers if not voice_is_set(voice_config.get(s))
                              or (args.advanced and get_pending_state_targets(script, s, voice_config.get(s), True, state_targets=state_targets))]
-    if requested:
+    if requested is not None:
+        # A provided selector scopes the run even when it filtered down to
+        # nothing: an all-invalid request does no work rather than widening
+        # back to the whole cast (#2464 A3).
         selected_speakers = [s for s in selected_speakers if s in requested]
 
     if not selected_speakers:
@@ -1677,8 +1730,7 @@ def main():
     remaining_speakers = []
 
     for speaker in selected_speakers:
-        existing_names = [n for n in voice_config.keys() if n != speaker]
-        heuristic_alias = get_exact_alias_match(speaker, existing_names)
+        heuristic_alias = get_exact_alias_proposal(speaker, voice_config)
 
         if heuristic_alias:
             print(f"Exact-name alias detected: {speaker} -> {heuristic_alias}")
@@ -1722,9 +1774,14 @@ def main():
                 # LLM identified this as an alias!
                 all_possible = list(voice_config.keys()) + remaining_speakers
                 canonical_target = get_exact_alias_match(resolved_name, all_possible)
-                if canonical_target and canonical_target != speaker:
+                if (canonical_target and canonical_target != speaker
+                        and not is_fold_only_claim_on_configured_name(
+                            speaker, canonical_target, voice_config)):
                     print(f"Batch LLM alias detected: {speaker} -> {canonical_target}")
                     resolved_aliases[speaker] = canonical_target
+                elif canonical_target and canonical_target != speaker:
+                    print(f"[skip] {speaker} keeps its configured voice instead of "
+                          f"folding onto {canonical_target}")
                 else:
                     print(f"Batch LLM mapped '{speaker}' to '{resolved_name}' but couldn't resolve canonical spelling. Treating as new.")
 
