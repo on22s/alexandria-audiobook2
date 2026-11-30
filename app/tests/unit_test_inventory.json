@@ -8857,7 +8857,8 @@
     , "tests.test_launcher_llama_assets.WhisperAssetVerificationTests.test_wrong_commit_and_dirty_tracked_source_are_rejected_before_success"
   ]
   , "test_launcher_reset_recovery": [
-    "tests.test_launcher_reset_recovery.LauncherResetRecoveryTests.test_every_interrupted_switch_boundary_stays_reset_after_restart"
+    "tests.test_launcher_reset_recovery.LauncherResetRecoveryTests.test_configured_root_leaves_external_canary_and_install_bytes_exact"
+    , "tests.test_launcher_reset_recovery.LauncherResetRecoveryTests.test_every_interrupted_switch_boundary_stays_reset_after_restart"
     , "tests.test_launcher_reset_recovery.LauncherResetRecoveryTests.test_invalid_recovery_evidence_refuses_before_any_reset_deletion"
     , "tests.test_launcher_reset_recovery.LauncherResetRecoveryTests.test_reset_without_journal_and_reset_interruption_do_not_resurrect_deleted_files"
   ]
