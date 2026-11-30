@@ -610,6 +610,20 @@ def split_on_unspeakable(entry, scene_break_pause_ms):
                 parts[-1]["pause_after"] = max(
                     int(parts[-1].get("pause_after") or 0), scene_break_pause_ms)
             continue
+        if (index < len(segments) - 1
+                and not any(any(char.isalnum() for char in part["text"])
+                            for part in segment_parts)):
+            # Silent ornament glyphs between two breaks are part of the same
+            # break, the coalescing rule #2512 applies in EPUB extraction. A
+            # pre-marked entry can put a marker beside an ornament paragraph
+            # ("■", then "— ◆ —"), and emitting the glyphs as their own part
+            # would pause on both sides of the same printed divider (#2521).
+            # Real prose between breaks has letters, so independent breaks
+            # still keep both pauses.
+            if parts:
+                parts[-1]["pause_after"] = max(
+                    int(parts[-1].get("pause_after") or 0), scene_break_pause_ms)
+            continue
         # The gap between segments is the scene break, so the pause goes on the
         # last part of every segment except the final one.
         if index < len(segments) - 1:

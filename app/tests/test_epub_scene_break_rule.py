@@ -263,6 +263,85 @@ class SceneBreakPauseTests(unittest.TestCase):
         self.assertEqual(['Scene one.', 'Scene two.'],
                          [part['text'] for part in after])
 
+    def test_rule_beside_prose_br_and_ornament_adds_no_second_pause(self):
+        # The ornament is a standalone line inside a paragraph that also has
+        # prose, so the paragraph's edge next to the rule decides: the printed
+        # ornament already pauses there and the rule is redundant (#2521).
+        left, right = '<p>Scene one.</p>', '<p>Scene two.</p>'
+        for ornament in ('* * *', '◆ ◆ ◆', '— ◆ —',
+                         '—<br/>◆<br/>—', '(<br/>* * *<br/>)'):
+            with self.subTest(ornament=ornament):
+                paragraph = '<p>Prose.<br/>' + ornament + '</p>'
+                printed = extract(left + paragraph + right)
+                self.assertNotIn(SCENE_BREAK_MARKER, printed)
+                expected, _ = split_on_unspeakable(
+                    whole_entry(printed), EXPLICIT_SILENCE_MS)
+                expected_paragraph = get_speakable_entries(annotate(printed))
+                self.assertEqual(1, len(pauses(expected)))
+                self.assertEqual(1, len(pauses(expected_paragraph)))
+                for middle in ('<hr/>' + paragraph, paragraph + '<hr/>'):
+                    with self.subTest(ornament=ornament, middle=middle):
+                        text = extract(left + middle + right)
+                        self.assertEqual(printed, text)
+                        whole, _ = split_on_unspeakable(
+                            whole_entry(text), EXPLICIT_SILENCE_MS)
+                        by_paragraph = get_speakable_entries(annotate(text))
+                        self.assertEqual(expected, whole)
+                        self.assertEqual(expected_paragraph, by_paragraph)
+                        spoken = ' '.join(part['text'] for part in whole)
+                        self.assertIn('Scene one.', spoken)
+                        self.assertIn('Prose.', spoken)
+                        self.assertIn('Scene two.', spoken)
+                        self.assertEqual(1, len(pauses(whole)))
+                        self.assertLess(
+                            max(i for i, part in enumerate(whole)
+                                if part.get('pause_after')),
+                            len(whole) - 1)
+                        self.assertIn('Scene two.', whole[-1]['text'])
+
+    def test_pre_marked_marker_beside_an_ornament_keeps_one_pause(self):
+        for ornament in ('* * *', '◆ ◆ ◆', '— ◆ —'):
+            with self.subTest(ornament=ornament):
+                text = ('Scene one.\n\n' + SCENE_BREAK_MARKER + '\n\n'
+                        + ornament + '\n\nScene two.')
+                whole, _ = split_on_unspeakable(
+                    whole_entry(text), EXPLICIT_SILENCE_MS)
+                by_paragraph = get_speakable_entries(annotate(text))
+                self.assertEqual(1, len(pauses(whole)))
+                self.assertEqual(1, len(pauses(by_paragraph)))
+                self.assertEqual('Scene one.', whole[0]['text'])
+                self.assertIn('Scene two.', whole[-1]['text'])
+                self.assertEqual(['Scene one.', 'Scene two.'],
+                                 [part['text'] for part in by_paragraph])
+
+    def test_prose_between_pre_marked_breaks_keeps_both_pauses(self):
+        text = ('Scene one.\n\n' + SCENE_BREAK_MARKER + '\n\nMiddle.\n\n'
+                + SCENE_BREAK_MARKER + '\n\nScene two.')
+        whole, _ = split_on_unspeakable(whole_entry(text), EXPLICIT_SILENCE_MS)
+        self.assertEqual(2, len(pauses(whole)))
+        self.assertEqual(['Scene one.', 'Middle.', 'Scene two.'],
+                         [part['text'] for part in whole])
+
+    def test_glyph_run_embedded_in_prose_keeps_the_rules_pause(self):
+        # The control for the coalescing above: a run embedded in one prose
+        # line is its own divider, not an edge ornament, so it must not remove
+        # the rule's marker. Both independent breaks keep their pauses.
+        for run in ('🐉 🐉 🐉', '* * *'):
+            for body in (
+                    '<p>Scene one.</p><hr/><p>He saw ' + run
+                    + ' then ran.</p><p>Scene two.</p>',
+                    '<p>Scene one.</p><p>He saw ' + run
+                    + ' then ran.</p><hr/><p>Scene two.</p>'):
+                with self.subTest(run=run, body=body):
+                    text = extract(body)
+                    self.assertEqual(1, text.count(SCENE_BREAK_MARKER))
+                    whole, _ = split_on_unspeakable(
+                        whole_entry(text), EXPLICIT_SILENCE_MS)
+                    self.assertEqual(2, len(pauses(whole)))
+                    spoken = ' '.join(part['text'] for part in whole)
+                    self.assertIn('He saw', spoken)
+                    self.assertIn('then ran.', spoken)
+
 
 class SceneBreakNarrationTests(unittest.TestCase):
     def test_marker_never_reaches_chunk_or_prepared_text(self):
