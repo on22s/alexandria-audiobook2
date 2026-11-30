@@ -1588,6 +1588,18 @@ def load_epub(path: str) -> str:
                         literal_scan = strip_hidden_xml(literal_text)
                         if literal_scan is not None and literal_scan.saw_hidden:
                             visible_xml = literal_scan.visible
+                            # The accepted literal cut sees the text narration
+                            # keeps, so its answers decide whether any visible
+                            # text remains. The checked ASCII cut saw U+FFFD
+                            # for every non-ASCII byte; a literal NBSP is
+                            # non-whitespace there but whitespace here, and a
+                            # UTF-8-declared chapter with the same text
+                            # refuses (#2520). Invalid literal XML keeps the
+                            # checked cut and its answers (#2409).
+                            hidden_text_removed = (
+                                literal_scan.hidden_text_removed)
+                            visible_text_remains = (
+                                literal_scan.visible_text_remains)
                 # Feed ebooklib's own pipeline the hidden-free document so it
                 # sees exactly what a browser's XML tree shows. The
                 # declaration is normalized to UTF-8 because the substituted
