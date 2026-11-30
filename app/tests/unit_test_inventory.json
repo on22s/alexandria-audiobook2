@@ -7641,6 +7641,7 @@
     , "tests.test_generate_personas.PersonaFoldFallbackTests.test_an_alias_check_proposal_does_not_replace_a_configured_voice"
     , "tests.test_generate_personas.PersonaFoldFallbackTests.test_an_existing_alias_does_not_claim_the_plain_spelling"
     , "tests.test_generate_personas.PersonaFoldFallbackTests.test_both_spellings_present_keeps_the_alias_and_designs_the_plain_one"
+    , "tests.test_generate_personas.PersonaFoldFallbackTests.test_explicit_selection_of_the_main_key_spelling_renders_the_saved_alias"
     , "tests.test_generate_personas.PersonaFoldFallbackTests.test_multiword_and_mixed_case_plain_spellings_get_mains_personas"
     , "tests.test_generate_personas.PersonaFoldFallbackTests.test_the_fold_still_merges_when_no_human_alias_exists"
     , "tests.test_generate_personas.PersonaFoldFallbackTests.test_the_fold_still_serves_a_target_without_its_own_entry"
@@ -20292,6 +20293,11 @@
     "tests.test_voice_alias_saved.AliasSurvivesSaveTests.test_clearing_the_alias_in_the_tab_clears_it_in_the_file"
     , "tests.test_voice_alias_saved.AliasSurvivesSaveTests.test_the_renderer_resolves_the_saved_alias"
     , "tests.test_voice_alias_saved.AliasSurvivesSaveTests.test_the_saved_file_keeps_the_alias"
+    , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_an_ordinary_exact_alias_control_still_resolves"
+    , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_invisible_only_legacy_alias_is_ignored_by_render_but_still_invalid"
+    , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_render_lookup_resolves_the_script_spelling_through_the_saved_alias"
+    , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_separately_configured_voices_keep_their_own_entries"
+    , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_the_saved_config_path_resolves_the_script_spelling_after_a_save"
   ]
   , "test_voice_analysis_cache": [
     "tests.test_voice_analysis_cache.AnalysisSeedTests.test_cli_seed_controls_real_numpy_sample_selection_and_checkpoint"

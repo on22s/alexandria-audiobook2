@@ -331,15 +331,51 @@ class VoiceAliasResolutionError(ValueError):
     """An alias chain is cyclic or exceeds the supported depth."""
 
 
+def get_voice_config_key(speaker, voice_config):
+    """Return the stored key a script spelling names, or the spelling itself.
+
+    Exact keys win. Main's pre-#2378 identity key answers next, so a script
+    spelling that differs only by case, punctuation or spacing reaches the
+    entry main already treated as the same name. The #2378 accent fold is a
+    fallback only when exactly one stored key shares that identity: two
+    independently configured voices that the fold would join are left
+    unresolved instead of one being chosen for the other (#2497).
+
+    An invisible-only spelling has an empty identity key and never matches a
+    stored key (#2408).
+    """
+    if speaker in (voice_config or {}):
+        return speaker
+    from speaker_identity import (get_main_speaker_identity_key,
+                                  get_speaker_identity_key)
+    main_key = get_main_speaker_identity_key(speaker)
+    if main_key:
+        matches = [name for name in voice_config
+                   if get_main_speaker_identity_key(name) == main_key]
+        if len(matches) == 1:
+            return matches[0]
+    folded_key = get_speaker_identity_key(speaker)
+    if folded_key:
+        matches = [name for name in voice_config
+                   if get_speaker_identity_key(name) == folded_key]
+        if len(matches) == 1:
+            return matches[0]
+    return speaker
+
+
 def get_resolved_speaker(speaker, voice_config):
     """Follow speaker aliases, refusing cycles or an excessive chain.
 
-    A truthy non-object target is a malformed entry. Raising the row-scoped
-    alias error (rather than an AttributeError) lets a reached row settle and
-    lets an optional fallback treat the edge as unavailable (#2170 R2).
+    Each spelling is first matched to a stored voice key by
+    `get_voice_config_key`, so a script spelling reaches the existing alias
+    entry instead of missing it. A truthy non-object target is a malformed
+    entry. Raising the row-scoped alias error (rather than an AttributeError)
+    lets a reached row settle and lets an optional fallback treat the edge as
+    unavailable (#2170 R2).
     """
     name, seen = speaker, set()
     for _ in range(16):
+        name = get_voice_config_key(name, voice_config or {})
         if name in seen:
             raise VoiceAliasResolutionError(f"Alias cycle detected for speaker '{speaker}'")
         seen.add(name)
@@ -694,6 +730,7 @@ def get_chunk_render_voice_selection(voices, speaker, chunk, index):
     native_batch = True
     narrator_names = set()
     for _ in range(16):
+        name = get_voice_config_key(name, voices or {})
         if name in aliases:
             raise VoiceAliasResolutionError(f"Alias cycle detected for speaker '{speaker}'")
         entry = voices.get(name)
