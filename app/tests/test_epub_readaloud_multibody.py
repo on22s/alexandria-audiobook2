@@ -3,8 +3,8 @@
 Read-aloud used to start at the first visible ``<body>``. A well-formed XHTML
 document may carry another body, or flow elements before/after the first one;
 extraction narrates them, so the read-aloud walk starts at the document root
-instead, in document order. Hidden subtrees and ``head``/``script``/``style``
-stay omitted, and a malformed document is still refused.
+instead, in document order. Metadata, hidden subtrees, scripts and styles
+stay omitted, and a malformed XML document is still refused.
 
 Synthetic CPU-only fixtures.
 """
@@ -234,6 +234,29 @@ class MultiBodySegmentationTests(unittest.TestCase):
         self.assertNotIn('SHOULD NOT NARRATE', texts)
         for text in texts:
             self.assertNotIn('color', text)
+
+    def test_bodyless_loose_flow_and_head_nested_body_keep_legacy_export(self):
+        for markup, text, anchor_tag in (
+                ('<head/><p>Alpha.</p> Bare tail', 'Alpha. Bare tail', 'html'),
+                ('<head/><p>Alpha.</p><span>Inline flow</span><p>Omega.</p>',
+                 'Alpha. Inline flow Omega.', 'html'),
+                ('<head><title>Metadata</title><body><p>HEAD BODY</p></body></head>',
+                 'HEAD BODY', 'p')):
+            raw = _make_epub(f'<html xmlns="{XHTML_NS}">{markup}</html>', toc_label=text)
+            with self.subTest(anchor=anchor_tag, text=text):
+                _root, segments, full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(text, full)
+                self.assertEqual([f'{{{XHTML_NS}}}{anchor_tag}'],
+                                 [segment['element'].tag for segment in segments])
+                # Qwen requires sentence anchors finer than a legacy root
+                # fragment containing blocks.
+                for qwen in ((False,) if anchor_tag == 'html' else (False, True)):
+                    with self.subTest(qwen=qwen):
+                        result, _report = build_epub_readaloud(
+                            retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
+                            audio_filename='audiobook.mp3', script_entries=_script_entries([text]),
+                            aligned_rows=_aligned_rows([text]) if qwen else None)
+                        validate_epub_readaloud(result)
 
     def test_hidden_attributes_are_narrated_only_outside_xhtml(self):
         # Rule 15 scope: a non-XHTML media type keeps origin/main's documented
