@@ -8610,6 +8610,14 @@
     , "tests.test_issue_2397_mark_entries_none_text.MarkEntriesNoneTextTest.test_none_text_between_real_entries_does_not_advance_cursor_or_shift_spans"
     , "tests.test_issue_2397_mark_entries_none_text.MarkEntriesNoneTextTest.test_none_text_matches_missing_key_and_empty_string"
   ]
+  , "test_issue_2407_pasted_recovery_quotes": [
+    "tests.test_issue_2407_pasted_recovery_quotes.AnalysisFreeQuoteGateTests.test_analysis_free_gate_rejects_the_inside_out_split"
+    , "tests.test_issue_2407_pasted_recovery_quotes.AnalysisFreeQuoteGateTests.test_narration_with_an_apostrophe_still_skips_and_passes"
+    , "tests.test_issue_2407_pasted_recovery_quotes.AnalysisFreeQuoteGateTests.test_single_quoted_speech_without_a_nested_pair_stays_unchecked"
+    , "tests.test_issue_2407_pasted_recovery_quotes.AnalysisFreeQuoteGateTests.test_the_analysis_itself_certifies_the_truthful_split"
+    , "tests.test_issue_2407_pasted_recovery_quotes.AnalysisFreeQuoteGateTests.test_truthful_row_passes_both_gate_paths"
+    , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_refusal_keeps_the_checkpoint_then_accepts_the_truthful_paste"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"

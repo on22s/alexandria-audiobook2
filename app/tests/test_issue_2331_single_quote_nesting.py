@@ -1680,8 +1680,9 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         # checks the whole `opener+1..later` range. Every case adopts one span,
         # auto/lexical abstain, "quotes" certifies the truthful split, the
         # truthful row passes both gate paths, and main's inside-out row does
-        # not. The guillemets-only analysis-free path is the documented
-        # `_QUOTE_CHARS` limit: that gate skips instead of rejecting.
+        # not. The analysis-free path used to skip the guillemets case because
+        # `_QUOTE_CHARS` omits `«»`; it now asks the analysis for an adopted
+        # single-quoted span first (#2407).
         cases = dict(POSSESSIVE_INSIDE_CASES)
         cases["sibling quotation"] = (
             SIBLING_POSSESSIVE_INSIDE, SIBLING_POSSESSIVE_INSIDE_TRUTHFUL,
@@ -1716,12 +1717,10 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                         bad = validate_segment_quality(chunk, inverted, **kwargs)
                         if (gate_label == "analysis-free"
                                 and label == "guillemets"):
-                            # `_QUOTE_CHARS` omits «» on main too: this path
-                            # records a skipped gate, not a vouched split.
-                            self.assertTrue(
-                                bad["quote_gate"].startswith("skipped:"),
-                                bad["quote_gate"])
-                            continue
+                            # The inversion rests on guillemets `_QUOTE_CHARS`
+                            # omits; the analysis-free gate must still run and
+                            # reject it instead of reporting a skip (#2407).
+                            self.assertEqual("ran", bad["quote_gate"])
                         self.assertFalse(
                             bad["passed"],
                             "certifies main's inside-out split")
