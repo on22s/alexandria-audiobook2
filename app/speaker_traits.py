@@ -20,6 +20,8 @@ import collections
 import hashlib
 import json
 
+from speaker_identity import get_normalized_speaker_label
+
 GENDERS = ("male", "female", "genderless", "unknown")
 AGE_GROUPS = (("infant", "0-1"), ("toddler", "1-3"), ("young_child", "3-5"), ("child", "6-11"),
               ("teen", "12-17"), ("young_adult", "18-29"), ("adult", "30-39"),
@@ -187,6 +189,8 @@ def get_state_timeline(script_entries, *, exact_speakers=False):
     for index, entry in enumerate(script_entries):
         if isinstance(entry, dict) and "speaker_gender" in entry and entry.get("speaker"):
             speaker = str(entry["speaker"]).strip()
+            if not get_normalized_speaker_label(speaker):
+                continue
             by_speaker[speaker if exact_speakers else speaker.upper()].append((index, entry))
     out = {}
     for speaker, rows in by_speaker.items():
@@ -204,7 +208,7 @@ def get_entry_speaker(entry):
     if not isinstance(entry, dict):
         return ""
     value = entry.get("speaker") or entry.get("type") or ""
-    return value.strip() if isinstance(value, str) else ""
+    return value.strip() if isinstance(value, str) and get_normalized_speaker_label(value) else ""
 
 
 def get_segment_sha256(script_entries, speaker, start, end):
@@ -388,7 +392,8 @@ def get_established_traits(named_entries):
     attributed so far. Speakers with nothing settled are left out."""
     by_speaker = collections.defaultdict(list)
     for entry in named_entries:
-        if entry and "speaker_gender" in entry and entry.get("speaker"):
+        if (entry and "speaker_gender" in entry and entry.get("speaker")
+                and get_normalized_speaker_label(entry["speaker"])):
             by_speaker[str(entry["speaker"]).strip().upper()].append(entry)
     out = {}
     for speaker, lines in by_speaker.items():

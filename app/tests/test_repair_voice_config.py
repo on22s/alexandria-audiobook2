@@ -99,6 +99,26 @@ class TestCanonical(unittest.TestCase):
         self.assertEqual(canonical("", {}), "")
         self.assertEqual(canonical(None, None), "")
 
+    def test_legacy_chain_through_the_fold_resolves_like_main(self):
+        # F2 (#2464 r4): the folded-only index stopped at the intermediate
+        # spelling. The shared main-key-first order follows the chain to BOB as
+        # main did, and the documented JOSE/ALICE chain still reads one main-key
+        # hop, exactly as main.
+        chain = {"JOSE": "JOS\u00c9", "JOS\u00c9": "BOB"}
+        self.assertEqual("BOB", canonical("JOS\u00c9", chain))
+        self.assertEqual("JOS\u00c9", canonical("JOSE", chain))
+        legacy = {"JOS\u00c9": "JOSE", "JOSE": "ALICE"}
+        self.assertEqual("JOSE", canonical("JOS\u00c9", legacy))
+        self.assertEqual("ALICE", canonical("JOSE", legacy))
+        # A spelling only the fold links now follows the fold edge; main had no
+        # match and returned the name itself.
+        self.assertEqual("BOB", canonical("JOSE", {"JOS\u00c9": "BOB"}))
+        # A target spelling main's key finds is its own answer, not a source to
+        # follow: canonical() returns the query's uppercase form, never the
+        # target's differently punctuated spelling (r6).
+        self.assertEqual("MR HOLMES",
+                         canonical("MR HOLMES", {"ALICE": "MR. HOLMES"}))
+
 
 class TestFindSplits(unittest.TestCase):
 
@@ -107,6 +127,18 @@ class TestFindSplits(unittest.TestCase):
         config = {"Subaru": dict(LORA), "NATSUKI SUBARU": dict(LORA)}
         aliases = {"SUBARU": "NATSUKI SUBARU"}
         self.assertEqual(find_splits(config, aliases, {}), [])
+
+    def test_legacy_chain_through_the_fold_reports_mains_voice_split(self):
+        # F2 (#2464 r4): a config keyed JOSÉ and BOB is one character through
+        # {"JOSE": "JOSÉ", "JOSÉ": "BOB"}. Main reported the voice split; the
+        # folded-only lookup hid it.
+        aliases = {"JOSE": "JOS\u00c9", "JOS\u00c9": "BOB"}
+        config = {"JOS\u00c9": dict(LORA), "BOB": dict(CUSTOM)}
+        splits = find_splits(config, aliases, {"JOS\u00c9": 1, "BOB": 4})
+        self.assertEqual(1, len(splits), splits)
+        self.assertEqual("BOB", splits[0]["canonical"])
+        self.assertEqual({"JOS\u00c9", "BOB"}, set(splits[0]["keys"]))
+        self.assertEqual("JOS\u00c9", splits[0]["winner"])
 
     def test_different_voices_under_two_spellings_is_a_split(self):
         config = {"Anastasia": dict(LORA), "ANASTASIA": dict(CUSTOM)}
@@ -307,8 +339,115 @@ class TestAdapterIdIsPartOfIdentity(unittest.TestCase):
             self.assertEqual(config["ANNA"], saved["ANNA"])
 
 
-class TestApplyMerges(unittest.TestCase):
+class KnownVoiceConfigKeyTests(unittest.TestCase):
+    """#2464 r7 M1: the config's own keys are known names for the fold.
 
+    A key main's key finds must never be pulled through a fold-only alias edge,
+    so `--apply` cannot merge two configured voices (or rewrite one character's
+    voice with another's). Report and apply share `find_splits`, so they agree.
+    """
+
+    def test_configured_voices_stop_a_fold_only_alias_edge(self):
+        for seeded in (5, -1):
+            with self.subTest(seeded=seeded):
+                config = {"ANNA": {"type": "custom", "voice": "Ryan", "seed": -1},
+                          "JOSE": {"type": "custom", "voice": "Eric", "seed": seeded}}
+                aliases = {"JOS\u00c9": "ANNA"}
+                counts = {"ANNA": 10, "JOSE": 3}
+                self.assertEqual([], find_splits(config, aliases, counts))
+                self.assertEqual(config, apply_merges(config, find_splits(config, aliases, counts)))
+                # `canonical()` without the operation's keys still follows the
+                # fold-only edge (L1); the repair is the caller that knows the
+                # config, and it passes its keys.
+                self.assertEqual("ANNA", canonical("JOSE", aliases))
+                self.assertEqual("JOSE", canonical("JOSE", aliases, ["JOSE"]))
+
+    def test_an_alias_chain_still_reports_mains_voice_split(self):
+        # The key is a source, so its main-key hop is main's own answer and the
+        # split main reported is still reported.
+        aliases = {"JOSE": "JOS\u00c9", "JOS\u00c9": "BOB"}
+        config = {"JOS\u00c9": dict(LORA), "BOB": dict(CUSTOM)}
+        splits = find_splits(config, aliases, {"JOS\u00c9": 4, "BOB": 9})
+        self.assertEqual(1, len(splits), splits)
+        self.assertEqual("BOB", splits[0]["canonical"])
+        self.assertEqual({"JOS\u00c9", "BOB"}, set(splits[0]["keys"]))
+
+    def test_fold_only_source_without_a_config_key_does_not_split(self):
+        # JOSE is a config key, so the fold-only edge of the target's alias is
+        # not followed; BOB is not fold-linked at all. main agreed: no split.
+        config = {"JOSE": dict(CUSTOM), "BOB": dict(LORA)}
+        self.assertEqual([], find_splits(config, {"JOS\u00c9": "BOB"},
+                                         {"JOSE": 9, "BOB": 2}))
+
+    def test_cli_report_and_apply_preserve_both_configured_voices(self):
+        import subprocess
+        for seeded in (5, -1):
+            with self.subTest(seeded=seeded), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                config = root / "voices.json"
+                aliases = root / "aliases.json"
+                script = root / "script.json"
+                original = {"ANNA": {"type": "custom", "voice": "Ryan", "seed": -1},
+                            "JOSE": {"type": "custom", "voice": "Eric", "seed": seeded}}
+                config.write_text(json.dumps(original))
+                aliases.write_text(json.dumps({"JOS\u00c9": "ANNA"}))
+                script.write_text(json.dumps(
+                    [{"speaker": "ANNA"}] * 10 + [{"speaker": "JOSE"}] * 3))
+                before = config.read_bytes()
+                args = [sys.executable, repair_voice_config.__file__,
+                        "--config", str(config), "--aliases", str(aliases),
+                        "--script", str(script)]
+                report = subprocess.run(args, capture_output=True, text=True, timeout=10)
+                self.assertEqual(0, report.returncode, report.stderr)
+                self.assertIn("No character is cast in two voices", report.stdout)
+                self.assertEqual(before, config.read_bytes())
+                applied = subprocess.run(args + ["--apply"], capture_output=True,
+                                         text=True, timeout=10)
+                self.assertEqual(0, applied.returncode, applied.stderr)
+                self.assertIn("No character is cast in two voices", applied.stdout)
+                self.assertEqual(original, json.loads(config.read_text()))
+                self.assertEqual(before, config.read_bytes())
+                self.assertEqual([], list(root.glob("voices.json.bak-*")))
+
+    def test_cli_still_repairs_a_legitimate_voice_split(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "voices.json"
+            aliases = root / "aliases.json"
+            script = root / "script.json"
+            original = {"Anastasia": dict(LORA), "ANASTASIA": dict(CUSTOM)}
+            config.write_text(json.dumps(original))
+            aliases.write_text("{}")
+            script.write_text(json.dumps(
+                [{"speaker": "Anastasia"}] * 68 + [{"speaker": "ANASTASIA"}] * 2))
+            args = [sys.executable, repair_voice_config.__file__,
+                    "--config", str(config), "--aliases", str(aliases),
+                    "--script", str(script)]
+            report = subprocess.run(args, capture_output=True, text=True, timeout=10)
+            self.assertEqual(0, report.returncode, report.stderr)
+            self.assertIn("1 characters cast in more than one voice", report.stdout)
+            applied = subprocess.run(args + ["--apply"], capture_output=True,
+                                     text=True, timeout=10)
+            self.assertEqual(0, applied.returncode, applied.stderr)
+            saved = json.loads(config.read_text())
+            self.assertEqual(voice_signature(LORA), voice_signature(saved["ANASTASIA"]))
+            self.assertEqual(1, len(list(root.glob("voices.json.bak-*"))))
+
+    def test_canonical_fold_only_source_follows_the_fold_and_known_key_stops_it(self):
+        # L1: the surviving r6 mutant used `resolve` and required a source, which
+        # answers JOSE here. The intended fold answer is BOB when JOSE is not a
+        # known name, and JOSE itself when the caller's config already has it.
+        registry = {"Jos\u00e8": "BOB", "AL": "JOS\u00c9"}
+        self.assertEqual("BOB", canonical("JOSE", registry))
+        self.assertEqual("JOSE", canonical("JOSE", registry, ["JOSE"]))
+        # A target spelling is its own answer; a source follows its edge.
+        self.assertEqual("JOS\u00c9", canonical("JOS\u00c9", registry))
+        self.assertEqual("BOB", canonical("Jos\u00e8", registry))
+
+
+
+class TestApplyMerges(unittest.TestCase):
     def test_losers_adopt_the_winner_voice(self):
         config = {"Anastasia": dict(LORA), "ANASTASIA": dict(CUSTOM)}
         splits = find_splits(config, {}, {"Anastasia": 68, "ANASTASIA": 2})
@@ -500,6 +639,25 @@ class SharedRepairIdentityTests(unittest.TestCase):
             self.assertEqual(1, len(backups))
             self.assertEqual(before, backups[0].read_bytes())
             self.assertEqual('{}', aliases.read_text())
+
+
+    def test_precomposed_latin_accent_and_plain_spelling_report_split_and_ambiguity(self):
+        # #2378: JOSÉ and Jose now share one identity key. Deliberate vs fallback
+        # selects the deliberate voice; two different deliberate voices fail loud
+        # as ambiguous and are skipped by apply_merges.
+        config = {"JOSÉ": dict(LORA), "Jose": dict(CUSTOM)}
+        splits = find_splits(config, {}, {"JOSÉ": 2, "Jose": 15})
+        self.assertEqual(1, len(splits))
+        self.assertEqual("JOSÉ", splits[0]["winner"])
+        self.assertFalse(splits[0]["ambiguous"])
+        merged = apply_merges(config, splits)
+        self.assertEqual(LORA, merged["Jose"])
+
+        conflicting = {"JOSÉ": dict(LORA), "Jose": dict(LORA_OTHER)}
+        ambiguous = find_splits(conflicting, {}, {"JOSÉ": 10, "Jose": 10})
+        self.assertEqual(1, len(ambiguous))
+        self.assertTrue(ambiguous[0]["ambiguous"])
+        self.assertEqual(conflicting, apply_merges(conflicting, ambiguous))
 
 
 if __name__ == "__main__":

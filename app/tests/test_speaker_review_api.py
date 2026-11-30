@@ -7,6 +7,7 @@ from fastapi import FastAPI, BackgroundTasks, HTTPException
 from fastapi.testclient import TestClient
 import routers.speaker_review as r
 import speaker_review as m
+import speaker_identity
 import three_pass_generate as t
 from utils import atomic_json_write
 import httpx2, llm_provider
@@ -252,6 +253,23 @@ class SpeakerReviewApiTests(unittest.TestCase):
                     self.assertTrue(stale['stale'])
                     self.assertFalse(any(item['can_apply'] for item in stale['candidates'][0]['apply_directions']))
                 self.assertEqual(before_script, Path(c.SCRIPT_PATH).read_bytes())
+
+    def test_legacy_alias_chain_across_the_accent_fold_previews(self):
+        # L2: an old registry main read as one chain must still preview, and
+        # the redundant fold edge is shown as a review row instead of a 500.
+        sel = fixture('alias_fold')
+        legacy = {'JOSÉ': 'JOSE', 'JOSE': 'ALICE'}
+        save(c.CHARACTER_ALIASES_PATH, legacy)
+        p = self.preview(sel)
+        self.assertEqual(
+            [{'variants': ['JOSE', 'JOSÉ'],
+              'targets': {'JOSE': 'ALICE', 'JOSÉ': 'JOSE'}}],
+            p['alias_identity_review'])
+        self.assertEqual(legacy, speaker_identity.get_validated_alias_graph(legacy))
+        self.assertEqual({'JOSÉ': 'ALICE', 'JOSE': 'ALICE'},
+                         speaker_identity.get_resolved_speaker_merge_map(legacy))
+        clean = fixture('alias_fold_clean')
+        self.assertEqual([], self.preview(clean)['alias_identity_review'])
 
     def test_protected_labels_and_cycles(self):
         candidate={'id':'x','labels':['ALICE','NARRATOR']};reviews=[{'candidate_id':'x','mode':mode,'verdict':{'same_identity':True,'reason':'x'}} for mode in m.MODES]
