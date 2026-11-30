@@ -6552,9 +6552,11 @@
   , "test_epub_readaloud_multibody": [
     "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_a_chunk_across_bodies_refuses_rather_than_wrapping_html"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_bodyless_loose_flow_and_head_nested_body_keep_legacy_export"
+    , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_bodyless_title_is_spoken_only_with_a_matching_navigation_label"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_declared_encoding_still_decodes_every_body"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_export_references_both_bodies_and_the_flow_around_them"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_extraction_and_segments_agree_on_every_visible_body"
+    , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_head_root_uses_visible_body_and_skips_script_bodies"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_head_script_and_style_text_are_never_narrated"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_hidden_attributes_are_narrated_only_outside_xhtml"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_hidden_body_between_visible_bodies_is_never_segmented"
