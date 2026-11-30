@@ -1498,12 +1498,28 @@ if EPUB_AVAILABLE:
                 return None
 
 
-def _load_tolerant_epub(path: str):
+def _load_tolerant_epub(path: str, options=None):
     """Read ``path`` through :class:`_TolerantEpubReader` and return its book."""
-    reader = _TolerantEpubReader(path)
+    reader = _TolerantEpubReader(path, options=options)
     book = reader.load()
     reader.process()
     return book
+
+
+def read_epub_book(path: str, options=None):
+    """Read an EPUB book, tolerating valid EPUB 3 navigation shapes.
+
+    Callers that need metadata or diagnostic structure keep ebooklib's public
+    ``read_epub`` as the first path, so ordinary books and their metadata are
+    unchanged. A valid multi-token or toc-less navigation document makes
+    ebooklib index a missing toc nav (#2371); retry that parser failure through
+    the tolerant reader. Archive admission stays with the caller: this helper
+    performs no validation of its own.
+    """
+    try:
+        return epub.read_epub(path, options=options)
+    except IndexError:
+        return _load_tolerant_epub(path, options=options)
 
 
 def _needs_manifest_properties(book) -> bool:
@@ -1533,17 +1549,8 @@ def load_epub(path: str) -> str:
             "  pip install ebooklib beautifulsoup4"
         )
     validate_epub_archive(path)
-    used_tolerant_reader = False
-    try:
-        book = epub.read_epub(path)
-    except IndexError:
-        # ebooklib's nav parser indexes an exact-`toc` XPath, so a valid
-        # multi-token or toc-less nav crashes it (#2371). Retry through the
-        # tolerant reader, which suppresses IndexError only in _parse_nav.
-        # The retry still raises an IndexError from other reader steps.
-        book = _load_tolerant_epub(path)
-        used_tolerant_reader = True
-    if not used_tolerant_reader and _needs_manifest_properties(book):
+    book = read_epub_book(path)
+    if _needs_manifest_properties(book):
         # ebooklib dropped `properties` for an HTML spine member it did not
         # classify as EpubHtml. Re-read through the subclass that keeps them,
         # so the navigation decision sees the same manifest value extraction
