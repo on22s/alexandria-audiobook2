@@ -1448,33 +1448,23 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
             try:
                 from dialogue_spans import detect_convention
                 convention = detect_convention(source_text)
+                if (convention == "dash_lines"
+                        and not _has_strong_dash_line(source_text)):
+                    # The gate only checks strong dashes. Preserve the
+                    # no-convention result for weak ASCII `--` (#2447).
+                    convention = None
+                if (convention in (None, "paired_quotes")
+                        and any(opener in source_text
+                                for opener in _SINGLE_QUOTE_OPEN_CLOSE)):
+                    # Nested guillemets can establish a paired-quote
+                    # convention inside an outer single-quoted speech.
+                    single_analysis = analyze_outer_quote_regions(source_text)
+                    if single_analysis.get("adopted_single_quote_spans"):
+                        quote_analysis = single_analysis
             except Exception as exc:                        # noqa: BLE001
                 return [], "skipped:error:" + type(exc).__name__
-            if (convention == "dash_lines"
-                    and not _has_strong_dash_line(source_text)):
-                # The convention is the weak ASCII `--` form, which this gate
-                # cannot certify (it only understands `—`/`–`, #2447 gate 2).
-                # main reported `none_detected` for exactly these chunks, and
-                # naming a convention the gate never checked would mislead a
-                # reader comparing two clean reports (#2447 r5 nit 3).
-                convention = None
-            if convention is not None:
-                return [], "skipped:" + convention
-            # `_QUOTE_CHARS` cannot see single quotes, so a chunk whose speech
-            # is quoted with them (`‘He said «run» and left,’ she said.`) looked
-            # quote-free here and the gate skipped it, even though the analysis
-            # adopted the span and rejects main's inside-out split (#2407).
-            # Ask the analysis before skipping: only a chunk with an adopted
-            # span needs the gate, because an apostrophe is not dialogue and
-            # validating a narration-only chunk against empty regions would
-            # reject every row.
-            if not any(opener in source_text
-                       for opener in _SINGLE_QUOTE_OPEN_CLOSE):
-                return [], "skipped:none_detected"
-            single_analysis = analyze_outer_quote_regions(source_text)
-            if not single_analysis.get("adopted_single_quote_spans"):
-                return [], "skipped:none_detected"
-            quote_analysis = single_analysis
+            if not quote_analysis:
+                return [], "skipped:" + (convention or "none_detected")
     findings = []
     if unverified_prefixes is not None:
         # Only the text before the first interior break is unambiguous; the

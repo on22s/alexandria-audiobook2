@@ -11,7 +11,9 @@ the analysis for an adopted single-quoted span before it skips.
 import json
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from dialogue_spans import detect_convention
 from pass_quality import analyze_outer_quote_regions, validate_segment_quality
 from routers import script
 from three_pass_generate import three_pass_checkpoint_path
@@ -30,6 +32,16 @@ INSIDE_OUT = [
     {"type": "SPOKEN", "text": "run"},
     {"type": "NARRATOR", "text": "and left,\u2019 she said."},
 ]
+FIVE_PAIR_CHUNK = "‘He said «run», «stop», «go», «wait» and «now»,’ she said."
+FIVE_PAIR_INSIDE_OUT = [
+    {"type": "NARRATOR", "text": "‘He said «run», «stop», «go», «wait»"},
+    {"type": "SPOKEN", "text": "and «now»,"},
+    {"type": "NARRATOR", "text": "’ she said."},
+]
+FIVE_PAIR_TRUTHFUL = [
+    {"type": "SPOKEN", "text": "He said «run», «stop», «go», «wait» and «now»,"},
+    {"type": "NARRATOR", "text": "she said."},
+]
 
 
 class AnalysisFreeQuoteGateTests(unittest.TestCase):
@@ -42,17 +54,54 @@ class AnalysisFreeQuoteGateTests(unittest.TestCase):
         self.assertEqual(1, len(analysis["adopted_single_quote_spans"]))
 
     def test_analysis_free_gate_rejects_the_inside_out_split(self):
+        straight_quotes = str.maketrans("‘’", "''")
+        straight_rows = [
+            dict(row, text=row["text"].translate(straight_quotes)) for row in INSIDE_OUT
+        ]
+        self.assertEqual("paired_quotes", detect_convention(FIVE_PAIR_CHUNK))
+        for source, entries in (
+            (CHUNK, INSIDE_OUT),
+            (CHUNK.translate(straight_quotes), straight_rows),
+            (FIVE_PAIR_CHUNK, FIVE_PAIR_INSIDE_OUT),
+        ):
+            with self.subTest(source=source):
+                analysis = analyze_outer_quote_regions(source)
+                free = validate_segment_quality(source, entries)
+                backed = validate_segment_quality(source, entries, quote_analysis=analysis)
+                self.assertFalse(free["passed"], free["findings"])
+                self.assertEqual("ran", free["quote_gate"])
+                self.assertIn("quote_region_misclassified",
+                              [finding["code"] for finding in free["findings"]])
+                self.assertEqual(backed["findings"], free["findings"])
+
+    def test_adopted_span_obeys_quote_gate_controls(self):
         analysis = analyze_outer_quote_regions(CHUNK)
-        free = validate_segment_quality(CHUNK, INSIDE_OUT)
-        backed = validate_segment_quality(CHUNK, INSIDE_OUT,
-                                          quote_analysis=analysis)
-        self.assertFalse(free["passed"], free["findings"])
-        self.assertEqual("ran", free["quote_gate"])
-        self.assertIn("quote_region_misclassified",
-                      [finding["code"] for finding in free["findings"]])
-        self.assertEqual(
-            [(f["code"], f.get("entry_number")) for f in backed["findings"]],
-            [(f["code"], f.get("entry_number")) for f in free["findings"]])
+        for quoted, unquoted in ((False, True), (True, False), (False, False)):
+            with self.subTest(quoted=quoted, unquoted=unquoted):
+                options = {
+                    "quoted_must_be_spoken": quoted,
+                    "unquoted_must_be_narrator": unquoted,
+                }
+                free = validate_segment_quality(CHUNK, INSIDE_OUT, **options)
+                backed = validate_segment_quality(CHUNK, INSIDE_OUT, quote_analysis=analysis,
+                                                  **options)
+                self.assertEqual(not (quoted or unquoted), free["passed"])
+                self.assertEqual(backed["quote_gate"], free["quote_gate"])
+                self.assertEqual(backed["findings"], free["findings"])
+
+    def test_analysis_error_is_reported_without_details(self):
+        with patch("pass_quality.analyze_outer_quote_regions",
+                   side_effect=ValueError("private detail")):
+            report = validate_segment_quality(CHUNK, TRUTHFUL, unquoted_must_be_narrator=False)
+        self.assertTrue(report["passed"], report["findings"])
+        self.assertEqual("skipped:error:ValueError", report["quote_gate"])
+        self.assertNotIn("private detail", str(report))
+
+    def test_guillemets_without_an_outer_single_quote_keep_the_skip(self):
+        source = "He said «run», «stop», «go», «wait» and «now»."
+        report = validate_segment_quality(source, [{"type": "NARRATOR", "text": source}])
+        self.assertTrue(report["passed"], report["findings"])
+        self.assertEqual("skipped:paired_quotes", report["quote_gate"])
 
     def test_truthful_row_passes_both_gate_paths(self):
         analysis = analyze_outer_quote_regions(CHUNK)
@@ -89,7 +138,7 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
         case = {"case": "issue-2407", "inputs": {}, "order": [], "expected": {},
                 "observed": {}, "artifacts": {}, "comparison": {}}
         harness = _Harness(case, config=_config(force_segment_llm=True),
-                           source_text=CHUNK)
+                           source_text=FIVE_PAIR_CHUNK)
         self.addCleanup(harness.close)
         command, _receipt_path, _digest, _receipt = harness.admit()
         harness.worker(command, _factory(_payloads(), fail=("segment",)),
@@ -98,19 +147,25 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
 
     def test_refusal_keeps_the_checkpoint_then_accepts_the_truthful_paste(self):
         harness = self._failed_segment_harness()
-        refused = script.apply_manual_recovery(INSIDE_OUT, "manual")
+        before = harness.snapshot()
+        checkpoint_path = Path(three_pass_checkpoint_path(str(harness.script_path)))
+        token = script.get_script_recovery_token(json.loads(checkpoint_path.read_text()))
+        refused = script.apply_manual_recovery(
+            FIVE_PAIR_INSIDE_OUT, "manual", expected_checkpoint_token=token)
         self.assertFalse(refused["accepted"], refused)
         findings = refused["report"]["findings"]
         self.assertIn("quote_region_misclassified",
                       [finding["code"] for finding in findings])
         self.assertEqual("ran", refused["report"]["quote_gate"])
-        checkpoint = json.loads(Path(three_pass_checkpoint_path(
-            str(harness.script_path))).read_text())
+        self.assertEqual(before, harness.snapshot())
+        checkpoint = json.loads(checkpoint_path.read_text())
+        self.assertEqual(token, script.get_script_recovery_token(checkpoint))
         self.assertEqual("segment_failed", checkpoint["stage"])
         self.assertEqual("segment", checkpoint["failed"].get("pass"))
         # The refused paste must not advance the failed unit, so the truthful
         # paste for the same chunk is still accepted.
-        accepted = script.apply_manual_recovery(TRUTHFUL, "manual")
+        accepted = script.apply_manual_recovery(
+            FIVE_PAIR_TRUTHFUL, "manual", expected_checkpoint_token=token)
         self.assertTrue(accepted["accepted"], accepted)
 
 
