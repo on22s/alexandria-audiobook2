@@ -310,6 +310,41 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 self._assert_wrong_quote_paste_keeps_truthful_retry(
                     f"‘Yes’ {continuation}", wrong, correct)
 
+    def test_reporting_modifiers_keep_the_quote_bound_to_its_clause(self):
+        stem = "she said, holding up 'Exhibit “A”' to the jurors’ faces."
+        for lead, quote, tail, spoken in (
+                ("She repeated the word", "Stop", " from the U.S. edition was misspelled.", False),
+                ("She replied the word", "Stop", " from the U.S. edition was misspelled.", False),
+                ("She said the password", "Silver birch", " from the v2.1 manual no longer worked.", False),
+                ("She screamed the two words", "Stop now", " to the driver.", True),
+                ("She called out the words", "Stop now", " to the driver.", True),
+                ("She\u00a0shouted\u00a0the\u00a0words", "Stop now", " to the driver.", True),
+                ("She\u202fshouted\u202fthe\u202fwords", "Stop now", " to the driver.", True),
+                ("", "Stop!", " she said quietly to Alice.", True),
+                ("", "Stop!", " she said under her breath.", True),
+                ("", "Stop!", " she said softly and clearly.", True),
+                ("", "Stop!", " she very quietly said.", True),
+                ("", "Stop!", " said Alice again.", True),
+                ("", "Stop!", " she said and slammed the door.", True),
+                ("", "Stop!", " she said then left.", True),
+                ("She said the word", "Stop", " then left.", True),
+                ("She shouted the words", "Stop now", " to get his attention.", True),
+                ("She shelved the book formally titled", "Where Is Home?",
+                 ", he said, before locking the door.", False),
+                ("She filed the booklet entitled", "Where Is Home?", ", he said, under reports.", False),
+                ("She reopened the project named", "Where Is Home?", ", he said, before leaving.", False)):
+            with self.subTest(lead=lead, tail=tail):
+                prefix = f"{stem} {lead}".rstrip()
+                continuation = f"{prefix} ‘{quote}’{tail}"
+                first = {"type": "SPOKEN", "text": "Yes"}
+                narration = [first, {"type": "NARRATOR", "text": continuation}]
+                speech = [first, {"type": "NARRATOR", "text": prefix},
+                          {"type": "SPOKEN", "text": quote},
+                          {"type": "NARRATOR", "text": tail.strip()}]
+                wrong, correct = (narration, speech) if spoken else (speech, narration)
+                self._assert_wrong_quote_paste_keeps_truthful_retry(
+                    f"‘Yes’ {continuation}", wrong, correct)
+
     def test_edited_title_cannot_reuse_the_utterance_evidence(self):
         first = {"type": "SPOKEN", "text": "Yes"}
         narration = "she said, holding up 'Exhibit “A”' to the jurors’ faces."

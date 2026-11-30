@@ -8737,6 +8737,7 @@
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_later_quotation_cannot_be_omitted_between_rows"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_refusal_keeps_the_checkpoint_then_accepts_the_truthful_paste"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_repeated_title_cannot_borrow_later_speech_during_recovery"
+    , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_reporting_modifiers_keep_the_quote_bound_to_its_clause"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_uncertain_quote_refusals_preserve_the_recovery_checkpoint"
   ]
   , "test_issue_628_whitespace_entries": [
