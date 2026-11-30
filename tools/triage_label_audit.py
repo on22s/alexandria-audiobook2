@@ -86,7 +86,7 @@ def item_from(issue, kind=None):
 
 
 def event_items(payload):
-    """Return the single item an ``issues``/``pull_request*`` event describes.
+    """Return the open item an ``issues``/``pull_request*`` event describes.
 
     ``issues`` events carry ``issue``. ``pull_request`` and
     ``pull_request_target`` events carry ``pull_request`` instead, without the
@@ -187,22 +187,30 @@ def _shorten(text, limit):
     return text if len(text) <= limit else text[:limit - 1] + "\u2026"
 
 
-def render_markdown(findings, checked):
-    """Render the job summary. Never claims a clean sweep it did not make."""
-    if not findings:
+def _audit_summary_line(checked, missing):
+    if not missing:
         if not checked:
-            return "No issues or pull requests to check.\n"
+            return "No issues or pull requests to check."
         if checked == 1:
-            return "The checked item has all required labels.\n"
-        return f"All {checked} checked items have their required labels.\n"
+            return "The checked item has all required labels."
+        return f"All {checked} checked items have their required labels."
+    if checked == 1:
+        return "The checked item is missing a required label."
+    return f"{missing} of {checked} checked items are missing a required label."
+
+
+def render_markdown(findings, checked):
+    """Render the job summary with the findings table."""
+    count = _audit_summary_line(checked, len(findings))
+    if not findings:
+        return count + "\n"
     lines = [
-        "The checked item is missing a required label.\n" if checked == 1 else
-        f"{len(findings)} of {checked} checked items are missing a required label.\n",
+        count + "\n",
         "| # | type | title | missing |",
         "|---|---|---|---|",
     ]
     for item, missing in findings:
-        title = item.title.replace("|", "\\|")
+        title = item.title.replace("\\", "\\\\").replace("|", "\\|")
         lines.append(f"| #{item.number} | {item.kind} | {title} | "
                      f"{', '.join(missing)} |")
     return "\n".join(lines) + "\n"
@@ -246,9 +254,10 @@ def main(argv=None):
               f"{item.kind} #{item.number} '{title}' "
               f"is missing {_annotation_text(', '.join(missing))}")
 
-    markdown = render_markdown(findings, len(items))
-    _write_summary(markdown)
-    print(markdown, end="")
+    # Send the title table only to the summary file. Actions interprets stdout
+    # as a command stream, so only the escaped annotations carry titles there.
+    _write_summary(render_markdown(findings, len(items)))
+    print(_audit_summary_line(len(items), len(findings)))
     return 1 if findings else 0
 
 
