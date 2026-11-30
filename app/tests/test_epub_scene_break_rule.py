@@ -170,7 +170,7 @@ class SceneBreakExtractionTests(unittest.TestCase):
 
     def test_rule_beside_a_silent_glyph_ornament_keeps_its_pause(self):
         # These glyphs need the rule's marker to pause in a single entry.
-        for ornament in ('❦ ❦ ❦', '—', '✿ ✿'):
+        for ornament in ('❦ ❦ ❦', '—', '✿ ✿', '—<br/>❦<br/>—'):
             with self.subTest(ornament=ornament):
                 text = extract('<p>Scene one.</p><hr/><p>' + ornament +
                                '</p><p>Scene two.</p>')
@@ -193,6 +193,13 @@ class SceneBreakExtractionTests(unittest.TestCase):
                 whole, _ = split_on_unspeakable(whole_entry(text),
                                                 EXPLICIT_SILENCE_MS)
                 self.assertEqual(1, len(pauses(whole)))
+
+    def test_rule_beside_a_folded_glyph_run_in_prose_keeps_its_marker(self):
+        prose = '<p>He saw 🐉 🐉 🐉 then ran.</p>'
+        for before, after in ((prose, '<p>Next scene.</p>'),
+                              ('<p>Previous scene.</p>', prose)):
+            with self.subTest(before=before):
+                self.assertEqual(1, extract(before + '<hr/>' + after).count(SCENE_BREAK_MARKER))
 
     def test_rule_followed_by_a_word_ornament_paragraph_is_a_break(self):
         # The ornament glyph is its own paragraph, so it cannot also claim the
@@ -219,14 +226,17 @@ class SceneBreakPauseTests(unittest.TestCase):
              for part in get_speakable_entries(annotate(rule))])
 
     def test_decorated_ornament_beside_a_rule_keeps_the_printed_pause(self):
-        for ornament in ('(* * *)', '[◆]', '— ◆ —'):
+        for ornament in ('(* * *)', '[◆]', '— ◆ —',
+                         '—<br/>◆<br/>—', '(<br/>* * *<br/>)'):
             left = '<p>Scene one.</p>'
             divider = f'<p>{ornament}</p>'
             right = '<p>Scene two.</p>'
             printed = extract(left + divider + right)
             expected, _ = split_on_unspeakable(whole_entry(printed),
                                                 EXPLICIT_SILENCE_MS)
+            by_paragraph = get_speakable_entries(annotate(printed))
             self.assertEqual([EXPLICIT_SILENCE_MS], pauses(expected))
+            self.assertEqual(1, len(pauses(by_paragraph)))
             for middle in ('<hr/>' + divider, divider + '<hr/>'):
                 with self.subTest(ornament=ornament, middle=middle):
                     text = extract(left + middle + right)
@@ -234,6 +244,8 @@ class SceneBreakPauseTests(unittest.TestCase):
                                                     EXPLICIT_SILENCE_MS)
                     self.assertEqual(expected, parts)
                     self.assertEqual(printed, text)
+                    self.assertEqual(by_paragraph,
+                                     get_speakable_entries(annotate(text)))
 
     def test_lone_rule_paragraph_makes_no_entry_of_its_own(self):
         parts = get_speakable_entries(
