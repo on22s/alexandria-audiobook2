@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 import xml.etree.ElementTree as ET
 
+import alexandria_alignment as alignment
 import epub_readaloud as er
 from epub_readaloud import (build_epub_readaloud, map_spine_to_chunks,
                             validate_epub_readaloud, get_xhtml_segments,
@@ -739,11 +740,13 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
             expected = archive.read('OEBPS/aux.xhtml')
         self.assertIn('Café. Literal \ufffd.', ''.join(ET.fromstring(expected).itertext()))
         uppercase = auxiliary.replace(b'"utf-8"', b'"UTF-8"', 1)
-        for label, payload in (
-                ('unusable declaration', auxiliary.replace(b'"utf-8"', b'"bogus"', 1)),
-                ('uppercase declaration without BOM', uppercase),
-                ('UTF-8 BOM and uppercase declaration', b'\xef\xbb\xbf' + uppercase)):
+        for label, payload, usable in (
+                ('unusable declaration', auxiliary.replace(b'"utf-8"', b'"bogus"', 1), False),
+                ('uppercase declaration without BOM', uppercase, True),
+                ('UTF-8 BOM and uppercase declaration', b'\xef\xbb\xbf' + uppercase, True)):
             with self.subTest(case=label):
+                _, declared_usable = alignment._read_epub_markup(payload, errors='strict')
+                self.assertIs(usable, declared_usable)
                 built, _ = self._build(_put_member(raw, 'OEBPS/aux.xhtml', payload))
                 with zipfile.ZipFile(io.BytesIO(built)) as archive:
                     self.assertEqual(expected, archive.read('OEBPS/aux.xhtml'))
