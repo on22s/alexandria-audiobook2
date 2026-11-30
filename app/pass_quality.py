@@ -1354,8 +1354,7 @@ def _later_tag_subject_is_person(prefix_tag, lead):
 
     A nominal subject is a person only when its head is in the bounded personal
     vocabulary. A pronoun or capitalised-name subject is a person unless it is
-    the impersonal `it`. The caller abstains on an unknown nominal head
-    with an ambiguous verb unless the source establishes a reference.
+    the impersonal `it`.
     """
     nominal = prefix_tag.group("nominal_subject")
     if nominal:
@@ -1422,11 +1421,13 @@ def _later_single_quote_role(text, opener, closer):
             # A prepositional phrase after an unambiguous reporting tag is a
             # modifier of the speech act ("said 'Run' from the hall"). After an
             # ambiguous verb it can be that verb's own complement ("added 'Run'
-            # to the list"). An explicit reading-list destination gives
-            # evidence for a reference; a general complement leaves it open.
-            if verb.casefold() in ("added", "adds") and _LATER_READING_LIST_DESTINATION.match(suffix):
+            # to the list"). A reading-list phrase ending at punctuation or
+            # the end of the text supplies evidence of a reference.
+            if not ambiguous:
+                return "SPOKEN"
+            if _LATER_READING_LIST_DESTINATION.match(suffix):
                 return "NARRATOR"
-            return _LATER_ROLE_AMBIGUOUS if ambiguous else "SPOKEN"
+            return _LATER_ROLE_AMBIGUOUS
         if ambiguous and nominal and not personal_tag:
             if _LATER_INANIMATE_HEAD.search(nominal_head):
                 return "NARRATOR"
@@ -3008,7 +3009,8 @@ _LATER_TAG_TRAILING_ADVERB = re.compile(
     r"|again|once|twice|first|soon|later|now|then|here|there|often|always"
     r")\b", re.IGNORECASE)
 _LATER_READING_LIST_DESTINATION = re.compile(
-    r"^[ \t]+to[ \t]+(?:an?|the|my|your|his|her|its|our|their)[ \t]+reading[ \t]+list\b",
+    r"^[ \t]+(?:to|into|onto)[ \t]+(?:an?|the|my|your|his|her|its|our|their)"
+    r"[ \t]+reading[ \t]+list[ \t]*(?=[,.!?;:]|$)",
     re.IGNORECASE)
 _LATER_TAG_TRAILING_MODIFIER = re.compile(
     rf"^[ \t]+{_LATER_PREPOSITION_ALT}\b", re.IGNORECASE)

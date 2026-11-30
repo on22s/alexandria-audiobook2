@@ -2387,6 +2387,12 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('The series ', 'Hamlet', ', she added, ran for years.'),
                     ('She said, ', 'Hamlet', ' was banned.'),
                     ('She added, ', 'Hamlet', ' to the reading list.'),
+                    ('She added, ', 'Hamlet', ' into her reading list.'),
+                    ('She added, ', 'Hamlet', ' onto the reading list.'),
+                    ('She continued, ', 'Hamlet', ' to the reading list.'),
+                    ('She returned, ', 'Hamlet', ' to the reading list.'),
+                    ('She repeated, ', 'Hamlet', ' to the reading list.'),
+                    ('She recalled, ', 'Hamlet', ' to the reading list.'),
                     ('Then the old woman added, ', 'Hamlet', ' to the reading list.')):
                 continuation = f'{narration} {prefix}‘{title}’{suffix}'
                 chunk = f'‘Yes’ {continuation}'
@@ -2416,7 +2422,7 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             "past the guard.", "down the hall.", "out of the room.",
             "without looking up.", "very often.", "somewhat quietly.",
             "more than once.", "so many times.", "very very quietly.",
-            "rather too loudly.",
+            "rather too loudly.", "to the reading list committee.",
         )
         for tag in ("She said", "She asked", "She whispered", "She shouted",
                     "She told him", "She admitted"):
@@ -2542,6 +2548,7 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             ("She added", "Run", " from the hall."),
             ("They added", "Run", " over her shoulder."),
             ("Anna added", "Run", " from the hall."),
+            ("She repeated", "Run", " to the reading list committee."),
         )
         for lead, quoted, suffix in cases:
             tail = f"{lead} ‘{quoted}’{suffix}"
