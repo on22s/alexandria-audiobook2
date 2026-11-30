@@ -310,5 +310,201 @@ class BudgetEscalationIsNotARepeatTest(DeterministicRetryTest):
         self.assertEqual(1, len(prompts))
 
 
+class AdaptedRequestRepeatGuardTest(unittest.TestCase):
+    """#2382: the repeat guard must read the request the provider receives.
+
+    `temperature=0.0` is deterministic only when it reaches the provider. On an
+    OpenAI reasoning profile that keeps reasoning on, the request adapter
+    (`adapt_request_for_reasoning_model`) removes every sampling control, so
+    the model samples at its own default and the blocked retry was a real
+    second sample. The manual transport is answered by a person and is not
+    deterministic either. Both must keep their retry; a path that really sends
+    temperature 0 must still stop it.
+
+    These stubs apply the same adapter production's
+    `_ConfiguredCompletions.create` applies, so the assertion is about the wire
+    request, not just a count.
+    """
+
+    setUp = DeterministicRetryTest.setUp
+    _restore = DeterministicRetryTest._restore
+
+    GOOD = json.dumps([{"speaker": "NARRATOR", "text": "one two three",
+                        "instruct": "neutral"}])
+    SPLIT = RepeatGuardSalvageTest.SPLIT
+
+    @staticmethod
+    def _wire_client(replies):
+        class _WireClient:
+            def __init__(self):
+                from llm_provider import adapt_request_for_reasoning_model
+                self.adapt = adapt_request_for_reasoning_model
+                self.replies = list(replies)
+                self.calls = []
+                self.chat = types.SimpleNamespace(
+                    completions=types.SimpleNamespace(create=self._create))
+
+            def _create(self, **kwargs):
+                sent = self.adapt(dict(kwargs))
+                self.calls.append(sent)
+                reply = self.replies[min(len(self.calls) - 1,
+                                         len(self.replies) - 1)]
+                return _Response(reply)
+
+        return _WireClient()
+
+    @staticmethod
+    def _manual_client(replies):
+        from llm_provider import ManualClient
+
+        class _ManualStub(ManualClient):
+            def __init__(self):
+                self.replies = list(replies)
+                self.calls = []
+                self.chat = types.SimpleNamespace(
+                    completions=types.SimpleNamespace(create=self.create))
+
+            def create(self, **kwargs):
+                self.calls.append(kwargs)
+                reply = self.replies[min(len(self.calls) - 1,
+                                         len(self.replies) - 1)]
+                return _Response(reply)
+
+        return _ManualStub()
+
+    @staticmethod
+    def _passed(entries):
+        return {"passed": True, "findings": []}
+
+    def _run(self, client, model="o3", temperature=0.0, retries=3,
+             validate=None, reasoning_effort=None, user_prompt="user"):
+        params = generate_script.LLMGenParams(
+            temperature=temperature, max_tokens=256,
+            reasoning_effort=reasoning_effort)
+        return generate_script.call_llm_for_entries(
+            client, model, "sys", user_prompt, params,
+            max_retries=retries, log_name="retry.log", label="ATTRIBUTE",
+            validate_entries=validate or self._passed)
+
+    def test_reasoning_model_sends_the_retry_without_a_temperature(self):
+        client = self._wire_client(["no json at all", self.GOOD])
+
+        result = self._run(client)
+
+        self.assertEqual(2, len(client.calls))
+        self.assertEqual([None, None],
+                         [call.get("temperature") for call in client.calls])
+        self.assertEqual([{"speaker": "NARRATOR", "text": "one two three",
+                           "instruct": "neutral"}], result)
+
+    def test_non_reasoning_model_still_blocks_an_identical_repeat(self):
+        client = self._wire_client(["no json at all", self.GOOD])
+
+        result = self._run(client, model="qwen3-14b")
+
+        self.assertEqual(1, len(client.calls))
+        self.assertEqual([0.0], [call.get("temperature") for call in client.calls])
+        self.assertEqual([], result)
+
+    def test_reasoning_effort_none_keeps_the_guard(self):
+        """Explicit effort none is the adapter's documented exception: the
+        sampling controls survive, so temperature 0 is deterministic and the
+        repeat must still be blocked."""
+        client = self._wire_client(["no json at all", self.GOOD])
+
+        result = self._run(client, reasoning_effort="none")
+
+        self.assertEqual(1, len(client.calls))
+        self.assertEqual([0.0], [call.get("temperature") for call in client.calls])
+        self.assertEqual([], result)
+
+    def test_gpt_5_1_default_effort_none_keeps_the_guard(self):
+        """The adapter, not a prefix list here, decides gpt-5.1's default."""
+        client = self._wire_client(["no json at all", self.GOOD])
+
+        self._run(client, model="gpt-5.1")
+
+        self.assertEqual(1, len(client.calls))
+
+    def test_profile_level_effort_none_keeps_the_guard(self):
+        """Profiles fold reasoning_effort into the client's body defaults, not
+        into params. The decision must see that merged effort, exactly as the
+        adapter will."""
+        from llm_provider import ConfiguredOpenAI
+        inner = self._wire_client(["no json at all", self.GOOD])
+        client = ConfiguredOpenAI(inner, {"reasoning_effort": "none"})
+
+        result = self._run(client)
+
+        self.assertEqual(1, len(inner.calls))
+        self.assertEqual([], result)
+
+    def test_manual_transport_sends_the_retry(self):
+        client = self._manual_client(["no json at all", self.GOOD])
+
+        result = self._run(client, model="manual-model")
+
+        self.assertEqual(2, len(client.calls))
+        self.assertEqual([0.0, 0.0],
+                         [call.get("temperature") for call in client.calls])
+        self.assertEqual([{"speaker": "NARRATOR", "text": "one two three",
+                           "instruct": "neutral"}], result)
+
+    def test_configured_manual_client_sends_the_retry(self):
+        """Production wraps a manual client in ConfiguredOpenAI when the
+        profile declares limits; the transport decision must see through it."""
+        from llm_provider import ConfiguredOpenAI
+        manual = self._manual_client(["no json at all", self.GOOD])
+        client = ConfiguredOpenAI(manual, {})
+
+        result = self._run(client, model="manual-model")
+
+        self.assertEqual(2, len(manual.calls))
+        self.assertEqual([{"speaker": "NARRATOR", "text": "one two three",
+                           "instruct": "neutral"}], result)
+
+    def test_missing_payload_branch_sends_the_retry(self):
+        """The pre-retry check in the missing-payload branch uses the same
+        decision: the first reply has no JSON array, the second is accepted."""
+        client = self._wire_client([self.SPLIT, self.GOOD])
+        output = io.StringIO()
+
+        with redirect_stdout(output):
+            result = self._run(client)
+
+        self.assertEqual(2, len(client.calls))
+        self.assertEqual([{"speaker": "NARRATOR", "text": "one two three",
+                           "instruct": "neutral"}], result)
+        self.assertNotIn("further retries cannot differ", output.getvalue())
+
+    def test_missing_payload_branch_still_stops_a_deterministic_repeat(self):
+        client = self._wire_client([self.SPLIT, self.GOOD])
+        output = io.StringIO()
+
+        with redirect_stdout(output):
+            result = self._run(client, model="qwen3-14b")
+
+        self.assertEqual(1, len(client.calls))
+        self.assertEqual(["one two three", "four five six"],
+                         [entry["text"] for entry in result])
+        self.assertIn("further retries cannot differ", output.getvalue())
+
+    def test_retry_bounds_hold_for_a_reasoning_profile(self):
+        client = self._wire_client(["no json at all"])
+
+        self._run(client, retries=2)
+
+        self.assertEqual(3, len(client.calls))
+
+    def test_one_retry_sends_exactly_two_requests(self):
+        """Raising the guard must not widen the loop: with one retry the
+        reasoning profile sends exactly two requests."""
+        client = self._wire_client(["no json at all"])
+
+        self._run(client, retries=1)
+
+        self.assertEqual(2, len(client.calls))
+
+
 if __name__ == "__main__":
     unittest.main()
