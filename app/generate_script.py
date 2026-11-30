@@ -95,7 +95,9 @@ def get_llm_request_log_metadata(request_id, model_name, params, requested_max,
     """Project prepared arguments/state; never inspect client credentials.
 
     Provider wrappers can still add defaults, intersect budgets or adapt these
-    arguments. Unknown options are explicitly omitted, not treated as captured.
+    arguments. This snapshot keeps the typed sampling inputs. The log headline
+    reports the effective temperature for the selected provider.
+    Unknown options are explicitly omitted, not treated as captured.
     """
     options = {}
     for key in ('top_k', 'min_p', 'banned_tokens', 'reasoning_effort', 'seed'):
@@ -1032,7 +1034,14 @@ def build_extra_body(params):
 
 def get_effective_request_temperature(params, model_name, client, extra_body, *,
                                       run_profile_index=None):
-    """Return the planned provider's numeric temperature or a safe log label."""
+    """Return the planned provider's numeric temperature or a safe log label.
+
+    The value is the one the SDK puts on the wire: an explicit extra_body
+    overlays the typed argument, profile defaults lose to a typed argument,
+    and the reasoning adapter may remove sampling entirely. Labels ("omitted",
+    "null", "invalid", "manual") keep diagnostics from claiming a numeric
+    temperature that was not sent.
+    """
     sampling = get_completion_sampling_options(client, {
         "model": model_name,
         "temperature": params.temperature,
@@ -1684,13 +1693,17 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                                   "http_status": error_details["status_code"],
                                   "retryable": error_details["retryable"],
                                   "next_retry_seconds": retry_delay,
+                                  # Diagnostic snapshot of the attempt. A
+                                  # numeric temperature reflects the prepared
+                                  # request. Labels are diagnostic only, and
+                                  # "unprepared" means planning did not finish.
                                   "request": {
                                       "model": model_name,
                                       "system_prompt": sys_prompt,
                                       "user_prompt": (attempt_prompt
                                                       if attempt_prompt is not None
                                                       else _attempt_prompt(retry_feedback)),
-                                      "temperature": params.temperature,
+                                      "temperature": effective_temperature,
                                       "top_p": params.top_p,
                                       "presence_penalty": params.presence_penalty,
                                       "max_tokens": effective_max,
