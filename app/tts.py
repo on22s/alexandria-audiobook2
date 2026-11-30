@@ -331,14 +331,47 @@ class VoiceAliasResolutionError(ValueError):
     """An alias chain is cyclic or exceeds the supported depth."""
 
 
-def get_resolved_speaker(speaker, voice_config):
+def get_voice_config_key(speaker, voice_config):
+    """Return the stored key a script spelling names, or the spelling itself.
+
+    Exact keys win. The pre-#2378 identity key handles case, punctuation
+    and spacing variants of a script spelling. The #2378 accent fold is a
+    fallback only when exactly one stored key shares that identity: two
+    independently configured voices that the fold would join are left
+    unresolved instead of one being chosen for the other (#2497).
+
+    An invisible-only spelling has an empty identity key and never matches a
+    stored key (#2408).
+    """
+    voice_config = voice_config or {}
+    if speaker in voice_config:
+        return speaker
+    from speaker_identity import (get_main_speaker_identity_key,
+                                  get_speaker_identity_key)
+    main_key = get_main_speaker_identity_key(speaker)
+    if main_key:
+        matches = [name for name in voice_config
+                   if get_main_speaker_identity_key(name) == main_key]
+        if len(matches) == 1:
+            return matches[0]
+    folded_key = get_speaker_identity_key(speaker)
+    if folded_key:
+        matches = [name for name in voice_config
+                   if get_speaker_identity_key(name) == folded_key]
+        if len(matches) == 1:
+            return matches[0]
+    return speaker
+
+
+def get_resolved_speaker(speaker, voice_config, *, match_script_spelling=True):
     """Follow speaker aliases, refusing cycles or an excessive chain.
 
-    A truthy non-object target is a malformed entry. Raising the row-scoped
-    alias error (rather than an AttributeError) lets a reached row settle and
-    lets an optional fallback treat the edge as unavailable (#2170 R2).
+    Match the incoming script spelling once. Saved alias targets and other
+    authored references are exact keys, even when their entries are missing.
+    A reached non-object entry raises a row-scoped error (#2170 R2).
     """
-    name, seen = speaker, set()
+    name = get_voice_config_key(speaker, voice_config) if match_script_spelling else speaker
+    seen = set()
     for _ in range(16):
         if name in seen:
             raise VoiceAliasResolutionError(f"Alias cycle detected for speaker '{speaker}'")
@@ -587,7 +620,7 @@ def refuses_nested_ensemble(voice_config, speaker):
     (Rule 15) instead of re-walking members with a second, partial rule.
     """
     try:
-        root = get_resolved_speaker(speaker, voice_config)
+        root = get_resolved_speaker(speaker, voice_config, match_script_spelling=False)
         voice_data = (voice_config or {}).get(root)
         if voice_category(voice_data) != "ensemble":
             return False
@@ -690,7 +723,7 @@ def native_batch_matches_resolved(voices, name, index, resolved):
 
 def get_chunk_render_voice_selection(voices, speaker, chunk, index):
     """Return the row's canonical speaker, materialized voices and native-batch eligibility."""
-    name, aliases = speaker, {}
+    name, aliases = get_voice_config_key(speaker, voices), {}
     native_batch = True
     narrator_names = set()
     for _ in range(16):
@@ -738,7 +771,10 @@ def get_chunk_voice_inputs(voices, chunk, index, resolve_alias=None, *, canonica
         if name in seen:
             continue
         seen.add(name)
-        name = resolve_alias(name, effective)
+        # Selection already resolved the script spelling. The remaining names
+        # are saved references and missing entries must remain missing.
+        if name in effective:
+            name = resolve_alias(name, effective)
         if name in inputs:
             continue
         config = effective.get(name)
@@ -954,7 +990,7 @@ def resolve_flat_ensemble_members(voice_config, voice_data):
         raise ValueError("Ensemble voice has no members configured.")
     resolved = []
     for member in members:
-        name = get_resolved_speaker(member, voice_config)
+        name = get_resolved_speaker(member, voice_config, match_script_spelling=False)
         entry = (voice_config or {}).get(name)
         if not entry:
             raise ValueError(f"Ensemble member '{name}' has no voice configuration.")
@@ -2839,7 +2875,7 @@ class TTSEngine:
 
     def _generate_voice_prepared(self, text, instruct_text, speaker, voice_config, output_path):
         """Dispatch input whose simultaneous speech preparation has already run."""
-        speaker = get_resolved_speaker(speaker, voice_config)
+        speaker = get_resolved_speaker(speaker, voice_config, match_script_spelling=False)
         voice_config = resolve_narrator_voice_config(speaker, voice_config)
         voice_data = voice_config.get(speaker)
         if not is_voice_config_present(speaker, voice_config):
