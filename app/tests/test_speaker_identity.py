@@ -277,21 +277,18 @@ class CombiningMarkIdentityTests(unittest.TestCase):
                          if name.startswith(s + " ")), None)
 
         for src, dst in _CANDRABINDU_ANUSVARA.items():
-            if "Cn" in (unicodedata.category(src), unicodedata.category(dst)):
+            src_category = unicodedata.category(src)
+            dst_category = unicodedata.category(dst)
+            if "Cn" in (src_category, dst_category):
                 with self.subTest(entry=(hex(ord(src)), hex(ord(dst)))):
                     # Control: the exemption is the two Unicode 15 additions,
                     # not the whole Cn category. A typo or an accidental
                     # unassigned mapping turns up here as an extra row and
                     # fails; it no longer disappears behind a broad skip.
-                    self.assertIn(
-                        src, _UNASSIGNED_NASAL_SIGNS_ADDED_IN_UNICODE_15,
-                        f"{hex(ord(src))} is unassigned but is not a known "
-                        "Unicode 15 nasal sign",
-                    )
                     self.assertEqual(
-                        _UNASSIGNED_NASAL_SIGNS_ADDED_IN_UNICODE_15[src], dst,
-                        f"{hex(ord(src))} does not map to its Unicode 15 "
-                        "anusvara",
+                        _UNASSIGNED_NASAL_SIGNS_ADDED_IN_UNICODE_15.get(src), dst,
+                        f"Unexpected unassigned nasal-sign mapping "
+                        f"U+{ord(src):04X} ({src_category}) to U+{ord(dst):04X} ({dst_category})",
                     )
                 continue
             with self.subTest(entry=(hex(ord(src)), hex(ord(dst)))):
