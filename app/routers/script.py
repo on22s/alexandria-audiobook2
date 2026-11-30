@@ -697,8 +697,8 @@ class _HTMLTextExtractor(HTMLParser):
         return SCENE_BREAK_MARKER in folded and is_nonverbal_text(folded)
 
     @classmethod
-    def _has_edge_scene_break_ornament(cls, text):
-        """Whether a paragraph starts or ends with its own ornament line.
+    def _has_trailing_scene_break_ornament(cls, text):
+        """Whether a paragraph ends with a printed ornament next to a rule.
 
         A soft break can put prose and an ornament in one paragraph:
 
@@ -707,23 +707,14 @@ class _HTMLTextExtractor(HTMLParser):
         ``_is_scene_break_ornament`` sees the prose and says no, so a rule
         beside that paragraph keeps its marker and the ornament adds a second
         pause (#2521). The ornament line itself is still the printed divider;
-        only the paragraph's edge next to the rule decides whether the rule is
-        redundant. An ornament between two prose lines stays independent, and
-        a glyph run embedded in one prose line is not a standalone ornament.
+        the rule is redundant only when it follows that ornament without
+        intervening prose.
         """
         lines = [line for line in (text or '').splitlines() if line.strip()]
-        if not lines:
-            return False
-        # The run of silent lines touching the edge is the ornament. This
-        # keeps a decorated divider ("—", "◆", "—") together, while a prose
-        # line at that edge means the ornament is interior or embedded.
-        for edge in (lines, list(reversed(lines))):
-            run = []
-            for line in edge:
-                if any(char.isalnum() for char in line):
-                    break
-                run.append(line)
-            if any(cls._is_scene_break_ornament(line) for line in run):
+        for line in reversed(lines):
+            if not is_nonverbal_text(line):
+                break
+            if cls._is_scene_break_ornament(line):
                 return True
         return False
 
@@ -746,7 +737,7 @@ class _HTMLTextExtractor(HTMLParser):
             return
         # The book printed its own scene-break rendering at the paragraph edge
         # immediately above.
-        if self._has_edge_scene_break_ornament(self._paragraph_tail):
+        if self._has_trailing_scene_break_ornament(self._paragraph_tail):
             return
         # A kept marker already pauses before the silent ornament glyphs
         # between it and this rule; a second pause there would read as a long
@@ -783,21 +774,14 @@ class _HTMLTextExtractor(HTMLParser):
         """Decide the pending marker from the block that followed the rule."""
         if self._pending_scene_break is None:
             return
-        if self._has_edge_scene_break_ornament(
-                self._scene_break_following_text):
-            # The block starts or ends with the book's own scene-break
-            # rendering. That ornament already pauses at this boundary, so a
-            # marker here would be a second one (#2521). Real prose elsewhere
-            # in the block is preserved; an ornament between two prose lines
-            # is interior and does not qualify.
-            self._drop_pending_scene_break()
-            return
         if self._scene_break_word_seen:
-            # Real story text follows the rule: this is a scene break.
+            # Keep the marker before prose, even when a leading ornament is
+            # folded into the following script entry. Speech preparation
+            # coalesces adjacent breaks at the previous speakable part.
             self._keep_pending_scene_break()
             return
         if self._is_scene_break_ornament(self._scene_break_following_text):
-            # A one-line ornament that is the whole block.
+            # The following block is entirely a printed ornament.
             self._drop_pending_scene_break()
             return
         if self._scene_break_text_seen:
