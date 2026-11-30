@@ -357,19 +357,24 @@ def _find_epub_xml_declaration_span(prolog):
 
 
 def _read_epub_xml_declaration(raw):
-    """Read the declaration through its closing mark within the byte limit."""
-    if raw.startswith(b'\xef\xbb\xbf'):
+    """Read the bounded declaration and the encoding signaled by its bytes."""
+    transport = None
+    if raw.startswith(codecs.BOM_UTF8):
+        transport = 'utf-8'
         head = raw[3:3 + EPUB_XML_DECL_MAX_BYTES].decode('latin-1')
-    elif raw.startswith((b'\xff\xfe', b'\xfe\xff')):
+    elif raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        transport = 'utf-16-le' if raw.startswith(codecs.BOM_UTF16_LE) else 'utf-16-be'
         head = raw[:EPUB_XML_DECL_MAX_BYTES].decode('utf-16', errors='replace')
     elif raw.startswith(b'<\x00'):
-        head = raw[:EPUB_XML_DECL_MAX_BYTES].decode('utf-16-le', errors='replace')
+        transport = 'utf-16-le'
+        head = raw[:EPUB_XML_DECL_MAX_BYTES].decode(transport, errors='replace')
     elif raw.startswith(b'\x00<'):
-        head = raw[:EPUB_XML_DECL_MAX_BYTES].decode('utf-16-be', errors='replace')
+        transport = 'utf-16-be'
+        head = raw[:EPUB_XML_DECL_MAX_BYTES].decode(transport, errors='replace')
     else:
         head = raw[:EPUB_XML_DECL_MAX_BYTES].decode('latin-1')
     end, unterminated = _find_epub_xml_declaration_span(head)
-    return (head[:end] if end is not None else None), unterminated
+    return (head[:end] if end is not None else None), unterminated, transport
 
 
 def get_epub_declared_encoding(raw):
@@ -383,7 +388,7 @@ def get_epub_declared_encoding(raw):
     """
     if not isinstance(raw, (bytes, bytearray)):
         return None, False, False
-    declaration, unterminated = _read_epub_xml_declaration(bytes(raw))
+    declaration, unterminated, _transport = _read_epub_xml_declaration(bytes(raw))
     if unterminated:
         # A declaration that needs more than the cap is malformed. Do not fall
         # through to Expat: it would read the unbounded declaration and hand an
@@ -409,16 +414,33 @@ def _check_retained_epub_xml_declaration(raw):
     if raw.startswith((codecs.BOM_UTF8 * 2, codecs.BOM_UTF16_LE * 2,
                        codecs.BOM_UTF16_BE * 2)):
         raise ValueError('Duplicate XML byte order mark')
-    declaration, unterminated = _read_epub_xml_declaration(raw)
+    declaration, unterminated, transport = _read_epub_xml_declaration(raw)
     if unterminated:
         raise ValueError('XML declaration does not end within the read limit')
-    if declaration is not None:
-        # An explicit parser encoding lets Expat check declaration grammar
-        # without needing to look up the declared codec.
-        try:
-            expat.ParserCreate('utf-8').Parse(declaration + '<root/>', True)
-        except expat.ExpatError as error:
-            raise ValueError('Malformed XML declaration') from error
+    if declaration is None:
+        return
+    # A forced parser encoding checks the grammar even for legacy codecs
+    # Expat cannot stream. Independently check the parsed name against the
+    # original bytes, since the forced encoding suppresses that check.
+    names = []
+    parser = expat.ParserCreate('utf-8')
+    parser.XmlDeclHandler = lambda _version, name, _standalone: names.append(name)
+    try:
+        parser.Parse(declaration + '<root/>', True)
+    except expat.ExpatError as error:
+        raise ValueError('Malformed XML declaration') from error
+    name, = names
+    if name is None or is_unusable_epub_codec(name):
+        return
+    codec = codecs.lookup(name).name
+    if transport is None:
+        compatible = codec not in _UTF16_32_CODECS
+    elif transport == 'utf-8':
+        compatible = codec in ('utf-8', 'utf-8-sig')
+    else:
+        compatible = codec in ('utf-16', transport)
+    if not compatible:
+        raise ValueError('XML declaration conflicts with the original byte encoding')
 
 
 def _declared_multibyte_encoding_fits(raw: bytes, encoding: str) -> bool:
