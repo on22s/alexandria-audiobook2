@@ -74,8 +74,8 @@ class EpubExtractionReport:
         The same archive member can be resolved from several places (a
         navigation document that is also a spine entry, or a navigation target
         that is also a spine chapter). One row with a ``contexts`` list keeps
-        consumer tallies from double-counting it while still naming every
-        context.
+        consumer tallies from double-counting it. The list records contexts
+        admitted within the report budget.
 
         Merging is keyed by the *untruncated* ``(href, member)`` pair.
         ``apply_row`` shortens strings for display, and comparing those
