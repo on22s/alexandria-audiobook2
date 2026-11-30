@@ -81,6 +81,7 @@ function check(w,condition,label){assert.equal(!!w.eval(condition),true,label);a
  check(w,"calls.length===2&&calls[1].url.endsWith('/preview')&&!calls.some(c=>c.url.endsWith('/start'))",'Preview never starts model calls');
  check(w,"document.querySelector('#speaker-review-start').disabled&&document.querySelector('#speaker-review-profile').textContent.includes('https://model.example/v1')&&document.querySelector('#speaker-review-budget').textContent.includes('40 attempts')",'Endpoint and budget displayed; consent unchecked');
  check(w,"!document.querySelector('#speaker-review-results img')&&!window.xss",'Source context safely text-rendered');
+ check(w,"!document.querySelector('#speaker-review-results').textContent.includes('Alias identity review')",'Clean alias registry shows no alias review warning');
  await change(w,'#speaker-review-max-pairs',21);
  check(w,"document.querySelector('#speaker-review-preview').disabled&&document.querySelector('#speaker-review-consent-panel').hidden",'Invalid pair budget disables preview and invalidates consent');
  await change(w,'#speaker-review-max-pairs',2);await preview(w);await change(w,'#speaker-review-consent',true);
@@ -221,6 +222,15 @@ function check(w,condition,label){assert.equal(!!w.eval(condition),true,label);a
   w.eval(mutation);w.resolveConfirm(true);await settle();
   check(w,"confirmations.length===1&&!calls.some(c=>c.url.endsWith('/apply'))",`${label} during confirmation prevents Apply`);w.close();
  }
+ w=fresh("mockPreview.alias_identity_review=[{variants:['<script>window.xss=true</script>','JOSÉ'],targets:{'<script>window.xss=true</script>':'ALICE','JOSÉ':'JOSE'}}];mockReport.alias_identity_review=mockPreview.alias_identity_review;");
+ await load(w);await select(w);await preview(w);
+ check(w,"document.querySelector('#speaker-review-results').textContent.includes('Alias identity review')&&document.querySelector('#speaker-review-results').textContent.includes('JOSÉ')&&document.querySelector('#speaker-review-results').textContent.includes('JOSE')&&!window.xss&&!document.querySelector('#speaker-review-results script')",'Fold-only alias rows show escaped in the preview');
+ await start(w);
+ check(w,"document.querySelector('#speaker-review-results').textContent.includes('Alias identity review')&&calls.filter(c=>c.url.endsWith('/start')).length===1&&!window.xss",'The saved run report keeps the alias review row without a new model run');
+ w.mockPreview.alias_identity_review=[];w.mockReport.alias_identity_review=[];
+ await preview(w);
+ check(w,"!document.querySelector('#speaker-review-results').textContent.includes('Alias identity review')",'A collision-free preview clears the alias review warning');
+ w.close();
  assert.deepEqual(errors,[]);
  console.log(JSON.stringify({harness:'dependency-free Node DOM fixture, not a real browser',assertions,passed,errors},null,2));
 })().catch(e=>{console.error(e);process.exitCode=1;});

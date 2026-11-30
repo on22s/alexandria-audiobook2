@@ -2903,6 +2903,9 @@
     "tests.test_cast_bulk_outcome_js.CastBulkOutcomeJsTests.test_all_failed_partial_success_and_empty_results_have_honest_headings"
     , "tests.test_cast_bulk_outcome_js.CastBulkOutcomeJsTests.test_bulk_match_reviews_saved_books_without_current_book_context"
   ]
+  , "test_cast_identity_collision_ui": [
+    "tests.test_cast_identity_collision_ui.CastIdentityCollisionUiTests.test_loaded_and_saved_cast_rows_render_escaped_and_clear_on_clean_load"
+  ]
   , "test_cast_label_warnings": [
     "tests.test_cast_label_warnings.CastLabelWarningTests.test_actual_ui_handlers_show_escaped_warnings_and_success_counts"
     , "tests.test_cast_label_warnings.CastLabelWarningTests.test_bulk_warns_only_committed_books_and_preserves_errors_and_empty_books"
@@ -2930,6 +2933,7 @@
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_delete_waits_for_real_lock_without_blocking_ping"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_generation_command_carries_batch_alias_override_and_preflight_cast_identity"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_get_reads_cast_in_worker_and_preserves_response"
+    , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_get_reports_accent_identity_collisions_and_keeps_other_payloads_unchanged"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_refusals_and_missing_list_preserve_existing_behavior"
     , "tests.test_cast_list_async_routes.CastListAsyncRoutesTests.test_save_waits_for_real_lock_without_blocking_ping"
   ]
