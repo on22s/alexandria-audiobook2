@@ -1238,19 +1238,20 @@ def _normalize_retained_xhtml(raw, path):
     non-spine document, the navigation document) instead of rewriting it like
     a narrated chapter. A retained resource whose declaration names a codec
     Expat cannot stream (``shift_jis``, ``euc-jp``, ``gb18030``, ``big5``,
-    ``utf-7`` or UTF-16 spelled ``utf_16``) is legal EPUB input that
-    extraction already reads, but the built EPUB's XHTML validation re-parses
+    ``utf-7`` or UTF-16 spelled ``utf_16``) is tolerated by extraction,
+    but the built EPUB's XHTML validation re-parses
     every manifest XHTML item with Expat and refused it (#2503). The shared
     chapter decoder reads the same codecs as extraction and
     :func:`encode_epub_markup_as_utf8` rewrites only the declaration, so
     references, ids, namespaces, hidden attributes and markup are preserved.
-    A member the shared decoder refuses keeps its original bytes; the output
+    Decode strictly so invalid bytes do not become replacement characters.
+    A member the decoder refuses keeps its original bytes; the output
     validator then reports its existing malformed-XHTML refusal instead of
     this copy changing the verification contract.
     """
     try:
         return encode_epub_markup_as_utf8(
-            decode_epub_markup(raw, resource=path))
+            decode_epub_markup(raw, resource=path, errors='strict'))
     except ValueError:
         return raw
 

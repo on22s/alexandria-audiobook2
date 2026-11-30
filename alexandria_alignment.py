@@ -815,7 +815,7 @@ def _get_utf16_control_refusal(reading, resource=None):
 
 
 def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
-                             reading=_UNSET):
+                             reading=_UNSET, errors='replace'):
     """Return ``(text, declared_usable, bomless_utf16)`` for one encoding sniff.
 
     A BOM-less UTF-16 member that opens a document but has no BOM, no
@@ -860,7 +860,10 @@ def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
         return bomless_utf16, True, True
     if declared_usable:
         try:
-            return raw.decode(encoding, errors='replace'), True, False
+            return raw.decode(encoding, errors=errors), True, False
+        except UnicodeDecodeError:
+            if errors == 'strict':
+                raise
         except (LookupError, ValueError, UnicodeError):
             pass
     try:
@@ -887,7 +890,8 @@ def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
     return _normalize_xml_declaration_to_utf8(text), False, False
 
 
-def _decode_epub_markup_checked(raw, resource=None, *, partial=False):
+def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
+                                errors='replace'):
     """Return ``(text, declared_usable, bomless_utf16)`` or raise the refusal.
 
     The one member read: the structural refusals are decided on the bytes and
@@ -907,7 +911,7 @@ def _decode_epub_markup_checked(raw, resource=None, *, partial=False):
     if refusal is not None:
         raise refusal
     text, declared_usable, bomless_utf16 = _decode_epub_markup_text(
-        data, resource=resource, partial=partial, reading=reading)
+        data, resource=resource, partial=partial, reading=reading, errors=errors)
     if '\x00' in text:
         control = _get_utf16_control_refusal(reading, resource)
         if control is not None:
@@ -942,7 +946,7 @@ def get_epub_markup_refusal(raw, resource=None, *, partial=False):
     return None
 
 
-def _read_epub_markup(raw: bytes, *, resource=None) -> tuple[str, bool]:
+def _read_epub_markup(raw: bytes, *, resource=None, errors='replace') -> tuple[str, bool]:
     """Return ``(text, declared_usable)`` for an item's one encoding sniff.
 
     The structural refusals of :func:`get_epub_markup_refusal` are decided on
@@ -955,15 +959,17 @@ def _read_epub_markup(raw: bytes, *, resource=None) -> tuple[str, bool]:
     (review 4 L2).
     """
     text, declared_usable, _bomless_utf16 = _decode_epub_markup_checked(
-        raw, resource)
+        raw, resource, errors=errors)
     return text, declared_usable
 
 
-def decode_epub_markup(raw, *, resource=None):
+def decode_epub_markup(raw, *, resource=None, errors='replace'):
     """Decode an item's bytes for extraction, read-aloud and ``load_epub``.
 
-    BOM/declaration detection and ``errors='replace'`` are one rule (Rule 15);
-    a ``str`` item is returned unchanged. When the declaration names an
+    A ``str`` item is returned unchanged. Retained export can request
+    ``errors='strict'`` to reject undecodable bytes under a usable codec.
+    Extraction and narrated chapters keep the default replacement behavior.
+    When the declaration names an
     unusable codec the bytes are read as strict UTF-8 and the declaration is
     rewritten to match, so extraction never aborts on a broken declaration
     (#2368) and never narrates a fallback replacement character. EPUB 3.3
@@ -975,7 +981,7 @@ def decode_epub_markup(raw, *, resource=None):
     """
     if isinstance(raw, str):
         return raw
-    return _read_epub_markup(raw, resource=resource)[0]
+    return _read_epub_markup(raw, resource=resource, errors=errors)[0]
 
 
 _XML_DECL_ENCODING_RE = re.compile(
