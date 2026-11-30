@@ -773,6 +773,96 @@ def is_kana_letter(ch):
     return unicodedata.name(ch, "").startswith(KANA_NAME_PREFIXES)
 
 
+# How far past a candidate sentence end the boundary walk may read. It must
+# cover a realistic closing-mark run and the next word the dotted-acronym rule
+# inspects, but never the whole remaining suffix (#2476 F3).
+SENTENCE_CUT_LOOKAHEAD = 256
+
+# A sentence cut shorter than this is too small to be a useful voiceline on
+# its own. The reproductions in #2476 F5 were "Yes. " (5 characters) and
+# "fire. " (6). When the following sentence also has to be split, such a piece
+# earns nothing and the existing bounded fallback applies; at 8 characters or
+# more the whole short sentence is kept so the next sentence can stay intact.
+MIN_SENTENCE_CHUNK_CHARS = 8
+
+
+def get_sentence_chunk_cut(text, limit):
+    """Return the last sentence boundary cut at or before ``limit``, or None.
+
+    Reuses the aligner's abbreviation-aware splitter (Rule 15) so chunk
+    boundaries land between sentences instead of at the last space (#2465).
+    Only a bounded window (``limit`` plus SENTENCE_CUT_LOOKAHEAD) is scanned,
+    so chunking a long entry costs the entry's length once across its pieces
+    instead of rescanning the shrinking suffix for every piece.
+
+    The cut consumes the whitespace after the current sentence up to ``limit``.
+    A sentence that ends before the cap is usable even when its separator run
+    continues past it; the next piece then starts inside that run and the
+    normal leading-separator normalization removes it. ``None`` means no
+    sentence ends within the budget; the caller has to make a bounded word or
+    hard cut, because a chunk cannot be unbounded.
+    """
+    from qwen_align import split_sentences
+
+    cut = None
+    for _start, end in split_sentences(
+            text[:limit + SENTENCE_CUT_LOOKAHEAD],
+            accept_ambiguous_starts=True):
+        if end > limit:
+            break
+        boundary = end
+        while boundary < limit and boundary < len(text) and text[boundary].isspace():
+            boundary += 1
+        cut = boundary
+    return cut
+
+
+def get_legacy_chunk_cut(text, limit):
+    """Return the pre-#2465 chunk cut, for layouts saved before sentence cuts.
+
+    This is the ONE implementation of the old boundary. It is used only by
+    ``group_into_chunks(sentence_cuts=False)``, so delivery retry and scope
+    changes can reconstruct an exact ``chunks.json`` written by an older build
+    (Rule 15 / #2476 F2). New builds never take this path.
+    """
+    boundaries = list(re.finditer(r"\s+|[.!?。！？]", text[:limit]))
+    cut = boundaries[-1].end() if boundaries else limit
+    if cut < max(1, limit // 2):
+        cut = limit
+    return cut
+
+
+def get_bounded_word_chunk_cut(text, limit):
+    """Return a word-edge cut for one sentence that is longer than the budget.
+
+    The existing minimum-size guard is part of the fallback: a word edge under
+    half the limit becomes a hard cut. This is not the legacy layout: a stored
+    chunk from before #2465 goes through ``get_legacy_chunk_cut`` so its
+    punctuation boundaries are reproduced exactly.
+    """
+    boundaries = list(re.finditer(r"\s+", text[:limit]))
+    cut = boundaries[-1].end() if boundaries else limit
+    if cut < max(1, limit // 2):
+        cut = limit
+    return cut
+
+
+def get_chunk_grouping_profiles():
+    """Ordered grouping parameters, current rules first.
+
+    A stored ``chunks.json`` is reconstructed by the first profile that matches
+    it. Delivery retry and scope partition share this order, so both recognise
+    a layout written before #2465 (``sentence_cuts`` False), the CJK limits
+    (#1353) or narration coalescing.
+    """
+    for sentence_cuts in (True, False):
+        for cjk_limits, coalesce_unlocated in (
+                (True, True), (True, False), (False, True), (False, False)):
+            yield {"cjk_limits": cjk_limits,
+                   "coalesce_unlocated": coalesce_unlocated,
+                   "sentence_cuts": sentence_cuts}
+
+
 def get_chunk_char_limit(text, base=MAX_CHUNK_CHARS):
     """Return the TTS chunk character limit, reduced for Chinese and Japanese.
 
@@ -791,13 +881,15 @@ def get_chunk_char_limit(text, base=MAX_CHUNK_CHARS):
 
 def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
                       review_sink=None, include_source_indices=False, cjk_limits=True,
-                      coalesce_unlocated=True):
+                      coalesce_unlocated=True, sentence_cuts=True):
     """Group consecutive entries by same speaker into chunks up to max_chars
 
     cjk_limits=False reproduces grouping from before the Chinese/Japanese
     limits (#1353), so chunks made then can still be recognised.
     coalesce_unlocated=False preserves the older missing/False spoken-context
-    boundaries for delivery retry. Rebuilds keep the current defaults.
+    boundaries for delivery retry. sentence_cuts=False reproduces the bounded
+    word/punctuation cut saved before #2465. Rebuilds keep the current
+    defaults (see get_chunk_grouping_profiles for the recognition order).
     """
     if not isinstance(max_chars, int) or isinstance(max_chars, bool) or max_chars < 1:
         raise ValueError("max_chars must be a positive integer")
@@ -867,10 +959,25 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
         remaining = chunk["text"]
         limit = get_chunk_char_limit(chunk["text"], max_chars) if cjk_limits else max_chars
         while len(remaining) > limit:
-            boundaries = list(re.finditer(r"\s+|[.!?。！？]", remaining[:limit]))
-            cut = boundaries[-1].end() if boundaries else limit
-            if cut < max(1, limit // 2):
-                cut = limit
+            if sentence_cuts:
+                cut = get_sentence_chunk_cut(remaining, limit)
+                if (cut is not None and limit >= MIN_SENTENCE_CHUNK_CHARS
+                        and cut < MIN_SENTENCE_CHUNK_CHARS):
+                    # A tiny leading sentence earns its own chunk only when
+                    # the next sentence can then stay intact. If that sentence
+                    # is itself over the budget, the tiny piece buys nothing
+                    # and the bounded fallback with its minimum-size guard
+                    # applies (#F5). At limits this small a sentence cut is
+                    # already the best available piece.
+                    if get_sentence_chunk_cut(remaining[cut:], limit) is None:
+                        cut = None
+                if cut is None:
+                    # A single sentence exceeds the budget. Keep the existing
+                    # bounded word split as the last resort; punctuation and
+                    # clause separators are not boundaries on their own.
+                    cut = get_bounded_word_chunk_cut(remaining, limit)
+            else:
+                cut = get_legacy_chunk_cut(remaining, limit)
             piece = {**chunk, "text": remaining[:cut]}
             piece.pop("pause_after", None)
             bounded.append(piece)
