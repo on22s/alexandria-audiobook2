@@ -79,8 +79,9 @@ def _get_json(value):
                       separators=(',', ':'), allow_nan=False)
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=2)
 def get_prepared_source(source, strip_front_matter):
+    """Prepare text for comparison. Two variants of one source fit in the shared cache."""
     prepared, _report = get_preprocessed_source(source, strip_front_matter=strip_front_matter)
     prepared, _audit = prepare_source_text(prepared)
     return prepared
@@ -93,7 +94,7 @@ _SAVED_SOURCE_REASONS = {
     ),
     'damaged_binding': (
         "This saved script's original-source record is damaged. Re-import the "
-        'original source file and save the script again.'
+        'original source file and generate the script again from it to record one.'
     ),
     'outside_library': (
         'The selected input is script JSON outside the saved books library, '
@@ -176,13 +177,11 @@ def _get_saved_script_strip_front_matter(data_dir, origin):
 
 
 def get_saved_book_strip_front_matter(data_dir, saved_script_path, entries):
-    """Derive the preparation an unrecorded saved book's own script matches.
+    """Keep the saved chain's preparation or infer it from verified source bytes.
 
-    Save-time only: re-saving a book saved before the choice was recorded must
-    record the preparation its script was generated with. Returns the one
-    preparation the script matches, or None when the origin cannot be resolved,
-    the script matches neither, or both match (then the choice is not
-    observable and stays unrecorded; the read path tries both).
+    Return False when an unrecorded book's preparations produce identical text.
+    Leave the choice unset if the chain, its settings, or the source cannot be
+    verified, or if the script matches both or neither distinct preparation.
     """
     import os
     from generation_completion import get_generation_input
@@ -200,13 +199,25 @@ def get_saved_book_strip_front_matter(data_dir, saved_script_path, entries):
     try:
         origin = resolve_saved_book_origin(
             data_root, saved_script_path, require_terminal_file=True)
-        source, _digest_value = get_generation_input(
+        recorded = _get_saved_script_strip_front_matter(data_root, origin)
+        if recorded is not None:
+            return recorded
+        source, source_sha256 = get_generation_input(
             origin['source_path'], owning_root=data_root)
     except (OSError, ValueError, UnicodeError, RecursionError):
         return None
+    if source_sha256 != origin['source_sha256']:
+        return None
     try:
-        matches = [choice for choice in get_strip_front_matter_choices(None)
-                   if get_comparison_words(get_prepared_source(source, choice)) == script_words]
+        choices = get_strip_front_matter_choices(None)
+        candidates = _collapse_identical_preparations(
+            [(choice, get_prepared_source(source, choice)) for choice in choices])
+        if len(candidates) == 1:
+            # Both choices produce the same text. Record the keep-front-matter
+            # choice so the load path only prepares one version.
+            return False
+        matches = [choice for choice, text in candidates
+                   if get_comparison_words(text) == script_words]
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
         return None
     return matches[0] if len(matches) == 1 else None
@@ -311,6 +322,16 @@ def _script_comparison_words(script_bytes):
     return words
 
 
+def _collapse_identical_preparations(candidates):
+    """Drop preparations whose prepared text is byte-for-byte the same."""
+    collapsed, seen = [], set()
+    for choice, text in candidates:
+        if text not in seen:
+            seen.add(text)
+            collapsed.append((choice, text))
+    return collapsed
+
+
 def _choose_unrecorded_preparation(candidates, script_bytes, entries):
     """Pick the preparation an unrecorded saved book was generated with.
 
@@ -319,19 +340,25 @@ def _choose_unrecorded_preparation(candidates, script_bytes, entries):
     edited comparison row must not choose the variant. When the script
     matches neither (it was edited beyond preprocessing), the rows being
     compared choose the preparation with fewer differences. Returns
-    (choice, prepared_text, diff_or_None).
+    (choice, prepared_text, diff_or_None, ambiguous); ambiguous is False when
+    both choices prepared identical text, because then the choice is
+    unobservable and there is nothing to report or record.
     """
+    candidates = _collapse_identical_preparations(candidates)
+    if len(candidates) == 1:
+        return candidates[0][0], candidates[0][1], None, False
     script_words = _script_comparison_words(script_bytes)
     if script_words is not None:
         matches = [candidate for candidate in candidates
                    if get_comparison_words(candidate[1]) == script_words]
         if len(matches) == 1:
-            return matches[0][0], matches[0][1], None
-    ranked = [(len(word_diff(text, entries)['hunks']), index, choice, text, diff)
-              for index, (choice, text) in enumerate(candidates)
-              for diff in (word_diff(text, entries),)]
+            return matches[0][0], matches[0][1], None, True
+    ranked = []
+    for index, (choice, text) in enumerate(candidates):
+        diff = word_diff(text, entries)
+        ranked.append((len(diff['hunks']), index, choice, text, diff))
     best = min(ranked, key=lambda row: row[:2])
-    return best[2], best[3], best[4]
+    return best[2], best[3], best[4], True
 
 
 def get_source_integrity(state, script_bytes, entries, *, comparison='editor chunks', review_offset=None,
@@ -414,9 +441,8 @@ def get_source_integrity(state, script_bytes, entries, *, comparison='editor chu
                     errors.append(error)
             if not candidates:
                 raise errors[0]
-            preparation_unrecorded = True
-            strip_front_matter, source, preparation_diff = _choose_unrecorded_preparation(
-                candidates, script_bytes, entries)
+            strip_front_matter, source, preparation_diff, preparation_unrecorded = (
+                _choose_unrecorded_preparation(candidates, script_bytes, entries))
             scope = ('verified selected source word range' if '_source_scope' in state
                      else 'current source after generation preprocessing')
     except (OSError, ValueError, UnicodeError) as exc:
