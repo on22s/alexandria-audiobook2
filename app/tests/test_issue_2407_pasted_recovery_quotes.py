@@ -227,21 +227,88 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
         narration = "she said, displaying 'card “North”' to the guides’ faces."
         lead = f"{narration} She entered the title"
         source = f"‘Yes’ {lead} ‘The Odyssey.’ in the catalog. Anna said ‘The Odyssey.’"
-        harness = self._failed_segment_harness(source)
-        before = harness.snapshot()
-        checkpoint = Path(three_pass_checkpoint_path(str(harness.script_path)))
-        token = script.get_script_recovery_token(json.loads(checkpoint.read_text()))
         first = {"type": "SPOKEN", "text": "Yes"}
         title = {"type": "SPOKEN", "text": "The Odyssey."}
         wrong = [first, {"type": "NARRATOR", "text": lead}, title,
                  {"type": "NARRATOR", "text": "in the catalog. Anna said"}, title]
-        refusal = script.apply_manual_recovery(wrong, "manual", expected_checkpoint_token=token)
-        self.assertFalse(refusal["accepted"], refusal)
-        self.assertEqual(before, harness.snapshot())
         correct = [first, {"type": "NARRATOR",
                            "text": f"{lead} ‘The Odyssey.’ in the catalog. Anna said"}, title]
-        result = script.apply_manual_recovery(correct, "manual", expected_checkpoint_token=token)
-        self.assertTrue(result["accepted"], result)
+        self._assert_wrong_quote_paste_keeps_truthful_retry(source, wrong, correct)
+
+    def _assert_wrong_quote_paste_keeps_truthful_retry(self, source, wrong, truthful):
+        harness = self._failed_segment_harness(source)
+        try:
+            before = harness.snapshot()
+            checkpoint = Path(three_pass_checkpoint_path(str(harness.script_path)))
+            token = script.get_script_recovery_token(json.loads(checkpoint.read_text()))
+            refused = script.apply_manual_recovery(
+                wrong, "manual", expected_checkpoint_token=token)
+            self.assertFalse(refused["accepted"], refused)
+            self.assertEqual(before, harness.snapshot())
+            accepted = script.apply_manual_recovery(
+                truthful, "manual", expected_checkpoint_token=token)
+            self.assertTrue(accepted["accepted"], accepted)
+        finally:
+            harness.close()
+
+    def test_catalog_titles_and_reported_words_keep_their_source_roles(self):
+        narration = (
+            "she said, holding up 'Exhibit “A”' to the jurors’ faces. "
+            "They silently entered book titles into the catalog.")
+        for lead, quote, tail, spoken in (
+                ("She entered the title", "Where Is Home?", "\nShe said nothing else that day.", False),
+                ("She entered the title", "The Odyssey", ",\n he said.", False),
+                ("She entered the title:", "Where Is Home?", ", he said.", False),
+                ("She entered the title,", "The Odyssey", ", he said.", False),
+                ("She sorted it under", "The Odyssey", ", he said, and returned it.", False),
+                ("She recorded", "The Odyssey", ", he said, in the catalog.", False),
+                ("She shouted the words", "Stop now", " to the waiting driver.", True),
+                ("She said the word", "Stop", " quietly to him.", True),
+                ("She whispered the password", "Silver birch", " into the microphone.", True)):
+            with self.subTest(lead=lead, quote=quote, tail=tail):
+                prefix = f"{narration} {lead}"
+                continuation = f"{prefix} ‘{quote}’{tail}"
+                first = {"type": "SPOKEN", "text": "Yes"}
+                narration_rows = [first, {"type": "NARRATOR", "text": continuation}]
+                speech_rows = [
+                    first, {"type": "NARRATOR", "text": prefix},
+                    {"type": "SPOKEN", "text": quote},
+                    {"type": "NARRATOR", "text": tail.strip()},
+                ]
+                wrong, truthful = ((narration_rows, speech_rows) if spoken
+                                   else (speech_rows, narration_rows))
+                self._assert_wrong_quote_paste_keeps_truthful_retry(
+                    f"‘Yes’ {continuation}", wrong, truthful)
+
+    def test_edited_title_cannot_reuse_the_utterance_evidence(self):
+        first = {"type": "SPOKEN", "text": "Yes"}
+        narration = "she said, holding up 'Exhibit “A”' to the jurors’ faces."
+        pad = ("in the catalog. The librarian checked the accession numbers against the original ledger. "
+               "Seven entries had been corrected that morning. The red marks on the margin "
+               "corresponded to the corrections made while the building was closed.")
+        title = "She entered the title ‘No Entry Before Dawn!’"
+        spoken = "Anna shouted ‘No Entry After Dawn!’ from the hall."
+        speech = {"type": "SPOKEN", "text": "No Entry After Dawn!"}
+        for speech_first in (False, True):
+            with self.subTest(speech_first=speech_first):
+                if speech_first:
+                    source = f"‘Yes’ {narration} {spoken} {title} {pad}"
+                    prefix = {"type": "NARRATOR", "text": f"{narration} Anna shouted"}
+                    truthful = [first, prefix, speech, {
+                        "type": "NARRATOR", "text": f"from the hall. {title} {pad}"}]
+                    wrong = [first, prefix, speech, {
+                        "type": "NARRATOR", "text": "from the hall. She entered the title"},
+                        speech, {"type": "NARRATOR", "text": pad}]
+                else:
+                    source = f"‘Yes’ {narration} {title} {pad} {spoken}"
+                    tail = {"type": "NARRATOR", "text": "from the hall."}
+                    truthful = [first, {
+                        "type": "NARRATOR", "text": f"{narration} {title} {pad} Anna shouted"},
+                        speech, tail]
+                    wrong = [first, {
+                        "type": "NARRATOR", "text": f"{narration} She entered the title"},
+                        speech, {"type": "NARRATOR", "text": f"{pad} Anna shouted"}, speech, tail]
+                self._assert_wrong_quote_paste_keeps_truthful_retry(source, wrong, truthful)
 
 
 if __name__ == "__main__":

@@ -1347,6 +1347,7 @@ def _sentence_end_after(text, start):
 
 
 _LATER_ROLE_AMBIGUOUS = "AMBIGUOUS"
+_LATER_ROLE_UNLOCATED = "UNLOCATED"
 
 
 def _later_tag_subject_is_person(prefix_tag, lead):
@@ -1393,11 +1394,29 @@ def _later_single_quote_role(text, opener, closer):
     ambiguous = verb.casefold() in _LATER_AMBIGUOUS_TAG_VERBS
     suffix_tag = _LATER_SPEECH_TAG_SUFFIX.match(prose) if attached or not lead else None
     parenthetical_tail = ""
-    if suffix_tag and prose.lstrip().startswith(","):
-        after_tag = prose[suffix_tag.end():].lstrip()
-        if after_tag.startswith(","):
+    if suffix_tag:
+        tag_tail = prose[suffix_tag.end():]
+        after_tag = tag_tail.lstrip()
+        if not _LATER_SPEECH_TAG_END.match(tag_tail):
+            suffix_tag = None
+        elif prose.lstrip().startswith(",") and after_tag.startswith(","):
             parenthetical_tail = after_tag[1:]
 
+    # A spoken object is licensed by its reporting verb. A bare label or
+    # reference lead remains prose even beside a parenthetical reporting tag.
+    if prefix_tag and prefix_tag["utterance"]:
+        if (_later_tag_subject_is_person(prefix_tag, tag_lead)
+                and _LATER_SPEECH_TAG_END.match(prose)):
+            return "SPOKEN"
+        # In "She said the word 'Stop' was banned", the quote is the
+        # subject of a reported clause. The prefix alone cannot settle it.
+        return _LATER_ROLE_AMBIGUOUS
+    if not prefix_tag and (
+            _LATER_CATALOG_TITLE_LEAD.search(lead)
+            or _LATER_REFERENCE_PREPOSITION.search(lead)
+            or (_LATER_CATALOG_ACTION.search(lead)
+                and _LATER_CATALOG_LOCATION.match(parenthetical_tail))):
+        return "NARRATOR"
     if ambiguous:
         # Destination evidence applies even with an intervening reporting
         # clause, as in "'The Odyssey', he said, to her reading list."
@@ -1411,6 +1430,8 @@ def _later_single_quote_role(text, opener, closer):
                 return "NARRATOR"
             if ambiguous:
                 return _LATER_ROLE_AMBIGUOUS
+        if _LEXICAL_LABEL_CONTEXT.search(lead):
+            return _LATER_ROLE_AMBIGUOUS
         return "SPOKEN"
     if prefix_tag:
         subject_is_person = _later_tag_subject_is_person(prefix_tag, tag_lead)
@@ -1717,29 +1738,50 @@ def _later_quote_role_conflicts(source_text, entries, speech, references, ambigu
               for match in re.finditer(r"\S+", source_text)
               if (word := normalize_text(match.group()))]
     words = [word for word, _, _ in source]
-    parts = [normalize_text(str(entry.get("text") or "")).split()
-             if isinstance(entry, dict) else [] for entry in entries]
-    ordered = words == [word for part in parts for word in part]
-    cursor = 0
+    rows = [(number, entry.get("type"), part)
+            for number, entry in enumerate(entries, 1) if isinstance(entry, dict)
+            if (part := normalize_text(str(entry.get("text") or "")).split())]
+    first_indexes = _earliest_ordered_row_starts(words, (part for _, _, part in rows))
+    if first_indexes is None:
+        # Two rows cannot borrow the same source occurrence. If the entire
+        # sequence cannot be placed, no individual match can prove its role.
+        return dict.fromkeys((number for number, _, _ in rows), _LATER_ROLE_UNLOCATED)
+    last_indexes = _earliest_ordered_row_starts(
+        words[::-1], (part[::-1] for _, _, part in reversed(rows)))
     conflicts = {}
-    for number, (entry, part) in enumerate(zip(entries, parts), 1):
-        if not part:
-            continue
+    for (number, row_role, part), first, reverse_first in zip(
+            rows, first_indexes, reversed(last_indexes)):
         width = len(part)
-        # A faithful ordered response identifies each occurrence separately.
-        # Otherwise a matching row must be safe at every plausible placement.
-        starts = (cursor,) if ordered else (
-            index for index in range(len(words) - width + 1)
-            if words[index] == part[0] and words[index:index + width] == part)
-        cursor += width
-        for index in starts:
+        last = len(words) - reverse_first - width
+        # Every position between the two bounds can be preceded by the
+        # earliest prefix and followed by the latest suffix of the response.
+        for index in range(first, last + 1):
+            if words[index] != part[0] or words[index:index + width] != part:
+                continue
             row_start = source[index][1]
             row_end = source[index + width - 1][2]
             for start, end, role in protected:
-                if row_start < end and start < row_end and role != entry.get("type"):
+                if row_start < end and start < row_end and role != row_role:
                     if number not in conflicts or role == _LATER_ROLE_AMBIGUOUS:
                         conflicts[number] = role
     return conflicts
+
+
+def _earliest_ordered_row_starts(words, parts):
+    """Place each contiguous row after its predecessor, allowing source gaps."""
+    starts = []
+    cursor = 0
+    for part in parts:
+        width = len(part)
+        while cursor + width <= len(words):
+            if words[cursor] == part[0] and words[cursor:cursor + width] == part:
+                break
+            cursor += 1
+        else:
+            return None
+        starts.append(cursor)
+        cursor += width
+    return starts
 
 
 def _contiguous_spoken_groups(entries):
@@ -1946,6 +1988,8 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         if (role_conflict == _LATER_ROLE_AMBIGUOUS
                 or any(_region_contains_entry([text], quote) for quote in ambiguous_quotes)):
             ambiguity_message = "The source does not establish whether the later quoted text is speech or narration."
+        elif role_conflict == _LATER_ROLE_UNLOCATED:
+            ambiguity_message = "The rows cannot be matched to distinct source occurrences in order."
         if _has_quote_delimiter(
                 text, expected + other,
                 _get_allowed_nested_quote_positions(
@@ -3079,6 +3123,20 @@ _LATER_TAG_OPENER = re.compile(
 _LATER_TAG_OBJECT = rf"(?:{_CONTINUATION_LONG_SUBJECT}|{_TAG_OBJECT})"
 _LATER_TAG_RECIPIENT = rf"(?:[ \t]+to[ \t]+{_LATER_TAG_OBJECT})?"
 _LATER_TOLD_TAG = rf"(?:told|tells)[ \t]+{_LATER_TAG_OBJECT}"
+_LATER_UTTERANCE_TAG = (
+    r"(?:(?:said|says|spoke|speaks|uttered|utters|whispered|whispers|"
+    r"murmured|murmurs|shouted|shouts|yelled|yells|exclaimed|exclaims)"
+    r"[ \t]+(?:the|these|those)[ \t]+(?:words?|phrase|password|line|title)"
+    r"|(?:read|reads)[ \t]+(?:the|these|those)[ \t]+"
+    r"(?:title|words?|phrase|line)[ \t]+aloud)")
+_LATER_CATALOG_ACTION_ALT = r"(?:entered|recorded|listed|catalogu?ed|wrote|filed)"
+_LATER_CATALOG_ACTION = re.compile(rf"\b{_LATER_CATALOG_ACTION_ALT}\Z", re.IGNORECASE)
+_LATER_CATALOG_TITLE_LEAD = re.compile(
+    rf"\b{_LATER_CATALOG_ACTION_ALT}[ \t]+(?:the|a|an)[ \t]+"
+    r"(?:book[ \t]+)?title(?:[ \t]*[,:])?\Z", re.IGNORECASE)
+_LATER_CATALOG_LOCATION = re.compile(
+    r"^[ \t]*(?:in|into|under)[ \t]+(?:the|a|an|his|her|their)[ \t]+"
+    r"(?:catalog(?:ue)?|index)\b", re.IGNORECASE)
 _LATER_COORDINATED_TAG_PREFIX = re.compile(
     rf"(?P<subject>{_CONTINUATION_SUBJECT_DETERMINER}"
     rf"(?:[ \t]+{_TAG_WORD}){{0,10}}?[ \t]+{_LATER_PERSONAL_HEAD_ALT}"
@@ -3093,7 +3151,8 @@ _LATER_SPEECH_TAG_PREFIX = re.compile(
     rf"(?:(?:{_LATER_TAG_PERSON}"
     rf"|(?P<nominal_subject>{_CONTINUATION_LONG_SUBJECT}))"
     rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]+"
-    rf"(?:(?P<verb>{_LATER_SPEECH_VERBS}){_LATER_TAG_RECIPIENT}|{_LATER_TOLD_TAG})|"
+    rf"(?:(?P<utterance>{_LATER_UTTERANCE_TAG})|"
+    rf"(?P<verb>{_LATER_SPEECH_VERBS}){_LATER_TAG_RECIPIENT}|{_LATER_TOLD_TAG})|"
     rf"(?P<inverted_verb>{_LATER_SPEECH_VERBS})[ \t]+{_LATER_TAG_SUBJECT}|{_LATER_TOLD_TAG})"
     rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]*(?P<separator>[,;:\u2014\u2013-])?", re.IGNORECASE)
 _LATER_SPEECH_TAG_SUFFIX = re.compile(
@@ -3102,6 +3161,9 @@ _LATER_SPEECH_TAG_SUFFIX = re.compile(
     rf"(?:{_LATER_SPEECH_VERBS}\b|{_LATER_TOLD_TAG}\b)|"
     rf"{_LATER_SPEECH_VERBS}[ \t]+{_LATER_TAG_SUBJECT}"
     rf"(?:[ \t]+{_TAG_ADVERB})?(?=[ \t]*[,.!?:;]|[ \t]*$))", re.IGNORECASE)
+_LATER_SPEECH_TAG_END = re.compile(
+    rf"(?:[ \t]*(?:[,.!?:;]|\Z)|[ \t]+(?:{_TAG_ADVERB}\b|"
+    rf"{_LATER_CONJUNCTION}|{_LATER_PREPOSITION_ALT}\b))", re.IGNORECASE)
 
 
 def _fold_continuation_line_wraps(text):
