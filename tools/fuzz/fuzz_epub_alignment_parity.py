@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Atheris fuzz harness: nav-decision parity between `extract_epub_text` and `alexandria_alignment.load_epub`.
+"""Atheris fuzz harness: nav/linear-decision parity between `extract_epub_text` and `alexandria_alignment.load_epub`.
 
 Generates structure-aware synthetic EPUBs with unmistakable prose sentinels in
 both the navigation candidate document and story chapters, then verifies that
 `alexandria_alignment.load_epub` and `routers.script.extract_epub_text` agree
-on whether the navigation candidate is skipped as a navigation document
-(PR #2348 parity).
+on whether the navigation candidate is skipped as a navigation document, and
+that a `linear="no"` spine document is skipped by both (#2350, #2348 parity).
 """
 from __future__ import annotations
 
@@ -82,11 +82,9 @@ def _load_epub_from_bytes(raw: bytes) -> str:
 
 
 # Known-issue scope for parity mode (`build_structured_epub(..., parity_mode=True)`):
-# - Handled explicitly below:
-#   * #2350: non-navigation `nav_linear="no"` spine candidates (note: story
-#     chapters deliberately never generate `chapter_linear="no"` in parity_mode,
-#     so #2350 is only reachable via the nav-candidate itemref).
-#   * #2369: non-exact `application/xhtml+xml` spine items (e.g. `text/html`).
+# - #2350 is closed: `linear="no"` is one shared decision in extraction,
+#   `load_epub` and read-aloud, and the comparisons below treat it like any
+#   other reading-order decision (a recurrence fails the harness).
 # - #2371: the multi-token and non-TOC nav inputs remain in the corpus. A
 #   recurrence fails the harness.
 # - Not exercisable in parity mode by construction (their #2367/#2368/#2370/
@@ -175,28 +173,27 @@ def test_one_input(data: bytes) -> None:
     if extract_marked_nav and extract_has_nav_prose:
         raise AssertionError("extract_epub_text marked nav as skipped yet emitted its prose")
 
-    # Issue #2369: alexandria_alignment.load_epub currently skips non-exact
-    # application/xhtml+xml spine items (such as text/html) because ebooklib
-    # classifies them as ITEM_UNKNOWN, whereas extract_epub_text narrates them.
-    canonical_xhtml_nav = spec.nav_media_type == "application/xhtml+xml"
-
+    # Issue #2369: load_epub and extract_epub_text select readable HTML spine
+    # documents with one media-type rule, so no exemption is needed.
     if load_error is not None:
         # "EPUB has no readable spine documents" is expected whenever every
         # linear document in the spine was skipped (e.g. nav-only spine or empty spine).
         if isinstance(load_error, ValueError) and "no readable spine documents" in str(load_error):
-            # Issue #2350: non-navigation linear="no" spine documents are currently
-            # included by extract_epub_text and skipped by load_epub.
+            # A load_epub refusal is expected whenever every linear document in
+            # the spine was skipped (e.g. nav-only spine, empty spine, or all
+            # chapters linear="no"). If extraction still narrated the spine
+            # candidate, the two paths disagreed and the harness fails (#2350).
             if (
                 spec.nav_in_spine
                 and not extract_marked_nav
-                and spec.nav_linear != "no"
                 and not spec.nav_omitted
-                and canonical_xhtml_nav
+                and extract_has_nav_prose
             ):
                 raise AssertionError(
                     "Parity disagreement: extract_epub_text included non-nav spine item "
                     f"(properties={spec.nav_properties!r}, href={spec.nav_href!r}, "
-                    f"media_type={spec.nav_media_type!r}) but load_epub found no readable spine docs"
+                    f"media_type={spec.nav_media_type!r}, linear={spec.nav_linear!r}) "
+                    "but load_epub found no readable spine docs"
                 )
             return
         # Other XML/ebooklib parser errors on valid synthetic EPUBs are unexpected
@@ -214,13 +211,10 @@ def test_one_input(data: bytes) -> None:
                 f"media_type={spec.nav_media_type!r}, linear={spec.nav_linear!r}) "
                 "but alexandria_alignment.load_epub narrated it"
             )
-        # Issue #2350: skip the inverse comparison when linear="no" on a non-nav doc,
-        # because load_epub intentionally skips linear="no" while extract_epub_text does not yet.
-        # Issue #2369: skip when media-type is not exact application/xhtml+xml.
+        # #2350: extraction and load_epub share the linear="no" decision, so a
+        # non-nav spine item narrated by only one path is a real disagreement.
         if (
             not extract_marked_nav
-            and spec.nav_linear != "no"
-            and canonical_xhtml_nav
             and extract_has_nav_prose
             and not load_has_nav_prose
         ):

@@ -219,6 +219,19 @@ def _normalized_media_type(media_type) -> str:
     return (media_type or '').split(';', 1)[0].strip().lower()
 
 
+def _is_html_document(media_type) -> bool:
+    """Return whether a manifest media type names an (X)HTML document.
+
+    Mirrors ``app/epub_package.is_html_document`` for this root module, which
+    ``alexandria_compare.py`` imports without ``app/`` on ``sys.path``.
+    ``epub_package`` imports this module, so importing it here would also
+    create a cycle. RFC 6838 §4.2 makes type/subtype case-insensitive and
+    excludes parameters, so ``text/html``, ``APPLICATION/XHTML+XML`` and
+    ``application/xhtml+xml; charset=utf-8`` all match (#2369).
+    """
+    return 'html' in _normalized_media_type(media_type)
+
+
 def is_well_formed_xml(content) -> bool:
     """Return whether ``content`` (bytes, or decoded text) parses as XML.
 
@@ -1313,9 +1326,12 @@ def _extract_bs4_visible_text(soup) -> str:
     ``origin/main`` decomposed ``script``/``style`` and called
     ``soup.get_text(separator=' ')``; this walks the tree without
     ``decompose()`` so large chapters stay linear and produces the same
-    separator-joined string. Hidden decisions are not made here: ``load_epub``
-    cuts hidden subtrees from the raw XML first, using the same parse as
-    extraction (Rule 15).
+    separator-joined string. ``title`` is skipped because extraction does
+    (``_HTMLTextExtractor.SKIP_TAGS``): ebooklib's body-only XHTML rendering
+    never contains it, but a ``text/html`` spine member is parsed whole
+    (#2369). Hidden decisions are not made here: ``load_epub`` cuts hidden
+    subtrees from the raw XML first, using the same parse as extraction
+    (Rule 15).
     """
     string_types = soup.interesting_string_types or soup.MAIN_CONTENT_STRING_TYPES
     chunks = []
@@ -1327,7 +1343,7 @@ def _extract_bs4_visible_text(soup) -> str:
                 chunks.append(str(node))
             continue
         name = getattr(node, 'name', None)
-        if not isinstance(name, str) or name.lower() in ('script', 'style'):
+        if not isinstance(name, str) or name.lower() in ('script', 'style', 'title'):
             continue
         stack.extend(reversed(getattr(node, 'contents', None) or ()))
     return ' '.join(chunks)
@@ -1391,11 +1407,51 @@ if EPUB_AVAILABLE:
         never reads ``book.toc`` (#2371).
         """
 
+        def _load_manifest(self):
+            super()._load_manifest()
+            # EbookLib 0.20 adds one book item for each direct OPF manifest
+            # item, in order. Pair those sequences to recover properties for
+            # generic HTML items. Metadata and foreign elements are outside
+            # this manifest and must not supply navigation flags.
+            opf = f"{{{epub.NAMESPACES['OPF']}}}"
+            manifest = self.container.find(f"{opf}manifest")
+            for element, item in zip(manifest.iterfind(f"{opf}item"),
+                                     self.book.get_items(), strict=True):
+                if not hasattr(item, 'properties') and _is_html_document(item.media_type):
+                    properties = element.get('properties')
+                    item.properties = properties.split(' ') if properties else []
+
         def _parse_nav(self, data, base_path, navtype="toc"):
             try:
                 return super()._parse_nav(data, base_path, navtype=navtype)
             except IndexError:
                 return None
+
+
+def _load_tolerant_epub(path: str):
+    """Read ``path`` through :class:`_TolerantEpubReader` and return its book."""
+    reader = _TolerantEpubReader(path)
+    book = reader.load()
+    reader.process()
+    return book
+
+
+def _needs_manifest_properties(book) -> bool:
+    """Return whether a readable spine item lost its manifest ``properties``.
+
+    A generic ``EpubItem`` is ebooklib's answer for HTML media types that are
+    not the exact ``application/xhtml+xml`` spelling. Only those books need
+    the tolerant re-read, so ordinary books stay on ``epub.read_epub``.
+    """
+    for item_id, linear in book.spine:
+        if linear == 'no':
+            continue
+        item = book.get_item_with_id(item_id)
+        if item is None or not _is_html_document(getattr(item, 'media_type', '')):
+            continue
+        if not hasattr(item, 'properties'):
+            return True
+    return False
 
 
 def load_epub(path: str) -> str:
@@ -1407,6 +1463,7 @@ def load_epub(path: str) -> str:
             "  pip install ebooklib beautifulsoup4"
         )
     validate_epub_archive(path)
+    used_tolerant_reader = False
     try:
         book = epub.read_epub(path)
     except IndexError:
@@ -1414,9 +1471,14 @@ def load_epub(path: str) -> str:
         # multi-token or toc-less nav crashes it (#2371). Retry through the
         # tolerant reader, which suppresses IndexError only in _parse_nav.
         # The retry still raises an IndexError from other reader steps.
-        reader = _TolerantEpubReader(path)
-        book = reader.load()
-        reader.process()
+        book = _load_tolerant_epub(path)
+        used_tolerant_reader = True
+    if not used_tolerant_reader and _needs_manifest_properties(book):
+        # ebooklib dropped `properties` for an HTML spine member it did not
+        # classify as EpubHtml. Re-read through the subclass that keeps them,
+        # so the navigation decision sees the same manifest value extraction
+        # sees (#2369).
+        book = _load_tolerant_epub(path)
     parts = []
     considered_documents = 0
     every_document_entirely_hidden = True
@@ -1424,7 +1486,10 @@ def load_epub(path: str) -> str:
         item = book.get_item_with_id(item_id)
         if item is None:
             raise ValueError(f"EPUB spine references missing document: {item_id}")
-        if linear == 'no' or item.get_type() != ebooklib.ITEM_DOCUMENT:
+        if linear == 'no':
+            continue
+        if (item.get_type() != ebooklib.ITEM_DOCUMENT
+                and not _is_html_document(getattr(item, 'media_type', ''))):
             continue
         if isinstance(item, epub.EpubNav) or any(
             'nav' in re.split(r'[ \t\n\f\r]+', prop)

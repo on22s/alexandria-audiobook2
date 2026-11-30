@@ -262,7 +262,8 @@ def build_structured_epub(fdp, *, parity_mode: bool = False) -> StructuredEpub:
     # Chapter items
     if parity_mode:
         chapter_count = fdp.ConsumeIntInRange(0, 2)
-        chapter_linear = None if fdp.ConsumeBool() else "yes"
+        # #2350: exercise non-linear chapter documents in parity mode too.
+        chapter_linear = fdp.PickValueInList([None, "yes", "no"])
     else:
         chapter_count = fdp.ConsumeIntInRange(0, 3)
         chapter_linear = fdp.PickValueInList([None, "yes", "no"])
