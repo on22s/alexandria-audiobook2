@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import qwen_align
 from project import (MIN_SENTENCE_CHUNK_CHARS, SENTENCE_CUT_LOOKAHEAD,
-                     get_sentence_chunk_cut, group_into_chunks)
+                     get_legacy_chunk_cut, get_sentence_chunk_cut, group_into_chunks)
 
 
 def chunk_texts(text, max_chars):
@@ -100,6 +100,10 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
         self.assertEqual("Yes. The second sentence fits here. ", chunks[0])
         self.assertTrue(chunks[1].startswith("The long road"))
 
+    def test_short_sentence_without_space_is_kept_when_next_sentence_fits(self):
+        chunks = chunk_texts("Yes。The next sentence fits. " + LONG_SENTENCE, 24)
+        self.assertEqual(["Yes。", "The next sentence fits. "], chunks[:2])
+
     def test_hard_caps_hold_for_sentence_and_fallback_cuts(self):
         for limit in (8, 20, 60, 200):
             with self.subTest(limit=limit):
@@ -192,6 +196,9 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                             [len(chunk) for chunk in current])
         for chunk in legacy:
             self.assertLessEqual(len(chunk), 500)
+
+    def test_legacy_cut_ignores_punctuation_past_the_cap(self):
+        self.assertEqual(10, get_legacy_chunk_cut("abcdefghij.klmnop", 10))
 
 
 if __name__ == "__main__":

@@ -92,6 +92,28 @@ class TagFormsTests(unittest.TestCase):
         self.assertEqual({0: 'MRS. WATSON'}, get_attribution_tag_evidence(
             entry, source, {'HOLMES'}, {'WATSON': 'MRS. WATSON'}))
 
+    def test_dotted_title_checks_the_target_of_a_bare_alias(self):
+        source = ('"Where is he?" said Holmes. "Gone," said Mr. Watson. '
+                  'Mr. John Watson waited by the gate.')
+        frozen = [{'type': 'SPOKEN', 'text': 'Where is he?'},
+                  {'type': 'NARRATOR', 'text': 'said Holmes.'},
+                  {'type': 'SPOKEN', 'text': 'Gone,'},
+                  {'type': 'NARRATOR', 'text': 'said Mr. Watson.'}]
+        names = {'HOLMES', 'MR. JOHN WATSON'}
+        answers = [{'n': 0, 'speaker': 'HOLMES'},
+                   {'n': 1, 'speaker': 'NARRATOR'},
+                   {'n': 2, 'speaker': 'MR. JOHN WATSON'},
+                   {'n': 3, 'speaker': 'NARRATOR'}]
+        conflicting_alias = {'WATSON': 'MRS. WATSON'}
+        self.assertEqual({0: 'HOLMES'}, get_attribution_tag_evidence(
+            frozen, source, names, conflicting_alias))
+        self.assertTrue(validate_attribution(
+            frozen, answers, source, known_names=names,
+            speaker_aliases=conflicting_alias)['passed'])
+        self.assertEqual({0: 'HOLMES', 2: 'MR. JOHN WATSON'},
+                         get_attribution_tag_evidence(
+                             frozen, source, names, {'WATSON': 'MR. JOHN WATSON'}))
+
     def test_dotted_tag_gate_pins_bare_dotted_undotted_and_wrong_person(self):
         # F1: the real gate must keep main's accepted bare surname while
         # pinning every alternative the old test avoided.
