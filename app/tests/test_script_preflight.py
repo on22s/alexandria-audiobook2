@@ -19,6 +19,7 @@ from script_preflight import (audit_script, audit_unicode_text,
                               get_boundary_insensitive_counter,
                               _boundary_insensitive_key,
                               _build_number_spelling_digit_index,
+                              _claim_crosses_source_boundary,
                               _comparison_offset_map, _comparison_text,
                               _number_spelling_digit_lines,
                               _raw_number_gap)
@@ -2008,6 +2009,110 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         self.assertEqual(1, findings[0]["details"]["source_occurrences"])
         self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
 
+    def test_a_copy_that_contains_a_source_quotation_is_one_copy(self):
+        """A line that embeds a quotation is still one source copy (#2462 r9 F1).
+
+        The British-dialogue source carries the line twice and only the first
+        copy keeps its inner quotation. A claim for the quoted copy contains
+        that quotation's own two edges, so treating every quotation edge as a
+        hard stop credited only the plain copy: two faithful emissions blocked
+        1/2. A claim may now contain one complete body. Three source copies and
+        three emissions stay clean, a third emission against two copies blocks
+        2/3 instead of 1/3, and the fused, ZWNJ and OCR spellings of the same
+        line are copies too. Both emission orders agree through both public
+        gates.
+        """
+        quoted = "'He read \"Go home\" aloud,' she said."
+        plain = "'He read Go home aloud,' she said."
+        source = quoted + " " + plain
+        copies = ("He read go home aloud, she said.",
+                  "He read gohome aloud, she said.")
+        for order in (copies, copies[::-1]):
+            with self.subTest(first=order[0]):
+                entries = [_entry(order[0], "C0"), _entry(order[1], "C1")]
+                self.assertEqual([], self._duplicate_findings(entries, source))
+                self.assertEqual(
+                    [], [finding for finding in
+                         validate_chunk_quality(source, entries)["findings"]
+                         if finding["code"]
+                         == "source_unsupported_contained_duplicate"])
+                self.assertNotIn(
+                    "contained_source_duplicate",
+                    {finding["code"]
+                     for finding in audit_script(entries, source)["findings"]})
+
+                findings = self._duplicate_findings(
+                    entries + [_entry(order[0], "C2")], source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+        three_source = source + " " + plain
+        three_entries = [_entry(copies[0], "C0"), _entry(copies[1], "C1"),
+                         _entry(copies[0], "C2")]
+        self.assertEqual([], self._duplicate_findings(three_entries, three_source))
+
+        # The same line lost to OCR in one copy: the second quotation is opened
+        # and never closed, so its body still holds the whole plain copy.
+        ocr_source = ('He read "Go home" aloud, she said. '
+                      'He read \u201cGo home aloud, she said.')
+        self.assertEqual([], self._duplicate_findings(
+            [_entry(copies[0], "C0"), _entry(copies[1], "C1")], ocr_source))
+
+        # A ZWNJ spelling of the fused copy reaches the same normalized claim.
+        self.assertEqual([], self._duplicate_findings(
+            [_entry(copies[0], "C0"),
+             _entry("He read go\u200chome aloud, she said.", "C1")], source))
+
+    def test_a_claim_contains_one_quotation_body_but_not_two(self):
+        """The containment rule behind both gates, case by case (#2462 r9).
+
+        `_claim_crosses_source_boundary` is the one decision the raw claim, the
+        normalized claim and the fused run share. A claim may sit inside a
+        body, cover a body whole, or contain one body together with the text
+        around it; it may not take part of a body and spill out, and it may not
+        contain two bodies, which is how `"Go" "home!"` would fabricate a third
+        copy (#2462 gate 5 B1). A body nested in another counts once.
+        """
+        bodies = ((1, 3), (5, 7))
+        self.assertFalse(_claim_crosses_source_boundary(0, 2, (), ()))  # no body
+        self.assertFalse(_claim_crosses_source_boundary(5, 6, (), bodies))  # inside
+        self.assertFalse(_claim_crosses_source_boundary(1, 3, (), bodies))  # whole
+        self.assertFalse(_claim_crosses_source_boundary(0, 4, (), bodies))  # contains
+        self.assertTrue(_claim_crosses_source_boundary(4, 6, (), bodies))   # spills in
+        self.assertTrue(_claim_crosses_source_boundary(2, 6, (), bodies))   # spills out
+        self.assertTrue(_claim_crosses_source_boundary(0, 6, (), bodies))   # two bodies
+        self.assertFalse(
+            _claim_crosses_source_boundary(0, 6, (), ((0, 6), (1, 3))))
+        self.assertTrue(_claim_crosses_source_boundary(2, 5, (3,), ()))
+
+    def test_a_quotation_body_is_placed_across_a_composed_fold(self):
+        """A composed fold before the quotations keeps their bodies placed (#2462 r9 N4).
+
+        The halfwidth katakana pair U+FF8A U+FF9F composes under NFKC but the
+        second character is Lm, not a combining mark, so the offset map used to
+        give up on the whole source and drop every quotation body. The raw
+        claim then spanned the two bodies of `"Go" "home!"` and credited a
+        second copy, so a faithful two-emission split looked clean. The cluster
+        walk now asks the fold whether a pair composes, the bodies are placed,
+        and the one real copy blocks.
+        """
+        source = '\uff8a\uff9f\u30f3 "Go home!" "Go" "home!"'
+        entries = [_entry("Gohome.", "C0"), _entry("Go home.", "C1")]
+        findings = self._duplicate_findings(entries, source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+        self.assertIn(
+            "source_unsupported_contained_duplicate",
+            {finding["code"]
+             for finding in validate_chunk_quality(source, entries)["findings"]})
+        self.assertIn(
+            "contained_source_duplicate",
+            {finding["code"] for finding in audit_script(entries, source)["findings"]})
+
     def test_one_original_token_cannot_credit_two_normalized_copies(self):
         """A passcode token earns one incidental copy, never two (#2462 gate 5 B2).
 
@@ -3598,12 +3703,12 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                     self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
 
     def test_the_raw_gap_rescue_refuses_a_slice_the_map_put_one_off(self):
-        # Gate 6 N1: _comparison_offset_map can be accepted yet land one
-        # character off when a fold composes across the cluster walk (here a
-        # halfwidth katakana voiced pair before the gap and an apostrophe plus
-        # combining halfwidth mark after it). The re-fold check in
-        # _raw_number_gap is what refuses the wrong slice; without it the caller
-        # reads the digit "5" as the gap and can join a faithful range.
+        # Gate 6 N1: the offset map can be accepted yet land one character off
+        # when a fold composes across the cluster walk, and the re-fold check in
+        # _raw_number_gap is what refuses the wrong slice. The walk now asks the
+        # fold itself whether a pair composes (#2462 r9 N4), so the halfwidth
+        # katakana pair in this source maps exactly; the guard still has to
+        # refuse a map that is one off, which the last check builds by hand.
         source = "\uff8a\uff9f5-6'\u0345\uff9f"
         comparison = _comparison_text(source, word_boundaries="fused")
         start = comparison.index("5") + 1
@@ -3613,9 +3718,16 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
 
         self.assertIsNotNone(offsets)
         self.assertEqual("-", gap)
-        self.assertEqual("5", source[offsets[start]:offsets[stop]])
-        self.assertIsNone(_raw_number_gap(
+        self.assertEqual("-", source[offsets[start]:offsets[stop]])
+        self.assertEqual("-", _raw_number_gap(
             source, comparison, start, stop, gap, "fused", offsets))
+
+        one_off = list(offsets)
+        one_off[start] -= 1
+        one_off[stop] -= 1
+        self.assertEqual("5", source[one_off[start]:one_off[stop]])
+        self.assertIsNone(_raw_number_gap(
+            source, comparison, start, stop, gap, "fused", one_off))
 
     def test_a_digit_used_as_an_identifier_is_a_known_limit(self):
         # The second F2 repro, kept and documented. "Route 1 more often" holds

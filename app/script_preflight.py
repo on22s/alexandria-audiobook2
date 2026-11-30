@@ -319,12 +319,12 @@ def _comparison_offset_map(source_text, comparison_text, word_boundaries):
     accepted only when it reproduces the comparison text's length exactly;
     otherwise None is returned and the caller keeps the comparison spacing
     rather than risk a wrong slice. A character that composes only with a
-    neighbour the cluster walk treats as a separate character - halfwidth
-    katakana with a voiced mark U+FF9E/U+FF9F (Lm, not M) and conjoining Hangul
-    jamo - is one such case: the map gives up (an under-block) rather than
-    guess. Only the offsets have to be right: a context-dependent character
-    fold (a word-final Greek sigma) maps to the right source position even when
-    its character differs.
+    neighbour which is not a combining mark - halfwidth katakana with a voiced
+    mark U+FF9E/U+FF9F (Lm, not M) and conjoining Hangul jamo - is one such
+    case, so the cluster walk asks the fold itself whether the pair composes.
+    Only the offsets have to be right: a context-dependent character fold (a
+    word-final Greek sigma) maps to the right source position even when its
+    character differs.
     """
     positions = []
     folded_parts = []
@@ -332,12 +332,17 @@ def _comparison_offset_map(source_text, comparison_text, word_boundaries):
     length = len(source_text)
     while index < length:
         stop = index + 1
-        # Only a non-ASCII character can be a combining mark; skip the
-        # category lookup for the common ASCII text.
-        while (stop < length and source_text[stop] > "\x7f"
-               and (unicodedata.combining(source_text[stop])
-                    or unicodedata.category(source_text[stop]).startswith("M"))):
-            stop += 1
+        # Only a non-ASCII character can compose or be a combining mark; skip
+        # the lookups for the common ASCII text.
+        while stop < length and source_text[stop] > "\x7f":
+            if (unicodedata.combining(source_text[stop])
+                    or unicodedata.category(source_text[stop]).startswith("M")
+                    or _folds_with_neighbour(source_text[index:stop],
+                                             source_text[stop],
+                                             word_boundaries)):
+                stop += 1
+            else:
+                break
         folded = _folded_comparison_cluster(source_text[index:stop],
                                             word_boundaries)
         folded_parts.append(folded)
@@ -362,6 +367,23 @@ def _comparison_offset_map(source_text, comparison_text, word_boundaries):
 def _folded_comparison_cluster(cluster, word_boundaries):
     """One cluster's fold, cached: a book repeats few distinct clusters."""
     return _comparison_text(cluster, word_boundaries=word_boundaries)
+
+
+@lru_cache(maxsize=8192)
+def _folds_with_neighbour(cluster, following, word_boundaries):
+    """Whether `following` folds into `cluster` as one character cluster.
+
+    The composition test is the fold itself: a pair that folds shorter than its
+    two parts is one cluster to the whole-text fold, whatever its Unicode
+    categories say. That keeps the offset map in step for halfwidth katakana
+    plus a voiced mark and for conjoining Hangul jamo, which compose under
+    NFKC but are not combining marks (#2462 r9 N4). Composition never lengthens
+    a fold, so "shorter than the parts" cannot fire on an ordinary neighbour.
+    """
+    return (len(_folded_comparison_cluster(cluster + following,
+                                           word_boundaries))
+            < len(_folded_comparison_cluster(cluster, word_boundaries))
+            + len(_folded_comparison_cluster(following, word_boundaries)))
 
 
 def _comparison_word_pattern(text):
@@ -840,6 +862,49 @@ def _number_spelling_digit_lines(tokens, fusable, words, digit_index):
     return lines
 
 
+def _claim_crosses_source_boundary(span_start, span_stop, hard_boundaries,
+                                   quotation_ranges):
+    """Whether source tokens [start, stop) may not be claimed as one copy.
+
+    `hard_boundaries` are the paragraph gaps no claim may cross.
+    `quotation_ranges` are the token ranges of the recognized source quotation
+    bodies, sorted and disjoint.
+
+    A claim is a copy when it is disjoint from every body, sits inside one body,
+    or contains whole bodies: a source line that embeds a quotation is still one
+    line, and that quotation's own edges are inside the claimed span (#2462 r9
+    F1). A claim that takes only part of a body and spills past its edge is not
+    a copy, because the part is not a unit the author repeated. Two complete
+    bodies in one claim are rejected as well: `"Go" "home!"` writes one line as
+    two bodies, and a claim that fuses them must not make it look like three
+    (#2462 gate 5 B1).
+    """
+    if hard_boundaries:
+        index = bisect_right(hard_boundaries, span_start)
+        if index < len(hard_boundaries) and hard_boundaries[index] < span_stop:
+            return True
+    if not quotation_ranges:
+        return False
+    bodies = 0
+    covered_start = covered_stop = 0
+    for begin, stop in quotation_ranges:
+        if stop <= span_start:
+            continue
+        if span_stop <= begin:
+            break
+        if span_start <= begin and stop <= span_stop:
+            if begin >= covered_start and stop <= covered_stop:
+                # Nested in a body already counted: one body, not two.
+                continue
+            bodies += 1
+            if bodies > 1:
+                return True
+            covered_start, covered_stop = begin, stop
+        elif not (begin <= span_start and span_stop <= stop):
+            return True
+    return False
+
+
 def find_contained_source_duplicates(entries, source_text, *, source_normalized=None):
     """Reject proven excess quotation copies; never delete or trust greedy mapping.
 
@@ -925,6 +990,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
     normalized_source_changed = False
     source_run_gaps = source_run_paragraphs = None
     source_hard_boundaries = None
+    source_quotation_ranges = ()
     normalized_source_joinable = normalized_source_paragraphs = None
     normalized_source_hard = None
     digit_words_unemitted = None
@@ -1090,22 +1156,25 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         source_run_paragraphs = paragraphs
 
     def ensure_hard_source_boundaries():
-        """Token gaps no new mixed-spelling claim may cross (#2462 gate 5 B1).
+        """Source tokens a mixed-spelling claim may not cross (#2462 gate 5 B1).
 
-        A paragraph break and a recognized source quotation boundary are hard
-        stops for a raw or normalized claim: a phrase that straddles the end of
-        one source quotation and the start of the next is not a copy of either,
-        and crediting it can spend the two tokens the real copies need. The
-        boundaries are derived once from the existing quotation span parser and
-        the comparison offset map, and stored as primary-key token indices, so
-        both claim passes and the fused run share one definition (Rule 15). A
-        paragraph break that lies inside one recognized quotation is not a
-        boundary between source spans - the quotation parser already decided the
-        speech continues across it - so only a break outside every recognized
-        span is hard. A fold whose offsets cannot be mapped keeps the paragraph
-        list rather than guess at a quotation.
+        A paragraph break is hard for a raw or normalized claim: a phrase that
+        straddles two source lines is not a copy of either, and crediting it can
+        spend the two tokens the real copies need. The recognized quotation
+        bodies are collected instead of their edges, so a claim can contain one
+        complete body - a source line that embeds a quotation is still one line
+        (#2462 r9 F1) - while a claim that takes part of a body and spills past
+        its edge, or contains two bodies, is rejected by
+        `_claim_crosses_source_boundary` (#2462 gate 5 B1). The boundaries and
+        ranges are derived once from the existing quotation span parser and the
+        comparison offset map, so both claim passes and the fused run share one
+        definition (Rule 15). A paragraph break that lies inside one recognized
+        quotation is not a boundary between source spans - the quotation parser
+        already decided the speech continues across it - so only a break outside
+        every recognized span is hard. A fold whose offsets cannot be mapped
+        keeps the paragraph list and no ranges rather than guess at a quotation.
         """
-        nonlocal source_hard_boundaries
+        nonlocal source_hard_boundaries, source_quotation_ranges
         if source_hard_boundaries is not None:
             return
         ensure_source_run_gaps_and_paragraphs()
@@ -1117,23 +1186,28 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             positions = _comparison_offset_map(
                 source_text, matcher.source_comparison, "space")
         if positions is None:
-            # Without the offset map a quotation boundary cannot be placed, so
-            # the paragraph list is the only boundary that can be trusted.
+            # Without the offset map a quotation body cannot be placed, so the
+            # paragraph list is the only boundary that can be trusted.
             source_hard_boundaries = tuple(sorted(paragraph_breaks))
+            source_quotation_ranges = ()
             return
-        boundaries = set(paragraph_breaks)
         token_spans = matcher.source_token_spans
         starts = [start for start, _stop in token_spans]
+        ends = [stop for _start, stop in token_spans]
         quotation_spans = spoken_spans(source_text, "paired_quotes")
+        ranges = []
         for span_start, span_stop in quotation_spans:
-            for edge in (span_start, span_stop):
-                offset = bisect_left(positions, edge)
-                if offset >= len(positions) or positions[offset] != edge:
-                    continue
-                index = bisect_left(starts, offset)
-                if (0 < index < len(token_spans)
-                        and offset >= token_spans[index - 1][1]):
-                    boundaries.add(index)
+            low = bisect_left(positions, span_start)
+            if low >= len(positions) or positions[low] != span_start:
+                continue
+            high = bisect_left(positions, span_stop)
+            if high >= len(positions) or positions[high] != span_stop:
+                continue
+            begin = bisect_right(ends, low)
+            stop = bisect_left(starts, high)
+            if begin < stop:
+                ranges.append((begin, stop))
+        boundaries = set(paragraph_breaks)
         # A paragraph break inside one recognized source quotation is not a
         # boundary between source spans: the quotation parser already decided
         # that the speech continues across it, so the claim stays inside one
@@ -1145,6 +1219,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                    for start, stop in quotation_spans):
                 boundaries.discard(index)
         source_hard_boundaries = tuple(sorted(boundaries))
+        source_quotation_ranges = tuple(ranges)
 
     def ensure_normalized_source_joinable():
         """Whether the gap before each normalized source word may join a run.
@@ -1156,8 +1231,10 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         a paragraph break or a sentence end (#2462 gate B1). A second list holds
         the paragraph part alone, because the sentence part is relaxed where an
         emitted spelling carries a sentence mark at the same key offset. A third
-        holds the hard boundaries - paragraph breaks and source quotation
-        boundaries - that no emitted mark may relax (#2462 gate 5 B1).
+        holds the hard boundaries - a paragraph break - that no emitted mark may
+        relax (#2462 gate 5 B1). Recognized quotation bodies are not hard gaps: a
+        run may contain one whole body, and `_claim_crosses_source_boundary`
+        judges the run once its span is known (#2462 r9).
         """
         nonlocal normalized_source_joinable, normalized_source_paragraphs
         nonlocal normalized_source_hard
@@ -1200,7 +1277,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         normalized_source_hard = hard
 
     def claim_source_copies(phrase, tokens, positions, claimed, *,
-                            origins=None, hard_boundaries=()):
+                            origins=None, hard_boundaries=(),
+                            quotation_ranges=()):
         """Credit every contiguous, unclaimed occurrence of `phrase`.
 
         `positions` indexes the first word and `tokens` holds the words.
@@ -1210,10 +1288,10 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         the caller merges them into `claimed` (Rule 17). With `origins`, `tokens`
         is the normalized view and each word maps back to its original token
         index, so an occurrence claims whole original tokens and no copy is
-        credited twice. A candidate that overlaps a boundary in
-        `hard_boundaries` is rejected: those token gaps are paragraph breaks or
-        source quotation boundaries, and a phrase that straddles one is not a
-        copy (#2462 gate 5 B1).
+        credited twice. `_claim_crosses_source_boundary` decides whether a
+        candidate span is a copy at all: `hard_boundaries` are paragraph gaps and
+        `quotation_ranges` are the recognized source bodies a claim may contain
+        but not split (#2462 gate 5 B1, r9 F1).
         """
         count = 0
         credited = set()
@@ -1231,11 +1309,9 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             # both are read-only here (gate 5 B2).
             if any(index in claimed or index in credited for index in span):
                 continue
-            if hard_boundaries:
-                boundary = bisect_right(hard_boundaries, span.start)
-                if (boundary < len(hard_boundaries)
-                        and hard_boundaries[boundary] < span.stop):
-                    continue
+            if _claim_crosses_source_boundary(
+                    span.start, span.stop, hard_boundaries, quotation_ranges):
+                continue
             count += 1
             credited.update(span)
             last = stop
@@ -2115,9 +2191,10 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # character, because the SOURCE copy may: both sides of the claim run
         # through `_cf_as_space`, and every normalized source word maps back to
         # the token it came from (#2462 gate B1). Neither pass may cross a
-        # paragraph break or a source quotation boundary, so a phrase that
-        # straddles two quotations cannot reserve the tokens both real copies
-        # need (#2462 gate 5 B1).
+        # paragraph break, and neither may split a recognized source quotation
+        # body: a phrase that straddles two quotations cannot reserve the tokens
+        # both real copies need, while a claim that contains one complete body
+        # is still a copy of its line (#2462 gate 5 B1, r9 F1).
         #
         # Run the claim for EVERY spelling, not only the ones whose raw words
         # occur in the source. A ZWNJ spelling ("Go\u200chome") has a zero
@@ -2127,7 +2204,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         for phrase in raw_phrases:
             count, credited = claim_source_copies(
                 phrase, source_tokens, source_positions, claimed,
-                hard_boundaries=source_hard_boundaries)
+                hard_boundaries=source_hard_boundaries,
+                quotation_ranges=source_quotation_ranges)
             capacity += count
             claimed.update(credited)
         ensure_normalized_source_tokens()
@@ -2139,7 +2217,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             count, credited = claim_source_copies(
                 normalized, normalized_source_tokens, normalized_source_positions,
                 claimed, origins=normalized_source_origins,
-                hard_boundaries=source_hard_boundaries)
+                hard_boundaries=source_hard_boundaries,
+                quotation_ranges=source_quotation_ranges)
             capacity += count
             claimed.update(credited)
         # THIRD PASS: a run of unclaimed source words that joins to the group
@@ -2200,9 +2279,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     stop = start + 1
                     while length < key_length and stop < len(normalized_tokens):
                         if normalized_source_hard[stop]:
-                            # A paragraph break or a source quotation boundary
-                            # is hard: no emitted mark relaxes it (#2462 gate 5
-                            # B1).
+                            # A paragraph break is hard: no emitted mark
+                            # relaxes it (#2462 gate 5 B1).
                             break
                         if not normalized_source_joinable[stop]:
                             # The sentence part is relaxed only where the
@@ -2222,6 +2300,12 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     span = range(normalized_origins[start],
                                  normalized_origins[stop - 1] + 1)
                     if any(index in claimed for index in span):
+                        continue
+                    if _claim_crosses_source_boundary(
+                            span.start, span.stop, source_hard_boundaries,
+                            source_quotation_ranges):
+                        # The run may contain one complete quotation body, but
+                        # not part of one, and not two (#2462 r9 F1, gate 5 B1).
                         continue
                     capacity += 1
                     claimed.update(span)
