@@ -411,25 +411,31 @@ class RenderedUiFollowupTests(unittest.TestCase):
         stop.assert_called_once_with(browser, timeout=3, force_after_grace=True)
         browser._alexandria_control.close.assert_called_once_with()
 
-    def test_malformed_browser_exit_notice_preserves_fixture_diagnostics(self):
-        browser = Mock()
-        browser.poll.return_value = None
+    def test_browser_exit_notice_error_preserves_fixture_diagnostics(self):
+        for cause in (ValueError, OSError):
+            with self.subTest(cause=cause.__name__):
+                browser = Mock()
+                browser.poll.return_value = None
 
-        def start(command, *, exit_notice_path, **kwargs):
-            Path(exit_notice_path).write_text('{', encoding='utf-8')
-            return browser
+                def start(command, *, exit_notice_path, **kwargs):
+                    notice = Path(exit_notice_path)
+                    if cause is ValueError:
+                        notice.write_text('{', encoding='utf-8')
+                    else:
+                        notice.mkdir()
+                    return browser
 
-        with patch(__name__ + '.find_browser', return_value='fixture-browser'), \
-             patch(__name__ + '.start_owned_subprocess', side_effect=start), \
-             patch(__name__ + '.stop_owned_subprocess') as stop:
-            with self.assertRaisesRegex(
-                    RuntimeError, r'browser did not request the page within 0s plus the '
-                                  r'0\.5s completion grace.*browser exit notice unavailable') as raised:
-                get_browser_result('', 500, timeout=0)
+                with patch(__name__ + '.find_browser', return_value='fixture-browser'), \
+                     patch(__name__ + '.start_owned_subprocess', side_effect=start), \
+                     patch(__name__ + '.stop_owned_subprocess') as stop:
+                    with self.assertRaisesRegex(
+                            RuntimeError, r'browser did not request the page within 0s plus the '
+                                          r'0\.5s completion grace.*browser exit notice unavailable') as raised:
+                        get_browser_result('', 500, timeout=0)
 
-        self.assertIsInstance(raised.exception.__cause__, ValueError)
-        stop.assert_called_once_with(browser, timeout=3, force_after_grace=True)
-        browser._alexandria_control.close.assert_called_once_with()
+                self.assertIsInstance(raised.exception.__cause__, cause)
+                stop.assert_called_once_with(browser, timeout=3, force_after_grace=True)
+                browser._alexandria_control.close.assert_called_once_with()
 
     def test_browser_waits_for_async_fixture_completion(self):
         source = """<script>
