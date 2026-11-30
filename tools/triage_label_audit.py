@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Flag open issues and pull requests that are missing a required label.
+
+An issue needs at least one ``area: *`` and one ``priority: *`` label. A pull
+request needs at least one kind label (``bug``, ``documentation`` or
+``enhancement``) and one ``area: *``. A test/CI-only pull request is the one
+exception: ``area: tests`` stands in for its kind, because there is no
+user-facing kind to choose (matches how the existing backlog is labeled).
+
+Two modes:
+
+``--event``   Check only the issue or pull request that triggered the workflow,
+              read from ``GITHUB_EVENT_PATH``. No API call, so it needs no token
+              and a pull request's own code is never executed: the workflow
+              checks out the default branch and runs this file from there.
+
+default       Sweep every open issue and pull request through the REST API.
+              Needs ``GITHUB_TOKEN``/``GH_TOKEN``, or a signed-in ``gh`` CLI.
+
+Findings become workflow annotations and a Markdown job summary. The exit code
+is 1 when something is missing, so a red run is the flag; the workflow is
+advisory and should not be made a required status check.
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import urllib.request
+
+AREA_PREFIX = "area: "
+PRIORITY_PREFIX = "priority: "
+KIND_LABELS = frozenset({"bug", "documentation", "enhancement"})
+TEST_AREA = "area: tests"
+API_VERSION = "2022-11-28"
+PAGE_SIZE = 100
+MAX_PAGES = 100
+
+Item = collections.namedtuple("Item", "kind number title labels")
+
+
+def label_names(item):
+    """Return an item's label names, tolerating strings and missing labels."""
+    names = set()
+    for label in item.get("labels") or ():
+        if isinstance(label, str):
+            names.add(label)
+        elif isinstance(label, dict) and isinstance(label.get("name"), str):
+            names.add(label["name"])
+    return names
+
+
+def _has_prefix(labels, prefix):
+    return any(name.startswith(prefix) and name[len(prefix):].strip()
+               for name in labels)
+
+
+def missing_labels(kind, labels):
+    """Return the label groups ``kind`` (``issue`` or ``pr``) is missing."""
+    missing = []
+    if kind == "pr" and not labels & KIND_LABELS and TEST_AREA not in labels:
+        missing.append("kind (bug, documentation or enhancement)")
+    if not _has_prefix(labels, AREA_PREFIX):
+        missing.append("area: *")
+    if kind == "issue" and not _has_prefix(labels, PRIORITY_PREFIX):
+        missing.append("priority: *")
+    return missing
+
+
+def item_from(issue, kind=None):
+    """Build an audit item from an API or event issue/pull-request object."""
+    if kind is None:
+        kind = "pr" if "pull_request" in issue else "issue"
+    return Item(
+        kind=kind,
+        number=issue.get("number"),
+        title=(issue.get("title") or "").strip(),
+        labels=label_names(issue),
+    )
+
+
+def event_items(payload):
+    """Return the single item an ``issues``/``pull_request*`` event describes.
+
+    ``issues`` events carry ``issue``. ``pull_request`` and
+    ``pull_request_target`` events carry ``pull_request`` instead, without the
+    ``pull_request`` marker the issues endpoint uses to label a row as a PR.
+    """
+    issue = payload.get("issue")
+    if isinstance(issue, dict):
+        return [item_from(issue)]
+    pull_request = payload.get("pull_request")
+    if isinstance(pull_request, dict):
+        return [item_from(pull_request, kind="pr")]
+    return []
+
+
+def _github_get(path, token):
+    request = urllib.request.Request(
+        "https://api.github.com" + path,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": API_VERSION,
+            "User-Agent": "alexandria-label-audit",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+
+def _gh_open_items(repo):
+    result = subprocess.run(
+        ["gh", "api", "--paginate", "--slurp",
+         f"/repos/{repo}/issues?state=open&per_page={PAGE_SIZE}"],
+        capture_output=True, text=True, timeout=180,
+    )
+    if result.returncode != 0:
+        raise SystemExit(f"gh api failed: {result.stderr.strip()}")
+    pages = json.loads(result.stdout or "[]")
+    return [item for page in pages for item in page]
+
+
+def open_items(repo):
+    """Return every open issue and pull request in ``repo``.
+
+    GitHub's issues endpoint returns pull requests too, each carrying a
+    ``pull_request`` key, so one paginated listing covers both.
+    """
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if not token:
+        return _gh_open_items(repo)
+    items = []
+    for page in range(1, MAX_PAGES + 1):
+        batch = _github_get(
+            f"/repos/{repo}/issues?state=open&per_page={PAGE_SIZE}&page={page}",
+            token)
+        items.extend(batch)
+        if len(batch) < PAGE_SIZE:
+            break
+    else:
+        raise SystemExit(f"stopped after {MAX_PAGES} pages; is {repo} a repository?")
+    return items
+
+
+def audit(items):
+    """Return one finding per item that is missing a required label group."""
+    findings = []
+    for item in items:
+        missing = missing_labels(item.kind, item.labels)
+        if missing:
+            findings.append((item, missing))
+    return findings
+
+
+def _annotation_text(text, *, prop=False):
+    """Escape the characters GitHub annotation commands treat specially."""
+    escaped = (text.replace("%", "%25").replace("\r", "%0D")
+               .replace("\n", "%0A"))
+    if prop:
+        escaped = escaped.replace("\u002c", "%2C").replace(":", "%3A")
+    return escaped.strip()
+
+
+def _shorten(text, limit):
+    return text if len(text) <= limit else text[:limit - 1] + "\u2026"
+
+
+def render_markdown(findings, checked):
+    """Render the job summary. Never claims a clean sweep it did not make."""
+    if not findings:
+        return (f"All {checked} open issues and pull requests carry their "
+                "required labels.\n")
+    lines = [
+        f"{len(findings)} of {checked} open items are missing a required "
+        "label.\n",
+        "| # | type | title | missing |",
+        "|---|---|---|---|",
+    ]
+    for item, missing in findings:
+        title = item.title.replace("|", "\\|")
+        lines.append(f"| #{item.number} | {item.kind} | {title} | "
+                     f"{', '.join(missing)} |")
+    return "\n".join(lines) + "\n"
+
+
+def _write_summary(markdown):
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    with open(path, "a", encoding="utf-8") as stream:
+        stream.write("### Label audit\n\n" + markdown)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--event", action="store_true",
+                        help="check only the item in GITHUB_EVENT_PATH")
+    parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"),
+                        help="owner/name to sweep (default: $GITHUB_REPOSITORY)")
+    args = parser.parse_args(argv)
+
+    if args.event:
+        event_path = os.environ.get("GITHUB_EVENT_PATH")
+        if not event_path:
+            parser.error("--event needs GITHUB_EVENT_PATH (set by GitHub Actions)")
+        payload = json.loads(Path(event_path).read_text(encoding="utf-8"))
+        items = event_items(payload)
+        if not items:
+            print("No issue or pull request in this event; nothing to check.")
+            return 0
+    else:
+        if not args.repo:
+            parser.error("set GITHUB_REPOSITORY or pass --repo owner/name")
+        items = [item_from(issue) for issue in open_items(args.repo)]
+
+    findings = audit(items)
+    for item, missing in findings:
+        title = _annotation_text(_shorten(item.title, 80), prop=True)
+        print(f"::warning title=Missing labels on #{item.number}::"
+              f"{item.kind} #{item.number} '{title}' "
+              f"is missing {_annotation_text(', '.join(missing))}")
+
+    markdown = render_markdown(findings, len(items))
+    _write_summary(markdown)
+    print(markdown, end="")
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
