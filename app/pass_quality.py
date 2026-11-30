@@ -10,7 +10,7 @@ import re
 import unicodedata
 
 from recall_core import tokens, ngrams, counter_recall
-from qwen_align import DOTTED_TITLE_PREFIXES, split_sentences
+from qwen_align import CLOSERS, DOTTED_TITLE_PREFIXES, split_sentences
 from review_script import normalize_text
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters,
@@ -1410,7 +1410,9 @@ def _later_single_quote_role(text, opener, closer):
     # A spoken object is licensed by its reporting verb. A bare label or
     # reference lead remains prose even beside a parenthetical reporting tag.
     if prefix_tag and prefix_tag["utterance"]:
-        if _LATER_QUOTED_WORD_PREDICATE.match(prose):
+        predicate = _LATER_QUOTED_WORD_PREDICATE.match(prose)
+        # The predicate must belong to the quoted word's sentence.
+        if predicate and predicate.end() <= split_sentences(prose)[0][1]:
             return "NARRATOR"
         utterance_tail = _later_reporting_tail(prose)
         if (_later_tag_subject_is_person(prefix_tag, tag_lead)
@@ -1510,6 +1512,8 @@ def _later_reporting_clause_complete(tail, remainder, at_end, punctuation):
     # Sentence ranges use the original token around the period. A
     # period left over inside U.S. or v2.1 gives no boundary evidence.
     end = len(tail) - len(remainder) + 1
+    while end < len(tail) and tail[end] in CLOSERS:
+        end += 1
     return at_end if end == len(tail) else any(
         stop == end for _, stop in split_sentences(tail))
 
