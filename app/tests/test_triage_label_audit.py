@@ -155,6 +155,20 @@ class SweepPaginationTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "Install gh or set GITHUB_TOKEN"):
                 audit.open_items("owner/name")
 
+    def test_cli_sweep_reports_a_failed_command(self):
+        response = mock.Mock(returncode=2, stdout="[]", stderr="Request failed")
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(audit.subprocess, "run", return_value=response):
+            with self.assertRaisesRegex(SystemExit, "gh api failed: Request failed"):
+                audit.open_items("owner/name")
+
+    def test_cli_sweep_reports_a_timeout(self):
+        timeout = audit.subprocess.TimeoutExpired(["gh", "api"], timeout=180)
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(audit.subprocess, "run", side_effect=timeout):
+            with self.assertRaisesRegex(SystemExit, "gh api timed out"):
+                audit.open_items("owner/name")
+
 
 class RenderingTests(unittest.TestCase):
     def test_clean_sweep_says_what_was_checked(self):
@@ -167,6 +181,11 @@ class RenderingTests(unittest.TestCase):
         text = audit.render_markdown([(item, ["priority: *"])], 5)
         self.assertIn("1 of 5 checked items", text)
         self.assertIn("| #4 | issue | Quote \\| pipe | priority: * |", text)
+
+    def test_findings_table_escapes_a_backslash_before_a_pipe(self):
+        item = audit.Item("issue", 4, r"Prose \| next", {"area: ui"})
+        text = audit.render_markdown([(item, ["priority: *"])], 1)
+        self.assertIn(r"| #4 | issue | Prose \\\| next | priority: * |", text)
 
     def test_annotation_escapes_command_and_formatting_characters(self):
         self.assertEqual("a:: b 50%25%0Anext",
@@ -193,7 +212,8 @@ class CommandLineTests(unittest.TestCase):
             with mock.patch.dict(os.environ, env, clear=True), \
                     contextlib.redirect_stdout(out):
                 code = audit.main(argv)
-            return code, out.getvalue(), summary.read_text(encoding="utf-8")
+            summary_text = summary.read_text(encoding="utf-8") if summary.exists() else ""
+            return code, out.getvalue(), summary_text
 
     def test_clean_event_exits_zero_without_an_annotation(self):
         code, out, summary = self.run_main(
@@ -209,6 +229,9 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn("::warning title=Missing labels on #12::", out)
         self.assertIn("issue #12 'EPUB: chapters, notes'", out)
         self.assertIn("missing area: *, priority: *", out)
+        out_lines = out.splitlines()
+        self.assertEqual(2, len(out_lines))
+        self.assertEqual("The checked item is missing a required label.", out_lines[1])
         self.assertIn("The checked item is missing a required label.", summary)
         self.assertIn("| #12 | issue | EPUB: chapters, notes | area: *, priority: * |",
                       summary)
@@ -240,6 +263,20 @@ class CommandLineTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as raised:
                 audit.main(["--event"])
         self.assertEqual(2, raised.exception.code)
+
+    def test_closed_item_event_reports_no_open_item(self):
+        code, out, summary = self.run_main(
+            ["--event"], {"issue": dict(issue(1, "Done"), state="closed")})
+        self.assertEqual(0, code)
+        self.assertEqual("No open issue or pull request in this event.\n", out)
+        self.assertEqual("", summary)
+
+    def test_empty_sweep_reports_no_items(self):
+        with mock.patch.object(audit, "open_items", return_value=[]):
+            code, out, summary = self.run_main(["--repo", "owner/name"])
+        self.assertEqual(0, code)
+        self.assertEqual("No issues or pull requests to check.\n", out)
+        self.assertEqual("### Label audit\n\n" + out, summary)
 
     def test_sweep_uses_one_paginated_listing_for_issues_and_pull_requests(self):
         items = [issue(1, "Issue", "area: ui", "priority: low"),
