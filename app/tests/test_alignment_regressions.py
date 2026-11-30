@@ -263,7 +263,8 @@ class AlignmentCliRegressionTests(unittest.TestCase):
     def test_html_properties_come_from_the_loaded_opf_manifest_item(self):
         from routers.script import extract_epub_text
 
-        for placement in ('metadata', 'foreign_child', 'nested_child'):
+        for placement in ('metadata', 'metadata_opf', 'foreign_child',
+                          'nested_child'):
             for properties, other_properties, skip in (
                     ('nav', '', True), ('navx', 'nav', False)):
                 with self.subTest(placement=placement, properties=properties):
@@ -271,18 +272,24 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                         extra = ('<vendor:group xmlns:vendor="urn:vendor">'
                                  f'<item id="extra" properties="{other_properties}"/>'
                                  '</vendor:group>')
+                    elif placement == 'metadata_opf':
+                        # OPF namespace, but under metadata rather than the
+                        # manifest. EbookLib never loads it as a book item.
+                        extra = (f'<item id="extra" '
+                                 f'properties="{other_properties}"/>')
                     else:
                         extra = (f'<vendor:item xmlns:vendor="urn:vendor" '
                                  f'id="extra" properties="{other_properties}"/>')
                     manifest = (f'<item id="extra" href="extra.html" '
                                 f'media-type="text/html" properties="{properties}"/>'
                                 '<item id="story" href="story.html" media-type="text/html"/>')
+                    in_metadata = placement in ('metadata', 'metadata_opf')
                     raw = spine_epub(
-                        manifest if placement == 'metadata' else extra + manifest,
+                        manifest if in_metadata else extra + manifest,
                         '<itemref idref="extra"/><itemref idref="story"/>',
                         {'extra.html': '<html><body><p>Extra text.</p></body></html>',
                          'story.html': '<html><body><p>Main story.</p></body></html>'},
-                        metadata=extra if placement == 'metadata' else '')
+                        metadata=extra if in_metadata else '')
                     with tempfile.TemporaryDirectory() as tmp:
                         path = Path(tmp) / 'book.epub'
                         path.write_bytes(raw)
@@ -291,6 +298,77 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                     self.assertEqual(not skip, 'Extra text.' in loaded)
                     self.assertEqual(not skip, 'Extra text.' in extracted)
                     self.assertIn('Main story.', loaded)
+
+    def test_opf_namespaced_metadata_item_is_not_a_manifest_item(self):
+        # A spine idref may only name a direct manifest child. An OPF-namespaced
+        # item under metadata is not loaded by EbookLib, so extraction must not
+        # turn it into a chapter either.
+        from routers.script import extract_epub_text
+
+        raw = spine_epub(
+            '<item id="story" href="story.html" media-type="text/html"/>',
+            '<itemref idref="ghost"/><itemref idref="story"/>',
+            {'ghost.html': '<html><body><p>Metadata ghost.</p></body></html>',
+             'story.html': '<html><body><p>Main story.</p></body></html>'},
+            metadata='<item id="ghost" href="ghost.html" media-type="text/html"/>')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'book.epub'
+            path.write_bytes(raw)
+            with self.assertRaisesRegex(
+                    ValueError, 'EPUB spine references missing document: ghost'):
+                alignment.load_epub(str(path))
+        with self.assertRaisesRegex(
+                ValueError, r'Missing EPUB spine resource at spine index 0.*ghost'):
+            extract_epub_text('book.epub', archive_bytes=raw)
+
+    def test_prefixed_direct_manifest_item_is_read_by_both_readers(self):
+        from routers.script import extract_epub_text
+
+        raw = spine_epub(
+            '<opf:item xmlns:opf="http://www.idpf.org/2007/opf" id="story" '
+            'href="story.html" media-type="text/html"/>',
+            '<itemref idref="story"/>',
+            {'story.html': '<html><body><p>Prefixed story.</p></body></html>'})
+        extracted = extract_epub_text('book.epub', archive_bytes=raw)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'book.epub'
+            path.write_bytes(raw)
+            loaded = alignment.load_epub(str(path))
+        self.assertEqual('Prefixed story.', extracted)
+        self.assertEqual('Prefixed story.', ' '.join(loaded.split()))
+
+    def test_blank_media_type_is_not_an_html_declaration_in_either_reader(self):
+        # #2528: EbookLib guesses text/html from the href for an explicitly
+        # empty media-type, but extraction read the empty declaration and
+        # skipped the chapter. A blank declaration is invalid, so neither
+        # reader selects it; declared HTML and XHTML keep being read.
+        from routers.script import extract_epub_text
+
+        manifest_head = ('<item id="a" href="a.xhtml" '
+                         'media-type="application/xhtml+xml"/>')
+        body_b = '<html><body><p>CHAPTER B</p></body></html>'
+        for declaration, readable in (
+                ('media-type=""', False),
+                ('', False),
+                ('media-type="  "', False),
+                ('media-type="text/html"', True),
+                ('media-type="application/xhtml+xml"', True)):
+            with self.subTest(declaration=declaration):
+                raw = spine_epub(
+                    manifest_head + f'<item id="b" href="b.html" {declaration}/>',
+                    '<itemref idref="a"/><itemref idref="b"/>',
+                    {'a.xhtml': '<html><body><p>CHAPTER A</p></body></html>',
+                     'b.html': body_b})
+                extracted = extract_epub_text('book.epub', archive_bytes=raw)
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / 'book.epub'
+                    path.write_bytes(raw)
+                    loaded = alignment.load_epub(str(path))
+                self.assertIn('CHAPTER A', loaded)
+                expected = 'CHAPTER A CHAPTER B' if readable else 'CHAPTER A'
+                self.assertEqual(expected, ' '.join(loaded.split()))
+                self.assertEqual(readable, 'CHAPTER B' in extracted)
+                self.assertEqual(expected, ' '.join(extracted.split()))
 
     def test_html_manifest_recovery_visits_off_spine_items_linearly(self):
         from ebooklib import epub
@@ -319,9 +397,11 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                     with patch.object(epub.EpubBook, 'get_items', count_items):
                         loaded = alignment.load_epub(str(path))
                 self.assertIn('Main story.', loaded)
-                # Allow several whole-manifest passes. A separate item lookup
-                # for each off-spine asset exceeds this linear bound.
-                self.assertLessEqual(visits, 8 * (size + 1))
+                # Measured growth: three complete item-list passes plus two
+                # item visits for this fixture, `3 * (size + 1) + 2`. A
+                # separate item lookup for each off-spine asset would grow
+                # quadratically and exceed this bound.
+                self.assertLessEqual(visits, 3 * (size + 1) + 2)
 
     def test_epub_loader_tolerates_multi_token_nav_epub_type(self):
         # ebooklib 0.20 selects the toc nav with an exact whole-attribute XPath

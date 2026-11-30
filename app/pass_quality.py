@@ -1354,8 +1354,8 @@ def _later_tag_subject_is_person(prefix_tag, lead):
 
     A nominal subject is a person only when its head is in the bounded personal
     vocabulary. A pronoun or capitalised-name subject is a person unless it is
-    the impersonal `it`. The helper never decides that an unknown noun is a
-    person: that is the caller's abstention.
+    the impersonal `it`. The caller abstains on an unknown nominal head
+    with an ambiguous verb unless the source establishes a reference.
     """
     nominal = prefix_tag.group("nominal_subject")
     if nominal:
@@ -1422,11 +1422,11 @@ def _later_single_quote_role(text, opener, closer):
             # A prepositional phrase after an unambiguous reporting tag is a
             # modifier of the speech act ("said 'Run' from the hall"). After an
             # ambiguous verb it can be that verb's own complement ("added 'Run'
-            # to the list"), which is a reference, so it decides nothing.
-            if not ambiguous:
-                return "SPOKEN"
-            if personal_tag and nominal:
-                return _LATER_ROLE_AMBIGUOUS
+            # to the list"). An explicit reading-list destination gives
+            # evidence for a reference; a general complement leaves it open.
+            if verb.casefold() in ("added", "adds") and _LATER_READING_LIST_DESTINATION.match(suffix):
+                return "NARRATOR"
+            return _LATER_ROLE_AMBIGUOUS if ambiguous else "SPOKEN"
         if ambiguous and nominal and not personal_tag:
             if _LATER_INANIMATE_HEAD.search(nominal_head):
                 return "NARRATOR"
@@ -1833,6 +1833,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
     # Complete single-quoted speeches the analysis did not adopt (#2331
     # review 2). Only a targeted chunk reports them.
     unadopted_spans = source_analysis.get("unadopted_single_quote_spans") or []
+    ambiguous_quotes = []
     if (source_analysis.get("uncertain_single_quoted_speech")
             and adopted_spans):
         # A mixed-convention span can hold an earlier `…s’` attribution
@@ -1846,6 +1847,10 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
          ambiguous_spans) = _uncertain_narration_evidence(
             source_text, adopted_spans, unadopted_spans)
         if uncertain_suffixes:
+            for _, start, end, _ in ambiguous_spans:
+                quote = normalize_text(source_text[start:end])
+                if quote:
+                    ambiguous_quotes.append(quote)
             unadopted_spans = [span for span in unadopted_spans
                                if span not in quoted_prose_spans
                                and span not in ambiguous_spans]
@@ -1887,6 +1892,9 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
             continue
         expected = inside if entry.get("type") == "SPOKEN" else outside
         other = outside if entry.get("type") == "SPOKEN" else inside
+        ambiguity_message = None
+        if any(_region_contains_entry([text], quote) for quote in ambiguous_quotes):
+            ambiguity_message = "The source does not establish whether the later quoted text is speech or narration."
         if _has_quote_delimiter(
                 text, expected + other,
                 _get_allowed_nested_quote_positions(
@@ -1894,7 +1902,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
                     extra_sources=(uncertain_suffixes
                                    if entry.get("type") == "NARRATOR" else ()))):
             findings.append({"code": "mixed_quote_region", "entry_number": number,
-                             "message": "An entry combines quote delimiters with narration or dialogue; split at the quote boundary."})
+                             "message": ambiguity_message or "An entry combines quote delimiters with narration or dialogue; split at the quote boundary."})
             continue
         in_expected = _region_contains_entry(expected, text)
         if (not in_expected and entry.get("type") == "SPOKEN" and adopted_spans
@@ -1906,10 +1914,10 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
             in_expected = True
         if not in_expected and _region_contains_entry(other, text):
             findings.append({"code": "quote_region_misclassified", "entry_number": number,
-                             "message": "SPOKEN text must originate inside quotes and NARRATOR text outside quotes."})
+                             "message": ambiguity_message or "SPOKEN text must originate inside quotes and NARRATOR text outside quotes."})
         elif not in_expected:
             findings.append({"code": "crosses_quote_boundary", "entry_number": number,
-                             "message": "Entry text crosses a dialogue quote boundary; split narration and spoken text."})
+                             "message": ambiguity_message or "Entry text crosses a dialogue quote boundary; split narration and spoken text."})
     return findings, "ran"
 
 
@@ -2999,6 +3007,9 @@ _LATER_TAG_TRAILING_ADVERB = re.compile(
     r"(?:once|twice|many|much|often|times|long)"
     r"|again|once|twice|first|soon|later|now|then|here|there|often|always"
     r")\b", re.IGNORECASE)
+_LATER_READING_LIST_DESTINATION = re.compile(
+    r"^[ \t]+to[ \t]+(?:an?|the|my|your|his|her|its|our|their)[ \t]+reading[ \t]+list\b",
+    re.IGNORECASE)
 _LATER_TAG_TRAILING_MODIFIER = re.compile(
     rf"^[ \t]+{_LATER_PREPOSITION_ALT}\b", re.IGNORECASE)
 _CONTINUATION_SENTENCE_OPENER_ALT = "|".join(sorted(_SENTENCE_OPENING_WORDS))

@@ -2386,7 +2386,8 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('The title ', 'Hamlet', ', she said, was banned.'),
                     ('The series ', 'Hamlet', ', she added, ran for years.'),
                     ('She said, ', 'Hamlet', ' was banned.'),
-                    ('She added, ', 'Hamlet', ' to the reading list.')):
+                    ('She added, ', 'Hamlet', ' to the reading list.'),
+                    ('Then the old woman added, ', 'Hamlet', ' to the reading list.')):
                 continuation = f'{narration} {prefix}‘{title}’{suffix}'
                 chunk = f'‘Yes’ {continuation}'
                 analysis = analyze_outer_quote_regions(chunk)
@@ -2531,59 +2532,44 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                             self.assertFalse(validate_segment_quality(
                                 chunk, rows, **kwargs)["passed"])
 
-    def test_unknown_nominal_heads_abstain_instead_of_certifying_narration(self):
-        # The personal vocabulary is closed and the inanimate fence is the
-        # documented title/reference set. Anything else cannot be classified as
-        # person or thing from this evidence, so neither a speech truth nor the
-        # absorbing narration row is certified. The known fence still certifies
-        # narration and rejects the title-as-speech row.
+    def test_ambiguous_later_quotes_refuse_both_roles(self):
         first = {"type": "SPOKEN", "text": "Yes"}
-        for lead, title in (
-                ("Then the author added,", "Run"),
-                ("Then the king continued,", "Run"),
-                ("Then the index continued,", "Hamlet"),
-                ("Then the old woman added ‘Run’ to the list.", None)):
-            if title is None:
-                tail = lead
-                chunk = f"{MIXED_NARRATION_ONE_SENTENCE} {tail}"
-                opener = chunk.index("‘Run’")
+        cases = (
+            ("Then the author added,", "Run", "."),
+            ("Then the king continued,", "Run", "."),
+            ("Then the index continued,", "Hamlet", "."),
+            ("Then the old woman added", "Run", " to the list."),
+            ("She added", "Run", " from the hall."),
+            ("They added", "Run", " over her shoulder."),
+            ("Anna added", "Run", " from the hall."),
+        )
+        for lead, quoted, suffix in cases:
+            tail = f"{lead} ‘{quoted}’{suffix}"
+            chunk = f"{MIXED_NARRATION_ONE_SENTENCE} {tail}"
+            opener = chunk.index(f"‘{quoted}’")
+            with self.subTest(chunk=chunk):
                 self.assertEqual(
                     pq._LATER_ROLE_AMBIGUOUS,
-                    pq._later_single_quote_role(chunk, opener, opener + 4),
-                    chunk)
-                rows = ([first,
-                         {"type": "NARRATOR",
-                          "text": f"{MIXED_NARRATION_READING} Then the old woman added"},
-                         {"type": "SPOKEN", "text": "Run"},
-                         {"type": "NARRATOR", "text": "to the list."}],
-                        [first,
-                         {"type": "NARRATOR",
-                          "text": f"{MIXED_NARRATION_READING} {tail}"}])
+                    pq._later_single_quote_role(chunk, opener, opener + len(quoted) + 1))
+                speech = [first,
+                          {"type": "NARRATOR", "text": f"{MIXED_NARRATION_READING} {lead}"},
+                          {"type": "SPOKEN", "text": quoted}]
+                if suffix.strip() != ".":
+                    speech.append({"type": "NARRATOR", "text": suffix.strip()})
+                joined = [first, {"type": "NARRATOR",
+                                  "text": f"{MIXED_NARRATION_READING} {tail}"}]
+                separate = [first, {"type": "NARRATOR", "text": MIXED_NARRATION_READING},
+                            {"type": "NARRATOR", "text": tail}]
                 for kwargs in ({}, {"quote_analysis": analyze_outer_quote_regions(chunk)}):
-                    for row in rows:
-                        with self.subTest(chunk=chunk, rows=len(row)):
-                            self.assertFalse(validate_segment_quality(
-                                chunk, row, **kwargs)["passed"])
-                continue
-            tail = f"{lead} ‘{title}’."
-            chunk = f"{MIXED_NARRATION_ONE_SENTENCE} {tail}"
-            opener = chunk.index(f"‘{title}’")
-            self.assertEqual(
-                pq._LATER_ROLE_AMBIGUOUS,
-                pq._later_single_quote_role(chunk, opener, opener + len(title) + 1),
-                chunk)
-            speech_truth = [first,
-                            {"type": "NARRATOR",
-                             "text": f"{MIXED_NARRATION_READING} {lead}".rstrip()},
-                            {"type": "SPOKEN", "text": title}]
-            narration_truth = [first, {"type": "NARRATOR",
-                                       "text": f"{MIXED_NARRATION_READING} {tail}"}]
-            for kwargs in ({}, {"quote_analysis": analyze_outer_quote_regions(chunk)}):
-                for label, row in (("speech", speech_truth),
-                                   ("narration", narration_truth)):
-                    with self.subTest(chunk=chunk, row=label):
-                        self.assertFalse(validate_segment_quality(
-                            chunk, row, **kwargs)["passed"])
+                    for label, rows in (("speech", speech), ("joined", joined),
+                                        ("separate", separate)):
+                        with self.subTest(row=label, backed=bool(kwargs)):
+                            report = validate_segment_quality(chunk, rows, **kwargs)
+                            self.assertFalse(report["passed"])
+                            self.assertTrue(any(
+                                "whether the later quoted text is speech or narration"
+                                in finding["message"] for finding in report["findings"]),
+                                report["findings"])
 
         # The documented inanimate fence is still a positive control.
         for prefix, title in (
