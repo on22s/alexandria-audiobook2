@@ -127,17 +127,16 @@ class SuspectPromptTokensTest(unittest.TestCase):
         self.assertGreater(finding["prompt_tokens_estimate"], 100)
 
     def test_packed_run_lower_bounds_keep_ordinary_text(self):
-        # Punctuation packs after four repetitions. Whitespace and other runs
-        # retain their eight-character threshold, and repeated syllables keep
-        # their full length.
+        # Punctuation pairs pack after four repetitions. Whitespace and
+        # single-character runs keep their eight-character threshold.
         prose = "The bookkeeper's committee met.\n\nNext paragraph."
-        for text in (prose, "abc###def###ghi###", "abc" + "-=" * 3 + "def",
+        for text in (prose, "abc###def###ghi###", "abc####def", "abc" + "-=" * 3 + "def",
                      "abc" + " " * 7 + "def", "go" * 12, "哈哈哈哈",
                      "咚锵" * 12, "x" * 7):
             with self.subTest(text=repr(text)):
                 self.assertEqual(get_prompt_token_estimate([{"content": text}]),
                                  get_packed_prompt_token_estimate([{"content": text}]))
-        for text in ("abc####def", "abc" + "-=" * 4 + "def",
+        for text in ("abc########def", "abc" + "-=" * 4 + "def",
                      "abc" + " " * 8 + "def", "x" * 8):
             with self.subTest(text=repr(text)):
                 self.assertLess(get_packed_prompt_token_estimate([{"content": text}]),

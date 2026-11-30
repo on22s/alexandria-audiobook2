@@ -44,9 +44,9 @@ def get_prompt_token_estimate(messages):
     return (sum(len(str(message.get("content") or "")) for message in messages or []) + 2) // 3
 
 
-# Repeated punctuation covers dot leaders and alternating rules. Keep the
-# existing eight-character threshold for whitespace and other single characters.
-_PACKED_RUN = re.compile(r"\s{8,}|(\S)\1{7,}|([^\w\s]{1,2})\2{3,}")
+# Four repetitions of a punctuation pair cover alternating rules. Whitespace
+# and single-character runs keep their eight-character threshold.
+_PACKED_RUN = re.compile(r"\s{8,}|(\S)\1{7,}|([^\w\s]{2})\2{3,}")
 
 
 def get_packed_prompt_token_estimate(messages):
@@ -109,7 +109,7 @@ def get_suspect_prompt_tokens(messages, usage):
     A server whose real context is smaller than the configured one cuts the
     prompt and answers from the rest, reporting the smaller count in
     ``usage.prompt_tokens``. The estimate counts long runs of one character, a
-    repeated short unit, or whitespace once (see
+    repeated punctuation pair, or whitespace once (see
     get_packed_prompt_token_estimate): ordinary prose tokenizes at about 4.4
     characters per token, so a faithful report stays above half the estimate,
     and the measured compressible fixtures (about 6-40 characters per token)
