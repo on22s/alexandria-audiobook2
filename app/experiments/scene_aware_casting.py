@@ -24,11 +24,9 @@ WHAT THIS MEASURES
     voices used     fewer is better once conflicts are zero, because the pool
                     is crowded - 61% of the 75 adapters sit between 100-150 Hz.
 
-SCENES ARE APPROXIMATED by a sliding window of consecutive lines rather than
-detected. A real scene break is not marked in the script, and a window is both
-honest about that and conservative: it can only ever claim two characters are
-adjacent when they speak near each other, which is exactly the condition that
-matters for confusion.
+Cast scoring uses a sliding window of consecutive lines. It treats two
+characters as adjacent when they speak near each other and ignores any
+scene-break markers in the script.
 
 WHAT THIS IS NOT. It does not judge whether a voice SUITS a character - that is
 `_infer_character_traits`' job and needs the persona description. This decides
