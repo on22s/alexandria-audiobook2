@@ -67,6 +67,34 @@ class VoiceBookSnapshotTests(unittest.TestCase):
                     else:
                         self.assertEqual(1, voices._apply_voice_suggestions(result['suggestions'], None)['count'])
 
+    def test_silent_only_requested_characters_are_dropped(self):
+        # F3 (#2464 r4): a silent-only requested name is not a character, so
+        # the shared emptiness rule drops it instead of widening the filter.
+        # #2464 A3: a mixed list keeps only its valid names; an all-invalid
+        # provided list does no work (main returns no suggestions), while an
+        # omitted or explicitly empty list keeps the existing all-cast
+        # contract.
+        with self.books() as (_root, _switch, catalog):
+            with patch.object(voices, '_build_lora_candidates',
+                              return_value=catalog):
+                mixed = voices._suggest_voices_impl(
+                    voices.SuggestVoicesRequest(
+                        characters=['\u00ad', '\u200b', 'Alice']))
+                all_silent = voices._suggest_voices_impl(
+                    voices.SuggestVoicesRequest(
+                        characters=['\u00ad', '\u200b', '   ']))
+                omitted = voices._suggest_voices_impl(
+                    voices.SuggestVoicesRequest())
+                empty = voices._suggest_voices_impl(
+                    voices.SuggestVoicesRequest(characters=[]))
+                blank = voices._suggest_voices_impl(
+                    voices.SuggestVoicesRequest(characters=['']))
+            self.assertEqual(['Alice'], list(mixed['suggestions']))
+            self.assertEqual({}, all_silent['suggestions'])
+            self.assertEqual(['Alice'], list(omitted['suggestions']))
+            self.assertEqual(['Alice'], list(empty['suggestions']))
+            self.assertEqual(['Alice'], list(blank['suggestions']))
+
     def test_reloading_same_named_book_rejects_old_suggestion_generation(self):
         with self.books() as (root, switch, catalog):
             with patch.object(voices, '_build_lora_candidates', return_value=catalog):

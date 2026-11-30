@@ -21,6 +21,7 @@ import re
 import sys
 import time
 
+from speaker_identity import get_normalized_speaker_label
 from utils import atomic_json_write, file_lock
 
 PROMPT = ("Below is a complete novel. List every character who SPEAKS a quoted line at least "
@@ -39,12 +40,14 @@ def parse_cast_list(content):
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", (content or "").strip())
     data = json.loads(text)
     if not isinstance(data, list) or not all(
-            isinstance(x, dict) and isinstance(x.get("name"), str) and x["name"].strip()
+            isinstance(x, dict) and isinstance(x.get("name"), str)
+            and get_normalized_speaker_label(x["name"])
             and isinstance(x.get("aliases", []), list)
             and all(isinstance(a, str) for a in x.get("aliases", [])) for x in data):
         raise ValueError("reply is not a list of {name, aliases}")
     return [{"name": str(x["name"]).strip().upper(),
-             "aliases": [str(a).strip().upper() for a in x.get("aliases") or [] if str(a).strip()]}
+             "aliases": [str(a).strip().upper() for a in x.get("aliases") or []
+                         if get_normalized_speaker_label(a)]}
             for x in data]
 
 

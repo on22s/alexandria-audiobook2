@@ -28,7 +28,9 @@ from lmstudio_settings import ensure_ideal_settings, get_active_llm_config, Toke
 from silent_word_characters import remove_silent_word_characters
 
 # Reuse the group/narrator guards so we never propose collapsing two characters.
-from speaker_identity import (is_speaker_merge_allowed, get_validated_alias_graph,
+from speaker_identity import (get_normalized_speaker_label,
+                              is_speaker_merge_allowed,
+                              get_validated_alias_graph,
                               get_safe_alias_proposals)
 
 # Reuse the codebase's one near-miss-label similarity check (Rule 15) — here it
@@ -93,7 +95,7 @@ def collect_context(entries, max_per_speaker=6, max_cooccur=300):
     samples = {}
     for e in entries:
         sp, txt = _entry_speaker(e), _entry_text(e)
-        if not sp or not txt:
+        if not get_normalized_speaker_label(sp) or not txt:
             continue
         lines = samples.setdefault(sp, [])
         if len(lines) < max_per_speaker:
@@ -186,7 +188,7 @@ def _parse_alias_response(raw, speakers, existing_aliases=None):
         if not isinstance(variant, str) or not isinstance(canonical, str):
             continue
         variant, canonical = variant.strip(), canonical.strip()
-        if not variant or not canonical:
+        if not get_normalized_speaker_label(variant) or not get_normalized_speaker_label(canonical):
             continue
         actual_variant = resolve_speaker_label(variant, speakers)
         if not actual_variant:  # only aliases that actually appear as a label

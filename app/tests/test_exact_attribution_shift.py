@@ -47,8 +47,9 @@ class ExactShiftTests(unittest.TestCase):
     def batch(self, replies=None, **kw):
         client = kw.pop('client', None) or Client(replies or [SHIFT])
         attempts = kw.pop('attempts', [])
+        roster = kw.pop('roster', ['ALICE'])
         result = tp.attribute_batch(client, 'synthetic', kw.pop('frozen', copy.deepcopy(FROZEN)),
-            gs.LLMGenParams(structured_output='off', temperature=0.1), ['ALICE'],
+            gs.LLMGenParams(structured_output='off', temperature=0.1), roster,
             source_text=kw.pop('source', SOURCE), max_retries=kw.pop('max_retries', 0),
             repair_exact_shift=kw.pop('repair_exact_shift', True), attempt_observer=attempts.append, **kw)
         return result, attempts, client
@@ -104,6 +105,176 @@ class ExactShiftTests(unittest.TestCase):
     def test_alias_and_ambiguous_identity(self):
         self.assertIn('accepted_metadata',self.repair(answer=[SHIFT[0],{**SHIFT[1],'speaker':'ALLY'}],aliases={'ALLY':'ALICE'}))
         self.assertNotIn('accepted_metadata',self.repair(names=('ALICE JONES','ALICE SMITH')))
+
+    def test_fold_only_alias_never_pulls_an_exact_cast_canonical(self):
+        # r6 B1: JOSE is an exact cast canonical, so the fold-only alias edge
+        # {"JOSÉ": "ANNA"} is not followed. ANNA is refused for "said Jose."
+        # and the exact-shift repair writes JOSE, exactly as on main; before
+        # this fix the gate accepted ANNA and wrote it on JOSE's line.
+        cast = tp.get_cast_from_data([{"name": "ANNA", "aliases": ["JOSÉ"]},
+                                      {"name": "JOSE"}])
+        frozen = [{'type': 'SPOKEN', 'text': 'Yes,', 'uid': 'quote'},
+                  {'type': 'NARRATOR', 'text': 'said Jose.', 'uid': 'tag'}]
+        source = '“Yes,” said Jose.'
+        with self.assertRaises(tp.PassExhausted):
+            self.batch([[{'n': 0, 'speaker': 'ANNA'},
+                         {'n': 1, 'speaker': 'NARRATOR'}]],
+                       frozen=frozen, source=source,
+                       roster=['ANNA', 'JOSE'], cast=cast)
+        result, _, _ = self.batch(
+            [[{'n': 0, 'speaker': 'NARRATOR'},
+              {'n': 1, 'speaker': 'JOSE'}]],
+            frozen=frozen, source=source,
+            roster=['ANNA', 'JOSE'], cast=cast)
+        self.assertEqual(['JOSE', 'NARRATOR'],
+                         [row['speaker'] for row in result])
+        with self.assertRaises(tp.PassExhausted):
+            self.batch([[{'n': 0, 'speaker': 'NARRATOR'},
+                         {'n': 1, 'speaker': 'ANNA'}]],
+                       frozen=frozen, source=source,
+                       roster=['ANNA', 'JOSE'], cast=cast)
+    def test_exact_accent_tag_evidence_rejects_the_other_cast_identity(self):
+        # #2464 A2 (Sol gate 4, high): two cast rows establish JOSE and JOSÉ as
+        # different characters and the source writes the exact accent. A reply
+        # naming the other row must contradict the tag and exhaust the retry
+        # budget, in the native gate and in the exact-shift path alike. With
+        # only JOSE in scope, the accent variant is one identity through the
+        # fold fallback, so the accepted control keeps working.
+        cast = tp.get_cast_from_data([{'name': 'JOSE'}, {'name': 'JOSÉ'}])
+        source = '“Yes,” said José.'
+        frozen = [{'type': 'SPOKEN', 'text': 'Yes,', 'uid': 'quote'},
+                  {'type': 'NARRATOR', 'text': 'said José.', 'uid': 'tag'}]
+        wrong = [{'n': 0, 'speaker': 'JOSE'}, {'n': 1, 'speaker': 'NARRATOR'}]
+        right = [{'n': 0, 'speaker': 'JOSÉ'}, {'n': 1, 'speaker': 'NARRATOR'}]
+        for exact_shift in (False, True):
+            with self.subTest(repair_exact_shift=exact_shift):
+                attempts = []
+                with self.assertRaises(tp.PassExhausted):
+                    self.batch([wrong], frozen=frozen, source=source,
+                               roster=list(cast['names']), cast=cast,
+                               repair_exact_shift=exact_shift,
+                               attempts=attempts)
+                self.assertEqual(['speaker_contradicts_source_tag'],
+                                 attempts[0]['failure_codes'])
+                result, _, _ = self.batch(
+                    [right], frozen=frozen, source=source,
+                    roster=list(cast['names']), cast=cast,
+                    repair_exact_shift=exact_shift)
+                self.assertEqual(['JOSÉ', 'NARRATOR'],
+                                 [row['speaker'] for row in result])
+        # The unique fallback, through the same batch: only JOSE is
+        # established, so the accented answer is the fold's spelling of it.
+        for exact_shift in (False, True):
+            with self.subTest(repair_exact_shift=exact_shift, fallback=True):
+                result, _, _ = self.batch(
+                    [right], frozen=frozen, source=source, roster=['JOSE'],
+                    repair_exact_shift=exact_shift)
+                self.assertEqual(['JOSÉ', 'NARRATOR'],
+                                 [row['speaker'] for row in result])
+
+    def test_dotted_tag_spelling_precedes_folded_cast_matches(self):
+        cases = (
+            ('Mr. Jose', [{'name': 'JOSE'}, {'name': 'JOSÉ'}], 'JOSE', 'JOSÉ'),
+            ('Mrs. José', [{'name': 'JOSE'}, {'name': 'JOSÉ'}], 'JOSÉ', 'JOSE'),
+            ('Dr. Jose', [{'name': 'JOSE'}, {'name': 'DR. JOSÉ'}], 'JOSE', 'DR. JOSÉ'),
+            ('Ms. Jose', [{'name': 'JOSE'}, {'name': 'ANNA', 'aliases': ['MS. JOSÉ']}],
+             'JOSE', 'ANNA'),
+            ('Ms. Jose', [{'name': 'JOSE'}, {'name': 'ANNA', 'aliases': ['MS. JOSE']}],
+             'ANNA', 'JOSE'),
+            ('Dr. Jose', [{'name': 'DR. JOSÉ'}, {'name': 'ANNA'}], 'DR. JOSÉ', 'ANNA'),
+            ('Dr. Jose', [{'name': 'JOSÉ'}, {'name': 'ANNA'}], 'JOSÉ', 'ANNA'),
+        )
+        for tag, cast_rows, expected, other in cases:
+            cast = tp.get_cast_from_data(cast_rows)
+            source = f'“Yes,” said {tag}.'
+            frozen = [FROZEN[0], {**FROZEN[1], 'text': f'said {tag}.'}]
+            for exact_shift in (False, True):
+                with self.subTest(tag=tag, expected=expected, other=other,
+                                  repair_exact_shift=exact_shift):
+                    attempts = []
+                    with self.assertRaises(tp.PassExhausted):
+                        self.batch(
+                            [[{'n': 0, 'speaker': other},
+                              {'n': 1, 'speaker': 'NARRATOR'}]],
+                            frozen=frozen, source=source, roster=list(cast['names']),
+                            cast=cast, repair_exact_shift=exact_shift, attempts=attempts)
+                    self.assertEqual(['speaker_contradicts_source_tag'],
+                                     attempts[0]['failure_codes'])
+                    result, _, _ = self.batch(
+                        [[{'n': 0, 'speaker': expected},
+                          {'n': 1, 'speaker': 'NARRATOR'}]],
+                        frozen=frozen, source=source, roster=list(cast['names']),
+                        cast=cast, repair_exact_shift=exact_shift)
+                    self.assertEqual([expected, 'NARRATOR'],
+                                     [row['speaker'] for row in result])
+
+    def test_ambiguous_accent_fold_keeps_source_attested_spelling(self):
+        cases = (
+            ([{'name': 'JOSE'}, {'name': 'ANNA', 'aliases': ['MR. JOSE']}, {'name': 'BOB'}],
+             'BOB'),
+            ([{'name': 'JOSE'}, {'name': 'JO-SE'}, {'name': 'ANNA'}], 'ANNA'),
+        )
+        for cast_rows, unrelated in cases:
+            cast = tp.get_cast_from_data(cast_rows)
+            frozen = [FROZEN[0], {**FROZEN[1], 'text': 'said José.'}]
+            source = '“Yes,” said José.'
+            reply = [{'n': 0, 'speaker': unrelated}, {'n': 1, 'speaker': 'NARRATOR'}]
+            with self.subTest(cast=cast_rows):
+                self.assertEqual({0: 'JOSÉ'}, pq.get_attribution_tag_evidence(
+                    frozen, source, cast['known_names'], cast['alias_to_name']))
+                for exact_shift in (False, True):
+                    with self.subTest(repair_exact_shift=exact_shift):
+                        attempts = []
+                        with self.assertRaises(tp.PassExhausted):
+                            self.batch([reply], frozen=frozen, source=source,
+                                       roster=list(cast['names']), cast=cast,
+                                       repair_exact_shift=exact_shift, attempts=attempts)
+                        self.assertEqual(['speaker_contradicts_source_tag'],
+                                         attempts[0]['failure_codes'])
+                self.assertEqual({}, pq.get_attribution_tag_evidence(
+                    frozen, '“Yes,” said Jose.', cast['known_names'], cast['alias_to_name']))
+
+    def test_folded_dotted_alias_checks_canonical_title_before_shift(self):
+        cases = (
+            ('Mr. Jose', 'MRS. ANNA', False),
+            ('Mr. José', 'MRS. ANNA', True),
+            ('Mr. Jose', 'MR. ANNA', True),
+        )
+        for tag, canonical, repairs in cases:
+            with self.subTest(tag=tag, canonical=canonical):
+                cast = tp.get_cast_from_data(
+                    [{'name': canonical, 'aliases': ['MR. JOSÉ']}, {'name': 'BOB'}])
+                frozen = [FROZEN[0], {**FROZEN[1], 'text': f'said {tag}.'}]
+                source = f'“Yes,” said {tag}.'
+                shift = [{'n': 0, 'speaker': 'NARRATOR'}, {'n': 1, 'speaker': canonical}]
+                if repairs:
+                    result, _, _ = self.batch(
+                        [shift], frozen=frozen, source=source,
+                        roster=list(cast['names']), cast=cast)
+                    self.assertEqual([canonical, 'NARRATOR'],
+                                     [row['speaker'] for row in result])
+                else:
+                    with self.assertRaises(tp.PassExhausted):
+                        self.batch([shift], frozen=frozen, source=source,
+                                   roster=list(cast['names']), cast=cast)
+                    reply = [{'n': 0, 'speaker': 'BOB'}, {'n': 1, 'speaker': 'NARRATOR'}]
+                    result, _, _ = self.batch(
+                        [reply], frozen=frozen, source=source,
+                        roster=list(cast['names']), cast=cast, repair_exact_shift=False)
+                    self.assertEqual(['BOB', 'NARRATOR'],
+                                     [row['speaker'] for row in result])
+
+    def test_silent_only_tag_speaker_abstains_through_the_shared_rule(self):
+        # N1: the response-side emptiness check is the shared speaker rule,
+        # not a local .strip(). Every silent-only label reaches it and abstains.
+        import speaker_identity
+        for label in ('\u00ad', '\u200b', '\u200d', '\u2060', '\u200c'):
+            with self.subTest(label=repr(label)):
+                with patch.object(speaker_identity, 'get_normalized_speaker_label',
+                                  wraps=speaker_identity.get_normalized_speaker_label) as norm:
+                    answer=[SHIFT[0], {**SHIFT[1], 'speaker': label}]
+                    self.assertNotIn('accepted_metadata', self.repair(answer=answer))
+                self.assertIn(label, [call.args[0] for call in norm.call_args_list])
     def test_repair_canonicalises_both_sides_through_aliases(self):
         # The proof carries the canonical label while the response names the
         # tag by its alias spelling. The repair writes the canonical speaker,
