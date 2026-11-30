@@ -450,13 +450,17 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             with self.subTest(contents=contents), self.fixture() as (root, api, epub_bytes):
                 self.upload_and_load(api, root, epub_bytes)
                 self.bind_saved_script(root)
+                self.render_chunks(root)
                 state_file = root / "state.json"
-                saved = json.loads(state_file.read_text())["input_file_path"]
+                state_bytes = state_file.read_bytes()
+                saved = json.loads(state_bytes)["input_file_path"]
                 if contents is None:
                     state_file.unlink()
                 else:
                     state_file.write_bytes(contents)
-                self.only_retained_upload(root).unlink()
+                retained = self.only_retained_upload(root)
+                retained_bytes = retained.read_bytes()
+                retained.unlink()
 
                 origin, state, missing = readalong_export._saved_book_origin_state(
                     str(root), saved)
@@ -465,7 +469,17 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                 message = readalong_export._retained_epub_missing_message(
                     saved, str(core.UPLOADS_DIR), state, source_file_missing=missing)
                 self.assertIn("selection state cannot be verified", message)
+                self.assertIn("Restore the active book's 'state.json' "
+                              "from a matching backup", message)
                 self.assertNotIn("re-upload the byte-identical EPUB", message)
+                retained.write_bytes(retained_bytes)
+                ok, message = readalong_export.build_epub_export(
+                    ProjectManager(str(root)), lambda: False)
+                self.assertFalse(ok, message)
+                state_file.write_bytes(state_bytes)
+                ok, message = readalong_export.build_epub_export(
+                    ProjectManager(str(root)), lambda: False)
+                self.assertTrue(ok, message)
 
     def test_active_script_requires_both_published_proofs_to_reattach(self):
         from script_selection_binding import BINDING_NAME
