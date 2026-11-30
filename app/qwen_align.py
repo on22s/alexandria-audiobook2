@@ -86,6 +86,17 @@ _ABBREVIATIONS = DOTTED_TITLE_PREFIXES | frozenset(
 # dotted acronyms never qualify).
 _TTS_AMBIGUOUS_ABBREVIATIONS = frozenset({"no", "etc"})
 
+# #2495: these abbreviations can also end a sentence, but only in one narrow
+# position. A clock mark has to follow a numeral ("5 p.m."), so a lowercase
+# inline use or an unclocked mark gains no new TTS promotion. A company suffix
+# has to follow another token and be followed by a high-confidence opener;
+# "Vale Co. supplies" and "Vale Co. Ltd." both stay together, and a suffix at
+# the start of a bounded continuation is not promoted. Titles, numbers and
+# dotted acronyms are deliberately absent and retain their existing
+# protections.
+_TTS_TIME_ABBREVIATIONS = frozenset({"a.m", "p.m"})
+_TTS_COMPANY_SUFFIXES = frozenset({"co", "inc", "ltd", "corp"})
+
 # Float rounding guard only: the aligner rounds times to milliseconds, so
 # a token ending exactly at the slice end is valid to within 5 ms.
 _TIME_TOLERANCE_SECONDS = 0.005
@@ -122,7 +133,8 @@ def is_aligner_language_supported(value):
         return False
 
 
-def split_sentences(text, *, accept_ambiguous_starts=False):
+def split_sentences(text, *, accept_ambiguous_starts=False,
+                    accept_terminal_abbreviations=True):
     """Return sentence ranges as (start, end) over ``text``.
 
     Ranges do not overlap but may not cover whitespace between sentences;
@@ -134,6 +146,12 @@ def split_sentences(text, *, accept_ambiguous_starts=False):
     (``_SENTENCE_STARTERS``) follows, while honorifics, proper-name forms
     (``St. John``), numbered forms (``No. 3``), decimals and dotted acronyms
     keep their existing reading.
+
+    ``accept_terminal_abbreviations`` extends that TTS policy to the narrow
+    terminal uses in ``_TTS_TIME_ABBREVIATIONS`` and
+    ``_TTS_COMPANY_SUFFIXES`` (#2495). It has no effect unless
+    ``accept_ambiguous_starts`` is on, and ``False`` reproduces the #2465
+    policy for saved chunk layouts.
     """
     length = len(text)
     if not text.strip():
@@ -159,7 +177,9 @@ def split_sentences(text, *, accept_ambiguous_starts=False):
         if char == "." and _is_abbreviation(text, index) \
                 and not _is_terminal_acronym(text, index, end) \
                 and not (accept_ambiguous_starts
-                         and _is_confident_tts_sentence_start(text, index, end)):
+                         and _is_confident_tts_sentence_start(
+                             text, index, end,
+                             accept_terminal_abbreviations)):
             index = end
             continue
         if end >= length or text[end].isspace() or char in "。！？":
@@ -209,24 +229,57 @@ _SENTENCE_STARTERS = frozenset((
     "No", "Yes", "Not"))
 
 
-def _is_confident_tts_sentence_start(text, dot_index, end):
+def _is_confident_tts_sentence_start(text, dot_index, end,
+                                     accept_terminal_abbreviations=True):
     """True when an ambiguous abbreviation reliably ends a TTS sentence (#2465).
 
-    Only the explicitly ambiguous words in ``_TTS_AMBIGUOUS_ABBREVIATIONS``
-    qualify, and only before a capitalised word in ``_SENTENCE_STARTERS``.
-    ``St. John``, ``No. 3``, ``Dr. Vale``, ``3.50`` and ``the U.S. Army`` all
-    fail the word or opener test and keep the aligner's single-sentence read.
-    A lowercase opener and every other abbreviation stay with the fallback
-    bounded cut, which never exceeds the limit.
+    The explicit words in ``_TTS_AMBIGUOUS_ABBREVIATIONS`` always qualify before
+    a capitalised word in ``_SENTENCE_STARTERS``. With
+    ``accept_terminal_abbreviations`` the same opener rule applies to company
+    suffixes (#2495) that follow a token, and to a clock mark only when a
+    numeral precedes it. ``p.m.`` in ``5 p.m.`` is terminal, while an unclocked
+    or lowercase inline ``p.m.`` gains no new TTS promotion. A suffix left at
+    the start of a bounded continuation is not promoted. ``St. John``,
+    ``No. 3``, ``Dr. Vale``, ``3.50`` and ``the U.S. Army`` all fail the word or
+    opener test and keep the aligner's single-sentence read. A lowercase opener
+    and every other abbreviation stay with the fallback bounded cut, which
+    never exceeds the limit.
     """
     start = dot_index - 1
     while start >= 0 and (text[start].isalnum() or text[start] in ".-"):
         start -= 1
     word = text[start + 1:dot_index].strip(".").casefold()
     if word not in _TTS_AMBIGUOUS_ABBREVIATIONS:
-        return False
+        terminal = accept_terminal_abbreviations and (
+            (word in _TTS_COMPANY_SUFFIXES
+             and _has_preceding_token(text, start))
+            or (word in _TTS_TIME_ABBREVIATIONS
+                and _follows_clock_value(text, start)))
+        if not terminal:
+            return False
     match = re.match(r"\s+([A-Za-z]+)\b", text[end:])
     return bool(match) and match.group(1) in _SENTENCE_STARTERS
+
+
+def _has_preceding_token(text, start):
+    """True when an abbreviation follows text on the same line or above it.
+
+    A company suffix cannot open a sentence or a chunk; requiring a preceding
+    token also keeps a suffix at the start of a bounded continuation from
+    becoming a tiny chunk of its own.
+    """
+    index = start
+    while index >= 0 and text[index].isspace():
+        index -= 1
+    return index >= 0
+
+
+def _follows_clock_value(text, start):
+    """True when only whitespace separates a clock mark from a numeral."""
+    index = start
+    while index >= 0 and text[index].isspace():
+        index -= 1
+    return index >= 0 and text[index].isdigit()
 
 
 def _is_terminal_acronym(text, dot_index, end):
