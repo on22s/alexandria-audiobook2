@@ -52,6 +52,8 @@ import utils  # inserts the repo root on sys.path for alexandria_alignment users
 from alexandria_alignment import (
     EPUB_XML_DECL_MAX_BYTES,
     EpubMarkupRefusal,
+    decode_epub_markup,
+    encode_epub_markup_as_utf8,
     get_epub_markup_refusal,
     html_hidden_handling_applies,
     is_html_hidden_attrs,
@@ -1229,6 +1231,32 @@ def _clone_atom(source, emitted_ids):
     return clone
 
 
+def _normalize_retained_xhtml(raw, path):
+    """Return retained XHTML bytes as UTF-8 with a matching declaration.
+
+    The builder preserves auxiliary XHTML (an image-only cover page, a
+    non-spine document, the navigation document) instead of rewriting it like
+    a narrated chapter. A retained resource whose declaration names a codec
+    Expat cannot stream (``shift_jis``, ``euc-jp``, ``gb18030``, ``big5``,
+    ``utf-7`` or UTF-16 spelled ``utf_16``) is tolerated by extraction,
+    but the built EPUB's XHTML validation re-parses
+    every manifest XHTML item with Expat and refused it (#2503). The shared
+    chapter decoder reads the same codecs as extraction and
+    :func:`encode_epub_markup_as_utf8` rewrites only the declaration, so
+    references, ids, namespaces, hidden attributes and markup are preserved.
+    Decode strictly so invalid bytes do not become replacement characters.
+    A member the decoder refuses keeps its original bytes; the output
+    validator then reports its existing malformed-XHTML refusal instead of
+    this copy changing the verification contract.
+    """
+    try:
+        return encode_epub_markup_as_utf8(
+            decode_epub_markup(raw, resource=path, errors='strict'),
+            preserve_declaration_limit=True)
+    except ValueError:
+        return raw
+
+
 def _get_retained_xml_limit():
     # Auxiliary XHTML/nav/NCX had no independent per-member limit on main.
     # Keep them bounded by the existing archive budget, without imposing
@@ -2224,6 +2252,7 @@ def validate_epub_readaloud(archive_bytes):
         if nav_root is None:
             raise ValueError("Built EPUB nav document is not an XHTML manifest item.")
         toc_links = 0
+        labelled_toc_entries = 0
         toc_found = False
         for el in nav_root.iter():
             if _local(el.tag) == 'nav' and (
@@ -2242,6 +2271,8 @@ def validate_epub_readaloud(archive_bytes):
                         if target not in names:
                             raise ValueError(f"Built EPUB nav link is unresolved: {href}")
                         toc_links += 1
+                        if ''.join(a.itertext()).strip():
+                            labelled_toc_entries += 1
         if not toc_found:
             raise ValueError("Built EPUB nav document has no epub:type toc nav element.")
         if not toc_links:
@@ -2374,7 +2405,8 @@ def validate_epub_readaloud(archive_bytes):
                 continue
             if cur[1] < prev[2]:
                 raise ValueError("Built EPUB SMIL clips overlap across documents.")
-        return {"smil_files": len(smil_paths), "files": len(names)}
+        return {"smil_files": len(smil_paths), "files": len(names),
+                "toc_links": toc_links, "labelled_toc_entries": labelled_toc_entries}
 
 
 def _fresh_id(by_id, base):
@@ -2848,7 +2880,6 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     # Nav: preserve an existing EPUB 3 nav; otherwise generate from NCX.
     nav_items = [item for item in manifest_el.findall(namespace + 'item')
                  if is_navigation_document(item.get('properties'))]
-    generated_toc_count = None
     if len(nav_items) == 0:
         points = get_ncx_points(
             retained_epub_bytes, manifest, opf_path)
@@ -2893,8 +2924,6 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
         ET.SubElement(manifest_el, namespace + 'item',
                       {'id': nav_id, 'href': _relative_to_opf(nav_path, base_dir),
                        'media-type': XHTML_MEDIA_TYPE, 'properties': 'nav'})
-        generated_toc_count = sum(1 for _ in html.iter()
-                                  if _local(_.tag) == 'a')
     elif len(nav_items) != 1:
         raise ValueError("Retained EPUB must declare exactly one nav item.")
     for record in smil_records:
@@ -2993,14 +3022,17 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 # Preserve the previous auxiliary-XHTML acceptance. The
                 # mapped-spine limit is separate; these copies remain under
                 # the archive-wide declared/decompressed byte budget.
-                output_members[info.filename] = _read_archive_member_bounded(
-                    source, info.filename, _get_retained_xml_limit(), member_index=member_index)
+                output_members[info.filename] = _normalize_retained_xhtml(
+                    _read_archive_member_bounded(
+                        source, info.filename, _get_retained_xml_limit(),
+                        member_index=member_index),
+                    info.filename)
             else:
                 # Non-XML assets are streamed at write time below, so a
                 # large member is never materialized in memory. No new
                 # asset-size cap is invented; bytes are preserved.
                 retained_stream.append(info.filename)
-    if generated_toc_count is None and len(nav_items) == 1:
+    if len(nav_items) == 1:
         nav_item_info = manifest.get(nav_items[0].get('id'))
         if nav_item_info and nav_item_info["path"] in output_members:
             output_members[nav_item_info["path"]] = _repair_recovered_nav_links(
@@ -3035,7 +3067,9 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                         source, out, name, cancel_check=cancel_check)
     epub_bytes = buffer.getvalue()
     validation = validate_epub_readaloud(epub_bytes)
-    toc_entries = generated_toc_count if generated_toc_count is not None else len(meta["toc"])
+    # Retained nav counts have always required labels. NCX conversion has
+    # counted every generated link, including unlabelled nested points.
+    toc_entries = validation["labelled_toc_entries" if nav_items else "toc_links"]
     report = {"source_sha256": hashlib.sha256(retained_epub_bytes).hexdigest(),
               "audio_sha256": hashlib.sha256(audio_bytes).hexdigest(),
               "audio_filename": audio_path_in_epub,
