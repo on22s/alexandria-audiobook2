@@ -6,6 +6,7 @@ import unicodedata
 import unittest
 
 from speaker_identity import (build_speaker_consistency_report,
+                              get_alias_identity_review_rows,
                               get_resolved_speaker_merge_map,
                               get_safe_alias_proposals,
                               get_saveable_alias_graph,
@@ -53,12 +54,13 @@ class SpeakerIdentityTests(unittest.TestCase):
         composed = "JOSÉ"
         decomposed = "JOSE\u0301"
         self.assertEqual(composed, resolve_speaker_label(decomposed, [composed]))
-        entries = [_entry(decomposed)]
+        self.assertEqual(composed, resolve_speaker_label("JOSE", [composed]))
+        self.assertEqual(composed, resolve_speaker_label("JOSÈ", [composed]))
+        entries = [_entry(decomposed), _entry("Jose")]
         original = copy.deepcopy(entries)
         result = stabilize_speaker_identities(entries, [composed])
-        self.assertEqual(composed, result["entries"][0]["speaker"])
+        self.assertEqual([composed, composed], [e["speaker"] for e in result["entries"]])
         self.assertEqual(original, entries)
-        self.assertIsNone(resolve_speaker_label("JOSÈ", [composed]))
         self.assertIsNone(resolve_speaker_label("ＪＯＳＥ", ["JOSE"]))
 
 
@@ -489,16 +491,15 @@ class CombiningMarkIdentityTests(unittest.TestCase):
             with self.subTest(first=first, second=second):
                 self.assertEqual(_identity_key(first), _identity_key(second))
 
-    def test_precomposed_greek_varia_is_left_as_main_had_it(self):
-        # `ὺ` (U+1F7A) is one letter, not a bare mark: NFC keeps it composed
-        # and the old key kept it too. Only the forms casefold actually
-        # decomposes (ΐ, ΰ, ᾶ, ῦ) fold to their base letter.
-        self.assertEqual("ὺ", _identity_key("ὺ"))
-        self.assertEqual("ὺ", _identity_key("υ\u0300"))
-        self.assertNotEqual(_identity_key("ὺ"), _identity_key("υ"))
+    def test_precomposed_greek_varia_folds_to_its_base_letter(self):
+        # Precomposed Greek accents decompose under NFD when the base is Greek,
+        # so `ὺ` (U+1F7A), `υ\u0300` and plain `υ` all share one key (#2378).
+        self.assertEqual("υ", _identity_key("ὺ"))
+        self.assertEqual("υ", _identity_key("υ\u0300"))
+        self.assertEqual(_identity_key("ὺ"), _identity_key("υ"))
 
     def test_controls_and_latin_keys_are_unchanged(self):
-        """Representative Latin keys stay as they were."""
+        """Representative keys keep their contract, with Latin accents folded."""
         expected = {
             "Ram": "ram", "Rama": "rama",
             "MR SMITH": "mrsmith", "MRS SMITH": "mrssmith",
@@ -506,20 +507,21 @@ class CombiningMarkIdentityTests(unittest.TestCase):
             "สมชาย": "สมชาย", "สมชย": "สมชย",
             "R UDEUS": "rudeus", "RuDeUs": "rudeus",
             "SUBARU'S": "subarus", "MR. SMITH": "mrsmith",
-            "Má": "má", "Ma": "ma",
+            "Má": "ma", "Ma": "ma",
         }
         for name, key in expected.items():
             with self.subTest(name=name):
                 self.assertEqual(key, _identity_key(name))
 
-    def test_latin_accents_match_across_composed_and_decomposed_forms(self):
+    def test_latin_accents_match_across_composed_decomposed_and_plain_forms(self):
         decomposed = "JOSE\u0301"
         self.assertEqual(_identity_key("JOSÉ"), _identity_key(decomposed))
+        self.assertEqual(_identity_key("JOSÉ"), _identity_key("JOSE"))
+        self.assertEqual("jose", _identity_key("José"))
         self.assertEqual(_identity_key("Nguyễn"), _identity_key("Nguye\u0302\u0303n"))
-        self.assertNotEqual(_identity_key("JOSÉ"), _identity_key("JOSE"))
+        self.assertEqual(_identity_key("Nguyễn"), _identity_key("Nguyen"))
         # Casefold decomposes ǰ into j plus a combining caron; that mark is
-        # not part of an abugida, so it folds away and matches plain j. NFC
-        # runs once, before casefold - it is not run again to recompose.
+        # not part of an abugida, so it folds away and matches plain j.
         self.assertEqual(_identity_key("ǰ"), _identity_key("J\u030C"))
         self.assertEqual(_identity_key("ǰ"), _identity_key("j"))
 
@@ -1272,6 +1274,809 @@ class AliasGraphAndProposalTests(unittest.TestCase):
                     existing_aliases={"A": "B"},
                 ),
             )
+
+
+class PrecomposedOptionalAccentTests(unittest.TestCase):
+    """#2378: precomposed accents fold ONLY on Latin, Greek and Cyrillic bases."""
+
+    def test_latin_greek_cyrillic_precomposed_accents_fold(self):
+        pairs = [
+            ("Latin acute", "José", "Jose"),
+            ("Latin decomposed", "Jose\u0301", "Jose"),
+            ("Latin tilde", "Aña", "Ana"),
+            ("Latin Spanish", "Sofía", "Sofia"),
+            ("Latin surname", "Martínez", "Martinez"),
+            ("Latin umlaut", "Müller", "Muller"),
+            ("Vietnamese stacked", "Nguyễn", "Nguyen"),
+            ("Vietnamese multi-mark", "Lệ", "Le"),
+            ("Vietnamese horn+tilde", "Thữ", "Thu"),
+            ("Greek tonos", "Αλέξης", "Αλεξης"),
+            ("Greek dialytika", "Μαΐου", "Μαιου"),
+            ("Greek dialytika only", "ϊ", "ι"),
+            ("Greek iota subscript", "ᾇ", "αι"),
+            ("Cyrillic yo", "Фёдор", "Федор"),
+            ("Cyrillic short i", "Дмитрий", "Дмитрии"),
+            ("Cyrillic yi", "Їжак", "Іжак"),
+        ]
+        for label, accented, plain in pairs:
+            with self.subTest(label=label):
+                self.assertEqual(_identity_key(accented), _identity_key(plain))
+
+    def test_other_scripts_and_distinct_base_letters_do_not_fold(self):
+        distinct_pairs = [
+            ("Katakana dakuten", "カ", "ガ"),
+            ("Katakana decomposed dakuten", "カ", "カ\u3099"),
+            ("Katakana handakuten", "ハ", "パ"),
+            ("Katakana dakuten vs handakuten", "バ", "パ"),
+            ("Hiragana dakuten", "か", "が"),
+            ("Hiragana handakuten", "は", "ぱ"),
+            ("Arabic alef hamza", "أحمد", "احمد"),
+            ("Arabic alef madda", "آدم", "ادم"),
+            ("Hangul syllables", "김", "감"),
+            ("Devanagari matra", "राम", "रमा"),
+            ("Thai vowel", "กิ", "ก"),
+            ("CJK", "夜", "風"),
+            ("Latin slashed o", "Søren", "Soren"),
+            ("Latin d with stroke", "Đorđe", "Dorde"),
+            ("Latin l with stroke", "Łukasz", "Lukasz"),
+            ("Turkish dotless i", "Irmak", "ırmak"),
+            ("Turkish dotless vs dotted", "ı", "i"),
+        ]
+        for label, first, second in distinct_pairs:
+            with self.subTest(label=label):
+                self.assertNotEqual(_identity_key(first), _identity_key(second))
+        # Decomposed and precomposed kana dakuten still compose to the same key.
+        self.assertEqual(_identity_key("ガ"), _identity_key("カ\u3099"))
+        # Dotted Turkish İ still folds with plain I/i (existing casefold fold).
+        self.assertEqual(_identity_key("İbrahim"), _identity_key("Ibrahim"))
+        # Non-composing marks keep folding as before.
+        self.assertEqual(_identity_key("q\u0301"), _identity_key("q"))
+
+    def test_saved_voice_config_keys_resolve_through_identity_indexed_lookups(self):
+        # Voice configs persist raw speaker labels (never _identity_key values).
+        # `resolve_speaker_label` is the identity-indexed helper a saved config
+        # key flows through; the render path `tts.get_resolved_speaker` is an
+        # exact dict lookup and stays exact (unchanged on this branch). So an
+        # old-format config keyed under "JOSÉ" resolves for every spelling
+        # here, while the renderer only finds the exact key it stores.
+        saved = json.loads(json.dumps({
+            "JOSÉ": {"type": "custom", "voice": "Ryan", "seed": "42"},
+            "NARRATOR": {"type": "custom", "voice": "Aiden", "seed": "1"},
+        }))
+        for query in ("JOSÉ", "José", "Jose", "Jose\u0301"):
+            with self.subTest(query=query):
+                resolved = resolve_speaker_label(query, saved.keys())
+                self.assertEqual("JOSÉ", resolved)
+                self.assertEqual("42", saved[resolved]["seed"])
+        out = stabilize_speaker_identities(
+            [_entry("José"), _entry("Jose"), _entry("Jose\u0301")],
+            established_speakers=list(saved.keys()),
+        )
+        self.assertEqual(["JOSÉ", "JOSÉ", "JOSÉ"],
+                         [entry["speaker"] for entry in out["entries"]])
+        # An old alias file mapping accented -> plain remains valid (no cycle).
+        old_aliases = json.loads(json.dumps({"JOSÉ": "JOSE"}))
+        self.assertEqual({"JOSÉ": "JOSE"}, get_validated_alias_graph(old_aliases))
+        self.assertEqual({"JOSÉ": "JOSE"}, get_resolved_speaker_merge_map(old_aliases))
+
+    def test_roster_pairs_main_already_collapsed_still_canonicalise(self):
+        # H1: a pair the accent fold NEWLY collapsed is reported but no longer
+        # stops main's canonicalisation. Case, punctuation and spacing pairs
+        # already shared a key on main and must keep canonicalising onto the
+        # first roster spelling, with no review row.
+        cases = [
+            (["ALICE", "Alice"], "alice", "ALICE"),
+            (["A-LICE", "ALICE"], "alice", "A-LICE"),
+            (["A LICE", "ALICE"], "a lice", "A LICE"),
+            (["Mrs Harville", "Mrs. Harville"], "mrs harville", "Mrs Harville"),
+        ]
+        for roster, entry, expected in cases:
+            with self.subTest(roster=roster):
+                out = stabilize_speaker_identities(
+                    [_entry(entry)], established_speakers=roster)
+                self.assertEqual([expected],
+                                 [row["speaker"] for row in out["entries"]])
+                self.assertEqual([], out["review"])
+
+    def test_accent_fold_roster_collision_canonicalises_as_main_and_is_reported(self):
+        # H1 + F1: JOSÉ/JOSE differ on main's key and only the accent fold joins
+        # them, so one review row reports the collision. The entry still takes
+        # the canonical of its own main-key group exactly as it did on main.
+        out = stabilize_speaker_identities(
+            [_entry("Jose")], established_speakers=["JOSÉ", "JOSE"])
+        self.assertEqual(["JOSE"], [row["speaker"] for row in out["entries"]])
+        self.assertEqual(1, len(out["changes"]))
+        self.assertEqual(1, len(out["review"]))
+        self.assertEqual("JOSE", out["review"][0]["speaker"])
+        self.assertEqual(["JOSÉ"],
+                         [cand["speaker"] for cand in out["review"][0]["candidates"]])
+
+    def test_mixed_roster_key_keeps_each_main_group_canonical(self):
+        # F1: a key holding both a pair main already collapsed (JOSE/Jose) and
+        # an accent-only spelling (JOSÉ) is grouped by main's key first, so the
+        # entry takes its own group's canonical and one row reports JOSÉ/JOSE.
+        roster = ["JOSÉ", "JOSE", "Jose"]
+        for entry, expected, report_speaker, candidates in (
+                ("jose", "JOSE", "JOSE", ["JOSÉ"]),
+                ("Jose", "JOSE", "JOSE", ["JOSÉ"]),
+                ("José", "JOSÉ", "JOSÉ", ["JOSE"])):
+            with self.subTest(entry=entry):
+                out = stabilize_speaker_identities(
+                    [_entry(entry)], established_speakers=roster)
+                self.assertEqual([expected],
+                                 [row["speaker"] for row in out["entries"]])
+                self.assertEqual(1, len(out["review"]))
+                self.assertEqual(report_speaker, out["review"][0]["speaker"])
+                self.assertEqual(candidates,
+                                 [cand["speaker"]
+                                  for cand in out["review"][0]["candidates"]])
+        # A spelling only the fold joins names no main-key group: it keeps its
+        # own spelling and is still reported instead of silently rewritten.
+        joined = "JOSÊ"
+        out = stabilize_speaker_identities(
+            [_entry(joined)], established_speakers=roster)
+        self.assertEqual([joined], [row["speaker"] for row in out["entries"]])
+        self.assertEqual(1, len(out["review"]))
+        self.assertEqual(["JOSE", "JOSÉ"],
+                         [cand["speaker"] for cand in out["review"][0]["candidates"]])
+
+    def test_vietnamese_optional_accents_fold_as_documented(self):
+        # N3: the limits name the common Vietnamese merges users will hit.
+        for accented, plain in (("Lê", "Le"), ("Trần", "Tran"),
+                                ("Đặng", "Đang"), ("Nguyễn", "Nguyen")):
+            with self.subTest(accented=accented):
+                self.assertEqual(_identity_key(accented), _identity_key(plain))
+        # Đ/đ is a base letter with a stroke, not an optional accent.
+        self.assertNotEqual(_identity_key("Đặng"), _identity_key("Dang"))
+
+    def test_resolve_speaker_label_matches_main_when_a_main_key_match_exists(self):
+        # B1: main's pre-#2378 key answers first. For a fold-only pair the two
+        # main keys differ, so the query keeps its own spelling, exactly as
+        # main did; for a pair main already collapsed, the sorted-first
+        # spelling main chose still wins.
+        self.assertEqual("JOSÉ", resolve_speaker_label("JOSÉ", ["JOSÉ", "JOSE"]))
+        self.assertEqual("JOSE", resolve_speaker_label("JOSE", ["JOSÉ", "JOSE"]))
+        self.assertEqual("JOSE", resolve_speaker_label("Jose", ["JOSÉ", "JOSE"]))
+        self.assertEqual("JOSÉ", resolve_speaker_label("JOSÉ", ["JOSE", "JOSÉ"]))
+        self.assertEqual("JOSÉ", resolve_speaker_label("Jose\u0301", ["JOSE", "JOSÉ"]))
+        self.assertEqual("ALICE", resolve_speaker_label("Alice", ["ALICE", "Alice"]))
+        self.assertEqual("ALICE", resolve_speaker_label("alice", ["ALICE", "Alice"]))
+        # No main-key match and no fold match stays None.
+        self.assertIsNone(resolve_speaker_label("NOBODY", ["JOSÉ", "JOSE"]))
+        # An empty label never resolves onto a punctuation-only label whose
+        # identity key is also empty.
+        self.assertIsNone(resolve_speaker_label("", ["-", "ALICE"]))
+
+    def test_old_alias_chain_across_the_fold_stays_readable_and_is_reported(self):
+        # L2: main read {"JOSÉ": "JOSE", "JOSE": "ALICE"} as one chain to
+        # ALICE. Keep that graph and report the redundant fold edge as a row.
+        legacy = {"JOSÉ": "JOSE", "JOSE": "ALICE"}
+        self.assertEqual(legacy, get_validated_alias_graph(legacy))
+        self.assertEqual({"JOSÉ": "ALICE", "JOSE": "ALICE"},
+                         get_resolved_speaker_merge_map(legacy))
+        self.assertEqual([{"variants": ["JOSE", "JOSÉ"],
+                           "targets": {"JOSE": "ALICE", "JOSÉ": "JOSE"}}],
+                         get_alias_identity_review_rows(legacy))
+        # Two different identities under one folded key are now refused (main
+        # had two keys here and accepted it); `{"A": "B", "a": "C"}` is main's
+        # own refusal and stays.
+        with self.assertRaises(ValueError):
+            get_validated_alias_graph({"JOSÉ": "ALICE", "JOSE": "BOB"})
+        with self.assertRaises(ValueError):
+            get_validated_alias_map({"A": "B", "a": "C"})
+        # A registry with no fold collision reports no rows.
+        self.assertEqual([], get_alias_identity_review_rows({"ALICE": "ALICIA"}))
+
+    def test_alias_two_cycle_across_the_fold_still_raises(self):
+        # F3: main raised a cycle for {"JOSÉ": "JOSE", "JOSE": "JOSÉ"}. The
+        # graph is traversed on main's key, so the fold cannot turn the loop
+        # into a self-edge or hide it.
+        cycle = {"JOSÉ": "JOSE", "JOSE": "JOSÉ"}
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            get_validated_alias_graph(cycle)
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            get_saveable_alias_graph(cycle)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual({}, get_resolved_speaker_merge_map(cycle))
+
+    def test_merge_map_follows_main_key_chain_across_the_fold(self):
+        # F3: the flattening traversal uses the same main-key identity, so a
+        # legacy chain through an accented spelling still reaches ALICE exactly
+        # as on main. A new-key index would stop at JOSÉ.
+        legacy = {"JOSÉ": "ALICE", "JOSE": "JOSÉ"}
+        self.assertEqual(legacy, get_validated_alias_graph(legacy))
+        self.assertEqual({"JOSÉ": "ALICE", "JOSE": "ALICE"},
+                         get_resolved_speaker_merge_map(legacy))
+
+    def test_alias_target_stops_a_fold_only_hop(self):
+        # r6 B2: `JOSÉ` is a target spelling, so main's key finds it and the
+        # fold must not move it onto the source `JOSE`'s edge. AL stays on
+        # JOSÉ; only JOSE reaches BOB, exactly as on main.
+        registry = {"AL": "JOSÉ", "JOSE": "BOB"}
+        self.assertEqual(registry, get_validated_alias_graph(registry))
+        self.assertEqual(registry, get_resolved_speaker_merge_map(registry))
+        mirror = {"AL": "JOSE", "JOSÉ": "BOB"}
+        self.assertEqual(mirror, get_resolved_speaker_merge_map(mirror))
+
+    def test_graph_refused_cycle_stops_like_main(self):
+        # rev5 N3: the helper is also called with an unvalidated registry in
+        # tests. Its cycle stop is main's (a main key that comes round again),
+        # so the terminal is ALICE, exactly as main, not the intermediate
+        # spelling a label-level stop returned.
+        from pass_quality import _resolve_alias_canonical
+        self.assertEqual(
+            "ALICE",
+            _resolve_alias_canonical(
+                "Alice", {"Alice": "Элла", "Элла": "ALICE"}))
+
+    def test_alias_review_reports_a_target_source_fold_collision(self):
+        # r6 B2: validation passes a target/source fold collision without
+        # moving either name, so the review row is the only report. The
+        # "two distinct targets" filter still keeps a shared target silent.
+        self.assertEqual(
+            [{"variants": ["JOSE", "JOSÉ"],
+              "targets": {"JOSE": "BOB", "JOSÉ": "JOSÉ"}}],
+            get_alias_identity_review_rows({"AL": "JOSÉ", "JOSE": "BOB"}))
+        self.assertEqual(
+            [{"variants": ["JOSE", "JOSÉ"],
+              "targets": {"JOSE": "JOSE", "JOSÉ": "BOB"}}],
+            get_alias_identity_review_rows({"AL": "JOSE", "JOSÉ": "BOB"}))
+        self.assertEqual(
+            [], get_alias_identity_review_rows({"JOSÉ": "ALICE", "JOSE": "ALICE"}))
+
+    def test_cast_canonical_stops_a_fold_only_alias_edge(self):
+        # r6 B1: `JOSE` is an exact cast canonical, so main's key finds it in
+        # the known set and the alias edge {"JOSÉ": "ANNA"} is not followed.
+        # Without the cast the same registry is the allowed fold-only link.
+        from pass_quality import _resolve_alias_canonical
+        from speaker_identity import get_alias_resolution_index
+        aliases = {"JOSÉ": "ANNA"}
+        index = get_alias_resolution_index(aliases, {"ANNA", "JOSE"})
+        self.assertEqual("JOSE", _resolve_alias_canonical("JOSE", aliases, index))
+        self.assertEqual("ANNA", _resolve_alias_canonical("JOSÉ", aliases, index))
+        self.assertEqual("ANNA", _resolve_alias_canonical("JOSE", aliases))
+        # The known-name set alone is enough for the helper to build the same
+        # index; dropping it reintroduces the fold-only hop (r6 mutant).
+        self.assertEqual(
+            "JOSE",
+            _resolve_alias_canonical("JOSE", aliases,
+                                     known_names={"ANNA", "JOSE"}))
+
+    def test_alias_index_target_stops_a_fold_only_hop_without_a_cast(self):
+        # The same decision without a cast: the registry's own target spelling
+        # is a known name, so the mirror registry does not move it either.
+        from pass_quality import _resolve_alias_canonical
+        from speaker_identity import get_alias_resolution_index
+        aliases = {"AL": "JOSÉ", "JOSE": "BOB"}
+        index = get_alias_resolution_index(aliases)
+        self.assertEqual(["JOSÉ", "JOSÉ", "BOB"],
+                         [_resolve_alias_canonical(name, aliases, index)
+                          for name in ("AL", "JOSÉ", "JOSE")])
+
+    def test_colliding_roster_entries_canonicalise_as_main_and_report_once(self):
+        # F1: two entries that fold to one key are each rewritten onto the
+        # canonical of their own main-key group, exactly as on main, while one
+        # review record for the colliding key still reports the fold.
+        entries = [_entry("Jose"), _entry("José")]
+        out = stabilize_speaker_identities(entries, established_speakers=["JOSÉ", "JOSE"])
+        self.assertEqual(["JOSE", "JOSÉ"],
+                         [entry["speaker"] for entry in out["entries"]])
+        self.assertEqual(2, len(out["changes"]))
+        self.assertEqual(1, len(out["review"]))
+        self.assertEqual(1, out["review"][0]["entry_number"])
+        self.assertEqual("JOSE", out["review"][0]["speaker"])
+        self.assertEqual(["JOSÉ"],
+                         [cand["speaker"] for cand in out["review"][0]["candidates"]])
+        self.assertEqual(1.0, out["review"][0]["candidates"][0]["similarity"])
+
+        exact_entries = [_entry("JOSE"), _entry("JOSÉ")]
+        exact_out = stabilize_speaker_identities(
+            exact_entries, established_speakers=["JOSÉ", "JOSE"])
+        self.assertEqual(["JOSE", "JOSÉ"],
+                         [entry["speaker"] for entry in exact_out["entries"]])
+        self.assertEqual([], exact_out["changes"])
+        self.assertEqual(1, len(exact_out["review"]))
+        self.assertEqual("JOSE", exact_out["review"][0]["speaker"])
+        self.assertEqual(["JOSÉ"],
+                         [c["speaker"] for c in exact_out["review"][0]["candidates"]])
+
+        # Conflicting alias registry targets fail loud with ValueError.
+        with self.assertRaises(ValueError):
+            get_validated_alias_map({"JOSÉ": "ALICE", "JOSE": "BOB"})
+
+        # Tag proofs resolve the tag by main's key first, so the colliding
+        # roster still answers main's label instead of dropping the proof
+        # (#2464 F1). The quotation text must match the source for a proof.
+        from pass_quality import get_attribution_tag_proofs
+        proofs, _ = get_attribution_tag_proofs(
+            [{"type": "SPOKEN", "text": "Hello."}],
+            '\u201cHello.\u201d said Jose.',
+            established_names={"JOSÉ", "JOSE"},
+        )
+        self.assertEqual({"JOSE"}, {proof["speaker"] for proof in proofs.values()})
+
+
+class FoldPairResolutionAndZwjNameTests(unittest.TestCase):
+    """#2464 B1/B2: shared resolution order and byte-identical ZWJ names."""
+
+    ROSTER = ["JOSE", "JOSÉ", "ALICE"]
+
+    # Real spellings: the ZWJ is orthographic, not decoration.
+    ZWJ_NAMES = (
+        "\u0dc1\u0dca\u200d\u0dbb\u0dd3 \u0dbd\u0d82\u0d9a\u0dcf",  # Sinhala
+        "\u0d05\u0d35\u0d28\u0d4d\u200d",                          # Malayalam
+        "\u0915\u094d\u200d\u0937",                                # Devanagari
+    )
+
+    def test_safe_alias_proposals_keep_a_fold_pair_in_both_directions(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                {"JOSE": "JOSÉ"},
+                get_safe_alias_proposals([{"JOSE": "JOSÉ"}], self.ROSTER))
+            self.assertEqual(
+                {"JOSÉ": "JOSE"},
+                get_safe_alias_proposals([{"JOSÉ": "JOSE"}], self.ROSTER))
+
+    def test_parse_alias_response_keeps_a_fold_pair_in_both_directions(self):
+        import find_nicknames
+        with contextlib.redirect_stdout(io.StringIO()):
+            for alias, canonical in (("JOSE", "JOSÉ"), ("JOSÉ", "JOSE")):
+                with self.subTest(alias=alias, canonical=canonical):
+                    aliases, evidence = find_nicknames._parse_alias_response(
+                        json.dumps({"aliases": {alias: canonical}}), self.ROSTER)
+                    self.assertEqual({alias: canonical}, aliases)
+                    self.assertEqual({}, evidence)
+
+    def test_review_dedupe_merges_a_fold_pair_in_both_directions(self):
+        from unittest import mock
+        import review_script
+        for index, alias, canonical in (
+                (0, "JOSÉ", "JOSE"), (1, "JOSE", "JOSÉ")):
+            with self.subTest(alias=alias, canonical=canonical):
+                entries = [{"speaker": "JOSÉ", "text": "Hello there, friend."},
+                           {"speaker": "JOSE", "text": "Good morning to you."},
+                           {"speaker": "ALICE", "text": "Hi."}]
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        mock.patch.object(review_script, "call_llm_for_object",
+                                          return_value={alias: canonical}):
+                    mapping, renamed, changes = review_script.dedupe_speakers(
+                        None, "CPU stand-in", entries)
+                self.assertEqual({alias: canonical}, mapping)
+                self.assertEqual(1, renamed)
+                self.assertEqual([(index, "speaker", canonical)], changes)
+
+    def test_label_index_lookup_uses_main_key_first(self):
+        # F2: the index's own lookup is the one resolution order, so a direct
+        # consumer answers like `resolve_speaker_label` and main.
+        from speaker_identity import get_speaker_label_index
+        index = get_speaker_label_index(["JOSÉ", "JOSE"])
+        self.assertEqual(1, len(index))
+        self.assertEqual(["jose"], list(index))
+        self.assertEqual("JOSÉ", index["JOSÉ"])
+        self.assertEqual("JOSÉ", index.get("JOSÉ"))
+        self.assertEqual("JOSE", index["JOSE"])
+        self.assertEqual("JOSE", index.get("JOSE"))
+        self.assertIsNone(index.resolve("NOBODY"))
+        self.assertIsNone(index.get("NOBODY"))
+        self.assertNotIn("NOBODY", index)
+        self.assertIn("JOSÉ", index)
+        self.assertIn("JOSE", index)
+        # Iteration still yields one folded-key group with the sorted-first
+        # label, for callers that group rather than resolve.
+        self.assertEqual(["JOSE"], list(index.values()))
+        case_pair = get_speaker_label_index(["ALICE", "Alice"])
+        self.assertEqual("ALICE", case_pair["Alice"])
+        # N2: iteration and lookup are different views, deliberately. A group's
+        # value may be a different spelling from the one main's key chooses.
+        mixed = get_speaker_label_index(["JOSÉ", "Jose"])
+        self.assertEqual([("jose", "JOSÉ")], list(mixed.items()))
+        self.assertEqual("Jose", mixed["jose"])
+        self.assertEqual("JOSÉ", mixed["JOSÉ"])
+
+    def test_every_category_cf_code_point_counts_as_invisible(self):
+        # E: Cf is derived from the running Unicode at first use, not pinned to
+        # the interpreter the list was written on. Scan every code point so a
+        # future Cf addition cannot leave a silent-only "name" visible.
+        import unicodedata
+        from speaker_identity import (
+            _get_cf_speaker_codepoints, _is_invisible_speaker_character,
+            get_normalized_speaker_label)
+        cf = [codepoint for codepoint in range(0x110000)
+              if unicodedata.category(chr(codepoint)) == "Cf"]
+        self.assertTrue(cf)
+        self.assertEqual(frozenset(cf), _get_cf_speaker_codepoints())
+        for codepoint in cf:
+            with self.subTest(codepoint=hex(codepoint)):
+                self.assertTrue(_is_invisible_speaker_character(chr(codepoint)))
+                self.assertEqual("", get_normalized_speaker_label(chr(codepoint)))
+
+    def test_normalization_stabilize_and_voice_lookup_preserve_zwj_names(self):
+        from silent_word_characters import remove_silent_word_characters
+        import tts
+        from speaker_identity import get_normalized_speaker_label
+        for label in self.ZWJ_NAMES:
+            with self.subTest(label=label):
+                # B2: main's exact formula, byte for byte, ZWJ included.
+                main_normalized = " ".join(
+                    remove_silent_word_characters(label).split())
+                self.assertEqual(main_normalized,
+                                 get_normalized_speaker_label(label))
+                self.assertEqual(label, get_normalized_speaker_label(label))
+                self.assertIn("\u200d", get_normalized_speaker_label(label))
+                out = stabilize_speaker_identities([_entry(label)], [])
+                self.assertEqual([label],
+                                 [e["speaker"] for e in out["entries"]])
+                self.assertEqual([], out["changes"])
+                self.assertEqual([label], out["speakers"])
+                # The renderer is an exact lookup, so the stored key must match.
+                config = {label: {"type": "custom", "voice": "v"}}
+                self.assertEqual(label, tts.get_resolved_speaker(label, config))
+                self.assertIn(label, config)
+
+    def test_zwsp_inside_a_name_is_kept_not_turned_into_a_space(self):
+        from speaker_identity import get_normalized_speaker_label
+        self.assertEqual("Ali\u200bBaba", get_normalized_speaker_label("Ali\u200bBaba"))
+        out = stabilize_speaker_identities([_entry("Ali\u200bBaba")], [])
+        self.assertEqual(["Ali\u200bBaba"], [e["speaker"] for e in out["entries"]])
+        self.assertEqual([], out["changes"])
+
+    def test_main_key_alias_conflict_is_still_refused(self):
+        # L1: main refused two targets for one main key; the fold must not
+        # soften it (`{"JOSE": "ALICE", "jose": "JOSE"}`).
+        with self.assertRaisesRegex(
+                ValueError, "conflicting normalized targets for 'jose'"):
+            get_validated_alias_map({"JOSE": "ALICE", "jose": "JOSE"})
+        with self.assertRaises(ValueError):
+            get_validated_alias_map({"A": "B", "a": "C"})
+
+    def test_three_way_fold_registry_main_refused_is_still_refused(self):
+        # L2: main raised for 'jose' here; the fold must not accept it.
+        with self.assertRaisesRegex(
+                ValueError, "conflicting normalized targets for 'jose'"):
+            get_validated_alias_map(
+                {"JOSE": "ALICE", "jose": "JOSÉ", "JOSÉ": "ALICE"})
+        # The decided legacy chain still reads, and two different targets for
+        # one folded identity are now refused (not main's refusal).
+        self.assertEqual({"JOSÉ": "JOSE", "JOSE": "ALICE"},
+                         get_validated_alias_map({"JOSÉ": "JOSE", "JOSE": "ALICE"}))
+        with self.assertRaises(ValueError):
+            get_validated_alias_map({"JOSÉ": "ALICE", "JOSE": "BOB"})
+
+
+    def test_proposal_guard_refuses_only_the_folds_own_links(self):
+        # B3 (#2464 r7): the human-key guard refuses an automatic alias the fold
+        # made (`JOSE -> JOSÉ` against a human `JOSÉ` source), so the persona
+        # path designs JOSE. A proposal main's own key already made
+        # (`Jose -> JOSE`) is not refused because an unrelated human root
+        # (`Josè`) happens to fold onto it.
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual({}, get_safe_alias_proposals(
+                [{"JOSE": "JOSÉ"}], ["ANNA", "JOSÉ", "JOSE"],
+                {"JOSÉ": "ANNA"}))
+            self.assertEqual({"Jose": "JOSE"}, get_safe_alias_proposals(
+                [{"Jose": "JOSE"}], ["JOSE", "Josè", "Sofía", "AL"],
+                {"Sofía": "Josè"}))
+            # The human root is still protected when the proposal is not a
+            # main-key pair.
+            self.assertEqual({}, get_safe_alias_proposals(
+                [{"B": "C"}], ["B", "C"], {"A": "B"}))
+
+    def test_conflicting_fold_proposals_do_not_refuse_the_whole_run(self):
+        # Two fold-equal spellings may reach the automatic proposal map with
+        # two targets (a script with JOSÈ, Jose and Josè). The saved registry's
+        # conflict rule must not abort persona generation; the guard keeps the
+        # main-key proposal and drops the other.
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual({"Jose": "JOSE"}, get_safe_alias_proposals(
+                [{"Jose": "JOSE", "JOSÈ": "JOSE", "Josè": "JOSÈ"}],
+                ["JOSE", "JOSÈ", "Josè", "MARÍA"]))
+            # A shape error is still a shape error.
+            for bad in ([], "BOB", {"JOSE": None}, {"JOSE": ""},
+                        {"JOSE": "ALICE", " JOSE ": "BOB"}):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    get_safe_alias_proposals([bad], ["JOSE"])
+
+
+    def test_a_main_key_proposal_wins_over_a_fold_only_one_in_either_order(self):
+        # `Jose -> JOSE` is main's own key link; `JOSÉ -> JOSE` is the fold's.
+        # When both propose the same character, the main-key proposal wins
+        # regardless of arrival order, so the alias lands on the spelling the
+        # script actually used (#2464 r7 B3).
+        with contextlib.redirect_stdout(io.StringIO()):
+            for mapping in ({"JOS\u00c9": "JOSE", "Jose": "JOSE"},
+                            {"Jose": "JOSE", "JOS\u00c9": "JOSE"}):
+                with self.subTest(mapping=mapping):
+                    self.assertEqual({"Jose": "JOSE"}, get_safe_alias_proposals(
+                        [mapping], ["JOSE", "JOS\u00c9", "Jose"]))
+
+    def test_a_main_key_proposal_onto_a_human_source_is_refused(self):
+        # Main's own guard: a spelling a human decision already covers may not
+        # be re-decided by an automatic proposal, even when the fold adds
+        # nothing. This is kept from main (#2464 r7 B3, Rule 9).
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual({}, get_safe_alias_proposals(
+                [{"ALICE": "alice"}], ["ALICE", "alice"], {"ALICE": "BOB"}))
+            self.assertEqual({}, get_safe_alias_proposals(
+                [{"ALICE": "BOB"}], ["ALICE", "BOB"], {"ALICE": "BOB"}))
+
+
+class SilentLabelSiteBranchTests(unittest.TestCase):
+    """One discriminating test per routed #2408 site the gate flagged (L1)."""
+
+    def test_cast_alias_filter_drops_a_silent_only_alias(self):
+        from three_pass_generate import get_cast_from_data
+        cast = get_cast_from_data([
+            {"name": "ALICE", "aliases": ["\u200b", "ALLY"]},
+            {"name": "BOB", "aliases": []},
+        ])
+        self.assertEqual(["ALLY"], cast["alias_groups"][0][1:])
+        self.assertEqual({"ALLY": "ALICE"}, cast["alias_to_name"])
+        # A silent-only canonical name is still a bad entry.
+        with self.assertRaises(ValueError):
+            get_cast_from_data([{"name": "\u200b", "aliases": []}])
+
+    def test_review_dedupe_drops_a_silent_only_alias_target(self):
+        from unittest import mock
+        import review_script
+        entries = [{"speaker": "ALICE", "text": "Hello."},
+                   {"speaker": "BOB", "text": "Hi."}]
+        with contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(review_script, "call_llm_for_object",
+                                  return_value={"ALICE": "\u200b"}):
+            mapping, renamed, changes = review_script.dedupe_speakers(
+                None, "CPU stand-in", entries)
+        self.assertEqual({}, mapping)
+        self.assertEqual(0, renamed)
+        self.assertEqual([], changes)
+
+    def test_speaker_samples_drop_a_silent_only_speaker(self):
+        import review_script
+        samples = review_script._collect_speaker_samples([
+            {"speaker": "\u200b", "text": "Hidden."},
+            {"speaker": "ALICE", "text": "Hello."},
+        ])
+        self.assertEqual(["ALICE"], list(samples))
+
+    def test_traits_timeline_and_established_traits_drop_silent_speakers(self):
+        import speaker_traits
+        entries = [
+            {"speaker": "\u200b", "speaker_gender": "female",
+             "speaker_age_group": "adult"},
+        ] * 10 + [
+            {"speaker": "\u200b", "speaker_gender": "male",
+             "speaker_age_group": "adult"},
+        ] * 10 + [
+            {"speaker": "ALICE", "speaker_gender": "female",
+             "speaker_age_group": "adult"},
+        ]
+        # Ten lines of one state then ten of another is a settled change for a
+        # real speaker, so a silent-only speaker would surface here if the
+        # routed filter were the old `.strip()`.
+        self.assertEqual({}, speaker_traits.get_state_timeline(entries))
+        self.assertEqual({"ALICE": "female, adult"},
+                         speaker_traits.get_established_traits(entries))
+
+    def test_dialogue_spans_speaker_labels_ignores_silent_names(self):
+        # Equivalence note: the regex capture must start with a visible word
+        # character, so a captured label is never silent-only. This pins the
+        # routed filter with a name that `.strip()` would have kept.
+        import dialogue_spans
+        source = "\u200b \u201cOne.\u201d \u200b \u201cTwo.\u201d \u200b \u201cThree.\u201d"
+        self.assertEqual([], dialogue_spans.speaker_labels(
+            source, minimum_repeats=1, speaker_names=["\u200b"]))
+
+    def test_tag_characters_and_arabic_number_signs_count_as_empty(self):
+        from speaker_identity import get_normalized_speaker_label
+        for label in ("\U000e0041", "\U000e0054\U000e0041\U000e0047",
+                      "\u0600", "\u0605", "\u06dd"):
+            with self.subTest(label=repr(label)):
+                self.assertEqual("", get_normalized_speaker_label(label))
+                with self.assertRaises(ValueError):
+                    get_validated_alias_map({label: "ALICE"})
+
+    def test_invisible_characters_split_by_spaces_count_as_empty(self):
+        # N1: the body promises "invisible or whitespace", and the key already
+        # says empty; the normalizer must agree.
+        from speaker_identity import get_normalized_speaker_label
+        for label in ("\ufe0f \ufe0f", "\u200b \u200b", "\u034f\u200b \u2060"):
+            with self.subTest(label=repr(label)):
+                self.assertEqual("", get_normalized_speaker_label(label))
+                self.assertEqual("", _identity_key(label))
+
+    def test_voice_asset_summary_treats_a_silent_only_alias_as_no_alias(self):
+        # N5: the voices API now uses the runtime's own alias decision.
+        from routers import voices as voices_router
+        self.assertIsNone(
+            voices_router._voice_asset_summary({"alias_of": "\u00ad"})["alias_of"])
+        self.assertEqual(
+            "ALICE",
+            voices_router._voice_asset_summary({"alias_of": "ALICE"})["alias_of"])
+
+
+class UnifiedSpeakerEmptinessTests(unittest.TestCase):
+    """#2408: every speaker-emptiness check routes through get_normalized_speaker_label."""
+
+    EMPTY_LABELS = ("\u00ad", "\u200b", "\u200d", "\u2060", " \u00ad \u200b \u200d ", "   ")
+
+    def test_normalized_speaker_label_and_alias_map_reject_silent_only_labels(self):
+        from speaker_identity import get_normalized_speaker_label
+        for label in self.EMPTY_LABELS:
+            with self.subTest(label=repr(label)):
+                self.assertEqual("", get_normalized_speaker_label(label))
+                with self.assertRaises(ValueError):
+                    get_validated_alias_map({label: "ALICE"})
+                with self.assertRaises(ValueError):
+                    get_validated_alias_map({"ALICE": label})
+                out = stabilize_speaker_identities(
+                    [_entry(label)], established_speakers=[label, "ALICE"])
+                self.assertEqual(["ALICE"], out["speakers"])
+        self.assertEqual("ALICE\u200bBOB", get_normalized_speaker_label("ALICE\u200bBOB"))
+
+    def test_format_character_only_labels_count_as_empty(self):
+        # N2: Unicode category Cf is a display hint, never a name. ZWNJ, BOM,
+        # bidi controls and the other default-ignorables take the same
+        # emptiness answer as whitespace, so they cannot be a speaker or a key.
+        from speaker_identity import get_normalized_speaker_label
+        labels = ("\u200c", "\ufeff", "\u200e", "\u200f", "\u202a", "\u202e",
+                  "\u2066", "\u2069", "\u180e", "\u2062", "\u2063",
+                  "\u200c\ufeff\u200e")
+        for label in labels:
+            with self.subTest(label=repr(label)):
+                self.assertEqual("", get_normalized_speaker_label(label))
+                with self.assertRaises(ValueError):
+                    get_validated_alias_map({label: "ALICE"})
+                with self.assertRaises(ValueError):
+                    get_validated_alias_map({"ALICE": label})
+        # A format character inside a real name stays part of that name.
+        self.assertEqual("A\u200cB", get_normalized_speaker_label("A\u200cB"))
+        self.assertEqual("ALICE\ufeffBOB", get_normalized_speaker_label("ALICE\ufeffBOB"))
+        # The empty-key roster label no longer captures a punctuation-only line.
+        out = stabilize_speaker_identities(
+            [_entry("-")], established_speakers=["\u200c"])
+        self.assertEqual(["-"], [row["speaker"] for row in out["entries"]])
+        self.assertEqual([], out["changes"])
+
+    def test_default_ignorable_mn_labels_count_as_empty(self):
+        # F4: VS16 and CGJ are category Mn, not Cf, but they render as nothing
+        # and are Default_Ignorable. The one shared set makes them empty exactly
+        # like whitespace and Cf, so they can neither name a speaker nor capture
+        # a punctuation-only line.
+        from speaker_identity import get_normalized_speaker_label
+        labels = ("\ufe0f", "\u034f", "\ufe0f\u034f", "\u180b", "\u180f",
+                  "\u115f", "\u3164", "\ufe00", " \ufe0f\u034f ",
+                  "\U000e0100", "\u17b4")
+        for label in labels:
+            with self.subTest(label=repr(label)):
+                self.assertEqual("", get_normalized_speaker_label(label))
+                with self.assertRaises(ValueError):
+                    get_validated_alias_map({label: "ALICE"})
+                with self.assertRaises(ValueError):
+                    get_validated_alias_map({"ALICE": label})
+        # Punctuation is a visible label, not an invisible name.
+        self.assertEqual("-", get_normalized_speaker_label("-"))
+        self.assertEqual("...", get_normalized_speaker_label("..."))
+        # An invisible character inside a real name stays part of that name.
+        self.assertEqual("A\ufe0fB", get_normalized_speaker_label("A\ufe0fB"))
+        # The invisible-only roster label can no longer capture "-".
+        for label in ("\ufe0f", "\u034f"):
+            with self.subTest(roster=repr(label)):
+                out = stabilize_speaker_identities(
+                    [_entry("-")], established_speakers=[label])
+                self.assertEqual(["-"], [row["speaker"] for row in out["entries"]])
+                self.assertEqual([], out["changes"])
+
+    def test_core_line_counts_and_known_labels_ignore_silent_only_speakers(self):
+        import core
+        for label in self.EMPTY_LABELS:
+            with self.subTest(label=repr(label)):
+                counts = core.get_script_line_counts([
+                    {"speaker": label, "text": "Spoken line."},
+                    {"speaker": "ALICE", "text": "Hello."},
+                ])
+                self.assertEqual({"ALICE": 1}, counts)
+                self.assertEqual(["ALICE"], core.add_known_label(["ALICE", label], label))
+
+    def test_speaker_review_and_benchmark_validation_reject_silent_only_speakers(self):
+        import benchmark_validation
+        import speaker_review
+        for label in self.EMPTY_LABELS:
+            with self.subTest(label=repr(label)):
+                with self.assertRaises(ValueError):
+                    speaker_review.validate_entries(
+                        [{"type": "SPOKEN", "text": "Hello.", "speaker": label}],
+                        labelled=True,
+                    )
+                with self.assertRaises(ValueError):
+                    benchmark_validation.validate_persona_speakers([label])
+        speaker_review.validate_entries(
+            [{"type": "SPOKEN", "text": "Hello.", "speaker": "ALICE"}], labelled=True)
+        benchmark_validation.validate_persona_speakers(["ALICE"])
+
+    def test_review_script_validators_and_samples_reject_silent_only_speakers(self):
+        import review_script
+        batch = [{"speaker": "ALICE", "text": "Hello.", "instruct": "Calm."}]
+        for label in self.EMPTY_LABELS:
+            with self.subTest(label=repr(label)):
+                _, report = review_script.get_review_label_binding(
+                    batch, [{"n": 0, "speaker": label, "instruct": "Calm."}])
+                self.assertFalse(report["passed"])
+                self.assertIn("review_label_value",
+                              [f["code"] for f in report["findings"]])
+                field_report = review_script.get_review_field_report(
+                    [{"speaker": label, "text": "Hello.", "instruct": "Calm."}])
+                self.assertFalse(field_report["passed"])
+                self.assertIn("invalid_field",
+                              [f["code"] for f in field_report["findings"]])
+                samples = review_script._collect_speaker_samples([
+                    {"speaker": label, "text": "Hidden."},
+                    {"speaker": "ALICE", "text": "Hello."},
+                ])
+                self.assertEqual(["ALICE"], list(samples.keys()))
+
+    def test_extra_discovered_speaker_emptiness_sites_use_shared_rule(self):
+        import attribution_accuracy
+        import cast_list
+        import dialogue_spans
+        import find_nicknames
+        import speaker_repair
+        import speaker_traits
+        import tts
+
+        for label in self.EMPTY_LABELS:
+            with self.subTest(label=repr(label)):
+                with self.assertRaises(ValueError):
+                    speaker_repair.apply_speaker_selections(
+                        [{"speaker": "ALICE", "text": "Hello."}],
+                        [{"entry_number": 1, "expected_speaker": "ALICE",
+                          "new_speaker": label}],
+                    )
+                with self.assertRaises(ValueError):
+                    attribution_accuracy.validate_gold_entry(
+                        {"id": "g1", "entry_index": 0, "line": "Hello.",
+                         "expected_speaker": label}, 0)
+                with self.assertRaises(ValueError):
+                    cast_list.parse_cast_list(json.dumps([{"name": label, "aliases": []}]))
+                parsed = cast_list.parse_cast_list(
+                    json.dumps([{"name": "ALICE", "aliases": [label, "ALLY"]}]))
+                self.assertEqual(["ALLY"], parsed[0]["aliases"])
+                speakers, samples, _ = find_nicknames.collect_context([
+                    {"speaker": label, "text": "Hidden."},
+                    {"speaker": "ALICE", "text": "Hello."},
+                ])
+                self.assertEqual(["ALICE"], speakers)
+                self.assertEqual(["ALICE"], list(samples.keys()))
+                aliases, _ = find_nicknames._parse_alias_response(
+                    json.dumps({"aliases": {label: "ALICE", "ALICE": label}}),
+                    ["ALICE"],
+                )
+                self.assertEqual({}, aliases)
+                self.assertEqual("", speaker_traits.get_entry_speaker({"speaker": label}))
+                self.assertEqual(
+                    {},
+                    speaker_traits.get_state_timeline([
+                        {"speaker": label, "speaker_gender": "female", "speaker_age_group": "adult"},
+                        {"speaker": label, "speaker_gender": "male", "speaker_age_group": "adult"},
+                    ]),
+                )
+                self.assertEqual(
+                    [],
+                    dialogue_spans.speaker_labels(
+                        f'{label} "One." {label} "Two." {label} "Three."',
+                        minimum_repeats=1, speaker_names=[label]),
+                )
+                self.assertIsNone(tts.get_voice_alias({"alias_of": label}))
+                from fastapi import HTTPException
+                from routers import script as script_router
+                with self.assertRaises(HTTPException):
+                    script_router._ensure_failed_unit_shape({
+                        "failed": {
+                            "pass": "attribute",
+                            "entries": [{"type": "SPOKEN", "text": "Hello."}],
+                            "roster": [label],
+                        }
+                    })
+        self.assertEqual("ALICE", tts.get_voice_alias({"alias_of": "ALICE"}))
+        self.assertEqual("ALICE", speaker_traits.get_entry_speaker({"speaker": " ALICE "}))
 
 
 if __name__ == "__main__":

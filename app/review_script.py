@@ -64,7 +64,9 @@ from lmstudio_settings import get_failover_llm_config
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_checkpoint_document
 from generation_checkpoint_shards import remove_generation_shard_checkpoint, get_generation_checkpoint_artifacts
 from utils import file_lock, atomic_json_write, safe_load_json, run_rocm_smi_json, get_runtime_data_dir, get_app_config_path
-from speaker_identity import (resolve_speaker_label, get_validated_alias_map,
+from speaker_identity import (get_normalized_speaker_label,
+                              resolve_alias_source,
+                              resolve_speaker_label, get_validated_alias_map,
                               is_group_speaker_label as _is_group_label,
                               is_speaker_merge_allowed, get_resolved_speaker_merge_map,
                               get_validated_alias_graph, get_safe_alias_proposals)
@@ -1482,7 +1484,7 @@ def _collect_speaker_samples(entries, max_per_speaker=4):
     for e in entries:
         sp = (e.get("speaker") or e.get("type") or "").strip()
         txt = (e.get("text") or "").strip()
-        if not sp or not txt:
+        if not get_normalized_speaker_label(sp) or not txt:
             continue
         lines = samples.setdefault(sp, [])
         if len(lines) < max_per_speaker:
@@ -1688,7 +1690,7 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
     # Pre-seed forced merges from the alias file for labels present in this script
     forced_map = {}
     for actual in speakers:
-        variant = resolve_speaker_label(actual, registry)
+        variant = resolve_alias_source(actual, registry, speakers)
         canonical = registry.get(variant)
         if canonical and actual != canonical and is_speaker_merge_allowed(actual, canonical):
             forced_map[actual] = canonical
@@ -1750,13 +1752,13 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
         if not isinstance(variant, str) or not isinstance(canonical, str):
             continue
         variant, canonical = variant.strip(), canonical.strip()
-        if not variant or not canonical:
+        if not get_normalized_speaker_label(variant) or not get_normalized_speaker_label(canonical):
             continue
         actual = _resolve_label(variant)
         if not actual or actual == canonical:
             continue
         # A removed human alias must not be restored by the in-flight model.
-        if resolve_speaker_label(actual, initial_registry) is not None:
+        if resolve_alias_source(actual, initial_registry, speakers) is not None:
             continue
         proposals.append({actual: canonical})
 
@@ -1767,7 +1769,7 @@ def dedupe_speakers(client, model_name, entries, registry_path=None,
         resolved = get_resolved_speaker_merge_map(updated)
         clean = {}
         for actual in speakers:
-            variant = resolve_speaker_label(actual, resolved)
+            variant = resolve_alias_source(actual, resolved, speakers)
             canonical = resolved.get(variant)
             if canonical and actual != canonical and is_speaker_merge_allowed(actual, canonical):
                 clean[actual] = canonical
@@ -2822,7 +2824,7 @@ def get_review_label_binding(batch_entries, entries):
                                  "message": "Return n, speaker, instruct and only the documented editable annotations."})
             for key in ("speaker", "instruct"):
                 if (not isinstance(row.get(key), str)
-                        or (key == "speaker" and not row[key].strip())):
+                        or (key == "speaker" and not get_normalized_speaker_label(row[key]))):
                     findings.append({"code": "review_label_value", "entry_number": i + 1,
                                      "message": "Labels must be strings; speaker must be nonempty."})
     return ordered, {"passed": not findings, "findings": findings}
@@ -2844,8 +2846,10 @@ def get_review_field_report(entries, *, validate_annotations=True):
                              "fields": missing,
                              "message": "Review entry is missing required fields."})
         for key in ('speaker', 'text', 'instruct'):
-            if key in entry and (not isinstance(entry[key], str)
-                                 or (key != 'instruct' and not entry[key].strip())):
+            if key in entry and (
+                    not isinstance(entry[key], str)
+                    or (key == 'speaker' and not get_normalized_speaker_label(entry[key]))
+                    or (key == 'text' and not entry[key].strip())):
                 findings.append({'code': 'invalid_field', 'entry_number': number,
                                  'field': key, 'message': 'Review labels and text must be strings; speaker and text must be nonempty.'})
     return {"passed": not findings, "findings": findings}
