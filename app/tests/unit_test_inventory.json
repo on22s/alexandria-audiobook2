@@ -7660,6 +7660,7 @@
     , "tests.test_generate_personas.PersonaFoldFallbackTests.test_an_alias_check_proposal_does_not_replace_a_configured_voice"
     , "tests.test_generate_personas.PersonaFoldFallbackTests.test_an_existing_alias_does_not_claim_the_plain_spelling"
     , "tests.test_generate_personas.PersonaFoldFallbackTests.test_both_spellings_present_keeps_the_alias_and_designs_the_plain_one"
+    , "tests.test_generate_personas.PersonaFoldFallbackTests.test_explicit_selection_of_the_main_key_spelling_renders_the_saved_alias"
     , "tests.test_generate_personas.PersonaFoldFallbackTests.test_multiword_and_mixed_case_plain_spellings_get_mains_personas"
     , "tests.test_generate_personas.PersonaFoldFallbackTests.test_the_fold_still_merges_when_no_human_alias_exists"
     , "tests.test_generate_personas.PersonaFoldFallbackTests.test_the_fold_still_serves_a_target_without_its_own_entry"
@@ -19426,10 +19427,12 @@
   , "test_tts_batch_contracts": [
     "tests.test_tts_batch_contracts.BatchContractsTests.test_alias_members_dispatch_to_canonical_custom_clone_and_lora"
     , "tests.test_tts_batch_contracts.BatchContractsTests.test_batch_seed_reaches_design_and_ensemble_after_version_selection"
+    , "tests.test_tts_batch_contracts.BatchContractsTests.test_ensemble_uses_saved_member_keys_and_their_selected_version"
     , "tests.test_tts_batch_contracts.BatchContractsTests.test_external_predict_receives_batch_seed_for_custom_clone_and_ensemble"
     , "tests.test_tts_batch_contracts.BatchContractsTests.test_lora_batch_releases_previous_group_model_before_bounded_next_load"
     , "tests.test_tts_batch_contracts.BatchContractsTests.test_public_ensemble_versions_resolve_new_members_and_invalidate_audio"
     , "tests.test_tts_batch_contracts.BatchContractsTests.test_public_lora_pin_refuses_promoted_generation_before_loading_and_groups_separate_pins"
+    , "tests.test_tts_batch_contracts.BatchContractsTests.test_saved_alias_does_not_cross_into_another_speakers_chain"
   ]
   , "test_tts_batch_quality_metrics": [
     "tests.test_tts_batch_quality_metrics.TtsBatchQualityMetricsTests.test_earlier_allocation_peak_survives_later_generation_reset"
@@ -20327,6 +20330,11 @@
     "tests.test_voice_alias_saved.AliasSurvivesSaveTests.test_clearing_the_alias_in_the_tab_clears_it_in_the_file"
     , "tests.test_voice_alias_saved.AliasSurvivesSaveTests.test_the_renderer_resolves_the_saved_alias"
     , "tests.test_voice_alias_saved.AliasSurvivesSaveTests.test_the_saved_file_keeps_the_alias"
+    , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_an_ordinary_exact_alias_control_still_resolves"
+    , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_invisible_only_legacy_alias_is_ignored_by_render_but_still_invalid"
+    , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_render_lookup_resolves_the_script_spelling_through_the_saved_alias"
+    , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_separately_configured_voices_keep_their_own_entries"
+    , "tests.test_voice_alias_saved.VoiceSpellingResolutionTests.test_the_saved_config_path_resolves_the_script_spelling_after_a_save"
   ]
   , "test_voice_analysis_cache": [
     "tests.test_voice_analysis_cache.AnalysisSeedTests.test_cli_seed_controls_real_numpy_sample_selection_and_checkpoint"
