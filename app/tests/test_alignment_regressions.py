@@ -425,7 +425,10 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as tmp:
                     path = Path(tmp) / 'multi_nav.epub'
                     path.write_bytes(raw)
-                    loaded = alignment.load_epub(str(path))
+                    with patch.object(alignment, '_needs_manifest_properties',
+                                      wraps=alignment._needs_manifest_properties) as check:
+                        loaded = alignment.load_epub(str(path))
+                    check.assert_not_called()
                 extracted, report = extract_epub_text(
                     'synthetic.epub', archive_bytes=raw, include_report=True,
                 )
