@@ -26,6 +26,7 @@ from tests.test_dropdown_layers import find_browser
 from tests.test_table_themes import extract_function
 
 STATIC = Path(__file__).resolve().parents[1] / 'static'
+_COMPLETION_GRACE_SECONDS = 0.5
 
 
 def get_rendered_cases(width):
@@ -90,11 +91,12 @@ def get_fixture_timeout_message(result, page_requested, exit_status, timeout):
     prefix = 'Rendered follow-ups did not complete'
     if exit_status is not None:
         return prefix + f': browser exited with status {exit_status} before the fixture reported a result'
+    wait = f'within {timeout:g}s plus the {_COMPLETION_GRACE_SECONDS:g}s completion grace'
     if 'stage' in result:
-        return prefix + f" at {result['stage']!r} within {timeout:g}s (browser still running)"
+        return prefix + f" at {result['stage']!r} {wait}"
     if not page_requested:
-        return prefix + f': browser did not request the page within {timeout:g}s, so the fixture never started'
-    return prefix + f': page loaded but the fixture reported no progress stage within {timeout:g}s'
+        return prefix + f': browser did not request the page {wait}, so the fixture never started'
+    return prefix + f': page loaded but the fixture reported no progress stage {wait}'
 
 
 def get_browser_result(source, width, timeout=30):
@@ -167,23 +169,28 @@ def get_browser_result(source, width, timeout=30):
                     try:
                         deadline = time.monotonic() + timeout
                         while not completed.wait(max(0.0, min(0.25, deadline - time.monotonic()))):
-                            exit_status = get_browser_exit_status(browser, exit_notice)
+                            exit_notice_error = None
+                            try:
+                                exit_status = get_browser_exit_status(browser, exit_notice)
+                            except (OSError, ValueError) as error:
+                                exit_status = None
+                                exit_notice_error = error
                             if exit_status is None and time.monotonic() < deadline:
                                 continue
                             # A result already on the wire may land just as the
                             # browser exits or the deadline passes.
-                            if completed.wait(0.5):
+                            if completed.wait(_COMPLETION_GRACE_SECONDS):
                                 return result['data']
                             errors.seek(0)
                             diagnostics = errors.read().decode('utf-8', errors='replace')[-2000:]
-                            # A live browser's D-Bus warnings are normal container
-                            # noise; only its exit status or a missing request is evidence.
                             label = ('browser stderr' if exit_status is not None
                                      else 'browser stderr (D-Bus warnings are advisory)')
+                            message = get_fixture_timeout_message(
+                                result, state['page_requested'], exit_status, timeout)
+                            if exit_notice_error is not None:
+                                message += f'; browser exit notice unavailable: {exit_notice_error}'
                             raise RuntimeError(
-                                get_fixture_timeout_message(
-                                    result, state['page_requested'], exit_status, timeout)
-                                + '; ' + label + ': ' + diagnostics)
+                                message + '; ' + label + ': ' + diagnostics) from exit_notice_error
                         return result['data']
                     finally:
                         try:
@@ -372,6 +379,57 @@ class RenderedUiFollowupTests(unittest.TestCase):
                     RuntimeError,
                     'did not complete: browser exited with status 9 before the fixture'):
                 get_browser_result('', 500, timeout=0)
+
+    def test_browser_result_can_arrive_during_completion_grace(self):
+        completed = Mock()
+        browser = Mock()
+        browser.poll.return_value = 2
+        waits = []
+
+        def start(command, **kwargs):
+            def wait(seconds):
+                waits.append(seconds)
+                if seconds == 0:
+                    return False
+                request = Request(command[-1] + 'results', data=b'{"finished": true}', method='POST')
+                with urlopen(request, timeout=5) as response:
+                    self.assertEqual(204, response.status)
+                return True
+
+            completed.wait.side_effect = wait
+            return browser
+
+        with patch(__name__ + '.threading', wraps=threading) as fixture_threading, \
+             patch(__name__ + '.find_browser', return_value='fixture-browser'), \
+             patch(__name__ + '.start_owned_subprocess', side_effect=start), \
+             patch(__name__ + '.stop_owned_subprocess') as stop:
+            fixture_threading.Event.return_value = completed
+            self.assertEqual({'finished': True}, get_browser_result('', 500, timeout=0))
+
+        self.assertEqual([0, 0.5], waits)
+        completed.set.assert_called_once_with()
+        stop.assert_called_once_with(browser, timeout=3, force_after_grace=True)
+        browser._alexandria_control.close.assert_called_once_with()
+
+    def test_malformed_browser_exit_notice_preserves_fixture_diagnostics(self):
+        browser = Mock()
+        browser.poll.return_value = None
+
+        def start(command, *, exit_notice_path, **kwargs):
+            Path(exit_notice_path).write_text('{', encoding='utf-8')
+            return browser
+
+        with patch(__name__ + '.find_browser', return_value='fixture-browser'), \
+             patch(__name__ + '.start_owned_subprocess', side_effect=start), \
+             patch(__name__ + '.stop_owned_subprocess') as stop:
+            with self.assertRaisesRegex(
+                    RuntimeError, r'browser did not request the page within 0s plus the '
+                                  r'0\.5s completion grace.*browser exit notice unavailable') as raised:
+                get_browser_result('', 500, timeout=0)
+
+        self.assertIsInstance(raised.exception.__cause__, ValueError)
+        stop.assert_called_once_with(browser, timeout=3, force_after_grace=True)
+        browser._alexandria_control.close.assert_called_once_with()
 
     def test_browser_waits_for_async_fixture_completion(self):
         source = """<script>

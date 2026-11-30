@@ -3,6 +3,7 @@ import asyncio
 import copy
 import json
 from pathlib import Path
+import sys
 import tempfile
 import threading
 from types import SimpleNamespace
@@ -13,7 +14,8 @@ import soundfile as sf
 import tts
 from project import ProjectManager
 from routers import voices
-from tests.test_batch_style_timeline import get_engine
+from tests.test_batch_style_timeline import get_engine, get_torch
+from tests.test_voice_alias_saved import save as save_voice_config
 from tests import test_lora_generation_cache as lora_cache
 from adapter_checkpoint_transaction import save_adapter_checkpoint, get_adapter_generation_sha256
 
@@ -31,6 +33,71 @@ def write_audio(path):
 
 
 class BatchContractsTests(unittest.TestCase):
+    def test_saved_alias_does_not_cross_into_another_speakers_chain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = save_voice_config(str(Path(tmp) / 'voice_config.json'), {
+                'AL': {'type': 'custom', 'voice': 'Eric', 'alias_of': 'JOSÉ'},
+                'JOSE': {'type': 'custom', 'voice': 'Eric', 'alias_of': 'BOB'},
+                'BOB': {'type': 'custom', 'voice': 'Serena'},
+            })
+            chunks = [{'speaker': speaker, 'text': f'Fixture row {index}.', 'index': index}
+                      for index, speaker in enumerate(('AL', 'Jose'))]
+            engine = get_engine()
+            received = []
+
+            def render(**request):
+                received.extend(request['speaker'])
+                return [np.full(4000, .1, dtype=np.float32)
+                        for _ in request['speaker']], 16000
+
+            engine._init_local_custom = lambda: SimpleNamespace(generate_custom_voice=render)
+            with patch.dict(sys.modules, {'torch': get_torch()}):
+                result = engine.generate_batch(chunks, config, tmp)
+            self.assertEqual([1], result['completed'], result)
+            self.assertEqual([(0, "No voice configuration for 'JOSÉ'.")], result['failed'])
+            self.assertEqual(['Serena'], received)
+            manager = ProjectManager(tmp)
+            self.assertEqual({'JOSÉ'}, set(manager.get_chunk_voice_inputs(config, chunks[0], 0)))
+            terminal, effective, _ = tts.get_chunk_render_voice_selection(config, 'AL', chunks[0], 0)
+            with patch.object(engine, 'generate_custom_voice') as single_render:
+                self.assertFalse(engine.generate_voice(
+                    'Fixture row.', '', terminal, effective, str(Path(tmp) / 'single.wav')))
+                single_render.assert_not_called()
+
+    def test_ensemble_uses_saved_member_keys_and_their_selected_version(self):
+        for member, target, missing in (('José', None, True), ('NICK', 'José', True),
+                                        ('JOSÉ', None, False), ('NICK', 'JOSÉ', False)):
+            with self.subTest(member=member, target=target), tempfile.TemporaryDirectory() as tmp:
+                config = {
+                    'GROUP': {'type': 'ensemble', 'members': [member]},
+                    'JOSÉ': {'type': 'custom', 'voice': 'Ryan',
+                             'versions': {'adult': {'type': 'custom', 'voice': 'Serena'}},
+                             'version_timeline': [{'from_index': 5, 'version_id': 'adult'}]},
+                }
+                if target is not None:
+                    config['NICK'] = {'alias_of': target}
+                engine = get_engine()
+                received = []
+
+                def render(text, instruct, speaker, voices, output):
+                    received.append(voices[speaker]['voice'])
+                    write_audio(output)
+                    return True
+
+                engine.generate_custom_voice = render
+                row = {'speaker': 'GROUP', 'text': 'Fixture dialogue.', 'index': 5}
+                result = engine.generate_batch([row], config, tmp)
+                names = tts.get_chunk_voice_inputs(config, row, 5)
+                if missing:
+                    self.assertEqual([], result['completed'], result)
+                    self.assertEqual([5], [index for index, _ in result['failed']])
+                    self.assertEqual([], received)
+                    self.assertEqual({'GROUP', 'José'}, set(names))
+                else:
+                    self.assertEqual({'completed': [5], 'failed': []}, result)
+                    self.assertEqual(['Serena'], received)
+                    self.assertEqual('Serena', names['JOSÉ']['voice'])
+
     def test_public_ensemble_versions_resolve_new_members_and_invalidate_audio(self):
         for base in ({'type': 'custom', 'voice': 'Ryan'}, {'type': 'ensemble', 'members': ['OLD']}):
             with self.subTest(base=base), tempfile.TemporaryDirectory() as tmp:
