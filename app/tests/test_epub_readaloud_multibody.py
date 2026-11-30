@@ -1,0 +1,275 @@
+"""#2402: read-aloud segments every visible body and the flow beside it.
+
+Read-aloud used to start at the first visible ``<body>``. A well-formed XHTML
+document may carry another body, or flow elements before/after the first one;
+extraction narrates them, so the read-aloud walk starts at the document root
+instead, in document order. Hidden subtrees and ``head``/``script``/``style``
+stay omitted, and a malformed document is still refused.
+
+Synthetic CPU-only fixtures.
+"""
+import io
+import re
+import unittest
+import zipfile
+import xml.etree.ElementTree as ET
+
+from epub_readaloud import (
+    SMIL_NS,
+    build_epub_readaloud,
+    get_xhtml_segments,
+    validate_epub_readaloud,
+)
+from routers.script import extract_epub_text
+
+
+XHTML_NS = 'http://www.w3.org/1999/xhtml'
+MULTI_BODY_IDS = ['flow-before', 'first-p', 'flow-between', 'second-p', 'flow-after']
+MULTI_BODY_TEXTS = ['FLOW BEFORE', 'FIRST BODY', 'FLOW BETWEEN', 'SECOND BODY', 'FLOW AFTER']
+
+MULTI_BODY_DOCUMENT = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    f'<html xmlns="{XHTML_NS}">'
+    '<head><title>Document title</title><style id="head-style">'
+    '.hidden-by-style { color: red; }</style></head>'
+    '<p id="flow-before">FLOW BEFORE</p>'
+    '<body id="first-body"><p id="first-p">FIRST BODY</p></body>'
+    '<p id="flow-between">FLOW BETWEEN</p>'
+    '<body id="second-body"><p id="second-p">SECOND BODY</p></body>'
+    '<p id="flow-after">FLOW AFTER</p>'
+    '<script id="script-block">SHOULD NOT NARRATE</script>'
+    '<style id="style-block">.also-not { color: blue; }</style>'
+    '</html>'
+)
+
+
+def _make_epub(document, *, media_type='application/xhtml+xml', toc_label='FLOW BEFORE'):
+    """Build a minimal synthetic EPUB 3 with one spine document."""
+    if isinstance(document, str):
+        document = document.encode('utf-8')
+    links = (f'<li><a href="ch1.xhtml">{toc_label}</a></li>' if toc_label is not None
+             else '')
+    nav_document = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        f'<html xmlns="{XHTML_NS}" xmlns:epub="http://www.idpf.org/2007/ops">'
+        '<head><title>Nav</title></head><body><nav epub:type="toc">'
+        f'<ol>{links}</ol></nav></body></html>'
+    )
+    opf = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" '
+        'unique-identifier="uid">'
+        '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<dc:identifier id="uid">urn:test:2402</dc:identifier>'
+        '<dc:title>Synthetic</dc:title><dc:language>en</dc:language></metadata>'
+        '<manifest>'
+        '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" '
+        'properties="nav"/>'
+        f'<item id="c1" href="ch1.xhtml" media-type="{media_type}"/>'
+        '</manifest><spine><itemref idref="c1"/></spine></package>'
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('mimetype', 'application/epub+zip',
+                         compress_type=zipfile.ZIP_STORED)
+        archive.writestr(
+            'META-INF/container.xml',
+            '<?xml version="1.0"?><container version="1.0" '
+            'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            '<rootfiles><rootfile full-path="OEBPS/content.opf" '
+            'media-type="application/oebps-package+xml"/></rootfiles></container>',
+        )
+        archive.writestr('OEBPS/content.opf', opf)
+        archive.writestr('OEBPS/nav.xhtml', nav_document)
+        archive.writestr('OEBPS/ch1.xhtml', document)
+    return buffer.getvalue()
+
+
+def _script_entries(texts, rate=24000):
+    entries = []
+    frame = 0
+    for index, text in enumerate(texts):
+        words = re.findall(r"[\w']+", text)
+        length = int((len(words) * 0.25 + 0.05) * rate)
+        entries.append({'index': index, 'prepared_text': text,
+                        'start_frame': frame, 'end_frame': frame + length,
+                        'sample_rate': rate})
+        frame += length + rate // 10
+    return entries
+
+
+def _aligned_rows(texts):
+    rows = []
+    for text in texts:
+        words = re.findall(r"[\w']+", text)
+        rows.append({'tokens': [
+            {'text': word, 'start_time': index * 0.25,
+             'end_time': (index + 1) * 0.25}
+            for index, word in enumerate(words)]})
+    return rows
+
+
+def _build(raw, *, qwen):
+    texts = MULTI_BODY_TEXTS
+    result, _report = build_epub_readaloud(
+        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
+        audio_filename='audiobook.mp3', script_entries=_script_entries(texts),
+        aligned_rows=_aligned_rows(texts) if qwen else None)
+    validate_epub_readaloud(result)
+    return result
+
+
+class MultiBodySegmentationTests(unittest.TestCase):
+    def test_visible_flow_and_every_visible_body_are_segmented_in_order(self):
+        raw = _make_epub(MULTI_BODY_DOCUMENT)
+        root, segments, full_text = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+
+        self.assertEqual(MULTI_BODY_TEXTS, [segment['text'] for segment in segments])
+        self.assertEqual(MULTI_BODY_IDS, [segment['fragment'] for segment in segments])
+        self.assertEqual('\n'.join(MULTI_BODY_TEXTS), full_text)
+        # The segment element is the visible block, in document order. Both
+        # bodies and the flow paragraphs stay in the returned tree.
+        self.assertEqual([f'{{{XHTML_NS}}}p'] * 5,
+                         [segment['element'].tag for segment in segments])
+        self.assertEqual(2, sum(element.tag == f'{{{XHTML_NS}}}body'
+                                for element in root.iter()))
+        self.assertEqual((3, 1, 1), (
+            sum(element.tag == f'{{{XHTML_NS}}}p' and element.get('id') in
+                ('flow-before', 'flow-between', 'flow-after') for element in root.iter()),
+            sum(element.get('id') == 'first-p' for element in root.iter()),
+            sum(element.get('id') == 'second-p' for element in root.iter())))
+
+    def test_extraction_and_segments_agree_on_every_visible_body(self):
+        raw = _make_epub(MULTI_BODY_DOCUMENT)
+        extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
+        self.assertEqual('\n\n'.join(MULTI_BODY_TEXTS), extracted)
+        _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        self.assertEqual(extracted.split('\n\n'),
+                         [segment['text'] for segment in segments])
+
+    def test_hidden_body_between_visible_bodies_is_never_segmented(self):
+        document = (
+            '<?xml version="1.0"?>'
+            f'<html xmlns="{XHTML_NS}"><head><title>T</title></head>'
+            '<p id="before">BEFORE</p>'
+            '<body id="one"><p id="one-p">ONE</p><p hidden="" id="hidden-p">'
+            'HIDDEN P</p></body>'
+            '<body hidden="" id="hidden-body"><p>HIDDEN BODY</p></body>'
+            '<p id="between">BETWEEN</p>'
+            '<body id="two"><p id="two-p">TWO</p><div hidden="">'
+            '<p>HIDDEN DIV</p></div></body>'
+            '<p id="after">AFTER</p></html>'
+        )
+        raw = _make_epub(document)
+        _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        self.assertEqual(['BEFORE', 'ONE', 'BETWEEN', 'TWO', 'AFTER'],
+                         [segment['text'] for segment in segments])
+        self.assertEqual(['before', 'one-p', 'between', 'two-p', 'after'],
+                         [segment['fragment'] for segment in segments])
+
+    def test_single_body_document_text_and_anchors_are_unchanged(self):
+        document = (
+            '<?xml version="1.0"?>'
+            f'<html xmlns="{XHTML_NS}"><head><title>T</title></head><body>'
+            '<h1>Chapter</h1><p id="p1">One <em>two</em> three.</p>'
+            '<div id="d1"><p id="p2">Nested.</p></div></body></html>'
+        )
+        raw = _make_epub(document)
+        _root, segments, full_text = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        self.assertEqual(['Chapter', 'One two three.', 'Nested.'],
+                         [segment['text'] for segment in segments])
+        self.assertEqual([None, 'p1', 'p2'],
+                         [segment['fragment'] for segment in segments])
+        self.assertEqual('Chapter\nOne two three.\nNested.', full_text)
+
+    def test_export_references_both_bodies_and_the_flow_around_them(self):
+        raw = _make_epub(MULTI_BODY_DOCUMENT)
+        for qwen in (False, True):
+            with self.subTest(mode='qwen' if qwen else 'chunk-timed'):
+                result = _build(raw, qwen=qwen)
+                with zipfile.ZipFile(io.BytesIO(result)) as archive:
+                    smil = ET.fromstring(archive.read('OEBPS/ch1.smil'))
+                    xhtml = ET.fromstring(archive.read('OEBPS/ch1.xhtml'))
+                fragments = [par.find(f'{{{SMIL_NS}}}text').get('src').split('#', 1)[1]
+                             for par in smil.iter(f'{{{SMIL_NS}}}par')]
+                self.assertEqual(MULTI_BODY_IDS, fragments)
+                output_ids = {element.get('id') for element in xhtml.iter()
+                              if element.get('id')}
+                self.assertTrue(set(MULTI_BODY_IDS) <= output_ids)
+                # The source structure is preserved: both bodies and the
+                # non-narrated script/style/head content remain in place.
+                self.assertEqual(2, sum(element.tag == f'{{{XHTML_NS}}}body'
+                                        for element in xhtml.iter()))
+                self.assertNotIn('script-block', fragments)
+                self.assertNotIn('style-block', fragments)
+                self.assertNotIn('head-style', fragments)
+                self.assertIsNotNone(xhtml.find(f'.//{{{XHTML_NS}}}title'))
+
+    def test_a_chunk_across_bodies_refuses_rather_than_wrapping_html(self):
+        # A chunk that runs from one body into the next has no single valid
+        # container for chunk-timed mode's one highlight wrapper. Refuse
+        # loudly instead of wrapping <html> or dropping one body; Qwen mode
+        # times each segment separately and still builds.
+        raw = _make_epub(MULTI_BODY_DOCUMENT)
+        text = ' '.join(MULTI_BODY_TEXTS)
+        entries = _script_entries([text])
+        with self.assertRaisesRegex(
+                ValueError,
+                r'One script chunk spans multiple spine segments.*'
+                r'cannot be grouped under one wrapper'):
+            build_epub_readaloud(
+                retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
+                audio_filename='audiobook.mp3', script_entries=entries)
+        result, _report = build_epub_readaloud(
+            retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
+            audio_filename='audiobook.mp3', script_entries=entries,
+            aligned_rows=_aligned_rows([text]))
+        validate_epub_readaloud(result)
+
+    def test_head_script_and_style_text_are_never_narrated(self):
+        raw = _make_epub(MULTI_BODY_DOCUMENT)
+        _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        texts = [segment['text'] for segment in segments]
+        self.assertNotIn('Document title', texts)
+        self.assertNotIn('SHOULD NOT NARRATE', texts)
+        for text in texts:
+            self.assertNotIn('color', text)
+
+    def test_hidden_attributes_are_narrated_only_outside_xhtml(self):
+        # Rule 15 scope: a non-XHTML media type keeps origin/main's documented
+        # leak, so the root walk must not newly hide anything there.
+        document = (
+            '<?xml version="1.0"?>'
+            f'<html xmlns="{XHTML_NS}"><head><title>T</title></head>'
+            '<p>BEFORE</p><body hidden=""><p>HIDDEN BODY</p></body>'
+            '<body><p>VISIBLE BODY</p></body><p>AFTER</p></html>'
+        )
+        raw = _make_epub(document, media_type='text/html')
+        _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        self.assertEqual(['BEFORE', 'HIDDEN BODY', 'VISIBLE BODY', 'AFTER'],
+                         [segment['text'] for segment in segments])
+
+    def test_declared_encoding_still_decodes_every_body(self):
+        document = (
+            '<?xml version="1.0" encoding="iso-8859-1"?>'
+            f'<html xmlns="{XHTML_NS}"><head><title>T</title></head>'
+            '<p>café before</p><body><p>première</p></body>'
+            '<body><p>deuxième</p></body><p>déjà after</p></html>'
+        )
+        raw = _make_epub(document.encode('iso-8859-1'), toc_label=None)
+        _root, segments, _full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        self.assertEqual(['café before', 'première', 'deuxième', 'déjà after'],
+                         [segment['text'] for segment in segments])
+
+    def test_malformed_multibody_document_is_still_refused(self):
+        document = (
+            f'<html xmlns="{XHTML_NS}"><head></head>'
+            '<body><p>FIRST BODY</body><body><p>SECOND BODY</p></body></html>'
+        )
+        raw = _make_epub(document, toc_label=None)
+        with self.assertRaisesRegex(ValueError, r'Spine document is malformed'):
+            get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+
+
+if __name__ == '__main__':
+    unittest.main()
