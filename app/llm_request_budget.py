@@ -44,11 +44,9 @@ def get_prompt_token_estimate(messages):
     return (sum(len(str(message.get("content") or "")) for message in messages or []) + 2) // 3
 
 
-# A run of four or more repetitions of the same one- or two-character unit, or
-# eight whitespace characters, is packed many-to-one by supported tokenizers
-# (dot leaders, rules, indents, blank lines, alternating rules). Shorter runs
-# are ordinary text and keep the prose rate.
-_PACKED_RUN = re.compile(r"\s{8,}|(\S\S?)\1{3,}")
+# Repeated punctuation covers dot leaders and alternating rules. Keep the
+# existing eight-character threshold for whitespace and other single characters.
+_PACKED_RUN = re.compile(r"\s{8,}|(\S)\1{7,}|([^\w\s]{1,2})\2{3,}")
 
 
 def get_packed_prompt_token_estimate(messages):
@@ -57,12 +55,9 @@ def get_packed_prompt_token_estimate(messages):
     get_prompt_token_estimate assumes 3 characters per token, which overestimates
     tokens for ordinary prose (about 4.4 characters per token) but wildly
     overestimates a prompt made of dot leaders, rules, indents, blank lines or
-    alternating rules: tokenizers pack a repeated unit into a few tokens.
-    Counting each match as one character keeps a faithful report for the
-    measured fixtures (about 6-40 characters per token) above half the estimate,
-    so those prompts do not look truncated. A faithful report below six
-    characters per token still does (see get_suspect_prompt_tokens). Only the
-    truncation check uses this; request admission keeps get_prompt_token_estimate.
+    alternating rules. Packing lowers the estimate for these measured fixtures.
+    Only the truncation check uses this estimate. Request admission uses
+    get_prompt_token_estimate.
     """
     length = sum(len(_PACKED_RUN.sub(lambda run: run.group(0)[0],
                                      str(message.get("content") or "")))
@@ -118,20 +113,19 @@ def get_suspect_prompt_tokens(messages, usage):
     get_packed_prompt_token_estimate): ordinary prose tokenizes at about 4.4
     characters per token, so a faithful report stays above half the estimate,
     and the measured compressible fixtures (about 6-40 characters per token)
-    stay above it once packed. A faithful report below six characters per token
-    still looks truncated: dense scripts tokenize at about 0.95-2.1 characters
-    per token, so a CJK prompt cut to more than about 16-36% kept may go
-    unreported, and a contents page near 2.3 characters per token is caught
-    only below about 38% kept. Missing, malformed or zero counts are no
-    evidence at all; neither is a usage shape that reports only Anthropic
+    stay above it once packed. A faithful report can still warn if there are
+    more than six packed characters per reported token. Dense scripts tokenize
+    at about 0.95-2.1 characters per token, so a CJK prompt with more than about
+    16-36% kept may go unreported. A contents page near 2.3 characters per
+    token warns below about 38% kept. Missing, malformed, or zero counts supply
+    no evidence. The same applies when usage reports only Anthropic
     ``input_tokens``.
 
     Cached prompt tokens are added back only when the server reports them
     separately from ``prompt_tokens`` (see
     get_separately_cached_prompt_tokens).
 
-    This is evidence for a warning, not a retry or rejection: callers print and
-    record the finding and continue.
+    Callers use this evidence to warn and continue.
     """
     reported = get_usage_count(usage, "prompt_tokens")
     if not reported:
