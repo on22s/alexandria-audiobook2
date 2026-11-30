@@ -107,7 +107,7 @@ from pass_quality import (index_head_check, split_outer_quote_regions, validate_
                            validate_instruct, validate_segment_quality)
 from speaker_identity import stabilize_speaker_identities
 from generate_script import LLMGenParams
-from utils import file_lock, is_path_inside
+from utils import file_lock, is_nonverbal_text, is_path_inside
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from alexandria_alignment import (
     EpubMarkupRefusal,
@@ -687,14 +687,12 @@ class _HTMLTextExtractor(HTMLParser):
     def _is_scene_break_ornament(text):
         """Whether the paragraph is the book's own scene-break rendering.
 
-        A row of asterisks, bullets, box glyphs or geometric shapes already
-        becomes a pause downstream, so a rule beside it must not add a marker
-        of its own. A silent glyph ornament (`"❦ ❦ ❦"`, `"—"`) is not a
-        rendering: dropping the rule's marker there would lose the pause.
+        The speech splitter folds ornaments to a pause marker even when
+        punctuation surrounds them. Require a marker and no words or numbers
+        so an ornament embedded in prose leaves the rule's pause intact.
         """
         folded = get_scene_break_text(text or '')
-        return (SCENE_BREAK_MARKER in folded
-                and not folded.replace(SCENE_BREAK_MARKER, '').strip())
+        return SCENE_BREAK_MARKER in folded and is_nonverbal_text(folded)
 
     def _start_scene_break(self):
         """Register an eligible <hr/> as a pending scene-break placeholder.
@@ -761,8 +759,8 @@ class _HTMLTextExtractor(HTMLParser):
             self._drop_pending_scene_break()
             return
         if self._scene_break_text_seen:
-            # A silent glyph ornament ("❦ ❦ ❦", "—") carries no pause by
-            # itself, so the rule is the only scene-break signal here.
+            # Glyphs such as "❦" and "—" need the rule's marker to pause
+            # when the surrounding paragraphs share one entry.
             self._keep_pending_scene_break()
             return
         # Nothing followed the rule: a trailing rule is decoration.
