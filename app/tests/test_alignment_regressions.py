@@ -25,6 +25,32 @@ sys.modules.setdefault("alexandria_alignment", alignment)
 compare = load_script("alexandria_compare")
 
 
+def spine_epub(manifest, spine, members, *, metadata=""):
+    """Build an ordinary EPUB 3 archive from literal manifest/spine fragments."""
+    package = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" '
+        'unique-identifier="uid">'
+        '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<dc:identifier id="uid">urn:test:2369</dc:identifier>'
+        '<dc:title>Synthetic</dc:title><dc:language>en</dc:language>'
+        f'{metadata}</metadata>'
+        f'<manifest>{manifest}</manifest><spine>{spine}</spine></package>'
+    )
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, 'w') as archive:
+        archive.writestr('mimetype', 'application/epub+zip')
+        archive.writestr(
+            'META-INF/container.xml',
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            '<rootfiles><rootfile full-path="book.opf" '
+            'media-type="application/oebps-package+xml"/></rootfiles></container>')
+        archive.writestr('book.opf', package)
+        for name, content in members.items():
+            archive.writestr(name, content)
+    return output.getvalue()
+
+
 class AlignmentCliRegressionTests(unittest.TestCase):
     def test_spelled_number_words_are_recognized(self):
         self.assertTrue(alignment.is_spelled_number(["twenty", "one"]))
@@ -142,6 +168,160 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                 self.assertTrue(is_navigation_document('scripted\fnav'))
                 with self.assertRaises(ET.ParseError):
                     extract_epub_text('synthetic.epub', archive_bytes=raw)
+
+    def test_epub_loader_reads_text_html_and_normalized_xhtml_media_types(self):
+        # #2369: ebooklib builds EpubHtml only for the exact-lowercase
+        # application/xhtml+xml spelling. Every other HTML media type is an
+        # EpubItem and was silently dropped even though extraction narrated
+        # it. The one media-type rule now selects both readers identically.
+        from routers.script import extract_epub_text
+
+        manifest = ('<item id="c1" href="c1.html" media-type="%s"/>'
+                    % '{media_type}')
+        spine = '<itemref idref="c1"/>'
+        body = ('<html><head><title>Chapter title</title></head>'
+                '<body><p>Synthetic chapter prose.</p></body></html>')
+        for media_type in ('text/html', 'APPLICATION/XHTML+XML',
+                           'application/xhtml+xml; charset=utf-8',
+                           ' TEXT/HTML ; charset=UTF-8 '):
+            with self.subTest(media_type=media_type):
+                raw = spine_epub(manifest.format(media_type=media_type), spine,
+                                 {'c1.html': body})
+                extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / 'book.epub'
+                    path.write_bytes(raw)
+                    loaded = alignment.load_epub(str(path))
+                    loaded_source = alignment.load_source(str(path))
+                self.assertEqual('Synthetic chapter prose.',
+                                 ' '.join(loaded.split()))
+                self.assertNotIn('Chapter title', loaded)
+                self.assertEqual('Synthetic chapter prose.', extracted)
+                # Both the preparer and compare enter through load_source.
+                self.assertEqual(loaded, loaded_source)
+
+    def test_epub_loader_preserves_mixed_spine_order_and_non_html_skips(self):
+        from routers.script import extract_epub_text
+
+        manifest = (
+            '<item id="xhtml" href="one.xhtml" media-type="application/xhtml+xml"/>'
+            '<item id="html" href="two.html" media-type="text/html"/>'
+            '<item id="image" href="cover.png" media-type="image/png"/>'
+            '<item id="css" href="style.css" media-type="text/css"/>')
+        spine = ('<itemref idref="xhtml"/><itemref idref="image"/>'
+                 '<itemref idref="html"/><itemref idref="css"/>')
+        raw = spine_epub(manifest, spine, {
+            'one.xhtml': ('<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+                          '<p>Chapter one.</p></body></html>'),
+            'two.html': '<html><body><p>Chapter two.</p></body></html>',
+            'cover.png': b'\x89PNG synthetic cover',
+            'style.css': 'p { content: "CSS SECRET"; }',
+        })
+        extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'book.epub'
+            path.write_bytes(raw)
+            loaded = alignment.load_epub(str(path))
+            loaded_source = alignment.load_source(str(path))
+        self.assertLess(loaded.index('Chapter one.'), loaded.index('Chapter two.'))
+        self.assertEqual(loaded, loaded_source)
+        self.assertNotIn('CSS SECRET', loaded)
+        self.assertNotIn('CSS SECRET', extracted)
+        self.assertEqual(['Chapter one.', 'Chapter two.'],
+                         [line for line in extracted.splitlines() if line])
+
+    def test_epub_loader_skips_text_html_navigation_on_the_whole_nav_token(self):
+        from routers.script import extract_epub_text
+        from tests.test_epub_navigation_document import navigation_epub
+
+        nav_body = ('<html xmlns="http://www.w3.org/1999/xhtml">'
+                    '<head><title>Contents</title></head><body>'
+                    '<p>NAVMARKER</p><nav epub:type="toc">'
+                    '<a href="one.xhtml">One</a></nav></body></html>')
+        for nav_media_type in ('text/html', 'APPLICATION/XHTML+XML',
+                               'application/xhtml+xml; charset=utf-8'):
+            for properties, skipped in (('nav', True), ('scripted&#9;nav', True),
+                                        ('navx', False), ('NAV', False),
+                                        ('scripted&#xA0;nav', False)):
+                with self.subTest(nav_media_type=nav_media_type,
+                                  properties=properties):
+                    raw = navigation_epub(
+                        nav_body=nav_body, nav_properties=properties,
+                        nav_media_type=nav_media_type,
+                        chapter_media_type='text/html')
+                    extracted = extract_epub_text(
+                        'synthetic.epub', archive_bytes=raw)
+                    with tempfile.TemporaryDirectory() as tmp:
+                        path = Path(tmp) / 'book.epub'
+                        path.write_bytes(raw)
+                        loaded = alignment.load_epub(str(path))
+                    self.assertEqual(not skipped, 'NAVMARKER' in loaded)
+                    self.assertEqual(not skipped, 'NAVMARKER' in extracted)
+                    self.assertIn('Story begins.', loaded)
+                    self.assertIn('Story ends.', loaded)
+
+    def test_html_properties_come_from_the_loaded_opf_manifest_item(self):
+        from routers.script import extract_epub_text
+
+        for placement in ('metadata', 'foreign_child', 'nested_child'):
+            for properties, other_properties, skip in (
+                    ('nav', '', True), ('navx', 'nav', False)):
+                with self.subTest(placement=placement, properties=properties):
+                    if placement == 'nested_child':
+                        extra = ('<vendor:group xmlns:vendor="urn:vendor">'
+                                 f'<item id="extra" properties="{other_properties}"/>'
+                                 '</vendor:group>')
+                    else:
+                        extra = (f'<vendor:item xmlns:vendor="urn:vendor" '
+                                 f'id="extra" properties="{other_properties}"/>')
+                    manifest = (f'<item id="extra" href="extra.html" '
+                                f'media-type="text/html" properties="{properties}"/>'
+                                '<item id="story" href="story.html" media-type="text/html"/>')
+                    raw = spine_epub(
+                        manifest if placement == 'metadata' else extra + manifest,
+                        '<itemref idref="extra"/><itemref idref="story"/>',
+                        {'extra.html': '<html><body><p>Extra text.</p></body></html>',
+                         'story.html': '<html><body><p>Main story.</p></body></html>'},
+                        metadata=extra if placement == 'metadata' else '')
+                    with tempfile.TemporaryDirectory() as tmp:
+                        path = Path(tmp) / 'book.epub'
+                        path.write_bytes(raw)
+                        loaded = alignment.load_epub(str(path))
+                    extracted = extract_epub_text('book.epub', archive_bytes=raw)
+                    self.assertEqual(not skip, 'Extra text.' in loaded)
+                    self.assertEqual(not skip, 'Extra text.' in extracted)
+                    self.assertIn('Main story.', loaded)
+
+    def test_html_manifest_recovery_visits_off_spine_items_linearly(self):
+        from ebooklib import epub
+
+        original = epub.EpubBook.get_items
+        for size in (100, 200):
+            with self.subTest(assets=size):
+                manifest = '<item id="story" href="story.html" media-type="text/html"/>'
+                members = {'story.html': '<html><body><p>Main story.</p></body></html>'}
+                for index in range(size):
+                    name = f'asset{index}.css'
+                    manifest += f'<item id="asset{index}" href="{name}" media-type="text/css"/>'
+                    members[name] = 'p { margin: 0; }'
+                raw = spine_epub(manifest, '<itemref idref="story"/>', members)
+                visits = 0
+
+                def count_items(book):
+                    nonlocal visits
+                    for item in original(book):
+                        visits += 1
+                        yield item
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / 'book.epub'
+                    path.write_bytes(raw)
+                    with patch.object(epub.EpubBook, 'get_items', count_items):
+                        loaded = alignment.load_epub(str(path))
+                self.assertIn('Main story.', loaded)
+                # Allow several whole-manifest passes. A separate item lookup
+                # for each off-spine asset exceeds this linear bound.
+                self.assertLessEqual(visits, 8 * (size + 1))
 
     def test_epub_loader_tolerates_multi_token_nav_epub_type(self):
         # ebooklib 0.20 selects the toc nav with an exact whole-attribute XPath
