@@ -580,9 +580,8 @@ def _first_visible_body(root):
     read-aloud walk uses) decides hidden on the element itself and on each
     ancestor, Rule 15.
 
-    ``saw_body`` distinguishes "this document has no ``<body>``" (segment the
-    root, as ``origin/main`` did) from "bodies exist but all are hidden"
-    (nothing may be segmented).
+    ``saw_body`` lets a bodyless document use its visible flow. If bodies
+    exist and all are hidden, the document contributes no segments.
     """
     saw_body = False
     stack = [(root, False)]
@@ -604,7 +603,10 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
 
     The walk starts at the parsed document root, so every visible ``<body>``
     and any visible flow elements beside the bodies are returned in document
-    order. ``head``, ``script``, ``style`` and hidden subtrees are skipped.
+    order. The walk skips metadata, scripts, styles, and hidden subtrees.
+    A bodyless document can keep its legacy root fragment for loose flow.
+    If the flow walk finds no segments, a visible body directly inside
+    ``head`` can supply them. The surrounding metadata stays out.
 
     Hidden handling is scoped by the one shared predicate
     (:func:`alexandria_alignment.html_hidden_handling_applies`): it applies
@@ -689,13 +691,6 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         # Bodies exist, but every one sits inside a hidden subtree. There is
         # no visible segment root, so there is nothing to narrate.
         return root, [], ""
-    # Segment from the document root, not from the first body. Well-formed
-    # XML may carry more than one visible <body>, and flow elements beside
-    # them; extraction narrates all of it in document order. The probe above
-    # only gates whether any body may be segmented, so walking the root keeps
-    # later bodies and flow before/after the first body instead of dropping
-    # them (a browser renders them too).
-    start = root
     segments = []
 
     def _emit(el):
@@ -709,10 +704,15 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         if tag in _EXCLUDE or tag == 'head' or _is_hidden_element(el):
             return
         if tag == 'html':
-            # <html> itself is not a segment: its direct text would include
-            # the omitted <head>, and a segment must name an element the
-            # builder can anchor. Recurse into its children (head is skipped
-            # by the guard above) to keep document order.
+            # A bodyless chapter can need the root fragment for loose text
+            # and inline elements. Keep that fallback when it adds no
+            # metadata text. Other chapters use finer-grained fragments.
+            if (el is root and not saw_body and _has_direct_text(el)
+                    and not any(_local(child.tag) == 'head'
+                                and not _is_hidden_element(child) and _visible_text(child)
+                                for child in el)):
+                _emit(el)
+                return
             for child in el:
                 _process(child)
             return
@@ -730,7 +730,11 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
             _process(child)
 
     try:
-        _process(start)
+        _process(root)
+        if not segments and body is not None and any(
+                _local(child.tag) == 'head' and body in child for child in root):
+            # Older books can place their only body inside a head element.
+            _process(body)
     except RecursionError as error:
         raise ValueError(f"Spine document is too deeply nested to segment: {path}") from error
     full_text = "\n".join(segment["text"] for segment in segments)
