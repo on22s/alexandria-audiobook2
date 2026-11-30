@@ -263,41 +263,63 @@ class SceneBreakPauseTests(unittest.TestCase):
         self.assertEqual(['Scene one.', 'Scene two.'],
                          [part['text'] for part in after])
 
-    def test_rule_beside_prose_br_and_ornament_adds_no_second_pause(self):
-        # The ornament is a standalone line inside a paragraph that also has
-        # prose, so the paragraph's edge next to the rule decides: the printed
-        # ornament already pauses there and the rule is redundant (#2521).
+    def test_only_rules_adjacent_to_an_edge_ornament_share_its_pause(self):
         left, right = '<p>Scene one.</p>', '<p>Scene two.</p>'
         for ornament in ('* * *', '◆ ◆ ◆', '— ◆ —',
                          '—<br/>◆<br/>—', '(<br/>* * *<br/>)'):
-            with self.subTest(ornament=ornament):
-                paragraph = '<p>Prose.<br/>' + ornament + '</p>'
-                printed = extract(left + paragraph + right)
-                self.assertNotIn(SCENE_BREAK_MARKER, printed)
-                expected, _ = split_on_unspeakable(
-                    whole_entry(printed), EXPLICIT_SILENCE_MS)
-                expected_paragraph = get_speakable_entries(annotate(printed))
-                self.assertEqual(1, len(pauses(expected)))
-                self.assertEqual(1, len(pauses(expected_paragraph)))
-                for middle in ('<hr/>' + paragraph, paragraph + '<hr/>'):
-                    with self.subTest(ornament=ornament, middle=middle):
-                        text = extract(left + middle + right)
-                        self.assertEqual(printed, text)
-                        whole, _ = split_on_unspeakable(
-                            whole_entry(text), EXPLICIT_SILENCE_MS)
-                        by_paragraph = get_speakable_entries(annotate(text))
-                        self.assertEqual(expected, whole)
-                        self.assertEqual(expected_paragraph, by_paragraph)
-                        spoken = ' '.join(part['text'] for part in whole)
+            leading = f'<p>{ornament}<br/>Prose.</p>'
+            trailing = f'<p>Prose.<br/>{ornament}</p>'
+            for middle, count in (
+                    ('<hr/>' + leading, 1), (leading + '<hr/>', 2),
+                    ('<hr/>' + trailing, 2), (trailing + '<hr/>', 1)):
+                with self.subTest(ornament=ornament, middle=middle):
+                    text = extract(left + middle + right)
+                    whole, _ = split_on_unspeakable(
+                        whole_entry(text), EXPLICIT_SILENCE_MS)
+                    entries = annotate(text)
+                    for parts in (whole, get_speakable_entries(entries),
+                                  group_into_chunks(entries)):
+                        self.assertEqual(count, len(pauses(parts)), parts)
+                        spoken = ' '.join(part['text'] for part in parts)
                         self.assertIn('Scene one.', spoken)
                         self.assertIn('Prose.', spoken)
                         self.assertIn('Scene two.', spoken)
-                        self.assertEqual(1, len(pauses(whole)))
-                        self.assertLess(
-                            max(i for i, part in enumerate(whole)
-                                if part.get('pause_after')),
-                            len(whole) - 1)
-                        self.assertIn('Scene two.', whole[-1]['text'])
+                        self.assertIsNone(parts[-1].get('pause_after'))
+
+    def test_trailing_silent_parts_after_a_break_do_not_create_a_chunk(self):
+        for text in (
+                'Scene one. ■ —\n\n* * *\n\nScene two.',
+                extract('<p>Scene one.<br/>—<br/>◆<br/>—</p>'
+                        '<p>* * *</p><p>Scene two.</p>')):
+            with self.subTest(text=text):
+                whole, _ = split_on_unspeakable(
+                    whole_entry(text), EXPLICIT_SILENCE_MS)
+                entries = annotate(text)
+                for parts in (whole, get_speakable_entries(entries),
+                              group_into_chunks(entries)):
+                    self.assertEqual(1, len(pauses(parts)), parts)
+                    self.assertEqual(2, len(parts))
+                    self.assertIn('Scene one.', parts[0]['text'])
+                    self.assertEqual('Scene two.', parts[1]['text'])
+
+    def test_saved_scene_break_chunks_keep_audio_during_scope_and_retry(self):
+        from delivery_review import get_delivery_retry_chunks
+        from project_scope_partition import get_scope_partition
+
+        entries = annotate('Scene one. ■ —\n\n* * *\n\nScene two.')
+        stored = group_into_chunks(
+            entries, include_source_indices=True, coalesce_scene_breaks=False)
+        self.assertEqual(['Scene one.', '—', 'Scene two.'],
+                         [chunk['text'] for chunk in stored])
+        self.assertEqual([1000, 500], pauses(stored))
+        for index, chunk in enumerate(stored):
+            chunk.update(id=index, uid=f'old-{index}', status='done',
+                         audio_path=f'{index}.wav')
+
+        self.assertEqual(stored, get_delivery_retry_chunks(entries, entries, stored))
+        scope = get_scope_partition(entries, stored, 2)
+        self.assertEqual(2, scope['chunk_start'])
+        self.assertEqual([[0]], scope['source_entry_indices'])
 
     def test_pre_marked_marker_beside_an_ornament_keeps_one_pause(self):
         for ornament in ('* * *', '◆ ◆ ◆', '— ◆ —'):
