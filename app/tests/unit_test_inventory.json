@@ -794,6 +794,7 @@
     , "tests.test_attribution_source_tags.SourceTagTests.test_continuation_abstains_on_an_action_beat_naming_another_character"
     , "tests.test_attribution_source_tags.SourceTagTests.test_continuation_abstains_when_a_tagged_speaker_cannot_be_read"
     , "tests.test_attribution_source_tags.SourceTagTests.test_continuation_abstains_when_the_paragraph_has_two_tagged_speakers"
+    , "tests.test_attribution_source_tags.SourceTagTests.test_continuation_after_a_padded_quote_rejects_a_conflicting_speaker"
     , "tests.test_attribution_source_tags.SourceTagTests.test_continuation_after_bare_tag_catches_wrong_speaker"
     , "tests.test_attribution_source_tags.SourceTagTests.test_continuation_hard_wrap_matches_the_one_line_form"
     , "tests.test_attribution_source_tags.SourceTagTests.test_continuation_own_tag_inverted_phrasal_and_interjected"

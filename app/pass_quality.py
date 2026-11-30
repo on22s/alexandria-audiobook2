@@ -2801,7 +2801,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     # The dotted-title fallback also considers established alias targets.
     identity_labels = sorted(set(established_names) | set(aliases)
                              | set(aliases.values()), key=str)
-    spans = spoken_spans(source_text, "paired_quotes")
+    # Continuation checks use the original delimiter offsets.
+    spans = spoken_spans(source_text, "paired_quotes", strip_edges=False)
     quote_bounds = {}
     span_index = {}
     for span_pos, (start, end) in enumerate(spans):
