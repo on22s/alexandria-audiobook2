@@ -631,8 +631,8 @@ class _HTMLTextExtractor(HTMLParser):
                 self._pending_newline, 2 if tag in self.PARAGRAPH_TAGS else 1)
             if tag == 'hr':
                 self._start_scene_break()
-            elif self._scene_break_text_seen:
-                # The block that followed the rule has ended.
+            elif tag != 'br' and self._scene_break_text_seen:
+                # Soft line breaks keep the following paragraph open.
                 self._resolve_pending_scene_break()
         if not self._skip_stack and self._anchor_ids:
             attributes = dict(attrs)
@@ -655,7 +655,8 @@ class _HTMLTextExtractor(HTMLParser):
                 # Tolerant balancing for a mismatched close, matching the
                 # extractor's existing no-name-mismatch policy.
                 self._footnote_stack.remove(tag)
-        if tag in self.BLOCK_TAGS and tag != 'hr' and self._scene_break_text_seen:
+        if (tag in self.BLOCK_TAGS and tag not in ('br', 'hr')
+                and self._scene_break_text_seen):
             # The block that followed the rule has ended.
             self._resolve_pending_scene_break()
         if self._ruby is not None:

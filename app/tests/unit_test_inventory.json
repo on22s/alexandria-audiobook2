@@ -6553,6 +6553,7 @@
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_ornament_between_two_rules_gets_one_pause"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_rule_above_a_footnote_section_is_not_a_break"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_rule_after_the_heading_paragraph_is_a_break"
+    , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_rule_beside_a_folded_glyph_run_in_prose_keeps_its_marker"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_rule_beside_a_printed_scene_break_ornament_adds_no_marker"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_rule_beside_a_silent_glyph_ornament_keeps_its_pause"
     , "tests.test_epub_scene_break_rule.SceneBreakExtractionTests.test_rule_between_paragraphs_becomes_one_marker_paragraph"
