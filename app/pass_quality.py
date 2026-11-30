@@ -1887,9 +1887,10 @@ _MARRIED_WOMAN_TITLES = frozenset({"mrs"})
 #     measured PDNC rows. A bare tag resolves to the full roster label first,
 #     so the common "MLLE ANNE" against "said Anne." shape is saved before
 #     this check.
-# Accented and unaccented spellings are both listed because the identity fold
-# keeps the accent (NFC) and ASCII sources often type the plain spelling:
-# doña/dona and fräulein/fraulein are different identity keys.
+# Accented and unaccented spellings are both listed. The extra words reach
+# this set as identity keys, and #2378's accent fold keys doña/dona (also
+# fräulein/fraulein and señora/senora) to the plain spelling, so the accented
+# entries are redundant here (they no longer name a distinct key) but kept.
 # An extra title that only qualifies the SAME person is deliberately absent:
 # "MARQIS DE GRIERS" against a "De Griers" tag is measured and must keep
 # joining. Keys are compared through _get_title_key (casefold, trailing ".").
@@ -2196,18 +2197,36 @@ def _is_valid_tag_name(value):
     )
 
 
-def _resolve_alias_canonical(name, aliases, alias_index=None):
-    """Follow speaker_aliases using speaker_identity's normalized key."""
+def _resolve_alias_canonical(name, aliases, alias_index=None, known_names=()):
+    """Follow speaker_aliases with the shared main-key-first resolution order.
+
+    Every hop asks the one ordered index (`get_alias_resolution_index`) over the
+    registry's sources AND targets plus every `known_names` label (cast
+    canonicals and aliases, roster labels). Main's pre-#2378 key answers first;
+    the folded key is a fallback only, so a name main's key finds anywhere in
+    that set stops there (#2464 r6 B1/B2). A legacy chain main resolved to its
+    last target (`{"JOSE": "JOSÉ", "JOSÉ": "BOB"}`) therefore still ends at
+    `BOB`, while `{"JOSÉ": "ANNA"}` no longer pulls the cast canonical `JOSE`
+    into `ANNA`. Cycle detection is main's: a main key that comes round again
+    stops the walk, so the helper answers exactly as main even on a
+    graph-refused registry (#2464 rev5 N3).
+    """
     if not aliases or not name:
         return name
-    from speaker_identity import get_speaker_identity_key, get_speaker_label_index
-    index = get_speaker_label_index(aliases.keys()) if alias_index is None else alias_index
+    from speaker_identity import (get_alias_resolution_index,
+                                  get_main_speaker_identity_key)
+    index = (get_alias_resolution_index(aliases, known_names)
+             if alias_index is None else alias_index)
     current, seen = name, set()
-    key = get_speaker_identity_key(current)
-    while key and key not in seen and key in index:
+    while current:
+        key = get_main_speaker_identity_key(current)
+        if not key or key in seen:
+            break
         seen.add(key)
-        current = aliases[index[key]]
-        key = get_speaker_identity_key(current)
+        matched = index.get_next_source(current)
+        if matched is None:
+            break
+        current = aliases[matched]
     return current
 
 
@@ -2226,35 +2245,35 @@ def _is_dotted_title_name(name):
     return bool(_DOTTED_TITLE_START.match(name or ""))
 
 
-def _resolve_dotted_tag_speaker(name, labels, identities, aliases, alias_index):
-    """Resolve a period-titled source tag to an established identity (#2386).
+def _resolve_dotted_tag_speaker(name, labels, folded_titled_candidates, aliases, alias_index):
+    """Resolve a dotted tag after the caller has checked its titled spelling.
 
-    A dotted title may not invent a character. The exact titled spelling wins
-    when the roster or a registered alias already holds it ("MR. VALE" for
-    ``Mr. Vale``); otherwise the tag's whole title-stripped form must be one
-    established label ("WATSON" for ``Mrs. Watson``, "VALE" for the roster
-    label VALE). A conflicting title on the label or its canonical alias
-    target rules out that fallback. A surname form of a longer name and a
-    name only the source can attest (``Mr. Then``) also abstain.
-    ``identities`` is the same index
-    ``resolve_name_speaker`` uses, so aliases and title forms resolve exactly
-    as they do for an undotted tag.
+    With the title removed, prefer the same spelling before trying the accent
+    fold. A compatible folded titled match outranks a folded bare match.
+    The tag's title must agree with any title on the canonical alias target.
+    Title-stripped matches also check the original label's title and require
+    the whole personal name. Source attestation alone cannot establish a
+    dotted title (``Mr. Then``).
     """
-    from speaker_identity import get_speaker_identity_key
-    key = get_speaker_identity_key(name)
-    exact = identities.get(key) if key else None
-    if exact:
-        return next(iter(exact)) if len(exact) == 1 else None
+    from speaker_identity import (get_main_speaker_identity_key,
+                                  get_speaker_identity_key)
     titles, words = _get_speaker_title_and_words(name)
     if not titles or not words:
         return None
-    personal_key = get_speaker_identity_key(" ".join(words))
+    personal_name = " ".join(words)
+    personal_key = get_main_speaker_identity_key(personal_name)
     if not personal_key:
         return None
-    candidates = set()
+    folded_key = get_speaker_identity_key(personal_name)
+    exact_matches, folded_matches = set(), set()
     for label in labels:
         label_titles, label_words = _get_speaker_title_and_words(label)
-        if get_speaker_identity_key(" ".join(label_words)) != personal_key:
+        label_name = " ".join(label_words)
+        if get_main_speaker_identity_key(label_name) == personal_key:
+            matches = exact_matches
+        elif get_speaker_identity_key(label_name) == folded_key:
+            matches = folded_matches
+        else:
             continue
         canonical = _resolve_alias_canonical(label, aliases, alias_index)
         canonical_titles, _ = _get_speaker_title_and_words(canonical)
@@ -2267,7 +2286,15 @@ def _resolve_dotted_tag_speaker(name, labels, identities, aliases, alias_index):
         if (_MARRIED_WOMAN_TITLES.intersection(titles)
                 and len(words) > 1 and not label_titles):
             continue
-        candidates.add(canonical)
+        matches.add(canonical)
+    candidates = exact_matches
+    if not candidates:
+        candidates = set()
+        for canonical in folded_titled_candidates:
+            canonical_titles, _ = _get_speaker_title_and_words(canonical)
+            if not canonical_titles or canonical_titles == titles:
+                candidates.add(canonical)
+        candidates = candidates or folded_matches
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
@@ -2279,8 +2306,24 @@ def _is_same_tag_identity(speaker, expected, established_pool):
     MRS.) still contradict, as does a prediction whose extra word is a
     generational marker or a foreign address title (JOHN VALE JUNIOR, FRAU
     JOHN VALE) against the tag's plain name.
+
+    A fold-only match does not override exact evidence: when the roster (with
+    the alias targets) establishes BOTH labels as different characters, the
+    source named one of them and the other is a contradiction, even though the
+    accent fold would join their keys (#2464 A2). The fold remains a fallback
+    for a spelling the roster does not establish, which is why both the
+    single-label lookup and the per-word comparison ask the established pool
+    before they can accept the pair.
     """
-    from speaker_identity import get_speaker_identity_key, resolve_speaker_label
+    from speaker_identity import (get_main_speaker_identity_key,
+                                  get_speaker_identity_key, resolve_speaker_label)
+    resolved_speaker = resolve_speaker_label(speaker, established_pool)
+    resolved_expected = resolve_speaker_label(expected, established_pool)
+    distinct_established = (resolved_speaker is not None and resolved_expected is not None
+                            and resolved_speaker != resolved_expected)
+    if (distinct_established and get_speaker_identity_key(speaker)
+            == get_speaker_identity_key(expected)):
+        return False
     if resolve_speaker_label(speaker, [expected]):
         return True
     sp_titles, sp_raw_words = _get_speaker_title_and_words(speaker)
@@ -2294,13 +2337,20 @@ def _is_same_tag_identity(speaker, expected, established_pool):
     if sp_titles and exp_titles and sp_titles != exp_titles:
         return False
     if sp_words == exp_words:
+        if distinct_established:
+            main_speaker_words = list(filter(None, map(get_main_speaker_identity_key,
+                                                       sp_raw_words)))
+            main_expected_words = list(filter(None, map(get_main_speaker_identity_key,
+                                                         exp_raw_words)))
+            if main_speaker_words != main_expected_words:
+                return False
         # "Mrs. John Vale" is the wife, not the man named after the title. When
         # only one side carries a married-woman title, the same personal words
         # do not make the two labels the same character (#2388 gate 2).
         sp_married = bool(_MARRIED_WOMAN_TITLES.intersection(sp_titles))
         exp_married = bool(_MARRIED_WOMAN_TITLES.intersection(exp_titles))
         return sp_married == exp_married
-    if resolve_speaker_label(expected, established_pool):
+    if resolved_expected is not None:
         return False
     if (exp_titles and len(exp_words) == 1 and not sp_titles
             and len(sp_words) == 1):
@@ -2688,10 +2738,16 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     if not source_text:
         return {}, {}
     from dialogue_spans import get_source_match_positions, spoken_spans
-    from speaker_identity import get_speaker_identity_key, get_speaker_label_index
+    from speaker_identity import (get_alias_resolution_index,
+                                  get_main_speaker_identity_key,
+                                  get_speaker_identity_key,
+                                  get_speaker_label_index)
     aliases = speaker_aliases or {}
-    alias_index = get_speaker_label_index(aliases.keys())
     established_names = set(established_names)
+    # One ordered index over the registry's sources and targets plus every
+    # established/cast label. It is the same lookup every hop below makes, and a
+    # target or cast label main's key finds stops the walk (#2464 r6 B1/B2).
+    alias_index = get_alias_resolution_index(aliases, established_names)
     # Identity keys already owned by another label or alias target. A
     # title-stripped form is indexed only when it does not claim a different
     # character's key: "Lady John Vale" is John's wife, so indexing "JOHN VALE"
@@ -2707,6 +2763,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 get_speaker_identity_key(
                     _resolve_alias_canonical(other, aliases, alias_index)))
     identities = {}
+    form_canonicals = []
     for label in set(established_names) | set(aliases):
         canonical = _resolve_alias_canonical(label, aliases, alias_index)
         canonical_key = get_speaker_identity_key(canonical)
@@ -2724,11 +2781,18 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             title_count = len(label.split()) - len(words)
             if title_count:
                 forms.append(" ".join(label.split()[:title_count + 1]))
-        for key in get_speaker_label_index(forms):
-            identities.setdefault(key, set()).add(canonical)
-    # Every label the caller treats as established, including alias targets.
-    # One list for the dotted-title resolver; undotted resolution keeps using
-    # the broader identity forms above.
+        form_canonicals.extend((form, canonical) for form in forms)
+    # Build the canonical sets through the one ordered index, and key them by
+    # the form that index resolves to, so the tag lookup below asks the same
+    # question (main's key first, the folded key only when main's key names
+    # nothing). A roster holding both `JOSÉ` and `JOSE` therefore answers the
+    # tag `Jose` with main's `JOSE` instead of dropping the proof (#2464 F1).
+    form_index = get_speaker_label_index(form for form, _ in form_canonicals)
+    for form, canonical in form_canonicals:
+        matched = form_index.resolve(form)
+        if matched is not None:
+            identities.setdefault(matched, set()).add(canonical)
+    # The dotted-title fallback also considers established alias targets.
     identity_labels = sorted(set(established_names) | set(aliases)
                              | set(aliases.values()), key=str)
     spans = spoken_spans(source_text, "paired_quotes")
@@ -2756,19 +2820,27 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         name = remove_silent_word_characters(name)
         if not _is_valid_tag_name(name):
             return None
-        if _is_dotted_title_name(name):
+        matched_form = form_index.resolve(name)
+        candidates = identities.get(matched_form, ())
+        dotted_title = _is_dotted_title_name(name)
+        if not dotted_title and len(candidates) == 1:
+            return next(iter(candidates))
+        exact_form = (
+            matched_form is not None
+            and get_main_speaker_identity_key(matched_form)
+            == get_main_speaker_identity_key(name)
+        )
+        if dotted_title:
             # #2386 / F4: a dotted candidate must already be an established
             # identity. Source attestation can confirm a bare name but cannot
             # invent a titled one across the period ("Mr. Then").
+            if exact_form:
+                return next(iter(candidates)) if len(candidates) == 1 else None
             return _resolve_dotted_tag_speaker(
-                name, identity_labels, identities, aliases, alias_index)
-        key = next(iter(get_speaker_label_index([name])), None)
-        candidates = identities.get(key, set())
-        if len(candidates) == 1:
-            return next(iter(candidates))
-        if not candidates and is_attested_name(name, source_text):
-            # A source-attested character need not have spoken in an earlier
-            # batch. Ambiguous existing identities must still abstain.
+                name, identity_labels, candidates, aliases, alias_index)
+        if not exact_form and is_attested_name(name, source_text):
+            # An ambiguous accent fallback cannot erase proof for the spelling
+            # the source actually uses. Ambiguity on that spelling still abstains.
             return name.upper()
         return None
 
@@ -2986,11 +3058,14 @@ def get_exact_attribution_shift_repair(frozen_entries, response_entries, source_
     ok, _reason, ordered = index_head_check(frozen_entries, response_entries)
     if not ok or get_attribution_snapshot_digest(response_entries) is None:
         return unchanged
-    from speaker_identity import get_speaker_label_index, resolve_speaker_label
+    from speaker_identity import (get_alias_resolution_index,
+                                  get_normalized_speaker_label,
+                                  resolve_speaker_label)
     source_digest = get_attribution_source_digest(source_text)
     if source_digest is None:
         return unchanged
-    alias_index = get_speaker_label_index(aliases.keys())
+    alias_index = get_alias_resolution_index(
+        aliases, set(established_names) | set(known_names))
     resolver_digest = get_attribution_snapshot_digest([
         sorted(set(established_names) | set(known_names)), aliases])
     proposed = copy.deepcopy(ordered)
@@ -3009,7 +3084,7 @@ def get_exact_attribution_shift_repair(frozen_entries, response_entries, source_
                 or proof.get("entry_identity_sha256") != get_attribution_identity_digest(frozen_entries[index])
                 or proof.get("resolver_context_sha256") != resolver_digest):
             continue
-        name = right["speaker"].strip().upper()
+        name = get_normalized_speaker_label(right["speaker"]).upper()
         expected = _resolve_alias_canonical(proof["speaker"], aliases, alias_index)
         if (name in ("", "UNKNOWN", "NARRATOR")
                 or not resolve_speaker_label(
@@ -3071,11 +3146,14 @@ def validate_attribution(frozen_entries, response_entries, source_text=None,
     aliases = speaker_aliases or {}
     alias_index = None
     established_pool = None
+    from speaker_identity import get_normalized_speaker_label
     findings = []
     for i, (frozen, item) in enumerate(zip(frozen_entries, ordered), 1):
         source_line = frozen.get("text", "")
         raw_speaker = strip_roster_alias_echo(item.get("speaker"))
-        speaker = raw_speaker.strip() if isinstance(raw_speaker, str) else ""
+        speaker = (raw_speaker.strip()
+                   if isinstance(raw_speaker, str) and get_normalized_speaker_label(raw_speaker)
+                   else "")
         if frozen.get("type") == "SPOKEN":
             # The prompt shows each entry as {"n", "type", "text"}, so the model
             # sometimes echoes the type back as the speaker. "SPOKEN" is
@@ -3121,9 +3199,11 @@ def validate_attribution(frozen_entries, response_entries, source_text=None,
                 continue
             expected_speaker = tag_evidence.get(i - 1)
             if expected_speaker and speaker.upper() not in ("UNKNOWN", "NARRATOR", ""):
-                from speaker_identity import get_speaker_label_index, resolve_speaker_label
+                from speaker_identity import (get_alias_resolution_index,
+                                              resolve_speaker_label)
                 if alias_index is None:
-                    alias_index = get_speaker_label_index(aliases.keys())
+                    alias_index = get_alias_resolution_index(
+                        aliases, established_names)
                     established_pool = established_names | set(aliases.values())
                 canonical = _resolve_alias_canonical(speaker.upper(), aliases, alias_index)
                 expected_canonical = _resolve_alias_canonical(expected_speaker, aliases, alias_index)

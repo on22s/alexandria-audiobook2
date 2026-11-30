@@ -46,27 +46,40 @@ DEFAULT_SCRIPT = os.path.join(REPO, "chunks.json")
 TYPE_RANK = {"lora": 3, "builtin_lora": 3, "clone": 3, "ensemble": 3, "design": 2, "custom": 1}
 
 
-def get_canonical_alias_context(aliases):
-    """Validate aliases and prepare the shared normalized lookup once."""
-    from speaker_identity import get_validated_alias_map, get_speaker_label_index
+def get_canonical_alias_context(aliases, known_names=()):
+    """Validate aliases and prepare the shared normalized lookup once.
+
+    `known_names` are the labels the operation already has, which the fold rule
+    needs: `find_splits` passes the voice config's own keys, so a key main's key
+    finds stops a fold-only hop and `--apply` cannot merge two configured
+    voices through an accent alias (#2464 r7 M1).
+    """
+    from speaker_identity import get_alias_resolution_index, get_validated_alias_map
     validated = get_validated_alias_map({} if aliases is None else aliases)
-    return validated, get_speaker_label_index(validated)
+    return validated, get_alias_resolution_index(validated, known_names)
 
 
 def get_canonical_name(name, aliases, label_index):
-    """Return the readable uppercase target using a prepared alias context."""
+    """Return the readable uppercase target using a prepared alias context.
+
+    The prepared index answers with the shared order (main's key first, the
+    folded key only when main's key names nothing), over the registry's sources
+    AND targets plus the caller's known names. A target spelling is its own
+    answer, so it is never pulled through another source's fold-only edge; a
+    legacy chain `{"JOSE": "JOSÉ", "JOSÉ": "BOB"}` still resolves `JOSÉ` to
+    `BOB` (#2464 F2, r6 B2).
+    """
     if not name:
         return ""
-    from speaker_identity import get_speaker_identity_key
-    matched = label_index.get(get_speaker_identity_key(name))
+    matched = label_index.get_next_source(name)
     return (aliases[matched] if matched is not None else name).upper()
 
 
-def canonical(name, aliases):
+def canonical(name, aliases, known_names=()):
     """Speaker string -> canonical identity using shared generation matching."""
     if not name:
         return ""
-    validated, label_index = get_canonical_alias_context(aliases)
+    validated, label_index = get_canonical_alias_context(aliases, known_names)
     return get_canonical_name(name, validated, label_index)
 
 
@@ -111,7 +124,10 @@ def find_splits(config, aliases, line_counts):
     from speaker_identity import get_speaker_identity_key
     groups = collections.defaultdict(list)
     displays = {}
-    validated, label_index = get_canonical_alias_context(aliases)
+    # The config's own keys are known names: a key main's key finds must not be
+    # merged through a fold-only alias edge (#2464 r7 M1). Report and --apply
+    # both use these splits, so they cannot disagree.
+    validated, label_index = get_canonical_alias_context(aliases, list(config))
     for key in config:
         if isinstance(config.get(key), dict):
             display = get_canonical_name(key, validated, label_index)

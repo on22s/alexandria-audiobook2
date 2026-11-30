@@ -30,7 +30,7 @@ from fastapi import HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 
 from character_evidence import aliases_for
-from speaker_identity import is_speaker_merge_allowed
+from speaker_identity import get_normalized_speaker_label, is_speaker_merge_allowed
 from audio_generation_owner import (AUDIO_GENERATION_CANCELLED, AudioGenerationCancelled, AudioGenerationOwner,
                                     ensure_audio_generation_owner, get_audio_generation_owner)
 from project import ProjectManager
@@ -266,8 +266,8 @@ def add_known_label(known_as, name: str) -> list:
     """Return `known_as` with `name` appended unless an equivalent spelling is
     already there (compared with _norm_name). Generic labels ("Man 1") are not
     identities and are never remembered."""
-    labels = [str(x) for x in (known_as or []) if str(x).strip()]
-    if not name or not name.strip() or is_generic_speaker(name):
+    labels = [str(x) for x in (known_as or []) if get_normalized_speaker_label(x)]
+    if not name or not get_normalized_speaker_label(name) or is_generic_speaker(name):
         return labels
     if _norm_name(name) in {_norm_name(x) for x in labels}:
         return labels
@@ -403,7 +403,7 @@ def get_script_line_counts(script):
                 logger.warning("Ignoring malformed script entry when counting lines")
                 continue
             speaker = (entry.get("speaker") or entry.get("type") or "").strip()
-            if speaker and (entry.get("text") or "").strip():
+            if get_normalized_speaker_label(speaker) and (entry.get("text") or "").strip():
                 counts[speaker] = counts.get(speaker, 0) + 1
     return counts
 

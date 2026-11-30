@@ -39,7 +39,11 @@ from dialogue_spans import apply_dialogue_map, is_inch_mark
 from script_preflight import (audit_unicode_text,
                               replacement_load_is_acceptable,
                               replacement_repair_hint)
-from speaker_identity import stabilize_speaker_identities, is_speaker_merge_allowed
+from speaker_identity import (get_main_speaker_identity_key,
+                              get_normalized_speaker_label,
+                              get_speaker_identity_key,
+                              is_speaker_merge_allowed,
+                              stabilize_speaker_identities)
 from silent_word_characters import remove_silent_word_characters
 from speaker_traits import get_established_traits
 from repair_source_encoding import preflight_source
@@ -530,7 +534,8 @@ def attested_new_speakers(entries, roster_seen, source_text):
         # the roster, so one character cannot become two rows.
         speaker = remove_silent_word_characters(
             (entry.get("speaker") or "").strip()).upper()
-        if (not speaker or speaker in ("NARRATOR", "UNKNOWN")
+        if (not get_normalized_speaker_label(speaker)
+                or speaker in ("NARRATOR", "UNKNOWN")
                 or speaker in roster_seen or speaker in new
                 or entry.get("attribution_unchecked")):
             continue
@@ -545,12 +550,20 @@ def load_cast(path):
     """A supplied cast list: [{"name": str, "aliases": [str, ...]}, ...], bare or
     under "cast" as build_cast_list.py writes it.
 
-    Returns {"names", "alias_groups", "alias_to_name", "known_names", "sha256"},
-    all upper-case. The names go on the pass-2 roster ahead of the attested
-    ones, bypassing MIN_ROSTER_ATTESTATIONS, because a person or a separate pass
-    (experiments/build_cast_list.py) supplied them: the capitalisation gate can
-    never admit "the stranger", which is how The Invisible Man's protagonist
-    lost 99 lines to UNKNOWN in stage 0 (2026-09-28). A malformed file raises.
+    Returns {"names", "alias_groups", "alias_to_name", "known_names",
+    "identity_collisions", "sha256"}, all upper-case except
+    `identity_collisions`. The names go on the pass-2 roster ahead of the
+    attested ones, bypassing MIN_ROSTER_ATTESTATIONS, because a person or a
+    separate pass (experiments/build_cast_list.py) supplied them: the
+    capitalisation gate can never admit "the stranger", which is how The
+    Invisible Man's protagonist lost 99 lines to UNKNOWN in stage 0
+    (2026-09-28). A malformed file raises.
+
+    `identity_collisions` lists the accent-only cast collisions the #2378 fold
+    joins and main accepted (see `get_cast_identity_collisions`): one row per
+    colliding canonical or alias identity, with `kind`, `variants` and, for an
+    alias two characters claim, `owners`. It is review data, not a refusal, and
+    no route returns it today; UI wiring is tracked in #2468.
     """
     with open(path, "rb") as handle:
         raw = handle.read()
@@ -567,10 +580,54 @@ def is_cast_alias_allowed(alias, name):
     return is_speaker_merge_allowed(alias, name) and alias != "UNKNOWN"
 
 
+def get_cast_identity_collisions(names, alias_to_name):
+    """Accent-only cast identity collisions main accepted, for review.
+
+    Main refused only exact duplicate labels (after trim, upper-case and
+    silent-character removal). The #2378 accent fold also joins accented and
+    plain spellings (`JOSÉ`/`JOSE`); refusing those would reject a cast main
+    loaded, so they are returned here instead and loading continues. Grouping
+    uses `get_main_speaker_identity_key`, the pre-#2378 fold, so case/punctuation/spacing
+    duplicates (`MR. SMITH`/`MR SMITH`, `LADY ST CLOUD`/`LADY ST. CLOUD`)
+    stay exactly what main allowed and produce no row. One row per colliding
+    canonical or alias identity: `{"kind", "variants"}` plus `"owners"` for an
+    alias claimed by two characters.
+    """
+    rows = []
+    canonicals = {}
+    for name in names:
+        canonicals.setdefault(get_speaker_identity_key(name), {}).setdefault(
+            get_main_speaker_identity_key(name), name)
+    for groups in canonicals.values():
+        if len(groups) > 1:
+            rows.append({"kind": "canonical",
+                         "variants": [groups[key] for key in sorted(groups)]})
+    aliases = {}
+    for alias, owner in alias_to_name.items():
+        aliases.setdefault(get_speaker_identity_key(alias), {}).setdefault(
+            get_main_speaker_identity_key(alias), (alias, owner))
+    for groups in aliases.values():
+        if len({owner for _, owner in groups.values()}) > 1:
+            rows.append({"kind": "alias",
+                         "variants": [groups[key][0] for key in sorted(groups)],
+                         "owners": {alias: owner
+                                    for alias, owner in groups.values()}})
+    for alias, owner in alias_to_name.items():
+        for main_key, name in canonicals.get(get_speaker_identity_key(alias), {}).items():
+            if main_key != get_main_speaker_identity_key(alias) and owner != name:
+                rows.append({"kind": "alias_canonical",
+                             "variants": sorted([alias, name])})
+    return sorted(rows, key=lambda row: (row["kind"], row["variants"]))
+
+
 def get_cast_from_data(data):
     """The one cast validator, for a file (load_cast) and an edited list (the
     app's PUT /api/cast_list) alike. Returns load_cast's dict without the
-    file hash, which only a file has."""
+    file hash, which only a file has.
+
+    Duplicate labels are refused only when main refused them (the same label
+    twice after trim/upper/silent-removal); an accent-only collision main
+    loaded is returned in `identity_collisions` for review, not raised."""
     if isinstance(data, dict):          # cast_list.py output: {"cast": [...], "provenance"}
         data = data.get("cast")
     if not isinstance(data, list) or not data:
@@ -578,19 +635,24 @@ def get_cast_from_data(data):
     names, groups, alias_to_name = [], [], {}
     for item in data:
         if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
-                or not item["name"].strip()
+                or not get_normalized_speaker_label(item["name"])
                 or not isinstance(item.get("aliases", []), list)
                 or not all(isinstance(a, str) for a in item.get("aliases", []))):
             raise ValueError(f"bad entry {item!r}")
         name = remove_silent_word_characters(item["name"].strip().upper())
         if not name:
             raise ValueError(f"bad entry {item!r}")
+        # Main refused only the same label twice. Refusing by identity key here
+        # would also reject case/punctuation pairs main loaded (`MR. SMITH`/
+        # `MR SMITH`, `LADY ST CLOUD`/`LADY ST. CLOUD`), so the exact label is
+        # the refusal key and `get_cast_identity_collisions` reports only the
+        # accent-only duplicates the fold newly created (F2).
         if name in names:
             raise ValueError(f"duplicate canonical cast name: {name}")
         aliases = []
         for alias in item.get("aliases", []):
             alias = remove_silent_word_characters(alias.strip().upper())
-            if alias and alias != name:
+            if get_normalized_speaker_label(alias) and alias != name:
                 aliases.append(alias)
         names.append(name)
         groups.append([name] + aliases)
@@ -604,7 +666,8 @@ def get_cast_from_data(data):
         if alias in names:
             raise ValueError(f"cast alias collides with canonical name: {alias} -> {name}")
     return {"names": names, "alias_groups": groups, "alias_to_name": alias_to_name,
-            "known_names": frozenset(names) | frozenset(alias_to_name)}
+            "known_names": frozenset(names) | frozenset(alias_to_name),
+            "identity_collisions": get_cast_identity_collisions(names, alias_to_name)}
 
 
 def default_instruct(entry):
@@ -971,7 +1034,7 @@ def keep_exhausted_answer(frozen_batch, last_entries, last_report, roster, cast=
             speaker = kept[index].get("speaker")
             kept[index] = {**kept[index],
                            "speaker": speaker.strip() if isinstance(speaker, str)
-                           and speaker.strip() else "UNKNOWN",
+                           and get_normalized_speaker_label(speaker) else "UNKNOWN",
                            "attribution_unchecked": sorted(entry_codes)}
         print(f"  Attribution exhausted; kept the model's last answer for "
               f"{len(frozen_batch)} entr{'y' if len(frozen_batch) == 1 else 'ies'}, "

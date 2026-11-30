@@ -9,11 +9,10 @@ still combining marks. Each of those is a property over every name, not a list
 of examples, and the hand-written list in ``test_speaker_identity`` cannot cover
 the combinations.
 
-Deliberately out of scope, tracked in #2378: a PRECOMPOSED accented letter is
-not folded (``_identity_key("José") == "josé"`` while
-``_identity_key("Jose") == "jose"``). NFC composes before the mark fold, so the
-optional-diacritic property here uses marks that stay decomposed after NFC;
-folding precomposed letters is a production change and not part of this PR.
+Precomposed accented letters on Latin, Greek and Cyrillic bases fold to their
+NFD base letter (#2378), while precomposed marks on every other script (such as
+kana dakuten/handakuten, Hangul syllables and Indic abugida signs) keep their
+distinct keys.
 
 Deterministic and bounded for CI: ``tests/hypothesis_profile.py`` (30 examples,
 derandomized, no database, no deadline).
@@ -61,6 +60,21 @@ _ACCENTS = ("\u0301", "\u0300", "\u0308", "\u0327", "\u0342", "\u0483")
 _NON_COMPOSING_DIACRITICS = (
     ("q", "\u0301"), ("q", "\u0303"), ("x", "\u0300"), ("j", "\u0327"),
     ("c", "\u0303"), ("ж", "\u0301"), ("θ", "\u0308"), ("ب", "\u064e"),
+)
+
+# Composing accents on Latin, Greek and Cyrillic bases that NFC composes into a
+# precomposed accented letter; #2378 folds these onto their plain base letter.
+_COMPOSING_LGC_DIACRITICS = (
+    ("e", "\u0301"), ("e", "\u0300"), ("a", "\u0301"), ("n", "\u0303"),
+    ("u", "\u0308"), ("o", "\u0302"), ("e", "\u0302\u0323"),
+    ("α", "\u0301"), ("ι", "\u0308"), ("υ", "\u0300"),
+    ("е", "\u0308"), ("и", "\u0306"), ("і", "\u0308"),
+)
+
+# Kana base/dakuten/handakuten pairs whose precomposed marks MUST stay distinct.
+_KANA_MARKED_PAIRS = (
+    ("カ", "ガ"), ("キ", "ギ"), ("ハ", "バ"), ("ハ", "パ"),
+    ("か", "が"), ("は", "ば"), ("は", "ぱ"), ("ウ", "ヴ"),
 )
 
 # A base letter plus ONE required mark: vowel signs and viramas of the
@@ -155,6 +169,18 @@ class OptionalDiacriticTests(unittest.TestCase):
         self.assertEqual(_identity_key(without), _identity_key(with_mark))
 
 
+    @given(st.sampled_from(_COMPOSING_LGC_DIACRITICS),
+           st.lists(st.sampled_from(_NAME_WORDS), max_size=2))
+    def test_precomposed_lgc_accents_do_not_change_the_key(self, diacritic, others):
+        base, mark = diacritic
+        composed = unicodedata.normalize("NFC", base + mark)
+        without = " ".join(others + [base + "ra"])
+        with_composed = " ".join(others + [composed + "ra"])
+        with_decomposed = " ".join(others + [base + mark + "ra"])
+        self.assertEqual(_identity_key(without), _identity_key(with_composed))
+        self.assertEqual(_identity_key(without), _identity_key(with_decomposed))
+
+
 class RequiredMarkTests(unittest.TestCase):
     @given(st.sampled_from(_REQUIRED_SYLLABLES),
            st.lists(st.sampled_from(_NAME_WORDS), max_size=2))
@@ -168,6 +194,15 @@ class RequiredMarkTests(unittest.TestCase):
         without_mark = " ".join([base] + list(others))
         self.assertNotEqual(_identity_key(with_mark), _identity_key(without_mark))
 
+    @given(st.sampled_from(_KANA_MARKED_PAIRS),
+           st.lists(st.sampled_from(_NAME_WORDS), max_size=2))
+    def test_kana_dakuten_and_handakuten_stay_distinct(self, pair, others):
+        plain, marked = pair
+        self.assertNotEqual(
+            _identity_key(" ".join([plain] + list(others))),
+            _identity_key(" ".join([marked] + list(others))),
+        )
+
 
 class ProfileTests(unittest.TestCase):
     def test_this_modules_property_tests_use_the_bounded_profile(self):
@@ -177,7 +212,9 @@ class ProfileTests(unittest.TestCase):
             "CanonicalEquivalenceTests.test_case_variants_share_one_key",
             "SeparatorTests.test_spacing_and_punctuation_do_not_change_the_key",
             "OptionalDiacriticTests.test_optional_diacritics_do_not_change_the_key",
+            "OptionalDiacriticTests.test_precomposed_lgc_accents_do_not_change_the_key",
             "RequiredMarkTests.test_removing_a_required_mark_changes_the_key",
+            "RequiredMarkTests.test_kana_dakuten_and_handakuten_stay_distinct",
         }
         self.assertEqual(expected, set(configured))
         for name, active in configured.items():

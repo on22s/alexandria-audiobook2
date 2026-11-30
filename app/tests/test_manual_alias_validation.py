@@ -61,6 +61,26 @@ class ManualAliasValidationTests(unittest.TestCase):
                 self.assertEqual({'A': 'B', 'B': 'ROOT', 'bob': 'BOB'}, client.get('/api/character_aliases').json())
                 self.assertEqual(expected, speaker_identity.get_validated_alias_graph(expected))
 
+    def test_silent_only_alias_rows_are_dropped_before_save(self):
+        # L3: routers/script.save_character_aliases filters rows through the
+        # shared speaker-emptiness rule. A silent-only key or target is not an
+        # alias and must never reach the graph validator (mutant M24).
+        app = FastAPI()
+        app.include_router(script.router)
+        payload = {"\u00ad": "ALICE", "BOB": "\u200d",
+                   "\u200c": "\u200b", "CAROL": "DAVE"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'aliases.json'
+            with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
+                 patch.object(script, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
+                 patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
+                 TestClient(app) as client:
+                response = client.post('/api/character_aliases', json=payload)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual({'status': 'saved', 'count': 1}, response.json())
+                self.assertEqual({'CAROL': 'DAVE'},
+                                 json.loads(path.read_text()))
+
     def test_protected_merges_are_refused_but_legacy_edges_stay_readable(self):
         app = FastAPI()
         app.include_router(script.router)

@@ -7,7 +7,9 @@ import hashlib
 import json
 from urllib.parse import urlsplit
 
-from speaker_identity import get_validated_alias_graph, is_speaker_merge_allowed
+from speaker_identity import (get_normalized_speaker_label,
+                              get_validated_alias_graph,
+                              is_speaker_merge_allowed)
 
 SCHEMA = 1
 SOURCE_REVISION = "cd1e30e200887f4b2ec0ff26d78db98313ebb05e"
@@ -44,7 +46,8 @@ def validate_entries(entries, labelled=False):
                 or entry.get('type') not in ('SPOKEN', 'NARRATOR')):
             raise ValueError('Review requires exact text/type entries (SPOKEN or NARRATOR)')
         if labelled and (not isinstance(entry.get('speaker'), str)
-                         or not entry['speaker'].strip() or len(entry['speaker']) > 1024):
+                         or not get_normalized_speaker_label(entry['speaker'])
+                         or len(entry['speaker']) > 1024):
             raise ValueError('Every reviewed entry must have a speaker label')
 
 
