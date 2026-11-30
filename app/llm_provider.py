@@ -385,6 +385,17 @@ def merge_provider_extra_body(provider_extra_body, request_extra_body):
     return merged
 
 
+def get_completion_extra_body(provider_defaults, request):
+    """Merge completion defaults after removing keys set as typed arguments."""
+    defaults = {
+        key: value for key, value in provider_defaults.items()
+        if key not in request and not (
+            key in ("max_tokens", "max_completion_tokens")
+            and any(name in request for name in ("max_tokens", "max_completion_tokens")))
+    }
+    return merge_provider_extra_body(defaults, request.get("extra_body"))
+
+
 def classify_llm_error(error):
     """Classify a failed provider request for retry policy and recovery logs."""
     status_code = getattr(error, "status_code", None)
@@ -484,14 +495,7 @@ class _ConfiguredCompletions:
 
     def create(self, *args, **kwargs):
         self._pacer.wait()
-        provider_extra_body = {
-            key: value for key, value in self._provider_extra_body.items()
-            if key not in kwargs and not (
-                key in ("max_tokens", "max_completion_tokens")
-                and any(name in kwargs for name in ("max_tokens", "max_completion_tokens")))
-        }
-        kwargs["extra_body"] = merge_provider_extra_body(
-            provider_extra_body, kwargs.get("extra_body"))
+        kwargs["extra_body"] = get_completion_extra_body(self._provider_extra_body, kwargs)
         from llm_request_budget import get_budgeted_request
         kwargs = get_budgeted_request(kwargs, self._limits or {})
         return self._completions.create(*args, **adapt_request_for_reasoning_model(kwargs))
@@ -1021,45 +1025,30 @@ class _ManualChat:
         self.completions = SimpleNamespace(create=client.create)
 
 
-def get_client_transport(client):
-    """The transport that answers this client's next request: "manual" or "http".
+def get_completion_request_for_client(client, request):
+    """Apply the active model and body options, or return None for manual input.
 
-    Follows the wrappers the request itself passes through: a ConfiguredOpenAI
-    forwards to its inner client, and a FailoverClient to its active profile.
-    The manual transport is a person, so an identical request is not
-    guaranteed to produce an identical answer.
+    This predicts sampling options without pacing, admission, or a request.
     """
+    request = dict(request)
     seen = set()
     while client is not None and id(client) not in seen:
         seen.add(id(client))
         if isinstance(client, ManualClient):
-            return "manual"
+            return None
         if isinstance(client, FailoverClient):
-            client = client._client()
+            index = client.get_active_profile_index()
+            client, model, _ = client._pair[index]
+            if index == 1:
+                request["model"] = model
             continue
         if isinstance(client, ConfiguredOpenAI):
+            request["extra_body"] = get_completion_extra_body(client._provider_extra_body, request)
+            request = adapt_request_for_reasoning_model(request)
             client = client._client
             continue
-        return "http"
-    return "http"
-
-
-def get_client_provider_extra_body(client):
-    """The profile-level request-body options this client merges into a call.
-
-    Mirrors `_ConfiguredCompletions.create`, so a decision that needs the wire
-    request sees the same `reasoning_effort` the adapter will see.
-    """
-    seen = set()
-    while client is not None and id(client) not in seen:
-        seen.add(id(client))
-        if isinstance(client, FailoverClient):
-            client = client._client()
-            continue
-        if isinstance(client, ConfiguredOpenAI):
-            return dict(client._provider_extra_body)
-        return {}
-    return {}
+        break
+    return adapt_request_for_reasoning_model(request)
 
 
 def make_llm_client(llm_config, timeout, respect_profile_timeout=True):
