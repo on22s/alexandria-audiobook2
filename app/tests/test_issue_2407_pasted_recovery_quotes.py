@@ -173,11 +173,13 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
         for lead, quote, suffix, wrong_role in (
                 ("She added", "Who Goes There?", " to her reading list.", "SPOKEN"),
                 ("She added", "The Odyssey", "\n to her reading list.", "SPOKEN"),
+                ("She added", "The Odyssey", "\nwhich she had loved since childhood.", "SPOKEN"),
                 ("She continued", "Go", "\nfrom the gallery.", "SPOKEN"),
                 ("Then she turned and said", "Go", " from the steps.", "NARRATOR"),
                 ("Then the woman turned and said", "Go", " from the steps.", "NARRATOR"),
                 ("Then she paused, turned, and said", "Go", " from the steps.", "NARRATOR"),
                 ("Anna and Ben said", "Go", " from the steps.", "NARRATOR"),
+                ("Anna, Ben, and Cara said", "Go", " from the steps.", "NARRATOR"),
                 ("She said", "Go.", "\nThe room fell silent.", "NARRATOR"),
                 ("She repeated", "Go", " to the reading list" + " " * 141 + "committee.",
                  "NARRATOR")):

@@ -1416,9 +1416,12 @@ def _later_single_quote_role(text, opener, closer):
             nominal_head and _LATER_PERSONAL_HEAD.search(nominal_head))
         subject_is_person = (personal_tag
                              or _later_tag_subject_is_person(prefix_tag, tag_lead))
-        if coordinated and (not subject_is_person or (
-                coordinated["other"] or "").casefold() in _LATER_IMPERSONAL_PRONOUNS):
-            return _LATER_ROLE_AMBIGUOUS
+        if coordinated:
+            others = re.split(r",|[ \t]+and[ \t]+",
+                              coordinated["others"] or "", flags=re.IGNORECASE)
+            if not subject_is_person or any(
+                    name.strip().casefold() in _LATER_IMPERSONAL_PRONOUNS for name in others):
+                return _LATER_ROLE_AMBIGUOUS
         # A single line break can wrap the same attribution. The shared fold
         # stops at a blank line. Only the actual source end can close an
         # unpunctuated reading-list destination.
@@ -1440,6 +1443,11 @@ def _later_single_quote_role(text, opener, closer):
             # ambiguous verb it can be that verb's own complement ("added 'Run'
             # to the list").
             return _LATER_ROLE_AMBIGUOUS if ambiguous else "SPOKEN"
+        if ambiguous and not (content.endswith(".") and suffix.lstrip()[:1].isupper()):
+            # A wrap alone does not make a quoted title into reported speech.
+            # Keep the prose test across a wrap unless punctuation and the
+            # next capital both support a sentence break.
+            continues_prose = _LATER_INLINE_PROSE.match(prose)
         if not continues_prose and (not ambiguous or not nominal or personal_tag):
             return "SPOKEN"
         if ambiguous and nominal and not personal_tag:
@@ -3041,7 +3049,8 @@ _LATER_COORDINATED_TAG_PREFIX = re.compile(
     rf"(?:[ \t]+{_TAG_WORD}){{0,10}}?[ \t]+{_LATER_PERSONAL_HEAD_ALT}"
     rf"|{_CONTINUATION_LONG_SUBJECT}|{_LATER_TAG_PERSON})"
     rf"(?:[ \t]+(?:{_TAG_WORD},?[ \t]+){{1,8}}and[ \t]+"
-    rf"|[ \t]+and[ \t]+(?P<other>{_LATER_TAG_PERSON})[ \t]+)"
+    rf"|(?P<others>(?:,[ \t]+{_LATER_TAG_PERSON}){{0,3}},?[ \t]+and[ \t]+"
+    rf"{_LATER_TAG_PERSON})[ \t]+)"
     rf"(?P<report>(?:{_LATER_SPEECH_VERBS}|told|tells)\b.*)",
     re.IGNORECASE)
 _LATER_SPEECH_TAG_PREFIX = re.compile(
