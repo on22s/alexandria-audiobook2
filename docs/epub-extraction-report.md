@@ -58,7 +58,11 @@ documented leak, chosen because dropping visible text is worse than narrating
 hidden text; it is never a visible drop. A well-formed `text/html` document
 therefore keeps HTML5 tree construction: a hidden table cell containing a
 `caption`, or a hidden paragraph containing a block element, narrates the text
-a browser renders, exactly as before.
+a browser renders, exactly as before. #2514 reviewed whether the `text/html`
+path could remove hidden markup too and kept this decision: XML containment is
+not browser containment there, so removal would need HTML5 tree construction,
+and the #2326 review already showed the visible-word loss that a partial model
+causes.
 `omitted_elements` counts outermost hidden elements that can omit text; a
 hidden void element (`<br hidden>`, `<img hidden>`) is not counted because it
 omits no text. `content_policy` names `html_hidden_not_spoken` only when hidden
@@ -79,6 +83,13 @@ document is hidden"). The walk Expat-parses each
 `application/xhtml+xml` spine item, which `load_epub` did not do before this
 feature; it uses the extraction pass's own configuration (no entity
 expansion, no external fetch) and is bounded by Expat's amplification limit.
+An `application/xhtml+xml` member whose encoding declaration is unusable but
+whose bytes are valid UTF-8 is recovered by the shared decoder as strict UTF-8.
+#2514 makes `load_epub` run the hidden cut on that recovered text, exactly as
+extraction does, so alignment no longer narrates hidden markup extraction
+removed. Malformed recovered markup still declines hidden handling: extraction
+raises its named refusal and `load_epub` narrates the member as before. A
+literal U+FFFD in the recovered text is source text and is preserved.
 `load_epub`'s existing `BeautifulSoup` text path still returns `''` for a
 hidden-free UTF-16 chapter (unchanged from before this feature); a
 hidden-bearing accepted document is substituted as UTF-8 and does load, so
