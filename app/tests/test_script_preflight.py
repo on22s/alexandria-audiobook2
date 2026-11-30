@@ -12,15 +12,19 @@ from fastapi import HTTPException
 
 from alexandria_alignment import is_same_number, is_spelled_number
 from chunk_quality import validate_chunk_quality
+from dialogue_spans import classify_german_high_marks, spoken_spans
 import generate_script
 from routers import scripts_library
 from script_preflight import (audit_script, audit_unicode_text,
                               find_contained_source_duplicates,
                               get_boundary_insensitive_counter,
+                              _boundary_insensitive_key,
                               _build_number_spelling_digit_index,
+                              _claim_crosses_source_boundary,
                               _comparison_offset_map, _comparison_text,
                               _number_spelling_digit_lines,
-                              _raw_number_gap)
+                              _raw_number_gap,
+                              _trusted_quotation_range)
 from script_repair import build_deterministic_repair
 from speaker_repair import apply_speaker_selections, build_speaker_review
 from content_repair import apply_content_selections, build_content_review
@@ -1322,35 +1326,1325 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         self.assertIn("low_source_word_coverage",
                       {finding["code"] for finding in missing["findings"]})
 
-    def test_one_source_copy_in_two_spellings_is_a_known_miss(self):
-        """Known miss (#2353): spellings are counted separately.
-
-        The source carries "Go home" once. The model writes "Gohome" once and
-        "Go home" once; neither needle's own count exceeds the shared capacity,
-        although together they are two emissions of one line. Kept for this PR
-        and pinned here so the follow-up (sum emissions across spelling
-        variants against the shared capacity) has a regression test.
-        """
+    def test_one_source_copy_emitted_in_two_spellings_blocks(self):
+        """One source copy emitted in two spellings exceeds its shared capacity (#2353)."""
         source = '"Go home," she said.'
         entries = [_entry("Gohome.", "MARTA"), _entry("Go home.", "PORTER"),
                    _entry("she said.")]
 
+        findings = self._duplicate_findings(entries, source)
+        self.assertEqual(1, len(findings))
+        finding = findings[0]
+        self.assertEqual("blocking", finding["severity"])
+        self.assertEqual([1, 2], finding["entry_numbers"])
+        self.assertEqual(1, finding["details"]["source_occurrences"])
+        self.assertEqual(2, finding["details"]["all_text_occurrences"])
+        self.assertEqual(2, finding["details"]["output_quotation_occurrences"])
+
+    def test_two_source_copies_emitted_in_two_spellings_stay_clean(self):
+        """Two source copies emitted across two spellings fit the shared capacity (#2353)."""
+        source = '"Go home," she said. "Go home," he said.'
+        entries = [_entry("Gohome.", "MARTA"), _entry("she said."),
+                   _entry("Go home.", "PORTER"), _entry("he said.")]
+
         self.assertEqual([], self._duplicate_findings(entries, source))
 
-    def test_a_persian_line_in_three_spellings_is_a_known_miss_2353(self):
-        """Known miss (#2353): capacity is shared, emissions are per spelling.
+        # A third emission in either spelling exceeds the shared capacity of two.
+        extra = entries + [_entry("Gohome.", "ANNA")]
+        findings = self._duplicate_findings(extra, source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
 
-        The source carries two copies (ZWNJ and plain). The model emits one
-        copy in each of the three spellings; each needle is emitted once, so no
-        needle's own count exceeds the shared capacity although the line was
-        emitted three times for two copies. Pinned for the follow-up (sum
-        emissions across spelling variants against the shared capacity).
+    def test_three_spellings_of_one_line_share_one_capacity(self):
+        """Three spellings of a line sum against the line's shared capacity (#2353)."""
+        # Persian: two source copies (ZWNJ and plain); three emitted spellings
+        # (ZWNJ, plain, spaced) exceed capacity 2 and block.
+        persian_source = "می\u200cروم و میروم"
+        persian_entries = [_entry("می\u200cروم", "C0"), _entry("میروم", "C1"),
+                           _entry("می روم", "C2")]
+        findings = self._duplicate_findings(persian_entries, persian_source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual([1, 2, 3], findings[0]["entry_numbers"])
+        self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+        # Latin three-way split of one source copy (spaced, fused, ZWNJ-split)
+        # exceeds capacity 1 and blocks; three source copies stay clean.
+        latin_one = '"Go home now," she said.'
+        latin_entries = [_entry("Go home now.", "C0"),
+                         _entry("Gohome now.", "C1"),
+                         _entry("Go homenow.", "C2")]
+        latin_findings = self._duplicate_findings(latin_entries, latin_one)
+        self.assertEqual(1, len(latin_findings))
+        self.assertEqual("blocking", latin_findings[0]["severity"])
+        self.assertEqual(1, latin_findings[0]["details"]["source_occurrences"])
+        self.assertEqual(3, latin_findings[0]["details"]["all_text_occurrences"])
+
+        latin_three = '"Go home now," she said. "Go home now," he said. "Go home now," they said.'
+        self.assertEqual([], self._duplicate_findings(latin_entries, latin_three))
+
+    def test_group_excess_downgrades_to_manual_review(self):
+        """A proven excess below the group's quoted proof stays manual review (#2353 review L2).
+
+        Three source copies of one line, four emissions, but only two of them are
+        quoted in the source. The group has exceeded its capacity, yet the quoted
+        proof does not cover the excess, so the finding must stay review-only.
+        A mutant that makes the proof vacuous turns this blocking.
         """
-        source = "می\u200cروم و میروم"
-        entries = [_entry("می\u200cروم", "C0"), _entry("میروم", "C1"),
-                   _entry("می روم", "C2")]
+        source = '"Go home," she said. "Then go home and gohome," she said.'
+        entries = [_entry("Go home.", "C0"), _entry("Gohome.", "C1"),
+                   _entry("Then go home and gohome.", "C2"),
+                   _entry("she said.")]
 
+        findings = self._duplicate_findings(entries, source)
+        self.assertEqual(1, len(findings))
+        finding = findings[0]
+        self.assertEqual("manual_review", finding["severity"])
+        self.assertEqual([1, 2, 3], finding["entry_numbers"])
+        self.assertEqual(3, finding["details"]["source_occurrences"])
+        self.assertEqual(4, finding["details"]["all_text_occurrences"])
+        self.assertEqual(2, finding["details"]["output_quotation_occurrences"])
+        self.assertTrue(finding["details"]["rendering_capacity_unknown"])
+
+    def test_disjoint_punctuated_and_fused_copies_share_union_capacity(self):
+        """Capacity is the union of copies each spelling claims, not the max (#2353 review L1).
+
+        The boundary matcher fuses "Now here" (a split matching neither emitted
+        spelling) and refuses "No-where" across its hyphen, while "No where"
+        claims the hyphenated copy. Counting only the boundary matches leaves
+        one capacity for two faithful source copies, so the script false-blocked
+        on a clean main. A third emission must still block.
+        """
+        source = '"Now here," she said. "No-where," he said.'
+        faithful = [_entry("Nowhere.", "C0"), _entry("No where.", "C1")]
+        self.assertEqual([], self._duplicate_findings(faithful, source))
+
+        # Both copies fusable is the control that was already clean.
+        control_source = '"Now here," she said. "No where," he said.'
+        self.assertEqual([], self._duplicate_findings(faithful, control_source))
+
+        # A second emission of one spelling exceeds the two-copy union.
+        extra = faithful + [_entry("No where.", "C2")]
+        findings = self._duplicate_findings(extra, source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+    def test_invisible_character_spelling_claims_the_same_source_copy(self):
+        """The union credits a copy whatever spelling the script emitted (#2462).
+
+        One hyphenated and one ZWNJ source copy are two copies of one line. When
+        the emitted spellings are "Andthen." and "And then." the primary-key
+        union credits the hyphen copy, but a ZWNJ emission used to tokenize as a
+        single fused word and leave the same source blocked. Both spellings now
+        claim through one invisible-format-character normalizer, so the verdict
+        no longer depends on which spelling was chosen. A third emission still
+        exceeds the two copies.
+        """
+        source = '"And-then," she said. "And\u200cthen," he said.'
+        spaced = [_entry("Andthen.", "C0"), _entry("And then.", "C1")]
+        invisible = [_entry("Andthen.", "C0"), _entry("And\u200cthen.", "C1")]
+        self.assertEqual([], self._duplicate_findings(spaced, source))
+        self.assertEqual([], self._duplicate_findings(invisible, source))
+
+        extra = invisible + [_entry("And then.", "C2")]
+        findings = self._duplicate_findings(extra, source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+    def test_real_duplicate_differing_only_by_invisible_character_blocks(self):
+        """One copy emitted twice, the spellings differing only by a Cf character (#2462).
+
+        The invisible character must not buy extra capacity: both emissions are
+        the same line and the source carries it once, so the finding blocks.
+        """
+        source = '"And\u200cthen," she said.'
+        findings = self._duplicate_findings(
+            [_entry("And then.", "C0"), _entry("And\u200cthen.", "C1")], source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+        # The same holds when the single source copy is punctuated instead.
+        hyphenated = '"And-then," she said.'
+        hyphen_findings = self._duplicate_findings(
+            [_entry("And then.", "C0"), _entry("And\u200cthen.", "C1")], hyphenated)
+        self.assertEqual(1, len(hyphen_findings))
+        self.assertEqual("blocking", hyphen_findings[0]["severity"])
+        self.assertEqual(1, hyphen_findings[0]["details"]["source_occurrences"])
+
+    def test_zero_primary_count_spelling_claims_punctuated_copies(self):
+        """The normalized claim runs whatever a spelling's primary count (#2462).
+
+        A ZWNJ spelling ("Go\\u200chome.") occurs zero times in the primary key
+        when the source writes the line with a space and a hyphen, so skipping
+        zero counts used to leave the hyphen copy uncredited and block a clean
+        script. The claim now runs for every emitted spelling, so the verdict
+        does not depend on which spelling variant was emitted. One source copy
+        emitted in the same two spellings still blocks.
+        """
+        source = '"go home," she said. "go-home," he said.'
+        fused_then_zwnj = [_entry("Gohome.", "C0"), _entry("Go\u200chome.", "C1")]
+        zwnj_then_fused = [_entry("Go\u200chome.", "C0"), _entry("Gohome.", "C1")]
+        spaced_then_fused = [_entry("Go home.", "C0"), _entry("Gohome.", "C1")]
+        self.assertEqual([], self._duplicate_findings(fused_then_zwnj, source))
+        self.assertEqual([], self._duplicate_findings(zwnj_then_fused, source))
+        self.assertEqual([], self._duplicate_findings(spaced_then_fused, source))
+
+        one_copy_source = '"go home," she said.'
+        for entries in (fused_then_zwnj, zwnj_then_fused):
+            findings = self._duplicate_findings(entries, one_copy_source)
+            self.assertEqual(1, len(findings))
+            self.assertEqual("blocking", findings[0]["severity"])
+            self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+            self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_source_invisible_character_copy_keeps_its_capacity(self):
+        """A ZWNJ inside a punctuated source copy is capacity, like its twin (#2462 gate B1).
+
+        The source carries the line twice: once as "Ab, cd\u200cef," and once as
+        "Ab, cd ef,". The claim normalizes the needle's words but used to read
+        the raw source tokens, where the ZWNJ stays inside "cd\\u200cef", so it
+        credited only one copy and blocked a faithful two-emission script that
+        main leaves clean. Both sides now run through the one normalizer and the
+        normalized source words map back to their original tokens. A third
+        emission still exceeds the two copies, and one punctuated copy holding
+        the ZWNJ emitted twice still blocks.
+        """
+        source = '"Ab, cd\u200cef," she said. "Ab, cd ef," he said.'
+        mixed = [_entry("Abcd ef.", "C0"), _entry("Ab\u200ccd ef.", "C1"),
+                 _entry("she said."), _entry("he said.")]
+        self.assertEqual([], self._duplicate_findings(mixed, source))
+
+        third = mixed + [_entry("Abcd ef.", "C2")]
+        findings = self._duplicate_findings(third, source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+        # The same two emissions against one copy that holds the ZWNJ.
+        one_copy = '"Ab, cd\u200cef," she said.'
+        duplicate = [_entry("Abcd ef.", "C0"), _entry("Ab\u200ccd ef.", "C1"),
+                     _entry("she said.")]
+        findings = self._duplicate_findings(duplicate, one_copy)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_invisible_characters_on_either_side_share_one_capacity(self):
+        """ZWSP and ZWNJ in the source, the emission or both stay one line (#2462 gate B1).
+
+        Each case has two source copies of one punctuated line and two emissions
+        in different spellings, so the group shares capacity 2 and is clean. A
+        third emission exceeds it and blocks; one source copy emitted in the
+        same two spellings blocks at capacity 1.
+        """
+        copies = {"plain": "Ab, cd ef", "zwsp": "Ab, cd\u200bef",
+                  "zwnj": "Ab, cd\u200cef"}
+        emissions = {"plain": "Abcd ef.", "zwsp": "Ab\u200bcd ef.",
+                     "zwnj": "Ab\u200ccd ef."}
+        # (source spelling, emission spelling): the emission spelling whose Cf
+        # character is compared with the source copy's Cf character. A plain
+        # emission beside a boundary source flattens to the fused spelling and
+        # never forms a group, so it is not a mixed-spelling case here.
+        cases = (("plain", "zwnj"), ("zwsp", "zwsp"), ("zwsp", "zwnj"),
+                 ("zwnj", "zwnj"))
+        for source_kind, emission_kind in cases:
+            with self.subTest(source=source_kind, emission=emission_kind):
+                two_copies = '"%s," she said. "Ab, cd ef," he said.' % (
+                    copies[source_kind])
+                entries = [_entry("Abcd ef.", "C0"),
+                           _entry(emissions[emission_kind], "C1"),
+                           _entry("she said."), _entry("he said.")]
+                self.assertEqual([], self._duplicate_findings(entries, two_copies))
+
+                findings = self._duplicate_findings(
+                    entries + [_entry("Abcd ef.", "C2")], two_copies)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+                one_copy = '"%s," she said.' % copies[source_kind]
+                one_entries = [_entry("Abcd ef.", "C0"),
+                               _entry(emissions[emission_kind], "C1"),
+                               _entry("she said.")]
+                findings = self._duplicate_findings(one_entries, one_copy)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+        # A Cf character in the SOURCE only: neither emitted spelling contains
+        # one, so the normalized source view is the only thing that can credit
+        # the Cf-split copy. Skipping the normalized pass when the needle is
+        # itself unchanged leaves capacity 1 and false-blocks the two copies.
+        for source_kind in ("zwsp", "zwnj"):
+            with self.subTest(source_only=source_kind):
+                two_copies = '"%s," she said. "Ab, cd ef," he said.' % (
+                    copies[source_kind])
+                entries = [_entry("Abcd ef.", "C0"), _entry("Ab cd ef.", "C1"),
+                           _entry("she said."), _entry("he said.")]
+                self.assertEqual([], self._duplicate_findings(entries, two_copies))
+                findings = self._duplicate_findings(
+                    entries + [_entry("Ab cd ef.", "C2")], two_copies)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+    def test_a_fused_run_of_source_words_keeps_its_capacity(self):
+        """A punctuated copy every spelling fuses is still one copy (#2462 gate B1).
+
+        The spelling key drops every punctuation separator, so two emissions
+        that fuse different spots of one faithful copy share a group. The copy
+        is real even though no emitted spelling's words reach it, so the group
+        used to sum the emissions against a capacity of one and block. The
+        fused-run pass credits the unclaimed source words that join to the
+        group key, and the shared claimed set keeps it to one copy per run. A
+        third emission still exceeds the two copies, and one copy emitted in the
+        same two spellings still blocks.
+        """
+        cases = (
+            # The gate's realistic case: Victorian hyphenation, modernized two
+            # ways, one emission fusing only the second hyphen.
+            ('"To-day or to-morrow," she said. "To day or to morrow," he said.',
+             "Today or tomorrow.", "Today or to morrow."),
+            # Consistency fuzz #566: an em dash and a Cf gap, emissions partly
+            # fused and ZWJ, so neither matches a source copy's token sequence.
+            ('"Tesaer—ersa\u200cloho," she said. "Tesaer\u200bersa\u200cloho," he said.',
+             "Tesae rersaloho.", "Tesaerersa\u200dloho."),
+            # Consistency fuzz #1904: NBSP and Cf copy, ZWJ and partly fused.
+            ('"Ri\xa0te, 本気," she said. "Ri\u200b\u200cte 本気," he said.',
+             "Ri\u200dte 本気.", "R ite 本気."),
+            # Collision fuzz #839: two lines with the same letters split
+            # differently, emitted fused at different spots.
+            ('"Te—momena," she said. "T, emom-ena," he said.',
+             "Te-momena.", "T\u200demom\u200dena."),
+            # Each remaining separator the gate fuzz uses: em dash, comma,
+            # newline. The first case above is the hyphen one.
+            ('"To—day or to—morrow," she said. "To day or to morrow," he said.',
+             "Today or tomorrow.", "Today or to morrow."),
+            ('"To-day, or to-morrow," she said. "To day or to morrow," he said.',
+             "Today or tomorrow.", "Today or to morrow."),
+            ('"To-day or to-morrow," she said. "To day or to\nmorrow," he said.',
+             "Today or tomorrow.", "Today or to morrow."),
+        )
+        for source, first, second in cases:
+            with self.subTest(source=source[1:40], first=first):
+                faithful = [_entry(first, "C0"), _entry(second, "C1"),
+                            _entry("she said."), _entry("he said.")]
+                self.assertEqual([], self._duplicate_findings(faithful, source))
+
+                third = faithful + [_entry(first, "C2")]
+                findings = self._duplicate_findings(third, source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+        # One copy emitted in the two spellings is still a real duplicate.
+        one_copy = '"To-day or to-morrow," she said.'
+        findings = self._duplicate_findings(
+            [_entry("Today or tomorrow.", "C0"),
+             _entry("Today or to morrow.", "C1"), _entry("she said.")], one_copy)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_a_fused_run_does_not_cross_a_sentence_end(self):
+        """The fused run stays inside one source line and one sentence (#2462).
+
+        `"Now here," … "Now. Here,"` carries the line once. The second pair of
+        words joins to the same group key, but the period ends a sentence, so
+        the run must not count it as a copy: two spellings against the one real
+        copy still block. A blank line is not one source line either, so it
+        does not join a run across a paragraph break.
+        """
+        entries = [_entry("Nowhere.", "C0"), _entry("No where.", "C1"),
+                   _entry("she said."), _entry("he said.")]
+        for source in ('"Now here," she said. "Now. Here," he said.',
+                       '"Now here," she said. "Now\n\nHere," he said.'):
+            with self.subTest(source=source[1:40]):
+                findings = self._duplicate_findings(entries, source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+        # The interrobang is a sentence end too (gate 3 N1). One source copy
+        # whose only spelling fuses across it is not capacity, so two emitted
+        # spellings cannot become a finding `origin/main` does not make.
+        self.assertEqual([], self._duplicate_findings(entries, '"Now\u203dHere," he said.'))
+        # The reversed question mark and the Ethiopic full stop are sentence
+        # ends as well (gate 4 N2). Removing either from the set fuses
+        # `Now<mark>Here` into the key `nowhere`, credits the copy, and turns
+        # this clean faithful pair into a false block, so each is pinned here.
+        for mark in ("\u2e2e", "\u1362"):
+            with self.subTest(mark=hex(ord(mark))):
+                self.assertEqual([], self._duplicate_findings(
+                    entries, '"Now%sHere," he said.' % mark))
+        # A paragraph break is never relaxed, even at a key offset where the
+        # emitted line carries its own mark: "Mr." does not make two paragraphs
+        # one line. If the break were credited, the one source copy would look
+        # like a second and these two faithful spellings would block. The last
+        # source also splits a word with a ZWNJ, so the paragraph decision is
+        # mapped across a normalized word view that is not one-to-one.
+        paragraphs = (
+            ('"Mr.\n\nTo-day or to-morrow," she said.',
+             "Mr. Today or tomorrow.", "Mr. Today or to morrow."),
+            ('"Mr. \u200b\n\nTo-day or to-morrow," she said.',
+             "Mr. Today or tomorrow.", "Mr. Today or to morrow."),
+            ('"Mr.\n\nBrown\u200cson, to-day or to-morrow," she said.',
+             "Mr. Brownson today or tomorrow.", "Mr. Brownson today or to morrow."),
+        )
+        for source, first, second in paragraphs:
+            with self.subTest(paragraph=source[1:22]):
+                self.assertEqual([], self._duplicate_findings(
+                    [_entry(first, "C0"), _entry(second, "C1"),
+                     _entry("she said.")], source))
+
+    def test_a_fused_run_crosses_only_the_emitted_lines_own_marks(self):
+        """A sentence mark inside the emitted line does not stop its run (gate 3 B1).
+
+        The line's own period ("Mr.", "Stop.") belongs to every emitted spelling,
+        so the run may cross at that key offset. `origin/main` is clean on all of
+        these; the r5 head blocked them at 1/2 because the sentence rule was
+        decided on the source gap alone. The sentences above still refuse a mark
+        no emitted spelling carries, so `"Now. Here"` never becomes `Nowhere`.
+        """
+        cases = (
+            # The gate's realistic case: Victorian hyphenation, modernized two
+            # ways, with the line's abbreviation in the same spelling.
+            ('"Mr. Brown, to-day or to-morrow," she said. "Mr. Brown, today or tomorrow," he said.',
+             "Mr. Brown, today or tomorrow.", "Mr. Brown, today or to morrow."),
+            # The abbreviation last: the mark is still at the same key offset.
+            ('"To-day or to-morrow, Mr. Brown," she said. "Today or tomorrow, Mr. Brown," he said.',
+             "Today or tomorrow, Mr. Brown.", "Today or to morrow, Mr. Brown."),
+            # A sentence end that is the line's own first word.
+            ('"Stop. To-day or to-morrow," she said. "Stop. Today or tomorrow," he said.',
+             "Stop. Today or tomorrow.", "Stop. Today or to morrow."),
+            # The gate's minimal abbreviation reproducer.
+            ('"Mr. Abcd-ef," she said. "Mr. Ab cd ef," he said.',
+             "Mr. Ab cd ef.", "Mr. Abcdef."),
+        )
+        for source, first, second in cases:
+            with self.subTest(source=source[1:45]):
+                entries = [_entry(first, "C0"), _entry(second, "C1"),
+                           _entry("she said."), _entry("he said.")]
+                self.assertEqual([], self._duplicate_findings(entries, source))
+                findings = self._duplicate_findings(
+                    entries + [_entry(first, "C2")], source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+        # One source copy emitted in the two spellings is still a duplicate.
+        findings = self._duplicate_findings(
+            [_entry("Mr. Brown, today or tomorrow.", "C0"),
+             _entry("Mr. Brown, today or to morrow.", "C1"),
+             _entry("she said.")],
+            '"Mr. Brown, to-day or to-morrow," she said.')
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+        # The offset is measured in key characters, not raw token length: a
+        # ZWNJ inside the word before the line's own period must not move it.
+        findings = self._duplicate_findings(
+            [_entry("Brown\u200cson. Today or tomorrow.", "C0"),
+             _entry("Brown\u200cson. Today or to morrow.", "C1"),
+             _entry("she said.")],
+            '"Brown\u200cson. To-day or to-morrow," she said.')
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+        # The mark may belong to any emitted spelling of the group, not only to
+        # the first one scanned: here only the second spelling keeps the period.
+        findings = self._duplicate_findings(
+            [_entry("Mr Today.", "C0"), _entry("Mr. Tod-ay.", "C1"),
+             _entry("she said.")],
+            '"Mr. To-da-y," she said.')
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_a_fused_run_relaxes_only_at_the_emitted_lines_own_mark_offset(self):
+        """Both halves of the gate-3 exception are load-bearing (gate 4 L-a).
+
+        The run may cross a sentence gap only where an emitted spelling of the
+        group carries its own mark at that same key offset, and only where the
+        gap holds a sentence end. Dropping either half leaves a behaviour
+        difference, so each case below fails if its half is removed.
+
+        Case 1 pins the offset. The source's "Stop." sits at key offset 4, but
+        neither emitted line has a mark there, so the second copy must not fuse.
+        `Stop. Nowhere.` and `Stop. No where.` are one real copy in two
+        spellings and block 1/2. Relaxing at any offset fuses the second copy,
+        raises capacity to 2, and makes the pair clean.
+
+        Case 2 pins the sentence-end requirement. Neither emitted spelling has a
+        sentence mark anywhere, so the source's `Ab. Cd-ef` and `Ab. Cdef` stay
+        two separate sentences. Treating any non-space gap as an emitted mark
+        lets the run fuse first across the periods and then across the commas,
+        credits one copy, and makes this pair clean instead of the blocking
+        1/2 asserted here.
+        """
+        cases = (
+            ('"Stop. Now here," she said. "Stop now. Here," he said.',
+             "Stop. Nowhere.", "Stop. No where."),
+            ('"Ab. Cd-ef," she said. "Ab. Cdef," he said.',
+             "Ab, cdef.", "Abcd, ef."),
+        )
+        for source, first, second in cases:
+            with self.subTest(source=source[1:40]):
+                findings = self._duplicate_findings(
+                    [_entry(first, "C0"), _entry(second, "C1"),
+                     _entry("she said."), _entry("he said.")], source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_a_coincidental_sentence_split_phrase_is_capacity(self):
+        """The accepted union over-credit crosses the line's own sentence mark.
+
+        The line is in the source once (`"Stop. Ab cd ef,"`). Two narration
+        sentences repeat `stop. Abcd-ef` - the same key across the line's own
+        sentence mark, so neither is a copy. The decided union counts them as
+        capacity, so the one copy plus the two coincidental phrases is three and
+        the three emissions fit. `origin/main` blocks 1/2. This is the accepted
+        L1 over-credit one separator class further (gate 4 L-b): the measured
+        effect on 11,309 injected real PDNC duplicates is zero, so it is pinned
+        as accepted behaviour, not changed.
+        """
+        source = ('"Stop. Ab cd ef," she said. He came to a stop. Abcd-ef rose. '
+                  'They came to a stop. Abcd-ef fell.')
+        entries = [_entry("Stop. Ab cd ef.", "C0"),
+                   _entry("Stop. Ab cd ef.", "C1"),
+                   _entry("Stop. Abcdef.", "C2"), _entry("she said.")]
         self.assertEqual([], self._duplicate_findings(entries, source))
+
+    def test_a_coincidental_separator_split_phrase_is_capacity(self):
+        """A same-key phrase split by a comma is capacity, by decision (#2462 low L1).
+
+        `"Nowhere,"` carries the line once, but the two coincidental
+        `Now, here` phrases fuse to the same key, so the group's capacity is
+        three and the three emissions fit. `origin/main` blocks 1/2 here. The
+        union is the decided definition; the gate measured 0 effect on 11,309
+        real injected duplicate shapes, so this accepted behaviour is pinned
+        rather than changed.
+        """
+        source = ('"Nowhere," she said. Now, here we are, he thought. '
+                  'Now, here is the road, he thought.')
+        entries = [_entry("Nowhere.", "C0"), _entry("Nowhere.", "C1"),
+                   _entry("No where.", "C2"), _entry("she said.")]
+        self.assertEqual([], self._duplicate_findings(entries, source))
+
+    def test_a_fused_run_claims_its_source_tokens_once(self):
+        """A credited run also spends its tokens (#2462 low L2, M14).
+
+        `"No-no-no,"` carries two adjacent runs of `no` that each fuse to the
+        emitted key `nono`. Both would be credited if the pass did not add the
+        first span to `claimed`, giving a capacity of two and letting the two
+        emissions through. One unclaimed run is one copy.
+        """
+        findings = self._duplicate_findings(
+            [_entry("Nono.", "C0"), _entry("Non o.", "C1")],
+            '"No-no-no," she said.')
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_capacity_spans_include_the_fused_runs_tokens(self):
+        """Capacity spans are every spent token, not only the boundary claim (#2462 L2).
+
+        The source carries three copies of the line and four emissions exceed
+        them. The fused run credits the hyphen- and comma-split copies, so its
+        tokens must stay in `capacity_claimed`; otherwise their reuse as
+        "unspent support" turns the proven blocking finding into
+        `manual_review`.
+        """
+        source = ('"ta, da\'pepega," she said. "ta-da \u200cpepega," he said. '
+                  '"ta-da\u2060pepega," she said.')
+        findings = self._duplicate_findings(
+            [_entry("Ta-da-pepega.", "C0"), _entry("Ta-da-pepega.", "C1"),
+             _entry("Ta, da, pepega.", "C2"),
+             _entry("Ta\u200cda\u200cpepega.", "C3")], source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(3, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(4, findings[0]["details"]["all_text_occurrences"])
+
+    def test_punctuated_copy_kept_for_a_tokenization_no_spelling_matches(self):
+        """The raw claim keeps the copy only its own tokenization can reach (#2462).
+
+        The comma separates "and" from "then\u200cnow", so the boundary matcher
+        refuses to fuse the copy and the normalized claim cannot split that
+        token either. The raw primary-key claim still credits the one copy, so
+        two emissions in two spellings block instead of falling back to
+        single-needle checks that each see one emission.
+        """
+        source = '"and, then\u200cnow," she said.'
+        findings = self._duplicate_findings(
+            [_entry("And then\u200cnow.", "C0"), _entry("Andthennow.", "C1")],
+            source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_a_claim_does_not_straddle_a_source_quotation_boundary(self):
+        """A mixed-spelling claim stops at a source quotation boundary (#2462 gate 5 B1).
+
+        The source `"Good-bye goodbye!" "Goodbye good-bye!"` carries the line
+        twice, once per quotation. The emitted spelling `Goodbye goodbye!`
+        repeats the two middle words; when it runs first, the raw pass reserves
+        the end of one quotation and the start of the next, so neither real copy
+        can be credited and two faithful emissions block 1/2. A recognized
+        source quotation boundary is now hard in the raw and normalized claims
+        and in the fused run, so the verdict does not depend on emission order.
+        A paragraph break between the quotations is hard too. The two public
+        gates see the same verdict, and a third emission still exceeds the two
+        copies.
+        """
+        before = "Mara opened the door."
+        after = "She closed it behind her."
+        copies = ("Goodbye goodbye!", "Good-bye-goodbye!")
+        for separator in (" ", "\n\n"):
+            source = ('%s "Good-bye goodbye!"%s"Goodbye good-bye!" %s'
+                      % (before, separator, after))
+            for order in (copies, copies[::-1]):
+                with self.subTest(separator=repr(separator), first=order[0]):
+                    entries = [_entry(before), _entry(order[0], "C1"),
+                               _entry(order[1], "C2"), _entry(after)]
+                    self.assertEqual([], self._duplicate_findings(entries, source))
+                    self.assertEqual(
+                        [], [finding for finding in
+                             validate_chunk_quality(source, entries)["findings"]
+                             if finding["code"]
+                             == "source_unsupported_contained_duplicate"])
+                    self.assertNotIn(
+                        "contained_source_duplicate",
+                        {finding["code"]
+                         for finding in audit_script(entries, source)["findings"]})
+
+                    findings = self._duplicate_findings(
+                        entries + [_entry(order[0], "C3")], source)
+                    self.assertEqual(1, len(findings))
+                    self.assertEqual("blocking", findings[0]["severity"])
+                    self.assertEqual(
+                        2, findings[0]["details"]["source_occurrences"])
+                    self.assertEqual(
+                        3, findings[0]["details"]["all_text_occurrences"])
+
+    def test_a_spelling_match_across_sentences_does_not_spend_two_copies(self):
+        raw_spellings = ("Goodbye goodbye!", "Good-bye-goodbye!")
+        cases = (
+            ("Good-bye goodbye! Goodbye good-bye!", raw_spellings),
+            ('"Good-bye" goodbye! Goodbye "good-bye!"', raw_spellings),
+            ("Good-bye goodbye? Goodbye good-bye!", raw_spellings),
+            # The middle match needs ZWNJ normalization. Commas leave the
+            # two complete copies to the fused pass.
+            ("Goodbye, good\u200cbye! Good\u200cbye, goodbye!",
+             ("Good bye good bye!", "Goodbye goodbye!")),
+        )
+        for source, spellings in cases:
+            for order in (spellings, spellings[::-1]):
+                with self.subTest(source=source, first=order[0]):
+                    pair = [_entry(order[0], "Ada"), _entry(order[1], "Ben")]
+                    for extra in (None, *spellings):
+                        with self.subTest(extra=extra):
+                            entries = pair if extra is None else pair + [_entry(extra, "Cora")]
+                            findings = self._duplicate_findings(entries, source)
+                            self.assertEqual(
+                                [] if extra is None else [(2, 3)],
+                                [(f["details"]["source_occurrences"],
+                                  f["details"]["all_text_occurrences"])
+                                 for f in findings])
+                            chunk_codes = {f["code"] for f in
+                                           validate_chunk_quality(source, entries)["findings"]}
+                            audit_codes = {f["code"] for f in
+                                           audit_script(entries, source)["findings"]}
+                            self.assertEqual(
+                                extra is not None,
+                                "source_unsupported_contained_duplicate" in chunk_codes)
+                            self.assertEqual(
+                                extra is not None, "contained_source_duplicate" in audit_codes)
+
+    def test_overlapping_deferred_claims_leave_room_for_a_second_copy(self):
+        # The middle match would spend words from both other matches.
+        source = "Well. Go home. Go home. Go home. Go home."
+        spellings = ("Go home go home.", "Gohome gohome.")
+        for first, second in (spellings, spellings[::-1]):
+            with self.subTest(first=first):
+                entries = [_entry("Well."), _entry(first, "Ada"), _entry(second, "Ben")]
+                self.assertEqual([], self._duplicate_findings(entries, source))
+                findings = self._duplicate_findings(entries + [_entry(second, "Cora")], source)
+                self.assertEqual(
+                    [(2, 3)], [(f["details"]["source_occurrences"],
+                                f["details"]["all_text_occurrences"])
+                               for f in findings])
+
+    def test_short_fused_runs_do_not_crash_duplicate_checks(self):
+        source = ("house-then bye{sep}then{sep}day-homeold. "
+                  "housethen bye-thenday{sep}home-old!")
+        spellings = (
+            "house-then-byethen-day{sep}home old?",
+            "house then-bye{sep}then-dayhomeold!",
+            "house-then-bye-then day{sep}home-old?",
+        )
+        for sep in ("\u200c", "\u200b"):
+            with self.subTest(separator=hex(ord(sep))):
+                text = source.format(sep=sep)
+                entries = [_entry(spelling.format(sep=sep), f"C{i}")
+                           for i, spelling in enumerate(spellings)]
+                findings = self._duplicate_findings(entries, text)
+                self.assertEqual(
+                    [(2, 3)], [(f["details"]["source_occurrences"],
+                                f["details"]["all_text_occurrences"])
+                               for f in findings])
+                self.assertIn(
+                    "source_unsupported_contained_duplicate",
+                    {f["code"] for f in validate_chunk_quality(text, entries)["findings"]})
+                self.assertIn(
+                    "contained_source_duplicate",
+                    {f["code"] for f in audit_script(entries, text)["findings"]})
+
+    def test_a_straddling_claim_does_not_create_capacity(self):
+        """A phrase across two quotations is not another source copy (gate 5 B1).
+
+        The source `"Go home!" "Go" "home!"` carries the line once: the second
+        and third quotations split its words. A raw claim for `Go home` matched
+        the two middle tokens and raised capacity to two, so two emissions
+        looked faithful. The quotation boundary is hard, so the one real copy
+        blocks the second emission. A soft-wrapped copy inside one quotation is
+        the control: a wrap is not a boundary, so two copies stay clean.
+        """
+        source = '"Go home!" "Go" "home!"'
+        findings = self._duplicate_findings(
+            [_entry("Gohome.", "C1"), _entry("Go home.", "C2")], source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+        control = '"Go\nhome," she said. "Go home," he said.'
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Gohome.", "C1"), _entry("Go home.", "C2"),
+             _entry("she said."), _entry("he said.")], control))
+
+        # The fused run has the same hard stop. The source carries the line
+        # once in the first quotation; the second and third quotations split
+        # `Abc def`. A run from `abc` joins `def` into the group key and would
+        # add a copy, so two emissions would look faithful. With the boundary
+        # hard, the one real copy blocks.
+        split_source = '"Ab cdef!" "Abc" "def!"'
+        findings = self._duplicate_findings(
+            [_entry("Abcdef.", "C1"), _entry("Ab cdef.", "C2"),
+             _entry("she said.")], split_source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+        # A break the quotation parser accepts as inside one recognized span -
+        # U+2028 followed by a newline is not a break to that parser - stays one
+        # wrapper around the copy, so both source copies remain capacity. Only a
+        # break outside every recognized source span is hard.
+        wrapped = '"Ab\u2028\ncd," she said. "Ab cd," he said.'
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Abcd.", "C1"), _entry("Ab cd.", "C2"),
+             _entry("she said."), _entry("he said.")], wrapped))
+
+        # A paragraph break is hard for a claim too, not only for the fused
+        # run: the same two words on either side of a blank line in narration
+        # are not one source line, so they cannot supply a second copy.
+        paragraph_source = '"Abc def!" she said. Abc\n\ndef appeared.'
+        findings = self._duplicate_findings(
+            [_entry("Abcdef.", "C1"), _entry("Abc def.", "C2"),
+             _entry("she said.")], paragraph_source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_a_copy_that_contains_a_source_quotation_is_one_copy(self):
+        """A line that embeds a quotation is still one source copy (#2462 r9 F1).
+
+        The British-dialogue source carries the line twice and only the first
+        copy keeps its inner quotation. A claim for the quoted copy contains
+        that quotation's own two edges, so treating every quotation edge as a
+        hard stop credited only the plain copy: two faithful emissions blocked
+        1/2. A claim may now contain one complete body. Three source copies and
+        three emissions stay clean, a third emission against two copies blocks
+        2/3 instead of 1/3, and the fused, ZWNJ and OCR spellings of the same
+        line are copies too. Both emission orders agree through both public
+        gates.
+        """
+        quoted = "'He read \"Go home\" aloud,' she said."
+        plain = "'He read Go home aloud,' she said."
+        source = quoted + " " + plain
+        copies = ("He read go home aloud, she said.",
+                  "He read gohome aloud, she said.")
+        for order in (copies, copies[::-1]):
+            with self.subTest(first=order[0]):
+                entries = [_entry(order[0], "C0"), _entry(order[1], "C1")]
+                self.assertEqual([], self._duplicate_findings(entries, source))
+                self.assertEqual(
+                    [], [finding for finding in
+                         validate_chunk_quality(source, entries)["findings"]
+                         if finding["code"]
+                         == "source_unsupported_contained_duplicate"])
+                self.assertNotIn(
+                    "contained_source_duplicate",
+                    {finding["code"]
+                     for finding in audit_script(entries, source)["findings"]})
+
+                findings = self._duplicate_findings(
+                    entries + [_entry(order[0], "C2")], source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+
+        three_source = source + " " + plain
+        three_entries = [_entry(copies[0], "C0"), _entry(copies[1], "C1"),
+                         _entry(copies[0], "C2")]
+        self.assertEqual([], self._duplicate_findings(three_entries, three_source))
+
+        # The same line lost to OCR in one copy: the second quotation is opened
+        # and never closed, so its body still holds the whole plain copy.
+        ocr_source = ('He read "Go home" aloud, she said. '
+                      'He read \u201cGo home aloud, she said.')
+        self.assertEqual([], self._duplicate_findings(
+            [_entry(copies[0], "C0"), _entry(copies[1], "C1")], ocr_source))
+
+        # A ZWNJ spelling of the fused copy reaches the same normalized claim.
+        self.assertEqual([], self._duplicate_findings(
+            [_entry(copies[0], "C0"),
+             _entry("He read go\u200chome aloud, she said.", "C1")], source))
+
+    def test_a_copy_that_contains_two_quotation_bodies_is_one_copy(self):
+        """A line with two separate quotations is still one copy (#2462 review 10 F1).
+
+        The source `"go home," she said, "wait here."` has two bodies with the
+        narration `she said` between them, so a claim for the whole copy contains
+        two complete bodies plus source words outside them. Rejecting every
+        second body made that copy unclaimable: one copy emitted in two spellings
+        was missed, a plain copy beside a quoted one blocked 1/2, and a third
+        emission over two quoted copies was missed. Complete bodies are now
+        allowed when the claim also takes words outside them. B1 still holds:
+        bodies that tile the whole claim are the `"Go home!" "Go" "home!"`
+        fragment shape and are rejected. Both emission orders, all three gates,
+        ZWNJ, typographic, OCR-unclosed and over-capacity cases are covered.
+        """
+        quoted = '"go home," she said, "wait here."'
+        plain = "go home, she said, wait here."
+        spellings = (("Go home, she said, wait here.",
+                      "Gohome,shesaid,waithere."),
+                     ("Gohome,shesaid,waithere.",
+                      "Go home, she said, wait here."))
+        for order in spellings:
+            with self.subTest(case="one-copy", first=order[0]):
+                entries = [_entry(order[0], "C0"), _entry(order[1], "C1")]
+                findings = self._duplicate_findings(entries, quoted)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(
+                    1, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(
+                    2, findings[0]["details"]["all_text_occurrences"])
+                self.assertIn(
+                    "source_unsupported_contained_duplicate",
+                    {finding["code"] for finding in
+                     validate_chunk_quality(quoted, entries)["findings"]})
+                self.assertIn(
+                    "contained_source_duplicate",
+                    {finding["code"]
+                     for finding in audit_script(entries, quoted)["findings"]})
+
+        for order in spellings:
+            with self.subTest(case="two-copies", first=order[0]):
+                source = quoted + " " + plain
+                entries = [_entry(order[0], "C0"), _entry(order[1], "C1")]
+                self.assertEqual([], self._duplicate_findings(entries, source))
+                self.assertEqual(
+                    [], [finding for finding in
+                         validate_chunk_quality(source, entries)["findings"]
+                         if finding["code"]
+                         == "source_unsupported_contained_duplicate"])
+                self.assertNotIn(
+                    "contained_source_duplicate",
+                    {finding["code"]
+                     for finding in audit_script(entries, source)["findings"]})
+
+                findings = self._duplicate_findings(
+                    entries + [_entry(order[0], "C2")], source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(
+                    2, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(
+                    3, findings[0]["details"]["all_text_occurrences"])
+
+        two_quoted = quoted + " " + quoted
+        for order in spellings:
+            with self.subTest(case="two-quoted-copies", first=order[0]):
+                entries = [_entry(order[0], "C0"), _entry(order[1], "C1")]
+                self.assertEqual(
+                    [], self._duplicate_findings(entries, two_quoted))
+                excess = entries + [_entry(order[0], "C2")]
+                findings = self._duplicate_findings(excess, two_quoted)
+                self.assertEqual(1, len(findings))
+                self.assertEqual(
+                    2, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(
+                    3, findings[0]["details"]["all_text_occurrences"])
+                self.assertIn(
+                    "source_unsupported_contained_duplicate",
+                    {finding["code"] for finding in
+                     validate_chunk_quality(two_quoted, excess)["findings"]})
+                self.assertIn(
+                    "contained_source_duplicate",
+                    {finding["code"]
+                     for finding in audit_script(excess, two_quoted)["findings"]})
+
+        # The same line with the words joined by a ZWNJ, the source written in
+        # typographic quotes, and a copy lost to OCR: each is still one copy.
+        variants = (
+            '"go\u200chome," she said, "wait\u200chere."',
+            '\u201cgo home,\u201d she said, \u201cwait here.\u201d',
+            '\u201cgo home, she said, wait here.',
+        )
+        for source in variants:
+            with self.subTest(source=source):
+                entries = [_entry("Go home, she said, wait here.", "C0"),
+                           _entry("Gohome,shesaid,waithere.", "C1")]
+                findings = self._duplicate_findings(entries, source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(
+                    1, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(
+                    2, findings[0]["details"]["all_text_occurrences"])
+
+        # Adjacent bodies with narration after them are one line too, so the
+        # copy is claimable; this is the case the adjacent-only rule missed.
+        adjacent = '"Go home!" "Wait here." she said.'
+        entries = [_entry("Go home, wait here, she said.", "C0"),
+                   _entry("Gohome,waithere,shesaid.", "C1")]
+        findings = self._duplicate_findings(entries, adjacent)
+        self.assertEqual(1, len(findings))
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_each_claim_pass_credits_a_two_quotation_copy(self):
+        """The raw, normalized and fused passes each credit a two-body line.
+
+        A two-quotation line has to be found by every way the gate reaches a
+        copy. The raw primary-key claim matches the source's own tokens; the
+        normalized claim reaches a word a Cf character split out of one source
+        token, where neither the raw claim nor the boundary matcher may start;
+        and the fused run joins a quotation's words that the source separated
+        with a hyphen. The raw and normalized sources drop the sentence mark the
+        emitted spelling leaves out, so only that claim can credit the copy;
+        the fused source keeps both emissions fused, so only the fused run can.
+        Each shape is one copy emitted twice, which blocks 1/2, while the
+        faithful two-copy control is clean, and both public gates agree.
+        """
+        shapes = [
+            ('"go home." she said "wait here"',
+             ["Go home she said wait here", "Gohome she said waithere"]),
+            ('"x\u200cgo home." she said "wait here"',
+             ["Go home she said wait here", "Gohome she said waithere"]),
+            ('"go-home" she said "wait-here"',
+             ["Gohomeshesaidwaithere", "Gohome shesaid waithere"]),
+        ]
+        for source, spellings in shapes:
+            with self.subTest(source=source):
+                entries = [_entry(spellings[0], "C0"),
+                           _entry(spellings[1], "C1")]
+                findings = self._duplicate_findings(entries, source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(
+                    1, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(
+                    2, findings[0]["details"]["all_text_occurrences"])
+                self.assertIn(
+                    "source_unsupported_contained_duplicate",
+                    {finding["code"] for finding in
+                     validate_chunk_quality(source, entries)["findings"]})
+                self.assertIn(
+                    "contained_source_duplicate",
+                    {finding["code"]
+                     for finding in audit_script(entries, source)["findings"]})
+
+                faithful = [_entry(spellings[0], "C0"),
+                            _entry(spellings[1], "C1")]
+                self.assertEqual(
+                    [], self._duplicate_findings(
+                        faithful, source + " " + source))
+
+    def test_a_mismatched_ocr_quote_pair_is_not_a_quotation_body(self):
+        """A quote pair the parity joined across narration is dropped (#2462 review 10 F2).
+
+        One OCR-mangled copy (`“gone away"`) leaves a straight mark unmatched, so
+        the straight-quote parity pairs the closer of one copy with the opener of
+        the next and `spoken_spans` returns the narration between them as a
+        body. A faithful claim partially overlaps that body and was blocked 1/3
+        while a fourth emission over three copies was missed. The duplicate gate
+        now keeps a body only when its own marks read as a quotation; balanced
+        straight and curly bodies and nested quotations still do. The parser is
+        unchanged here; its other callers are tracked in #2507.
+        """
+        mixed = ('She said gone away and left, he told them. '
+                 'She said \u201cgone away" and left, he told them. '
+                 'She said "gone away" and left, he told them.')
+        body = spoken_spans(mixed, "paired_quotes")[0]
+        self.assertEqual(" and left, he told them. She said ",
+                         mixed[body[0]:body[1]])
+        self.assertIsNone(_trusted_quotation_range(mixed, *body))
+        balanced = 'She said "gone away" and left, he told them.'
+        balanced_body = spoken_spans(balanced, "paired_quotes")[0]
+        self.assertEqual(balanced_body, _trusted_quotation_range(balanced, *balanced_body))
+        curly = 'She said \u201cgone away\u201d and left, he told them.'
+        curly_body = spoken_spans(curly, "paired_quotes")[0]
+        self.assertEqual(curly_body, _trusted_quotation_range(curly, *curly_body))
+        nested = 'She said "gone \u00abaway\u00bb" and left, he told them.'
+        nested_spans = spoken_spans(nested, "paired_quotes")
+        self.assertTrue(nested_spans)
+        for nested_body in nested_spans:
+            self.assertEqual(nested_body, _trusted_quotation_range(nested, *nested_body))
+
+        spellings = ("She said gone away and left, he told them.",
+                     "Shesaidgoneawayandleft,hetoldthem.")
+        entries = [_entry(spellings[0], "C0"), _entry(spellings[1], "C1"),
+                   _entry(spellings[0], "C2")]
+        self.assertEqual([], self._duplicate_findings(entries, mixed))
+        self.assertEqual(
+            [], [finding for finding in
+                 validate_chunk_quality(mixed, entries)["findings"]
+                 if finding["code"] == "source_unsupported_contained_duplicate"])
+        self.assertNotIn(
+            "contained_source_duplicate",
+            {finding["code"] for finding in audit_script(entries, mixed)["findings"]})
+
+        findings = self._duplicate_findings(
+            entries + [_entry(spellings[1], "C3")], mixed)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(3, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(4, findings[0]["details"]["all_text_occurrences"])
+
+        # The other spelling of the same OCR damage: a straight opener closed
+        # by a curly mark. The bogus body starts at a real opener and ends at
+        # the next copy's opener, so both shapes of the body are checked.
+        straight_open = ('She said "gone away\u201d and left, he told them. '
+                         'She said "gone away" and left, he told them. '
+                         'She said "gone away" and left, he told them.')
+        bogus = spoken_spans(straight_open, "paired_quotes")[0]
+        self.assertIsNone(_trusted_quotation_range(straight_open, *bogus))
+        entries = [_entry(spellings[0], "C0"), _entry(spellings[1], "C1"),
+                   _entry(spellings[0], "C2")]
+        self.assertEqual(
+            [], self._duplicate_findings(entries, straight_open))
+        findings = self._duplicate_findings(
+            entries + [_entry(spellings[1], "C3")], straight_open)
+        self.assertEqual(1, len(findings))
+        self.assertEqual(3, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(4, findings[0]["details"]["all_text_occurrences"])
+
+    def test_ocr_closer_does_not_extend_a_distinct_pair_to_the_next_copy(self):
+        spellings = ("She said gone away and left, he told them.",
+                     "Shesaidgoneawayandleft,hetoldthem.")
+        for opener, closer in (("«", "»"), ("„", "“"), ("„", "”"), ("“", "”"), ("»", "«")):
+            wrong_closer = "”" if opener in "«»" else "»"
+            damaged_endings = ('" and', '!" and', ' " and', '"and', ' and',
+                               f'{wrong_closer} and')
+            intact = f'She said {opener}gone away{closer} and left, he told them.'
+            for ending in damaged_endings:
+                damaged = f'She said {opener}gone away{ending} left, he told them.'
+                for copies, emissions in ((3, 2), (3, 3), (2, 3)):
+                    for order in (spellings, spellings[::-1]):
+                        with self.subTest(pair=opener + closer, ending=ending,
+                                          copies=copies, emissions=emissions, first=order[0]):
+                            self._check_ocr_copy_claims(damaged, intact, copies, emissions, order)
+
+    def _check_ocr_copy_claims(self, damaged, intact, copies, emissions, order):
+        source = " ".join([damaged] + [intact] * (copies - 1))
+        blocks = emissions > copies
+        entries = [_entry(order[i % 2], f"C{i}") for i in range(emissions)]
+        findings = self._duplicate_findings(entries, source)
+        if blocks:
+            self.assertEqual(1, len(findings))
+            self.assertEqual(copies, findings[0]["details"]["source_occurrences"])
+            self.assertEqual(emissions, findings[0]["details"]["all_text_occurrences"])
+        else:
+            self.assertEqual([], findings)
+        self.assertEqual(blocks, "source_unsupported_contained_duplicate" in
+                         {f["code"] for f in validate_chunk_quality(source, entries)["findings"]})
+        self.assertEqual(blocks, "contained_source_duplicate" in
+                         {f["code"] for f in audit_script(entries, source)["findings"]})
+
+    def test_closers_in_the_later_copy_do_not_restore_an_unclosed_quote(self):
+        spellings = ("She said gone away and left, he told them.",
+                     "Shesaidgoneawayandleft,hetoldthem.")
+        for opener, closer in (("«", "»"), ("„", "“"), ("„", "”"), ("“", "”"), ("»", "«")):
+            wrong_closer = "”" if opener in "«»" else "»"
+            endings = ('" and', '!" and', ' " and', '"and', ' and', f'{wrong_closer} and')
+            intact_variants = (
+                f'She said {opener}gone {opener}away{closer} and left, he told them.{closer}',
+                f'She said {opener}gone away{closer}{closer} and left, he told them.',
+            )
+            for ending in endings:
+                damaged = f'She said {opener}gone away{ending} left, he told them.'
+                for intact in intact_variants:
+                    for copies, emissions in ((3, 2), (3, 3), (2, 3)):
+                        for order in (spellings, spellings[::-1]):
+                            with self.subTest(pair=opener + closer, ending=ending, intact=intact,
+                                              copies=copies, emissions=emissions, first=order[0]):
+                                self._check_ocr_copy_claims(damaged, intact, copies, emissions, order)
+
+    def test_distinct_quote_body_preserves_nesting_and_paragraph_reopenings(self):
+        controls = (
+            '«Use the 6" ruler, then say «gone away» aloud.»',
+            '«She said "stay here" and then said «gone away» aloud.»',
+            '«He said "I said "hi"" then «go» away»',
+            '«Use the 6" ruler.\n\n«Then say gone away.»',
+            '“She said „Stay here“ and then left.”',
+        )
+        for source in controls:
+            with self.subTest(source=source):
+                spans = spoken_spans(source, "paired_quotes")
+                self.assertTrue(spans)
+                roles = classify_german_high_marks(source)[:2]
+                self.assertEqual([(1, len(source) - 1)],
+                                 [_trusted_quotation_range(source, *span, roles)
+                                  for span in spans])
+
+    def test_narrowed_ocr_span_preserves_later_adjacent_quote_boundaries(self):
+        source = '«First! «Go» «home!»'
+        ranges = [_trusted_quotation_range(source, *span)
+                  for span in spoken_spans(source, "paired_quotes")]
+        self.assertEqual([(9, 11), (14, 19)], ranges)
+        self.assertEqual(["Go", "home!"], [source[start:stop] for start, stop in ranges])
+        self.assertIsNone(_trusted_quotation_range("««»", 1, 2))
+
+    def test_recovered_nested_range_respects_measurements_and_other_quotes(self):
+        source = '„Outer „Inner“ with a 6“ board before the end.“'
+        span, = spoken_spans(source, "paired_quotes")
+        roles = classify_german_high_marks(source)[:2]
+        self.assertEqual((1, len(source) - 1),
+                         _trusted_quotation_range(source, *span, roles))
+
+        source = '„Outer „Inner“ and “English” before the end.“'
+        inner, following = spoken_spans(source, "paired_quotes")
+        roles = classify_german_high_marks(source)[:2]
+        self.assertEqual((source.index("Inner"), inner[1]),
+                         _trusted_quotation_range(source, *inner, roles, limit=following[0] - 1))
+
+    def test_a_claim_contains_whole_quotation_bodies(self):
+        """The containment rule behind both gates, case by case (#2462 r9, r10).
+
+        `_claim_crosses_source_boundary` is the one decision the raw claim, the
+        normalized claim and the fused run share. A claim may sit inside a body,
+        cover a body whole, or contain complete bodies together with the text
+        around or between them; it may not take part of a body and spill out,
+        and it may not consist only of one body after another, which is how
+        `"Go home!" "Go" "home!"` would fabricate a third copy (#2462 gate 5
+        B1). A body nested in another counts once.
+        """
+        bodies = ((1, 3), (4, 6))
+        self.assertFalse(_claim_crosses_source_boundary(0, 2, (), ()))  # no body
+        self.assertFalse(_claim_crosses_source_boundary(5, 6, (), bodies))  # inside
+        self.assertFalse(_claim_crosses_source_boundary(1, 3, (), bodies))  # whole
+        self.assertFalse(_claim_crosses_source_boundary(0, 4, (), bodies))  # contains
+        self.assertTrue(_claim_crosses_source_boundary(2, 5, (), bodies))   # spills in
+        self.assertTrue(_claim_crosses_source_boundary(2, 7, (), bodies))   # spills out
+        self.assertFalse(_claim_crosses_source_boundary(0, 6, (), bodies))  # two + words
+        # Two complete bodies with no claimed word outside them: adjacent
+        # fragments of one written line, never a second copy.
+        self.assertTrue(_claim_crosses_source_boundary(
+            0, 4, (), ((0, 2), (2, 4))))
+        self.assertFalse(_claim_crosses_source_boundary(
+            0, 6, (), ((0, 2), (2, 4))))  # trailing narration is a line
+        self.assertFalse(
+            _claim_crosses_source_boundary(0, 6, (), ((0, 6), (1, 3))))
+        self.assertTrue(_claim_crosses_source_boundary(2, 5, (3,), ()))
+
+    def test_a_quotation_body_is_placed_across_a_composed_fold(self):
+        """A composed fold before the quotations keeps their bodies placed (#2462 r9 N4).
+
+        The halfwidth katakana pair U+FF8A U+FF9F composes under NFKC but the
+        second character is Lm, not a combining mark, so the offset map used to
+        give up on the whole source and drop every quotation body. The raw
+        claim then spanned the two bodies of `"Go" "home!"` and credited a
+        second copy, so a faithful two-emission split looked clean. The cluster
+        walk now asks the fold whether a pair composes, the bodies are placed,
+        and the one real copy blocks.
+        """
+        source = '\uff8a\uff9f\u30f3 "Go home!" "Go" "home!"'
+        entries = [_entry("Gohome.", "C0"), _entry("Go home.", "C1")]
+        findings = self._duplicate_findings(entries, source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+        self.assertIn(
+            "source_unsupported_contained_duplicate",
+            {finding["code"]
+             for finding in validate_chunk_quality(source, entries)["findings"]})
+        self.assertIn(
+            "contained_source_duplicate",
+            {finding["code"] for finding in audit_script(entries, source)["findings"]})
+
+    def test_one_original_token_cannot_credit_two_normalized_copies(self):
+        """A passcode token earns one incidental copy, never two (#2462 gate 5 B2).
+
+        The source `"Go home!" she said. The invented passcode was
+        go\\u200chome\\u200cgo\\u200chome\\u200cward.` carries the quoted line
+        once. Both normalized `go home` matches fall inside the one passcode
+        token, so the normalized claim used to credit it twice and the three
+        emissions looked faithful. Rejecting a candidate that overlaps the
+        copies this call already credited leaves one quoted copy plus one
+        incidental copy, so the three emissions still block 2/3 through both
+        public gates. The control splits the passcode into two original tokens,
+        where two incidental credits are real and the same three emissions stay
+        clean.
+        """
+        narration = ("she said. The invented passcode was "
+                     "go\u200chome\u200cgo\u200chome\u200cward.")
+        source = '"Go home!" ' + narration
+        entries = [_entry("Go home.", "C1"), _entry("Go home.", "C2"),
+                   _entry("Gohome.", "C3"), _entry(narration)]
+        findings = self._duplicate_findings(entries, source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+        self.assertIn(
+            "source_unsupported_contained_duplicate",
+            {finding["code"]
+             for finding in validate_chunk_quality(source, entries)["findings"]})
+        self.assertIn(
+            "contained_source_duplicate",
+            {finding["code"] for finding in audit_script(entries, source)["findings"]})
+
+        control_narration = ("she said. The invented passcode was "
+                             "go\u200chome and go\u200chome.")
+        control = '"Go home!" ' + control_narration
+        control_entries = [_entry("Go home.", "C1"), _entry("Go home.", "C2"),
+                           _entry("Gohome.", "C3"), _entry(control_narration)]
+        self.assertEqual([], self._duplicate_findings(control_entries, control))
+
+    def test_spelling_key_treats_every_invisible_format_character_alike(self):
+        """ONE normalizer for the key and copy claiming covers every Cf character (#2462)."""
+        base = _boundary_insensitive_key("And then")
+        for character in ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad"):
+            self.assertEqual(base, _boundary_insensitive_key("And" + character + "then"))
+
+    def test_spelling_variant_of_a_different_line_is_not_summed(self):
+        """Variants belonging to distinct lines must never be summed together (#2353)."""
+        # Different line content ("Go home" vs "Go home now" / "Come home").
+        source = '"Go home," she said. "Go home now," he said. "Come home," she added.'
+        entries = [_entry("Gohome.", "C0"), _entry("Go homenow.", "C1"),
+                   _entry("Comehome.", "C2")]
+        self.assertEqual([], self._duplicate_findings(entries, source))
+
+        # Punctuated separate line ("Go, home," beside "Gohome,"): the comma
+        # keeps "Go, home," a distinct source copy rather than sharing one
+        # capacity of 1 with "Gohome,".
+        punctuated_source = '"Go, home," she said. "Gohome," he said.'
+        punctuated_entries = [_entry("Go, home.", "C0"), _entry("Gohome.", "C1"),
+                              _entry("she said."), _entry("he said.")]
+        self.assertEqual([], self._duplicate_findings(punctuated_entries, punctuated_source))
+
+        # Two punctuated copies are two source copies, so two emissions of any
+        # fusable spelling fit their union capacity and stay clean.
+        comma_two = '"Go, home," she said. "Go, home," he said.'
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Go, home.", "C0"), _entry("Gohome.", "C1")], comma_two))
+
+        # Overlapping carrier tokens ("ab a ba" beside "ab a" and "a ba"):
+        # one carrier must not be double-counted across both spellings.
+        overlap_source = '"ab a ba." "ab a." "a ba."'
+        overlap_entries = [_entry("ab a ba."), _entry("ab a.", "C0"), _entry("a ba.", "C1")]
+        self.assertEqual([], self._duplicate_findings(overlap_entries, overlap_source))
+
+    def test_one_punctuated_source_copy_emitted_in_two_spellings_blocks(self):
+        """The #2353 summing also reaches a line with internal punctuation.
+
+        The boundary matcher refuses to fuse across a comma, so this line used
+        to fall back to per-needle checks and miss the duplicate. The primary-key
+        union gives the punctuated copy capacity 1, which the two spellings share.
+        """
+        source = '"Go, home," she said.'
+        findings = self._duplicate_findings(
+            [_entry("Go, home.", "C0"), _entry("Gohome.", "C1")], source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+        # A third emission of either spelling exceeds the one copy.
+        extra = [_entry("Go, home.", "C0"),
+                 _entry("Gohome.", "C1"),
+                 _entry("Go, home.", "C2")]
+        third = self._duplicate_findings(extra, source)
+        self.assertEqual(1, len(third))
+        self.assertEqual("blocking", third[0]["severity"])
+        self.assertEqual(3, third[0]["details"]["all_text_occurrences"])
+
+    def test_zero_capacity_group_keeps_single_needle_checks(self):
+        """A group with no shared source capacity still gets per-needle checks.
+
+        The source writes the digits "20 minutes" once, so neither "Twenty
+        minutes" nor "Twentyminutes" is a primary-key or spelling-independent
+        copy. The fallback must still check each needle: the spelled-number
+        capacity lets two emissions of one spelling block. One emission of each
+        spelling stays clean.
+        """
+        source = '"20 minutes," she said.'
+        clean = [_entry("Twenty minutes.", "C0"), _entry("Twentyminutes.", "C1")]
+        self.assertEqual([], self._duplicate_findings(clean, source))
+
+        repeated = clean + [_entry("Twenty minutes.", "C2")]
+        findings = self._duplicate_findings(repeated, source)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_two_characters_saying_the_same_short_line_twice_stays_clean(self):
+        """Two legitimate speakers repeating a short line twice do not false-block (#2353)."""
+        cases = (
+            ("same_spelling", '"No," she said. "No," he said.',
+             [_entry("No.", "MARTA"), _entry("No.", "PORTER")]),
+            ("short_two_word_two_spellings", '"Oh no," she said. "Oh no," he said.',
+             [_entry("Oh no.", "MARTA"), _entry("Ohno.", "PORTER")]),
+            ("mixed_source_spellings", '"Go\u200bhome," she said. "Go home," he said.',
+             [_entry("Gohome.", "MARTA"), _entry("Go home.", "PORTER")]),
+        )
+        for label, source, entries in cases:
+            with self.subTest(case=label):
+                self.assertEqual([], self._duplicate_findings(entries, source))
 
     def test_an_okay_rewrite_beside_ok_still_blocks(self):
         # NIT kept (already under Limits): "OK" and "Okay" are different words,
@@ -2814,12 +4108,12 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                     self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
 
     def test_the_raw_gap_rescue_refuses_a_slice_the_map_put_one_off(self):
-        # Gate 6 N1: _comparison_offset_map can be accepted yet land one
-        # character off when a fold composes across the cluster walk (here a
-        # halfwidth katakana voiced pair before the gap and an apostrophe plus
-        # combining halfwidth mark after it). The re-fold check in
-        # _raw_number_gap is what refuses the wrong slice; without it the caller
-        # reads the digit "5" as the gap and can join a faithful range.
+        # Gate 6 N1: the offset map can be accepted yet land one character off
+        # when a fold composes across the cluster walk, and the re-fold check in
+        # _raw_number_gap is what refuses the wrong slice. The walk now asks the
+        # fold itself whether a pair composes (#2462 r9 N4), so the halfwidth
+        # katakana pair in this source maps exactly; the guard still has to
+        # refuse a map that is one off, which the last check builds by hand.
         source = "\uff8a\uff9f5-6'\u0345\uff9f"
         comparison = _comparison_text(source, word_boundaries="fused")
         start = comparison.index("5") + 1
@@ -2829,9 +4123,16 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
 
         self.assertIsNotNone(offsets)
         self.assertEqual("-", gap)
-        self.assertEqual("5", source[offsets[start]:offsets[stop]])
-        self.assertIsNone(_raw_number_gap(
+        self.assertEqual("-", source[offsets[start]:offsets[stop]])
+        self.assertEqual("-", _raw_number_gap(
             source, comparison, start, stop, gap, "fused", offsets))
+
+        one_off = list(offsets)
+        one_off[start] -= 1
+        one_off[stop] -= 1
+        self.assertEqual("5", source[one_off[start]:one_off[stop]])
+        self.assertIsNone(_raw_number_gap(
+            source, comparison, start, stop, gap, "fused", one_off))
 
     def test_a_digit_used_as_an_identifier_is_a_known_limit(self):
         # The second F2 repro, kept and documented. "Route 1 more often" holds
