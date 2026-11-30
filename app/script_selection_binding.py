@@ -161,10 +161,11 @@ def require_unchanged_source(source_path, expected_sha256, *, owning_root=None):
         raise ValueError(STALE_SOURCE_MESSAGE)
 
 
-def _read_selection_state(data_dir, *, required):
+def _read_selection_state(data_dir, *, required, cancel_check=None):
     """Read bounded state; the caller is responsible for operation admission."""
     from project_scope_files import capture_scope_file
-    _, raw = capture_scope_file(data_dir, 'state.json', limit=MAX_SELECTION_STATE_BYTES, include_bytes=True)
+    _, raw = capture_scope_file(data_dir, 'state.json', limit=MAX_SELECTION_STATE_BYTES,
+                                include_bytes=True, cancel_check=cancel_check)
     if raw is None:
         if required:
             raise ValueError('Selected source state is missing')
@@ -512,25 +513,16 @@ def resolve_saved_book_reattachment(
         require_terminal_file=False, cancel_check=cancel_check)
 
 
-def get_active_saved_script_digest(data_dir, saved_script_path, *, required=False,
+def _read_active_selection_binding(data_dir, saved_script_path, *, required=False,
                                    cancel_check=None):
-    """The digest the active binding recorded for a loaded saved script.
+    """Read the root binding that owns a loaded saved script.
 
-    The upload route compares a saved chain's hop 0 against the active
-    binding's ``source_sha256`` (the saved script bytes the book was loaded
-    from), not against the script's current bytes. The recovery text asks this
-    same function, so the digest gate it applies can never accept a re-upload
-    that gate would refuse (Rule 15).
-
-    This helper covers only that active-path/hop-0 digest comparison. The
-    upload route also checks the book token and the published Editor script;
-    those remaining gates stay the route's own and are not mirrored here. A
-    binding that names a different path is refused rather than treated as
-    absent, because the upload route refuses that selection too.
-
-    Returns None when there is no active binding and ``required`` is false.
-    A missing binding with ``required`` set, an unreadable one, or a
-    mismatching target raises ``SavedSourceResolutionError``.
+    The path digest is checked here because every caller must agree with the
+    upload route on which saved script the active binding names. Identity
+    checks stay with the callers: ``get_active_saved_script_digest`` reads the
+    recorded source digest only, while ``get_active_reattachment_digest`` also
+    checks the book token and published Editor script the route requires
+    before it rebinds.
     """
     if not isinstance(saved_script_path, str) or not saved_script_path:
         raise SavedSourceResolutionError('damaged_binding', 'Loaded saved script path is invalid.')
@@ -558,6 +550,81 @@ def get_active_saved_script_digest(data_dir, saved_script_path, *, required=Fals
                for spelling in spellings):
         raise SavedSourceResolutionError(
             'damaged_binding', 'Active script binding does not match the loaded saved script.')
+    return binding
+
+
+def get_active_saved_script_digest(data_dir, saved_script_path, *, required=False,
+                                   cancel_check=None):
+    """The digest the active binding recorded for a loaded saved script.
+
+    The upload route compares a saved chain's hop 0 against the active
+    binding's ``source_sha256`` (the saved script bytes the book was loaded
+    from), not against the script's current bytes.
+
+    This helper covers only that active-path/hop-0 digest comparison. Use
+    ``get_active_reattachment_digest`` when the caller needs the upload
+    route's full decision, including the book token and the published Editor
+    script. A binding that names a different path is refused rather than
+    treated as absent, because the upload route refuses that selection too.
+
+    Returns None when there is no active binding and ``required`` is false.
+    A missing binding with ``required`` set, an unreadable one, or a
+    mismatching target raises ``SavedSourceResolutionError``.
+    """
+    binding = _read_active_selection_binding(
+        data_dir, saved_script_path, required=required, cancel_check=cancel_check)
+    return None if binding is None else binding['source_sha256']
+
+
+def get_active_reattachment_digest(data_dir, saved_script_path, *, cancel_check=None):
+    """The source digest the upload route rebinds for a loaded saved script.
+
+    This is the active-book half of the check the retained-EPUB recovery text
+    shares with the upload route (#2529). It mirrors every gate
+    ``_published_binding_for_selection_locked`` applies before returning a
+    rebound binding: the root binding exists and names this saved script, its
+    recorded book token still names the current book generation, and the
+    active ``annotated_script.json`` still carries the exact script bytes and
+    entry fingerprint that binding published. A script edited without a new
+    binding therefore refuses here exactly as the route refuses it, so the
+    recovery text cannot offer a re-upload whose rebind the route discards.
+
+    Returns the binding's recorded ``source_sha256``; the caller still compares
+    it with the saved chain's hop-0 digest, as the route does. Raises
+    ``SavedSourceResolutionError`` with ``missing_binding`` or
+    ``damaged_binding`` for the root binding, ``changed_token`` for another
+    book generation, and ``changed_script`` when the active script no longer
+    matches its published binding. Every read is bounded and polls
+    ``cancel_check``.
+    """
+    binding = _read_active_selection_binding(
+        data_dir, saved_script_path, required=True, cancel_check=cancel_check)
+    from book_state_transaction import get_book_operation_token
+    state = _read_selection_state(data_dir, required=False, cancel_check=cancel_check)
+    if binding['book_token'] != get_book_operation_token(data_dir, state=state):
+        raise SavedSourceResolutionError(
+            'changed_token', 'Active script binding names a different book generation.')
+    from project_scope_files import MAX_SCRIPT_BYTES, capture_scope_file
+    try:
+        proof, raw = capture_scope_file(
+            data_dir, 'annotated_script.json', limit=MAX_SCRIPT_BYTES,
+            include_bytes=True, cancel_check=cancel_check)
+    except (OSError, ValueError) as error:
+        raise SavedSourceResolutionError(
+            'damaged_binding', 'Active published script cannot be read.') from error
+    if not proof.get('exists') or raw is None:
+        raise SavedSourceResolutionError(
+            'changed_script', 'Active published script is missing.')
+    try:
+        entries = _validated_script_entries(raw)
+        matches = saved_binding_matches(
+            binding, script_sha256=hashlib.sha256(raw).hexdigest(), entries=entries)
+    except (ValueError, RecursionError) as error:
+        raise SavedSourceResolutionError(
+            'damaged_binding', 'Active published script is malformed.') from error
+    if not matches:
+        raise SavedSourceResolutionError(
+            'changed_script', 'Active script differs from its published binding.')
     return binding['source_sha256']
 
 

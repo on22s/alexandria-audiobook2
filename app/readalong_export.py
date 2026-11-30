@@ -1106,6 +1106,8 @@ _SAVED_SOURCE_REFUSAL_REASONS = {
     'active_missing_binding': "The active book has no original-source binding",
     'active_damaged_binding': "The active book's source binding is damaged",
     'active_changed_source': "The active book was loaded from an earlier copy of the saved script",
+    'active_changed_token': "The active book's binding names an earlier book generation",
+    'active_changed_script': "The active book's script has unpublished changes that no longer match its published binding",
 }
 
 # A refusal from reading the active binding, named as that binding. Any
@@ -1114,6 +1116,8 @@ _SAVED_SOURCE_REFUSAL_REASONS = {
 _ACTIVE_BINDING_STATE = {
     'missing_binding': 'active_missing_binding',
     'damaged_binding': 'active_damaged_binding',
+    'changed_token': 'active_changed_token',
+    'changed_script': 'active_changed_script',
 }
 
 
@@ -1171,24 +1175,25 @@ def _saved_book_origin_state(data_dir, source_txt, cancel_check=None):
 
     The saved chain is walked without the active digest, so a stale active
     binding cannot hide a canonical retained EPUB whose saved chain verifies
-    (#2419 review). The active binding's recorded digest is read independently
-    and compared with the digest the walk recorded for hop 0; a mismatch only
-    refuses the reattachment advice (``active_changed_source``), never the
-    retained file. Missing or unreadable active bindings likewise refuse that
-    advice while the saved chain can still locate the bytes.
-    Cancellation from any read propagates by its own type instead of becoming
-    a fallback case.
+    (#2419 review). The active book's reattachment gates are read
+    independently: the recorded digest, book token and published Editor
+    script must all still match (#2529), then that digest is compared with the
+    digest the walk recorded for hop 0. A mismatch only refuses the
+    reattachment advice, never the retained file. Missing or unreadable active
+    bindings likewise refuse that advice while the saved chain can still
+    locate the bytes. Cancellation from any read propagates by its own type
+    instead of becoming a fallback case.
     """
     source_name = _saved_script_source_name(source_txt)
     if source_name is None:
         return None, 'not_saved_script', False
     from script_selection_binding import (
-        SavedSourceResolutionError, get_active_saved_script_digest,
+        SavedSourceResolutionError, get_active_reattachment_digest,
         resolve_saved_book_reattachment)
     active_state = None
     active_sha256 = None
     try:
-        active_sha256 = get_active_saved_script_digest(
+        active_sha256 = get_active_reattachment_digest(
             data_dir, source_name, cancel_check=cancel_check)
     except SavedSourceResolutionError as error:
         logger.debug("retained EPUB: active script binding refused (%s)",
@@ -1232,12 +1237,13 @@ def _saved_book_reattachment_state(data_dir, source_txt, cancel_check=None):
     and the upload route performs (``require_terminal_file=False``), so the
     recovery text only ever offers a route that route accepts. ``state`` is
     ``'verified'`` when the chain resolves and the active binding's recorded
-    digest still matches hop 0, else a refusal code that names the refused
-    file: ``active_*`` for the root active binding, otherwise the resolver's
-    saved-companion code (#2355 gate 2, #2419 review). ``source_file_missing``
-    is true when that walk did not end at a real terminal file, which is what
-    makes a leftover companion force the re-upload under a new name; it never
-    decides whether the re-upload works.
+    digest, book token and published Editor script all still match what the
+    route requires, else a refusal code that names the refused file:
+    ``active_*`` for the root active binding, otherwise the resolver's
+    saved-companion code (#2355 gate 2, #2419 review, #2529).
+    ``source_file_missing`` is true when that walk did not end at a real
+    terminal file, which is what makes a leftover companion force the re-upload
+    under a new name; it never decides whether the re-upload works.
     """
     _origin, state, source_file_missing = _saved_book_origin_state(
         data_dir, source_txt, cancel_check=cancel_check)
