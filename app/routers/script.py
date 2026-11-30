@@ -47,6 +47,7 @@ from review_startup import ReviewStartupTrace, CURRENT as REVIEW_STARTUP, read_t
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from speaker_identity import get_normalized_speaker_label, get_saveable_alias_graph
+from speech_policy import SCENE_BREAK_MARKER, get_scene_break_text
 from alias_registry_apply import alias_registry_admission
 from diagnostics import redact_text
 from llm_provider import (MANUAL_DATA_DIR_ENV, manual_llm_dir, is_manual_request_owner_alive,
@@ -106,7 +107,7 @@ from pass_quality import (index_head_check, split_outer_quote_regions, validate_
                            validate_instruct, validate_segment_quality)
 from speaker_identity import stabilize_speaker_identities
 from generate_script import LLMGenParams
-from utils import file_lock, is_path_inside
+from utils import file_lock, is_nonverbal_text, is_path_inside
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from alexandria_alignment import (
     EpubMarkupRefusal,
@@ -510,12 +511,33 @@ def _get_anchor_id(tag, attrs):
 
 
 class _HTMLTextExtractor(HTMLParser):
-    """Strip HTML tags from EPUB content, preserving block-level structure."""
+    """Strip HTML tags from EPUB content, preserving block-level structure.
+
+    A real ``<hr/>`` scene break is written as ``speech_policy.SCENE_BREAK_MARKER``
+    in its own paragraph, which the speech pipeline turns into a pause and never
+    narrates. Decorative rules (leading, trailing, repeated, under a heading,
+    above or inside footnotes, or beside a printed scene-break ornament) stay as
+    the plain paragraph break main produced (#2328).
+    """
     BLOCK_TAGS = frozenset({
         'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
         'li', 'blockquote', 'br', 'hr', 'tr', 'td', 'th', 'section', 'article',
     })
     SKIP_TAGS = frozenset({'style', 'script', 'title'})
+    HEADING_TAGS = frozenset({'h1', 'h2', 'h3', 'h4', 'h5', 'h6'})
+    # EPUB footnote sections, matched on the semantics a publisher can state
+    # rather than on surrounding prose (see _is_footnote_container).
+    FOOTNOTE_EPUB_TYPES = frozenset({
+        'footnote', 'footnotes', 'endnote', 'endnotes',
+        'rearnote', 'rearnotes',
+    })
+    FOOTNOTE_ROLES = frozenset({
+        'doc-footnote', 'doc-footnotes', 'doc-endnote', 'doc-endnotes',
+    })
+    FOOTNOTE_CLASS_TOKENS = frozenset({
+        'footnote', 'footnotes', 'endnote', 'endnotes',
+        'rearnote', 'rearnotes',
+    })
     # In text/html these are RCDATA: their content is literal text, so markup
     # that looks like a skipped element inside them is not an element at all.
     RCDATA_TAGS = frozenset({'title', 'textarea'})
@@ -562,6 +584,29 @@ class _HTMLTextExtractor(HTMLParser):
         # base), the same rule the read-aloud mapper applies.
         self._ruby = None
         self._ruby_fallback_depth = 0
+        # A rule is a candidate scene break until the block that follows it
+        # ends. The block's own words decide whether the rule is a scene break
+        # or decoration: a chapter heading's underline and a footnote
+        # separator carry no words, and a printed ornament that is already a
+        # scene-break rendering (a row of asterisks, bullets or box glyphs)
+        # carries the pause itself.
+        self._saw_text = False
+        self._heading_depth = 0
+        self._last_text_was_heading = False
+        self._footnote_stack = []
+        self._pending_scene_break = None
+        self._scene_break_text_seen = False
+        self._scene_break_word_seen = False
+        self._scene_break_following_text = ''
+        # Text in the current paragraph, so a rule can tell that the book
+        # printed its own ornament immediately before it.
+        self._paragraph_tail = ''
+        # Whether a kept marker already separates the text we have read: a run
+        # of silent ornament glyphs between two rules is one break, and giving
+        # it a pause on both sides would be the "second pause" of #2328.
+        self._post_marker_valid = False
+        self._post_marker_text = False
+        self._post_marker_word = False
 
     def handle_starttag(self, tag, attrs):
         tag = tag.lower()
@@ -571,11 +616,25 @@ class _HTMLTextExtractor(HTMLParser):
             self._ruby.start_reading()
         elif tag == RUBY_FALLBACK_TAG and self._ruby is not None:
             self._ruby_fallback_depth += 1
+        if tag in self.HEADING_TAGS:
+            self._heading_depth += 1
+        if self._is_footnote_container(tag, attrs):
+            self._footnote_stack.append(tag)
+            # A rule immediately above a footnote section separates notes from
+            # story; it is not a scene break, and narrating a pause there
+            # would also put silence between the text and its own notes.
+            if self._pending_scene_break is not None and not self._scene_break_text_seen:
+                self._drop_pending_scene_break()
         if tag in self.SKIP_TAGS:
             self._skip_stack.append(tag)
         elif tag in self.BLOCK_TAGS:
             self._pending_newline = max(
                 self._pending_newline, 2 if tag in self.PARAGRAPH_TAGS else 1)
+            if tag == 'hr':
+                self._start_scene_break()
+            elif tag != 'br' and self._scene_break_text_seen:
+                # Soft line breaks keep the following paragraph open.
+                self._resolve_pending_scene_break()
         if not self._skip_stack and self._anchor_ids:
             attributes = dict(attrs)
             anchor_id = (attributes.get('id') or attributes.get('xml:id')
@@ -588,6 +647,19 @@ class _HTMLTextExtractor(HTMLParser):
         tag = tag.lower()
         if tag in self.SKIP_TAGS and self._skip_stack:
             self._skip_stack.pop()
+        if tag in self.HEADING_TAGS and self._heading_depth:
+            self._heading_depth -= 1
+        if self._footnote_stack:
+            if tag == self._footnote_stack[-1]:
+                self._footnote_stack.pop()
+            elif tag in self._footnote_stack:
+                # Tolerant balancing for a mismatched close, matching the
+                # extractor's existing no-name-mismatch policy.
+                self._footnote_stack.remove(tag)
+        if (tag in self.BLOCK_TAGS and tag not in ('br', 'hr')
+                and self._scene_break_text_seen):
+            # The block that followed the rule has ended.
+            self._resolve_pending_scene_break()
         if self._ruby is not None:
             if tag == RUBY_READING_TAG:
                 self._ruby.end_reading()
@@ -595,6 +667,106 @@ class _HTMLTextExtractor(HTMLParser):
                 self._ruby_fallback_depth -= 1
             elif tag == RUBY_TAG:
                 self._flush_ruby()
+
+    @classmethod
+    def _is_footnote_container(cls, tag, attrs):
+        """Whether this element opens a footnote/endnote section.
+
+        Judged on the semantics the markup states (``epub:type``, ``role``,
+        class tokens), not on the text, so real prose is never guessed at.
+        """
+        if not attrs:
+            return False
+        attributes = {str(name).lower(): value or '' for name, value in attrs}
+        for name, allowed in (('epub:type', cls.FOOTNOTE_EPUB_TYPES),
+                              ('role', cls.FOOTNOTE_ROLES)):
+            if set(attributes.get(name, '').split()) & allowed:
+                return True
+        return bool(set(attributes.get('class', '').split())
+                    & cls.FOOTNOTE_CLASS_TOKENS)
+
+    @staticmethod
+    def _is_scene_break_ornament(text):
+        """Whether the paragraph is the book's own scene-break rendering.
+
+        The speech splitter folds ornaments to a pause marker even when
+        punctuation surrounds them. Require a marker and no words or numbers
+        so an ornament embedded in prose leaves the rule's pause intact.
+        """
+        folded = get_scene_break_text(text or '')
+        return SCENE_BREAK_MARKER in folded and is_nonverbal_text(folded)
+
+    def _start_scene_break(self):
+        """Register an eligible <hr/> as a pending scene-break placeholder.
+
+        Decided when the rule itself is read (leading, heading, ornament and
+        already-separated text), and finished when the block after it ends
+        (printed scene-break ornament, trailing and repeated rules). The
+        placeholder is a tuple part so a later decision can remove it; anchors
+        already use that shape.
+        """
+        # A rule inside a footnote section or inside skipped markup never
+        # separates story scenes.
+        self._resolve_pending_scene_break()
+        if self._footnote_stack or self._skip_stack:
+            return
+        # A rule with nothing before it has no audio anchor to pause at.
+        if not self._saw_text or self._last_text_was_heading:
+            return
+        # The book printed its own scene-break rendering immediately above.
+        if self._is_scene_break_ornament(self._paragraph_tail):
+            return
+        # A kept marker already pauses before the silent ornament glyphs
+        # between it and this rule; a second pause there would read as a long
+        # stall around a divider the narrator never speaks.
+        if (self._post_marker_valid and self._post_marker_text
+                and not self._post_marker_word):
+            return
+        if (self.parts and isinstance(self.parts[-1], tuple)
+                and self.parts[-1][0] == 'scene-break'):
+            # Consecutive rules are one break.
+            return
+        self._pending_scene_break = len(self.parts)
+        self._scene_break_text_seen = False
+        self._scene_break_word_seen = False
+        self._scene_break_following_text = ''
+        self.parts.append(('scene-break',))
+
+    def _drop_pending_scene_break(self):
+        if self._pending_scene_break is None:
+            return
+        del self.parts[self._pending_scene_break]
+        self._pending_scene_break = None
+
+    def _keep_pending_scene_break(self):
+        self._pending_scene_break = None
+        # The text that has been read since the marker is the block that
+        # followed it; it decides whether a second rule right after silent
+        # glyphs would stack a second pause on the same divider.
+        self._post_marker_valid = True
+        self._post_marker_text = self._scene_break_text_seen
+        self._post_marker_word = self._scene_break_word_seen
+
+    def _resolve_pending_scene_break(self):
+        """Decide the pending marker from the block that followed the rule."""
+        if self._pending_scene_break is None:
+            return
+        if self._scene_break_word_seen:
+            # Real story text follows the rule: this is a scene break.
+            self._keep_pending_scene_break()
+            return
+        if self._is_scene_break_ornament(self._scene_break_following_text):
+            # The book prints its own scene-break rendering: that paragraph
+            # already pauses, so a marker here would be a second one.
+            self._drop_pending_scene_break()
+            return
+        if self._scene_break_text_seen:
+            # Glyphs such as "❦" and "—" need the rule's marker to pause
+            # when the surrounding paragraphs share one entry.
+            self._keep_pending_scene_break()
+            return
+        # Nothing followed the rule: a trailing rule is decoration.
+        self._drop_pending_scene_break()
 
     def _flush_ruby(self):
         """Emit the open ruby collector's text, if any."""
@@ -636,8 +808,27 @@ class _HTMLTextExtractor(HTMLParser):
     def _append_text(self, data):
         if self._pending_newline and self.parts:
             self.parts.append('\n' * self._pending_newline)
+            if self._pending_newline >= 2:
+                # A blank line is the paragraph boundary trailing text is
+                # measured against.
+                self._paragraph_tail = ''
         self._pending_newline = 0
         self.parts.append(data)
+        if data.strip():
+            self._saw_text = True
+            self._last_text_was_heading = self._heading_depth > 0
+            self._paragraph_tail = (self._paragraph_tail + data)[-400:]
+            word_seen = any(char.isalnum() for char in data)
+            if self._post_marker_valid:
+                self._post_marker_text = True
+                if word_seen:
+                    self._post_marker_word = True
+            if self._pending_scene_break is not None:
+                self._scene_break_text_seen = True
+                self._scene_break_following_text = (
+                    self._scene_break_following_text + data)[-400:]
+                if word_seen:
+                    self._scene_break_word_seen = True
 
     def _finalize_pending_rcdata(self):
         # html.parser buffers RCDATA that is still open at EOF and its close()
@@ -678,10 +869,34 @@ class _HTMLTextExtractor(HTMLParser):
                 f'unclosed <{self._skip_stack[-1]}> element: '
                 'skipped content would hide the rest of the resource')
 
+    def _render_parts(self):
+        """Return [(text, anchor_id_or_None)] for the parts stream.
+
+        Scene-break placeholders render as the canonical marker in their own
+        paragraph. A placeholder that was still undecided at end of document
+        is resolved first, so a trailing rule contributes nothing.
+        """
+        self._resolve_pending_scene_break()
+        rendered = []
+        for part in self.parts:
+            if isinstance(part, str):
+                rendered.append((part, None))
+            elif part[0] == 'anchor':
+                rendered.append(('', part[1]))
+            else:
+                # The paragraph break is part of the marker so a dropped
+                # placeholder leaves no stray blank line behind, and a
+                # navigation label inserted at the next anchor still lands
+                # on its own paragraph.
+                prefix = ('' if rendered and rendered[-1][0].endswith('\n\n')
+                          else '\n\n')
+                rendered.append((prefix + SCENE_BREAK_MARKER + '\n\n', None))
+        return rendered
+
     def get_text(self):
         self._finalize_pending_rcdata()
         self._ensure_skipped_elements_closed()
-        return ''.join(part for part in self.parts if isinstance(part, str))
+        return ''.join(text for text, _ in self._render_parts())
 
     def get_text_with_anchor_positions(self):
         """Return extracted text and character offsets for requested anchors."""
@@ -690,12 +905,11 @@ class _HTMLTextExtractor(HTMLParser):
         text_parts = []
         positions = {}
         length = 0
-        for part in self.parts:
-            if isinstance(part, tuple):
-                positions.setdefault(part[1], length)
-            else:
-                text_parts.append(part)
-                length += len(part)
+        for text, anchor_id in self._render_parts():
+            if anchor_id is not None:
+                positions.setdefault(anchor_id, length)
+            text_parts.append(text)
+            length += len(text)
         return ''.join(text_parts), positions
 
 
