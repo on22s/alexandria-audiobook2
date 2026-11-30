@@ -33,7 +33,6 @@ def get_scope_partition(script, chunks, start_entry):
             ensure_literal_chunks(chunks, literal_policy)
     except ValueError as error:
         raise ValueError('Saved chunks no longer match the script grouping.') from error
-    grouped = None
     def is_stored_layout(candidate, stored):
         return (len(candidate) == len(stored) and all(
             authored(a, literal=literal_policy is None) ==

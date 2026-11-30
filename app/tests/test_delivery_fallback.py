@@ -5,11 +5,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import project
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 from tests.test_three_pass_generate import _client_returning
 from tests.test_support import intercept_book_publications
-import project
 
 
 class DeliveryFallbackTests(unittest.TestCase):
@@ -228,7 +228,9 @@ class DeliveryFallbackTests(unittest.TestCase):
                        audio_path=f"voicelines/legacy-{i}.wav")
                   for i, row in enumerate(legacy)]
         original = copy.deepcopy(stored)
-        retried = get_delivery_retry_chunks(before, before, stored)
+        with patch.object(project, 'group_into_chunks', wraps=group_into_chunks) as grouped:
+            retried = get_delivery_retry_chunks(before, before, stored)
+        self.assertEqual(2, grouped.call_count)
         self.assertEqual([row["text"] for row in stored],
                          [row["text"] for row in retried])
         self.assertEqual([row["uid"] for row in stored],
