@@ -10145,6 +10145,8 @@
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_prepared_source_cache_evicts_variants_when_switching_books"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_real_publish_then_save_records_the_published_preparation"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_resave_keeps_front_matter_when_neither_preparation_matches"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_save_as_ignores_preparation_from_replaced_source"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_save_as_preserves_inherited_preparation_and_refusal"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_saved_book_comparison_reads_each_hop_once"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_saved_book_snapshot_survives_a_cancelled_runs_option_change"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_saved_script_confinement_rejects_outside_and_non_library_json"

@@ -801,6 +801,78 @@ class MergeIntegrityAdmission(unittest.TestCase):
         meta = json.loads((self.root / 'scripts' / 'plain_resaved.meta.json').read_text())
         self.assertIs(False, meta['strip_front_matter'])
 
+    def test_save_as_preserves_inherited_preparation_and_refusal(self):
+        api = self.library_client()
+        source = self.root / 'uploads' / 'plain.txt'
+        source.write_text('alpha beta')
+        for name, choice in (('invalid', 'not-a-boolean'), ('recorded', True)):
+            with self.subTest(choice=choice):
+                parent = self.write_saved_copy(
+                    f'{name}_parent', source,
+                    meta={'book_id': name, 'strip_front_matter': choice})
+                self.write_saved_copy(name, parent, meta={'book_id': name})
+                self.load_saved(api, name)
+                self.change_rows('alpha beta')
+                recorded = choice is True
+                expected_status = 'verified' if recorded else 'unavailable'
+                before = api.get('/api/editor/integrity').json()
+                self.assertEqual(expected_status, before['status'], before)
+
+                copy_name = f'{name}_copy'
+                response = api.post('/api/scripts/save', json={'name': copy_name})
+                self.assertEqual(200, response.status_code, response.text)
+                meta = json.loads((self.root / 'scripts' / f'{copy_name}.meta.json').read_text())
+                self.load_saved(api, copy_name)
+                self.change_rows('alpha beta')
+                after = api.get('/api/editor/integrity').json()
+                self.assertEqual(expected_status, after['status'], after)
+                merge = api.post('/api/merge', json={})
+                if recorded:
+                    self.assertIs(True, before['resolved_strip_front_matter'])
+                    self.assertIs(True, after['resolved_strip_front_matter'])
+                    self.assertIs(True, meta['strip_front_matter'])
+                    self.assertEqual(200, merge.status_code, merge.text)
+                else:
+                    self.assertNotIn('strip_front_matter', meta)
+                    self.assertEqual(before['reason'], after['reason'])
+                    self.assertEqual(409, merge.status_code, merge.text)
+                    self.assertEqual([], self.scheduled)
+
+    def test_save_as_ignores_preparation_from_replaced_source(self):
+        import generation_completion
+
+        api = self.library_client()
+        source = self.root / 'uploads' / 'front.txt'
+        original = (self.WN_FRONT + self.WN_STORY).encode()
+        source.write_bytes(original)
+        self.write_saved_copy('book', source, text=self.WN_STORY, meta={'book_id': 'book'})
+        self.load_saved(api, 'book')
+        self.change_rows(self.WN_STORY)
+        real_read = generation_completion.get_generation_input
+
+        def read_replacement(path, *, owning_root=None):
+            self.assertEqual(source, Path(path))
+            source.write_bytes(b'Temporary replacement with no front matter.')
+            try:
+                return real_read(path, owning_root=owning_root)
+            finally:
+                source.write_bytes(original)
+
+        with patch.object(generation_completion, 'get_generation_input',
+                          side_effect=read_replacement) as read:
+            response = api.post('/api/scripts/save', json={'name': 'book_copy'})
+        self.assertEqual(200, response.status_code, response.text)
+        read.assert_called_once()
+        self.assertEqual(original, source.read_bytes())
+        meta = json.loads((self.root / 'scripts' / 'book_copy.meta.json').read_text())
+        self.load_saved(api, 'book_copy')
+        self.change_rows(self.WN_STORY)
+        report = api.get('/api/editor/integrity').json()
+        self.assertEqual('verified', report['status'], report)
+        self.assertIs(True, report['resolved_strip_front_matter'])
+        self.assertNotIn('strip_front_matter', meta)
+        self.assertEqual(200, api.post('/api/merge', json={}).status_code)
+
     def test_prepared_source_cache_evicts_variants_when_switching_books(self):
         from merge_integrity import get_prepared_source
 
