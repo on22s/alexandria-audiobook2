@@ -81,6 +81,7 @@ def _get_json(value):
 
 @lru_cache(maxsize=2)
 def get_prepared_source(source, strip_front_matter):
+    """Prepare text for comparison. Two variants of one source fit in the shared cache."""
     prepared, _report = get_preprocessed_source(source, strip_front_matter=strip_front_matter)
     prepared, _audit = prepare_source_text(prepared)
     return prepared
@@ -200,10 +201,9 @@ def get_saved_book_strip_front_matter(data_dir, saved_script_path, entries):
     """Derive the preparation an unrecorded saved book's own script matches.
 
     Save-time only: re-saving a book saved before the choice was recorded must
-    record the preparation its script was generated with. Returns the one
-    preparation the script matches, False when both preparations are identical
-    (the choice is unobservable and the kept default is recorded), or None when
-    the origin cannot be resolved, the preparations differ, or neither matches.
+    record the preparation its script matches. Return False when both
+    preparations produce identical text. Return None if the origin cannot
+    be resolved or the script does not uniquely match either distinct preparation.
     """
     import os
     from generation_completion import get_generation_input
@@ -230,9 +230,8 @@ def get_saved_book_strip_front_matter(data_dir, saved_script_path, entries):
         candidates = _collapse_identical_preparations(
             [(choice, get_prepared_source(source, choice)) for choice in choices])
         if len(candidates) == 1:
-            # Both choices prepared identical text, so the choice cannot be
-            # observed; record the kept default on re-save so the load path
-            # stops trying both.
+            # Both choices produce the same text. Record the keep-front-matter
+            # choice so the load path only prepares one version.
             return False
         matches = [choice for choice, text in candidates
                    if get_comparison_words(text) == script_words]
