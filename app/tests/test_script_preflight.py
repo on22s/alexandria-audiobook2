@@ -1967,14 +1967,13 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         for source, spellings in cases:
             for order in (spellings, spellings[::-1]):
                 with self.subTest(source=source, first=order[0]):
-                    entries = [_entry(order[0], "Ada"), _entry(order[1], "Ben")]
-                    for count in (2, 3):
-                        with self.subTest(emissions=count):
-                            if count == 3:
-                                entries.append(_entry(order[0], "Cora"))
+                    pair = [_entry(order[0], "Ada"), _entry(order[1], "Ben")]
+                    for extra in (None, *spellings):
+                        with self.subTest(extra=extra):
+                            entries = pair if extra is None else pair + [_entry(extra, "Cora")]
                             findings = self._duplicate_findings(entries, source)
                             self.assertEqual(
-                                [(2, 3)] if count == 3 else [],
+                                [] if extra is None else [(2, 3)],
                                 [(f["details"]["source_occurrences"],
                                   f["details"]["all_text_occurrences"])
                                  for f in findings])
@@ -1983,10 +1982,49 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                             audit_codes = {f["code"] for f in
                                            audit_script(entries, source)["findings"]}
                             self.assertEqual(
-                                count == 3,
+                                extra is not None,
                                 "source_unsupported_contained_duplicate" in chunk_codes)
                             self.assertEqual(
-                                count == 3, "contained_source_duplicate" in audit_codes)
+                                extra is not None, "contained_source_duplicate" in audit_codes)
+
+    def test_overlapping_deferred_claims_leave_room_for_a_second_copy(self):
+        # The middle match would spend words from both other matches.
+        source = "Well. Go home. Go home. Go home. Go home."
+        spellings = ("Go home go home.", "Gohome gohome.")
+        for first, second in (spellings, spellings[::-1]):
+            with self.subTest(first=first):
+                entries = [_entry("Well."), _entry(first, "Ada"), _entry(second, "Ben")]
+                self.assertEqual([], self._duplicate_findings(entries, source))
+                findings = self._duplicate_findings(entries + [_entry(second, "Cora")], source)
+                self.assertEqual(
+                    [(2, 3)], [(f["details"]["source_occurrences"],
+                                f["details"]["all_text_occurrences"])
+                               for f in findings])
+
+    def test_short_fused_runs_do_not_crash_duplicate_checks(self):
+        source = ("house-then bye{sep}then{sep}day-homeold. "
+                  "housethen bye-thenday{sep}home-old!")
+        spellings = (
+            "house-then-byethen-day{sep}home old?",
+            "house then-bye{sep}then-dayhomeold!",
+            "house-then-bye-then day{sep}home-old?",
+        )
+        for sep in ("\u200c", "\u200b"):
+            with self.subTest(separator=hex(ord(sep))):
+                text = source.format(sep=sep)
+                entries = [_entry(spelling.format(sep=sep), f"C{i}")
+                           for i, spelling in enumerate(spellings)]
+                findings = self._duplicate_findings(entries, text)
+                self.assertEqual(
+                    [(2, 3)], [(f["details"]["source_occurrences"],
+                                f["details"]["all_text_occurrences"])
+                               for f in findings])
+                self.assertIn(
+                    "source_unsupported_contained_duplicate",
+                    {f["code"] for f in validate_chunk_quality(text, entries)["findings"]})
+                self.assertIn(
+                    "contained_source_duplicate",
+                    {f["code"] for f in audit_script(entries, text)["findings"]})
 
     def test_a_straddling_claim_does_not_create_capacity(self):
         """A phrase across two quotations is not another source copy (gate 5 B1).
