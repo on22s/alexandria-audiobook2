@@ -122,8 +122,9 @@ from epub_package import (EpubAmbiguousResourceError,
                           EpubXmlEncodingError, get_declared_manifest_paths,
                           get_epub_package, get_epub_resource_key,
                           get_spine_index_by_key,
-                          is_html_document, is_navigation_document,
-                          is_ncx_document, parse_epub_xml, split_epub_href)
+                          is_html_document, is_linear_spine_item,
+                          is_navigation_document, is_ncx_document,
+                          parse_epub_xml, split_epub_href)
 from epub_publication import get_epub_publication_candidate, get_epub_publication_origin
 from epub_extraction_report import EpubExtractionReport
 from project_scope_files import capture_scope_file
@@ -1404,12 +1405,14 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                         'properties': item.get('properties', ''),
                     }
 
-        # Get spine order
-        spine_ids = []
+        # Get spine order. Keep each itemref beside its idref: the ``linear``
+        # attribute is read from the same element read-aloud reads.
+        spine_items = []
         for itemref in opf.findall(f'.//{opf_ns}itemref'):
             idref = itemref.get('idref')
             if idref:
-                spine_ids.append(idref)
+                spine_items.append((idref, itemref))
+        spine_ids = [item_id for item_id, _itemref in spine_items]
 
         resolver = EpubResourceResolver(
             zf.namelist(),
@@ -1451,7 +1454,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         # the navigation document can say so instead of refusing generically.
         text_documents = 0
         navigation_documents = 0
-        for spine_index, item_id in enumerate(spine_ids):
+        for spine_index, (item_id, itemref) in enumerate(spine_items):
             item = manifest.get(item_id)
             if item is None:
                 if item_id in manifest_item_ids:
@@ -1544,7 +1547,31 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     f'{declared_href!r} is not in the archive',
                     spine_index=spine_index, item_id=item_id, resource=declared_href)
             href = member
+            # Counted before the linear decision: this is a declared text
+            # document even when it is outside the primary reading order, so a
+            # book with a nav plus only non-linear chapters is not misreported
+            # as navigation-only.
             text_documents += 1
+            if not is_linear_spine_item(itemref):
+                # A ``linear="no"`` document is outside the primary reading
+                # order. Read-aloud skips it and load_epub skips it, so
+                # narration must skip it too (Rule 15): otherwise the script
+                # holds text the read-aloud EPUB has no document for. Resolve
+                # first, so a missing or ambiguous member still refuses with
+                # the same diagnostics as a linear spine item.
+                skipped_paths[href] = 'non_linear_spine_item'
+                if report is not None:
+                    recovery_fields = {}
+                    if recovered:
+                        report.apply_resource_recovery(
+                            context='spine', spine_index=spine_index,
+                            item_id=item_id, href=declared_href, member=href)
+                        recovery_fields = {'declared_href': declared_href,
+                                           'path_resolution': 'normalized_full_path'}
+                    report.apply_row('spine', index=spine_index, item_id=item_id,
+                                     resource=href, reason='non_linear_spine_item',
+                                     **recovery_fields)
+                continue
             html_bytes = zf.read(href)
             targets = toc_by_path.get(href, [])
             anchor_ids = {fragment for fragment, _ in targets if fragment}
