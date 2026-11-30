@@ -2248,6 +2248,69 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     absorbed["passed"],
                     "certifies the analysis row that absorbed the attribution")
 
+    def test_later_attributions_keep_quoted_speech_out_of_narration(self):
+        for apostrophe in ('’', "'"):
+            narration = MIXED_NARRATION_READING.replace('jurors’', f'jurors{apostrophe}')
+            for prefix, quoted, trailing in (
+                    ('', '‘Run,’', ' she said.'),
+                    ('', '‘Run,’', ' she added.'),
+                    ('', '‘Run,’', ' Anna added.'),
+                    ('', '‘Run,’', ' she continued.'),
+                    ('', '‘Run,’', ' she observed.'),
+                    ('', '‘Run,’', ' the tall old woman said.'),
+                    ('Then she said, ', '‘Run’', '.'),
+                    ('Then Anna added, ', '‘Run’', '.')):
+                chunk = f'‘Yes’ {narration} {prefix}{quoted}{trailing}'
+                analysis = analyze_outer_quote_regions(chunk)
+                self.assertTrue(analysis.get('uncertain_single_quoted_speech'), chunk)
+                continuation = f'{narration} {prefix}'.rstrip()
+                first = {'type': 'SPOKEN', 'text': 'Yes'}
+                good = [first, {'type': 'NARRATOR', 'text': continuation},
+                        {'type': 'SPOKEN', 'text': quoted[1:-1]}]
+                if trailing != '.':
+                    good.append({'type': 'NARRATOR', 'text': trailing.strip()})
+                for kwargs in ({}, {'quote_analysis': analysis}):
+                    with self.subTest(chunk=chunk, backed=bool(kwargs)):
+                        report = validate_segment_quality(chunk, good, **kwargs)
+                        self.assertTrue(report['passed'], report['findings'])
+                    for bad in (
+                            [first, {'type': 'NARRATOR',
+                                     'text': f'{continuation} {quoted}{trailing}'}],
+                            [first, {'type': 'NARRATOR', 'text': continuation},
+                             {'type': 'NARRATOR', 'text': f'{quoted}{trailing}'}]):
+                        with self.subTest(chunk=chunk, backed=bool(kwargs), rows=len(bad)):
+                            self.assertFalse(validate_segment_quality(
+                                chunk, bad, **kwargs)['passed'])
+
+    def test_nested_possessive_never_marks_an_attribution_boundary(self):
+        chunk = '‘Yes’ she said, repeating “the boss’ said no” to the jurors’ faces.'
+        spans = [(0, 1, len(chunk), len(chunk))]
+        self.assertEqual({chunk.index('’'), chunk.rindex('’')},
+                         pq._attribution_marks(chunk, spans, ()))
+
+    def test_sentence_bound_skips_decimal_points(self):
+        text = 'She said v2.1 was ready. Then she spoke.'
+        self.assertEqual(text.index(' Then'), pq._sentence_end_after(text, 0))
+
+    def test_uncertain_narration_keeps_its_attribution_and_untagged_readings(self):
+        narration = MIXED_NARRATION_READING
+        first = {'type': 'SPOKEN', 'text': 'Yes'}
+        for end in (' ‘Run.’', ' Later ‘Hamlet’ was banned.'):
+            chunk = f'‘Yes’ {narration}{end}'
+            rows = [first, {'type': 'NARRATOR', 'text': narration + end}]
+            analysis = analyze_outer_quote_regions(chunk)
+            for kwargs in ({}, {'quote_analysis': analysis}):
+                with self.subTest(end=end, backed=bool(kwargs)):
+                    report = validate_segment_quality(chunk, rows, **kwargs)
+                    self.assertTrue(report['passed'], report['findings'])
+
+        chunk = f'‘Yes’ {narration}'
+        analysis = analyze_outer_quote_regions(chunk)
+        split = [first, {'type': 'NARRATOR', 'text': 'she said,'},
+                 {'type': 'NARRATOR', 'text': narration[len('she said, '):]}]
+        for kwargs in ({}, {'quote_analysis': analysis}):
+            self.assertFalse(validate_segment_quality(chunk, split, **kwargs)['passed'])
+
     def test_curly_outer_with_a_straight_possessive_accepts_the_truthful_row(self):
         # #2446 repair (rev1 L1): the adopted span is the inner straight
         # quotation, so `Yes’` is the closer of an unadopted span. The same

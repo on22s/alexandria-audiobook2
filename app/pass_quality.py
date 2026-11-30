@@ -1346,10 +1346,14 @@ def _sentence_end_after(text, start):
     return len(text)
 
 
-def _attribution_after(text, opener, closer):
-    """Does a reporting attribution follow the single-quote span's closer?"""
-    return (text[opener] in _SINGLE_QUOTE_OPEN_CLOSE
-            and bool(_ATTRIBUTION_AFTER_CLOSER.match(text[closer + 1:])))
+def _has_later_speech_attribution(text, opener, closer):
+    """Recognize a reporting tag next to a later single-quoted speech."""
+    if text[opener] not in _SINGLE_QUOTE_OPEN_CLOSE:
+        return False
+    suffix = text[closer + 1:]
+    return bool(_ATTRIBUTION_AFTER_CLOSER.match(suffix)
+                or _SOURCE_SPEECH_TAG.match(suffix)
+                or _LATER_SPEECH_TAG_PREFIX.search(text, max(0, opener - 120), opener))
 
 
 def _attribution_marks(source_text, adopted_spans, unadopted_spans):
@@ -1400,11 +1404,10 @@ def _uncertain_narration_evidence(source_text, adopted_spans,
         source_text, adopted_spans, unadopted_spans))
     if not marks:
         return [], [], []
-    # A later unadopted span counts as speech only when an attribution follows
-    # its closer: a complete span without one can be a quoted title in
-    # narration (`Later ‘Hamlet’ was banned.`), which stays narration.
+    # An attribution can precede or follow speech. Without one, an unadopted
+    # span could be a quoted title in narration (`Later ‘Hamlet’ was banned.`).
     unadopted_speech = [span for span in unadopted_spans
-                        if _attribution_after(source_text, span[0], span[3])]
+                        if _has_later_speech_attribution(source_text, span[0], span[3])]
     adopted_openers = sorted(span[0] for span in adopted_spans)
     speech_openers = sorted(span[0] for span in unadopted_speech)
     suffixes, accepted = [], []
@@ -2413,6 +2416,9 @@ _SOURCE_SPEECH_TAG = re.compile(
     rf"{_SOURCE_TAG_VERBS}[ \t]+(?P<after>{_TAG_NAME})"
     rf"(?:[ \t]+{_TAG_ADVERB})?(?:[ \t]+to[ \t]+(?P<obj_a>{_TAG_OBJECT}))?)"
     r"(?=[ \t]*[,.!?:;])", re.IGNORECASE)
+_LATER_SPEECH_TAG_PREFIX = re.compile(
+    rf"\b{_SOURCE_TAG_VERBS}\b(?:[ \t]+{_TAG_ADVERB})?[ \t]*[,;:][ \t]*$",
+    re.IGNORECASE)
 _TAG_QUOTE_PAIRS = frozenset(_PAIRED)
 # Openers the next-quote guard recognises after a subject-first tag. ‘ is not
 # a PAIRED convention (’ is also the apostrophe), but Gutenberg texts use it
