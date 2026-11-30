@@ -1281,12 +1281,11 @@ def strip_hidden_xml(content):
 
     The cut carries the substituted document text and the hidden/skip answers
     (``saw_hidden``, ``hidden_text_removed``, ``visible_text_remains``,
-    ``saw_visible_element``). Return ``None`` if the shared EPUB decoder or
-    XML walk refuses the input. A usable codec may insert U+FFFD for bytes
-    it cannot decode. Those substitutions can appear in a successful cut.
-
-    Strings go directly to :func:`cut_xml_subtrees`. ``load_epub`` supplies
-    checked text from its own member read.
+    ``saw_visible_element``). Return ``None`` for an unusable declaration,
+    an EPUB decode refusal, or an XML walk refusal. A usable codec may
+    insert U+FFFD for bytes it cannot decode. Those substitutions can
+    appear in a successful cut. Strings go directly to
+    :func:`cut_xml_subtrees`.
     """
     if not isinstance(content, str):
         try:
@@ -1477,16 +1476,7 @@ def load_epub(path: str) -> str:
             # hide visible text (review gate 1, findings 1-2). Reuse the checked
             # text here. An unusable declaration still declines hidden handling.
             if declared_usable:
-                scan_text = decoded_text
-                if not bomless_utf16 and '\ufffd' in decoded_text:
-                    # When checked text contains replacements but the
-                    # bytes are valid UTF-8, keep the literal text ebooklib
-                    # would narrate without the hidden cut (#2409).
-                    try:
-                        scan_text = content.decode('utf-8-sig')
-                    except UnicodeDecodeError:
-                        pass
-                hidden_scan = strip_hidden_xml(scan_text)
+                hidden_scan = strip_hidden_xml(decoded_text)
         hidden_applies = html_hidden_handling_applies(
             media_type, xml_well_formed=hidden_scan is not None)
         item_hidden = False
@@ -1501,13 +1491,27 @@ def load_epub(path: str) -> str:
             # whatever visible text remains. A browser renders those visible
             # siblings, and origin/main narrated them.
             if hidden_scan.saw_visible_element:
+                visible_xml = hidden_scan.visible
+                if ('\ufffd' in visible_xml
+                        and codecs.lookup(_decode_head_encoding(content)[0]).name == 'ascii'):
+                    # The ASCII decode preserves markup syntax. Retry the
+                    # hidden cut for visible UTF-8 text, and keep the checked
+                    # cut if the literal document is invalid XML (#2409).
+                    try:
+                        literal_text = content.decode('utf-8-sig')
+                    except UnicodeDecodeError:
+                        pass
+                    else:
+                        literal_scan = strip_hidden_xml(literal_text)
+                        if literal_scan is not None and literal_scan.saw_hidden:
+                            visible_xml = literal_scan.visible
                 # Feed ebooklib's own pipeline the hidden-free document so it
                 # sees exactly what a browser's XML tree shows. The
                 # declaration is normalized to UTF-8 because the substituted
                 # value is a decoded string re-encoded as UTF-8.
                 original_content = item.content
                 try:
-                    item.content = _utf8_markup(hidden_scan.visible)
+                    item.content = _utf8_markup(visible_xml)
                     soup = BeautifulSoup(item.get_content(), 'html.parser')
                 finally:
                     item.content = original_content

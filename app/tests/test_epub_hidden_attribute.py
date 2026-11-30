@@ -1831,19 +1831,34 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # reads the member through ebooklib, which keeps the literal UTF-8
         # text, so removing a hidden paragraph must not turn Café into
         # replacement characters.
-        plain = (b'<?xml version="1.0" encoding="ascii"?>'
-                 b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
-                 b'<title>T</title></head><body><p>Caf\xc3\xa9.</p>'
-                 b'<p>After.</p></body></html>')
-        hidden = plain.replace(b'<p>After.</p>',
-                               b'<p hidden="">SECRET</p><p>After.</p>')
-        plain_text = _load_bytes(make_epub('', raw_document=plain, toc_links=[]))
-        hidden_text = _load_bytes(make_epub('', raw_document=hidden, toc_links=[]))
-        self.assertIn('Café.', hidden_text)
-        self.assertNotIn('\ufffd', hidden_text)
-        self.assertNotIn('SECRET', hidden_text)
-        # Hidden removal is the only difference; the visible text is unchanged.
-        self.assertEqual(_normalised(plain_text), _normalised(hidden_text))
+        for encoding, visible in (("ascii", "Café."), ("US-ASCII", "Caf\ufffd.")):
+            with self.subTest(encoding=encoding, visible=visible):
+                plain = (f'<?xml version="1.0" encoding="{encoding}"?>'
+                         '<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                         f'<title>T</title></head><body><p>{visible}</p>'
+                         '<p>After.</p></body></html>').encode('utf-8')
+                hidden = plain.replace(b'<p>After.</p>',
+                                       b'<p hidden="">SECRET</p><p>After.</p>')
+                plain_text = _load_bytes(make_epub('', raw_document=plain, toc_links=[]))
+                hidden_text = _load_bytes(make_epub('', raw_document=hidden, toc_links=[]))
+                self.assertEqual(f'{visible} After.', _normalised(plain_text))
+                self.assertEqual(_normalised(plain_text), _normalised(hidden_text))
+
+    def test_utf8_retry_keeps_the_hidden_cut_when_literal_xml_is_invalid(self):
+        for noncharacter in ('\ufffe', '\uffff'):
+            for visible in ('<p>Café.</p>', ''):
+                with self.subTest(noncharacter=repr(noncharacter), visible=visible):
+                    raw = ('<?xml version="1.0" encoding="ascii"?>'
+                           '<html xmlns="http://www.w3.org/1999/xhtml">'
+                           '<head><title>T</title></head><body>'
+                           f'{visible}<p hidden="">OMIT ME{noncharacter}</p>'
+                           '</body></html>').encode('utf-8')
+                    book = make_epub('', raw_document=raw, toc_links=[])
+                    if visible:
+                        self.assertEqual('Caf\ufffd\ufffd.', _normalised(_load_bytes(book)))
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'no readable text after omitting'):
+                            _load_bytes(book)
 
     def test_strip_hidden_xml_distinguishes_decode_refusal_from_replacement(self):
         # The docstring's None contract: an unusable declaration over bytes
@@ -2280,11 +2295,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 reading = alignment._read_utf16_markup(doc)
                 self.assertTrue(reading is None or reading[3] is not None)
 
-    def test_load_epub_decodes_each_spine_document_once(self):
-        # Review 6 LOW-1: load_epub's guard read and its hidden scan are the
-        # same decode. It narrates the checked read's text and passes that
-        # text to strip_hidden_xml, so each spine document is decoded once
-        # (handing the bytes to the scan decoded the member a second time).
+    def test_load_epub_uses_one_checked_decode_for_well_encoded_chapters(self):
+        # The hidden scan reuses the checked decode for these members.
         template = ('<html xmlns="http://www.w3.org/1999/xhtml"><head>'
                     '<title>T</title></head><body><p>Caf\u00e9.</p></body></html>')
         members = (
