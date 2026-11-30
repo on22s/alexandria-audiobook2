@@ -31,6 +31,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 
 AREA_PREFIX = "area: "
@@ -93,10 +94,11 @@ def event_items(payload):
     """
     issue = payload.get("issue")
     if isinstance(issue, dict):
-        return [item_from(issue)]
+        return [] if issue.get("state") == "closed" else [item_from(issue)]
     pull_request = payload.get("pull_request")
     if isinstance(pull_request, dict):
-        return [item_from(pull_request, kind="pr")]
+        if pull_request.get("state") != "closed":
+            return [item_from(pull_request, kind="pr")]
     return []
 
 
@@ -115,11 +117,16 @@ def _github_get(path, token):
 
 
 def _gh_open_items(repo):
-    result = subprocess.run(
-        ["gh", "api", "--paginate", "--slurp",
-         f"/repos/{repo}/issues?state=open&per_page={PAGE_SIZE}"],
-        capture_output=True, text=True, timeout=180,
-    )
+    try:
+        result = subprocess.run(
+            ["gh", "api", "--paginate", "--slurp",
+             f"/repos/{repo}/issues?state=open&per_page={PAGE_SIZE}"],
+            capture_output=True, text=True, timeout=180,
+        )
+    except FileNotFoundError:
+        raise SystemExit("Install gh or set GITHUB_TOKEN to run the label audit.") from None
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"gh api timed out while listing open items for {repo}.") from None
     if result.returncode != 0:
         raise SystemExit(f"gh api failed: {result.stderr.strip()}")
     pages = json.loads(result.stdout or "[]")
@@ -136,15 +143,27 @@ def open_items(repo):
     if not token:
         return _gh_open_items(repo)
     items = []
-    for page in range(1, MAX_PAGES + 1):
-        batch = _github_get(
-            f"/repos/{repo}/issues?state=open&per_page={PAGE_SIZE}&page={page}",
-            token)
+    # An empty lookahead distinguishes exactly MAX_PAGES full pages from a
+    # truncated listing.
+    for page in range(1, MAX_PAGES + 2):
+        try:
+            batch = _github_get(
+                f"/repos/{repo}/issues?state=open&per_page={PAGE_SIZE}&page={page}",
+                token)
+        except urllib.error.HTTPError as error:
+            raise SystemExit(
+                f"Could not list open items for {repo}: GitHub returned HTTP {error.code}."
+            ) from None
+        except (urllib.error.URLError, TimeoutError) as error:
+            raise SystemExit(
+                f"Could not reach GitHub while listing open items for {repo} "
+                f"({type(error).__name__})."
+            ) from None
+        if page > MAX_PAGES and batch:
+            raise SystemExit(f"{repo} has more than {MAX_PAGES * PAGE_SIZE} open items.")
         items.extend(batch)
         if len(batch) < PAGE_SIZE:
             break
-    else:
-        raise SystemExit(f"stopped after {MAX_PAGES} pages; is {repo} a repository?")
     return items
 
 
@@ -158,13 +177,10 @@ def audit(items):
     return findings
 
 
-def _annotation_text(text, *, prop=False):
-    """Escape the characters GitHub annotation commands treat specially."""
-    escaped = (text.replace("%", "%25").replace("\r", "%0D")
-               .replace("\n", "%0A"))
-    if prop:
-        escaped = escaped.replace("\u002c", "%2C").replace(":", "%3A")
-    return escaped.strip()
+def _annotation_text(text):
+    """Escape a GitHub annotation message."""
+    return (text.replace("%", "%25").replace("\r", "%0D")
+            .replace("\n", "%0A").strip())
 
 
 def _shorten(text, limit):
@@ -174,11 +190,14 @@ def _shorten(text, limit):
 def render_markdown(findings, checked):
     """Render the job summary. Never claims a clean sweep it did not make."""
     if not findings:
-        return (f"All {checked} open issues and pull requests carry their "
-                "required labels.\n")
+        if not checked:
+            return "No issues or pull requests to check.\n"
+        if checked == 1:
+            return "The checked item has all required labels.\n"
+        return f"All {checked} checked items have their required labels.\n"
     lines = [
-        f"{len(findings)} of {checked} open items are missing a required "
-        "label.\n",
+        "The checked item is missing a required label.\n" if checked == 1 else
+        f"{len(findings)} of {checked} checked items are missing a required label.\n",
         "| # | type | title | missing |",
         "|---|---|---|---|",
     ]
@@ -213,7 +232,7 @@ def main(argv=None):
         payload = json.loads(Path(event_path).read_text(encoding="utf-8"))
         items = event_items(payload)
         if not items:
-            print("No issue or pull request in this event; nothing to check.")
+            print("No open issue or pull request in this event.")
             return 0
     else:
         if not args.repo:
@@ -222,7 +241,7 @@ def main(argv=None):
 
     findings = audit(items)
     for item, missing in findings:
-        title = _annotation_text(_shorten(item.title, 80), prop=True)
+        title = _annotation_text(_shorten(item.title, 80))
         print(f"::warning title=Missing labels on #{item.number}::"
               f"{item.kind} #{item.number} '{title}' "
               f"is missing {_annotation_text(', '.join(missing))}")
