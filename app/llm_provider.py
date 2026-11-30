@@ -385,6 +385,17 @@ def merge_provider_extra_body(provider_extra_body, request_extra_body):
     return merged
 
 
+def get_completion_extra_body(provider_defaults, request):
+    """Merge completion defaults after removing keys set as typed arguments."""
+    defaults = {
+        key: value for key, value in provider_defaults.items()
+        if key not in request and not (
+            key in ("max_tokens", "max_completion_tokens")
+            and any(name in request for name in ("max_tokens", "max_completion_tokens")))
+    }
+    return merge_provider_extra_body(defaults, request.get("extra_body"))
+
+
 def classify_llm_error(error):
     """Classify a failed provider request for retry policy and recovery logs."""
     status_code = getattr(error, "status_code", None)
@@ -484,14 +495,7 @@ class _ConfiguredCompletions:
 
     def create(self, *args, **kwargs):
         self._pacer.wait()
-        provider_extra_body = {
-            key: value for key, value in self._provider_extra_body.items()
-            if key not in kwargs and not (
-                key in ("max_tokens", "max_completion_tokens")
-                and any(name in kwargs for name in ("max_tokens", "max_completion_tokens")))
-        }
-        kwargs["extra_body"] = merge_provider_extra_body(
-            provider_extra_body, kwargs.get("extra_body"))
+        kwargs["extra_body"] = get_completion_extra_body(self._provider_extra_body, kwargs)
         from llm_request_budget import get_budgeted_request
         kwargs = get_budgeted_request(kwargs, self._limits or {})
         return self._completions.create(*args, **adapt_request_for_reasoning_model(kwargs))
@@ -1019,6 +1023,34 @@ class ManualClient:
 class _ManualChat:
     def __init__(self, client):
         self.completions = SimpleNamespace(create=client.create)
+
+
+def get_completion_sampling_options(client, request, *, run_profile_index=None):
+    """Predict sampling for a planned profile, or return None for manual input.
+
+    The supplied fields describe sampling only. No provider request is sent.
+    """
+    request = dict(request)
+    seen = set()
+    while client is not None and id(client) not in seen:
+        seen.add(id(client))
+        if isinstance(client, ManualClient):
+            return None
+        if isinstance(client, FailoverClient):
+            index = (client.get_active_profile_index() if run_profile_index is None
+                     else run_profile_index)
+            client, model, _ = client._pair[index]
+            run_profile_index = None
+            if index == 1:
+                request["model"] = model
+            continue
+        if isinstance(client, ConfiguredOpenAI):
+            request["extra_body"] = get_completion_extra_body(client._provider_extra_body, request)
+            request = adapt_request_for_reasoning_model(request)
+            client = client._client
+            continue
+        break
+    return adapt_request_for_reasoning_model(request)
 
 
 def make_llm_client(llm_config, timeout, respect_profile_timeout=True):
