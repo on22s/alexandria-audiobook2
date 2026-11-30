@@ -1021,6 +1021,47 @@ class _ManualChat:
         self.completions = SimpleNamespace(create=client.create)
 
 
+def get_client_transport(client):
+    """The transport that answers this client's next request: "manual" or "http".
+
+    Follows the wrappers the request itself passes through: a ConfiguredOpenAI
+    forwards to its inner client, and a FailoverClient to its active profile.
+    The manual transport is a person, so an identical request is not
+    guaranteed to produce an identical answer.
+    """
+    seen = set()
+    while client is not None and id(client) not in seen:
+        seen.add(id(client))
+        if isinstance(client, ManualClient):
+            return "manual"
+        if isinstance(client, FailoverClient):
+            client = client._client()
+            continue
+        if isinstance(client, ConfiguredOpenAI):
+            client = client._client
+            continue
+        return "http"
+    return "http"
+
+
+def get_client_provider_extra_body(client):
+    """The profile-level request-body options this client merges into a call.
+
+    Mirrors `_ConfiguredCompletions.create`, so a decision that needs the wire
+    request sees the same `reasoning_effort` the adapter will see.
+    """
+    seen = set()
+    while client is not None and id(client) not in seen:
+        seen.add(id(client))
+        if isinstance(client, FailoverClient):
+            client = client._client()
+            continue
+        if isinstance(client, ConfiguredOpenAI):
+            return dict(client._provider_extra_body)
+        return {}
+    return {}
+
+
 def make_llm_client(llm_config, timeout, respect_profile_timeout=True):
     """Create an OpenAI-compatible client with the profile's provider options."""
     llm_config = llm_config or {}

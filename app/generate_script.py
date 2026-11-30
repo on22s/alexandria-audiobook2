@@ -15,7 +15,9 @@ from core import AUTO_PAUSE_MARKER, llm_timeout_seconds
 from generation_completion import get_file_sha256, get_generation_input
 from config_settings import load_app_config, get_generation_config
 from llm_provider import (make_llm_client, make_run_client, merge_provider_extra_body,
-                          get_provider_extra_body, get_effective_authorization)
+                          get_provider_extra_body, get_effective_authorization,
+                          adapt_request_for_reasoning_model, get_client_transport,
+                          get_client_provider_extra_body)
 from llm_provider import classify_llm_error, get_retry_delay, get_run_model_binding, get_run_fingerprint_identity
 from llm_provider import (FailoverClient, RunProfileChanged, RunRequestAdmissionError,
                           is_failover_eligible)
@@ -1029,6 +1031,32 @@ def build_extra_body(params):
     return merge_provider_extra_body(params.provider_extra_body, request_extra_body)
 
 
+def request_is_deterministic_repeat(params, model_name, client):
+    """Whether an identical (prompt, budget) retry would reach the same sampler.
+
+    The temperature-0 repeat guard may stop a retry only when the request the
+    provider receives is the one the caller built. Two production paths remove
+    that guarantee: the manual transport is answered by a person, and
+    `adapt_request_for_reasoning_model` strips every sampling control for an
+    OpenAI reasoning model whose effort is not "none". Both are decided by the
+    adapter that builds the real wire request, never by a second model-name
+    list here (Rule 15).
+    """
+    if params.temperature:
+        return False
+    if get_client_transport(client) == "manual":
+        return False
+    wire_request = adapt_request_for_reasoning_model({
+        "model": model_name,
+        "temperature": params.temperature,
+        "top_p": params.top_p,
+        "presence_penalty": params.presence_penalty,
+        "extra_body": merge_provider_extra_body(
+            get_client_provider_extra_body(client), build_extra_body(params)),
+    })
+    return wire_request.get("temperature") == 0
+
+
 def is_overlong_index_response(quality):
     """Whether an indexed (Pass 2/3) response returned MORE rows than asked for.
 
@@ -1353,13 +1381,15 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
     def _identical_retry_would_be_blocked():
         """True when the retry the loop would send now was already rejected.
 
-        Re-sending is useless only when the exact (prompt, budget) pair the
-        next attempt would carry is already in attempted_prompts. Feedback can
-        change the prompt and a truncation can raise the budget; either makes
-        the retry a different question that must still go out. This is a
-        membership test on the same key the guard at the top of the loop uses.
+        Re-sending is useless only when the request the provider receives is a
+        deterministic repeat: the exact (prompt, budget) pair the next attempt
+        would carry is already in attempted_prompts, AND the wire request still
+        sends temperature 0. Feedback can change the prompt and a truncation
+        can raise the budget; either makes the retry a different question that
+        must still go out. This is a membership test on the same key the guard
+        at the top of the loop uses.
         """
-        if params.temperature:
+        if not request_is_deterministic_repeat(params, model_name, client):
             return False
         _prompt, _messages, _effective, key = _prepare_attempt(
             retry_feedback, requested_max)
@@ -1403,18 +1433,20 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
         try:
             attempt_prompt, messages, effective_max, attempt_key = _prepare_attempt(
                 retry_feedback, requested_max)
-            # Only when the sampler is deterministic. Above 0 a repeated prompt
-            # is a legitimate second sample and must still be sent. The key is
-            # the prompt AND the completion budget: a truncated response raises
-            # requested_max for the retry, and that retry is a different
-            # request even though its prompt is byte-identical. Keyed on the
-            # prompt alone, this guard cancelled every budget escalation at
-            # temperature 0 - measured 2026-09-12 on Muse at batch 25, where
-            # 70% of windows hit max_tokens and none was ever re-sent larger.
-            if not params.temperature:
-                if attempt_key in attempted_prompts:
-                    _stop_identical_retry()
-                    break
+            # Only when the provider actually receives a zero temperature. The
+            # manual transport and reasoning profiles that strip the sampling
+            # controls are not deterministic, so their repeats must still go
+            # out. The key is the prompt AND the completion budget: a truncated
+            # response raises requested_max for the retry, and that retry is a
+            # different request even though its prompt is byte-identical.
+            # Keyed on the prompt alone, this guard cancelled every budget
+            # escalation at temperature 0 - measured 2026-09-12 on Muse at
+            # batch 25, where 70% of windows hit max_tokens and none was ever
+            # re-sent larger.
+            if (request_is_deterministic_repeat(params, model_name, client)
+                    and attempt_key in attempted_prompts):
+                _stop_identical_retry()
+                break
             # Close the prepared request block before provider work, so a
             # timeout or terminated worker does not erase what was asked.
             # Do not hold the log lock across inference or retry/fallback.
@@ -1479,7 +1511,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
             # a generic api_error - so the one-escalation-then-overflow policy
             # never ran on the exact responses it exists for.
             text = (choice.message.content or "").strip()
-            if not params.temperature:
+            if request_is_deterministic_repeat(params, model_name, client):
                 # Only a real response proves this deterministic prompt cannot
                 # differ. Connection/API failures must retain their retry budget.
                 attempted_prompts.add(attempt_key)
