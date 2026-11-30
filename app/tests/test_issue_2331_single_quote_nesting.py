@@ -2281,9 +2281,24 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('Then she went on, ', '‘Run’', '.'),
                     ('Then the very tall old woman said, ', '‘Run’', '.'),
                     ('Then she said to the jurors, ', '‘Run’', '.'),
+                    ('Then she said to the old woman in the grey coat, ', '‘Run’', '.'),
                     ('Then she told him, ', '‘Run’', '.'),
+                    ('Then she told the old woman in the grey coat, ', '‘Run’', '.'),
+                    ('Then told the old woman in the grey coat, ', '‘Run’', '.'),
                     ('Then said the old woman, ', '‘Run’', '.'),
+                    ('Then the old woman in the grey coat added, ', '‘Run’', '.'),
+                    ('Then the old woman continued, ', '‘Run’', '.'),
+                    ('Then the very tall old woman recalled, ', '‘Run’', '.'),
+                    ('Then the old woman remembered, ', '‘Run’', '.'),
                     ('She said ', '‘Run’', ' quietly.'),
+                    ('She said ', '‘Run’', ' very quietly.'),
+                    ('She said ', '‘Run’', ' rather loudly.'),
+                    ('She said ', '‘Run’', ' quite softly.'),
+                    ('She said ', '‘Run’', ' over her shoulder.'),
+                    ('She said ', '‘Run’', ' under her breath.'),
+                    ('She said ', '‘Run’', ' into the corridor.'),
+                    ('She said ', '‘Run’', ' at once.'),
+                    ('She said ', '‘Run’', ' on the spot.'),
                     ('She asked ', '‘Run’', ' twice.'),
                     ('She whispered ', '‘Run’', ' with a smile.'),
                     ('She shouted ', '‘Run’', ' through the door.'),
@@ -2311,6 +2326,21 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                             self.assertFalse(validate_segment_quality(
                                 chunk, bad, **kwargs)['passed'])
 
+    def test_later_reporting_verbs_are_recognized_in_both_positions(self):
+        verbs = (
+            'admitted mumbled breathed announced promised ordered commanded '
+            'confessed noted commented quipped joked teased offered wondered '
+            'mused reflected recalled remembered decided concluded lied '
+            'threatened reassured corrected persisted pressed queried '
+            'snarled chuckled giggled sobbed wept groaned moaned grunted '
+            'barked disagreed'
+        ).split()
+        for verb in verbs:
+            for text in (f'‘Run,’ she {verb}.', f'Then she {verb}, ‘Run’.'):
+                with self.subTest(text=text):
+                    self.assertEqual('SPOKEN', pq._later_single_quote_role(
+                        text, text.index('‘'), text.index('’')))
+
     def test_later_quoted_references_stay_in_narration(self):
         first = {'type': 'SPOKEN', 'text': 'Yes'}
         for apostrophe in ('’', "'"):
@@ -2324,6 +2354,13 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('The books returned, ', 'Hamlet', '.'),
                     ('The actor laughed at ', 'Hamlet', '.'),
                     ('They agreed on ', 'Hamlet', '.'),
+                    ('She sighed over ', 'Hamlet', '.'),
+                    ('The stage returned to ', 'Hamlet', '.'),
+                    ('The chapter began with ', 'Hamlet', '.'),
+                    ('The list started with ', 'Hamlet', '.'),
+                    ('She quoted from ', 'Hamlet', '.'),
+                    ('They agreed in ', 'Hamlet', '.'),
+                    ('The portrait of the woman returned, ', 'Hamlet', '.'),
                     ('The word ', 'run', ', she said, was banned.'),
                     ('The title ', 'Hamlet', ', she said, was banned.'),
                     ('The series ', 'Hamlet', ', she added, ran for years.'),

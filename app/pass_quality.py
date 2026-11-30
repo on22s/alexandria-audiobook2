@@ -1376,9 +1376,14 @@ def _later_single_quote_role(text, opener, closer):
     if prefix_tag:
         verb = prefix_tag.group("verb") or prefix_tag.group("inverted_verb") or ""
         ambiguous = verb.casefold() in _LATER_AMBIGUOUS_TAG_VERBS
+        nominal = prefix_tag.group("nominal_subject")
+        # A reporting comma after a personal subject supports "the old woman
+        # continued", while "the list continued" can introduce a quoted name.
+        nominal_head = _LATER_NOMINAL_COMPLEMENT.split(nominal, maxsplit=1)[0] if nominal else ""
+        personal_tag = prefix_tag.group("separator") and _LATER_PERSONAL_HEAD.search(nominal_head)
         if attached:
             return "SPOKEN"
-        if not continues_prose and not (ambiguous and prefix_tag.group("nominal_subject")):
+        if not continues_prose and (not ambiguous or not nominal or personal_tag):
             return "SPOKEN"
         if (_LATER_TAG_TRAILING_ADVERB.match(suffix)
                 or (not ambiguous and _LATER_TAG_TRAILING_MODIFIER.match(suffix))):
@@ -2865,23 +2870,34 @@ _LATER_TAG_PERSON = (
 _LATER_TAG_SUBJECT = rf"(?:{_LATER_TAG_PERSON}|{_CONTINUATION_LONG_SUBJECT})"
 _LATER_TAG_CLAUSE_BREAK = re.compile(r"[.!?…][ \t]+|[\r\n]")
 _LATER_INLINE_PROSE = re.compile(r"^[ \t]+(?!(?:and|but|or|then)\b)[^\W\d_]", re.IGNORECASE)
-_LATER_REFERENCE_PREPOSITION = re.compile(r"\b(?:at|of|on|about|by)\Z", re.IGNORECASE)
+_LATER_REFERENCE_PREPOSITION = re.compile(
+    r"\b(?:at|of|on|about|by|over|with|to|from|in)\Z", re.IGNORECASE)
 _LATER_NOMINAL_LEAD = re.compile(_CONTINUATION_LONG_SUBJECT, re.IGNORECASE)
+_LATER_NOMINAL_COMPLEMENT = re.compile(
+    r"[ \t]+(?:in|with|of|by|from|at|under|over|wearing|who)[ \t]+", re.IGNORECASE)
+_LATER_PERSONAL_HEAD = re.compile(
+    r"\b(?:man|men|woman|women|people|(?:person|girl|boy|child|mother|father|"
+    r"speaker|narrator|doctor|teacher|officer|guard|stranger|actor)s?|children)\Z",
+    re.IGNORECASE)
 _LATER_APPOSITIVE_CONTINUATION = re.compile(r"[ \t]*,[ \t]+[^\W\d_]")
 _LATER_TAG_TRAILING_ADVERB = re.compile(
-    rf"^[ \t]+(?:{_TAG_ADVERB}|again|once|twice|first)\b", re.IGNORECASE)
+    rf"^[ \t]+(?:"
+    rf"(?:(?:very|rather|quite|more|most|too|so|almost)[ \t]+)?{_TAG_ADVERB}"
+    r"|again|once|twice|first)\b", re.IGNORECASE)
 _LATER_TAG_TRAILING_MODIFIER = re.compile(
-    r"^[ \t]+(?:as|before|after|with|through|in|for|to)\b", re.IGNORECASE)
+    r"^[ \t]+(?:as|before|after|with|through|in|for|to|over|under|into|at|on)\b",
+    re.IGNORECASE)
 _CONTINUATION_SENTENCE_OPENER_ALT = "|".join(sorted(_SENTENCE_OPENING_WORDS))
-_LATER_TAG_RECIPIENT = rf"(?:[ \t]+to[ \t]+{_TAG_OBJECT})?"
-_LATER_TOLD_TAG = rf"(?:told|tells)[ \t]+{_TAG_OBJECT}"
+_LATER_TAG_OBJECT = rf"(?:{_CONTINUATION_LONG_SUBJECT}|{_TAG_OBJECT})"
+_LATER_TAG_RECIPIENT = rf"(?:[ \t]+to[ \t]+{_LATER_TAG_OBJECT})?"
+_LATER_TOLD_TAG = rf"(?:told|tells)[ \t]+{_LATER_TAG_OBJECT}"
 _LATER_SPEECH_TAG_PREFIX = re.compile(
     rf"(?:(?:{_CONTINUATION_SENTENCE_OPENER_ALT})[ \t]*,?[ \t]+){{0,2}}"
     rf"(?:(?:{_LATER_TAG_PERSON}|(?P<nominal_subject>{_CONTINUATION_LONG_SUBJECT}))"
     rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]+"
     rf"(?:(?P<verb>{_LATER_SPEECH_VERBS}){_LATER_TAG_RECIPIENT}|{_LATER_TOLD_TAG})|"
-    rf"(?P<inverted_verb>{_LATER_SPEECH_VERBS})[ \t]+{_LATER_TAG_SUBJECT})"
-    rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]*[,;:]?", re.IGNORECASE)
+    rf"(?P<inverted_verb>{_LATER_SPEECH_VERBS})[ \t]+{_LATER_TAG_SUBJECT}|{_LATER_TOLD_TAG})"
+    rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]*(?P<separator>[,;:])?", re.IGNORECASE)
 _LATER_SPEECH_TAG_SUFFIX = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"
     rf"{_LATER_TAG_SUBJECT}(?:[ \t]+{_TAG_ADVERB})?[ \t]+"
