@@ -2285,6 +2285,11 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                    _entry(spellings[0], "C2")]
         self.assertEqual(
             [], self._duplicate_findings(entries, straight_open))
+        findings = self._duplicate_findings(
+            entries + [_entry(spellings[1], "C3")], straight_open)
+        self.assertEqual(1, len(findings))
+        self.assertEqual(3, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(4, findings[0]["details"]["all_text_occurrences"])
 
     def test_a_claim_contains_whole_quotation_bodies(self):
         """The containment rule behind both gates, case by case (#2462 r9, r10).
