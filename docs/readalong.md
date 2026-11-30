@@ -141,6 +141,13 @@ snapshot separately guards the original TXT identity.
   upgraded to EPUB3 output with a generated `nav` from the NCX
   (labels/order/hrefs preserved; `guide` dropped, NCX and resource
   bytes retained); spine/nav/cover/metadata are otherwise preserved.
+- A spine document with `linear="no"` is outside the primary reading
+  order. Script extraction, `load_epub` and read-aloud share that decision:
+  the document is skipped, extraction records the reason
+  `non_linear_spine_item`, and the built EPUB keeps the document bytes but
+  writes no overlay for it. A script saved before this rule was shared still
+  contains its text; the build then fails closed rather than placing the
+  audio against the wrong document, so re-import the book.
 - Retention (R5 original-bytes authority): original EPUB bytes are retained
   under the existing upload transaction (`routers/script.py:upload_file`)
   as `<stem>.source.epub` beside the extracted TXT, under the same quota
