@@ -718,6 +718,21 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
             self._build(raw)
 
+    def test_generated_navigation_report_includes_unlabelled_nested_points(self):
+        ncx = _NCX.replace(
+            b'</navPoint></navMap>',
+            b'<navPoint id="child"><content src="ch2.xhtml"/></navPoint>'
+            b'</navPoint></navMap>')
+        raw = _add_ncx(_make_source_epub(), ncx, keep_nav=False)
+        built, report = self._build(raw)
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            nav = ET.fromstring(archive.read('OEBPS/nav.xhtml'))
+        self.assertEqual(
+            [('ch1.xhtml', 'Chapter One'), ('ch2.xhtml', '')],
+            [(link.get('href'), ''.join(link.itertext())) for link in nav.iter()
+             if er._local(link.tag) == 'a'])
+        self.assertEqual(2, report['toc_entries'])
+
     def test_undecodable_auxiliary_bytes_are_not_replaced(self):
         raw = _with_retained_pages(_make_source_epub(), 'utf-8')
         for encoding, body in (('utf-8', b'caf\xe9'),
