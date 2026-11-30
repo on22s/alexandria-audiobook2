@@ -1346,14 +1346,34 @@ def _sentence_end_after(text, start):
     return len(text)
 
 
-def _has_later_speech_attribution(text, opener, closer):
-    """Recognize a reporting tag next to a later single-quoted speech."""
+def _later_single_quote_role(text, opener, closer):
+    """Identify attached reporting tags and quoted references in prose."""
     if text[opener] not in _SINGLE_QUOTE_OPEN_CLOSE:
-        return False
-    suffix = text[closer + 1:]
-    return bool(_ATTRIBUTION_AFTER_CLOSER.match(suffix)
-                or _SOURCE_SPEECH_TAG.match(suffix)
-                or _LATER_SPEECH_TAG_PREFIX.search(text, max(0, opener - 120), opener))
+        return None
+    prefix = text[max(0, opener - 160):opener]
+    suffix = text[closer + 1:closer + 161]
+    lead = _LATER_TAG_CLAUSE_BREAK.split(prefix)[-1].strip()
+    content = text[opener + 1:closer].rstrip()
+    attached = content.endswith((",", "?", "!")) or suffix.lstrip().startswith(",")
+    prefix_tag = _LATER_SPEECH_TAG_PREFIX.fullmatch(lead)
+    continues_prose = _LATER_INLINE_PROSE.match(suffix)
+    if attached or not lead:
+        if _LATER_SPEECH_TAG_SUFFIX.match(suffix):
+            return "SPOKEN"
+    if prefix_tag:
+        # A bare quoted title can be the object of "she added" or follow an
+        # inanimate subject such as "the list continued".
+        ambiguous_noun_tag = (
+            prefix_tag.group("nominal_subject") is not None
+            and prefix_tag.group("verb").casefold() in _LATER_AMBIGUOUS_TAG_VERBS
+        )
+        if attached or (not ambiguous_noun_tag and not continues_prose):
+            return "SPOKEN"
+        return "NARRATOR"
+    if (_get_quote_role(prefix, content, suffix)
+            or (lead and not _QUOTED_CLAUSE_END.search(content) and continues_prose)):
+        return "NARRATOR"
+    return None
 
 
 def _attribution_marks(source_text, adopted_spans, unadopted_spans):
@@ -1385,7 +1405,7 @@ def _attribution_marks(source_text, adopted_spans, unadopted_spans):
 
 def _uncertain_narration_evidence(source_text, adopted_spans,
                                   unadopted_spans=()):
-    """-> (suffixes, marks, later speech spans) for an uncertain span (#2446).
+    """Return narration readings, attribution marks and later quote roles.
 
     An adopted span can hold an earlier `…s’` mark followed by a reporting
     attribution (`Yes’ she said, …`). The analysis cannot settle which mark
@@ -1396,18 +1416,18 @@ def _uncertain_narration_evidence(source_text, adopted_spans,
     A later separately quoted speech is therefore never narration evidence, and
     a row that starts after the attribution (`holding up …`) is not either.
 
-    `later speech spans` are the unadopted speech shapes the bound excluded;
-    the caller removes their text from the analysed narration regions so a
-    NARRATOR row cannot reproduce them as narration.
+    The caller removes later speeches from the narration regions and keeps
+    quoted prose references out of the fallback for unadopted speech.
     """
     marks = sorted(_attribution_marks(
         source_text, adopted_spans, unadopted_spans))
     if not marks:
-        return [], [], []
+        return [], [], [], []
     # An attribution can precede or follow speech. Without one, an unadopted
     # span could be a quoted title in narration (`Later ‘Hamlet’ was banned.`).
-    unadopted_speech = [span for span in unadopted_spans
-                        if _has_later_speech_attribution(source_text, span[0], span[3])]
+    later_roles = [(span, _later_single_quote_role(source_text, span[0], span[3]))
+                   for span in unadopted_spans if span[0] > marks[0]]
+    unadopted_speech = [span for span, role in later_roles if role == "SPOKEN"]
     adopted_openers = sorted(span[0] for span in adopted_spans)
     speech_openers = sorted(span[0] for span in unadopted_speech)
     suffixes, accepted = [], []
@@ -1429,11 +1449,13 @@ def _uncertain_narration_evidence(source_text, adopted_spans,
             suffixes.append(suffix)
             accepted.append(mark)
     if not accepted:
-        return [], [], []
+        return [], [], [], []
     earliest = min(accepted)
     later_spans = [(span[0], span[3]) for span in unadopted_speech
                    if span[0] > earliest]
-    return suffixes, accepted, later_spans
+    prose_spans = [span for span, role in later_roles
+                   if role == "NARRATOR" and span[0] > earliest]
+    return suffixes, accepted, later_spans, prose_spans
 
 
 def _without_quoted_spans(text, source_text, spans):
@@ -1740,9 +1762,11 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         # a later speech is removed from the narration regions, so neither an
         # absorbed attribution nor a later speech can pass in the wrong role.
         (uncertain_suffixes, attribution_marks,
-         later_speech_spans) = _uncertain_narration_evidence(
+         later_speech_spans, quoted_prose_spans) = _uncertain_narration_evidence(
             source_text, adopted_spans, unadopted_spans)
         if uncertain_suffixes:
+            unadopted_spans = [span for span in unadopted_spans
+                               if span not in quoted_prose_spans]
             outside = [
                 _without_quoted_spans(region, source_text, later_speech_spans)
                 for region in outside]
@@ -2416,9 +2440,6 @@ _SOURCE_SPEECH_TAG = re.compile(
     rf"{_SOURCE_TAG_VERBS}[ \t]+(?P<after>{_TAG_NAME})"
     rf"(?:[ \t]+{_TAG_ADVERB})?(?:[ \t]+to[ \t]+(?P<obj_a>{_TAG_OBJECT}))?)"
     r"(?=[ \t]*[,.!?:;])", re.IGNORECASE)
-_LATER_SPEECH_TAG_PREFIX = re.compile(
-    rf"\b{_SOURCE_TAG_VERBS}\b(?:[ \t]+{_TAG_ADVERB})?[ \t]*[,;:][ \t]*$",
-    re.IGNORECASE)
 _TAG_QUOTE_PAIRS = frozenset(_PAIRED)
 # Openers the next-quote guard recognises after a subject-first tag. ‘ is not
 # a PAIRED convention (’ is also the apostrophe), but Gutenberg texts use it
@@ -2801,6 +2822,38 @@ _CONTINUATION_OWN_TAG_LONG_SUBJECT = re.compile(
     rf"|{_SOURCE_TAG_VERBS}[ \t]+(?P<subject_after>{_CONTINUATION_LONG_SUBJECT}))"
     rf"(?=[ \t]*[,.!?:;])", re.IGNORECASE)
 
+# The uncertain single-quote gate only needs evidence of a reporting clause.
+# Extending this list cannot turn an action beat into a speaker identity tag.
+_LATER_SPEECH_VERBS = (
+    rf"(?:{_SOURCE_TAG_VERBS}|{_CONTINUATION_OWN_TAG_VERBS}|"
+    r"laugh(?:ed|s)|sigh(?:ed|s)|snap(?:ped|s)|"
+    r"yell(?:ed|s)|scream(?:ed|s)|hiss(?:ed|es)|growl(?:ed|s)|"
+    r"agree[ds]|warn(?:ed|s)|suggest(?:ed|s))"
+)
+_LATER_AMBIGUOUS_TAG_VERBS = frozenset({
+    "added", "adds", "continued", "continues", "returned", "returns",
+    "resumed", "resumes", "began", "begun", "started", "starts",
+    "repeated", "repeats",
+})
+_LATER_TAG_PERSON = (
+    rf"(?:{_CONTINUATION_TAG_PRONOUN_ALT}|"
+    rf"(?-i:(?=[A-Z]){_TAG_WORD}(?:[ \t]+(?=[A-Z]){_TAG_WORD}){{0,3}}))"
+)
+_LATER_TAG_SUBJECT = rf"(?:{_LATER_TAG_PERSON}|{_CONTINUATION_LONG_SUBJECT})"
+_LATER_TAG_CLAUSE_BREAK = re.compile(r"[.!?…][ \t]+|[\r\n]")
+_LATER_INLINE_PROSE = re.compile(r"^[ \t]+(?!(?:and|but|or|then)\b)[^\W\d_]", re.IGNORECASE)
+_CONTINUATION_SENTENCE_OPENER_ALT = "|".join(sorted(_SENTENCE_OPENING_WORDS))
+_LATER_SPEECH_TAG_PREFIX = re.compile(
+    rf"(?:(?:{_CONTINUATION_SENTENCE_OPENER_ALT})[ \t]*,?[ \t]+){{0,2}}"
+    rf"(?:{_LATER_TAG_PERSON}|(?P<nominal_subject>{_CONTINUATION_LONG_SUBJECT}))"
+    rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]+(?P<verb>{_LATER_SPEECH_VERBS})"
+    rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]*[,;:]", re.IGNORECASE)
+_LATER_SPEECH_TAG_SUFFIX = re.compile(
+    rf"^[ \t]*(?:[,;][ \t]*)?(?:"
+    rf"{_LATER_TAG_SUBJECT}(?:[ \t]+{_TAG_ADVERB})?[ \t]+{_LATER_SPEECH_VERBS}\b|"
+    rf"{_LATER_SPEECH_VERBS}[ \t]+{_LATER_TAG_SUBJECT}"
+    rf"(?:[ \t]+{_TAG_ADVERB})?(?=[ \t]*[,.!?:;]|[ \t]*$))", re.IGNORECASE)
+
 
 def _fold_continuation_line_wraps(text):
     """Fold one paragraph's hard line wraps to spaces; a blank line ends it."""
@@ -2884,7 +2937,6 @@ def _has_continuation_own_tag(tail):
 # "Then suddenly Kit laughed.", "Slowly, Kit shook his head."), a repeated opener
 # and a repeat word ("Then again Kit laughed.") are skipped so the beat's real
 # subject is still read. This guard only ever adds an abstention.
-_CONTINUATION_SENTENCE_OPENER_ALT = "|".join(sorted(_SENTENCE_OPENING_WORDS))
 _CONTINUATION_ACTION_BEAT = re.compile(
     rf"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?"
     rf"(?:(?i:{_CONTINUATION_SENTENCE_OPENER_ALT})[ \t]*,?[ \t]*){{0,2}}"

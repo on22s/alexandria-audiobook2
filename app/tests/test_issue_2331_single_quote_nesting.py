@@ -2184,13 +2184,14 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         chunk = MIXED_NARRATION_CONTINUATION
         analysis = analyze_outer_quote_regions(chunk)
         self.assertTrue(analysis.get("uncertain_single_quoted_speech"))
-        suffixes, marks, later = pq._uncertain_narration_evidence(
+        suffixes, marks, later, quoted_prose = pq._uncertain_narration_evidence(
             chunk, analysis["adopted_single_quote_spans"],
             analysis["unadopted_single_quote_spans"])
         # The bound is the discriminating pin: dropping it appends the second
         # speech to this reading and the joined row passes again.
         self.assertEqual([MIXED_NARRATION_READING], suffixes)
         self.assertEqual([4], marks)
+        self.assertEqual([], quoted_prose)
         unadopted = analysis["unadopted_single_quote_spans"]
         self.assertEqual([(unadopted[0][0], unadopted[0][3])], later)
         # The reading must START at the attribution. A fragment that begins
@@ -2258,8 +2259,21 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('', '‘Run,’', ' she continued.'),
                     ('', '‘Run,’', ' she observed.'),
                     ('', '‘Run,’', ' the tall old woman said.'),
+                    ('', '‘Run,’', ' the old woman in the grey coat said.'),
+                    ('', '‘Run,’', ' Anna sighed.'),
+                    ('', '‘Run,’', ' she laughed.'),
+                    ('', '‘Run,’', ' she snapped.'),
+                    ('', '‘Run,’', ' she went on.'),
+                    ('', '‘Run,’', ' she agreed.'),
+                    ('', '‘Run,’', ' she warned.'),
+                    ('', '‘Run,’', ' she suggested.'),
+                    ('', '‘Run,’', ' she said quietly and left.'),
                     ('Then she said, ', '‘Run’', '.'),
-                    ('Then Anna added, ', '‘Run’', '.')):
+                    ('Then Anna added, ', '‘Run’', '.'),
+                    ('Then she laughed, ', '‘Run’', '.'),
+                    ('Then she went on, ', '‘Run’', '.'),
+                    ('Then the very tall old woman said, ', '‘Run’', '.'),
+                    ('Then she said, ', '‘Run’', ' and left.')):
                 chunk = f'‘Yes’ {narration} {prefix}{quoted}{trailing}'
                 analysis = analyze_outer_quote_regions(chunk)
                 self.assertTrue(analysis.get('uncertain_single_quoted_speech'), chunk)
@@ -2281,6 +2295,33 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                         with self.subTest(chunk=chunk, backed=bool(kwargs), rows=len(bad)):
                             self.assertFalse(validate_segment_quality(
                                 chunk, bad, **kwargs)['passed'])
+
+    def test_later_quoted_references_stay_in_narration(self):
+        first = {'type': 'SPOKEN', 'text': 'Yes'}
+        for apostrophe in ('’', "'"):
+            narration = MIXED_NARRATION_READING.replace('jurors’', f'jurors{apostrophe}')
+            for prefix, title, suffix in (
+                    ('Later ', 'Hamlet', ' returned to the stage.'),
+                    ('The series ', 'Hamlet', ' continued for three seasons.'),
+                    ('The word ', 'run', ' continued to echo.'),
+                    ('The name ', 'Anna', ' continued to haunt him.'),
+                    ('The list continued, ', 'Hamlet', '.'),
+                    ('The books returned, ', 'Hamlet', '.'),
+                    ('She added, ', 'Hamlet', ' to the reading list.')):
+                continuation = f'{narration} {prefix}‘{title}’{suffix}'
+                chunk = f'‘Yes’ {continuation}'
+                analysis = analyze_outer_quote_regions(chunk)
+                good = [first, {'type': 'NARRATOR', 'text': continuation}]
+                wrong = [first, {'type': 'NARRATOR', 'text': (narration + ' ' + prefix).rstrip()},
+                         {'type': 'SPOKEN', 'text': title}]
+                if suffix != '.':
+                    wrong.append({'type': 'NARRATOR', 'text': suffix.strip()})
+                for kwargs in ({}, {'quote_analysis': analysis}):
+                    with self.subTest(chunk=chunk, backed=bool(kwargs)):
+                        report = validate_segment_quality(chunk, good, **kwargs)
+                        self.assertTrue(report['passed'], report['findings'])
+                        self.assertFalse(validate_segment_quality(
+                            chunk, wrong, **kwargs)['passed'])
 
     def test_nested_possessive_never_marks_an_attribution_boundary(self):
         chunk = '‘Yes’ she said, repeating “the boss’ said no” to the jurors’ faces.'
