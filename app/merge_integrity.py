@@ -125,33 +125,12 @@ def _active_saved_script_expected_sha256(data_dir, input_path, state):
     Checks the active binding against the loaded saved script path (not against
     live edited annotated_script.json bytes), so live Editor edits still surface
     as word differences while replacing the underlying saved library script is
-    refused.
+    refused. Delegates to ``script_selection_binding`` so the upload route's
+    hop-0 expectation and source comparison share one implementation (Rule 15).
     """
-    import os
-    from project_scope_files import capture_scope_file
-    from script_selection_binding import (
-        BINDING_NAME, MAX_BINDING_BYTES, SavedSourceResolutionError,
-        _path_digest, parse_script_binding)
-
-    try:
-        proof, raw = capture_scope_file(
-            data_dir, BINDING_NAME, limit=MAX_BINDING_BYTES, include_bytes=True)
-    except (OSError, ValueError) as error:
-        raise SavedSourceResolutionError('damaged_binding', 'Active script binding cannot be read.') from error
-    if not proof.get('exists') or raw is None:
-        if state.get('script_binding_required') is True:
-            raise SavedSourceResolutionError('missing_binding', 'Active script binding is missing.')
-        return None
-    try:
-        binding = parse_script_binding(raw)
-    except (ValueError, RecursionError) as error:
-        raise SavedSourceResolutionError('damaged_binding', 'Active script binding is invalid.') from error
-    abs_path = os.path.abspath(input_path)
-    spellings = {input_path, abs_path, Path(input_path).as_posix(), Path(abs_path).as_posix()}
-    if not any(_path_digest(spelling) == binding['source_path_sha256'] for spelling in spellings):
-        raise SavedSourceResolutionError(
-            'damaged_binding', 'Active script binding does not match the loaded saved script.')
-    return binding['source_sha256']
+    from script_selection_binding import get_active_saved_script_digest
+    return get_active_saved_script_digest(
+        data_dir, input_path, required=state.get('script_binding_required') is True)
 
 
 def _get_saved_script_strip_front_matter(data_dir, origin):
