@@ -1392,6 +1392,7 @@ def _later_single_quote_role(text, opener, closer):
         tag_lead = f"{coordinated['subject']} {coordinated['report']}"
         prefix_tag = _LATER_SPEECH_TAG_PREFIX.fullmatch(tag_lead)
     continues_prose = _LATER_INLINE_PROSE.match(suffix)
+    sentence_break = content.endswith(".") and suffix.lstrip()[:1].isupper()
     if attached or not lead:
         suffix_tag = _LATER_SPEECH_TAG_SUFFIX.match(suffix)
         if suffix_tag:
@@ -1433,9 +1434,11 @@ def _later_single_quote_role(text, opener, closer):
             if destination and (destination["punctuation"] or (
                     suffix_end == len(text) and not _PARAGRAPH_BREAK.search(suffix))):
                 return "NARRATOR"
-            # A comma-separated subject list and a conjoined action give no
-            # evidence that an ambiguous verb introduced a spoken quote.
-            if other_subjects.startswith(",") and _LATER_CONJOINED_PROSE.match(prose):
+            # A conjoined action after a comma-separated subject list can
+            # follow either a quoted title or a spoken line. A new sentence
+            # after a period inside the quote keeps its existing speech rule.
+            if (other_subjects.startswith(",") and not sentence_break
+                    and _LATER_CONJOINED_PROSE.match(prose)):
                 return _LATER_ROLE_AMBIGUOUS
         if attached:
             return "SPOKEN"
@@ -1449,7 +1452,7 @@ def _later_single_quote_role(text, opener, closer):
             # ambiguous verb it can be that verb's own complement ("added 'Run'
             # to the list").
             return _LATER_ROLE_AMBIGUOUS if ambiguous else "SPOKEN"
-        if ambiguous and not (content.endswith(".") and suffix.lstrip()[:1].isupper()):
+        if ambiguous and not sentence_break:
             # A wrap alone does not make a quoted title into reported speech.
             # Keep the prose test across a wrap unless punctuation and the
             # next capital both support a sentence break.
@@ -2978,7 +2981,8 @@ _LATER_TAG_SUBJECT = rf"(?:{_LATER_TAG_PERSON}|{_CONTINUATION_LONG_SUBJECT})"
 _LATER_TAG_CLAUSE_BREAK = re.compile(r"[.!?…][ \t]+|[\r\n]")
 _LATER_CONJUNCTION = r"(?:and|but|or|then)\b"
 _LATER_INLINE_PROSE = re.compile(rf"^[ \t]+(?!{_LATER_CONJUNCTION})[^\W\d_]", re.IGNORECASE)
-_LATER_CONJOINED_PROSE = re.compile(rf"^[ \t]+{_LATER_CONJUNCTION}", re.IGNORECASE)
+_LATER_CONJOINED_PROSE = re.compile(
+    rf"^(?:[ \t]+|[ \t]*[,;][ \t]*){_LATER_CONJUNCTION}", re.IGNORECASE)
 # One closed-class preposition alternation for both uses below (Rule 15):
 # a trailing modifier of a reporting tag (`She said 'Run' from the hall.`) and
 # a reference lead (`She sighed across 'Hamlet'.`). Prepositions are a closed
