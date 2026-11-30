@@ -60,6 +60,45 @@ class ScopePartitionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no longer match'):
             get_scope_partition(script, chunks, 2)
 
+    def test_legacy_long_paragraph_layout_is_recognised_for_scope(self):
+        # #2476 F2: the same pre-sentence-cut layout must pass the scope
+        # partition's boundary check, and the suffix grouping must reuse the
+        # matched legacy profile rather than the current sentence cuts.
+        text = (
+            "The rain fell hard against the window while the old house settled "
+            "and the wind pushed at every shutter. Mara counted the drops on the "
+            "glass and waited for the storm to pass before she lit the lamp. "
+            "Then she left the room without a word, and the door closed behind "
+            "her. Outside the road turned to mud and the last cart of the day "
+            "rolled slowly toward the village, its wheels throwing water. "
+            "Nobody followed her that night, and the house stayed quiet until "
+            "morning. " * 3)
+        script = [{'speaker': 'NARRATOR', 'text': 'Prelude.', 'instruct': ''},
+                  {'speaker': 'ALICE', 'text': text, 'instruct': ''}]
+        legacy = group_into_chunks(script, include_source_indices=True,
+                                   sentence_cuts=False)
+        current = group_into_chunks(script, include_source_indices=True)
+        self.assertGreater(len(legacy), 2)
+        self.assertNotEqual([row['text'] for row in legacy],
+                            [row['text'] for row in current])
+        chunks = [{**row, 'id': i, 'uid': f'legacy-{i}', 'status': 'done',
+                   'audio_path': f'{i}.wav'}
+                  for i, row in enumerate(legacy)]
+        before = copy.deepcopy((script, chunks))
+        plan = get_scope_partition(script, chunks, 1)
+        self.assertEqual({'script_start': 1, 'chunk_start': 1,
+                          'literal_policy_rebind_required': False}, {
+            key: plan[key] for key in
+            ('script_start', 'chunk_start', 'literal_policy_rebind_required')})
+        self.assertEqual(len(legacy) - 1, len(plan['source_entry_indices']))
+        self.assertTrue(all(indices == [0]
+                            for indices in plan['source_entry_indices']))
+        self.assertEqual(before, (script, chunks))
+        edited = copy.deepcopy(chunks)
+        edited[-1]['text'] = 'Editor correction.'
+        with self.assertRaisesRegex(ValueError, 'no longer match'):
+            get_scope_partition(script, edited, 1)
+
     def test_long_entry_splits_keep_each_exact_source_owner(self):
         script, _ = self.fixture(); script[3]['text'] = 'Long synthetic sentence. ' * 100
         script, chunks = self.fixture(script)
