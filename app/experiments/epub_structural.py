@@ -33,6 +33,7 @@ import argparse, collections, glob, os, re, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
+sys.path.insert(0, REPO)
 sys.path.insert(0, REPO + "/app")
 from pass_quality import analyze_outer_quote_regions
 from generate_script import split_into_chunks
@@ -41,9 +42,11 @@ from generate_script import split_into_chunks
 def flat_text(path):
     """What the pipeline gets today: tags stripped, everything joined."""
     import ebooklib
-    from ebooklib import epub
+    from alexandria_alignment import read_epub_book
     from bs4 import BeautifulSoup
-    book = epub.read_epub(path, options={"ignore_ncx": True})
+    # Plain read_epub first; the shared reader only tolerates a valid
+    # multi-token or toc-less nav document that EbookLib cannot index.
+    book = read_epub_book(path, options={"ignore_ncx": True})
     parts = []
     for item in book.get_items():
         if item.get_type() != ebooklib.ITEM_DOCUMENT:
@@ -56,9 +59,9 @@ def flat_text(path):
 def structural(path):
     """Chapters and paragraphs as the EPUB declares them."""
     import ebooklib
-    from ebooklib import epub
+    from alexandria_alignment import read_epub_book
     from bs4 import BeautifulSoup
-    book = epub.read_epub(path, options={"ignore_ncx": True})
+    book = read_epub_book(path, options={"ignore_ncx": True})
     # The spine is reading order; nav documents are typed and excluded here
     # rather than detected later by looking for the word "contents".
     nav_ids = {i.get_id() for i in book.get_items()
