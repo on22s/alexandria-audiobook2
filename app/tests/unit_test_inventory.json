@@ -6425,6 +6425,10 @@
     , "tests.test_epub_readaloud.EpubReadaloudTests.test_missing_audio_frames_fail_closed"
     , "tests.test_epub_readaloud.EpubReadaloudTests.test_roundtrip_preserves_spine_metadata_and_validates"
     , "tests.test_epub_readaloud.EpubReadaloudTests.test_wordless_separators_preserve_spoken_element_targets"
+    , "tests.test_epub_readaloud.LegacyDeclaredChapterEncodingTests.test_declared_chapter_exports_and_validates"
+    , "tests.test_epub_readaloud.LegacyDeclaredChapterEncodingTests.test_declared_chapter_keeps_malformed_and_unusable_refusals"
+    , "tests.test_epub_readaloud.LegacyDeclaredChapterEncodingTests.test_declared_chapter_text_matches_the_utf8_control"
+    , "tests.test_epub_readaloud.LegacyDeclaredChapterEncodingTests.test_declared_chapters_render_segments_and_fragment_ids"
     , "tests.test_epub_readaloud.MalformedHrefReaderTests.test_a_malformed_href_in_a_built_epub_is_the_documented_refusal"
     , "tests.test_epub_readaloud.MalformedHrefReaderTests.test_a_malformed_manifest_href_is_the_documented_external_refusal"
     , "tests.test_epub_readaloud.MalformedHrefReaderTests.test_a_malformed_nav_href_is_skipped_like_an_external_link"
@@ -10325,6 +10329,22 @@
     , "tests.test_narrator_and_unknown.UnknownSpeakerPromptTest.test_it_distinguishes_the_two_meanings"
     , "tests.test_narrator_and_unknown.UnknownSpeakerPromptTest.test_it_forbids_using_narrator_for_that_case"
     , "tests.test_narrator_and_unknown.UnknownSpeakerPromptTest.test_the_prompt_offers_unknown_for_unidentifiable_speech"
+  ]
+  , "test_narrator_attestation_uncased": [
+    "tests.test_narrator_attestation_uncased.BatchScriptNarratorAdmissionTest.test_uncased_narrator_is_admitted_from_a_saved_source"
+    , "tests.test_narrator_attestation_uncased.BatchScriptNarratorAdmissionTest.test_wrapped_multiword_narrator_is_admitted_from_a_saved_source"
+    , "tests.test_narrator_attestation_uncased.IssueSyntheticControlTest.test_absent_and_below_threshold_uncased_names_are_refused"
+    , "tests.test_narrator_attestation_uncased.IssueSyntheticControlTest.test_cased_policy_is_unchanged"
+    , "tests.test_narrator_attestation_uncased.IssueSyntheticControlTest.test_issue_2392_control_table"
+    , "tests.test_narrator_attestation_uncased.IssueSyntheticControlTest.test_mixed_script_names_keep_the_cased_rule"
+    , "tests.test_narrator_attestation_uncased.NarratorAdmissionPolicyTest.test_blank_and_placeholder_inputs_keep_their_previous_answers"
+    , "tests.test_narrator_attestation_uncased.NarratorAdmissionPolicyTest.test_custom_minimum_is_honoured_and_keeps_the_shared_floor"
+    , "tests.test_narrator_attestation_uncased.NarratorAdmissionPolicyTest.test_one_uncased_character_is_never_enough"
+    , "tests.test_narrator_attestation_uncased.NarratorAdmissionPolicyTest.test_silent_characters_fold_on_both_sides"
+    , "tests.test_narrator_attestation_uncased.UncasedBoundaryTest.test_cjk_compound_occurrences_are_a_known_shared_limit"
+    , "tests.test_narrator_attestation_uncased.UncasedBoundaryTest.test_korean_particles_attest_a_name"
+    , "tests.test_narrator_attestation_uncased.UncasedBoundaryTest.test_multiword_narrator_allows_whitespace_inside_the_name"
+    , "tests.test_narrator_attestation_uncased.UncasedBoundaryTest.test_proclitic_prefixes_count_and_embedded_substrings_do_not"
   ]
   , "test_narrator_dispatch_identity": [
     "tests.test_narrator_dispatch_identity.NarratorDispatchIdentityTests.test_batch_effective_voice_change_is_refused_with_changed_windows"
