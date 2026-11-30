@@ -863,22 +863,69 @@ def _number_spelling_digit_lines(tokens, fusable, words, digit_index):
     return lines
 
 
+def _well_formed_quotation_span(text, start, stop):
+    """Whether the marks around one paired-quote body read as a quotation.
+
+    `start` and `stop` are the offsets `spoken_spans` returns, so the opening
+    mark is `text[start - 1]` and the closing mark is `text[stop]`. A distinct
+    pair must be one row of `PAIRED`. A self-paired mark (straight `"` or
+    full-width `＂`) cannot say which end opens, so its shape decides: the
+    opening mark is not glued to a word on its left, and the closing mark is
+    followed by a word boundary. A normal balanced or nested quotation
+    satisfies both tests; a continued speech that re-opens at a paragraph and
+    ends with a space before its closer still does, because only the mark's
+    neighbours are read.
+
+    This is the duplicate gate's own trust filter, not a parser change. With a
+    mismatched OCR pair (`“gone away"`), one straight mark is left unmatched and
+    the straight-quote parity pairs the closer of one copy with the opener of
+    the next, so `spoken_spans` returns the narration between them as a body
+    (#2462 review 10 F2). That body owns no quotation words; a faithful claim
+    partially overlaps it and would be rejected. The parser's behaviour for
+    every other caller is tracked in #2507.
+    """
+    from dialogue_spans import PAIRED
+
+    if start <= 0 or stop >= len(text):
+        return False
+    opener = text[start - 1]
+    closer = text[stop]
+    if (opener, closer) not in PAIRED:
+        return False
+    if opener != closer:
+        return True
+    before = text[start - 2] if start >= 2 else "\n"
+    after = text[stop + 1] if stop + 1 < len(text) else "\n"
+    return not before.isalnum() and not after.isalnum()
+
+
 def _claim_crosses_source_boundary(span_start, span_stop, hard_boundaries,
                                    quotation_ranges):
     """Whether source tokens [start, stop) may not be claimed as one copy.
 
     `hard_boundaries` are the paragraph gaps no claim may cross.
     `quotation_ranges` are the token ranges of the recognized source quotation
-    bodies, sorted and disjoint.
+    bodies, ordered by start and non-overlapping. `spoken_spans` merges any
+    overlapping or touching body, so its ranges cannot nest; a nested range is
+    still tolerated and counted once, because this predicate is also called
+    directly. An overlapping-but-not-nested pair is not produced by that
+    parser and is not supported.
 
     A claim is a copy when it is disjoint from every body, sits inside one body,
     or contains whole bodies: a source line that embeds a quotation is still one
     line, and that quotation's own edges are inside the claimed span (#2462 r9
     F1). A claim that takes only part of a body and spills past its edge is not
-    a copy, because the part is not a unit the author repeated. Two complete
-    bodies in one claim are rejected as well: `"Go" "home!"` writes one line as
-    two bodies, and a claim that fuses them must not make it look like three
-    (#2462 gate 5 B1).
+    a copy, because the part is not a unit the author repeated.
+
+    A claim may contain several bodies, and does when the line it spells has
+    narration around or between its quotations: `"go home," she said, "wait
+    here."` is one source copy whose claim contains two bodies plus `she said`
+    (#2462 review 10 F1). What it may not do is consist of nothing but one
+    body after another: `"Go home!" "Go" "home!"` writes one line as adjacent
+    fragments, so the claim `Go home` over the last two bodies would make one
+    line look like three (#2462 gate 5 B1). That case is exactly a multi-body
+    claim whose bodies cover every claimed token, and it is the only one
+    rejected here.
     """
     if hard_boundaries:
         index = bisect_right(hard_boundaries, span_start)
@@ -886,7 +933,7 @@ def _claim_crosses_source_boundary(span_start, span_stop, hard_boundaries,
             return True
     if not quotation_ranges:
         return False
-    bodies = 0
+    bodies = covered = 0
     covered_start = covered_stop = 0
     for begin, stop in quotation_ranges:
         if stop <= span_start:
@@ -898,12 +945,14 @@ def _claim_crosses_source_boundary(span_start, span_stop, hard_boundaries,
                 # Nested in a body already counted: one body, not two.
                 continue
             bodies += 1
-            if bodies > 1:
-                return True
+            covered += stop - begin
             covered_start, covered_stop = begin, stop
         elif not (begin <= span_start and span_stop <= stop):
             return True
-    return False
+    # Bodies that cover the whole claim are adjacent fragments of one written
+    # line, never a second copy. One body outside them - the line's narration -
+    # makes the claim a line again.
+    return bodies > 1 and covered == span_stop - span_start
 
 
 def find_contained_source_duplicates(entries, source_text, *, source_normalized=None):
@@ -1162,14 +1211,17 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         A paragraph break is hard for a raw or normalized claim: a phrase that
         straddles two source lines is not a copy of either, and crediting it can
         spend the two tokens the real copies need. The recognized quotation
-        bodies are collected instead of their edges, so a claim can contain one
-        complete body - a source line that embeds a quotation is still one line
-        (#2462 r9 F1) - while a claim that takes part of a body and spills past
-        its edge, or contains two bodies, is rejected by
-        `_claim_crosses_source_boundary` (#2462 gate 5 B1). The boundaries and
-        ranges are derived once from the existing quotation span parser and the
-        comparison offset map, so both claim passes and the fused run share one
-        definition (Rule 15). A paragraph break that lies inside one recognized
+        bodies are collected instead of their edges, so a claim can contain
+        complete bodies - a source line that embeds its quotations is still one
+        line (#2462 r9 F1, review 10 F1) - while a claim that takes part of a
+        body and spills past its edge, or consists of nothing but adjacent
+        bodies, is rejected by `_claim_crosses_source_boundary` (#2462 gate 5
+        B1). The boundaries and ranges are derived once from the existing
+        quotation span parser and the comparison offset map, so both claim
+        passes and the fused run share one definition (Rule 15). A body whose
+        own marks do not pair (a mismatched OCR quote) is dropped first, so the
+        narration it swallowed stays claimable (#2462 review 10 F2). A paragraph
+        break that lies inside one recognized
         quotation is not a boundary between source spans - the quotation parser
         already decided the speech continues across it - so only a break outside
         every recognized span is hard. A fold whose offsets cannot be mapped
@@ -1195,7 +1247,16 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         token_spans = matcher.source_token_spans
         starts = [start for start, _stop in token_spans]
         ends = [stop for _start, stop in token_spans]
-        quotation_spans = spoken_spans(source_text, "paired_quotes")
+        # The quotation bodies are used as hard units below, so a body the
+        # parity paired across narration (a mismatched OCR quote pair) must not
+        # become one: it owns no quoted words and would reject the faithful
+        # claims that cross it (#2462 review 10 F2). `_well_formed_quotation_span`
+        # keeps every balanced and nested pair and drops only a body whose own
+        # marks are not a quotation.
+        quotation_spans = [
+            (span_start, span_stop)
+            for span_start, span_stop in spoken_spans(source_text, "paired_quotes")
+            if _well_formed_quotation_span(source_text, span_start, span_stop)]
         ranges = []
         for span_start, span_stop in quotation_spans:
             low = bisect_left(positions, span_start)
@@ -2173,17 +2234,17 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         ensure_source_tokens()
         ensure_hard_source_boundaries()
         claimed = set(boundary_claimed)
-        # A deterministic reservation order keeps the supported-copy decision
-        # independent of the order the script emitted its spellings. Longer
-        # phrases go first, so a specific spelling claims its whole copy before
-        # a shorter spelling inside the group can reserve part of it.
-        raw_phrases = sorted(
-            (needles[ident].split() for ident in group),
-            key=lambda phrase: (-len(phrase), phrase))
-        normalized_phrases = sorted(
-            ((_cf_as_space(needles[ident]).split(), needles[ident].split())
-             for ident in group),
-            key=lambda pair: (-len(pair[0]), pair[0], pair[1]))
+        # No reservation order is needed. Every phrase in one group has the same
+        # boundary-insensitive key, so two spellings can only match the same
+        # source characters: their claimed spans coincide or are disjoint, never
+        # partially overlapping. `claimed` is a union, so the total is the same
+        # whichever spelling runs first. The reviewed head sorted the phrases
+        # longest-first; removing that sort is verdict-identical on the whole
+        # suite and on 2,300 seeded scripts (#2462 review 10 N4).
+        raw_phrases = [needles[ident].split() for ident in group]
+        normalized_phrases = [
+            (_cf_as_space(needles[ident]).split(), needles[ident].split())
+            for ident in group]
         # Claim every spelling's raw words first, then add the copies the
         # shared invisible-format-character view credits. Both passes share
         # `claimed`, so normalizing can only widen coverage: a ZWNJ spelling
@@ -2194,8 +2255,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # the token it came from (#2462 gate B1). Neither pass may cross a
         # paragraph break, and neither may split a recognized source quotation
         # body: a phrase that straddles two quotations cannot reserve the tokens
-        # both real copies need, while a claim that contains one complete body
-        # is still a copy of its line (#2462 gate 5 B1, r9 F1).
+        # both real copies need, while a claim that contains complete bodies is
+        # still a copy of its line (#2462 gate 5 B1, r9 F1, review 10 F1).
         #
         # Run the claim for EVERY spelling, not only the ones whose raw words
         # occur in the source. A ZWNJ spelling ("Go\u200chome") has a zero
