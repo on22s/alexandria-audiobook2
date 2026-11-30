@@ -869,3 +869,34 @@ class SavedBookOriginResolverTests(unittest.TestCase):
                 with self.assertRaises(SavedSourceResolutionError) as hop_err:
                     resolve_saved_book_origin(str(root), str(chain[0]))
                 self.assertEqual('hop_limit', hop_err.exception.code)
+
+    def test_reattachment_walk_polls_cancellation(self):
+        """The reattachment wrapper forwards cancel_check into every hop read.
+
+        A mutant that dropped ``cancel_check`` from
+        ``resolve_saved_book_reattachment`` would let the whole walk finish, so
+        this would fail before any hop observed the cancel.
+        """
+        from audio_generation_owner import AudioGenerationCancelled
+        from script_selection_binding import resolve_saved_book_reattachment
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'uploads').mkdir()
+            scripts = root / 'scripts'
+            scripts.mkdir()
+            book = root / 'uploads' / 'book.txt'
+            book.write_text('alpha beta')
+            saved = scripts / 'saved.json'
+            saved.write_text(json.dumps([{'speaker': 'A', 'text': 'alpha beta'}]))
+            self._bind(root, saved, book)
+            polls = []
+
+            def cancel():
+                polls.append(None)
+                return len(polls) >= 2
+
+            with self.assertRaises(AudioGenerationCancelled):
+                resolve_saved_book_reattachment(
+                    str(root), str(saved), cancel_check=cancel)
+            self.assertGreaterEqual(len(polls), 2,
+                                    'cancellation must be polled inside the walk')
