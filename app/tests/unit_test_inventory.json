@@ -5151,7 +5151,8 @@
     "tests.test_deterministic_classification.ClassificationTemperatureTest.test_defaults_and_global_profile_precedence"
   ]
   , "test_deterministic_retry": [
-    "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_configured_manual_client_sends_the_retry"
+    "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_api_error_recovery_record_reports_the_effective_temperature"
+    , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_configured_manual_client_sends_the_retry"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_gpt_5_1_default_effort_none_keeps_the_guard"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_guard_uses_the_temperature_serialized_by_the_sdk"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_in_flight_primary_reply_does_not_block_secondary_request"
