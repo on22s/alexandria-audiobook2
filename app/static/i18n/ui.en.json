@@ -2292,7 +2292,7 @@
   "help.field.llm-model.what": "Model name sent with each request. It must match a model the server has loaded or offers.",
   "help.field.llm-on-api-exhaustion.what": "What happens when API retries run out: fail that chunk, or pause the run so you can fix the server and Resume from the same request.",
   "help.field.llm-on-this-gpu.what": "Whether the LLM shares this machine’s GPU with audio generation. If not, script work can run while audio renders instead of waiting for the card. Auto treats a local address as yes and a remote one as no.",
-  "help.field.llm-provider-extra-body.what": "Extra JSON fields merged into every request body, for provider-specific options. Output-size fields here are still capped by the task limits.",
+  "help.field.llm-provider-extra-body.what": "Extra JSON fields merged into every request body, for provider-specific options. A sampling value the task sets (temperature, top_p, penalties) wins over this body; keys the task leaves unset fall back to it. Output-size fields here are still capped by the task limits.",
   "help.field.llm-provider-headers.what": "Extra HTTP headers (a JSON object) sent with every request, for providers that need them. Leave empty otherwise.",
   "help.field.llm-reasoning-effort.recommend": "medium on a base model when time allows: minor-character attribution rose 57 → 63% at about 3× the time.",
   "help.field.llm-reasoning-effort.source": "RECIPES.md → Prompt (reasoning on the base model)",

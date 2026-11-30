@@ -5165,6 +5165,7 @@
     "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_api_error_recovery_record_reports_the_effective_temperature"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_configured_manual_client_sends_the_retry"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_context_refusal_reports_an_unprepared_temperature"
+    , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_copied_profile_body_is_a_default_for_the_retry_guard"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_gpt_5_1_default_effort_none_keeps_the_guard"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_guard_uses_the_temperature_serialized_by_the_sdk"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_in_flight_primary_reply_does_not_block_secondary_request"
@@ -13936,6 +13937,24 @@
     , "tests.test_request_origin.OriginTests.test_cross_site_unsafe_requests_are_refused"
     , "tests.test_request_origin.OriginTests.test_safe_methods_are_not_origin_checked"
     , "tests.test_request_origin.OriginTests.test_same_origin_and_local_sources_are_allowed"
+  ]
+  , "test_request_wire_precedence": [
+    "tests.test_request_wire_precedence.BudgetWireTest.test_context_space_reduces_the_output_budget"
+    , "tests.test_request_wire_precedence.BudgetWireTest.test_profile_and_context_caps_apply_without_echoing_the_limits"
+    , "tests.test_request_wire_precedence.BudgetWireTest.test_refusals_happen_before_dispatch"
+    , "tests.test_request_wire_precedence.CopiedProfileBodySamplingTest.test_absent_typed_sampling_keeps_profile_values"
+    , "tests.test_request_wire_precedence.CopiedProfileBodySamplingTest.test_copied_profile_body_cannot_raise_the_budget"
+    , "tests.test_request_wire_precedence.CopiedProfileBodySamplingTest.test_copied_profile_body_loses_typed_sampling_on_every_path"
+    , "tests.test_request_wire_precedence.CopiedProfileBodySamplingTest.test_distinct_request_override_still_wins"
+    , "tests.test_request_wire_precedence.CopiedProfileBodySamplingTest.test_explicit_zero_serializes_zero_over_a_profile_body"
+    , "tests.test_request_wire_precedence.CopiedProfileBodySamplingTest.test_failover_keeps_typed_sampling_on_each_profile"
+    , "tests.test_request_wire_precedence.CopiedProfileBodySamplingTest.test_reasoning_still_decides_the_sampling_shape"
+    , "tests.test_request_wire_precedence.FailoverWireTest.test_each_profile_supplies_its_own_defaults_and_reasoning_shape"
+    , "tests.test_request_wire_precedence.FailoverWireTest.test_profile_json_reasoning_effort_beats_the_dropdown"
+    , "tests.test_request_wire_precedence.ReasoningWireTest.test_effort_and_omission_decide_the_sampling_shape"
+    , "tests.test_request_wire_precedence.ReasoningWireTest.test_typed_effort_loses_to_extra_body_like_the_sdk"
+    , "tests.test_request_wire_precedence.SamplingWirePrecedenceTest.test_explicit_extra_body_overlays_typed_sampling"
+    , "tests.test_request_wire_precedence.SamplingWirePrecedenceTest.test_profile_defaults_yield_to_typed_sampling"
   ]
   , "test_rescore6_replays": [
     "tests.test_rescore6_replays.RescoreSixReplayTests.test_artifact"

@@ -1888,7 +1888,7 @@
   "help.field.llm-model.what": "各リクエストと一緒に送るモデル名。サーバーが読み込み済みか提供しているモデルと一致する必要があります。",
   "help.field.llm-on-api-exhaustion.what": "API の再試行が尽きたときの動作：そのチャンクを失敗させるか、実行を一時停止してサーバーを直し同じリクエストから Resume できるようにします。",
   "help.field.llm-on-this-gpu.what": "LLM がこのマシンの GPU を音声生成と共有するかどうか。共有しない場合、台本作業はカードを待たずに音声レンダリング中に実行できます。Auto はローカルアドレスを「はい」、リモートを「いいえ」とみなします。",
-  "help.field.llm-provider-extra-body.what": "各リクエストボディにマージする追加の JSON フィールド（提供元固有のオプション用）。ここでの出力サイズ指定もタスク上限で制限されます。",
+  "help.field.llm-provider-extra-body.what": "各リクエストボディにマージする追加の JSON フィールド（提供元固有のオプション用）。タスクが設定したサンプリング値（temperature、top_p、ペナルティ）はこのボディより優先され、タスクが設定しないキーはこのボディを既定値として使います。ここでの出力サイズ指定もタスク上限で制限されます。",
   "help.field.llm-provider-headers.what": "各リクエストと一緒に送る追加 HTTP ヘッダー（JSON オブジェクト）。必要とする提供元向けです。それ以外は空欄にします。",
   "help.field.llm-reasoning-effort.recommend": "時間に余裕があればベースモデルで medium：脇役の帰属が 57 → 63% に上がり、所要時間は約 3 倍。",
   "help.field.llm-reasoning-effort.source": "RECIPES.md → Prompt (reasoning on the base model)",
