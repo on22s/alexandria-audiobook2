@@ -715,6 +715,31 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
             self._build(raw)
 
+    def test_undecodable_auxiliary_bytes_are_not_replaced(self):
+        raw = _with_retained_pages(_make_source_epub(), 'utf-8')
+        for encoding, body in (('utf-8', b'caf\xe9'),
+                               (None, b'caf\xe9'),
+                               ('shift_jis', b'\x95\xe2\x82')):
+            declaration = (f'<?xml version="1.0" encoding="{encoding}"?>'.encode()
+                           if encoding else b'')
+            payload = (declaration
+                       + b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>'
+                       + body + b'</p></body></html>')
+            with self.subTest(encoding=encoding):
+                damaged = _put_member(raw, 'OEBPS/aux.xhtml', payload)
+                with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
+                    self._build(damaged)
+
+    def test_retained_literal_replacement_character_survives(self):
+        raw = _with_retained_pages(_make_source_epub(), 'utf-8')
+        auxiliary = _retained_page(encoding='utf-8', title='Appendix',
+                                   body='<p>Literal \ufffd.</p>')
+        raw = _put_member(raw, 'OEBPS/aux.xhtml', auxiliary)
+        built, _ = self._build(raw)
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            root = ET.fromstring(archive.read('OEBPS/aux.xhtml'))
+        self.assertIn('Literal \ufffd.', ''.join(root.itertext()))
+
 
 def _add_ncx(archive_bytes, ncx_bytes, *, keep_nav,
              media_type='application/x-dtbncx+xml', spine_toc=True):

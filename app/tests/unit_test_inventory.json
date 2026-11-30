@@ -4977,6 +4977,7 @@
   ]
   , "test_delivery_fallback": [
     "tests.test_delivery_fallback.DeliveryFallbackTests.test_adaptive_split_marks_only_exhausted_leaf"
+    , "tests.test_delivery_fallback.DeliveryFallbackTests.test_edited_long_layout_is_refused_after_one_grouping"
     , "tests.test_delivery_fallback.DeliveryFallbackTests.test_exhaustion_marks_defaults_without_mutating_inputs"
     , "tests.test_delivery_fallback.DeliveryFallbackTests.test_legacy_long_paragraph_layout_survives_delivery_retry"
     , "tests.test_delivery_fallback.DeliveryFallbackTests.test_native_regrouping_preserves_unaffected_audio_and_detaches_changed_rows"
@@ -6480,6 +6481,8 @@
     , "tests.test_epub_readaloud.MalformedHrefReaderTests.test_a_malformed_retained_smil_href_is_the_documented_refusal"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_legacy_auxiliary_pages_export_like_the_utf8_control"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_legacy_navigation_document_exports_in_the_same_copy_path"
+    , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_retained_literal_replacement_character_survives"
+    , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_undecodable_auxiliary_bytes_are_not_replaced"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_unreadable_auxiliary_xhtml_keeps_the_output_refusal"
     , "tests.test_epub_readaloud.UnknownDeclaredEncodingReaderTests.test_a_utf8_bom_does_not_hide_a_padded_declaration"
     , "tests.test_epub_readaloud.UnknownDeclaredEncodingReaderTests.test_bogus_nav_declaration_leaves_the_readaloud_toc_empty"
@@ -10145,10 +10148,18 @@
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_loaded_saved_script_uses_recorded_front_matter_policy_not_stale_state"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_loaded_saved_script_without_original_source_explains_restore"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_overwritten_intermediate_saved_parent_is_unavailable"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_prepared_source_cache_evicts_variants_when_switching_books"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_real_publish_then_save_records_the_published_preparation"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_resave_keeps_front_matter_when_neither_preparation_matches"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_save_as_ignores_preparation_from_replaced_source"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_save_as_preserves_inherited_preparation_and_refusal"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_saved_book_comparison_reads_each_hop_once"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_saved_book_snapshot_survives_a_cancelled_runs_option_change"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_saved_script_confinement_rejects_outside_and_non_library_json"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_saved_script_json_is_unavailable_not_verified_source"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_source_changing_between_binding_and_read_is_refused"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_unavailable_report_does_not_claim_a_preparation"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_unrecorded_book_without_front_matter_collapses_identical_preparations"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_unrecorded_legacy_saved_book_tries_both_preparations"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_unrecorded_saved_book_reports_fewer_differences_preparation"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_worker_rechecks_and_exports_checked_rows"
@@ -10161,6 +10172,7 @@
   , "test_merge_integrity_js": [
     "tests.test_merge_integrity_js.MergeIntegrityJsTests.test_badge_uses_native_status_and_discards_inflight_response_after_edit"
     , "tests.test_merge_integrity_js.MergeIntegrityJsTests.test_native_route_differences_are_shown_before_exact_confirmation_and_decline_stops"
+    , "tests.test_merge_integrity_js.MergeIntegrityJsTests.test_preparation_note_is_rendered_in_the_text_diff_panel"
   ]
   , "test_mixed_pdnc_campaign": [
     "tests.test_mixed_pdnc_campaign.MixedPdncCampaignTests.test_actual_run_book_does_not_skip_nonempty_unfinished_json"
@@ -12098,13 +12110,17 @@
     , "tests.test_project_scope_literal.ScopeLiteralTests.test_selected_policy_admits_unchanged_retained_marker_without_rewriting_generation_inputs"
   ]
   , "test_project_scope_partition": [
-    "tests.test_project_scope_partition.ScopePartitionTests.test_exact_suffix_provenance_preserves_all_caller_bytes_and_take_fields"
+    "tests.test_project_scope_partition.ScopePartitionTests.test_edited_long_layout_is_refused_after_one_grouping"
+    , "tests.test_project_scope_partition.ScopePartitionTests.test_exact_suffix_provenance_preserves_all_caller_bytes_and_take_fields"
+    , "tests.test_project_scope_partition.ScopePartitionTests.test_grouping_profiles_drop_flags_that_cannot_change_the_result"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_identity_or_authored_drift_and_invalid_selection_are_refused"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_legacy_long_paragraph_layout_is_recognised_for_scope"
+    , "tests.test_project_scope_partition.ScopePartitionTests.test_legacy_spoken_flags_preserve_scope_and_delivery_layouts"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_literal_boundary_requires_a_new_scope_proof_and_retains_original_policy"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_long_entry_splits_keep_each_exact_source_owner"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_malformed_script_text_is_a_refusal_before_grouping"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_merged_entry_boundary_is_refused_instead_of_regenerating_saved_audio"
+    , "tests.test_project_scope_partition.ScopePartitionTests.test_pre_cjk_limit_layout_is_recognised_for_scope"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_scene_split_and_narrator_context_are_retained_and_checked"
   ]
   , "test_project_scope_plan": [
