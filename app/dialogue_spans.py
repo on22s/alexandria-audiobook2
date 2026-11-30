@@ -3066,9 +3066,10 @@ def speaker_labels(text, minimum_repeats=3, speaker_names=()):
     # Repetition establishes formatting, not identity: sentence adverbs can
     # recur before quotes too. Require a corroborated cast name rather than
     # trying to enumerate every word that could be narration.
+    from speaker_identity import get_normalized_speaker_label
     known = {remove_silent_word_characters(' '.join(name.split())).casefold()
              for name in speaker_names
-             if isinstance(name, str) and name.strip()}
+             if isinstance(name, str) and get_normalized_speaker_label(name)}
     hits = [(m.end(), remove_silent_word_characters(" ".join(m.group(1).split())))
             for m in LABEL_BEFORE_QUOTE.finditer(text)]
     hits = [(pos, name) for pos, name in hits

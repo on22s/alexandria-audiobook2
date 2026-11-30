@@ -171,6 +171,27 @@ class BackendSeamTests(unittest.TestCase):
         arthur_direct = next(r for r in rows_direct if r['name'] == 'ARTHUR')
         self.assertIn('persona_states', arthur_direct)
 
+    def test_silent_only_alias_is_no_alias_for_the_direct_asset_and_the_rows(self):
+        # L1 `voices_direct_alias`/`voices_rows_alias`: both sites use the
+        # runtime's alias decision (tts.get_voice_alias), so a silent-only
+        # value is no alias. A direct base asset is not refused as an alias,
+        # and a legacy silent-only entry does not suppress persona states.
+        asset = _direct_source_asset(
+            'ALICE', {'type': 'custom', 'voice': 'Ryan', 'alias_of': '\u00ad'})
+        self.assertEqual('Ryan', asset['voice'])
+        from tests.test_state_personas import state_script
+        script = state_script()
+        rows = get_voice_rows(
+            script, {'ARTHUR': {'type': 'custom', 'voice': 'Ryan',
+                                'alias_of': '\u00ad'}})
+        arthur = next(r for r in rows if r['name'] == 'ARTHUR')
+        self.assertIn('persona_states', arthur)
+        real_alias_rows = get_voice_rows(
+            script, {'ARTHUR': {'type': 'custom', 'voice': 'Ryan',
+                                'alias_of': 'BOB'}})
+        self.assertNotIn('persona_states',
+                         next(r for r in real_alias_rows if r['name'] == 'ARTHUR'))
+
     def test_get_voice_rows_domain_error_not_http(self):
         # Canonical null means unconfigured (DSF11018): readable, never
         # an error, and never rewritten by the read.

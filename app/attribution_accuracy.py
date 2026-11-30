@@ -18,6 +18,7 @@ import json
 import os
 import re
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
+from speaker_identity import get_normalized_speaker_label
 
 GOLD_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                          "fixtures", "attribution_gold.json")
@@ -110,7 +111,7 @@ def validate_gold_entry(item, position):
     if not isinstance(item["line"], str) or not item["line"].strip():
         raise ValueError(f"{label} has an empty or non-string line")
     if (not isinstance(item["expected_speaker"], str)
-            or not item["expected_speaker"].strip()):
+            or not get_normalized_speaker_label(item["expected_speaker"])):
         raise ValueError(f"{label} has an empty or non-string expected_speaker")
 
 
