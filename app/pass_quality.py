@@ -10,6 +10,7 @@ import re
 import unicodedata
 
 from recall_core import tokens, ngrams, counter_recall
+from qwen_align import DOTTED_TITLE_PREFIXES
 from review_script import normalize_text
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters,
@@ -1854,13 +1855,16 @@ _KOREAN_SUFFIX_RE = re.compile(
     r"(?:께서|에게서|에게|한테서|한테|으로부터|로부터|으로|부터|까지|보다|처럼|하고|이랑|마저|조차|라고|이라|라서|여서|이다|였다|[이가은는을를의에도만로와과랑야아께])?"
     r"[은는도만]?"
 )
-NAME_TITLE_PREFIXES = frozenset({
-    "mr", "mrs", "ms", "miss", "dr", "doctor", "professor", "captain",
+# The source-tag regex shares the dotted title vocabulary with sentence
+# splitting. Other identity titles do not permit a period in a source tag.
+_OTHER_TITLE_PREFIXES = frozenset({
+    "miss", "doctor", "professor", "captain",
     "king", "queen", "prince", "princess", "lord", "lady", "sir", "dame",
     "duke", "duchess", "count", "countess", "baron", "baroness", "father",
     "mother", "brother", "sister", "officer", "sergeant", "general", "colonel",
     "major", "lieutenant", "reverend", "pastor", "bishop", "saint", "the", "his", "her",
 })
+NAME_TITLE_PREFIXES = DOTTED_TITLE_PREFIXES | _OTHER_TITLE_PREFIXES
 # A married-woman title names the wife, not the man whose name follows it:
 # "Mrs. John Vale" is Fanny, so the title-stripped "John Vale" must not become
 # an identity key for John. These are the married-woman entries of the title
@@ -2101,7 +2105,16 @@ def is_attested_name(name, source_text, min_attestations=MIN_NAME_ATTESTATIONS):
 
 _SILENT_IN_WORD = "".join(SILENT_WORD_CHARACTERS)
 _TAG_WORD = r"[^\W\d_][\w’'" + _SILENT_IN_WORD + r"-]*"
-_TAG_NAME = rf"{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,3}}?"
+# A period-terminated title is part of the name, not the whole name (#2386):
+# _TAG_WORD cannot cross the period, so "said Mr. Vale." used to stop at
+# "Mr" and the direct tag was rejected as a bare title. The alternation is
+# derived from DOTTED_TITLE_PREFIXES, the same intentional vocabulary that
+# NAME_TITLE_PREFIXES reads, so an out-of-vocabulary abbreviation keeps main's
+# abstention instead of becoming evidence for a different character.
+_TAG_DOTTED_TITLE = (r"(?:" + "|".join(sorted(DOTTED_TITLE_PREFIXES)) + r")\.")
+_DOTTED_TITLE_START = re.compile(rf"^{_TAG_DOTTED_TITLE}[ \t]", re.IGNORECASE)
+_TAG_NAME = (rf"(?:{_TAG_DOTTED_TITLE}[ \t]+)?"
+            rf"{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,3}}?")
 _TAG_ADVERB = r"(?-i:[a-z][\w’'" + _SILENT_IN_WORD + r"-]*ly)"
 _TAG_OBJECT_PRONOUNS = frozenset({
     "him", "her", "them", "me", "us", "you", "himself", "herself",
@@ -2191,6 +2204,56 @@ def _get_speaker_title_and_words(label):
         titles.append(_get_title_key(words[0]))
         words = words[1:]
     return titles, words
+
+
+def _is_dotted_title_name(name):
+    """True when a source tag name starts with a period-terminated title."""
+    return bool(_DOTTED_TITLE_START.match(name or ""))
+
+
+def _resolve_dotted_tag_speaker(name, labels, identities, aliases, alias_index):
+    """Resolve a period-titled source tag to an established identity (#2386).
+
+    A dotted title may not invent a character. The exact titled spelling wins
+    when the roster or a registered alias already holds it ("MR. VALE" for
+    ``Mr. Vale``); otherwise the tag's whole title-stripped form must be one
+    established label ("WATSON" for ``Mrs. Watson``, "VALE" for the roster
+    label VALE). A conflicting title on the label or its canonical alias
+    target rules out that fallback. A surname form of a longer name and a
+    name only the source can attest (``Mr. Then``) also abstain.
+    ``identities`` is the same index
+    ``resolve_name_speaker`` uses, so aliases and title forms resolve exactly
+    as they do for an undotted tag.
+    """
+    from speaker_identity import get_speaker_identity_key
+    key = get_speaker_identity_key(name)
+    exact = identities.get(key) if key else None
+    if exact:
+        return next(iter(exact)) if len(exact) == 1 else None
+    titles, words = _get_speaker_title_and_words(name)
+    if not titles or not words:
+        return None
+    personal_key = get_speaker_identity_key(" ".join(words))
+    if not personal_key:
+        return None
+    candidates = set()
+    for label in labels:
+        label_titles, label_words = _get_speaker_title_and_words(label)
+        if get_speaker_identity_key(" ".join(label_words)) != personal_key:
+            continue
+        canonical = _resolve_alias_canonical(label, aliases, alias_index)
+        canonical_titles, _ = _get_speaker_title_and_words(canonical)
+        if any(candidate_titles and candidate_titles != titles
+               for candidate_titles in (label_titles, canonical_titles)):
+            continue
+        # "Mrs. John Vale" names the wife; a titleless full name (JOHN VALE)
+        # is the husband. Only a single bare surname may stand for the wife
+        # when the roster does not hold a titled identity.
+        if (_MARRIED_WOMAN_TITLES.intersection(titles)
+                and len(words) > 1 and not label_titles):
+            continue
+        candidates.add(canonical)
+    return next(iter(candidates)) if len(candidates) == 1 else None
 
 
 def _is_same_tag_identity(speaker, expected, established_pool):
@@ -2648,6 +2711,11 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 forms.append(" ".join(label.split()[:title_count + 1]))
         for key in get_speaker_label_index(forms):
             identities.setdefault(key, set()).add(canonical)
+    # Every label the caller treats as established, including alias targets.
+    # One list for the dotted-title resolver; undotted resolution keeps using
+    # the broader identity forms above.
+    identity_labels = sorted(set(established_names) | set(aliases)
+                             | set(aliases.values()), key=str)
     spans = spoken_spans(source_text, "paired_quotes")
     quote_bounds = {}
     span_index = {}
@@ -2673,6 +2741,12 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         name = remove_silent_word_characters(name)
         if not _is_valid_tag_name(name):
             return None
+        if _is_dotted_title_name(name):
+            # #2386 / F4: a dotted candidate must already be an established
+            # identity. Source attestation can confirm a bare name but cannot
+            # invent a titled one across the period ("Mr. Then").
+            return _resolve_dotted_tag_speaker(
+                name, identity_labels, identities, aliases, alias_index)
         key = next(iter(get_speaker_label_index([name])), None)
         candidates = identities.get(key, set())
         if len(candidates) == 1:

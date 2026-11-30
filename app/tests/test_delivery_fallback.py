@@ -200,6 +200,48 @@ class DeliveryFallbackTests(unittest.TestCase):
         self.assertEqual(("pending", None), (regrouped[0]["status"], regrouped[0]["audio_path"]))
         self.assertNotIn(regrouped[0]["uid"], {row["uid"] for row in stored})
 
+    def test_legacy_long_paragraph_layout_survives_delivery_retry(self):
+        # #2476 F2: a chunks.json written before sentence cuts must still be
+        # recognised. The legacy profile reproduces main's exact boundaries;
+        # UIDs, audio and pauses survive, and a changed row still refuses.
+        from delivery_review import get_delivery_retry_chunks
+        from project import group_into_chunks
+        text = (
+            "The rain fell hard against the window while the old house settled "
+            "and the wind pushed at every shutter. Mara counted the drops on the "
+            "glass and waited for the storm to pass before she lit the lamp. "
+            "Then she left the room without a word, and the door closed behind "
+            "her. Outside the road turned to mud and the last cart of the day "
+            "rolled slowly toward the village, its wheels throwing water. "
+            "Nobody followed her that night, and the house stayed quiet until "
+            "morning. " * 3)
+        before = [dict(speaker="NARRATOR", text=text, instruct="Neutral.",
+                       instruct_unchecked=True)]
+        legacy = group_into_chunks(before, include_source_indices=True,
+                                   sentence_cuts=False)
+        current = group_into_chunks(before, include_source_indices=True)
+        self.assertEqual([495, 499, 397], [len(row["text"]) for row in legacy])
+        self.assertNotEqual([row["text"] for row in legacy],
+                            [row["text"] for row in current])
+        stored = [dict(row, id=i, uid=f"legacy-{i}", status="done",
+                       audio_path=f"voicelines/legacy-{i}.wav")
+                  for i, row in enumerate(legacy)]
+        original = copy.deepcopy(stored)
+        retried = get_delivery_retry_chunks(before, before, stored)
+        self.assertEqual([row["text"] for row in stored],
+                         [row["text"] for row in retried])
+        self.assertEqual([row["uid"] for row in stored],
+                         [row["uid"] for row in retried])
+        self.assertEqual([row["audio_path"] for row in stored],
+                         [row["audio_path"] for row in retried])
+        self.assertEqual([row.get("pause_after") for row in stored],
+                         [row.get("pause_after") for row in retried])
+        self.assertEqual(original, stored)
+        edited = copy.deepcopy(stored)
+        edited[1]["text"] = "Editor correction."
+        with self.assertRaisesRegex(ValueError, "Editor text or delivery changed"):
+            get_delivery_retry_chunks(before, before, edited)
+
     def test_source_mapping_retains_native_speech_splits_and_default_output(self):
         from project import group_into_chunks
         entries = [dict(self.rows[0], instruct="Neutral."),
