@@ -2334,6 +2334,8 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('She said ', '‘Go.’', '\nThe room fell silent.'),
                     ('She said ', '‘Go.’', '\r\nBecause the door was shut, nobody moved.'),
                     ('She added ', '‘Go.’', '\nThe room fell silent.'),
+                    ('Anna, Ben and Cara added ', '‘Go.’', ' And she left.'),
+                    ('Anna, Ben, and Cara added ', '‘Go.’', '\r\nAnd she left.'),
                     ('She repeated ', '‘Run!’', ' to the reading list committee.'),
                     ('She continued ', '‘Run’', '\n\nFrom the steps she watched.'),
                     ('Then she said, ', '‘Run’', ' and left.')):
@@ -2570,7 +2572,10 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             ("She continued", "Go", "\nfrom the gallery."),
             ("She continued", "Go", "\r\nfrom the gallery."),
             ("Anna, Ben and Cara added", "The Odyssey", " and left."),
+            ("Anna, Ben and Cara added", "The Odyssey", ", and left."),
+            ("Anna, Ben, and Cara added", "The Odyssey", "; and left."),
             ("Anna, Ben, and Cara added", "Who Goes There?", "\r\nand left."),
+            ("Anna, Ben and Cara added", "Run!", " and left."),
             ("She repeated", "Run", " to the reading list committee."),
             ("She repeated", "Run", " to the reading list" + " " * 141 + "committee."),
         )
