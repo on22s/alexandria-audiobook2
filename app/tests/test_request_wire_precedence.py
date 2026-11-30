@@ -271,26 +271,20 @@ class CopiedProfileBodySamplingTest(WireCaptureTest):
         client.chat.completions.create(
             **self.request(extra_body=build_extra_body(params), **typed))
 
-    def test_copied_profile_body_loses_typed_sampling_on_every_path(self):
-        # Generation, review and three-pass all reach this same shared request
-        # path; one case per path label documents the intent without cloning it.
-        for label in ("generation", "review", "three_pass"):
-            with self.subTest(path=label):
-                body = dict(self.PROFILE_BODY)
-                client, bodies = self.capture(body)
-                self._copied_body_call(
-                    client, body, temperature=0.0, top_p=0.1,
-                    presence_penalty=0.0, max_tokens=128)
-                wire = bodies[0]
-                self.assertEqual(0.0, wire["temperature"])
-                self.assertEqual(0.1, wire["top_p"])
-                self.assertEqual(0.0, wire["presence_penalty"])
-                # A sampling key the task never types still comes from profile.
-                self.assertEqual(1.25, wire["frequency_penalty"])
-                self.assertEqual(11, wire["top_k"])
-                # The profile body still caps the typed output budget.
-                self.assertEqual(64, wire["max_tokens"])
-                self.assertEqual("low", wire["reasoning_effort"])
+    def test_typed_sampling_wins_over_copied_profile_defaults_on_wire(self):
+        body = dict(self.PROFILE_BODY)
+        client, bodies = self.capture(body)
+        self._copied_body_call(
+            client, body, temperature=0.0, top_p=0.1,
+            presence_penalty=0.0, max_tokens=128)
+        wire = bodies[0]
+        self.assertEqual(0.0, wire["temperature"])
+        self.assertEqual(0.1, wire["top_p"])
+        self.assertEqual(0.0, wire["presence_penalty"])
+        self.assertEqual(1.25, wire["frequency_penalty"])
+        self.assertEqual(11, wire["top_k"])
+        self.assertEqual(64, wire["max_tokens"])
+        self.assertEqual("low", wire["reasoning_effort"])
 
     def test_explicit_zero_serializes_zero_over_a_profile_body(self):
         body = {"temperature": 0.8}
@@ -309,6 +303,14 @@ class CopiedProfileBodySamplingTest(WireCaptureTest):
         wire = bodies[0]
         self.assertEqual(0.8, wire["temperature"])
         self.assertEqual(0.2, wire["top_p"])
+
+    def test_null_overlay_is_a_default_only_if_the_profile_supplies_it(self):
+        for profile, expected in (({}, None), ({"temperature": None}, 0.0)):
+            with self.subTest(profile=profile):
+                client, bodies = self.capture(profile)
+                self._copied_body_call(
+                    client, {"temperature": None}, temperature=0.0, max_tokens=128)
+                self.assertEqual(expected, bodies[0]["temperature"])
 
     def test_absent_typed_sampling_keeps_profile_values(self):
         body = {"temperature": 0.8, "top_p": 0.2,

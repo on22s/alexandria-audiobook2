@@ -619,6 +619,8 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
                                  attempts[0]["effective_temperature"])
                 self.assertEqual(label if wire_temp is None else wire_temp,
                                  attempts[0]["request"]["temperature"])
+                self.assertEqual("configured_before_provider_adaptation",
+                                 attempts[0]["request"]["extra_body_scope"])
                 self.assertEqual(extra["temperature"],
                                  attempts[0]["request"]["extra_body"]["temperature"])
 
