@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 import sys
+import urllib.error
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from tools import triage_label_audit as audit
 
@@ -41,8 +42,9 @@ class MissingLabelTests(unittest.TestCase):
                          audit.missing_labels("issue", {"area: ", "priority:"}))
 
     def test_pull_request_needs_a_kind_and_an_area(self):
-        self.assertEqual([], audit.missing_labels(
-            "pr", {"bug", "area: tts"}))
+        for kind in ("bug", "documentation", "enhancement"):
+            with self.subTest(kind=kind):
+                self.assertEqual([], audit.missing_labels("pr", {kind, "area: tts"}))
         self.assertEqual(["kind (bug, documentation or enhancement)"],
                          audit.missing_labels("pr", {"area: tts"}))
         self.assertEqual(["area: *"], audit.missing_labels("pr", {"enhancement"}))
@@ -89,26 +91,88 @@ class ItemParsingTests(unittest.TestCase):
             issue(9, "Fix", "bug", pull_request=True)).kind)
         self.assertEqual("issue", audit.item_from(issue(10, "Ask")).kind)
 
+    def test_closed_items_are_not_audited_on_label_events(self):
+        for key in ("issue", "pull_request"):
+            with self.subTest(key=key):
+                payload = {key: dict(issue(12, "Done"), state="closed")}
+                self.assertEqual([], audit.event_items(payload))
+
+
+class SweepPaginationTests(unittest.TestCase):
+    def test_token_sweep_keeps_reading_after_full_pages(self):
+        pages = [[issue(1, "One"), issue(2, "Two", pull_request=True)],
+                 [issue(3, "Three"), issue(4, "Four")],
+                 [issue(5, "Five")]]
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "test-token"}, clear=True), \
+                mock.patch.object(audit, "PAGE_SIZE", 2), \
+                mock.patch.object(audit, "_github_get", side_effect=pages) as get:
+            self.assertEqual([row for page in pages for row in page], audit.open_items("owner/name"))
+        self.assertEqual([
+            mock.call(f"/repos/owner/name/issues?state=open&per_page=2&page={page}", "test-token")
+            for page in (1, 2, 3)
+        ], get.call_args_list)
+
+    def test_token_sweep_distinguishes_exact_limit_from_truncation(self):
+        full_page = [issue(1, "One"), issue(2, "Two")]
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "test-token"}, clear=True), \
+                mock.patch.object(audit, "PAGE_SIZE", 2), \
+                mock.patch.object(audit, "MAX_PAGES", 1):
+            with mock.patch.object(audit, "_github_get", side_effect=[full_page, []]) as get:
+                self.assertEqual(full_page, audit.open_items("owner/name"))
+                self.assertEqual(2, get.call_count)
+            with mock.patch.object(audit, "_github_get",
+                                   side_effect=[full_page, [issue(3, "Three")]]):
+                with self.assertRaisesRegex(SystemExit, "owner/name has more than 2 open items"):
+                    audit.open_items("owner/name")
+
+    def test_token_sweep_reports_api_errors(self):
+        cases = (
+            (urllib.error.HTTPError("", 404, "Not found", None, None), "HTTP 404"),
+            (urllib.error.URLError("Unreachable"), "Could not reach GitHub"),
+            (TimeoutError(), "TimeoutError"),
+        )
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "test-token"}, clear=True):
+            for error, message in cases:
+                with self.subTest(error=type(error).__name__), \
+                        mock.patch.object(audit, "_github_get", side_effect=error):
+                    with self.assertRaisesRegex(SystemExit, message):
+                        audit.open_items("owner/name")
+
+    def test_cli_sweep_reads_slurped_pages_without_a_token(self):
+        first = issue(1, "One")
+        second = issue(2, "Two", pull_request=True)
+        response = mock.Mock(returncode=0, stdout=json.dumps([[first], [second]]))
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(audit.subprocess, "run", return_value=response) as run:
+            self.assertEqual([first, second], audit.open_items("owner/name"))
+        run.assert_called_once_with(
+            ["gh", "api", "--paginate", "--slurp", "/repos/owner/name/issues?state=open&per_page=100"],
+            capture_output=True, text=True, timeout=180)
+
+    def test_cli_sweep_explains_a_missing_cli(self):
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(audit.subprocess, "run", side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(SystemExit, "Install gh or set GITHUB_TOKEN"):
+                audit.open_items("owner/name")
+
 
 class RenderingTests(unittest.TestCase):
     def test_clean_sweep_says_what_was_checked(self):
         self.assertEqual(
-            "All 3 open issues and pull requests carry their required labels.\n",
+            "All 3 checked items have their required labels.\n",
             audit.render_markdown([], 3))
 
     def test_findings_table_keeps_pipes_and_names_the_item(self):
         item = audit.Item("issue", 4, "Quote | pipe", {"area: ui"})
         text = audit.render_markdown([(item, ["priority: *"])], 5)
-        self.assertIn("1 of 5 open items", text)
+        self.assertIn("1 of 5 checked items", text)
         self.assertIn("| #4 | issue | Quote \\| pipe | priority: * |", text)
 
     def test_annotation_escapes_command_and_formatting_characters(self):
         self.assertEqual("a:: b 50%25%0Anext",
                          audit._annotation_text("a:: b 50%\nnext"))
-        self.assertEqual("50%25%2C now",
-                         audit._annotation_text("50%, now", prop=True))
-        self.assertEqual("a%3Ab%2Cc",
-                         audit._annotation_text("a:b,c", prop=True))
+        self.assertEqual("50%25, now", audit._annotation_text("50%, now"))
+        self.assertEqual("a:b,c", audit._annotation_text("a:b,c"))
         self.assertEqual("short", audit._shorten("short", 10))
         self.assertEqual("abcde\u2026", audit._shorten("abcdefgh", 6))
 
@@ -136,15 +200,17 @@ class CommandLineTests(unittest.TestCase):
             ["--event"], {"issue": issue(1, "Fine", "area: ui", "priority: med")})
         self.assertEqual(0, code)
         self.assertNotIn("::warning", out)
-        self.assertIn("All 1 open issues and pull requests", summary)
+        self.assertEqual("### Label audit\n\nThe checked item has all required labels.\n", summary)
 
     def test_mislabeled_event_exits_one_and_annotates(self):
         code, out, summary = self.run_main(
-            ["--event"], {"issue": issue(12, "Needs labels")})
+            ["--event"], {"issue": issue(12, "EPUB: chapters, notes")})
         self.assertEqual(1, code)
         self.assertIn("::warning title=Missing labels on #12::", out)
+        self.assertIn("issue #12 'EPUB: chapters, notes'", out)
         self.assertIn("missing area: *, priority: *", out)
-        self.assertIn("| #12 | issue | Needs labels | area: *, priority: * |",
+        self.assertIn("The checked item is missing a required label.", summary)
+        self.assertIn("| #12 | issue | EPUB: chapters, notes | area: *, priority: * |",
                       summary)
 
     def test_mislabeled_pull_request_event_reports_kind_and_area(self):
@@ -187,7 +253,7 @@ class CommandLineTests(unittest.TestCase):
                     code = audit.main(["--repo", "owner/name"])
         listing.assert_called_once_with("owner/name")
         self.assertEqual(0, code)
-        self.assertIn("All 2 open issues", out.getvalue())
+        self.assertIn("All 2 checked items", out.getvalue())
 
     def test_sweep_requires_a_repository(self):
         env = {key: value for key, value in os.environ.items()
