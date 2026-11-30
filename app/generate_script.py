@@ -15,7 +15,8 @@ from core import AUTO_PAUSE_MARKER, llm_timeout_seconds
 from generation_completion import get_file_sha256, get_generation_input
 from config_settings import load_app_config, get_generation_config
 from llm_provider import (make_llm_client, make_run_client, merge_provider_extra_body,
-                          get_provider_extra_body, get_effective_authorization)
+                          get_provider_extra_body, get_effective_authorization,
+                          get_completion_sampling_options)
 from llm_provider import classify_llm_error, get_retry_delay, get_run_model_binding, get_run_fingerprint_identity
 from llm_provider import (FailoverClient, RunProfileChanged, RunRequestAdmissionError,
                           is_failover_eligible)
@@ -1029,6 +1030,30 @@ def build_extra_body(params):
     return merge_provider_extra_body(params.provider_extra_body, request_extra_body)
 
 
+def get_effective_request_temperature(params, model_name, client, extra_body, *,
+                                      run_profile_index=None):
+    """Return the planned provider's numeric temperature or a safe log label."""
+    sampling = get_completion_sampling_options(client, {
+        "model": model_name,
+        "temperature": params.temperature,
+        "top_p": params.top_p,
+        "presence_penalty": params.presence_penalty,
+        "extra_body": extra_body,
+    }, run_profile_index=run_profile_index)
+    if sampling is None:
+        return "manual"
+    # The SDK overlays explicit extra_body onto its typed JSON body.
+    extra_sampling = sampling.get("extra_body") or {}
+    if "temperature" not in sampling and "temperature" not in extra_sampling:
+        return "omitted"
+    temperature = extra_sampling.get("temperature", sampling.get("temperature"))
+    if type(temperature) is int or type(temperature) is float and math.isfinite(temperature):
+        return temperature
+    if temperature is None:
+        return "null"
+    return "invalid"
+
+
 def is_overlong_index_response(quality):
     """Whether an indexed (Pass 2/3) response returned MORE rows than asked for.
 
@@ -1271,17 +1296,14 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
     from llm_request_budget import (get_suspect_prompt_tokens,
                                     get_suspect_prompt_tokens_message, get_usage_count)
     resume_state = _resume_state or {}
+    if resume_state.get("run_profile_index") != run_profile_index:
+        resume_state = {}
     retry_feedback = resume_state.get("retry_feedback")
     requested_max = resume_state.get("requested_max", params.max_tokens)
     consecutive_severe = resume_state.get("consecutive_severe", 0)
     response_fingerprints = dict(resume_state.get("response_fingerprints", {}))
     attempt_offset = resume_state.get("attempt_offset", 0)
-    # Prompts already sent on this batch. At temperature 0 the model is
-    # deterministic, so re-sending a prompt it has already rejected must
-    # produce the same rejected answer - the retry cannot succeed and only
-    # costs wall time. Observed on owarimonogatari3's pass-2: attempts 3 and 4
-    # sent the same 764-token prompt and got the same 325-token completion,
-    # then the batch was failed anyway. Rule 10: decide the policy once.
+    # Completed zero-temperature requests on this invocation's profile.
     attempted_prompts = set(resume_state.get("attempted_prompts", ()))
     # Persists across attempts: a reasoning model gets exactly one larger
     # budget before the batch is failed (Rule 10 - one retry policy).
@@ -1294,6 +1316,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
         state = None
         if preserve_retry_state:
             state = {
+                "run_profile_index": run_profile_index,
                 "retry_feedback": retry_feedback,
                 "requested_max": requested_max,
                 "consecutive_severe": consecutive_severe,
@@ -1309,6 +1332,10 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
             transform_entries=transform_entries, attempt_observer=attempt_observer,
             retry_decider=retry_decider, near_miss_sink=near_miss_sink, codec=codec,
             _resume_state=state, _schema_rejected_by=schema_rejected_by)
+
+    def _serving_profile_changed():
+        return (run_profile_index is not None
+                and run_profile_index != client.get_active_profile_index())
 
     def _stop_identical_retry():
         print(f"  {label}: identical prompt and budget already "
@@ -1348,22 +1375,21 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
             max_tokens, params.context_length, prepared,
             params.hard_max_tokens, scale_to_context=False,
             max_input_tokens=params.max_input_tokens)
-        return prompt, prepared, effective, (prompt, effective)
+        return prompt, prepared, effective, (run_profile_index, prompt, effective)
 
-    def _identical_retry_would_be_blocked():
+    def _identical_retry_would_be_blocked(effective_temperature):
         """True when the retry the loop would send now was already rejected.
 
-        Re-sending is useless only when the exact (prompt, budget) pair the
-        next attempt would carry is already in attempted_prompts. Feedback can
-        change the prompt and a truncation can raise the budget; either makes
-        the retry a different question that must still go out. This is a
-        membership test on the same key the guard at the top of the loop uses.
+        Re-sending is useless only when the request the provider receives is a
+        deterministic repeat: the exact (prompt, budget) pair the next attempt
+        would carry on this profile is already in attempted_prompts and the
+        planned request sends temperature 0. Feedback can change the prompt,
+        and truncation can raise the budget. Either creates a different
+        request. Use the same key as the guard at the top of the loop.
         """
-        if params.temperature:
-            return False
         _prompt, _messages, _effective, key = _prepare_attempt(
             retry_feedback, requested_max)
-        return key in attempted_prompts
+        return effective_temperature == 0 and key in attempted_prompts
 
     attempt = resume_state.get("quality_attempt", 0) - 1
     advance_quality = True
@@ -1384,6 +1410,8 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
         return attempt < max_retries and not retry_blocked
 
     while True:
+        if _serving_profile_changed():
+            return _retry_same_request()
         if advance_quality:
             attempt += 1
             api_failures = 0
@@ -1400,21 +1428,28 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
         effective_max = None
         request_id = None
         attempt_prompt = None
+        effective_temperature = "unprepared"
         try:
             attempt_prompt, messages, effective_max, attempt_key = _prepare_attempt(
                 retry_feedback, requested_max)
-            # Only when the sampler is deterministic. Above 0 a repeated prompt
-            # is a legitimate second sample and must still be sent. The key is
-            # the prompt AND the completion budget: a truncated response raises
-            # requested_max for the retry, and that retry is a different
-            # request even though its prompt is byte-identical. Keyed on the
-            # prompt alone, this guard cancelled every budget escalation at
-            # temperature 0 - measured 2026-09-12 on Muse at batch 25, where
-            # 70% of windows hit max_tokens and none was ever re-sent larger.
-            if not params.temperature:
-                if attempt_key in attempted_prompts:
-                    _stop_identical_retry()
-                    break
+            extra_body = build_extra_body(params)
+            effective_temperature = get_effective_request_temperature(
+                params, model_name, client, extra_body,
+                run_profile_index=run_profile_index)
+            # Only when the provider actually receives a zero temperature. The
+            # manual transport and reasoning profiles that strip the sampling
+            # controls are not deterministic, so their repeats must still go
+            # out. The key is the prompt AND the completion budget: a truncated
+            # response raises requested_max for the retry, and that retry is a
+            # different request even though its prompt is byte-identical.
+            # Keyed on the prompt alone, this guard cancelled every budget
+            # escalation at temperature 0 - measured 2026-09-12 on Muse at
+            # batch 25, where 70% of windows hit max_tokens and none was ever
+            # re-sent larger.
+            if (effective_temperature == 0 and attempt_key in attempted_prompts
+                    and not _serving_profile_changed()):
+                _stop_identical_retry()
+                break
             # Close the prepared request block before provider work, so a
             # timeout or terminated worker does not erase what was asked.
             # Do not hold the log lock across inference or retry/fallback.
@@ -1425,7 +1460,6 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
             portable_response_format = get_response_format(params, client, portable=True)
             if portable_response_format == response_format:
                 portable_response_format = None
-            extra_body = build_extra_body(params)
             try:
                 log_path = get_response_log_path(log_name)
                 os.makedirs(os.path.dirname(log_path), exist_ok=True)
@@ -1440,7 +1474,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                     with open(request_log_path, "a", encoding="utf-8") as rf:
                         rf.write(f"\n{'='*80}\n")
                         rf.write(f"{label} | attempt {attempt_number} | request={request_id} | "
-                                 f"model={model_name} | temperature={params.temperature} | "
+                                 f"model={model_name} | temperature={effective_temperature} | "
                                  f"max_tokens={effective_max} | scope=prepared_logical_attempt\n")
                         rf.write('REQUEST_METADATA_JSON: ' + metadata_json + '\n')
                         for message in messages:
@@ -1479,9 +1513,9 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
             # a generic api_error - so the one-escalation-then-overflow policy
             # never ran on the exact responses it exists for.
             text = (choice.message.content or "").strip()
-            if not params.temperature:
-                # Only a real response proves this deterministic prompt cannot
-                # differ. Connection/API failures must retain their retry budget.
+            if effective_temperature == 0:
+                # Successful dispatch used the planned profile. A switch
+                # during the call cannot assign this response to the secondary.
                 attempted_prompts.add(attempt_key)
 
             response_fingerprint = hashlib.sha256(
@@ -1567,6 +1601,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                     "finish_reason": finish_reason,
                     "requested_max_tokens": requested_max,
                     "effective_max_tokens": effective_max,
+                    "effective_temperature": effective_temperature,
                     "prompt_tokens": prompt_tokens,
                     "completion_tokens": completion_tokens,
                     **({"prompt_tokens_suspect": True,
@@ -1640,6 +1675,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                                   "elapsed_seconds": round(time.time() - t0, 3),
                                   "finish_reason": None, "requested_max_tokens": requested_max,
                                   "effective_max_tokens": None, "prompt_tokens": None,
+                                  "effective_temperature": effective_temperature,
                                   "completion_tokens": None,
                                   **({"reasoning_reservation": dict(params.reasoning_reservation)}
                                      if getattr(params, "reasoning_reservation", None) is not None else {}),
@@ -1665,8 +1701,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                                                     else ["api_error", error_details["category"]])})
             print(f"Error calling LLM API (attempt {attempt_number}) after {time.time() - t0:.1f}s "
                   f"[{error_details['category']}]: {e}")
-            if (run_profile_index is not None
-                    and run_profile_index != client.get_active_profile_index()):
+            if _serving_profile_changed():
                 return _retry_same_request()
             if can_retry:
                 advance_quality = False
@@ -1719,7 +1754,9 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
             print(f"Warning: Could not find {codec.name} payload in {label} "
                   f"response (attempt {attempt_number})")
             if attempt < max_retries and (finish_reason != "length" or truncation_retry_available):
-                if _identical_retry_would_be_blocked():
+                if _serving_profile_changed():
+                    return _retry_same_request()
+                if _identical_retry_would_be_blocked(effective_temperature):
                     # The guard would stop this retry before sending it. Stop
                     # it here instead, but keep the reply: the last-attempt
                     # raw-array salvage below is still allowed to run. Do not
