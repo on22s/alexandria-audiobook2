@@ -829,8 +829,9 @@ def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
     ``partial`` marks the streaming probe's bounded slice, the only caller
     allowed to trim (review 6 NIT-2). ``reading`` is the shared member read
     when the caller already has it (review 7 NIT-E). Every other item uses the
-    declared codec, or the BOM / declaration default, tried first with
-    ``errors='replace'``, the extraction contract. A codec can pass the name
+    declared codec or the BOM/declaration default. Extraction uses
+    ``errors='replace'``. Strict retained export refuses undecodable bytes
+    under a usable codec. A codec can pass the name
     lookup and still refuse the bytes (``punycode``); that is the same
     unusable declaration as an unknown name. In both cases the fallback reads
     the document as **strict** UTF-8 and rewrites the declaration to match
