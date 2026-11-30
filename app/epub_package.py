@@ -1,4 +1,4 @@
-"""Shared container/OPF parsing for text extraction and publication review."""
+"""Shared container/OPF/XML parsing for extraction, read-aloud and review."""
 import os
 from pathlib import PurePosixPath, PureWindowsPath
 import re
@@ -15,7 +15,9 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from alexandria_alignment import (get_epub_declared_encoding,
+from alexandria_alignment import (EpubMarkupRefusal, decode_epub_markup,
+                                  encode_epub_markup_as_utf8,
+                                  get_epub_declared_encoding,
                                   get_epub_markup_refusal,
                                   is_unusable_epub_codec)
 
@@ -33,10 +35,13 @@ _XML_WHITESPACE = re.compile(r'[ \t\n\f\r]+')
 # (``punycode``, ``idna``, ``undefined``) - raises UnicodeError instead; it is
 # refused before parsing by the one unusable-codec decision
 # (:func:`alexandria_alignment.is_unusable_epub_codec`), not caught here. All
-# mean the same thing - the declaration cannot be honoured - and every EPUB
-# reader here treats such a document as malformed. The ValueError is matched by
-# its exact message; ValueError is also the channel for unrelated failures, and
-# an unfixed declaration class must not be mistaken for one.
+# mean the same thing - the declaration cannot be honoured - and every reader
+# here except the read-aloud chapter parser treats such a document as
+# malformed. The multi-byte class is a valid text codec, so
+# :func:`parse_epub_xhtml_chapter` retries exactly that class through the
+# shared chapter decode (#2450). The ValueError is matched by its exact
+# message; ValueError is also the channel for unrelated failures, and an
+# unfixed declaration class must not be mistaken for one.
 _EXPAT_MULTIBYTE_REFUSAL = 'multi-byte encodings are not supported'
 
 # ``xml.parsers.expat`` code 17 is ``XML_ERROR_XML_DECL``: a declaration that is
@@ -148,6 +153,50 @@ def parse_epub_xml(raw, resource=None):
         if refusal is not None:
             raise refusal from error
         raise
+
+
+def parse_epub_xhtml_chapter(raw, resource=None):
+    """Parse bounded XHTML chapter markup under its declared text codec.
+
+    Expat streams only ASCII-compatible encodings, so :func:`parse_epub_xml`
+    refuses a valid ``shift_jis``, ``euc-jp``, ``gb18030``, ``big5`` or
+    ``utf-7`` chapter with the multi-byte refusal, and with the same refusal a
+    BOM-carrying UTF-16 chapter whose declaration spells the codec ``utf_16``.
+    Text extraction already decodes every chapter with
+    :func:`alexandria_alignment.decode_epub_markup`; this read-aloud-only parser
+    asks that same shared decision and hands Expat UTF-8.
+
+    Every earlier refusal keeps its behavior. The first parse is
+    :func:`parse_epub_xml` unchanged, so a malformed document, an unusable or
+    misplaced declaration and the shared UTF-32/NUL/truncated-UTF-16 refusals
+    all take their existing path. Only the exact Expat multi-byte refusal is
+    retried through the shared decode; if that decode refuses the member, the
+    original declaration refusal is re-raised so callers keep their documented
+    malformed-input outcome. :func:`split_epub_href`, resource resolution and
+    every size bound stay with the caller.
+    """
+    try:
+        return parse_epub_xml(raw, resource)
+    except EpubXmlEncodingError as error:
+        if str(error) != _EXPAT_MULTIBYTE_REFUSAL:
+            raise
+        try:
+            text = decode_epub_markup(raw, resource=resource)
+            # A decoded lone surrogate is not XML text and cannot be encoded
+            # as UTF-8; it is malformed input, not an unhandled UnicodeError.
+            markup = encode_epub_markup_as_utf8(text)
+        except EpubMarkupRefusal:
+            raise
+        except (LookupError, UnicodeError, ValueError) as fallback_error:
+            raise error from fallback_error
+        try:
+            # reviewed: the caller bounds the member read; this is the same
+            # XML parser as parse_epub_xml, with only the declaration rewritten.
+            return ET.fromstring(markup)  # nosec B314
+        except ET.ParseError as parse_error:
+            if getattr(parse_error, 'code', None) == _XML_DECL_ERROR:
+                raise EpubXmlEncodingError(_MISPLACED_DECLARATION) from parse_error
+            raise
 
 
 def split_epub_href(href):
