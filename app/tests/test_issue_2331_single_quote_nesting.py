@@ -142,6 +142,25 @@ The #2446 repair bounds that gate reading (rev1 M1/L1, nits N1-N3):
     is more than one straight possessive;
   - the redundant `allow_span_substring` mapping is gone: the bounded reading
     itself carries the positions a truthful row needs.
+
+The rev6 repair closes the residual bounded-vocabulary findings without an
+open-ended noun or tail list:
+  - the trailing-modifier class is the grammatical preposition/adverb shape,
+    so "from the hall", "behind the curtain", "very often", "somewhat quietly",
+    "more than once" and degree stacks read as speech after a complete
+    reporting tag with a personal subject; an inanimate subject keeps the same
+    phrase a reference;
+  - the reference-lead preposition class is the same closed class, so
+    "She sighed across/behind/… 'Hamlet'" is narration and the title-as-speech
+    row fails;
+  - a known personal head does not need a comma/colon/semicolon ("the old
+    woman added 'Run'"), an em/en dash is the same separator, and an `-ing`
+    complement ("the man carrying the lantern") does not hide the head;
+  - an ambiguous nominal head outside the personal vocabulary and the explicit
+    inanimate title fence is AMBIGUOUS: the gate certifies neither the SPOKEN
+    nor the NARRATOR reading, so an unknown tag or title abstains instead of
+    becoming a wrong role. The fence itself remains a positive NARRATOR
+    control, and a curated title reference still accepts narration.
 """
 import hashlib
 import io
@@ -2184,14 +2203,16 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         chunk = MIXED_NARRATION_CONTINUATION
         analysis = analyze_outer_quote_regions(chunk)
         self.assertTrue(analysis.get("uncertain_single_quoted_speech"))
-        suffixes, marks, later, quoted_prose = pq._uncertain_narration_evidence(
-            chunk, analysis["adopted_single_quote_spans"],
-            analysis["unadopted_single_quote_spans"])
+        suffixes, marks, later, quoted_prose, ambiguous = (
+            pq._uncertain_narration_evidence(
+                chunk, analysis["adopted_single_quote_spans"],
+                analysis["unadopted_single_quote_spans"]))
         # The bound is the discriminating pin: dropping it appends the second
         # speech to this reading and the joined row passes again.
         self.assertEqual([MIXED_NARRATION_READING], suffixes)
         self.assertEqual([4], marks)
         self.assertEqual([], quoted_prose)
+        self.assertEqual([], ambiguous)
         unadopted = analysis["unadopted_single_quote_spans"]
         self.assertEqual([(unadopted[0][0], unadopted[0][3])], later)
         # The reading must START at the attribution. A fragment that begins
@@ -2380,6 +2401,215 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                         self.assertTrue(report['passed'], report['findings'])
                         self.assertFalse(validate_segment_quality(
                             chunk, wrong, **kwargs)['passed'])
+
+    def test_residual_trailing_modifiers_keep_a_reporting_tag_speech(self):
+        # rev6 L1 residual: the modifier class is closed over the grammatical
+        # preposition/adverb shapes, not an observed tail list. Every one of
+        # these leaves the reporting tag as speech and rejects the absorbing
+        # and separate-narration readings on both gate paths.
+        first = {"type": "SPOKEN", "text": "Yes"}
+        tails = (
+            "from the hall.", "behind the curtain.", "across the room.",
+            "beneath her breath.", "toward the crowd.", "along the corridor.",
+            "upon the stage.", "beside the bed.", "near the window.",
+            "past the guard.", "down the hall.", "out of the room.",
+            "without looking up.", "very often.", "somewhat quietly.",
+            "more than once.", "so many times.", "very very quietly.",
+            "rather too loudly.",
+        )
+        for tag in ("She said", "She asked", "She whispered", "She shouted",
+                    "She told him", "She admitted"):
+            for tail in tails:
+                chunk = f"{MIXED_NARRATION_ONE_SENTENCE} {tag} ‘Run’ {tail}"
+                analysis = analyze_outer_quote_regions(chunk)
+                opener = chunk.index("‘Run’")
+                self.assertEqual(
+                    "SPOKEN", pq._later_single_quote_role(chunk, opener, opener + 4),
+                    chunk)
+                truth = [
+                    first,
+                    {"type": "NARRATOR",
+                     "text": f"{MIXED_NARRATION_READING} {tag}"},
+                    {"type": "SPOKEN", "text": "Run"},
+                    {"type": "NARRATOR", "text": tail},
+                ]
+                wrong = (
+                    ("absorbed", [
+                        first,
+                        {"type": "NARRATOR",
+                         "text": f"{MIXED_NARRATION_READING} {tag} ‘Run’ {tail}"},
+                    ]),
+                    ("separate narration", [
+                        first,
+                        {"type": "NARRATOR", "text": MIXED_NARRATION_READING},
+                        {"type": "NARRATOR", "text": f"{tag} ‘Run’ {tail}"},
+                    ]),
+                )
+                for kwargs in ({}, {"quote_analysis": analysis}):
+                    with self.subTest(chunk=chunk, backed=bool(kwargs)):
+                        report = validate_segment_quality(chunk, truth, **kwargs)
+                        self.assertTrue(report["passed"], report["findings"])
+                        for label, rows in wrong:
+                            with self.subTest(chunk=chunk, row=label):
+                                self.assertFalse(validate_segment_quality(
+                                    chunk, rows, **kwargs)["passed"])
+        # A finite clause is not a modifier: the quoted words are the subject
+        # of the narration, even when a degree word precedes the adverb.
+        for text in ("was quietly banned.", "was very quietly banned."):
+            chunk = f"{MIXED_NARRATION_ONE_SENTENCE} She said ‘Run’ {text}"
+            opener = chunk.index("‘Run’")
+            with self.subTest(clause=text):
+                self.assertEqual(
+                    "NARRATOR",
+                    pq._later_single_quote_role(chunk, opener, opener + 4))
+
+    def test_residual_reference_prepositions_keep_titles_in_narration(self):
+        # rev6 L2 residual: the same closed preposition class reads a quoted
+        # title after a non-reporting clause as narration, so the title row
+        # cannot pass as speech.
+        first = {"type": "SPOKEN", "text": "Yes"}
+        for lead in ("She sighed", "They agreed"):
+            for preposition in ("across", "behind", "beneath", "toward",
+                                "along", "upon", "beside", "near", "past",
+                                "around"):
+                tail = f"{lead} {preposition} ‘Hamlet’."
+                chunk = f"{MIXED_NARRATION_ONE_SENTENCE} {tail}"
+                analysis = analyze_outer_quote_regions(chunk)
+                opener = chunk.index("‘Hamlet’")
+                self.assertEqual(
+                    "NARRATOR",
+                    pq._later_single_quote_role(chunk, opener, opener + 7),
+                    chunk)
+                truth = [first, {"type": "NARRATOR",
+                                 "text": f"{MIXED_NARRATION_READING} {tail}"}]
+                wrong = [
+                    first,
+                    {"type": "NARRATOR",
+                     "text": f"{MIXED_NARRATION_READING} {lead} {preposition}"},
+                    {"type": "SPOKEN", "text": "Hamlet"},
+                ]
+                for kwargs in ({}, {"quote_analysis": analysis}):
+                    with self.subTest(chunk=chunk, backed=bool(kwargs)):
+                        report = validate_segment_quality(chunk, truth, **kwargs)
+                        self.assertTrue(report["passed"], report["findings"])
+                        self.assertFalse(validate_segment_quality(
+                            chunk, wrong, **kwargs)["passed"])
+
+    def test_personal_nominal_tags_without_a_separator_or_with_a_dash(self):
+        # L3 residual boundary: a known personal head does not need the
+        # comma/colon/semicolon the old personal_tag tuple required, and the
+        # dash separator is the same tag. An `-ing` complement does not hide
+        # the personal head.
+        first = {"type": "SPOKEN", "text": "Yes"}
+        for lead in ("Then the old woman added",
+                     "Then the old woman continued",
+                     "Then the old woman recalled",
+                     "Then the old woman added —",
+                     "Then the man carrying the lantern added,",
+                     "Then the woman holding the baby added,"):
+            chunk = f"{MIXED_NARRATION_ONE_SENTENCE} {lead} ‘Run’."
+            analysis = analyze_outer_quote_regions(chunk)
+            opener = chunk.index("‘Run’")
+            self.assertEqual(
+                "SPOKEN", pq._later_single_quote_role(chunk, opener, opener + 4),
+                chunk)
+            continuation = f"{MIXED_NARRATION_READING} {lead}".rstrip()
+            truth = [first, {"type": "NARRATOR", "text": continuation},
+                     {"type": "SPOKEN", "text": "Run"}]
+            joined = [first, {"type": "NARRATOR",
+                              "text": f"{continuation} ‘Run’."}]
+            separate = [first, {"type": "NARRATOR",
+                                "text": MIXED_NARRATION_READING},
+                        {"type": "NARRATOR", "text": f"{lead} ‘Run’."}]
+            for kwargs in ({}, {"quote_analysis": analysis}):
+                with self.subTest(chunk=chunk, backed=bool(kwargs)):
+                    report = validate_segment_quality(chunk, truth, **kwargs)
+                    self.assertTrue(report["passed"], report["findings"])
+                    for label, rows in (("joined", joined),
+                                        ("separate", separate)):
+                        with self.subTest(chunk=chunk, row=label):
+                            self.assertFalse(validate_segment_quality(
+                                chunk, rows, **kwargs)["passed"])
+
+    def test_unknown_nominal_heads_abstain_instead_of_certifying_narration(self):
+        # The personal vocabulary is closed and the inanimate fence is the
+        # documented title/reference set. Anything else cannot be classified as
+        # person or thing from this evidence, so neither a speech truth nor the
+        # absorbing narration row is certified. The known fence still certifies
+        # narration and rejects the title-as-speech row.
+        first = {"type": "SPOKEN", "text": "Yes"}
+        for lead, title in (
+                ("Then the author added,", "Run"),
+                ("Then the king continued,", "Run"),
+                ("Then the index continued,", "Hamlet"),
+                ("Then the old woman added ‘Run’ to the list.", None)):
+            if title is None:
+                tail = lead
+                chunk = f"{MIXED_NARRATION_ONE_SENTENCE} {tail}"
+                opener = chunk.index("‘Run’")
+                self.assertEqual(
+                    pq._LATER_ROLE_AMBIGUOUS,
+                    pq._later_single_quote_role(chunk, opener, opener + 4),
+                    chunk)
+                rows = ([first,
+                         {"type": "NARRATOR",
+                          "text": f"{MIXED_NARRATION_READING} Then the old woman added"},
+                         {"type": "SPOKEN", "text": "Run"},
+                         {"type": "NARRATOR", "text": "to the list."}],
+                        [first,
+                         {"type": "NARRATOR",
+                          "text": f"{MIXED_NARRATION_READING} {tail}"}])
+                for kwargs in ({}, {"quote_analysis": analyze_outer_quote_regions(chunk)}):
+                    for row in rows:
+                        with self.subTest(chunk=chunk, rows=len(row)):
+                            self.assertFalse(validate_segment_quality(
+                                chunk, row, **kwargs)["passed"])
+                continue
+            tail = f"{lead} ‘{title}’."
+            chunk = f"{MIXED_NARRATION_ONE_SENTENCE} {tail}"
+            opener = chunk.index(f"‘{title}’")
+            self.assertEqual(
+                pq._LATER_ROLE_AMBIGUOUS,
+                pq._later_single_quote_role(chunk, opener, opener + len(title) + 1),
+                chunk)
+            speech_truth = [first,
+                            {"type": "NARRATOR",
+                             "text": f"{MIXED_NARRATION_READING} {lead}".rstrip()},
+                            {"type": "SPOKEN", "text": title}]
+            narration_truth = [first, {"type": "NARRATOR",
+                                       "text": f"{MIXED_NARRATION_READING} {tail}"}]
+            for kwargs in ({}, {"quote_analysis": analyze_outer_quote_regions(chunk)}):
+                for label, row in (("speech", speech_truth),
+                                   ("narration", narration_truth)):
+                    with self.subTest(chunk=chunk, row=label):
+                        self.assertFalse(validate_segment_quality(
+                            chunk, row, **kwargs)["passed"])
+
+        # The documented inanimate fence is still a positive control.
+        for prefix, title in (
+                ("The list continued, ", "Hamlet"),
+                ("The chapter returned, ", "Hamlet"),
+                ("The portrait of the woman returned, ", "Hamlet")):
+            tail = f"{prefix}‘{title}’."
+            chunk = f"{MIXED_NARRATION_ONE_SENTENCE} {tail}"
+            opener = chunk.index(f"‘{title}’")
+            self.assertEqual(
+                "NARRATOR",
+                pq._later_single_quote_role(chunk, opener,
+                                            opener + len(title) + 1),
+                chunk)
+            good = [first, {"type": "NARRATOR",
+                            "text": f"{MIXED_NARRATION_READING} {tail}"}]
+            bad = [first,
+                   {"type": "NARRATOR",
+                    "text": f"{MIXED_NARRATION_READING} {prefix}".rstrip()},
+                   {"type": "SPOKEN", "text": title}]
+            for kwargs in ({}, {"quote_analysis": analyze_outer_quote_regions(chunk)}):
+                with self.subTest(chunk=chunk, backed=bool(kwargs)):
+                    report = validate_segment_quality(chunk, good, **kwargs)
+                    self.assertTrue(report["passed"], report["findings"])
+                    self.assertFalse(validate_segment_quality(
+                        chunk, bad, **kwargs)["passed"])
 
     def test_nested_possessive_never_marks_an_attribution_boundary(self):
         chunk = '‘Yes’ she said, repeating “the boss’ said no” to the jurors’ faces.'

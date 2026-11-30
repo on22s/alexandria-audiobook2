@@ -1346,11 +1346,35 @@ def _sentence_end_after(text, start):
     return len(text)
 
 
+_LATER_ROLE_AMBIGUOUS = "AMBIGUOUS"
+
+
+def _later_tag_subject_is_person(prefix_tag, lead):
+    """Whether a matched reporting tag's subject can be a person.
+
+    A nominal subject is a person only when its head is in the bounded personal
+    vocabulary. A pronoun or capitalised-name subject is a person unless it is
+    the impersonal `it`. The helper never decides that an unknown noun is a
+    person: that is the caller's abstention.
+    """
+    nominal = prefix_tag.group("nominal_subject")
+    if nominal:
+        head = _LATER_NOMINAL_COMPLEMENT.split(nominal, maxsplit=1)[0]
+        return bool(_LATER_PERSONAL_HEAD.search(head))
+    rest = _LATER_TAG_OPENER.sub("", lead).strip()
+    first = rest.split()[0] if rest else ""
+    return first.casefold() not in _LATER_IMPERSONAL_PRONOUNS
+
+
 def _later_single_quote_role(text, opener, closer):
     """Identify reporting tags and quoted references in prose.
 
     A role of None preserves the existing allowance for a complete unadopted
     quote. It does not force an untagged quote into either role.
+    `_LATER_ROLE_AMBIGUOUS` is the third answer: the text is a later quote whose
+    role the bounded evidence cannot settle. The gate then certifies neither a
+    SPOKEN nor a NARRATOR row, so an unknown tag or title abstains instead of
+    becoming a wrong reading.
     """
     if text[opener] not in _SINGLE_QUOTE_OPEN_CLOSE:
         return None
@@ -1379,15 +1403,37 @@ def _later_single_quote_role(text, opener, closer):
         nominal = prefix_tag.group("nominal_subject")
         # A reporting comma after a personal subject supports "the old woman
         # continued", while "the list continued" can introduce a quoted name.
+        # The separator is not required for a known personal head: the quote
+        # directly follows the tag in "the old woman added 'Run'".
         nominal_head = _LATER_NOMINAL_COMPLEMENT.split(nominal, maxsplit=1)[0] if nominal else ""
-        personal_tag = prefix_tag.group("separator") and _LATER_PERSONAL_HEAD.search(nominal_head)
+        personal_tag = bool(
+            nominal_head and _LATER_PERSONAL_HEAD.search(nominal_head))
+        subject_is_person = (personal_tag
+                             or _later_tag_subject_is_person(prefix_tag, lead))
         if attached:
             return "SPOKEN"
         if not continues_prose and (not ambiguous or not nominal or personal_tag):
             return "SPOKEN"
-        if (_LATER_TAG_TRAILING_ADVERB.match(suffix)
-                or (not ambiguous and _LATER_TAG_TRAILING_MODIFIER.match(suffix))):
+        if subject_is_person and _LATER_TAG_TRAILING_ADVERB.match(suffix):
+            # An adverb ("very quietly", "more than once") modifies the speech
+            # act, so it keeps the tag speech even after an ambiguous verb.
             return "SPOKEN"
+        if subject_is_person and _LATER_TAG_TRAILING_MODIFIER.match(suffix):
+            # A prepositional phrase after an unambiguous reporting tag is a
+            # modifier of the speech act ("said 'Run' from the hall"). After an
+            # ambiguous verb it can be that verb's own complement ("added 'Run'
+            # to the list"), which is a reference, so it decides nothing.
+            if not ambiguous:
+                return "SPOKEN"
+            if personal_tag and nominal:
+                return _LATER_ROLE_AMBIGUOUS
+        if ambiguous and nominal and not personal_tag:
+            if _LATER_INANIMATE_HEAD.search(nominal_head):
+                return "NARRATOR"
+            # An unknown nominal head can be a person ("the author added,
+            # 'Run'") or a thing ("the index continued, 'Hamlet'"). The
+            # helper cannot settle it, so the gate must not certify either.
+            return _LATER_ROLE_AMBIGUOUS
         return "NARRATOR"
     if (_LATER_REFERENCE_PREPOSITION.search(lead)
             or _get_quote_role(prefix, content, suffix)
@@ -1430,11 +1476,17 @@ def _uncertain_narration_evidence(source_text, adopted_spans,
     An adopted span can hold an earlier `…s’` mark followed by a reporting
     attribution (`Yes’ she said, …`). The analysis cannot settle which mark
     closes the speech, so the narration reading from that mark stays open. It is
-    bounded at the next speech: after an adopted span, the next span opener
-    past its closer; after an unadopted earlier speech, the next speech-shaped
-    unadopted span and any adopted span that starts after the mark's sentence.
-    A later separately quoted speech is therefore never narration evidence, and
-    a row that starts after the attribution (`holding up …`) is not either.
+    bounded before the next later quote of any role: after an adopted span, the
+    next span opener past its closer; after an unadopted earlier speech, the
+    next speech-shaped unadopted span and any adopted span that starts after the
+    mark's sentence. A later separately quoted speech is therefore never
+    narration evidence, and a row that starts after the attribution
+    (`holding up …`) is not either.
+
+    The roles are three-way. A SPOKEN span is removed from the narration
+    regions; a NARRATOR span stays in them (it is a quoted reference); an
+    `_LATER_ROLE_AMBIGUOUS` span is returned separately so the caller can
+    remove it from both allowances and certify neither reading.
 
     The caller removes later speeches from the narration regions and keeps
     quoted prose references out of the fallback for unadopted speech.
@@ -1442,14 +1494,17 @@ def _uncertain_narration_evidence(source_text, adopted_spans,
     marks = sorted(_attribution_marks(
         source_text, adopted_spans, unadopted_spans))
     if not marks:
-        return [], [], [], []
+        return [], [], [], [], []
     # An attribution can precede or follow speech. Without one, an unadopted
     # span could be a quoted title in narration (`Later ‘Hamlet’ was banned.`).
     later_roles = [(span, _later_single_quote_role(source_text, span[0], span[3]))
                    for span in unadopted_spans if span[0] > marks[0]]
     unadopted_speech = [span for span, role in later_roles if role == "SPOKEN"]
+    ambiguous = [span for span, role in later_roles
+                 if role == _LATER_ROLE_AMBIGUOUS]
     adopted_openers = sorted(span[0] for span in adopted_spans)
     speech_openers = sorted(span[0] for span in unadopted_speech)
+    ambiguous_openers = sorted(span[0] for span in ambiguous)
     suffixes, accepted = [], []
     for mark in marks:
         containing = [span for span in adopted_spans
@@ -1458,9 +1513,11 @@ def _uncertain_narration_evidence(source_text, adopted_spans,
             anchor = max(span[3] for span in containing)
             bounds = [opener for opener in adopted_openers if opener > anchor]
             bounds += [opener for opener in speech_openers if opener > anchor]
+            bounds += [opener for opener in ambiguous_openers if opener > anchor]
         else:
             sentence_end = _sentence_end_after(source_text, mark + 1)
             bounds = [opener for opener in speech_openers if opener > mark]
+            bounds += [opener for opener in ambiguous_openers if opener > mark]
             bounds += [opener for opener in adopted_openers
                        if opener >= sentence_end]
         bound = min(bounds) if bounds else len(source_text)
@@ -1469,13 +1526,16 @@ def _uncertain_narration_evidence(source_text, adopted_spans,
             suffixes.append(suffix)
             accepted.append(mark)
     if not accepted:
-        return [], [], [], []
+        return [], [], [], [], []
     earliest = min(accepted)
     later_spans = [(span[0], span[3]) for span in unadopted_speech
                    if span[0] > earliest]
     prose_spans = [span for span, role in later_roles
                    if role == "NARRATOR" and span[0] > earliest]
-    return suffixes, accepted, later_spans, prose_spans
+    ambiguous_spans = [span for span, role in later_roles
+                       if role == _LATER_ROLE_AMBIGUOUS
+                       and span[0] > earliest]
+    return suffixes, accepted, later_spans, prose_spans, ambiguous_spans
 
 
 def _without_quoted_spans(text, source_text, spans):
@@ -1782,13 +1842,22 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         # a later speech is removed from the narration regions, so neither an
         # absorbed attribution nor a later speech can pass in the wrong role.
         (uncertain_suffixes, attribution_marks,
-         later_speech_spans, quoted_prose_spans) = _uncertain_narration_evidence(
+         later_speech_spans, quoted_prose_spans,
+         ambiguous_spans) = _uncertain_narration_evidence(
             source_text, adopted_spans, unadopted_spans)
         if uncertain_suffixes:
             unadopted_spans = [span for span in unadopted_spans
-                               if span not in quoted_prose_spans]
+                               if span not in quoted_prose_spans
+                               and span not in ambiguous_spans]
+            # A later speech and an ambiguous later quote are both removed
+            # from the narration evidence. Neither may pass as NARRATOR, and
+            # the ambiguous span is also dropped from the unadopted allowance
+            # above, so its SPOKEN row cannot pass either.
             outside = [
-                _without_quoted_spans(region, source_text, later_speech_spans)
+                _without_quoted_spans(
+                    region, source_text,
+                    later_speech_spans
+                    + [(span[0], span[3]) for span in ambiguous_spans])
                 for region in outside]
             inside = _with_bounded_speech(
                 source_text, inside, adopted_spans, attribution_marks)
@@ -2870,24 +2939,72 @@ _LATER_TAG_PERSON = (
 _LATER_TAG_SUBJECT = rf"(?:{_LATER_TAG_PERSON}|{_CONTINUATION_LONG_SUBJECT})"
 _LATER_TAG_CLAUSE_BREAK = re.compile(r"[.!?…][ \t]+|[\r\n]")
 _LATER_INLINE_PROSE = re.compile(r"^[ \t]+(?!(?:and|but|or|then)\b)[^\W\d_]", re.IGNORECASE)
+# One closed-class preposition alternation for both uses below (Rule 15):
+# a trailing modifier of a reporting tag (`She said 'Run' from the hall.`) and
+# a reference lead (`She sighed across 'Hamlet'.`). Prepositions are a closed
+# grammatical class, so this is a vocabulary of the class, not a tail list:
+# every common locative/manipulative preposition reads the same way. Multi-word
+# forms come first so the alternation cannot stop at their first word.
+_LATER_PREPOSITION_ALT = (
+    r"(?:out[ \t]+of|because[ \t]+of|instead[ \t]+of|in[ \t]+front[ \t]+of|"
+    r"on[ \t]+top[ \t]+of|next[ \t]+to|"
+    r"about|above|across|after|against|along|amid|among|around|as|at|"
+    r"before|behind|below|beneath|beside|besides|between|beyond|by|despite|"
+    r"down|during|except|for|from|in|inside|into|like|near|of|off|on|onto|"
+    r"outside|over|past|per|since|through|throughout|till|to|toward|towards|"
+    r"under|underneath|until|up|upon|with|within|without)"
+)
 _LATER_REFERENCE_PREPOSITION = re.compile(
-    r"\b(?:at|of|on|about|by|over|with|to|from|in)\Z", re.IGNORECASE)
+    rf"\b{_LATER_PREPOSITION_ALT}\Z", re.IGNORECASE)
 _LATER_NOMINAL_LEAD = re.compile(_CONTINUATION_LONG_SUBJECT, re.IGNORECASE)
+# A complement introduced by a preposition, an `-ing` participle or `who`.
+# The participle is a shape, not a list, so "the man carrying a lantern" and
+# "the woman holding a baby" read the same as "wearing".
 _LATER_NOMINAL_COMPLEMENT = re.compile(
-    r"[ \t]+(?:in|with|of|by|from|at|under|over|wearing|who)[ \t]+", re.IGNORECASE)
+    r"[ \t]+(?:in|with|of|by|from|at|under|over|who|[^\W\d_]+ing)[ \t]+",
+    re.IGNORECASE)
 _LATER_PERSONAL_HEAD = re.compile(
     r"\b(?:man|men|woman|women|people|(?:person|girl|boy|child|mother|father|"
     r"speaker|narrator|doctor|teacher|officer|guard|stranger|actor)s?|children)\Z",
     re.IGNORECASE)
+# The deliberate title/reference fence this helper already protects. A nominal
+# subject with one of these heads and an ambiguous verb is a quoted reference,
+# not speech. Everything outside the personal list and this fence abstains: the
+# helper cannot decide person from thing, and a wrong NARRATOR reading would
+# certify a speech row as narration. Keeping the fence explicit is what lets
+# the rest abstain instead of widening an open-ended noun list.
+_LATER_INANIMATE_HEAD = re.compile(
+    r"\b(?:list|lists|chapter|chapters|stage|stages|series|book|books|"
+    r"play|plays|song|songs|portrait|portraits|photograph|photographs|"
+    r"painting|paintings|statue|statues|image|images|story|stories)\Z",
+    re.IGNORECASE)
+_LATER_IMPERSONAL_PRONOUNS = frozenset({"it"})
 _LATER_APPOSITIVE_CONTINUATION = re.compile(r"[ \t]*,[ \t]+[^\W\d_]")
+# Up to two degree words before an `-ly` adverb covers degree stacks ("very
+# very quietly", "rather too loudly") without listing every degree phrase. The
+# degree class is closed, so an arbitrary clause word ("was quietly") does not
+# become an adverb modifier. The remaining alternatives are the closed
+# adverb/quantifier set a speech tag can take ("very often", "more than once",
+# "so many times").
+_LATER_DEGREE_ALT = (
+    r"(?:very|rather|quite|too|so|most|almost|more|less|somewhat|"
+    r"extremely|really|awfully|terribly|fairly|pretty)"
+)
 _LATER_TAG_TRAILING_ADVERB = re.compile(
     rf"^[ \t]+(?:"
-    rf"(?:(?:very|rather|quite|more|most|too|so|almost)[ \t]+)?{_TAG_ADVERB}"
-    r"|again|once|twice|first)\b", re.IGNORECASE)
+    rf"(?:(?:{_LATER_DEGREE_ALT})[ \t]+){{0,2}}{_TAG_ADVERB}"
+    rf"|{_LATER_DEGREE_ALT}[ \t]+"
+    r"(?:often|always|soon|later|again|once|twice|first|much|many)"
+    r"|(?:more|less|so|too|as)[ \t]+(?:than[ \t]+)?"
+    r"(?:once|twice|many|much|often|times|long)"
+    r"|again|once|twice|first|soon|later|now|then|here|there|often|always"
+    r")\b", re.IGNORECASE)
 _LATER_TAG_TRAILING_MODIFIER = re.compile(
-    r"^[ \t]+(?:as|before|after|with|through|in|for|to|over|under|into|at|on)\b",
-    re.IGNORECASE)
+    rf"^[ \t]+{_LATER_PREPOSITION_ALT}\b", re.IGNORECASE)
 _CONTINUATION_SENTENCE_OPENER_ALT = "|".join(sorted(_SENTENCE_OPENING_WORDS))
+_LATER_TAG_OPENER = re.compile(
+    rf"^(?:(?:{_CONTINUATION_SENTENCE_OPENER_ALT})[ \t]*,?[ \t]+){{0,2}}",
+    re.IGNORECASE)
 _LATER_TAG_OBJECT = rf"(?:{_CONTINUATION_LONG_SUBJECT}|{_TAG_OBJECT})"
 _LATER_TAG_RECIPIENT = rf"(?:[ \t]+to[ \t]+{_LATER_TAG_OBJECT})?"
 _LATER_TOLD_TAG = rf"(?:told|tells)[ \t]+{_LATER_TAG_OBJECT}"
@@ -2897,7 +3014,7 @@ _LATER_SPEECH_TAG_PREFIX = re.compile(
     rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]+"
     rf"(?:(?P<verb>{_LATER_SPEECH_VERBS}){_LATER_TAG_RECIPIENT}|{_LATER_TOLD_TAG})|"
     rf"(?P<inverted_verb>{_LATER_SPEECH_VERBS})[ \t]+{_LATER_TAG_SUBJECT}|{_LATER_TOLD_TAG})"
-    rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]*(?P<separator>[,;:])?", re.IGNORECASE)
+    rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]*(?P<separator>[,;:\u2014\u2013-])?", re.IGNORECASE)
 _LATER_SPEECH_TAG_SUFFIX = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"
     rf"{_LATER_TAG_SUBJECT}(?:[ \t]+{_TAG_ADVERB})?[ \t]+"
