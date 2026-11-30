@@ -175,6 +175,10 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("She added", "The Odyssey", "\n to her reading list.", "SPOKEN"),
                 ("She continued", "Go", "\nfrom the gallery.", "SPOKEN"),
                 ("Then she turned and said", "Go", " from the steps.", "NARRATOR"),
+                ("Then the woman turned and said", "Go", " from the steps.", "NARRATOR"),
+                ("Then she paused, turned, and said", "Go", " from the steps.", "NARRATOR"),
+                ("Anna and Ben said", "Go", " from the steps.", "NARRATOR"),
+                ("She said", "Go.", "\nThe room fell silent.", "NARRATOR"),
                 ("She repeated", "Go", " to the reading list" + " " * 141 + "committee.",
                  "NARRATOR")):
             tail = f"{lead} ‘{quote}’{suffix}"
