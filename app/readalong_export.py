@@ -1307,7 +1307,8 @@ def _retained_epub_missing_message(source_txt, uploads_dir, saved_chain_state=No
     chain itself is refused (no binding, changed script/source, damaged or
     foreign binding, loop, hop limit), the upload route refuses the same chain
     and leaves the selection pending, so the message names the actual reason
-    and offers restoring the retained file only.
+    and offers restoring the retained file. Unverifiable active state also
+    needs to be restored before export can verify the selected source.
 
     ``source_file_missing`` records that the original source file is gone while
     its stale companion may remain: the re-upload then keeps rendered audio but
@@ -1333,9 +1334,13 @@ def _retained_epub_missing_message(source_txt, uploads_dir, saved_chain_state=No
                     "resets rendered audio.")
         reason = _SAVED_SOURCE_REFUSAL_REASONS.get(saved_chain_state)
         if reason is not None:
+            state_recovery = (
+                " Restore the active book's 'state.json' from a matching backup "
+                "before retrying the export."
+                if saved_chain_state == 'active_unverifiable_state' else "")
             return (head + " %s, so re-uploading the EPUB cannot reattach this saved "
                     "book. Restore the original EPUB there as a matching "
-                    "'.source.epub' file." % reason)
+                    "'.source.epub' file." % reason + state_recovery)
         return head + (" Restore the original EPUB there as a matching '.source.epub' "
                        "file.")
     head = ("Retained EPUB bytes are missing for this book: no '.source.epub' file "
