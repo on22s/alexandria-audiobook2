@@ -1385,6 +1385,12 @@ def _later_single_quote_role(text, opener, closer):
     marked_speech = content.endswith((",", "?", "!"))
     attached = marked_speech or suffix.lstrip().startswith(",")
     prefix_tag = _LATER_SPEECH_TAG_PREFIX.fullmatch(lead)
+    tag_lead = lead
+    coordinated = _LATER_COORDINATED_TAG_PREFIX.fullmatch(_LATER_TAG_OPENER.sub("", lead))
+    if coordinated:
+        # Check the reporting predicate using the same rules as a direct tag.
+        tag_lead = f"{coordinated['subject']} {coordinated['report']}"
+        prefix_tag = _LATER_SPEECH_TAG_PREFIX.fullmatch(tag_lead)
     continues_prose = _LATER_INLINE_PROSE.match(suffix)
     if attached or not lead:
         suffix_tag = _LATER_SPEECH_TAG_SUFFIX.match(suffix)
@@ -1409,8 +1415,9 @@ def _later_single_quote_role(text, opener, closer):
         personal_tag = bool(
             nominal_head and _LATER_PERSONAL_HEAD.search(nominal_head))
         subject_is_person = (personal_tag
-                             or _later_tag_subject_is_person(prefix_tag, lead))
-        if prefix_tag.group("coordinated_action") and not subject_is_person:
+                             or _later_tag_subject_is_person(prefix_tag, tag_lead))
+        if coordinated and (not subject_is_person or (
+                coordinated["other"] or "").casefold() in _LATER_IMPERSONAL_PRONOUNS):
             return _LATER_ROLE_AMBIGUOUS
         # A single line break can wrap the same attribution. The shared fold
         # stops at a blank line. Only the actual source end can close an
@@ -1423,8 +1430,6 @@ def _later_single_quote_role(text, opener, closer):
                 return "NARRATOR"
         if attached:
             return "SPOKEN"
-        if not _LATER_INLINE_PROSE.match(prose) and (not ambiguous or not nominal or personal_tag):
-            return "SPOKEN"
         if subject_is_person and _LATER_TAG_TRAILING_ADVERB.match(prose):
             # An adverb ("very quietly", "more than once") modifies the speech
             # act, so it keeps the tag speech even after an ambiguous verb.
@@ -1435,6 +1440,8 @@ def _later_single_quote_role(text, opener, closer):
             # ambiguous verb it can be that verb's own complement ("added 'Run'
             # to the list").
             return _LATER_ROLE_AMBIGUOUS if ambiguous else "SPOKEN"
+        if not continues_prose and (not ambiguous or not nominal or personal_tag):
+            return "SPOKEN"
         if ambiguous and nominal and not personal_tag:
             if _LATER_INANIMATE_HEAD.search(nominal_head):
                 return "NARRATOR"
@@ -2918,9 +2925,10 @@ _CONTINUATION_BEAT_REPEAT_ALT = "again|once|twice|too|also"
 # use it (NIT 1, #2391 r5). The word cap stays bounded so it cannot run on into
 # the next sentence; it covers a subject of up to twelve words, beyond the eight
 # the earlier r5 cap allowed (#2391 r6 LOW 3).
+_CONTINUATION_SUBJECT_DETERMINER = (
+    rf"(?:{'|'.join(sorted(_CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS))})")
 _CONTINUATION_LONG_SUBJECT = (
-    rf"(?:{'|'.join(sorted(_CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS))})"
-    rf"(?:[ \t]+{_TAG_WORD}){{1,11}}")
+    rf"{_CONTINUATION_SUBJECT_DETERMINER}(?:[ \t]+{_TAG_WORD}){{1,11}}")
 _CONTINUATION_OWN_TAG_LONG_SUBJECT = re.compile(
     rf"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?(?:"
     rf"(?P<subject>{_CONTINUATION_LONG_SUBJECT})[ \t]+{_SOURCE_TAG_VERBS}\b"
@@ -2979,10 +2987,10 @@ _LATER_NOMINAL_LEAD = re.compile(_CONTINUATION_LONG_SUBJECT, re.IGNORECASE)
 _LATER_NOMINAL_COMPLEMENT = re.compile(
     r"[ \t]+(?:in|with|of|by|from|at|under|over|who|[^\W\d_]+ing)[ \t]+",
     re.IGNORECASE)
-_LATER_PERSONAL_HEAD = re.compile(
-    r"\b(?:man|men|woman|women|people|(?:person|girl|boy|child|mother|father|"
-    r"speaker|narrator|doctor|teacher|officer|guard|stranger|actor)s?|children)\Z",
-    re.IGNORECASE)
+_LATER_PERSONAL_HEAD_ALT = (
+    r"(?:man|men|woman|women|people|(?:person|girl|boy|child|mother|father|"
+    r"speaker|narrator|doctor|teacher|officer|guard|stranger|actor)s?|children)")
+_LATER_PERSONAL_HEAD = re.compile(rf"\b{_LATER_PERSONAL_HEAD_ALT}\Z", re.IGNORECASE)
 # The deliberate title/reference fence this helper already protects. A nominal
 # subject with one of these heads and an ambiguous verb is a quoted reference,
 # not speech. Everything outside the personal list and this fence abstains: the
@@ -3028,9 +3036,17 @@ _LATER_TAG_OPENER = re.compile(
 _LATER_TAG_OBJECT = rf"(?:{_CONTINUATION_LONG_SUBJECT}|{_TAG_OBJECT})"
 _LATER_TAG_RECIPIENT = rf"(?:[ \t]+to[ \t]+{_LATER_TAG_OBJECT})?"
 _LATER_TOLD_TAG = rf"(?:told|tells)[ \t]+{_LATER_TAG_OBJECT}"
+_LATER_COORDINATED_TAG_PREFIX = re.compile(
+    rf"(?P<subject>{_CONTINUATION_SUBJECT_DETERMINER}"
+    rf"(?:[ \t]+{_TAG_WORD}){{0,10}}?[ \t]+{_LATER_PERSONAL_HEAD_ALT}"
+    rf"|{_CONTINUATION_LONG_SUBJECT}|{_LATER_TAG_PERSON})"
+    rf"(?:[ \t]+(?:{_TAG_WORD},?[ \t]+){{1,8}}and[ \t]+"
+    rf"|[ \t]+and[ \t]+(?P<other>{_LATER_TAG_PERSON})[ \t]+)"
+    rf"(?P<report>(?:{_LATER_SPEECH_VERBS}|told|tells)\b.*)",
+    re.IGNORECASE)
 _LATER_SPEECH_TAG_PREFIX = re.compile(
     rf"(?:(?:{_CONTINUATION_SENTENCE_OPENER_ALT})[ \t]*,?[ \t]+){{0,2}}"
-    rf"(?:(?:{_LATER_TAG_PERSON}(?P<coordinated_action>[ \t]+(?:{_TAG_WORD}[ \t]+){{1,4}}and)?"
+    rf"(?:(?:{_LATER_TAG_PERSON}"
     rf"|(?P<nominal_subject>{_CONTINUATION_LONG_SUBJECT}))"
     rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]+"
     rf"(?:(?P<verb>{_LATER_SPEECH_VERBS}){_LATER_TAG_RECIPIENT}|{_LATER_TOLD_TAG})|"

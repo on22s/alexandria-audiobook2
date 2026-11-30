@@ -2325,6 +2325,12 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('She shouted ', '‘Run’', ' through the door.'),
                     ('She said ', '‘Run’', ' to the class.'),
                     ('Then she turned and said ', '‘Run’', ' from the steps.'),
+                    ('Then the old woman turned and said ', '‘Run’', ' from the steps.'),
+                    ('Then she paused, turned, and said ', '‘Run’', ' from the steps.'),
+                    ('Then she paused for several long moments and said ', '‘Run’', ' from the steps.'),
+                    ('Anna and Ben said ', '‘Run’', ' from the steps.'),
+                    ('She said ', '‘Go.’', '\nThe room fell silent.'),
+                    ('She said ', '‘Go.’', '\r\nBecause the door was shut, nobody moved.'),
                     ('She repeated ', '‘Run!’', ' to the reading list committee.'),
                     ('She continued ', '‘Run’', '\n\nFrom the steps she watched.'),
                     ('Then she said, ', '‘Run’', ' and left.')):
