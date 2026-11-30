@@ -448,6 +448,48 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
                 self.assertEqual([label if wire_temp is None else wire_temp] * count,
                                  [attempt["effective_temperature"] for attempt in attempts])
 
+    def test_copied_profile_body_is_a_default_for_the_retry_guard(self):
+        """A profile Custom body copied into params is a default, not an override.
+
+        Generation, review and three-pass put the same body on the client and
+        in ``params.provider_extra_body``. A task temperature of 0.0 must win
+        over a profile body of 0.8 on the wire, and the request log, attempt
+        record, and deterministic repeat guard must all read that same 0.0.
+        """
+        from llm_provider import ConfiguredOpenAI
+
+        profile_body = {"temperature": 0.8}
+        bodies = []
+        attempts = []
+        request_log = os.path.join(self._tmp.name, "retry.requests.log")
+        if os.path.exists(request_log):
+            os.remove(request_log)
+
+        def handle(request):
+            bodies.append(json.loads(request.content))
+            return httpx2.Response(200, json={
+                "id": "test", "object": "chat.completion", "created": 0,
+                "model": "qwen3-14b", "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "malformed"},
+                    "finish_reason": "stop",
+                }],
+            })
+
+        with OpenAI(
+                base_url="http://provider.test/v1", api_key="test",
+                http_client=httpx2.Client(transport=httpx2.MockTransport(handle))) as sdk:
+            result = self._run(ConfiguredOpenAI(sdk, profile_body),
+                               model="qwen3-14b", temperature=0.0,
+                               provider_extra_body=dict(profile_body),
+                               attempt_observer=attempts.append)
+
+        self.assertEqual([0.0], [body.get("temperature") for body in bodies])
+        self.assertEqual([], result)
+        with open(request_log, encoding="utf-8") as log:
+            self.assertEqual(["0.0"], re.findall(r"temperature=([^ |]+)", log.read()))
+        self.assertEqual([0.0], [attempt["effective_temperature"] for attempt in attempts])
+
     def test_repeat_guard_uses_the_active_failover_model(self):
         from llm_provider import FailoverClient
 
