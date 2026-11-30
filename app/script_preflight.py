@@ -1062,6 +1062,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
     normalized_source_positions = None
     normalized_source_changed = False
     source_run_gaps = source_run_paragraphs = None
+    source_sentence_breaks = ()
     source_hard_boundaries = None
     source_quotation_ranges = ()
     normalized_source_joinable = normalized_source_paragraphs = None
@@ -1200,7 +1201,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         (one line) part. The sentence part may be relaxed by an emitted
         spelling (see the group loop), the paragraph part never is.
         """
-        nonlocal source_run_gaps, source_run_paragraphs
+        nonlocal source_run_gaps, source_run_paragraphs, source_sentence_breaks
         if source_run_gaps is not None:
             return
         matcher = match_boundary_copies
@@ -1227,6 +1228,9 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             paragraphs.append(_gap_is_one_paragraph(gap))
         source_run_gaps = gaps
         source_run_paragraphs = paragraphs
+        source_sentence_breaks = tuple(
+            index for index, (joins, one_paragraph) in
+            enumerate(zip(gaps, paragraphs)) if one_paragraph and not joins)
 
     def ensure_hard_source_boundaries():
         """Source tokens a mixed-spelling claim may not cross (#2462 gate 5 B1).
@@ -1364,9 +1368,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         normalized_source_paragraphs = paragraphs
         normalized_source_hard = hard
 
-    def claim_source_copies(phrase, tokens, positions, claimed, *,
-                            origins=None, hard_boundaries=(),
-                            quotation_ranges=()):
+    def claim_source_copies(phrase, tokens, positions, claimed, deferred,
+                            get_line_sentence_offsets, *, origins=None):
         """Credit every contiguous, unclaimed occurrence of `phrase`.
 
         `positions` indexes the first word and `tokens` holds the words.
@@ -1379,7 +1382,10 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         credited twice. `_claim_crosses_source_boundary` decides whether a
         candidate span is a copy at all: `hard_boundaries` are paragraph gaps and
         `quotation_ranges` are the recognized source bodies a claim may contain
-        but not split (#2462 gate 5 B1, r9 F1).
+        but not split (#2462 gate 5 B1, r9 F1). A match that crosses a
+        sentence break absent from the emitted line goes into `deferred`.
+        Raw and normalized spelling matches historically credit those copies,
+        but they cannot reserve tokens ahead of a match within one sentence.
         """
         count = 0
         credited = set()
@@ -1398,11 +1404,27 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             if any(index in claimed or index in credited for index in span):
                 continue
             if _claim_crosses_source_boundary(
-                    span.start, span.stop, hard_boundaries, quotation_ranges):
+                    span.start, span.stop, source_hard_boundaries,
+                    source_quotation_ranges):
                 continue
-            count += 1
-            credited.update(span)
-            last = stop
+            first_break = bisect_right(source_sentence_breaks, span.start)
+            last_break = bisect_left(source_sentence_breaks, span.stop,
+                                     lo=first_break)
+            offset = 0
+            previous = start
+            for gap in source_sentence_breaks[first_break:last_break]:
+                boundary = (gap if origins is None else
+                            bisect_left(origins, gap, lo=previous, hi=stop))
+                offset += sum(len(_boundary_insensitive_key(word))
+                              for word in tokens[previous:boundary])
+                if offset not in get_line_sentence_offsets():
+                    deferred.add((span.start, span.stop))
+                    break
+                previous = boundary
+            else:
+                count += 1
+                credited.update(span)
+                last = stop
         return count, credited
 
     def expand_run(begin, stop, index, occurrence_start, occurrence_stop):
@@ -2255,18 +2277,31 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # here," beside "No-where,") sits outside that match while a needle's
         # own words still occur, and gating this on the primary-key sum would
         # drop it whenever the two sets are disjoint and the same size (#2353).
-        # The loop only adds contiguous primary-key occurrences that no other
-        # copy has claimed, so it can never count one source copy twice.
+        # Each claim spends original token positions so no other copy can use
+        # them. Raw and normalized matches across an unmatched sentence break
+        # wait until the fused pass has claimed the complete copies.
         ensure_source_tokens()
         ensure_hard_source_boundaries()
         claimed = set(boundary_claimed)
-        # No reservation order is needed. Every phrase in one group has the same
-        # boundary-insensitive key, so two spellings can only match the same
-        # source characters: their claimed spans coincide or are disjoint, never
-        # partially overlapping. `claimed` is a union, so the total is the same
-        # whichever spelling runs first. The reviewed head sorted the phrases
-        # longest-first; removing that sort is verdict-identical on the whole
-        # suite and on 2,300 seeded scripts (#2462 review 10 N4).
+        deferred = set()
+        line_sentence_offsets = None
+
+        def get_line_sentence_offsets():
+            """Offsets of sentence marks inside an emitted line in this group."""
+            nonlocal line_sentence_offsets
+            if line_sentence_offsets is None:
+                line_sentence_offsets = set()
+                by_text = {}
+                for ident in group:
+                    for row in separate[ident]:
+                        text = str(entries[row].get("text") or "")
+                        offsets = by_text.get(text)
+                        if offsets is None:
+                            offsets = _emitted_sentence_offsets(text, output_boundaries)
+                            by_text[text] = offsets
+                        line_sentence_offsets.update(offsets)
+            return line_sentence_offsets
+
         raw_phrases = [needles[ident].split() for ident in group]
         normalized_phrases = [
             (_cf_as_space(needles[ident]).split(), needles[ident].split())
@@ -2291,9 +2326,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # depend on which spelling variant was emitted (#2462).
         for phrase in raw_phrases:
             count, credited = claim_source_copies(
-                phrase, source_tokens, source_positions, claimed,
-                hard_boundaries=source_hard_boundaries,
-                quotation_ranges=source_quotation_ranges)
+                phrase, source_tokens, source_positions, claimed, deferred,
+                get_line_sentence_offsets)
             capacity += count
             claimed.update(credited)
         ensure_normalized_source_tokens()
@@ -2304,9 +2338,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                 continue
             count, credited = claim_source_copies(
                 normalized, normalized_source_tokens, normalized_source_positions,
-                claimed, origins=normalized_source_origins,
-                hard_boundaries=source_hard_boundaries,
-                quotation_ranges=source_quotation_ranges)
+                claimed, deferred, get_line_sentence_offsets,
+                origins=normalized_source_origins)
             capacity += count
             claimed.update(credited)
         # THIRD PASS: a run of unclaimed source words that joins to the group
@@ -2332,30 +2365,6 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             if normalized_source_joinable:
                 normalized_tokens = normalized_source_tokens
                 normalized_origins = normalized_source_origins
-                line_sentence_offsets = None
-
-                def get_line_sentence_offsets():
-                    """Key offsets where a spelling of this group ends a sentence.
-
-                    An emitted line's own sentence mark ("Mr.", "Stop.") is part
-                    of the line the run follows, so the run may cross there.
-                    Built from the group's character rows and cached per distinct
-                    row text; read only when the walk meets a blocked gap.
-                    """
-                    nonlocal line_sentence_offsets
-                    if line_sentence_offsets is None:
-                        line_sentence_offsets = set()
-                        by_text = {}
-                        for ident in group:
-                            for row in separate[ident]:
-                                text = str(entries[row].get("text") or "")
-                                offsets = by_text.get(text)
-                                if offsets is None:
-                                    offsets = _emitted_sentence_offsets(
-                                        text, output_boundaries)
-                                    by_text[text] = offsets
-                                line_sentence_offsets.update(offsets)
-                    return line_sentence_offsets
 
                 starts = set()
                 for cut in range(1, key_length + 1):
@@ -2397,6 +2406,18 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                         continue
                     capacity += 1
                     claimed.update(span)
+        # An unmatched sentence break can make the end of one source copy
+        # and the start of the next spell the same line. Credit the deferred
+        # raw or normalized match only if neither complete copy used its tokens.
+        # Among overlapping deferred matches, the earliest ending one leaves
+        # the most room for the next.
+        if emitted_total > capacity:
+            for start, stop in sorted(deferred, key=lambda span: (span[1], span[0])):
+                span = range(start, stop)
+                if any(index in claimed for index in span):
+                    continue
+                capacity += 1
+                claimed.update(span)
         capacity_claimed = claimed
         if not capacity:
             # Neither a spelling-independent copy nor a contiguous primary-key

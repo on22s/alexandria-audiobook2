@@ -1953,6 +1953,41 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                     self.assertEqual(
                         3, findings[0]["details"]["all_text_occurrences"])
 
+    def test_a_spelling_match_across_sentences_does_not_spend_two_copies(self):
+        raw_spellings = ("Goodbye goodbye!", "Good-bye-goodbye!")
+        cases = (
+            ("Good-bye goodbye! Goodbye good-bye!", raw_spellings),
+            ('"Good-bye" goodbye! Goodbye "good-bye!"', raw_spellings),
+            ("Good-bye goodbye? Goodbye good-bye!", raw_spellings),
+            # The middle match needs ZWNJ normalization. Commas leave the
+            # two complete copies to the fused pass.
+            ("Goodbye, good\u200cbye! Good\u200cbye, goodbye!",
+             ("Good bye good bye!", "Goodbye goodbye!")),
+        )
+        for source, spellings in cases:
+            for order in (spellings, spellings[::-1]):
+                with self.subTest(source=source, first=order[0]):
+                    entries = [_entry(order[0], "Ada"), _entry(order[1], "Ben")]
+                    for count in (2, 3):
+                        with self.subTest(emissions=count):
+                            if count == 3:
+                                entries.append(_entry(order[0], "Cora"))
+                            findings = self._duplicate_findings(entries, source)
+                            self.assertEqual(
+                                [(2, 3)] if count == 3 else [],
+                                [(f["details"]["source_occurrences"],
+                                  f["details"]["all_text_occurrences"])
+                                 for f in findings])
+                            chunk_codes = {f["code"] for f in
+                                           validate_chunk_quality(source, entries)["findings"]}
+                            audit_codes = {f["code"] for f in
+                                           audit_script(entries, source)["findings"]}
+                            self.assertEqual(
+                                count == 3,
+                                "source_unsupported_contained_duplicate" in chunk_codes)
+                            self.assertEqual(
+                                count == 3, "contained_source_duplicate" in audit_codes)
+
     def test_a_straddling_claim_does_not_create_capacity(self):
         """A phrase across two quotations is not another source copy (gate 5 B1).
 
