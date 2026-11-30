@@ -733,12 +733,19 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
     def test_retained_literal_replacement_character_survives(self):
         raw = _with_retained_pages(_make_source_epub(), 'utf-8')
         auxiliary = _retained_page(encoding='utf-8', title='Appendix',
-                                   body='<p>Literal \ufffd.</p>')
-        raw = _put_member(raw, 'OEBPS/aux.xhtml', auxiliary)
-        built, _ = self._build(raw)
-        with zipfile.ZipFile(io.BytesIO(built)) as archive:
-            root = ET.fromstring(archive.read('OEBPS/aux.xhtml'))
-        self.assertIn('Literal \ufffd.', ''.join(root.itertext()))
+                                   body='<p>Café. Literal \ufffd.</p>')
+        control, _ = self._build(_put_member(raw, 'OEBPS/aux.xhtml', auxiliary))
+        with zipfile.ZipFile(io.BytesIO(control)) as archive:
+            expected = archive.read('OEBPS/aux.xhtml')
+        self.assertIn('Café. Literal \ufffd.', ''.join(ET.fromstring(expected).itertext()))
+        for label, payload in (
+                ('unusable declaration', auxiliary.replace(b'"utf-8"', b'"bogus"', 1)),
+                ('UTF-8 BOM and uppercase declaration',
+                 b'\xef\xbb\xbf' + auxiliary.replace(b'"utf-8"', b'"UTF-8"', 1))):
+            with self.subTest(case=label):
+                built, _ = self._build(_put_member(raw, 'OEBPS/aux.xhtml', payload))
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    self.assertEqual(expected, archive.read('OEBPS/aux.xhtml'))
 
 
 def _add_ncx(archive_bytes, ncx_bytes, *, keep_nav,
