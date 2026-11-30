@@ -495,13 +495,23 @@ class PersonaFoldFallbackTests(unittest.TestCase):
 
     def test_a_main_key_spelling_of_the_alias_source_is_main_not_new(self):
         # main's own key already reads `José` as `JOSÉ`, so main designs no
-        # persona for it; the fold must not invent one either. The exact voice
-        # lookup then misses the differently-cased key, exactly as on main.
+        # persona for it; the fold must not invent one either. The saved alias
+        # on that stored spelling is what the renderer follows (#2497).
         voices = {"ANNA": {"type": "custom", "voice": "Ryan"},
                   "JOSÉ": {"alias_of": "ANNA", "seed": -1}}
         _saved, designed, resolved = self._run(voices, ["José"])
         self.assertEqual([], designed)
-        self.assertEqual("José", resolved["José"])
+        self.assertEqual("ANNA", resolved["José"])
+
+    def test_explicit_selection_of_the_main_key_spelling_renders_the_saved_alias(self):
+        # The same spelling selected with --speaker stays a main-key alias
+        # source (no persona is designed) and reaches the saved alias target.
+        voices = {"ANNA": {"type": "custom", "voice": "Ryan"},
+                  "JOSÉ": {"alias_of": "ANNA", "seed": -1}}
+        _saved, designed, resolved = self._run(
+            voices, ["José"], ["generate_personas.py", "--speaker", "José"])
+        self.assertEqual([], designed)
+        self.assertEqual("ANNA", resolved["José"])
 
     def test_both_spellings_present_keeps_the_alias_and_designs_the_plain_one(self):
         voices = {"ANNA": {"type": "custom", "voice": "Ryan"},

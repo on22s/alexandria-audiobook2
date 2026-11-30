@@ -412,33 +412,97 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             self.assertFalse((root / "chunks.json").exists())
             self.assertEqual(1, len(list(root.glob("chunks.json.stale-*"))))
 
-    def test_active_binding_token_drift_withholds_the_reupload_and_route_refuses(self):
-        """A binding from another book generation cannot rebind, so do not offer it."""
+    def test_active_selection_drift_withholds_the_reupload_and_route_refuses(self):
+        cases = (
+            ("book_generation", "generation-drift", "active_changed_token",
+             "earlier book generation"),
+            ("script_selection_pending", True, "active_pending_selection",
+             "The active book is waiting for a published script"),
+        )
+        for field, value, refusal, reason in cases:
+            with self.subTest(field=field), self.fixture() as (root, api, epub_bytes):
+                self.upload_and_load(api, root, epub_bytes)
+                self.bind_saved_script(root)
+                self.render_chunks(root)
+                drifted = json.loads((root / "state.json").read_text())
+                saved = drifted["input_file_path"]
+                self.only_retained_upload(root).unlink()
+                drifted[field] = value
+                (root / "state.json").write_text(json.dumps(drifted))
+                origin, state, missing = readalong_export._saved_book_origin_state(
+                    str(root), saved)
+                self.assertIsNotNone(origin)
+                self.assertEqual((refusal, False), (state, missing))
+                message = readalong_export._retained_epub_missing_message(
+                    saved, str(core.UPLOADS_DIR), state, source_file_missing=missing)
+                self.assertIn(reason, message)
+                self.assertNotIn("re-upload the byte-identical EPUB", message)
+                response = self.post_upload(api, "Synthetic.epub", epub_bytes,
+                                            select_active=True)
+                self.assertEqual(200, response.status_code, response.text)
+                after = json.loads((root / "state.json").read_text())
+                self.assertTrue(after.get("script_selection_pending"))
+                self.assertFalse((root / "chunks.json").exists())
+                self.assertEqual(1, len(list(root.glob("chunks.json.stale-*"))))
+
+    def test_missing_or_damaged_active_script_names_the_script_in_guidance(self):
+        cases = (
+            (None, "active_missing_script", "has no published script"),
+            (b"{", "active_damaged_script", "published script cannot be read or validated"),
+        )
+        for raw, refusal, reason in cases:
+            with self.subTest(refusal=refusal), self.fixture() as (root, api, epub_bytes):
+                self.upload_and_load(api, root, epub_bytes)
+                self.bind_saved_script(root)
+                self.render_chunks(root)
+                state_file = root / "state.json"
+                saved = json.loads(state_file.read_text())["input_file_path"]
+                script = root / "annotated_script.json"
+                if raw is None:
+                    script.unlink()
+                else:
+                    script.write_bytes(raw)
+                self.only_retained_upload(root).unlink()
+                state, missing = readalong_export._saved_book_reattachment_state(
+                    str(root), saved)
+                self.assertEqual((refusal, False), (state, missing))
+                message = readalong_export._retained_epub_missing_message(
+                    saved, str(core.UPLOADS_DIR), state, source_file_missing=missing)
+                self.assertIn(reason, message)
+                self.assertNotIn("re-upload the byte-identical EPUB", message)
+                response = self.post_upload(api, "Synthetic.epub", epub_bytes,
+                                            select_active=True)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertTrue(json.loads(state_file.read_text()).get(
+                    "script_selection_pending"))
+                self.assertFalse((root / "chunks.json").exists())
+
+    def test_active_script_io_error_stops_upload_before_changing_progress(self):
+        import project_scope_files
+        real_capture = project_scope_files.capture_scope_file
+
+        def capture(capture_root, relative, **kwargs):
+            if relative == "annotated_script.json":
+                raise OSError("simulated active script read failure")
+            return real_capture(capture_root, relative, **kwargs)
+
         with self.fixture() as (root, api, epub_bytes):
             self.upload_and_load(api, root, epub_bytes)
             self.bind_saved_script(root)
             self.render_chunks(root)
-            before = json.loads((root / "state.json").read_text())
-            saved = Path(before["input_file_path"])
-            self.only_retained_upload(root).unlink()
-            drifted = json.loads((root / "state.json").read_text())
-            drifted["book_generation"] = "generation-drift"
-            (root / "state.json").write_text(json.dumps(drifted))
-            origin, state, missing = readalong_export._saved_book_origin_state(
-                str(root), str(saved))
-            self.assertIsNotNone(origin)
-            self.assertEqual(("active_changed_token", False), (state, missing))
-            message = readalong_export._retained_epub_missing_message(
-                str(saved), str(core.UPLOADS_DIR), state, source_file_missing=missing)
-            self.assertIn("earlier book generation", message)
-            self.assertNotIn("re-upload the byte-identical EPUB", message)
-            response = self.post_upload(api, "Synthetic.epub", epub_bytes,
-                                        select_active=True)
-            self.assertEqual(200, response.status_code, response.text)
-            after = json.loads((root / "state.json").read_text())
-            self.assertTrue(after.get("script_selection_pending"))
-            self.assertFalse((root / "chunks.json").exists())
-            self.assertEqual(1, len(list(root.glob("chunks.json.stale-*"))))
+            state_file = root / "state.json"
+            before = state_file.read_bytes()
+            chunks = (root / "chunks.json").read_bytes()
+            saved = json.loads(before)["input_file_path"]
+            with patch.object(project_scope_files, "capture_scope_file", new=capture):
+                self.assertEqual(("active_damaged_script", False),
+                                 readalong_export._saved_book_reattachment_state(str(root), saved))
+                response = self.post_upload(api, "Synthetic.epub", epub_bytes,
+                                            select_active=True)
+                self.assertEqual(500, response.status_code, response.text)
+            self.assertEqual(before, state_file.read_bytes())
+            self.assertEqual(chunks, (root / "chunks.json").read_bytes())
+            self.assertEqual([], list(root.glob("chunks.json.stale-*")))
 
     def test_active_binding_path_drift_withholds_the_reupload_and_route_refuses(self):
         """An active binding naming another saved book cannot rebind, so do not offer it."""
@@ -473,8 +537,8 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             self.assertFalse((root / "chunks.json").exists())
             self.assertEqual(1, len(list(root.glob("chunks.json.stale-*"))))
 
-    def test_active_script_read_polls_cancellation(self):
-        """Cancelling during the active script read aborts before any fallback."""
+    def test_active_selection_reads_poll_cancellation(self):
+        """Cancellation during either active read aborts before any fallback."""
         import project_scope_files
         from audio_generation_owner import AudioGenerationCancelled
         real_capture = project_scope_files.capture_scope_file
@@ -482,20 +546,27 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             self.upload_and_load(api, root, epub_bytes)
             self.bind_saved_script(root)
             saved = json.loads((root / "state.json").read_text())["input_file_path"]
-            reads = []
+            for target in ("state.json", "annotated_script.json"):
+                with self.subTest(target=target):
+                    reads = []
+                    target_polls = []
 
-            def capture(capture_root, relative, **kwargs):
-                reads.append(Path(relative).name)
-                return real_capture(capture_root, relative, **kwargs)
+                    def capture(capture_root, relative, **kwargs):
+                        reads.append(Path(relative).name)
+                        return real_capture(capture_root, relative, **kwargs)
 
-            def cancel():
-                return bool(reads) and reads[-1] == "annotated_script.json"
+                    def cancel():
+                        if reads and reads[-1] == target:
+                            target_polls.append(target)
+                            return len(target_polls) == 2
+                        return False
 
-            with patch.object(project_scope_files, "capture_scope_file", new=capture):
-                with self.assertRaises(AudioGenerationCancelled):
-                    readalong_export._saved_book_origin_state(
-                        str(root), saved, cancel_check=cancel)
-            self.assertIn("annotated_script.json", reads)
+                    with patch.object(project_scope_files, "capture_scope_file", new=capture):
+                        with self.assertRaises(AudioGenerationCancelled):
+                            readalong_export._saved_book_origin_state(
+                                str(root), saved, cancel_check=cancel)
+                    self.assertEqual(target, reads[-1])
+                    self.assertEqual([target, target], target_polls)
 
     def test_unreadable_reattachment_walk_stays_unverifiable_and_offers_no_reupload(self):
         """An unexpected read failure fails closed; a mutant to 'verified' dies."""
@@ -934,10 +1005,8 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
     def test_saved_source_resolver_reads_poll_cancellation(self):
         """Cancelling during the active-binding read aborts before the walk.
 
-        This pins cancellation in ``get_active_saved_script_digest``'s
-        confined read: the only file read is the root active binding. The
-        wrapper and per-hop tests below cover cancellation inside the saved
-        chain walk itself.
+        The active selection state is read before the root binding. No
+        script or saved-chain reads should follow a cancellation there.
         """
         import project_scope_files
         from audio_generation_owner import AudioGenerationCancelled
@@ -962,8 +1031,8 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                 with self.assertRaises(AudioGenerationCancelled):
                     readalong_export._saved_book_origin_state(
                         str(root), saved, cancel_check=cancel)
-            self.assertEqual([BINDING_NAME], reads,
-                             "cancellation must be observed in the active-binding read")
+            self.assertEqual(["state.json", BINDING_NAME], reads,
+                             "cancellation must stop reads in the active binding")
             self.assertGreaterEqual(len(polls), 1,
                                     "cancellation must be polled inside the read")
 

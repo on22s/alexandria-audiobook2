@@ -1108,21 +1108,27 @@ _SAVED_SOURCE_REFUSAL_REASONS = {
     'active_changed_source': "The active book was loaded from an earlier copy of the saved script",
     'active_changed_token': "The active book's binding names an earlier book generation",
     'active_changed_script': "The active book's script has unpublished changes that no longer match its published binding",
+    'active_pending_selection': "The active book is waiting for a published script",
+    'active_missing_script': "The active book has no published script",
+    'active_damaged_script': "The active book's published script cannot be read or validated",
+    'active_unverifiable_state': "The active book's selection state cannot be verified",
 }
 
-# A refusal from reading the active binding, named as that binding. Any
-# unexpected code fails closed as a damaged active binding; the resolver only
-# raises the two mapped codes today.
+# The active selection and the saved chain report refusals independently.
 _ACTIVE_BINDING_STATE = {
     'missing_binding': 'active_missing_binding',
     'damaged_binding': 'active_damaged_binding',
     'changed_token': 'active_changed_token',
     'changed_script': 'active_changed_script',
+    'pending_selection': 'active_pending_selection',
+    'missing_script': 'active_missing_script',
+    'damaged_script': 'active_damaged_script',
+    'unverifiable_state': 'active_unverifiable_state',
 }
 
 
 def _active_binding_state(code):
-    """The route refusal code for the root active binding, named as such."""
+    """Tag a refusal from the active selection or its published script."""
     return _ACTIVE_BINDING_STATE.get(code, 'active_damaged_binding')
 
 
