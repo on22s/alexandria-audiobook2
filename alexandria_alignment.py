@@ -947,7 +947,7 @@ def _read_epub_markup(raw: bytes, *, resource=None) -> tuple[str, bool]:
 
 
 def decode_epub_markup(raw, *, resource=None):
-    """Decode an item's bytes for both extraction and ``load_epub``.
+    """Decode an item's bytes for extraction, read-aloud and ``load_epub``.
 
     BOM/declaration detection and ``errors='replace'`` are one rule (Rule 15);
     a ``str`` item is returned unchanged. When the declaration names an
@@ -981,15 +981,28 @@ def _normalize_xml_declaration_to_utf8(text: str) -> str:
     return _XML_DECL_ENCODING_RE.sub(r'\1utf-8\3', text, count=1)
 
 
+def encode_epub_markup_as_utf8(text: str) -> bytes:
+    """Encode decoded EPUB markup as UTF-8 with a matching XML declaration.
+
+    ``decode_epub_markup`` returns a chapter's own text and leaves the XML
+    declaration naming its source codec. A caller that hands the text to a
+    parser reading the declaration (``load_epub``'s hidden-subtree
+    substitution and read-aloud's chapter tree reader) must therefore
+    re-encode it: otherwise the parser decodes UTF-8 bytes as the old codec.
+    One normaliser serves both (Rule 15); this changes only the declaration,
+    never document text.
+    """
+    return _normalize_xml_declaration_to_utf8(text).encode('utf-8')
+
+
 def _utf8_markup(visible: str) -> bytes:
     """Encode substituted markup as UTF-8 with a matching XML declaration.
 
     ``ebooklib`` rejects a ``str`` that carries an encoding declaration, so
-    ``load_epub`` passes bytes. The original declaration may name a single-byte
-    or UTF-16 encoding; normalize it to UTF-8 so the parser decodes the bytes
-    we supply. This changes only the declaration, never document text.
+    ``load_epub`` passes bytes; :func:`encode_epub_markup_as_utf8` owns that
+    encoding so read-aloud's chapter parser shares the same declaration rule.
     """
-    return _normalize_xml_declaration_to_utf8(visible).encode('utf-8')
+    return encode_epub_markup_as_utf8(visible)
 
 
 def _xml_start_tag_end(data: bytes, start: int) -> tuple[int, bool]:

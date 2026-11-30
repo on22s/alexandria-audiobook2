@@ -70,12 +70,21 @@ _LANGUAGE_NAMES = {
 TERMINATORS = ".!?…。！？"
 CLOSERS = "\"'”’)]}）」』»"
 
-_ABBREVIATIONS = frozenset(
-    ("mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc",
+DOTTED_TITLE_PREFIXES = frozenset({"mr", "mrs", "ms", "dr"})
+_ABBREVIATIONS = DOTTED_TITLE_PREFIXES | frozenset(
+    ("prof", "sr", "jr", "st", "vs", "etc",
      "fig", "no", "vol", "ch", "chap", "ed", "al", "inc", "ltd", "co",
      "corp", "dept", "univ", "approx", "est", "min", "max", "sec", "hr",
      "mt", "ft", "ave", "blvd", "rd", "gen", "col", "capt", "lt", "sgt")
 )
+
+# The aligner treats these as abbreviations because a missed split there only
+# coarsens highlighting. A TTS chunk boundary is different: missing one cuts
+# the audio mid-sentence (#2465). A caller may therefore accept "no." and
+# "etc." as sentence ends when a high-confidence opener follows, while every
+# other abbreviation stays protected (St. John, No. 3, Dr. Vale, decimals and
+# dotted acronyms never qualify).
+_TTS_AMBIGUOUS_ABBREVIATIONS = frozenset({"no", "etc"})
 
 # Float rounding guard only: the aligner rounds times to milliseconds, so
 # a token ending exactly at the slice end is valid to within 5 ms.
@@ -113,11 +122,18 @@ def is_aligner_language_supported(value):
         return False
 
 
-def split_sentences(text):
+def split_sentences(text, *, accept_ambiguous_starts=False):
     """Return sentence ranges as (start, end) over ``text``.
 
     Ranges do not overlap but may not cover whitespace between sentences;
     use :func:`cover_ranges` when every character must belong to one.
+
+    ``accept_ambiguous_starts`` is the TTS policy (#2465). It is off by
+    default, so alignment keeps the aligner's abbreviation list unchanged. With
+    it on, ``no.`` and ``etc.`` end a sentence when a high-confidence opener
+    (``_SENTENCE_STARTERS``) follows, while honorifics, proper-name forms
+    (``St. John``), numbered forms (``No. 3``), decimals and dotted acronyms
+    keep their existing reading.
     """
     length = len(text)
     if not text.strip():
@@ -141,7 +157,9 @@ def split_sentences(text):
         while end < length and text[end] in CLOSERS:
             end += 1
         if char == "." and _is_abbreviation(text, index) \
-                and not _is_terminal_acronym(text, index, end):
+                and not _is_terminal_acronym(text, index, end) \
+                and not (accept_ambiguous_starts
+                         and _is_confident_tts_sentence_start(text, index, end)):
             index = end
             continue
         if end >= length or text[end].isspace() or char in "。！？":
@@ -189,6 +207,26 @@ _SENTENCE_STARTERS = frozenset((
     "After", "Before", "Later", "Now", "Yet", "Still", "However", "Meanwhile",
     "If", "As", "In", "On", "At", "What", "Why", "How", "Who", "Where",
     "No", "Yes", "Not"))
+
+
+def _is_confident_tts_sentence_start(text, dot_index, end):
+    """True when an ambiguous abbreviation reliably ends a TTS sentence (#2465).
+
+    Only the explicitly ambiguous words in ``_TTS_AMBIGUOUS_ABBREVIATIONS``
+    qualify, and only before a capitalised word in ``_SENTENCE_STARTERS``.
+    ``St. John``, ``No. 3``, ``Dr. Vale``, ``3.50`` and ``the U.S. Army`` all
+    fail the word or opener test and keep the aligner's single-sentence read.
+    A lowercase opener and every other abbreviation stay with the fallback
+    bounded cut, which never exceeds the limit.
+    """
+    start = dot_index - 1
+    while start >= 0 and (text[start].isalnum() or text[start] in ".-"):
+        start -= 1
+    word = text[start + 1:dot_index].strip(".").casefold()
+    if word not in _TTS_AMBIGUOUS_ABBREVIATIONS:
+        return False
+    match = re.match(r"\s+([A-Za-z]+)\b", text[end:])
+    return bool(match) and match.group(1) in _SENTENCE_STARTERS
 
 
 def _is_terminal_acronym(text, dot_index, end):
