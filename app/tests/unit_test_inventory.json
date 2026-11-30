@@ -6660,6 +6660,7 @@
   , "test_exact_attribution_shift": [
     "tests.test_exact_attribution_shift.ExactShiftTests.test_alias_and_ambiguous_identity"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_all_eleven_builtin_provider_paths"
+    , "tests.test_exact_attribution_shift.ExactShiftTests.test_ambiguous_accent_fold_keeps_source_attested_spelling"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_api_retry_keeps_transform_and_only_accepts_final_attempt"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_both_frozen_pair_rows_abstain_for_every_known_attribution_field"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_bounded_plain_json_metadata_copies_only_at_commit"
@@ -6671,6 +6672,7 @@
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_exact_accent_tag_evidence_rejects_the_other_cast_identity"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_false_default_still_rejects_the_shift_without_new_metadata"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_fold_only_alias_never_pulls_an_exact_cast_canonical"
+    , "tests.test_exact_attribution_shift.ExactShiftTests.test_folded_dotted_alias_checks_canonical_title_before_shift"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_frozen_explanations_and_traits_cannot_return_under_a_repaired_label"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_generic_lad_tag_is_explicitly_outside_the_proper_name_mechanism"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_generic_salvage_accept_and_full_judge_rejection"

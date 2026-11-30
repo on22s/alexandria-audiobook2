@@ -2249,10 +2249,11 @@ def _resolve_dotted_tag_speaker(name, labels, folded_titled_candidates, aliases,
     """Resolve a dotted tag after the caller has checked its titled spelling.
 
     With the title removed, prefer the same spelling before trying the accent
-    fold. A folded match with the title still outranks a folded bare match.
-    A conflicting title on the label or its canonical alias target rules out
-    the title-stripped match. A partial name and a name only the source can
-    attest (``Mr. Then``) also abstain.
+    fold. A compatible folded titled match outranks a folded bare match.
+    The tag's title must agree with any title on the canonical alias target.
+    Title-stripped matches also check the original label's title and require
+    the whole personal name. Source attestation alone cannot establish a
+    dotted title (``Mr. Then``).
     """
     from speaker_identity import (get_main_speaker_identity_key,
                                   get_speaker_identity_key)
@@ -2286,7 +2287,14 @@ def _resolve_dotted_tag_speaker(name, labels, folded_titled_candidates, aliases,
                 and len(words) > 1 and not label_titles):
             continue
         matches.add(canonical)
-    candidates = exact_matches or folded_titled_candidates or folded_matches
+    candidates = exact_matches
+    if not candidates:
+        candidates = set()
+        for canonical in folded_titled_candidates:
+            canonical_titles, _ = _get_speaker_title_and_words(canonical)
+            if not canonical_titles or canonical_titles == titles:
+                candidates.add(canonical)
+        candidates = candidates or folded_matches
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
@@ -2813,21 +2821,26 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         if not _is_valid_tag_name(name):
             return None
         matched_form = form_index.resolve(name)
-        candidates = identities.get(matched_form, set())
-        if _is_dotted_title_name(name):
+        candidates = identities.get(matched_form, ())
+        dotted_title = _is_dotted_title_name(name)
+        if not dotted_title and len(candidates) == 1:
+            return next(iter(candidates))
+        exact_form = (
+            matched_form is not None
+            and get_main_speaker_identity_key(matched_form)
+            == get_main_speaker_identity_key(name)
+        )
+        if dotted_title:
             # #2386 / F4: a dotted candidate must already be an established
             # identity. Source attestation can confirm a bare name but cannot
             # invent a titled one across the period ("Mr. Then").
-            if (candidates and get_main_speaker_identity_key(matched_form)
-                    == get_main_speaker_identity_key(name)):
+            if exact_form:
                 return next(iter(candidates)) if len(candidates) == 1 else None
             return _resolve_dotted_tag_speaker(
                 name, identity_labels, candidates, aliases, alias_index)
-        if len(candidates) == 1:
-            return next(iter(candidates))
-        if not candidates and is_attested_name(name, source_text):
-            # A source-attested character need not have spoken in an earlier
-            # batch. Ambiguous existing identities must still abstain.
+        if not exact_form and is_attested_name(name, source_text):
+            # An ambiguous accent fallback cannot erase proof for the spelling
+            # the source actually uses. Ambiguity on that spelling still abstains.
             return name.upper()
         return None
 
