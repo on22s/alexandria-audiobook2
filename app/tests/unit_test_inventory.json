@@ -4731,6 +4731,7 @@
     , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_late_project_loads_cannot_overwrite_a_new_selection_or_reload"
     , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_material_row_edit_clears_stale_audio_and_reference_eligibility"
     , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_metadata_definition_change_renders_but_a_draft_keeps_its_base"
+    , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_node_exit_before_the_handshake_fails_even_with_status_zero"
     , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_optimize_failure_and_failed_status_refresh_leave_retry_enabled"
     , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_pending_full_save_owns_rows_across_a_metadata_ack"
     , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_preparer_start_uses_shared_http_error_handling_for_non_json_failures"
@@ -4744,6 +4745,9 @@
     , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_running_or_starting_batch_keeps_project_and_poller"
     , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_sample_delete_cancel_and_changed_owner_preserve_rows"
     , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_scenario_must_finish_its_awaited_assertions"
+    , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_scenario_startup_allowance_is_not_spent_on_the_scenario_bound"
+    , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_scenario_startup_is_bounded_separately_from_the_scenario"
+    , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_scenario_timeout_kills_node_and_bounds_pipe_drain"
     , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_scenario_timeout_reports_the_last_phase"
     , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_scientific_seed_values_reach_generation_and_export_without_truncation"
     , "tests.test_dataset_ui_ownership_js.DatasetUiOwnershipJsTests.test_single_object_ack_is_applied_by_index_and_retry_uses_it"
@@ -10324,6 +10328,7 @@
   ]
   , "test_narrator_attestation_uncased": [
     "tests.test_narrator_attestation_uncased.BatchScriptNarratorAdmissionTest.test_uncased_narrator_is_admitted_from_a_saved_source"
+    , "tests.test_narrator_attestation_uncased.BatchScriptNarratorAdmissionTest.test_wrapped_multiword_narrator_is_admitted_from_a_saved_source"
     , "tests.test_narrator_attestation_uncased.IssueSyntheticControlTest.test_absent_and_below_threshold_uncased_names_are_refused"
     , "tests.test_narrator_attestation_uncased.IssueSyntheticControlTest.test_cased_policy_is_unchanged"
     , "tests.test_narrator_attestation_uncased.IssueSyntheticControlTest.test_issue_2392_control_table"
@@ -10334,6 +10339,7 @@
     , "tests.test_narrator_attestation_uncased.NarratorAdmissionPolicyTest.test_silent_characters_fold_on_both_sides"
     , "tests.test_narrator_attestation_uncased.UncasedBoundaryTest.test_cjk_compound_occurrences_are_a_known_shared_limit"
     , "tests.test_narrator_attestation_uncased.UncasedBoundaryTest.test_korean_particles_attest_a_name"
+    , "tests.test_narrator_attestation_uncased.UncasedBoundaryTest.test_multiword_narrator_allows_whitespace_inside_the_name"
     , "tests.test_narrator_attestation_uncased.UncasedBoundaryTest.test_proclitic_prefixes_count_and_embedded_substrings_do_not"
   ]
   , "test_narrator_dispatch_identity": [
