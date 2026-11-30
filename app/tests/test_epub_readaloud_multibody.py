@@ -270,17 +270,77 @@ class MultiBodySegmentationTests(unittest.TestCase):
                 self.assertEqual([expected], [segment['text'] for segment in segments])
                 self.assertEqual(expected, text)
         doc = f'{prefix}<p>Alpha.</p> Bare tail</html>'
-        entries = _script_entries(['Chapter One Alpha. Bare tail'])
         raw = _make_epub(doc, toc_label='Chapter One')
-        exported, _report = build_epub_readaloud(
-            retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
-            audio_filename='audiobook.mp3', script_entries=entries)
-        validate_epub_readaloud(exported)
+        for texts, clip_begin in (
+                (['Chapter One Alpha. Bare tail'], '00:00:00.000'),
+                (['Chapter One Alpha.', 'Bare tail'], '00:00:00.000'),
+                (['Chapter One', 'Alpha. Bare tail'], '00:00:00.650')):
+            with self.subTest(texts=texts):
+                entries = _script_entries(texts)
+                exported, _report = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
+                    audio_filename='audiobook.mp3', script_entries=entries)
+                validate_epub_readaloud(exported)
+                with zipfile.ZipFile(io.BytesIO(exported)) as archive:
+                    smil = ET.fromstring(archive.read('OEBPS/ch1.smil'))
+                audio, = smil.findall(f'.//{{{SMIL_NS}}}audio')
+                self.assertEqual(clip_begin, audio.get('clipBegin'))
+                duration_ms = entries[-1]['end_frame'] // 24
+                self.assertEqual(f'00:00:{duration_ms // 1000:02d}.{duration_ms % 1000:03d}',
+                                 audio.get('clipEnd'))
         unconfirmed = _make_epub(doc, toc_label='Different title')
+        for source, texts in (
+                (unconfirmed, ['Chapter One Alpha.', 'Bare tail']),
+                (raw, ['Chapter One Alpha. Bare tail EXTRA']),
+                (raw, ['Chapter One Alpha.', 'Bare tail EXTRA']),
+                (raw, ['Chapter One Alpha.'])):
+            with self.subTest(texts=texts):
+                with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
+                    build_epub_readaloud(
+                        retained_epub_bytes=source, audio_bytes=b'\xff\xfbmp3',
+                        audio_filename='audiobook.mp3', script_entries=_script_entries(texts))
+
+    def test_bodyless_title_does_not_join_for_qwen(self):
+        doc = (f'<html xmlns="{XHTML_NS}"><head><title>Chapter One</title></head>'
+               '<span>First sentence here.</span> Then a second sentence follows.</html>')
+        raw = _make_epub(doc, toc_label='Chapter One')
+        texts = ['Chapter One First sentence here. Then a second sentence follows.']
         with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
             build_epub_readaloud(
-                retained_epub_bytes=unconfirmed, audio_bytes=b'\xff\xfbmp3',
-                audio_filename='audiobook.mp3', script_entries=entries)
+                retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
+                audio_filename='audiobook.mp3', script_entries=_script_entries(texts),
+                aligned_rows=_aligned_rows(texts))
+
+    def test_bodyless_title_must_be_visible(self):
+        for head in ('<head hidden=""><title>Chapter One</title></head>',
+                     '<head><title hidden="">Chapter One</title></head>'):
+            with self.subTest(head=head):
+                doc = f'<html xmlns="{XHTML_NS}">{head}<p>Alpha.</p> Bare tail</html>'
+                raw = _make_epub(doc, toc_label='Chapter One')
+                _root, segments, full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual('Alpha. Bare tail', full)
+                segment, = segments
+                self.assertNotIn('bodyless_title', segment)
+                with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
+                    build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
+                        audio_filename='audiobook.mp3',
+                        script_entries=_script_entries(['Chapter One Alpha. Bare tail']))
+
+    def test_body_inside_script_or_style_does_not_suppress_visible_flow(self):
+        for excluded in ('script', 'style'):
+            with self.subTest(excluded=excluded):
+                doc = (f'<html xmlns="{XHTML_NS}"><head/><{excluded}>'
+                       f'<body><p>Excluded text.</p></body></{excluded}>'
+                       '<p>Flow.</p></html>')
+                raw = _make_epub(doc, toc_label='Flow.')
+                _root, segments, full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(['Flow.'], [segment['text'] for segment in segments])
+                self.assertEqual('Flow.', full)
+                output, _report = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
+                    audio_filename='audiobook.mp3', script_entries=_script_entries(['Flow.']))
+                validate_epub_readaloud(output)
 
     def test_head_root_uses_visible_body_and_skips_script_bodies(self):
         for middle in (
