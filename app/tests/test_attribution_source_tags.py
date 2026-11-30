@@ -282,13 +282,15 @@ class SourceTagTests(unittest.TestCase):
         # dotted own tag was invisible: B inherited A's speaker and a correct
         # answer was rejected (gate 1 BLOCKER). The guard flattens the period
         # as a shape, so a title outside #2388's vocabulary works too.
-        names = {'NITA', 'KIT', 'MRS BENNET', 'MR BENNET', 'DR KIT'}
+        names = {'NITA', 'KIT', 'MRS BENNET', 'MR BENNET', 'MS BENNET', 'DR KIT'}
         frozen = [
             {'type': 'SPOKEN', 'text': 'Go,'},
             {'type': 'NARRATOR', 'text': 'Nita said.'},
             {'type': 'SPOKEN', 'text': 'No,'},
         ]
         in_vocabulary = {'Mr.', 'Mrs.', 'Ms.', 'Dr.'}
+        titled_name = {'Mr.': 'MR BENNET', 'Mrs.': 'MRS BENNET',
+                       'Ms.': 'MS BENNET', 'Dr.': 'DR KIT'}
         for title, subject in (
                 ('Mr.', 'Bennet'), ('Mrs.', 'Bennet'), ('Ms.', 'Bennet'),
                 ('Dr.', 'Kit'), ('St.', 'John'), ('Prof.', 'Vale'),
@@ -297,17 +299,20 @@ class SourceTagTests(unittest.TestCase):
                 ('M.', 'Vale'), ('Mlle.', 'Vale'), ('Mme.', 'Vale'),
                 ('Fr.', 'Vale'), ('Hon.', 'Vale'), ('Sr.', 'Vale'),
                 ('Messrs.', 'Vale')):
-            # Subject-first: the dotted title is B's own tag, so B abstains no
-            # matter whether the title is in #2388's vocabulary.
+            # #2386: a dotted title in the identity vocabulary is part of the
+            # direct name now, so the quotation's speaker resolves instead of
+            # abstaining. Titles outside it keep main's behavior: subject-first
+            # still abstains through the own-tag guard, and verb-first is read
+            # as the bare title-shaped word, exactly as before.
             source = f'“Go,” Nita said. “No,” {title} {subject} said.'
+            expected = ({0: 'NITA', 2: titled_name[title]}
+                        if title in in_vocabulary else {0: 'NITA'})
             with self.subTest(title=title, source=source):
-                self.assertEqual({0: 'NITA'}, get_attribution_tag_evidence(
+                self.assertEqual(expected, get_attribution_tag_evidence(
                     frozen, source, names))
-            # Verb-first: a dotted title inside the vocabulary makes the direct
-            # read abstain (the title alone is not a name); one outside it is
-            # still read as a bare name, exactly as on main (must not change).
             source = f'“Go,” Nita said. “No,” said {title} {subject}.'
-            expected = ({0: 'NITA'} if title in in_vocabulary else
+            expected = ({0: 'NITA', 2: titled_name[title]}
+                        if title in in_vocabulary else
                         {0: 'NITA', 2: title.rstrip('.').upper()})
             with self.subTest(title=title, source=source):
                 self.assertEqual(expected, get_attribution_tag_evidence(
@@ -515,19 +520,20 @@ class SourceTagTests(unittest.TestCase):
             frozen, '“Go,” Nita said. “No,” she added afterwards, “I suppose.”',
             names))
 
-    def test_continuation_own_tag_period_is_required_only_by_the_own_tag_check(self):
-        # "No," Mrs. Bennet said. names A's own speaker (MRS BENNET), so the
-        # action-beat check alone would keep the inherited speaker. Only the
-        # own-tag check's period-stripping makes the quotation abstain, so
-        # removing that step fails here while the beat check stays intact.
+    def test_continuation_own_tag_period_title_resolves_direct_and_guard(self):
+        # "No," Mrs. Bennet said. names A's own speaker (MRS BENNET), and the
+        # direct read now resolves the period title too (#2386). The own-tag
+        # guard's period-stripping remains covered above for titles outside
+        # the identity vocabulary.
         frozen = [
             {'type': 'SPOKEN', 'text': 'Go,'},
             {'type': 'NARRATOR', 'text': 'Bennet said.'},
             {'type': 'SPOKEN', 'text': 'No,'},
         ]
-        self.assertEqual({0: 'MRS BENNET'}, get_attribution_tag_evidence(
-            frozen, '“Go,” Bennet said. “No,” Mrs. Bennet said.',
-            {'MRS BENNET'}))
+        self.assertEqual({0: 'MRS BENNET', 2: 'MRS BENNET'},
+                         get_attribution_tag_evidence(
+                             frozen, '“Go,” Bennet said. “No,” Mrs. Bennet said.',
+                             {'MRS BENNET'}))
         import pass_quality as pq
         self.assertEqual('Mrs Bennet',
                          pq._get_continuation_action_beat_subject(
