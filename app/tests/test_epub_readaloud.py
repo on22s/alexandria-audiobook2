@@ -731,6 +731,45 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
                     self._build(damaged)
 
+    def test_malformed_retained_declarations_are_not_normalized(self):
+        raw = _with_retained_pages(_make_source_epub(), 'utf-8')
+        body = (b'<!DOCTYPE html>\n'
+                b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Appendix.'
+                b'</p></body></html>')
+        start = b'<?xml version="1.0" encoding="'
+        declarations = (
+            ('invalid encoding syntax', start + b'utf 8"?>' + body),
+            ('NUL in encoding', start + b'utf\x00-8"?>' + body),
+            ('missing version', b'<?xml encoding="bad\xff" standalone="yes"?>' + body),
+            ('unrelated invalid byte', start + b'Unknown-Synthetic" extra="\xff"?>' + body),
+            ('malformed declaration with UTF-8 BOM',
+             b'\xef\xbb\xbf' + start + b'utf 8"?>' + body),
+            ('over the byte limit', start + b'X' * (
+                alignment.EPUB_XML_DECL_MAX_BYTES + 1 - len(start) - 3) + b'"?>' + body),
+        )
+        for case, payload in declarations:
+            with self.subTest(case=case):
+                malformed = _put_member(raw, 'OEBPS/aux.xhtml', payload)
+                with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
+                    self._build(malformed)
+        utf16 = (start + b'utf 16"?>' + body).decode('ascii').encode('utf-16')
+        with self.assertRaisesRegex(ValueError, 'EPUB resource is not well-formed'):
+            self._build(_put_member(raw, 'OEBPS/aux.xhtml', utf16))
+
+    def test_retained_declaration_at_the_read_limit_can_be_normalized(self):
+        raw = _with_retained_pages(_make_source_epub(), 'utf-8')
+        start = b'<?xml version="1.0"'
+        end = b'encoding="bogus"?>'
+        padding = b' ' * (alignment.EPUB_XML_DECL_MAX_BYTES - len(start) - len(end))
+        body = (b'<!DOCTYPE html>\n'
+                b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Caf\xc3\xa9.'
+                b'</p></body></html>')
+        raw = _put_member(raw, 'OEBPS/aux.xhtml', start + padding + end + body)
+        built, _ = self._build(raw)
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            self.assertEqual(start + padding + b'encoding="utf-8"?>' + body,
+                             archive.read('OEBPS/aux.xhtml'))
+
     def test_retained_literal_replacement_character_survives(self):
         raw = _with_retained_pages(_make_source_epub(), 'utf-8')
         auxiliary = _retained_page(encoding='utf-8', title='Appendix',

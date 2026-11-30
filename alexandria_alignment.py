@@ -356,27 +356,8 @@ def _find_epub_xml_declaration_span(prolog):
     return end + 2, False
 
 
-def get_epub_declared_encoding(raw):
-    """Return ``(name, present, unterminated)`` for an XML declaration's encoding.
-
-    ``present`` is True when the document carries an encoding declaration.
-    ``name`` is then the declaration text, or None when that text is not an
-    ASCII name. ``unterminated`` is True when a declaration starts but its
-    closing ``?>`` is not found within :data:`EPUB_XML_DECL_MAX_BYTES`: the
-    declaration is malformed and both consumers refuse it.
-
-    The declaration is read to its closing ``?>``, not a fixed 256/512-byte
-    window, because XML allows arbitrary whitespace before ``encoding=`` and
-    Expat honours the whole declaration. That is what closes the padded
-    ``punycode``/``idna``/``undefined`` escape. The prolog is decoded with the
-    encoding a BOM or UTF-16 byte signature selects, so a declaration Expat
-    would hand to Python is classified from the same bytes Expat reads; a
-    UTF-8 BOM is skipped. The declaration's extent is
-    :func:`_find_epub_xml_declaration_span`, shared with the strict fallback.
-    """
-    if not isinstance(raw, (bytes, bytearray)):
-        return None, False, False
-    raw = bytes(raw)
+def _read_epub_xml_declaration(raw):
+    """Read the declaration through its closing mark within the byte limit."""
     if raw.startswith(b'\xef\xbb\xbf'):
         head = raw[3:3 + EPUB_XML_DECL_MAX_BYTES].decode('latin-1')
     elif raw.startswith((b'\xff\xfe', b'\xfe\xff')):
@@ -388,14 +369,28 @@ def get_epub_declared_encoding(raw):
     else:
         head = raw[:EPUB_XML_DECL_MAX_BYTES].decode('latin-1')
     end, unterminated = _find_epub_xml_declaration_span(head)
-    if end is None:
-        if not unterminated:
-            return None, False, False
+    return (head[:end] if end is not None else None), unterminated
+
+
+def get_epub_declared_encoding(raw):
+    """Return ``(name, present, unterminated)`` for an XML declaration's encoding.
+
+    ``present`` is True when the document carries an encoding declaration.
+    ``name`` is then the declared encoding, or None for a non-ASCII name.
+    ``unterminated`` means the closing ``?>`` was not found within
+    :data:`EPUB_XML_DECL_MAX_BYTES`. The bounded reader honours a BOM or
+    UTF-16 byte signature and includes padding before the encoding attribute.
+    """
+    if not isinstance(raw, (bytes, bytearray)):
+        return None, False, False
+    declaration, unterminated = _read_epub_xml_declaration(bytes(raw))
+    if unterminated:
         # A declaration that needs more than the cap is malformed. Do not fall
         # through to Expat: it would read the unbounded declaration and hand an
         # unclassifiable codec to Python.
         return None, True, True
-    declaration = head[:end]
+    if declaration is None:
+        return None, False, False
     match = re.search(r'\bencoding\s*=\s*[\'"]([^\'"]+)[\'"]', declaration)
     if match is None:
         return None, False, False
@@ -405,6 +400,20 @@ def get_epub_declared_encoding(raw):
         # XML, which every reader already handles. It is still a declaration.
         return None, True, False
     return name, True, False
+
+
+def _check_retained_epub_xml_declaration(raw):
+    """Check the original declaration before normalizing its encoding."""
+    declaration, unterminated = _read_epub_xml_declaration(raw)
+    if unterminated:
+        raise ValueError('XML declaration does not end within the read limit')
+    if declaration is not None:
+        # An explicit parser encoding lets Expat check declaration grammar
+        # without needing to look up the declared codec.
+        try:
+            expat.ParserCreate('utf-8').Parse(declaration + '<root/>', True)
+        except expat.ExpatError as error:
+            raise ValueError('Malformed XML declaration') from error
 
 
 def _declared_multibyte_encoding_fits(raw: bytes, encoding: str) -> bool:
@@ -837,9 +846,9 @@ def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
     the document as **strict** UTF-8 and rewrites the declaration to match
     (#2368): a replacement character from the fallback would be narrated, so
     a real non-UTF-8 document with a broken declaration is refused by name
-    instead. The unusable declaration itself is metadata, so its bytes are
-    discarded before the strict body decode. Valid declared codecs never take
-    this path and stay byte-identical to ``origin/main``.
+    instead. The tolerant reader can discard invalid declaration bytes before
+    the strict body decode. Retained export verifies the original declaration
+    and requires the entire UTF-8 fallback to decode.
     """
     encoding, declared_usable = _decode_head_encoding(raw)
     # A BOM-less UTF-16 member that opens with XML whitespace has no BOM, no
@@ -870,6 +879,8 @@ def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
     try:
         text = raw.decode('utf-8-sig')
     except UnicodeDecodeError as error:
+        if errors == 'strict':
+            raise
         # The unusable declaration is metadata, not narration: discard it and
         # decode the document body strictly, so a non-ASCII name byte does not
         # by itself refuse an otherwise valid UTF-8 resource. The strip uses
@@ -911,6 +922,8 @@ def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
         data, resource, reading=reading)
     if refusal is not None:
         raise refusal
+    if errors == 'strict':
+        _check_retained_epub_xml_declaration(data)
     text, declared_usable, bomless_utf16 = _decode_epub_markup_text(
         data, resource=resource, partial=partial, reading=reading, errors=errors)
     if '\x00' in text:
@@ -967,8 +980,8 @@ def _read_epub_markup(raw: bytes, *, resource=None, errors='replace') -> tuple[s
 def decode_epub_markup(raw, *, resource=None, errors='replace'):
     """Decode an item's bytes for extraction, read-aloud and ``load_epub``.
 
-    A ``str`` item is returned unchanged. Retained export can request
-    ``errors='strict'`` to reject undecodable bytes under a usable codec.
+    A ``str`` item is returned unchanged. Retained export requests
+    ``errors='strict'`` to reject malformed declarations and undecodable bytes.
     Extraction and narrated chapters keep the default replacement behavior.
     When the declaration names an
     unusable codec the bytes are read as strict UTF-8 and the declaration is
