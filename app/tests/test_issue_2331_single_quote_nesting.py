@@ -2569,6 +2569,8 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             ("Anna added", "Run", " from the hall."),
             ("She continued", "Go", "\nfrom the gallery."),
             ("She continued", "Go", "\r\nfrom the gallery."),
+            ("Anna, Ben and Cara added", "The Odyssey", " and left."),
+            ("Anna, Ben, and Cara added", "Who Goes There?", "\r\nand left."),
             ("She repeated", "Run", " to the reading list committee."),
             ("She repeated", "Run", " to the reading list" + " " * 141 + "committee."),
         )
