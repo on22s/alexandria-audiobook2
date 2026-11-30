@@ -1392,7 +1392,11 @@ def _later_single_quote_role(text, opener, closer):
         tag_lead = f"{coordinated['subject']} {coordinated['report']}"
         prefix_tag = _LATER_SPEECH_TAG_PREFIX.fullmatch(tag_lead)
     continues_prose = _LATER_INLINE_PROSE.match(suffix)
-    sentence_break = content.endswith(".") and suffix.lstrip()[:1].isupper()
+    following = suffix.lstrip()
+    terminal_marks = (".", "?", "!")
+    sentence_break = ((content.endswith(terminal_marks) and following[:1].isupper())
+                      or (following.startswith(terminal_marks)
+                          and following[1:].lstrip()[:1].isupper()))
     if attached or not lead:
         suffix_tag = _LATER_SPEECH_TAG_SUFFIX.match(suffix)
         if suffix_tag:
@@ -1417,7 +1421,6 @@ def _later_single_quote_role(text, opener, closer):
             nominal_head and _LATER_PERSONAL_HEAD.search(nominal_head))
         subject_is_person = (personal_tag
                              or _later_tag_subject_is_person(prefix_tag, tag_lead))
-        other_subjects = ""
         if coordinated:
             other_subjects = coordinated["others"] or ""
             others = re.split(r",|[ \t]+and[ \t]+",
@@ -1434,11 +1437,9 @@ def _later_single_quote_role(text, opener, closer):
             if destination and (destination["punctuation"] or (
                     suffix_end == len(text) and not _PARAGRAPH_BREAK.search(suffix))):
                 return "NARRATOR"
-            # A conjoined action after a comma-separated subject list can
-            # follow either a quoted title or a spoken line. A new sentence
-            # after a period inside the quote keeps its existing speech rule.
-            if (other_subjects.startswith(",") and not sentence_break
-                    and _LATER_CONJOINED_PROSE.match(prose)):
+            # A conjoined action or a new sentence can follow a quoted title
+            # as readily as a spoken line. Neither settles an ambiguous verb.
+            if sentence_break or _LATER_CONJOINED_PROSE.match(prose):
                 return _LATER_ROLE_AMBIGUOUS
         if attached:
             return "SPOKEN"
