@@ -572,12 +572,13 @@ def _spine_document_media_type(archive_bytes, path):
 def _first_visible_body(root):
     """Return ``(saw_body, body)``: the first ``<body>`` with no hidden ancestor.
 
-    ``get_xhtml_segments`` uses the first ``<body>`` in document order as the
-    segment root. A body inside a hidden ancestor must not become that root,
-    or its hidden text would be narrated; skip it and use the next visible
-    body. The shared predicate (:func:`_is_hidden_element`, the same one every
-    other read-aloud walk uses) decides hidden on the element itself and on
-    each ancestor, Rule 15.
+    ``get_xhtml_segments`` segments the whole document so that every visible
+    body and the flow content around it are narrated in document order. This
+    probe still answers whether a visible body exists at all: a body inside a
+    hidden ancestor must not count, or its hidden text would be narrated. The
+    shared predicate (:func:`_is_hidden_element`, the same one every other
+    read-aloud walk uses) decides hidden on the element itself and on each
+    ancestor, Rule 15.
 
     ``saw_body`` distinguishes "this document has no ``<body>``" (segment the
     root, as ``origin/main`` did) from "bodies exist but all are hidden"
@@ -600,6 +601,10 @@ def _first_visible_body(root):
 def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML_BYTES,
                        *, media_type=None, declared_paths=None, package_path=None):
     """Return (root_element, segments[{fragment, text}]) for one spine file.
+
+    The walk starts at the parsed document root, so every visible ``<body>``
+    and any visible flow elements beside the bodies are returned in document
+    order. ``head``, ``script``, ``style`` and hidden subtrees are skipped.
 
     Hidden handling is scoped by the one shared predicate
     (:func:`alexandria_alignment.html_hidden_handling_applies`): it applies
@@ -684,7 +689,13 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         # Bodies exist, but every one sits inside a hidden subtree. There is
         # no visible segment root, so there is nothing to narrate.
         return root, [], ""
-    start = body if body is not None else root
+    # Segment from the document root, not from the first body. Well-formed
+    # XML may carry more than one visible <body>, and flow elements beside
+    # them; extraction narrates all of it in document order. The probe above
+    # only gates whether any body may be segmented, so walking the root keeps
+    # later bodies and flow before/after the first body instead of dropping
+    # them (a browser renders them too).
+    start = root
     segments = []
 
     def _emit(el):
@@ -697,7 +708,15 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         tag = _local(el.tag)
         if tag in _EXCLUDE or tag == 'head' or _is_hidden_element(el):
             return
-        if tag in _BLOCK or tag in _CONTAINER or tag == 'html':
+        if tag == 'html':
+            # <html> itself is not a segment: its direct text would include
+            # the omitted <head>, and a segment must name an element the
+            # builder can anchor. Recurse into its children (head is skipped
+            # by the guard above) to keep document order.
+            for child in el:
+                _process(child)
+            return
+        if tag in _BLOCK or tag in _CONTAINER:
             if _has_direct_text(el):
                 _emit(el)
                 return
