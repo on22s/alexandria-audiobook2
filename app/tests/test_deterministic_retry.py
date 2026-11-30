@@ -534,7 +534,7 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
         self.assertEqual(0.0, secondary["temperature"])
 
     def test_api_error_recovery_record_reports_the_effective_temperature(self):
-        """The dispatched-request block in an API-error attempt is a log too.
+        """A provider error records the temperature of the request it received.
 
         It must name the temperature the provider received, not the generation
         parameter that a custom body overrides, and it must say "omitted" when
@@ -579,6 +579,22 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
                                  attempts[0]["request"]["temperature"])
                 self.assertEqual(extra["temperature"],
                                  attempts[0]["request"]["extra_body"]["temperature"])
+
+    def test_context_refusal_reports_an_unprepared_temperature(self):
+        client = self._wire_client([self.GOOD])
+        params = generate_script.LLMGenParams(
+            temperature=0.7, max_tokens=256, context_length=64)
+        attempts = []
+        result = generate_script.call_llm_for_entries(
+            client, "qwen3-14b", "sys", "word " * 500, params,
+            max_retries=0, log_name="retry.log", label="ATTRIBUTE",
+            validate_entries=self._passed, attempt_observer=attempts.append)
+        self.assertEqual([], result)
+        self.assertEqual([], client.calls)
+        self.assertEqual(1, len(attempts))
+        self.assertEqual("context_budget", attempts[0]["error_category"])
+        self.assertEqual("unprepared", attempts[0]["effective_temperature"])
+        self.assertEqual("unprepared", attempts[0]["request"]["temperature"])
 
     def test_reasoning_effort_none_keeps_the_guard(self):
         """Explicit effort none is the adapter's documented exception: the

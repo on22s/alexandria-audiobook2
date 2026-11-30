@@ -1,5 +1,5 @@
 """Pure script/chunk boundary checks for the reversible scope planner."""
-from project import (group_into_chunks, get_chunk_grouping_profiles,
+from project import (find_stored_chunk_grouping, group_into_chunks,
                      NARRATOR_GENERATION_FIELDS, CHUNK_POLICY_KEY)
 from literal_policy import SCRIPT_POLICY_KEY, get_literal_policy, ensure_literal_chunks
 
@@ -33,16 +33,12 @@ def get_scope_partition(script, chunks, start_entry):
             ensure_literal_chunks(chunks, literal_policy)
     except ValueError as error:
         raise ValueError('Saved chunks no longer match the script grouping.') from error
-    grouped = None
-    for profile in get_chunk_grouping_profiles():
-        candidate = group_into_chunks(script, include_source_indices=True,
-                                      **profile)
-        if (len(candidate) == len(chunks) and all(
-                authored(a, literal=literal_policy is None) ==
-                authored(b, literal=literal_policy is None)
-                for a, b in zip(candidate, chunks))):
-            grouped = candidate
-            break
+    def is_stored_layout(candidate, stored):
+        return (len(candidate) == len(stored) and all(
+            authored(a, literal=literal_policy is None) ==
+            authored(b, literal=literal_policy is None)
+            for a, b in zip(candidate, stored)))
+    profile, grouped = find_stored_chunk_grouping(script, chunks, is_stored_layout)
     if grouped is None:
         raise ValueError('Saved chunks no longer match the script grouping.')
     retained = []

@@ -95,7 +95,9 @@ def get_llm_request_log_metadata(request_id, model_name, params, requested_max,
     """Project prepared arguments/state; never inspect client credentials.
 
     Provider wrappers can still add defaults, intersect budgets or adapt these
-    arguments. Unknown options are explicitly omitted, not treated as captured.
+    arguments. This snapshot keeps the typed sampling inputs. The log headline
+    reports the effective temperature for the selected provider.
+    Unknown options are explicitly omitted, not treated as captured.
     """
     options = {}
     for key in ('top_k', 'min_p', 'banned_tokens', 'reasoning_effort', 'seed'):
@@ -1691,9 +1693,10 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                                   "http_status": error_details["status_code"],
                                   "retryable": error_details["retryable"],
                                   "next_retry_seconds": retry_delay,
-                                  # The dispatched request: temperature is the
-                                  # effective wire value, not the generation
-                                  # parameter that extra_body may override.
+                                  # Diagnostic snapshot of the attempt. A
+                                  # numeric temperature reflects the prepared
+                                  # request. Labels are diagnostic only, and
+                                  # "unprepared" means planning did not finish.
                                   "request": {
                                       "model": model_name,
                                       "system_prompt": sys_prompt,
