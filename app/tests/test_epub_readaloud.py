@@ -791,6 +791,63 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
             self.assertEqual(start + padding + b'encoding="utf-8"?>' + body,
                              archive.read('OEBPS/aux.xhtml'))
 
+    def test_retained_declarations_conflicting_with_byte_encoding_keep_refusal(self):
+        raw = _with_retained_pages(_make_source_epub(), 'utf-8')
+        for member in ('OEBPS/aux.xhtml', 'OEBPS/nav.xhtml'):
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                page = archive.read(member).decode('utf-8')
+            for actual, bom, declared in (
+                    ('utf-8', b'', 'UTF-16'),
+                    ('utf-8', codecs.BOM_UTF8, 'UTF-16'),
+                    ('utf-16-le', codecs.BOM_UTF16_LE, 'UTF-8'),
+                    ('utf-16-be', codecs.BOM_UTF16_BE, 'UTF-8'),
+                    ('utf-16-le', codecs.BOM_UTF16_LE, 'UTF-16BE'),
+                    ('utf-16-be', codecs.BOM_UTF16_BE, 'UTF-16LE'),
+                    ('utf-16-le', b'', 'UTF-16BE'),
+                    ('utf-16-be', b'', 'UTF-16LE')):
+                with self.subTest(member=member, actual=actual, bom=bom, declared=declared):
+                    refusal = ('Built EPUB XHTML is malformed' if actual == 'utf-8'
+                               else 'EPUB resource is not well-formed')
+                    payload = bom + page.replace(
+                        'encoding="utf-8"', f'encoding="{declared}"', 1).encode(actual)
+                    with self.assertRaisesRegex(ValueError, refusal):
+                        self._build(_put_member(raw, member, payload))
+
+    def test_retained_transport_normalization_preserves_original_decoding(self):
+        raw = _with_retained_pages(_make_source_epub(), 'utf-8')
+        control, _ = self._build(raw)
+        for member in ('OEBPS/aux.xhtml', 'OEBPS/nav.xhtml'):
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                original = archive.read(member).decode('utf-8')
+            with zipfile.ZipFile(io.BytesIO(control)) as archive:
+                expected = archive.read(member)
+            for actual, bom, declared in (
+                    ('utf-8', codecs.BOM_UTF8, 'UTF-8'),
+                    ('utf-8', codecs.BOM_UTF8, 'bogus'),
+                    ('utf-16-le', codecs.BOM_UTF16_LE, 'UTF-16'),
+                    ('utf-16-be', codecs.BOM_UTF16_BE, 'UTF-16'),
+                    ('utf-16-le', b'', 'UTF-16LE'),
+                    ('utf-16-be', b'', 'UTF-16BE')):
+                with self.subTest(member=member, actual=actual, bom=bom, declared=declared):
+                    page = original.replace(
+                        'encoding="utf-8"', f'encoding="{declared}"', 1)
+                    built, _ = self._build(_put_member(raw, member, bom + page.encode(actual)))
+                    with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                        self.assertEqual(expected, archive.read(member))
+
+            # The old validator honors some single-byte declarations over a
+            # UTF-8 BOM. Preserve their original bytes and parser behavior.
+            body = ('<nav epub:type="toc"><ol><li><a href="ch1.xhtml">Open</a>'
+                    '</li></ol></nav>' if member.endswith('/nav.xhtml') else '<p>Appendix</p>')
+            payload = codecs.BOM_UTF8 + _retained_page(
+                encoding='utf-8', title='Café', body=body, with_ops=True
+            ).replace(b'utf-8', b'windows-1252', 1).replace(
+                b'?>', b'?>\n<!DOCTYPE html>', 1)
+            with self.subTest(member=member, declared='windows-1252'):
+                built, _ = self._build(_put_member(raw, member, payload))
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    self.assertEqual(payload, archive.read(member))
+
     def test_retained_literal_replacement_character_survives(self):
         raw = _with_retained_pages(_make_source_epub(), 'utf-8')
         auxiliary = _retained_page(encoding='utf-8', title='Appendix',
