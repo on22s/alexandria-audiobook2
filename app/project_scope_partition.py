@@ -1,5 +1,6 @@
 """Pure script/chunk boundary checks for the reversible scope planner."""
-from project import group_into_chunks, NARRATOR_GENERATION_FIELDS, CHUNK_POLICY_KEY
+from project import (group_into_chunks, get_chunk_grouping_profiles,
+                     NARRATOR_GENERATION_FIELDS, CHUNK_POLICY_KEY)
 from literal_policy import SCRIPT_POLICY_KEY, get_literal_policy, ensure_literal_chunks
 
 
@@ -22,7 +23,6 @@ def get_scope_partition(script, chunks, start_entry):
             or any(not isinstance(uid, str) or not uid for uid in uids)
             or len(set(uids)) != len(uids)):
         raise ValueError('Saved chunks require unambiguous IDs and UIDs.')
-    grouped = group_into_chunks(script, include_source_indices=True)
     fields = ('speaker', 'text', 'instruct', 'pause_after', 'chapter_origin',
               *NARRATOR_GENERATION_FIELDS, CHUNK_POLICY_KEY)
     def authored(row, *, literal=True):
@@ -33,8 +33,17 @@ def get_scope_partition(script, chunks, start_entry):
             ensure_literal_chunks(chunks, literal_policy)
     except ValueError as error:
         raise ValueError('Saved chunks no longer match the script grouping.') from error
-    if len(grouped) != len(chunks) or any(authored(a, literal=literal_policy is None) !=
-            authored(b, literal=literal_policy is None) for a, b in zip(grouped, chunks)):
+    grouped = None
+    for profile in get_chunk_grouping_profiles():
+        candidate = group_into_chunks(script, include_source_indices=True,
+                                      **profile)
+        if (len(candidate) == len(chunks) and all(
+                authored(a, literal=literal_policy is None) ==
+                authored(b, literal=literal_policy is None)
+                for a, b in zip(candidate, chunks))):
+            grouped = candidate
+            break
+    if grouped is None:
         raise ValueError('Saved chunks no longer match the script grouping.')
     retained = []
     for index, row in enumerate(grouped):
@@ -50,7 +59,8 @@ def get_scope_partition(script, chunks, start_entry):
     # copy the full-book word proof onto a shorter script or invent a new one.
     suffix_script = [{key: value for key, value in row.items() if key != SCRIPT_POLICY_KEY}
                      for row in script[start_entry:]]
-    suffix = group_into_chunks(suffix_script, include_source_indices=True)
+    suffix = group_into_chunks(suffix_script, include_source_indices=True,
+                               **profile)
     old_suffix = grouped[retained[0]:]
     if (len(suffix) != len(old_suffix) or any(authored(a, literal=False) != authored(b, literal=False) for a, b in zip(suffix, old_suffix))
             or any(a['source_entry_indices'] != [i - start_entry for i in b['source_entry_indices']]
