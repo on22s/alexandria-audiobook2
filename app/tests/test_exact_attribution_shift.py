@@ -208,6 +208,62 @@ class ExactShiftTests(unittest.TestCase):
                     self.assertEqual([expected, 'NARRATOR'],
                                      [row['speaker'] for row in result])
 
+    def test_ambiguous_accent_fold_keeps_source_attested_spelling(self):
+        cases = (
+            ([{'name': 'JOSE'}, {'name': 'ANNA', 'aliases': ['MR. JOSE']}, {'name': 'BOB'}],
+             'BOB'),
+            ([{'name': 'JOSE'}, {'name': 'JO-SE'}, {'name': 'ANNA'}], 'ANNA'),
+        )
+        for cast_rows, unrelated in cases:
+            cast = tp.get_cast_from_data(cast_rows)
+            frozen = [FROZEN[0], {**FROZEN[1], 'text': 'said José.'}]
+            source = '“Yes,” said José.'
+            reply = [{'n': 0, 'speaker': unrelated}, {'n': 1, 'speaker': 'NARRATOR'}]
+            with self.subTest(cast=cast_rows):
+                self.assertEqual({0: 'JOSÉ'}, pq.get_attribution_tag_evidence(
+                    frozen, source, cast['known_names'], cast['alias_to_name']))
+                for exact_shift in (False, True):
+                    with self.subTest(repair_exact_shift=exact_shift):
+                        attempts = []
+                        with self.assertRaises(tp.PassExhausted):
+                            self.batch([reply], frozen=frozen, source=source,
+                                       roster=list(cast['names']), cast=cast,
+                                       repair_exact_shift=exact_shift, attempts=attempts)
+                        self.assertEqual(['speaker_contradicts_source_tag'],
+                                         attempts[0]['failure_codes'])
+                self.assertEqual({}, pq.get_attribution_tag_evidence(
+                    frozen, '“Yes,” said Jose.', cast['known_names'], cast['alias_to_name']))
+
+    def test_folded_dotted_alias_checks_canonical_title_before_shift(self):
+        cases = (
+            ('Mr. Jose', 'MRS. ANNA', False),
+            ('Mr. José', 'MRS. ANNA', True),
+            ('Mr. Jose', 'MR. ANNA', True),
+        )
+        for tag, canonical, repairs in cases:
+            with self.subTest(tag=tag, canonical=canonical):
+                cast = tp.get_cast_from_data(
+                    [{'name': canonical, 'aliases': ['MR. JOSÉ']}, {'name': 'BOB'}])
+                frozen = [FROZEN[0], {**FROZEN[1], 'text': f'said {tag}.'}]
+                source = f'“Yes,” said {tag}.'
+                shift = [{'n': 0, 'speaker': 'NARRATOR'}, {'n': 1, 'speaker': canonical}]
+                if repairs:
+                    result, _, _ = self.batch(
+                        [shift], frozen=frozen, source=source,
+                        roster=list(cast['names']), cast=cast)
+                    self.assertEqual([canonical, 'NARRATOR'],
+                                     [row['speaker'] for row in result])
+                else:
+                    with self.assertRaises(tp.PassExhausted):
+                        self.batch([shift], frozen=frozen, source=source,
+                                   roster=list(cast['names']), cast=cast)
+                    reply = [{'n': 0, 'speaker': 'BOB'}, {'n': 1, 'speaker': 'NARRATOR'}]
+                    result, _, _ = self.batch(
+                        [reply], frozen=frozen, source=source,
+                        roster=list(cast['names']), cast=cast, repair_exact_shift=False)
+                    self.assertEqual(['BOB', 'NARRATOR'],
+                                     [row['speaker'] for row in result])
+
     def test_silent_only_tag_speaker_abstains_through_the_shared_rule(self):
         # N1: the response-side emptiness check is the shared speaker rule,
         # not a local .strip(). Every silent-only label reaches it and abstains.
