@@ -71,14 +71,16 @@ class FuzzCorpusArgvTests(unittest.TestCase):
         self.assertIn("is empty; adding checked-in synthetic seeds", err)
 
     def test_explicit_populated_corpus_is_left_alone(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            corpus = Path(scratch) / "corpus"
-            corpus.mkdir()
-            (corpus / "input.bin").write_bytes(b"seed")
-            argv, err = build([str(corpus)])
-        self.assertIn(str(corpus), argv)
-        self.assertNotIn(str(SEED_DIR), argv)
-        self.assertNotIn("aa2-fuzz:", err)
+        for relative in ("input.bin", "nested/input.bin"):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as scratch:
+                corpus = Path(scratch) / "corpus"
+                input_path = corpus / relative
+                input_path.parent.mkdir(parents=True)
+                input_path.write_bytes(b"seed")
+                argv, err = build([str(corpus)])
+                self.assertIn(str(corpus), argv)
+                self.assertNotIn(str(SEED_DIR), argv)
+                self.assertNotIn("aa2-fuzz:", err)
 
     def test_replay_file_does_not_gain_a_corpus(self):
         with tempfile.TemporaryDirectory() as scratch:
