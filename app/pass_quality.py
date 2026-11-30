@@ -1968,8 +1968,8 @@ def _is_single_letter_uncased_name(text):
                     if unicodedata.category(ch).startswith("L")) == 1)
 
 
-def _count_uncased_occurrences(name, source_text):
-    """Literal occurrences of an uncased name, with the script heuristics.
+def _count_uncased_occurrences(name, source_text, *, flexible_whitespace=False):
+    """Count occurrences of an uncased name with the script heuristics.
 
     KNOWN RESIDUALS, pinned by tests.test_unattested_speakers so that changing
     these heuristics is deliberate:
@@ -1985,13 +1985,16 @@ def _count_uncased_occurrences(name, source_text):
       - Vocalized Arabic/Hebrew (harakat/niqqud) is not normalised, so those
         spellings count 0.
     """
+    pattern = (r"\s+".join(map(re.escape, name.split())) if flexible_whitespace
+               else re.escape(name))
+    matches = re.finditer(pattern, source_text)
     if _UNSPACED_SCRIPT_RE.search(name):
-        return sum(1 for _ in re.finditer(re.escape(name), source_text))
+        return sum(1 for _ in matches)
     arabic = bool(_ARABIC_CHAR_RE.match(name))
     hebrew = bool(_HEBREW_CHAR_RE.match(name))
     hangul = bool(_HANGUL_CHAR_RE.search(name))
     count = 0
-    for found in re.finditer(re.escape(name), source_text):
+    for found in matches:
         start, end = found.start(), found.end()
         if start > 0 and _is_word_char(source_text[start - 1]):
             prefix_re = _ARABIC_PREFIX_RE if arabic else (_HEBREW_PREFIX_RE if hebrew else None)
@@ -2008,6 +2011,26 @@ def _count_uncased_occurrences(name, source_text):
                 continue
         count += 1
     return count
+
+
+def get_uncased_name_attestation_verdict(name, source_text, min_attestations,
+                                         *, flexible_whitespace=False):
+    """Assess normalized uncased names, or return None for other names.
+
+    Narrator admission allows runs of whitespace between name parts to match.
+    This leaves the roster and Pass 2 matchers on literal spacing.
+    """
+    if not _is_uncased_letter_name(name):
+        return None
+    count = _count_uncased_occurrences(
+        name, source_text, flexible_whitespace=flexible_whitespace)
+    if not count:
+        return NAME_ATTESTATION_UNATTESTED
+    if _is_single_letter_uncased_name(name):
+        return NAME_ATTESTATION_UNVERIFIABLE
+    threshold = max(UNCASED_MIN_NAME_ATTESTATIONS, min_attestations)
+    return (NAME_ATTESTATION_ATTESTED if count >= threshold
+            else NAME_ATTESTATION_UNVERIFIABLE)
 
 
 def get_name_attestation_verdict(name, source_text, min_attestations=MIN_NAME_ATTESTATIONS):
@@ -2045,18 +2068,10 @@ def get_name_attestation_verdict(name, source_text, min_attestations=MIN_NAME_AT
         # (#2316). Without this it skipped every check and could be stored as a
         # SPOKEN speaker that folded to "". An actually empty name stays a no-op.
         return NAME_ATTESTATION_UNATTESTED
-    if _is_uncased_letter_name(name):
-        count = _count_uncased_occurrences(name, source_text)
-        if count == 0:
-            return NAME_ATTESTATION_UNATTESTED
-        if _is_single_letter_uncased_name(name):
-            # A single letter is never attested by counting (see docstring).
-            # At most "unverifiable": the output gate accepts it, the roster
-            # refuses it. A supplied cast is handled before this gate.
-            return NAME_ATTESTATION_UNVERIFIABLE
-        threshold = max(UNCASED_MIN_NAME_ATTESTATIONS, min_attestations)
-        return (NAME_ATTESTATION_ATTESTED if count >= threshold
-                else NAME_ATTESTATION_UNVERIFIABLE)
+    uncased_verdict = get_uncased_name_attestation_verdict(
+        name, source_text, min_attestations)
+    if uncased_verdict is not None:
+        return uncased_verdict
     # Reporting verbs after a pronoun ("He said") are not personal-name
     # evidence. Explicit cast names are handled by the caller before this gate.
     if name.casefold().strip(".?!…") in _NON_PERSON_NAME_WORDS:
