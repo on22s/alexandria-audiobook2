@@ -10,7 +10,7 @@ import re
 import unicodedata
 
 from recall_core import tokens, ngrams, counter_recall
-from qwen_align import DOTTED_TITLE_PREFIXES
+from qwen_align import DOTTED_TITLE_PREFIXES, split_sentences
 from review_script import normalize_text
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters,
@@ -1376,14 +1376,14 @@ def _later_single_quote_role(text, opener, closer):
     """
     if text[opener] not in _SINGLE_QUOTE_OPEN_CLOSE:
         return None
-    prefix = text[max(0, opener - 160):opener]
+    prefix = _LATER_HORIZONTAL_SPACE.sub(" ", text[max(0, opener - 160):opener])
     suffix_end = min(closer + 161, len(text))
-    suffix = text[closer + 1:suffix_end]
+    suffix = _LATER_HORIZONTAL_SPACE.sub(" ", text[closer + 1:suffix_end])
     paragraph = _PARAGRAPH_BREAK.split(prefix)[-1]
     lead = _LATER_TAG_CLAUSE_BREAK.split(
         _CONTINUATION_LINE_WRAP.sub(" ", paragraph))[-1].strip()
     content = text[opener + 1:closer].rstrip()
-    prose = _fold_continuation_line_wraps(suffix).replace("\u00a0", " ")
+    prose = _fold_continuation_line_wraps(suffix)
     at_end = suffix_end == len(text) or bool(_PARAGRAPH_BREAK.search(suffix))
     separator = prose.lstrip()[:1]
     attached = content.endswith((",", "?", "!")) or separator == ","
@@ -1400,9 +1400,9 @@ def _later_single_quote_role(text, opener, closer):
                   if attached or separator in ("–", "—") or not lead else None)
     parenthetical_tail = ""
     if suffix_tag:
-        after_tag = _later_reporting_tail(prose[suffix_tag.end():])
-        if not (at_end if not after_tag else after_tag[0] in ",.!?:;–—"
-                or _LATER_UTTERANCE_ACTION.match(after_tag)):
+        tail = prose[suffix_tag.end():]
+        after_tag = _later_reporting_tail(tail)
+        if not _later_reporting_clause_complete(tail, after_tag, at_end, ",.!?:;–—"):
             suffix_tag = None
         elif separator in (",", "–", "—") and after_tag.startswith(separator):
             parenthetical_tail = after_tag[1:]
@@ -1414,8 +1414,7 @@ def _later_single_quote_role(text, opener, closer):
             return "NARRATOR"
         utterance_tail = _later_reporting_tail(prose)
         if (_later_tag_subject_is_person(prefix_tag, tag_lead)
-                and (at_end if not utterance_tail else utterance_tail[0] in ".!?"
-                     or _LATER_UTTERANCE_ACTION.match(utterance_tail))):
+                and _later_reporting_clause_complete(prose, utterance_tail, at_end, ".!?")):
             return "SPOKEN"
         # In "She said the word 'Stop' was banned", the quote is the
         # subject of a reported clause. The prefix alone cannot settle it.
@@ -1468,6 +1467,8 @@ def _later_single_quote_role(text, opener, closer):
                 or _LATER_TAG_TRAILING_MODIFIER.match(prose))):
             return "SPOKEN"
         return "NARRATOR" if _LATER_INLINE_PROSE.match(suffix) else "SPOKEN"
+    if _LATER_UNCERTAIN_UTTERANCE_LEAD.search(lead):
+        return _LATER_ROLE_AMBIGUOUS
     continues_prose = _LATER_INLINE_PROSE.match(suffix)
     if (_LATER_REFERENCE_PREPOSITION.search(lead)
             or _get_quote_role(prefix, content, suffix)
@@ -1478,13 +1479,39 @@ def _later_single_quote_role(text, opener, closer):
 
 def _later_reporting_tail(tail):
     """Return the rest of a clause after supported reporting modifiers."""
-    adverb = _LATER_TAG_TRAILING_ADVERB.match(tail)
-    if adverb:
-        tail = tail[adverb.end():]
+    for index in range(2):
+        # "Then left" is a continuation clause. A lone "then" can
+        # still modify the reporting verb.
+        if _LATER_UTTERANCE_ACTION.match(tail.lstrip()):
+            break
+        join = _LATER_ADVERB_JOIN.match(tail) if index else None
+        modifier = tail[join.end():] if join else tail
+        adverb = _LATER_TAG_TRAILING_ADVERB.match(modifier)
+        if not adverb:
+            break
+        tail = modifier[adverb.end():]
     direction = _LATER_UTTERANCE_DIRECTION.match(tail)
     if direction:
         tail = tail[direction.end():]
     return tail.lstrip()
+
+
+def _later_reporting_clause_complete(tail, remainder, at_end, punctuation):
+    """Check the boundary after a reporting phrase in the original tail."""
+    action = _LATER_UTTERANCE_ACTION.match(remainder)
+    if action:
+        remainder = remainder[action.end():].lstrip()
+    if not remainder:
+        return at_end
+    if remainder[0] != ".":
+        return remainder[0] in punctuation
+    if remainder.startswith(".."):
+        return False
+    # Sentence ranges use the original token around the period. A
+    # period left over inside U.S. or v2.1 gives no boundary evidence.
+    end = len(tail) - len(remainder) + 1
+    return at_end if end == len(tail) else any(
+        stop == end for _, stop in split_sentences(tail))
 
 
 def _attribution_marks(source_text, adopted_spans, unadopted_spans):
@@ -3089,6 +3116,7 @@ _LATER_TAG_PERSON = (
     rf"(?-i:(?=[A-Z]){_TAG_WORD}(?:[ \t]+(?=[A-Z]){_TAG_WORD}){{0,3}}))"
 )
 _LATER_TAG_SUBJECT = rf"(?:{_LATER_TAG_PERSON}|{_CONTINUATION_LONG_SUBJECT})"
+_LATER_HORIZONTAL_SPACE = re.compile(r"[^\S\r\n]")
 _LATER_TAG_CLAUSE_BREAK = re.compile(r"[.!?…][ \t]+")
 _LATER_CONJUNCTION = r"(?:and|but|or|then)\b"
 _LATER_INLINE_PROSE = re.compile(rf"^[ \t]+(?!{_LATER_CONJUNCTION})[^\W\d_]", re.IGNORECASE)
@@ -3142,15 +3170,17 @@ _LATER_DEGREE_ALT = (
     r"(?:very|rather|quite|too|so|most|almost|more|less|somewhat|"
     r"extremely|really|awfully|terribly|fairly|pretty)"
 )
+_LATER_GRADED_ADVERB = rf"(?:(?:{_LATER_DEGREE_ALT})[ \t]+){{0,2}}{_TAG_ADVERB}"
 _LATER_TAG_TRAILING_ADVERB = re.compile(
     rf"^[ \t]+(?:"
-    rf"(?:(?:{_LATER_DEGREE_ALT})[ \t]+){{0,2}}{_TAG_ADVERB}"
+    rf"{_LATER_GRADED_ADVERB}"
     rf"|{_LATER_DEGREE_ALT}[ \t]+"
     r"(?:often|always|soon|later|again|once|twice|first|much|many)"
     r"|(?:more|less|so|too|as)[ \t]+(?:than[ \t]+)?"
     r"(?:once|twice|many|much|often|times|long)"
     r"|again|once|twice|first|soon|later|now|then|here|there|often|always"
     r")\b", re.IGNORECASE)
+_LATER_ADVERB_JOIN = re.compile(r"^[ \t]+and(?=[ \t])", re.IGNORECASE)
 _LATER_READING_LIST_DESTINATION = re.compile(
     r"^[ \t]+(?:to|into|onto)[ \t]+(?:an?|the|my|your|his|her|its|our|their)"
     r"[ \t]+reading[ \t]+list[ \t]*(?:(?P<punctuation>[,.!?;:])|\Z)",
@@ -3164,22 +3194,30 @@ _LATER_TAG_OPENER = re.compile(
 _LATER_TAG_OBJECT = rf"(?:{_CONTINUATION_LONG_SUBJECT}|{_TAG_OBJECT})"
 _LATER_TAG_RECIPIENT = rf"(?:[ \t]+to[ \t]+{_LATER_TAG_OBJECT})?"
 _LATER_TOLD_TAG = rf"(?:told|tells)[ \t]+{_LATER_TAG_OBJECT}"
+_LATER_UTTERANCE_OBJECT = r"(?:words?|phrase|password|line|title)"
 _LATER_UTTERANCE_TAG = (
-    rf"(?:(?:{_REPORTING_VERBS}|says|spoke|speaks|utter(?:ed|s)|"
+    rf"(?:(?:(?:called|calls|cried|shouted|yelled)[ \t]+out|"
+    rf"{_REPORTING_VERBS}|says|spoke|speaks|utter(?:ed|s)|"
     r"whispers|murmurs|shouts|yell(?:ed|s)|scream(?:ed|s)|exclaims|repeat(?:ed|s))"
-    r"[ \t]+(?:the|these|those)[ \t]+"
-    r"(?:(?:final|exact|last|first|next|same|following)[ \t]+)?"
-    r"(?:words?|phrase|password|line|title)"
+    r"[ \t]+(?:(?:the|these|those|a)[ \t]+)?"
+    r"(?:(?:final|exact|last|first|next|same|following|few|several|"
+    r"one|two|three|four|five|six|seven|eight|nine|ten|\d+)[ \t]+){0,2}"
+    rf"{_LATER_UTTERANCE_OBJECT}"
     r"|(?:read|reads)[ \t]+(?:the|these|those)[ \t]+"
     r"(?:title|words?|phrase|line)[ \t]+aloud)")
+_LATER_UNCERTAIN_UTTERANCE_LEAD = re.compile(
+    rf"\b{_LATER_SPEECH_VERBS}\b(?:[ \t]+{_TAG_WORD}){{0,6}}"
+    rf"[ \t]+{_LATER_UTTERANCE_OBJECT}[ \t]*[,;:\u2014\u2013-]?\Z",
+    re.IGNORECASE)
 _LATER_CATALOG_ACTION_ALT = r"(?:entered|recorded|listed|catalogu?ed|wrote|filed|transcribed)"
 _LATER_CATALOG_ACTION = re.compile(rf"\b{_LATER_CATALOG_ACTION_ALT}\Z", re.IGNORECASE)
 _LATER_CATALOG_TITLE_LEAD = re.compile(
     rf"\b{_LATER_CATALOG_ACTION_ALT}[ \t]+(?:the|a|an|its|his|her|their)[ \t]+"
     r"(?:book[ \t]+)?title(?:[ \t]+as)?(?:[ \t]*[,:])?\Z", re.IGNORECASE)
 _LATER_NAMED_WORK_LEAD = re.compile(
-    r"\b(?:book|novel|story|work|play|poem|film|song|chapter)"
-    r"(?:[ \t]+(?:is|was|had[ \t]+been))?[ \t]+(?:called|named|titled)"
+    r"\b(?:book|booklet|novel|story|work|play|poem|film|song|chapter|project)"
+    rf"(?:[ \t]+(?:is|was|had[ \t]+been))?"
+    rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]+(?:called|named|titled|entitled)"
     r"(?:[ \t]*[,:])?\Z", re.IGNORECASE)
 _LATER_CATALOG_LOCATION = re.compile(
     r"^[ \t]*(?:in|into|under)[ \t]+(?:the|a|an|his|her|their)[ \t]+"
@@ -3204,10 +3242,9 @@ _LATER_SPEECH_TAG_PREFIX = re.compile(
     rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]*(?P<separator>[,;:\u2014\u2013-])?", re.IGNORECASE)
 _LATER_SPEECH_TAG_SUFFIX = re.compile(
     rf"^[ \t]*(?:[,;–—][ \t]*)?(?:"
-    rf"{_LATER_TAG_SUBJECT}(?:[ \t]+{_TAG_ADVERB})?[ \t]+"
+    rf"{_LATER_TAG_SUBJECT}(?:[ \t]+{_LATER_GRADED_ADVERB})?[ \t]+"
     rf"(?:{_LATER_SPEECH_VERBS}\b|{_LATER_TOLD_TAG}\b)|"
-    rf"{_LATER_SPEECH_VERBS}[ \t]+{_LATER_TAG_SUBJECT}"
-    rf"(?:[ \t]+{_TAG_ADVERB})?(?=[ \t]*[,.!?:;]|[ \t]*$))", re.IGNORECASE)
+    rf"{_LATER_SPEECH_VERBS}[ \t]+{_LATER_TAG_SUBJECT}\b)", re.IGNORECASE)
 # Directional speech complements may take a recipient, a destination, or
 # an infinitive of purpose. A complete phrase must end at a clause boundary.
 _LATER_UTTERANCE_DIRECTION = re.compile(
@@ -3215,20 +3252,30 @@ _LATER_UTTERANCE_DIRECTION = re.compile(
     r"(?:(?:the|a|an|my|your|his|her|our|their)[ \t]+"
     r"(?:(?:waiting|nearby|nearest|young|old|other|whole|entire|"
     r"assembled|silent|dark)[ \t]+){0,2}[\w'-]+\b"
-    r"|me\b|you\b|him\b|her\b|them\b|us\b)"
-    r"|to[ \t]+(?:warn|tell|ask|stop|call)[ \t]+(?:me|you|him|her|them|us)\b)",
+    r"|me\b|you\b|him\b|her\b|them\b|us\b"
+    r"|(?-i:[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){0,2})\b)"
+    r"|to[ \t]+(?:warn|tell|ask|stop|call)[ \t]+(?:me|you|him|her|them|us)\b"
+    r"|to[ \t]+get[ \t]+(?:my|your|his|her|our|their)[ \t]+attention\b"
+    r"|under[ \t]+(?:my|your|his|her|our|their)[ \t]+breath\b"
+    r"|in[ \t]+a[ \t]+(?:rush|whisper|(?:low|soft|loud)[ \t]+voice)\b"
+    r"|before[ \t]+putting[ \t]+(?:the|his|her|their)[ \t]+[\w'-]+[ \t]+away\b)",
     re.IGNORECASE)
 _LATER_UTTERANCE_ACTION = re.compile(
     r"^(?:[,;:–—][ \t]*)?(?:then|and(?:[ \t]+then)?)[ \t]+"
     r"(?:(?:he|she|they|we|you|I)[ \t]+)?"
-    r"(?:left|went|ran|spoke|walked[ \t]+away|turned[ \t]+away)"
+    r"(?:left|went|ran|spoke|walked[ \t]+away|turned[ \t]+away|"
+    r"(?:slammed|closed|opened|shut|locked|left)[ \t]+"
+    r"(?:the|a|his|her|their)[ \t]+[\w'-]+)"
     r"(?=[ \t]*(?:[,.!?;:]|\Z))", re.IGNORECASE)
 _LATER_QUOTED_WORD_PREDICATE = re.compile(
     r"^[ \t]+(?:(?:(?:in[ \t]+(?:this|the)[ \t]+(?:sentence|context)"
     r"|(?:usually|often|always|sometimes))[ \t]+"
     r"(?:is|was|appears?|means?)\b)"
     r"|and[ \t]+(?:its|their)[ \t]+(?:plural|variants?)[ \t]+"
-    r"(?:are|were|appear|mean)\b)", re.IGNORECASE)
+    r"(?:are|were|appear|mean)\b"
+    r"|from[ \t]+(?:the|this|that|its)[ \t]+(?:[\w.'’-]+[ \t]+){1,4}"
+    r"(?:is|was|had[ \t]+been|no[ \t]+longer[ \t]+work(?:s|ed)?)\b)",
+    re.IGNORECASE)
 
 
 def _fold_continuation_line_wraps(text):

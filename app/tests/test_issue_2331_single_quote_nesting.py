@@ -2615,6 +2615,9 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             ("She said the word", "Stop", " and changed spellings were banned."),
             ("She said the word", "Stop", ", then rare, was cited by the editor."),
             ("She said the word", "Stop", " to the children meant danger."),
+            ("She said the word", "Stop", " from the U.S. edition lacked a definition."),
+            ("She said the word", "Stop", " from the v2.1 manual appeared twice."),
+            ("She shouted the desperate words", "Stop now", " to the driver."),
         )
         for lead, quoted, suffix in cases:
             tail = f"{lead} ‘{quoted}’{suffix}"
