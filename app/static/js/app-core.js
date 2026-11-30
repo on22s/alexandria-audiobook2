@@ -9309,6 +9309,9 @@
                 ? t('editor.integrity.summary-one', '{script} script words vs {source} source · {deleted} dropped, {inserted} added, {replaced} changed · {count} place', diffValues)
                 : t('editor.integrity.summary', '{script} script words vs {source} source · {deleted} dropped, {inserted} added, {replaced} changed · {count} places', diffValues);
             const kindClass = { delete: 'table-danger', insert: 'table-success', replace: 'table-warning' };
+            const preparationNote = typeof diff.preparation_note === 'string' && diff.preparation_note
+                ? `<div class="small text-muted mt-2" data-preparation-note>${escapeHtml(diff.preparation_note)}</div>`
+                : '';
             const rows = hunks.map(h => `
                 <tr class="${kindClass[h.kind] || ''}">
                     <td class="text-nowrap small">${escapeHtml(h.kind)}<br><span class="text-muted">${escapeHtml(t('editor.integrity.chunk', 'chunk {number}', {number: String(h.chunk)}))}</span></td>
@@ -9326,6 +9329,7 @@
                             <tbody>${rows}</tbody>
                         </table>
                     </div>` : `<div class="small text-success mb-0">${escapeHtml(t('editor.integrity.all-present', 'Every source word is in the script, in order.'))}</div>`}
+                    ${preparationNote}
                 </div>`;
             textDiffRequest++;
         }

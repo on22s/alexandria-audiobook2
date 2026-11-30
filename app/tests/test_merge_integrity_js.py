@@ -50,6 +50,16 @@ kind='verified';await handlers['btn-merge']();assert.strictEqual(posts.length,3)
 ctx.ensureEditorRenderSnapshot=async()=>{throw Error('save failed');};await handlers['btn-merge']();assert.strictEqual(posts.length,3);assert.match(events.at(-1),/Merge failed\..*Check the audio task status.*Details: save failed/);
 ''')
 
+    def test_preparation_note_is_rendered_in_the_text_diff_panel(self):
+        self.run_js(r'''
+const noted=Object.assign({},reports.verified,{preparation_note:'This saved script records no front-matter preparation choice; the comparison used the preparation with front matter stripped.'});
+ctx.renderTextDiff(noted);
+assert.match(el('text-diff-panel').innerHTML,/data-preparation-note/);
+assert.match(el('text-diff-panel').innerHTML,/front matter stripped/);
+ctx.renderTextDiff(reports.verified);
+assert.doesNotMatch(el('text-diff-panel').innerHTML,/data-preparation-note/);
+''')
+
     def test_badge_uses_native_status_and_discards_inflight_response_after_edit(self):
         self.run_js(r'''
 await ctx.refreshEditorIntegrity();assert.strictEqual(el('editor-integrity-badge').textContent,'Saved text matches source');
