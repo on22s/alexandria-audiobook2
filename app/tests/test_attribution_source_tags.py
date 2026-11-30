@@ -1561,6 +1561,68 @@ class SourceTagTests(unittest.TestCase):
             entry, [{'n': 0, 'speaker': 'JOSE'}], source_text=source,
             known_names=roster, speaker_aliases=aliases)['passed'])
 
+    def test_folded_alias_evidence_and_answer_lookup_keep_exact_personal_names(self):
+        # #2509: the tag `Mr. Jose` proves the established JOSE even when
+        # `MR. JOSÉ` aliases to ANNA, and the same spelling as an answer must
+        # follow that exact personal evidence instead of the fold-only alias.
+        entry = [{'type': 'SPOKEN', 'text': 'Yes,'}]
+        source = '“Yes,” said Mr. Jose.'
+        roster = {'JOSE', 'ANNA', 'MR. JOSÉ'}
+        aliases = {'MR. JOSÉ': 'ANNA'}
+        self.assertEqual({0: 'JOSE'}, get_attribution_tag_evidence(
+            entry, source, roster, aliases))
+        for answer in ('MR. JOSE', 'JOSE'):
+            with self.subTest(answer=answer):
+                self.assertTrue(validate_attribution(
+                    entry, [{'n': 0, 'speaker': answer}], source_text=source,
+                    known_names=roster, speaker_aliases=aliases)['passed'])
+        for answer in ('ANNA', 'MR. JOSÉ'):
+            with self.subTest(answer=answer):
+                report = validate_attribution(
+                    entry, [{'n': 0, 'speaker': answer}], source_text=source,
+                    known_names=roster, speaker_aliases=aliases)
+                self.assertFalse(report['passed'], report)
+                self.assertEqual('speaker_contradicts_source_tag',
+                                 report['findings'][0]['code'])
+                self.assertEqual('JOSE', report['findings'][0]['expected'])
+        # A fold-only alias must not supply an undotted tag's evidence when
+        # main's key finds only the alias's bare form; the source spelling is
+        # kept, exactly as on main. The exact unaccented spelling still follows
+        # the saved alias, and an exact dotted alias target is unchanged.
+        copied_roster = {'ANNA', 'MR. JOSE'}
+        copied_aliases = {'MR. JOSE': 'ANNA'}
+        accented_source = '“Yes,” said José.'
+        self.assertEqual({0: 'JOSÉ'}, get_attribution_tag_evidence(
+            entry, accented_source, copied_roster, copied_aliases))
+        report = validate_attribution(
+            entry, [{'n': 0, 'speaker': 'ANNA'}],
+            source_text=accented_source, known_names=copied_roster,
+            speaker_aliases=copied_aliases)
+        self.assertFalse(report['passed'], report)
+        self.assertEqual('speaker_contradicts_source_tag',
+                         report['findings'][0]['code'])
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'JOSÉ'}],
+            source_text=accented_source, known_names=copied_roster,
+            speaker_aliases=copied_aliases)['passed'])
+        plain_source = '“Yes,” said Jose.'
+        self.assertEqual({0: 'ANNA'}, get_attribution_tag_evidence(
+            entry, plain_source, copied_roster, copied_aliases))
+        exact_roster = {'ANNA', 'JOSE', 'MS. JOSE'}
+        exact_aliases = {'MS. JOSE': 'ANNA'}
+        exact_source = '“Yes,” said Ms. Jose.'
+        self.assertEqual({0: 'ANNA'}, get_attribution_tag_evidence(
+            entry, exact_source, exact_roster, exact_aliases))
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'ANNA'}], source_text=exact_source,
+            known_names=exact_roster, speaker_aliases=exact_aliases)['passed'])
+        # The #2464 unique cast fallback still supplies a fold-only speaker.
+        self.assertEqual({0: 'JOSE'}, get_attribution_tag_evidence(
+            entry, accented_source, {'JOSE'}))
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'JOSÉ'}],
+            source_text=accented_source, known_names={'JOSE'})['passed'])
+
     def test_roster_holding_both_fold_spellings_keeps_mains_tag_proof(self):
         # F1 (#2464 r4): with both JOSÉ and JOSE on the roster, the tag "Jose"
         # resolves by main's key first, so main's contradiction proof is kept
