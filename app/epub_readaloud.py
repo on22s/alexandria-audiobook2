@@ -62,9 +62,9 @@ from epub_package import (EpubAmbiguousResourceError,
                           get_epub_declaration_refusal,
                           get_epub_encoding_refusal, get_epub_package,
                           get_epub_resource_key, get_spine_index_by_key,
-                          is_navigation_document, is_ncx_document,
-                          parse_epub_xhtml_chapter, parse_epub_xml,
-                          split_epub_href)
+                          is_linear_spine_item, is_navigation_document,
+                          is_ncx_document, parse_epub_xhtml_chapter,
+                          parse_epub_xml, split_epub_href)
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -344,7 +344,7 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                           "declared_path": item["declared_path"],
                           "media_type": item["media_type"],
                           "media_overlay": itemref.get('media-overlay'),
-                          "linear": itemref.get('linear') != 'no'})
+                          "linear": is_linear_spine_item(itemref)})
         spine_index_by_key = get_spine_index_by_key(
             item["path"] for item in spine)
         metadata = package.find(namespace + 'metadata')
@@ -2619,6 +2619,9 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     for spine_item in spine:
         _ensure_not_cancelled(cancel_check)
         if spine_item.get("linear") is False:
+            # ``get_spine_documents`` applied the shared is_linear_spine_item
+            # decision (Rule 15); a linear="no" document is outside the primary
+            # reading order and is never narrated.
             continue
         mtype = spine_item["media_type"] or ''
         manifest_item = manifest.get(spine_item["idref"], {})
