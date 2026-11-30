@@ -603,13 +603,16 @@ def _first_visible_body(root):
 
 
 def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML_BYTES,
-                       *, media_type=None, declared_paths=None, package_path=None):
+                       *, media_type=None, declared_paths=None, package_path=None,
+                       legacy_bodyless_root=False):
     """Return (root_element, segments[{fragment, text}]) for one spine file.
 
     The walk starts at the parsed document root, so every visible ``<body>``
     and any visible flow elements beside the bodies are returned in document
     order. The walk skips metadata, scripts, styles, and hidden subtrees.
     A bodyless document can keep its legacy root fragment for loose flow.
+    With ``legacy_bodyless_root``, head text can also select that fragment
+    for chunk-timed export, with metadata still excluded from the mapped text.
     If the flow walk finds no segments, a visible body inside ``head`` can
     supply them. The surrounding metadata stays out.
 
@@ -709,9 +712,10 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         if tag in _EXCLUDE_METADATA or _is_hidden_element(el):
             return
         if tag == 'html':
-            # A bodyless chapter can need the root fragment for loose text
-            # and inline elements. Keep metadata out of the fragment text.
-            if el is root and not saw_body and _has_direct_text(el, _EXCLUDE_METADATA):
+            # Chunk timing can use the legacy root fragment when head text
+            # alone selected it. Keep metadata out of the fragment text.
+            excluded = _EXCLUDE if legacy_bodyless_root else _EXCLUDE_METADATA
+            if el is root and not saw_body and _has_direct_text(el, excluded):
                 _emit(el, _EXCLUDE_METADATA)
                 head = el.find(f'{{{XHTML_NS}}}head')
                 if segments and head is not None and not _is_hidden_element(head):
@@ -2743,7 +2747,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             continue
         root, segments, _full = get_xhtml_segments(
             retained_epub_bytes, spine_item["path"], media_type=mtype,
-            declared_paths=declared_paths, package_path=opf_path)
+            declared_paths=declared_paths, package_path=opf_path,
+            legacy_bodyless_root=aligned_rows is None)
         if not segments:
             # Image-only / empty XHTML (cover, title page): no narration
             # required and no chunks consumed; real visible text still maps.

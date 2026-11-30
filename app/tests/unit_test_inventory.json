@@ -6552,6 +6552,7 @@
   , "test_epub_readaloud_multibody": [
     "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_a_chunk_across_bodies_refuses_rather_than_wrapping_html"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_body_inside_script_or_style_does_not_suppress_visible_flow"
+    , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_bodyless_block_chapter_keeps_chunk_timed_root_and_qwen_paragraphs"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_bodyless_loose_flow_and_head_nested_body_keep_legacy_export"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_bodyless_title_does_not_join_for_qwen"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_bodyless_title_is_spoken_only_with_a_matching_navigation_label"
