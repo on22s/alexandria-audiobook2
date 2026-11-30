@@ -10,6 +10,7 @@ from collections import Counter
 from functools import lru_cache
 from heapq import heappop, heappush
 
+from dialogue_spans import BLANK_LINE, PAIRED, is_inch_mark, spoken_spans
 from silent_word_characters import (
     SILENT_WORD_CHARACTERS, WORD_BOUNDARIES, ZERO_WIDTH_JOINER,
     ZERO_WIDTH_NON_JOINER, remove_silent_word_characters)
@@ -21,6 +22,8 @@ from alexandria_alignment import is_same_number, is_spelled_number
 
 
 _CYRILLIC_RE = re.compile(r"[\u0400-\u04ff]")
+_SELF_PAIRED_QUOTE_RE = re.compile(
+    "[" + re.escape("".join(opener for opener, closer in PAIRED if opener == closer)) + "]")
 # `\w` includes UNDERSCORE, and Project Gutenberg marks italics with it:
 # the source says "explain _myself_", so the token was "_myself_" and never
 # matched the model's "myself". 23 of the 28 public-domain novels use the
@@ -876,27 +879,39 @@ def _well_formed_quotation_span(text, start, stop):
     ends with a space before its closer still does, because only the mark's
     neighbours are read.
 
-    This is the duplicate gate's own trust filter, not a parser change. With a
-    mismatched OCR pair (`“gone away"`), one straight mark is left unmatched and
-    the straight-quote parity pairs the closer of one copy with the opener of
-    the next, so `spoken_spans` returns the narration between them as a body
-    (#2462 review 10 F2). That body owns no quotation words; a faithful claim
-    partially overlaps it and would be rejected. The parser's behaviour for
-    every other caller is tracked in #2507.
+    An OCR closer can also leave a distinct pair open (`«gone away"`). If an
+    orphan straight closer is followed by a second outer opener in the same
+    paragraph, the selected closing mark belongs to the later copy. The
+    duplicate gate skips that span. Shared parser behavior is tracked in #2507.
     """
-    from dialogue_spans import PAIRED
-
     if start <= 0 or stop >= len(text):
         return False
     opener = text[start - 1]
     closer = text[stop]
     if (opener, closer) not in PAIRED:
         return False
-    if opener != closer:
+    if opener == closer:
+        before = text[start - 2] if start >= 2 else "\n"
+        after = text[stop + 1] if stop + 1 < len(text) else "\n"
+        return not before.isalnum() and not after.isalnum()
+
+    next_opener = text.find(opener, start, stop)
+    if next_opener == -1 or BLANK_LINE.search(text, start, next_opener):
+        # A continued paragraph can repeat the opening mark.
         return True
-    before = text[start - 2] if start >= 2 else "\n"
-    after = text[stop + 1] if stop + 1 < len(text) else "\n"
-    return not before.isalnum() and not after.isalnum()
+    open_marks = set()
+    for match in _SELF_PAIRED_QUOTE_RE.finditer(text, start, next_opener):
+        mark, position = match.group(), match.start()
+        inside = mark in open_marks
+        if is_inch_mark(text, position, mark, inside):
+            continue
+        if inside:
+            open_marks.remove(mark)
+        elif text[position - 1].isalnum() and not text[position + 1].isalnum():
+            return False
+        else:
+            open_marks.add(mark)
+    return True
 
 
 def _claim_crosses_source_boundary(span_start, span_stop, hard_boundaries,
@@ -964,8 +979,6 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
     add conservative capacity; unknown number/sound rendering cannot prove loss.
     Span coordinates below are word-normalized, not raw source offsets.
     """
-    from dialogue_spans import spoken_spans
-
     canonical = get_comparison_word_view
 
     source_text = str(source_text or "")

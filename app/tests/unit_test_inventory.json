@@ -15549,6 +15549,7 @@
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_missing_source_abstains"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_mixed_boundary_source_keeps_two_copies_for_every_output_spelling"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_mixed_unicode_normalisation_of_one_word_is_not_a_duplicate"
+    , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_ocr_closer_does_not_extend_a_distinct_pair_to_the_next_copy"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_one_fused_token_can_explain_a_copy_on_each_side"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_one_original_token_cannot_credit_two_normalized_copies"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_one_punctuated_source_copy_emitted_in_two_spellings_blocks"
