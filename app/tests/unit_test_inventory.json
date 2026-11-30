@@ -6645,6 +6645,8 @@
   , "test_epub_tolerant_metadata_diagnostics": [
     "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_diagnostic_cli_entry_points_report_no_navigation_parser_error"
     , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_extractor_comparison_baseline_reads_both_navigation_shapes"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_non_navigation_read_failure_does_not_retry"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_ordinary_diagnostics_use_one_plain_read"
     , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_structural_diagnostic_reads_both_navigation_shapes"
     , "tests.test_epub_tolerant_metadata_diagnostics.TolerantMetadataNamingTests.test_missing_malformed_and_non_epub_inputs_keep_the_none_fallback"
     , "tests.test_epub_tolerant_metadata_diagnostics.TolerantMetadataNamingTests.test_multi_token_and_toc_less_navigation_supply_production_naming"

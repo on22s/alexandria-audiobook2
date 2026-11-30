@@ -1456,14 +1456,13 @@ def validate_epub_archive(path: str, *, archive_bytes: bytes | None = None) -> N
 
 if EPUB_AVAILABLE:
     class _TolerantEpubReader(epub.EpubReader):
-        """ebooklib reader that tolerates valid EPUB 3 navigation shapes.
+        """EbookLib reader that tolerates unsupported navigation shapes.
 
         ebooklib 0.20 selects the toc nav with an exact whole-attribute XPath
-        match and indexes the result. A valid nav document may carry several
-        space-separated ``epub:type`` tokens (``landmarks toc``) or no toc nav
-        at all; ebooklib then raises ``IndexError`` while ``load_epub`` only
-        needs the spine. A missing toc is safe here because ``load_epub``
-        never reads ``book.toc`` (#2371).
+        match and indexes the result. It can raise ``IndexError`` when
+        ``epub:type`` holds several space-separated tokens or when there is no
+        toc nav. The spine, metadata, and diagnostic readers only use the
+        other parts of the book (#2371).
         """
 
         def _load_manifest(self):
@@ -1506,23 +1505,19 @@ def _load_tolerant_epub(path: str, options=None):
     return book
 
 
-def read_epub_book(path: str, options=None, *, check_manifest_properties=False):
-    """Read an EPUB book, tolerating valid EPUB 3 navigation shapes.
+def read_epub_book(path: str, options=None, *, recover_manifest_properties=False):
+    """Read an EPUB book with a fallback for EbookLib navigation errors.
 
-    Callers that need metadata or diagnostic structure keep ebooklib's public
-    ``read_epub`` as the first path, so ordinary books and their metadata are
-    unchanged. A valid multi-token or toc-less navigation document makes
-    ebooklib index a missing toc nav (#2371); retry that parser failure through
-    the tolerant reader. Archive admission stays with the caller: this helper
-    performs no validation of its own. Spine readers can request a manifest
-    property check after the plain read. The tolerant reader already recovers
-    those properties.
+    Start with the public ``read_epub`` API. On ``IndexError``, retry with the
+    tolerant reader, which handles the navigation parser's missing toc match
+    (#2371). Callers manage archive admission. Spine readers can also request a
+    reread when the plain reader loses HTML manifest properties.
     """
     try:
         book = epub.read_epub(path, options=options)
     except IndexError:
         return _load_tolerant_epub(path, options=options)
-    if check_manifest_properties and _needs_manifest_properties(book):
+    if recover_manifest_properties and _needs_manifest_properties(book):
         # Preserve the manifest's properties for HTML types EbookLib
         # classifies as generic items (#2369).
         return _load_tolerant_epub(path, options=options)
@@ -1556,7 +1551,7 @@ def load_epub(path: str) -> str:
             "  pip install ebooklib beautifulsoup4"
         )
     validate_epub_archive(path)
-    book = read_epub_book(path, check_manifest_properties=True)
+    book = read_epub_book(path, recover_manifest_properties=True)
     parts = []
     considered_documents = 0
     every_document_entirely_hidden = True
