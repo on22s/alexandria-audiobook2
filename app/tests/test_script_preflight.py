@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from alexandria_alignment import is_same_number, is_spelled_number
 from chunk_quality import validate_chunk_quality
+from dialogue_spans import spoken_spans
 import generate_script
 from routers import scripts_library
 from script_preflight import (audit_script, audit_unicode_text,
@@ -2235,7 +2236,6 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         mixed = ('She said gone away and left, he told them. '
                  'She said \u201cgone away" and left, he told them. '
                  'She said "gone away" and left, he told them.')
-        from dialogue_spans import spoken_spans
         body = spoken_spans(mixed, "paired_quotes")[0]
         self.assertEqual(" and left, he told them. She said ",
                          mixed[body[0]:body[1]])
