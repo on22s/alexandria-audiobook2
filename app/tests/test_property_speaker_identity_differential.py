@@ -15,7 +15,9 @@ gate-3 N2). Each property either requires exact equality (main's key matched)
 or proves the only difference is an intended fold-only link: head's chain
 extends main's at a spelling main's key cannot find, a persona proposal links
 fold-equal spellings, or two config keys that share one folded identity are
-grouped by the repair.
+grouped by the repair. The render lookup additionally follows a script
+spelling to the one stored key its identity names (#2497), so that spelling
+reaches the existing alias entry main's exact lookup missed.
 
 Synthetic names only. The example budget is the shared bounded profile
 (30 examples); the report runs a seeded generator against the real trees.
@@ -399,12 +401,19 @@ class DifferentialPersonaAndRepairTests(unittest.TestCase):
             main_voice = main_ref.main_tts_resolved(speaker, main["config"])
             if head_voice == main_voice:
                 continue
-            # The only intended difference: head folded the spelling onto a
-            # configured name, and every hop ends at a fold-equal label.
-            self.assertIn(speaker, resolved, (voices, speakers, speaker))
-            self.assertEqual(get_speaker_identity_key(head_voice),
-                             get_speaker_identity_key(main_voice),
-                             (voices, speakers, speaker, head_voice, main_voice))
+            # #2497: the render lookup now resolves a script spelling to the
+            # stored key main's own identity already grouped with it (main's
+            # key first, then a unique accent fold), then follows that entry's
+            # alias. Main's exact lookup missed the spelling entirely. A fold
+            # shared by more than one stored key stays unresolved in
+            # `get_voice_config_key`, so no separately configured voice is
+            # chosen for another.
+            stored = tts.get_voice_config_key(speaker, head_config)
+            self.assertNotEqual(speaker, stored, (voices, speakers, speaker))
+            self.assertEqual(get_speaker_identity_key(stored),
+                             get_speaker_identity_key(speaker),
+                             (voices, speakers, speaker, stored))
+            self.assertEqual(speaker, main_voice, (voices, speakers, speaker))
 
     @given(context=contexts())
     def test_find_splits_matches_mains_keys_and_only_groups_fold_pairs(self, context):
@@ -613,7 +622,15 @@ class DeterministicPersonaRepairTests(unittest.TestCase):
                         # The disclosed #2378 merge: JOSE takes JOSÉ's voice.
                         self.assertEqual("JOSÉ", head_voice)
                         continue
-                    self.assertEqual(main_voice, head_voice, (name, speaker))
+                    stored = tts.get_voice_config_key(speaker, head_config)
+                    if stored != speaker:
+                        # #2497: main's exact lookup missed the spelling; head
+                        # reaches the saved alias entry the script spelling
+                        # already names.
+                        self.assertEqual("ANNA", head_voice, (name, speaker))
+                        self.assertEqual(speaker, main_voice, (name, speaker))
+                    else:
+                        self.assertEqual(main_voice, head_voice, (name, speaker))
                     self.assertEqual(speaker in main["resolved"],
                                      speaker in resolved, (name, speaker))
                 if name != "fold_merge_no_human_alias":

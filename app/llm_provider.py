@@ -1028,7 +1028,13 @@ class _ManualChat:
 def get_completion_sampling_options(client, request, *, run_profile_index=None):
     """Predict sampling for a planned profile, or return None for manual input.
 
-    The supplied fields describe sampling only. No provider request is sent.
+    Applies the same profile body defaults and reasoning-model adaptation as
+    `_ConfiguredCompletions.create`, without pacing, admission, or a provider
+    request. `run_profile_index` selects the failover profile to predict;
+    without it the active profile is used. The supplied fields describe
+    sampling only. On the secondary profile its model replaces the caller's
+    primary model name, so a post-failover prediction cannot use the wrong
+    adapter.
     """
     request = dict(request)
     seen = set()
