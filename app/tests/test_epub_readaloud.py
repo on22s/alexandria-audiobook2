@@ -58,6 +58,50 @@ def _make_source_epub():
     return buffer.getvalue()
 
 
+_CHAPTER_ONE_MARKUP = (
+    '<html xmlns="http://www.w3.org/1999/xhtml">'
+    '<head><title>Chapter One</title></head><body>'
+    '<h1>Chapter One</h1><p>Hello synthetic world.</p>'
+    '<p>Second paragraph here.</p></body></html>')
+
+
+def _make_single_chapter_epub(media_type, chapter):
+    """Tiny EPUB 3 with one declared chapter and a matching nav document."""
+    chapter = chapter.encode('utf-8') if isinstance(chapter, str) else chapter
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('mimetype', 'application/epub+zip',
+                         compress_type=zipfile.ZIP_STORED)
+        archive.writestr(
+            'META-INF/container.xml',
+            '<?xml version="1.0"?><container version="1.0" '
+            'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            '<rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles>'
+            '</container>')
+        archive.writestr(
+            'OEBPS/content.opf',
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" '
+            'unique-identifier="id"><metadata '
+            'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<dc:identifier id="id">urn:test:single</dc:identifier>'
+            '<dc:title>Single Chapter</dc:title><dc:creator>Test Author</dc:creator>'
+            '<dc:language>en</dc:language></metadata><manifest>'
+            '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" '
+            'properties="nav"/>'
+            f'<item id="c1" href="ch1.xhtml" media-type="{media_type}"/>'
+            '</manifest><spine><itemref idref="c1"/></spine></package>')
+        archive.writestr(
+            'OEBPS/nav.xhtml',
+            '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" '
+            'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Nav</title>'
+            '</head><body><nav epub:type="toc"><ol>'
+            '<li><a href="ch1.xhtml">Chapter One</a></li>'
+            '</ol></nav></body></html>')
+        archive.writestr('OEBPS/ch1.xhtml', chapter)
+    return buffer.getvalue()
+
+
 def _script_entries():
     """Prepared texts matching the source spine exactly (happy path)."""
     return [
@@ -216,6 +260,78 @@ class EpubReadaloudTests(unittest.TestCase):
                 out.writestr(item.filename, data)
         with self.assertRaises(ValueError):
             validate_epub_readaloud(buffer.getvalue())
+
+
+class AlternateHtmlMediaTypeExportTests(unittest.TestCase):
+    """#2533: spine selection and output declarations match shared rules."""
+
+    def _assert_declaration_exports_as_xhtml(self, media_type):
+        source = _make_single_chapter_epub(media_type, _CHAPTER_ONE_MARKUP)
+        epub_bytes, report = build_epub_readaloud(
+            retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
+            audio_filename="audiobook.mp3",
+            script_entries=_script_entries()[:3])
+        self.assertEqual(1, report["spine_documents"])
+        self.assertEqual(1, validate_epub_readaloud(epub_bytes)["smil_files"])
+        with zipfile.ZipFile(io.BytesIO(epub_bytes)) as archive:
+            opf = ET.fromstring(archive.read('OEBPS/content.opf'))
+            opf_ns = '{http://www.idpf.org/2007/opf}'
+            item = next(element for element in opf.iter(opf_ns + 'item')
+                        if element.get('id') == 'c1')
+            self.assertEqual('application/xhtml+xml', item.get('media-type'))
+            self.assertIsNotNone(item.get('media-overlay'))
+            self.assertNotIn(b'text/html', archive.read('OEBPS/content.opf'))
+            chapter = ET.fromstring(archive.read('OEBPS/ch1.xhtml'))
+            self.assertIn('Hello synthetic world.', ' '.join(chapter.itertext()))
+        # Narration selection sees exactly the text extraction sees for this
+        # declaration, so the generated script and the overlay stay aligned.
+        from routers.script import extract_epub_text
+        extracted = ' '.join(extract_epub_text(
+            'synthetic.epub', archive_bytes=source).split())
+        segments_text = ' '.join(
+            segment['text'] for segment in
+            get_xhtml_segments(source, 'OEBPS/ch1.xhtml', media_type=media_type)[1])
+        self.assertEqual(extracted, segments_text)
+
+    def test_text_html_xml_compatible_chapter_exports_as_xhtml(self):
+        self._assert_declaration_exports_as_xhtml('text/html')
+
+    def test_uppercase_xhtml_with_parameters_chapter_exports_as_xhtml(self):
+        self._assert_declaration_exports_as_xhtml(
+            'APPLICATION/XHTML+XML; charset=utf-8')
+
+    def test_genuinely_non_xhtml_text_html_chapter_still_refuses(self):
+        source = _make_single_chapter_epub(
+            'text/html', '<html><body><p>No XHTML namespace.</p></body></html>')
+        with self.assertRaisesRegex(
+                ValueError, 'Spine document is not in the XHTML namespace'):
+            build_epub_readaloud(
+                retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
+                audio_filename="audiobook.mp3",
+                script_entries=[{"index": 0, "prepared_text": "No XHTML namespace.",
+                                 "start_frame": 0, "end_frame": 24000,
+                                 "sample_rate": 24000}])
+
+    def test_malformed_text_html_chapter_still_refuses(self):
+        source = _make_single_chapter_epub(
+            'text/html',
+            '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Unclosed')
+        with self.assertRaisesRegex(ValueError, 'Spine document is malformed'):
+            build_epub_readaloud(
+                retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
+                audio_filename="audiobook.mp3",
+                script_entries=[{"index": 0, "prepared_text": "Unclosed",
+                                 "start_frame": 0, "end_frame": 24000,
+                                 "sample_rate": 24000}])
+
+    def test_blank_media_type_spine_item_still_refuses(self):
+        source = _make_single_chapter_epub('', _CHAPTER_ONE_MARKUP)
+        with self.assertRaisesRegex(
+                ValueError, 'Retained EPUB spine item has no media type'):
+            build_epub_readaloud(
+                retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
+                audio_filename="audiobook.mp3",
+                script_entries=_script_entries()[:3])
 
 
 _BOGUS_DECLARATION = b'<?xml version="1.0" encoding="bogus"?>'
