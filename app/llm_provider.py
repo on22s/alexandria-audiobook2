@@ -1025,10 +1025,10 @@ class _ManualChat:
         self.completions = SimpleNamespace(create=client.create)
 
 
-def get_completion_request_for_client(client, request):
-    """Apply the active model and body options, or return None for manual input.
+def get_completion_sampling_options(client, request, *, run_profile_index=None):
+    """Predict sampling for a planned profile, or return None for manual input.
 
-    This predicts sampling options without pacing, admission, or a request.
+    The supplied fields describe sampling only. No provider request is sent.
     """
     request = dict(request)
     seen = set()
@@ -1037,8 +1037,10 @@ def get_completion_request_for_client(client, request):
         if isinstance(client, ManualClient):
             return None
         if isinstance(client, FailoverClient):
-            index = client.get_active_profile_index()
+            index = (client.get_active_profile_index() if run_profile_index is None
+                     else run_profile_index)
             client, model, _ = client._pair[index]
+            run_profile_index = None
             if index == 1:
                 request["model"] = model
             continue
