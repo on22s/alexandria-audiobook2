@@ -110,6 +110,16 @@ class UncasedBoundaryTest(unittest.TestCase):
                          get_name_attestation_verdict("민수", source))
         self.assertTrue(is_narrator_attested("민수", source))
 
+    def test_multiword_narrator_allows_whitespace_inside_the_name(self):
+        name = "अहमद खान"
+        for gap in ("\n", "\t", "  ", "\u3000"):
+            with self.subTest(gap=gap):
+                source = f"अहमद{gap}खान आया। अहमद खान गया। अहमद खान हँसा।"
+                self.assertTrue(is_narrator_attested(name, source))
+                self.assertFalse(is_narrator_attested(name, source, minimum=4))
+                self.assertEqual(NAME_ATTESTATION_UNVERIFIABLE,
+                                 get_name_attestation_verdict(name, source))
+
     def test_cjk_compound_occurrences_are_a_known_shared_limit(self):
         # Pinned, not endorsed: the shared rule counts a name inside an
         # unrelated compound, so three such compounds admit 太郎 as a narrator
@@ -160,8 +170,10 @@ class NarratorAdmissionPolicyTest(unittest.TestCase):
         for name in ("", "   ", None, "A"):
             with self.subTest(name=name):
                 self.assertFalse(is_narrator_attested(name, "Alexis Alexis Alexis"))
-        self.assertFalse(is_narrator_attested("Alexis", ""))
-        self.assertFalse(is_narrator_attested("Alexis", None))
+        for name in ("Alexis", "太郎"):
+            for source in ("", None):
+                with self.subTest(name=name, source=source):
+                    self.assertFalse(is_narrator_attested(name, source))
 
 
 class BatchScriptNarratorAdmissionTest(unittest.TestCase):
@@ -195,6 +207,20 @@ class BatchScriptNarratorAdmissionTest(unittest.TestCase):
                     script_router.get_prepared_batch_script_jobs(absent)
                 self.assertEqual(400, refused.exception.status_code)
                 self.assertIn("at least three times", refused.exception.detail)
+
+    def test_wrapped_multiword_narrator_is_admitted_from_a_saved_source(self):
+        from routers import script as script_router
+
+        name = "अहमद खान"
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "book.txt").write_text(
+                "अहमद\nखान आया। अहमद खान गया। अहमद खान हँसा।", encoding="utf-8")
+            request = script_router.BatchScriptRequest(tasks=[
+                script_router.BatchScriptTask(filename="book.txt", first_person_narrator=name)])
+            with patch.object(script_router, "UPLOADS_DIR", tmp), \
+                 patch.object(script_router, "load_app_config", return_value={}):
+                jobs = script_router.get_prepared_batch_script_jobs(request)
+            self.assertEqual(name, jobs[0]["first_person_narrator"])
 
 
 if __name__ == "__main__":
