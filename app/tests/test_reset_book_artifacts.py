@@ -103,7 +103,12 @@ def snapshot(root):
 
 
 def run_reset(install, python, configured_root=None, blocked=None):
-    env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
+    # A default-root case must clear the fixture, never the caller's own data
+    # directory that a local run happens to configure (#2559). Only a case
+    # that selects a disposable root may set the override.
+    env = {key: value for key, value in os.environ.items()
+           if key != 'ALEXANDRIA_DATA_DIR'}
+    env['PYTHONDONTWRITEBYTECODE'] = '1'
     env['PYTHONPATH'] = str(install / 'app') + os.pathsep + env.get('PYTHONPATH', '')
     if configured_root is not None:
         env['ALEXANDRIA_DATA_DIR'] = str(configured_root)
@@ -174,6 +179,26 @@ class ResetBookArtifactTests(unittest.TestCase):
         self._assert_cleared(root, config, result)
         self.assertFalse((root / 'config.json').exists())
         self.assertFalse((self.install / 'app' / 'config.json').exists())
+
+    def test_unrelated_caller_data_root_survives_both_layouts(self):
+        # A local run commonly exports ALEXANDRIA_DATA_DIR for its real data
+        # root. Each fixture layout must still act only on its disposable tree:
+        # the inherited path is stripped, and only an explicitly configured
+        # case forwards one. The caller's synthetic artifacts stay byte-exact.
+        caller = self.tmp / 'caller-data'
+        caller.mkdir()
+        seed(caller, self.install)
+        before = snapshot(caller)
+        with patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(caller)}):
+            for configured in (False, True):
+                with self.subTest(configured=configured):
+                    install, root = self._case(configured)
+                    config = seed(root, install)
+                    result = run_reset(install, PYTHON, root if configured else None)
+                    self.assertEqual(0, result.returncode, result.stderr[:800])
+                    self.assertEqual(str(root), json.loads(result.stdout)['receipt']['root'])
+                    self._assert_cleared(root, config, result)
+                    self.assertEqual(before, snapshot(caller))
 
     def test_invalid_recovery_evidence_refuses_before_any_removal(self):
         config = seed(self.install, self.install)
