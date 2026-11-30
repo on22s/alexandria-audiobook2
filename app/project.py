@@ -874,11 +874,10 @@ def get_chunk_grouping_profiles(script_entries=None):
                            for char in entry["text"])
                    for entry in entries):
             cjk_limits_values = (True,)
-        spoken = [entry.get("spoken") for entry in entries]
         # Heading splits can turn True into False. Older non-boolean flags
-        # still need strict equality when reconstructing a saved layout.
-        if (all(value is None for value in spoken)
-                or all(type(value) is bool for value in spoken)):
+        # need strict equality, including null versus an absent key.
+        if (all("spoken" not in entry for entry in entries)
+                or all(type(entry.get("spoken")) is bool for entry in entries)):
             coalesce_values = (True,)
     for sentence_cuts in (True, False):
         for cjk_limits in cjk_limits_values:

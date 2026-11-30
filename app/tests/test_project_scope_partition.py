@@ -106,7 +106,7 @@ class ScopePartitionTests(unittest.TestCase):
         from delivery_review import get_delivery_retry_chunks
 
         for first, second in ((1, {}), (0, {}), ('true', {'spoken': 'false'}),
-                              (1, {'spoken': 0})):
+                              (1, {'spoken': 0}), (None, {})):
             script = [{'speaker': 'NARRATOR', 'text': 'Rain fell.', 'instruct': '',
                        'spoken': first},
                       {'speaker': 'NARRATOR', 'text': 'Wind rose.', 'instruct': '', **second}]
@@ -208,8 +208,8 @@ class ScopePartitionTests(unittest.TestCase):
         self.assertEqual({True, False}, {profile['coalesce_unlocated']
                                          for profile in full})
         self.assertEqual({True, False}, {profile['sentence_cuts'] for profile in full})
-        self.assertEqual({'cjk_limits': True, 'coalesce_unlocated': True,
-                          'sentence_cuts': True}, full[0])
+        for flag in ('cjk_limits', 'coalesce_unlocated', 'sentence_cuts'):
+            self.assertIs(True, full[0][flag], flag)
 
     def test_pre_cjk_limit_layout_is_recognised_for_scope(self):
         # #2496: a layout written before the CJK limits (#1353) still matches,

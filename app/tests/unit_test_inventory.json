@@ -10143,10 +10143,18 @@
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_loaded_saved_script_uses_recorded_front_matter_policy_not_stale_state"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_loaded_saved_script_without_original_source_explains_restore"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_overwritten_intermediate_saved_parent_is_unavailable"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_prepared_source_cache_evicts_variants_when_switching_books"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_real_publish_then_save_records_the_published_preparation"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_resave_keeps_front_matter_when_neither_preparation_matches"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_save_as_ignores_preparation_from_replaced_source"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_save_as_preserves_inherited_preparation_and_refusal"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_saved_book_comparison_reads_each_hop_once"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_saved_book_snapshot_survives_a_cancelled_runs_option_change"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_saved_script_confinement_rejects_outside_and_non_library_json"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_saved_script_json_is_unavailable_not_verified_source"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_source_changing_between_binding_and_read_is_refused"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_unavailable_report_does_not_claim_a_preparation"
+    , "tests.test_merge_integrity.MergeIntegrityAdmission.test_unrecorded_book_without_front_matter_collapses_identical_preparations"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_unrecorded_legacy_saved_book_tries_both_preparations"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_unrecorded_saved_book_reports_fewer_differences_preparation"
     , "tests.test_merge_integrity.MergeIntegrityAdmission.test_worker_rechecks_and_exports_checked_rows"
@@ -10159,6 +10167,7 @@
   , "test_merge_integrity_js": [
     "tests.test_merge_integrity_js.MergeIntegrityJsTests.test_badge_uses_native_status_and_discards_inflight_response_after_edit"
     , "tests.test_merge_integrity_js.MergeIntegrityJsTests.test_native_route_differences_are_shown_before_exact_confirmation_and_decline_stops"
+    , "tests.test_merge_integrity_js.MergeIntegrityJsTests.test_preparation_note_is_rendered_in_the_text_diff_panel"
   ]
   , "test_mixed_pdnc_campaign": [
     "tests.test_mixed_pdnc_campaign.MixedPdncCampaignTests.test_actual_run_book_does_not_skip_nonempty_unfinished_json"

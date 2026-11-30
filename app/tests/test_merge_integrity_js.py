@@ -14,11 +14,12 @@ const el=id=>fields[id]||(fields[id]={style:{},textContent:'',className:'',inner
 const ctx={document:{getElementById:el,querySelector:()=>({click:()=>events.push('tab')})},API:{get:async url=>{assert.strictEqual(url,'/api/editor/integrity');events.push('get');return reports[kind];},post:async(url,body)=>posts.push({url,body,kind})},
  pendingChunkEdits:new Map(),failedChunkEdits:new Map(),chunkEditsRevision:0,
  ensureEditorRenderSnapshot:async()=>events.push('flush'),showConfirm:async text=>{events.push(text);return decision;},showToast:text=>events.push(text),
- pollLogs:()=>events.push('poll'),escapeHtml:value=>String(value).replaceAll('<','&lt;').replaceAll('>','&gt;')};
+ pollLogs:()=>events.push('poll')};
 ctx.window=ctx;
 vm.createContext(ctx);Object.assign(ctx,{t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),formatUiSafetyText:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),tSafety:(k,e,v={})=>({primary:'',secondary:null}),renderUiSafety:(target,k,e,v={})=>{target.textContent=String(e);},getIntlUiLocale:()=> 'en'});vm.runInContext(source.slice(source.indexOf('function showActionError('),source.indexOf('function showConfirm(')),ctx);const run=code=>vm.runInContext(code,ctx);
 run(source.slice(source.indexOf('function isEditorEditPending()'),source.indexOf('async function flushChunkEdits()')));
 run(fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-i18n.js'),'utf8'));
+run(source.slice(source.indexOf('function escapeHtml('),source.indexOf('function getInlineStringArgument(')));
 run(source.slice(source.indexOf('let editorIntegrityView ='),source.indexOf('async function openTextDiff()')));
 run(source.slice(source.indexOf('function renderTextDiff('),source.indexOf('function scrollToChunkRow(')));
 const start=source.indexOf("document.getElementById('btn-merge').addEventListener");
@@ -48,6 +49,18 @@ decision=true;await handlers['btn-merge']();assert.strictEqual(posts.length,1);a
 kind='unavailable';await handlers['btn-merge']();assert.strictEqual(posts.length,2);assert.strictEqual(posts[1].body.integrity_confirmation,reports.unavailable.snapshot);assert.ok(el('text-diff-panel').textContent.includes(reports.unavailable.reason));assert.ok(events.some(event=>event.includes('Continue without a verified source match')));
 kind='verified';await handlers['btn-merge']();assert.strictEqual(posts.length,3);assert.strictEqual(posts[2].body.integrity_confirmation,reports.verified.snapshot);
 ctx.ensureEditorRenderSnapshot=async()=>{throw Error('save failed');};await handlers['btn-merge']();assert.strictEqual(posts.length,3);assert.match(events.at(-1),/Merge failed\..*Check the audio task status.*Details: save failed/);
+''')
+
+    def test_preparation_note_is_rendered_in_the_text_diff_panel(self):
+        self.run_js(r'''
+const noted=Object.assign({},reports.verified,{preparation_note:'This saved script records no front-matter preparation choice; the comparison used the preparation with front matter stripped.'});
+ctx.renderTextDiff(noted);
+assert.match(el('text-diff-panel').innerHTML,/data-preparation-note/);
+assert.match(el('text-diff-panel').innerHTML,/front matter stripped/);
+ctx.renderTextDiff(Object.assign({},noted,{preparation_note:'Compared <first> & <second>.'}));
+assert.match(el('text-diff-panel').innerHTML,/Compared &lt;first&gt; &amp; &lt;second&gt;\./);
+ctx.renderTextDiff(reports.verified);
+assert.doesNotMatch(el('text-diff-panel').innerHTML,/data-preparation-note/);
 ''')
 
     def test_badge_uses_native_status_and_discards_inflight_response_after_edit(self):

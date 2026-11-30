@@ -230,7 +230,10 @@ class DeliveryFallbackTests(unittest.TestCase):
         original = copy.deepcopy(stored)
         with patch.object(project, 'group_into_chunks', wraps=group_into_chunks) as grouped:
             retried = get_delivery_retry_chunks(before, before, stored)
-        self.assertEqual(2, grouped.call_count)
+        trials_to_legacy = next(
+            index for index, profile in enumerate(project.get_chunk_grouping_profiles(before), 1)
+            if not profile['sentence_cuts'])
+        self.assertEqual(trials_to_legacy, grouped.call_count)
         self.assertEqual([row["text"] for row in stored],
                          [row["text"] for row in retried])
         self.assertEqual([row["uid"] for row in stored],
