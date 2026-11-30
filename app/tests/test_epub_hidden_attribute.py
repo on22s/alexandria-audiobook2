@@ -1824,6 +1824,60 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                                       archive_bytes=make_epub('', raw_document=doc,
                                                               toc_links=[])))
 
+    def test_an_ascii_declaration_over_utf8_keeps_visible_text_when_hidden_material_is_removed(self):
+        # #2409: ``encoding="ascii"`` is a *usable* declaration, so the shared
+        # decode honours it with U+FFFD substitutions; extraction narrates
+        # those replacement characters (#2504). load_epub's ordinary narration
+        # reads the member through ebooklib, which keeps the literal UTF-8
+        # text, so removing a hidden paragraph must not turn Café into
+        # replacement characters.
+        for encoding, visible in (("ascii", "Café."), ("US-ASCII", "Caf\ufffd.")):
+            with self.subTest(encoding=encoding, visible=visible):
+                plain = (f'<?xml version="1.0" encoding="{encoding}"?>'
+                         '<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                         f'<title>T</title></head><body><p>{visible}</p>'
+                         '<p>After.</p></body></html>').encode('utf-8')
+                hidden = plain.replace(b'<p>After.</p>',
+                                       b'<p hidden="">SECRET</p><p>After.</p>')
+                plain_text = _load_bytes(make_epub('', raw_document=plain, toc_links=[]))
+                hidden_text = _load_bytes(make_epub('', raw_document=hidden, toc_links=[]))
+                self.assertEqual(f'{visible} After.', _normalised(plain_text))
+                self.assertEqual(_normalised(plain_text), _normalised(hidden_text))
+
+    def test_utf8_retry_keeps_the_hidden_cut_when_literal_xml_is_invalid(self):
+        for noncharacter in ('\ufffe', '\uffff'):
+            for visible in ('<p>Café.</p>', ''):
+                with self.subTest(noncharacter=repr(noncharacter), visible=visible):
+                    raw = ('<?xml version="1.0" encoding="ascii"?>'
+                           '<html xmlns="http://www.w3.org/1999/xhtml">'
+                           '<head><title>T</title></head><body>'
+                           f'{visible}<p hidden="">OMIT ME{noncharacter}</p>'
+                           '</body></html>').encode('utf-8')
+                    book = make_epub('', raw_document=raw, toc_links=[])
+                    if visible:
+                        self.assertEqual('Caf\ufffd\ufffd.', _normalised(_load_bytes(book)))
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'no readable text after omitting'):
+                            _load_bytes(book)
+
+    def test_strip_hidden_xml_distinguishes_decode_refusal_from_replacement(self):
+        # The docstring's None contract: an unusable declaration over bytes
+        # that are not strict UTF-8 declines hidden handling, while a *usable*
+        # declaration that cannot decode every byte is honoured with U+FFFD
+        # and still returns a cut (#2409, #2504).
+        body = (b'<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+                b'<p>Caf\xc3\xa9.</p><p hidden="">SECRET</p></body></html>')
+        self.assertIsNone(alignment.strip_hidden_xml(
+            b'<?xml version="1.0" encoding="bogus"?>'
+            b'<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+            b'<p>Caf\xe9.</p><p hidden="">SECRET</p></body></html>'))
+        cut = alignment.strip_hidden_xml(
+            b'<?xml version="1.0" encoding="ascii"?>' + body)
+        self.assertIsNotNone(cut)
+        self.assertTrue(cut.saw_hidden)
+        self.assertIn('Caf\ufffd', cut.visible)
+        self.assertNotIn('SECRET', cut.visible)
+
     def test_a_utf16_declaration_over_non_utf8_bytes_refuses_that_member(self):
         # A wrong UTF-16 declaration over real 8-bit text is not recoverable as
         # UTF-8; the member is refused by name instead of narrating mojibake.
@@ -2241,11 +2295,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 reading = alignment._read_utf16_markup(doc)
                 self.assertTrue(reading is None or reading[3] is not None)
 
-    def test_load_epub_decodes_each_spine_document_once(self):
-        # Review 6 LOW-1: load_epub's guard read and its hidden scan are the
-        # same decode. It narrates the checked read's text and passes that
-        # text to strip_hidden_xml, so each spine document is decoded once
-        # (handing the bytes to the scan decoded the member a second time).
+    def test_load_epub_uses_one_checked_decode_for_well_encoded_chapters(self):
+        # The hidden scan reuses the checked decode for these members.
         template = ('<html xmlns="http://www.w3.org/1999/xhtml"><head>'
                     '<title>T</title></head><body><p>Caf\u00e9.</p></body></html>')
         members = (
