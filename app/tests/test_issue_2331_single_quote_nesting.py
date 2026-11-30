@@ -113,8 +113,8 @@ realistic mixed-convention text:
 
 The rev9 review added no behaviour change:
   - the mixed sub-shape with a later same-convention mark after the closed
-    candidate (`… to the jurors’ faces and the boys’ toys.`) still certifies a
-    wrong wider span; it is pre-existing and pinned as a known limit;
+    candidate (`… to the jurors’ faces and the boys’ toys.`) certified a wrong
+    wider span until #2446; that mark is now recorded and the chunk abstains;
   - each `limit` component of the memo key now has a discriminating call pair,
     so dropping one fails the key test;
   - the pairless fast path is documented as the only internal difference from
@@ -129,6 +129,19 @@ residual:
   - the gate accepts the truthful `‘Yes’` narration reading after the earlier
     `…s’` attribution, while main's inside-out row and the uncertified analysis
     split remain uncertified.
+
+The #2446 repair bounds that gate reading (rev1 M1/L1, nits N1-N3):
+  - the narration reading stops at the next speech, so a later separately
+    quoted speech cannot be joined to the attribution or passed as its own
+    NARRATOR row; the speech evidence for the earlier span also stops at the
+    attribution mark, so an absorbed-attribution SPOKEN row is rejected;
+  - the reading must begin at the earlier `…s’`/`…s'` attribution: a later
+    fragment (`holding up …`) and a non-possessive-shaped closer get nothing;
+  - an unadopted span's closer followed by an attribution is evidence too, so
+    curly-outer speech with a straight possessive passes, including when there
+    is more than one straight possessive;
+  - the redundant `allow_span_substring` mapping is gone: the bounded reading
+    itself carries the positions a truthful row needs.
 """
 import hashlib
 import io
@@ -709,6 +722,51 @@ MIXED_SIB_AFTER_CASES = {
          {"type": "NARRATOR", "text": "Ben said."}],
         [(0, 1, 34, 34), (69, 70, 85, 85)]),
 }
+
+# #2446 repair (M1): a later separately quoted speech after the earlier `…s’`
+# attribution. The narration reading is the first two rows only: joining the
+# second speech to that narration, or labelling it NARRATOR in its own row,
+# must fail on both gate paths. The truthful continuation keeps it SPOKEN.
+MIXED_NARRATION_ONE_SENTENCE = (
+    "\u2018Yes\u2019 she said, holding up 'Exhibit \u201cA\u201d' "
+    "to the jurors\u2019 faces.")
+MIXED_NARRATION_CONTINUATION = (
+    MIXED_NARRATION_ONE_SENTENCE + " \u2018Run,\u2019 she said.")
+MIXED_NARRATION_READING = (
+    "she said, holding up 'Exhibit \u201cA\u201d' to the jurors\u2019 faces.")
+MIXED_NARRATION_TRUTHFUL = [
+    {"type": "SPOKEN", "text": "Yes"},
+    {"type": "NARRATOR", "text": MIXED_NARRATION_READING},
+    {"type": "SPOKEN", "text": "Run,"},
+    {"type": "NARRATOR", "text": "she said."},
+]
+MIXED_NARRATION_JOINED = [
+    {"type": "SPOKEN", "text": "Yes"},
+    {"type": "NARRATOR",
+     "text": MIXED_NARRATION_READING + " \u2018Run,\u2019 she said."},
+]
+MIXED_NARRATION_SEPARATE = [
+    {"type": "SPOKEN", "text": "Yes"},
+    {"type": "NARRATOR", "text": MIXED_NARRATION_READING},
+    {"type": "NARRATOR", "text": "\u2018Run,\u2019 she said."},
+]
+# The smaller M1 variant: the SPOKEN row absorbs the `she said` attribution.
+MIXED_NARRATION_ABSORBED = [
+    {"type": "SPOKEN", "text": "Yes\u2019 she said"},
+    {"type": "NARRATOR",
+     "text": "holding up 'Exhibit \u201cA\u201d' to the jurors\u2019 faces."},
+]
+
+# #2446 repair (L1): the adopted span is the INNER straight quotation, so the
+# earlier `Yes’` mark is the closer of an unadopted span. The same narration
+# reading must be offered from that closer, with one straight possessive or
+# several. The curly-outer text itself is unchanged.
+CURLY_OUTER_STRAIGHT_POSSESSIVE = (
+    "\u2018Yes\u2019 she said, holding up 'Exhibit \u201cA\u201d' "
+    "to the jurors' faces.")
+CURLY_OUTER_STRAIGHT_POSSESSIVES = (
+    "\u2018Yes\u2019 she said, holding up 'Exhibit \u201cA\u201d' "
+    "to the jurors' faces and the boys' toys.")
 
 # rev5 nit 3: a mixed-convention sibling whose straight opener has no closer of
 # its own. The `own == -1` branch makes it a sibling, so `Yes’` closes and the
@@ -2116,6 +2174,139 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             with self.subTest(gate=gate_label):
                 report = validate_segment_quality(chunk, truthful, **kwargs)
                 self.assertTrue(report["passed"], report["findings"])
+
+    def test_the_narration_reading_stops_at_the_next_speech(self):
+        # #2446 repair (rev1 M1): the narration suffix used to run to the end of
+        # the chunk, so a second speech was accepted as narration, whether the
+        # model joined it to the attribution or gave it its own NARRATOR row.
+        # The reading now ends at the next speech, and a row that starts after
+        # the attribution is not a reading either. Both gate paths must make
+        # the same distinction.
+        chunk = MIXED_NARRATION_CONTINUATION
+        analysis = analyze_outer_quote_regions(chunk)
+        self.assertTrue(analysis.get("uncertain_single_quoted_speech"))
+        suffixes, marks, later = pq._uncertain_narration_evidence(
+            chunk, analysis["adopted_single_quote_spans"],
+            analysis["unadopted_single_quote_spans"])
+        # The bound is the discriminating pin: dropping it appends the second
+        # speech to this reading and the joined row passes again.
+        self.assertEqual([MIXED_NARRATION_READING], suffixes)
+        self.assertEqual([4], marks)
+        unadopted = analysis["unadopted_single_quote_spans"]
+        self.assertEqual([(unadopted[0][0], unadopted[0][3])], later)
+        # The reading must START at the attribution. A fragment that begins
+        # after it (`holding up …`) gets no positions from the reading, while
+        # the truthful row does. Without this, the fragment's nested double
+        # quote would borrow the reading's allowance.
+        fragment = MIXED_NARRATION_ABSORBED[1]["text"]
+        allowed = pq._get_allowed_nested_quote_positions(
+            fragment, analysis["adopted_single_quote_spans"], chunk,
+            extra_sources=suffixes)
+        self.assertNotIn(fragment.index("\u201c"), allowed)
+        self.assertNotIn(fragment.index("\u201d"), allowed)
+        truthful_allowed = pq._get_allowed_nested_quote_positions(
+            MIXED_NARRATION_READING, analysis["adopted_single_quote_spans"],
+            chunk, extra_sources=suffixes)
+        self.assertIn(MIXED_NARRATION_READING.index("\u201c"),
+                      truthful_allowed)
+        for mode in ("auto", "lexical"):
+            self.assertEqual(
+                (None, None),
+                tp.quote_regions_decision(mode, chunk, analysis))
+        self.assertEqual(
+            "quote_forced",
+            tp.quote_regions_decision("quotes", chunk, analysis)[1])
+        for gate_label, kwargs in (
+                ("analysis-backed", {"quote_analysis": analysis}),
+                ("analysis-free", {})):
+            with self.subTest(gate=gate_label):
+                good = validate_segment_quality(
+                    chunk, MIXED_NARRATION_TRUTHFUL, **kwargs)
+                self.assertTrue(good["passed"], good["findings"])
+                # A later speech stays SPOKEN in the truthful continuation.
+                for label, rows in (
+                        ("joined to the attribution", MIXED_NARRATION_JOINED),
+                        ("separate NARRATOR row", MIXED_NARRATION_SEPARATE),
+                        ("absorbed attribution", MIXED_NARRATION_ABSORBED)):
+                    with self.subTest(row=label):
+                        bad = validate_segment_quality(chunk, rows, **kwargs)
+                        self.assertFalse(
+                            bad["passed"],
+                            "%s: accepts a later speech as narration" % label)
+                # The analysis's own split absorbs `she said` into SPOKEN. The
+                # speech evidence now ends at the mark, so the gate does not
+                # vouch for that row either (the `quote_forced` split stays
+                # uncertified rather than being accepted as the truthful one).
+                one = MIXED_NARRATION_ONE_SENTENCE
+                one_analysis = analyze_outer_quote_regions(one)
+                analysis_row = [{"type": entry["type"], "text": entry["text"]}
+                                for entry in one_analysis["regions"]]
+                absorbed = validate_segment_quality(
+                    one, analysis_row,
+                    **({"quote_analysis": one_analysis}
+                       if gate_label == "analysis-backed" else {}))
+                self.assertFalse(
+                    absorbed["passed"],
+                    "certifies the analysis row that absorbed the attribution")
+
+    def test_curly_outer_with_a_straight_possessive_accepts_the_truthful_row(self):
+        # #2446 repair (rev1 L1): the adopted span is the inner straight
+        # quotation, so `Yes’` is the closer of an unadopted span. The same
+        # narration reading is offered from that closer, for one straight
+        # possessive and for a second one. The absorbed-attribution row stays
+        # rejected on both paths.
+        cases = (
+            (CURLY_OUTER_STRAIGHT_POSSESSIVE,
+             "she said, holding up 'Exhibit \u201cA\u201d' to the jurors' faces."),
+            (CURLY_OUTER_STRAIGHT_POSSESSIVES,
+             "she said, holding up 'Exhibit \u201cA\u201d' to the jurors' "
+             "faces and the boys' toys."),
+        )
+        for chunk, narration in cases:
+            with self.subTest(chunk=chunk[-24:]):
+                analysis = analyze_outer_quote_regions(chunk)
+                self.assertTrue(
+                    analysis.get("uncertain_single_quoted_speech"))
+                self.assertTrue(analysis.get("adopted_single_quote_spans"))
+                self.assertTrue(analysis.get("unadopted_single_quote_spans"))
+                for mode in ("auto", "lexical"):
+                    self.assertEqual(
+                        (None, None),
+                        tp.quote_regions_decision(mode, chunk, analysis))
+                self.assertEqual(
+                    "quote_forced",
+                    tp.quote_regions_decision("quotes", chunk, analysis)[1])
+                truthful = [{"type": "SPOKEN", "text": "Yes"},
+                            {"type": "NARRATOR", "text": narration}]
+                absorbed = [
+                    {"type": "SPOKEN", "text": "Yes\u2019 she said"},
+                    {"type": "NARRATOR",
+                     "text": narration[len("she said, "):]},
+                ]
+                for gate_label, kwargs in (
+                        ("analysis-backed", {"quote_analysis": analysis}),
+                        ("analysis-free", {})):
+                    with self.subTest(gate=gate_label):
+                        good = validate_segment_quality(
+                            chunk, truthful, **kwargs)
+                        self.assertTrue(good["passed"], good["findings"])
+                        bad = validate_segment_quality(
+                            chunk, absorbed, **kwargs)
+                        self.assertFalse(bad["passed"])
+
+    def test_only_a_possessive_shaped_mark_offers_the_narration_reading(self):
+        # #2446 repair (rev1 N3): the helper promises `…s’`/`…s'`, so a closer
+        # after any other letter is not narration evidence even when an
+        # attribution follows. This pins the role the evidence scan checks.
+        chunk = MIXED_NARRATION_CONTINUATION
+        spans = analyze_outer_quote_regions(chunk)["adopted_single_quote_spans"]
+        self.assertEqual([4], sorted(pq._attribution_marks(chunk, spans, ())))
+        # Same offsets, `Yes’` -> `Yeo’`: index 4 is now an ordinary closer.
+        not_possessive = chunk[:3] + "o" + chunk[4:]
+        self.assertEqual(set(), pq._attribution_marks(
+            not_possessive, spans, ()))
+        self.assertEqual([], pq._uncertain_narration_evidence(
+            not_possessive, spans, ())[0])
 
     def test_a_no_terminator_nested_quotation_still_abstains(self):
         # The forced sibling reading above must not fire when the candidate
