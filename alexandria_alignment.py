@@ -223,9 +223,10 @@ def _is_html_document(media_type) -> bool:
     """Return whether a manifest media type names an (X)HTML document.
 
     Mirrors ``app/epub_package.is_html_document`` for this root module, which
-    ``alexandria_compare.py`` imports without ``app/`` on ``sys.path``. RFC
-    6838 §4.2 makes type/subtype case-insensitive and says parameters are not
-    part of it, so ``text/html``, ``APPLICATION/XHTML+XML`` and
+    ``alexandria_compare.py`` imports without ``app/`` on ``sys.path``.
+    ``epub_package`` imports this module, so importing it here would also
+    create a cycle. RFC 6838 §4.2 makes type/subtype case-insensitive and
+    excludes parameters, so ``text/html``, ``APPLICATION/XHTML+XML`` and
     ``application/xhtml+xml; charset=utf-8`` all match (#2369).
     """
     return 'html' in _normalized_media_type(media_type)
@@ -1408,22 +1409,17 @@ if EPUB_AVAILABLE:
 
         def _load_manifest(self):
             super()._load_manifest()
-            # ebooklib keeps manifest `properties` only on the items it turns
-            # into EpubHtml, which happens only for an exact-lowercase
-            # application/xhtml+xml. A text/html or case/parameter-variant
-            # document is an EpubItem without the attribute, so the shared
-            # whole-token `nav` decision has nothing to read (#2369). Keep the
-            # same space-split token list ebooklib gives EpubHtml.
-            for element in self.container.iter():
-                if (not isinstance(element.tag, str)
-                        or element.tag.rsplit('}', 1)[-1] != 'item'):
-                    continue
-                item_id = element.get('id')
-                item = self.book.get_item_with_id(item_id) if item_id else None
-                if item is None or hasattr(item, 'properties'):
-                    continue
-                properties = element.get('properties') or ''
-                item.properties = properties.split(' ') if properties else []
+            # EbookLib 0.20 adds one book item for each direct OPF manifest
+            # item, in order. Pair those sequences to recover properties for
+            # generic HTML items. Metadata and foreign elements are outside
+            # this manifest and must not supply navigation flags.
+            opf = f"{{{epub.NAMESPACES['OPF']}}}"
+            manifest = self.container.find(f"{opf}manifest")
+            for element, item in zip(manifest.iterfind(f"{opf}item"),
+                                     self.book.get_items(), strict=True):
+                if not hasattr(item, 'properties') and _is_html_document(item.media_type):
+                    properties = element.get('properties')
+                    item.properties = properties.split(' ') if properties else []
 
         def _parse_nav(self, data, base_path, navtype="toc"):
             try:
