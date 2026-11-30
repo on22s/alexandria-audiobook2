@@ -1,4 +1,8 @@
-"""The repeat guard uses the outbound temperature and prompt and budget key."""
+"""The retry guard avoids resending an already rejected deterministic request.
+
+The original reasoning profile dropped temperature zero before dispatch. Its
+malformed response then stopped generation before a second sample could run.
+"""
 import io
 import json
 import os
@@ -360,7 +364,7 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
 
     def _run(self, client, model="o3", temperature=0.0, retries=3,
              validate=None, reasoning_effort=None, user_prompt="user",
-             provider_extra_body=None):
+             provider_extra_body=None, attempt_observer=None):
         params = generate_script.LLMGenParams(
             temperature=temperature, max_tokens=256,
             reasoning_effort=reasoning_effort,
@@ -368,7 +372,8 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
         return generate_script.call_llm_for_entries(
             client, model, "sys", user_prompt, params,
             max_retries=retries, log_name="retry.log", label="ATTRIBUTE",
-            validate_entries=validate or self._passed)
+            validate_entries=validate or self._passed,
+            attempt_observer=attempt_observer)
 
     def test_reasoning_model_sends_the_retry_without_a_temperature(self):
         client = self._wire_client(["no json at all", self.GOOD])
@@ -437,6 +442,71 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
                 self.assertEqual([], primary.calls)
                 self.assertEqual([secondary_model] * calls, [call["model"] for call in secondary.calls])
                 self.assertEqual(calls == 2, bool(result))
+
+    def test_in_flight_primary_reply_does_not_block_secondary_request(self):
+        from llm_provider import ConfiguredOpenAI, FailoverClient
+
+        for primary_model, secondary_model, temperatures in (
+            ("o3", "qwen3-14b", [None, 0.0]),
+            ("qwen3-14b", "qwen3-32b", [0.0, 0.0]),
+            ("qwen3-14b", "o3", [0.0, None]),
+        ):
+            with self.subTest(primary=primary_model, secondary=secondary_model):
+                bodies = []
+                attempts = []
+
+                def answer(request, content):
+                    body = json.loads(request.content)
+                    bodies.append(body)
+                    return httpx2.Response(200, json={
+                        "id": "test", "object": "chat.completion", "created": 0,
+                        "model": body["model"], "choices": [{
+                            "index": 0, "message": {"role": "assistant", "content": content},
+                            "finish_reason": "stop",
+                        }],
+                    })
+
+                def primary_response(request):
+                    response = answer(request, "malformed")
+                    client.failover({"category": "rate_limit", "status_code": 429})
+                    return response
+
+                with (
+                    OpenAI(base_url="http://primary.test/v1", api_key="test",
+                           http_client=httpx2.Client(transport=httpx2.MockTransport(
+                               primary_response))) as primary,
+                    OpenAI(base_url="http://secondary.test/v1", api_key="test",
+                           http_client=httpx2.Client(transport=httpx2.MockTransport(
+                               lambda request: answer(request, self.GOOD)))) as secondary,
+                ):
+                    client = FailoverClient(ConfiguredOpenAI(primary, {}), primary_model,
+                                            ConfiguredOpenAI(secondary, {}), secondary_model)
+                    result = self._run(client, model=primary_model, temperature=0.7,
+                                       provider_extra_body={"temperature": 0.0},
+                                       attempt_observer=attempts.append)
+
+                self.assertEqual([primary_model, secondary_model],
+                                 [body["model"] for body in bodies])
+                self.assertEqual(temperatures, [body.get("temperature") for body in bodies])
+                self.assertEqual(
+                    ["omitted" if value is None else value for value in temperatures],
+                    [attempt["effective_temperature"] for attempt in attempts])
+                self.assertEqual(json.loads(self.GOOD), result)
+
+    def test_sampling_prediction_uses_the_planned_failover_profile(self):
+        from llm_provider import FailoverClient, get_completion_sampling_options
+
+        client = FailoverClient(self._wire_client([self.GOOD]), "o3",
+                                self._wire_client([self.GOOD]), "qwen3-14b")
+        with redirect_stdout(io.StringIO()):
+            client.failover({"category": "rate_limit", "status_code": 429})
+        request = {"model": "o3", "temperature": 0.0}
+        primary = get_completion_sampling_options(client, request, run_profile_index=0)
+        secondary = get_completion_sampling_options(client, request)
+        self.assertEqual("o3", primary["model"])
+        self.assertNotIn("temperature", primary)
+        self.assertEqual("qwen3-14b", secondary["model"])
+        self.assertEqual(0.0, secondary["temperature"])
 
     def test_reasoning_effort_none_keeps_the_guard(self):
         """Explicit effort none is the adapter's documented exception: the
