@@ -352,6 +352,11 @@ def resolve_saved_book_origin(
     MAX_SOURCE_BINDING_HOPS guards, and raises a structured
     SavedSourceResolutionError(code, message) on failure.
 
+    A verified result carries ``hop0_script_sha256``: the digest of the
+    saved script bytes at hop 0 that this walk just checked against its
+    binding. Callers compare it with the active binding's recorded digest to
+    decide reattachment without walking the chain a second time (Rule 15).
+
     ``cancel_check`` is polled by every bounded read the walk performs (each
     hop's script and binding, and the terminal source), keeping the 512 MiB
     per-hop bound while making a cancelled build observed during the walk
@@ -375,6 +380,7 @@ def resolve_saved_book_origin(
         data_dir, saved_script_path, saved_books_root=saved_books_root)
     seen = set()
     hops = []
+    hop0_script_sha256 = None
     expected_sha = expected_script_sha256
     for _hop in range(MAX_SOURCE_BINDING_HOPS):
         member_path = library / current_name
@@ -392,6 +398,8 @@ def resolve_saved_book_origin(
         if not script_proof.get('exists') or script_raw is None:
             raise SavedSourceResolutionError('missing_source', 'Saved script file is missing.')
         script_sha256 = script_proof['sha256']
+        if hop0_script_sha256 is None:
+            hop0_script_sha256 = script_sha256
         if expected_sha is not None and script_sha256 != expected_sha:
             raise SavedSourceResolutionError('changed_source', 'Saved script bytes changed since it was linked.')
         try:
@@ -431,7 +439,8 @@ def resolve_saved_book_origin(
                              'source_path': None, 'source_sha256': binding['source_sha256'],
                              **hop_policy})
                 return {'source_path': None, 'source_sha256': binding['source_sha256'],
-                        'source_path_sha256': binding['source_path_sha256'], 'hops': hops}
+                        'source_path_sha256': binding['source_path_sha256'],
+                        'hop0_script_sha256': hop0_script_sha256, 'hops': hops}
             raise SavedSourceResolutionError('missing_source', 'Bound source file is missing.') from error
         if Path(source_path).suffix.lower() != '.json':
             try:
@@ -444,7 +453,8 @@ def resolve_saved_book_origin(
                                  'source_path': None, 'source_sha256': binding['source_sha256'],
                                  **hop_policy})
                     return {'source_path': None, 'source_sha256': binding['source_sha256'],
-                            'source_path_sha256': binding['source_path_sha256'], 'hops': hops}
+                            'source_path_sha256': binding['source_path_sha256'],
+                            'hop0_script_sha256': hop0_script_sha256, 'hops': hops}
                 raise SavedSourceResolutionError('missing_source', 'Bound source file is missing.') from error
             except (OSError, ValueError) as error:
                 message = str(error).lower()
@@ -457,7 +467,8 @@ def resolve_saved_book_origin(
                          'source_path': resolved_source, 'source_sha256': digest,
                          **hop_policy})
             return {'source_path': resolved_source, 'source_sha256': digest,
-                    'source_path_sha256': binding['source_path_sha256'], 'hops': hops}
+                    'source_path_sha256': binding['source_path_sha256'],
+                    'hop0_script_sha256': hop0_script_sha256, 'hops': hops}
         _, _, _, next_name = _validate_saved_book_member(
             data_dir, source_path, saved_books_root=library)
         next_path = library / next_name
@@ -508,9 +519,14 @@ def get_active_saved_script_digest(data_dir, saved_script_path, *, required=Fals
     The upload route compares a saved chain's hop 0 against the active
     binding's ``source_sha256`` (the saved script bytes the book was loaded
     from), not against the script's current bytes. The recovery text asks this
-    same function, so it can never offer a re-upload the route would refuse
-    (Rule 15). A binding that names a different path is refused rather than
-    treated as absent, because the upload route refuses that selection too.
+    same function, so the digest gate it applies can never accept a re-upload
+    that gate would refuse (Rule 15).
+
+    This helper covers only that active-path/hop-0 digest comparison. The
+    upload route also checks the book token and the published Editor script;
+    those remaining gates stay the route's own and are not mirrored here. A
+    binding that names a different path is refused rather than treated as
+    absent, because the upload route refuses that selection too.
 
     Returns None when there is no active binding and ``required`` is false.
     A missing binding with ``required`` set, an unreadable one, or a
