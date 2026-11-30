@@ -52,6 +52,8 @@ import utils  # inserts the repo root on sys.path for alexandria_alignment users
 from alexandria_alignment import (
     EPUB_XML_DECL_MAX_BYTES,
     EpubMarkupRefusal,
+    decode_epub_markup,
+    encode_epub_markup_as_utf8,
     get_epub_markup_refusal,
     html_hidden_handling_applies,
     is_html_hidden_attrs,
@@ -1227,6 +1229,30 @@ def _clone_atom(source, emitted_ids):
                     clone_ids.add(value)
         emitted_ids.update(clone_ids)
     return clone
+
+
+def _normalize_retained_xhtml(raw, path):
+    """Return retained XHTML bytes as UTF-8 with a matching declaration.
+
+    The builder preserves auxiliary XHTML (an image-only cover page, a
+    non-spine document, the navigation document) instead of rewriting it like
+    a narrated chapter. A retained resource whose declaration names a codec
+    Expat cannot stream (``shift_jis``, ``euc-jp``, ``gb18030``, ``big5``,
+    ``utf-7`` or UTF-16 spelled ``utf_16``) is legal EPUB input that
+    extraction already reads, but the built EPUB's XHTML validation re-parses
+    every manifest XHTML item with Expat and refused it (#2503). The shared
+    chapter decoder reads the same codecs as extraction and
+    :func:`encode_epub_markup_as_utf8` rewrites only the declaration, so
+    references, ids, namespaces, hidden attributes and markup are preserved.
+    A member the shared decoder refuses keeps its original bytes; the output
+    validator then reports its existing malformed-XHTML refusal instead of
+    this copy changing the verification contract.
+    """
+    try:
+        return encode_epub_markup_as_utf8(
+            decode_epub_markup(raw, resource=path))
+    except ValueError:
+        return raw
 
 
 def _get_retained_xml_limit():
@@ -2993,8 +3019,11 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 # Preserve the previous auxiliary-XHTML acceptance. The
                 # mapped-spine limit is separate; these copies remain under
                 # the archive-wide declared/decompressed byte budget.
-                output_members[info.filename] = _read_archive_member_bounded(
-                    source, info.filename, _get_retained_xml_limit(), member_index=member_index)
+                output_members[info.filename] = _normalize_retained_xhtml(
+                    _read_archive_member_bounded(
+                        source, info.filename, _get_retained_xml_limit(),
+                        member_index=member_index),
+                    info.filename)
             else:
                 # Non-XML assets are streamed at write time below, so a
                 # large member is never materialized in memory. No new
