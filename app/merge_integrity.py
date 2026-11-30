@@ -177,12 +177,11 @@ def _get_saved_script_strip_front_matter(data_dir, origin):
 
 
 def get_saved_book_strip_front_matter(data_dir, saved_script_path, entries):
-    """Derive the preparation an unrecorded saved book's own script matches.
+    """Keep the saved chain's preparation or infer it from verified source bytes.
 
-    Save-time only: re-saving a book saved before the choice was recorded must
-    record the preparation its script matches. Return False when both
-    preparations produce identical text. Return None if the origin cannot
-    be resolved or the script does not uniquely match either distinct preparation.
+    Return False when an unrecorded book's preparations produce identical text.
+    Leave the choice unset if the chain, its settings, or the source cannot be
+    verified, or if the script matches both or neither distinct preparation.
     """
     import os
     from generation_completion import get_generation_input
@@ -200,9 +199,14 @@ def get_saved_book_strip_front_matter(data_dir, saved_script_path, entries):
     try:
         origin = resolve_saved_book_origin(
             data_root, saved_script_path, require_terminal_file=True)
-        source, _digest_value = get_generation_input(
+        recorded = _get_saved_script_strip_front_matter(data_root, origin)
+        if recorded is not None:
+            return recorded
+        source, source_sha256 = get_generation_input(
             origin['source_path'], owning_root=data_root)
     except (OSError, ValueError, UnicodeError, RecursionError):
+        return None
+    if source_sha256 != origin['source_sha256']:
         return None
     try:
         choices = get_strip_front_matter_choices(None)
