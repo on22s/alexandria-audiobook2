@@ -108,17 +108,24 @@ class SnapshotPublicationSourceTests(unittest.TestCase):
 
     def test_provenance_read_does_not_block_same_loop_http(self):
         with self.fixture() as (_, api, _):
-            entered, release = threading.Event(), threading.Event()
-            original = script.get_saved_publication_source_bytes; threads = []
+            entered = threading.Event()
+            release = threading.Event()
+            finished = threading.Event()
+            original = script.get_saved_publication_source_bytes
+            threads = []
+
             def paused(*args, **kwargs):
-                threads.append(threading.get_ident()); entered.set()
-                # Hold the reader until the test says so. The timeout only
-                # unblocks a genuinely synchronous reader that has wedged the
-                # event loop; it never releases a reader that is still held
-                # while /ping is answered.
-                if not release.wait(10):
-                    raise TimeoutError('fixture snapshot reader not released')
-                return original(*args, **kwargs)
+                threads.append(threading.get_ident())
+                entered.set()
+                try:
+                    # Keep the reader held until cleanup. The timeout lets a
+                    # synchronous reader return control to a blocked event loop.
+                    if not release.wait(10):
+                        raise TimeoutError('fixture snapshot reader not released')
+                    return original(*args, **kwargs)
+                finally:
+                    finished.set()
+
             async def run():
                 loop_thread = threading.get_ident()
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(api), base_url='http://fixture') as client:
@@ -127,12 +134,13 @@ class SnapshotPublicationSourceTests(unittest.TestCase):
                         self.assertTrue(await asyncio.to_thread(entered.wait, 10))
                         response = await asyncio.wait_for(client.get('/ping'), 10)
                         self.assertEqual({'ok': True}, response.json())
-                        self.assertFalse(release.is_set())
+                        self.assertFalse(finished.is_set())
                         self.assertFalse(task.done())
                         self.assertTrue(threads)
                         self.assertTrue(all(value != loop_thread for value in threads))
                     finally:
-                        release.set(); response = await task
+                        release.set()
+                        response = await asyncio.wait_for(task, 10)
                     self.assertEqual(200, response.status_code, response.text)
             with patch.object(script, 'get_saved_publication_source_bytes', side_effect=paused):
                 asyncio.run(run())
