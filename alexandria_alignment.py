@@ -993,10 +993,10 @@ def decode_epub_markup(raw, *, resource=None, errors='replace'):
     rewritten to match, so extraction never aborts on a broken declaration
     (#2368) and never narrates a fallback replacement character. EPUB 3.3
     requires XML resources to be UTF-8 or UTF-16, so UTF-8 is the
-    spec-recommended recovery when the declaration cannot be used.
-    ``load_epub`` declines hidden handling separately for those documents
-    (it passes the checked read's ``declared_usable`` to the scan), which
-    keeps ``load_epub``'s origin/main output unchanged.
+    spec-recommended recovery when the declaration cannot be used. Extraction
+    and ``load_epub`` both remove hidden markup from that recovered text
+    (#2514); malformed recovered markup still declines hidden handling exactly
+    as before.
     """
     if isinstance(raw, str):
         return raw
@@ -1442,6 +1442,17 @@ if EPUB_AVAILABLE:
             manifest = self.container.find(f"{opf}manifest")
             for element, item in zip(manifest.iterfind(f"{opf}item"),
                                      self.book.get_items(), strict=True):
+                declared_media_type = element.get('media-type')
+                if declared_media_type is not None and not declared_media_type.strip():
+                    # EbookLib's EpubBook.add_item guesses a type from the href
+                    # when the declaration is exactly empty, so an invalid
+                    # ``media-type=""`` becomes text/html. Restore the blank
+                    # declaration: the shared rule is that a blank media type
+                    # is not an HTML declaration, and extraction skips the same
+                    # item (#2528). Non-empty declared HTML and XHTML keep the
+                    # media type EbookLib assigned.
+                    item.media_type = declared_media_type
+                    continue
                 if not hasattr(item, 'properties') and _is_html_document(item.media_type):
                     properties = element.get('properties')
                     item.properties = properties.split(' ') if properties else []
@@ -1547,8 +1558,9 @@ def load_epub(path: str) -> str:
         except EpubMarkupRefusal:
             raise
         except (LookupError, ValueError, UnicodeError):
-            # An unusable declaration keeps origin/main's ebooklib narration.
-            # ``declared_usable`` stays False so the hidden scan declines too.
+            # An unusable declaration is not valid UTF-8 either, so there is
+            # no text to scan for hidden markup. Keep origin/main's ebooklib
+            # narration (``decoded_text`` stays ``None``).
             pass
         if bomless_utf16 and decoded_text is not None:
             item.content = decoded_text.encode('utf-8')
@@ -1563,9 +1575,13 @@ def load_epub(path: str) -> str:
             # Decide hidden regions from the raw XML, never from ebooklib's
             # HTML reserialization: that parser lowercases attribute names and
             # applies HTML implied-end rules, which would leak hidden text and
-            # hide visible text (review gate 1, findings 1-2). Reuse the checked
-            # text here. An unusable declaration still declines hidden handling.
-            if declared_usable:
+            # hide visible text (review gate 1, findings 1-2). The checked read
+            # supplies both a usable declaration's text and the strict-UTF-8
+            # fallback for an unusable declaration (#2514): extraction removes
+            # hidden markup from that same fallback text, so alignment must
+            # too. A malformed fallback still returns no cut and keeps the
+            # documented malformed-XHTML behavior.
+            if decoded_text is not None:
                 hidden_scan = strip_hidden_xml(decoded_text)
         hidden_applies = html_hidden_handling_applies(
             media_type, xml_well_formed=hidden_scan is not None)
@@ -1582,11 +1598,13 @@ def load_epub(path: str) -> str:
             # siblings, and origin/main narrated them.
             if hidden_scan.saw_visible_element:
                 visible_xml = hidden_scan.visible
-                if ('\ufffd' in visible_xml
+                if (declared_usable and '\ufffd' in visible_xml
                         and codecs.lookup(_decode_head_encoding(content)[0]).name == 'ascii'):
                     # The ASCII decode preserves markup syntax. Retry the
                     # hidden cut for visible UTF-8 text, and keep the checked
-                    # cut if the literal document is invalid XML (#2409).
+                    # cut if the literal document is invalid XML (#2409). An
+                    # unusable declaration already decoded as strict UTF-8, so
+                    # it needs no retry (#2514).
                     try:
                         literal_text = content.decode('utf-8-sig')
                     except UnicodeDecodeError:

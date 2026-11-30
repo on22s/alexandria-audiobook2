@@ -739,7 +739,7 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
                 b'</p></body></html>')
         start = b'<?xml version="1.0" encoding="'
         oversized = start + b'X' * (
-            alignment.EPUB_XML_DECL_MAX_BYTES + 1 - len(start) - 3) + b'"?>' + body
+            alignment.EPUB_XML_DECL_MAX_BYTES + 1 - len(start) - 3) + b'"?>'
         declarations = (
             ('invalid encoding syntax', start + b'utf 8"?>' + body),
             ('NUL in encoding', start + b'utf\x00-8"?>' + body),
@@ -747,27 +747,35 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
             ('unrelated invalid byte', start + b'Unknown-Synthetic" extra="\xff"?>' + body),
             ('malformed declaration with UTF-8 BOM',
              b'\xef\xbb\xbf' + start + b'utf 8"?>' + body),
-            ('over the byte limit', oversized),
-            ('invalid encoding after two UTF-8 BOMs',
-             codecs.BOM_UTF8 * 2 + start + b'utf 8"?>' + body),
-            ('oversized declaration after two UTF-8 BOMs',
-             codecs.BOM_UTF8 * 2 + oversized),
+            ('over the byte limit', oversized + body),
         )
         for case, payload in declarations:
             with self.subTest(case=case):
                 malformed = _put_member(raw, 'OEBPS/aux.xhtml', payload)
                 with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
                     self._build(malformed)
+        nav_body = _retained_page(encoding='utf-8', title='目次',
+                                  body=_LEGACY_NAV_BODY, with_ops=True).partition(b'?>')[2]
         utf16 = (start + b'utf 16"?>' + body).decode('ascii').encode('utf-16')
         with self.assertRaisesRegex(ValueError, 'EPUB resource is not well-formed'):
             self._build(_put_member(raw, 'OEBPS/aux.xhtml', utf16))
-        malformed = (start + b'utf 8"?>' + body).decode('ascii')
-        for encoding, bom in (('utf-16-le', codecs.BOM_UTF16_LE),
-                              ('utf-16-be', codecs.BOM_UTF16_BE)):
-            with self.subTest(case='invalid encoding after two BOMs', encoding=encoding):
-                payload = bom * 2 + malformed.encode(encoding)
-                with self.assertRaisesRegex(ValueError, 'EPUB resource is not well-formed'):
-                    self._build(_put_member(raw, 'OEBPS/aux.xhtml', payload))
+
+        for member, page_body in (('OEBPS/aux.xhtml', body),
+                                  ('OEBPS/nav.xhtml', nav_body)):
+            for case, declaration in (('invalid encoding', start + b'utf 8"?>'),
+                                      ('oversized declaration', oversized)):
+                with self.subTest(case=case, member=member, bom_count=2):
+                    payload = codecs.BOM_UTF8 * 2 + declaration + page_body
+                    malformed = _put_member(raw, member, payload)
+                    with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
+                        self._build(malformed)
+            malformed_text = (start + b'utf 8"?>' + page_body).decode('utf-8')
+            for encoding, bom in (('utf-16-le', codecs.BOM_UTF16_LE),
+                                  ('utf-16-be', codecs.BOM_UTF16_BE)):
+                with self.subTest(member=member, encoding=encoding, bom_count=2):
+                    payload = bom * 2 + malformed_text.encode(encoding)
+                    with self.assertRaisesRegex(ValueError, 'EPUB resource is not well-formed'):
+                        self._build(_put_member(raw, member, payload))
 
     def test_retained_declaration_at_the_read_limit_can_be_normalized(self):
         raw = _with_retained_pages(_make_source_epub(), 'utf-8')

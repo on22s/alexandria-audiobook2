@@ -1385,10 +1385,15 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         # Detect OPF namespace (varies between EPUB 2 and 3)
         opf_ns = opf.tag.split('}')[0] + '}' if '}' in opf.tag else ''
 
-        # Build manifest, resolving hrefs relative to the OPF file.
+        # Build manifest from the package's direct manifest children. EbookLib
+        # reads the same set, so an OPF-namespaced element elsewhere (metadata,
+        # for example) cannot supply a spine item or navigation properties.
         manifest = {}
         manifest_item_ids = set()
-        for item in opf.findall(f'.//{opf_ns}item'):
+        manifest_element = opf.find(f'{opf_ns}manifest')
+        manifest_items = (manifest_element.findall(f'{opf_ns}item')
+                          if manifest_element is not None else ())
+        for item in manifest_items:
             item_id = item.get('id')
             href = item.get('href')
             if not item_id:
