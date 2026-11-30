@@ -1,0 +1,62 @@
+name: label audit
+
+# Advisory: flags an issue missing an `area:`/`priority:` label, or a pull
+# request missing a kind/`area:` label. Do not make it a required status check;
+# it exists so the label state is visible without a manual sweep.
+#
+# It runs per item, not as a full sweep, so it stays cheap and only ever talks
+# about the item that just changed. A full sweep runs daily and on demand from the
+# Actions tab (Run workflow), which catches drift a missed label event would hide:
+# a label removed outside an event, a transferred item, or a label rule changed in
+# a commit. The schedule only exists on the default branch, so it starts once this
+# file is merged, and GitHub notifies whoever last edited the cron if it fails.
+on:
+  issues:
+    types: [opened, reopened, labeled, unlabeled]
+  # pull_request_target, not pull_request: read-only, and the job checks out the
+  # default branch, so a fork's own workflow or script never runs here. Labels
+  # come from the event payload, so nothing is written to the repository.
+  pull_request_target:
+    types: [opened, reopened, labeled, unlabeled]
+  schedule:
+    # 06:17 UTC: the overnight issue/PR traffic has settled, and off the hour so
+    # the run is not queued behind everything else that fires at :00.
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: >-
+    label-audit-${{ github.event.issue.number || github.event.pull_request.number || github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the trusted default branch
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+
+      - name: Check the item this event changed
+        if: github.event_name == 'issues' || github.event_name == 'pull_request_target'
+        run: python tools/triage_label_audit.py --event
+
+      # The scheduled sweep is the safety net for a label event that never fired
+      # or never checked (a rule changed in code, an item transferred in).
+      - name: Sweep every open issue and pull request
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python tools/triage_label_audit.py
