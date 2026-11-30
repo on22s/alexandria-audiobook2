@@ -1417,6 +1417,17 @@ if EPUB_AVAILABLE:
             manifest = self.container.find(f"{opf}manifest")
             for element, item in zip(manifest.iterfind(f"{opf}item"),
                                      self.book.get_items(), strict=True):
+                declared_media_type = element.get('media-type')
+                if declared_media_type is not None and not declared_media_type.strip():
+                    # EbookLib's EpubBook.add_item guesses a type from the href
+                    # when the declaration is exactly empty, so an invalid
+                    # ``media-type=""`` becomes text/html. Restore the blank
+                    # declaration: the shared rule is that a blank media type
+                    # is not an HTML declaration, and extraction skips the same
+                    # item (#2528). Non-empty declared HTML and XHTML keep the
+                    # media type EbookLib assigned.
+                    item.media_type = declared_media_type
+                    continue
                 if not hasattr(item, 'properties') and _is_html_document(item.media_type):
                     properties = element.get('properties')
                     item.properties = properties.split(' ') if properties else []
