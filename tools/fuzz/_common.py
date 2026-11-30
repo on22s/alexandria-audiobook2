@@ -60,10 +60,10 @@ def configure_sys_path() -> None:
 
 
 def _corpus_has_inputs(path: Path) -> bool:
-    """Return whether a corpus directory holds at least one regular file."""
+    """Find inputs in a corpus directory and its subdirectories."""
     try:
-        with os.scandir(path) as entries:
-            return any(entry.is_file() for entry in entries)
+        return any((Path(directory) / name).is_file()
+                   for directory, _, names in os.walk(path) for name in names)
     except OSError:
         return False
 
