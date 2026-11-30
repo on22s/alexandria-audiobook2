@@ -1,0 +1,302 @@
+"""EPUB scene-break rules (#2328): extraction marker, pause and narration.
+
+An EPUB scene break written as ``<hr/>`` used to become an ordinary paragraph
+break, so the two scenes ran together. Extraction now writes the canonical
+scene-break marker (``speech_policy.SCENE_BREAK_MARKER``) where the rule is a
+real break, and the existing speech pipeline turns that marker into a pause
+instead of narrating it.
+
+These tests use synthetic XHTML only. The acceptance side of the rule was
+checked against public-domain chapter XHTML. In Standard Ebooks editions, all
+85 ``<hr/>`` elements (Austen 6, Stoker 57, Melville 5, Du Bois 10, Grahame 4,
+Doyle 1, Shelley 1, Bronte 1; Gulliver, Oz and Dorian Gray have none) sit
+between two prose paragraphs, and extraction over the eleven books adds exactly
+one marker per rule while leaving every word token unchanged. A Project
+Gutenberg HTML edition of Moby Dick uses ``<hr>`` under its title block and
+above its transcriber's notes, which is why those two contexts are ignored.
+"""
+import io
+import unittest
+import zipfile
+
+import epub_readaloud as er
+from chunk_quality import validate_chunk_quality
+from project import (EXPLICIT_SILENCE_MS, get_speakable_entries,
+                     group_into_chunks, split_on_unspeakable)
+from routers.script import extract_epub_text
+from speech_policy import SCENE_BREAK_MARKER
+from speech_text import get_speech_preparation
+
+CONTAINER = (
+    '<container version="1.0" '
+    'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+    '<rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles>'
+    '</container>')
+PACKAGE = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" '
+    'unique-identifier="id">'
+    '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+    '<dc:identifier id="id">urn:test:2328</dc:identifier>'
+    '<dc:title>Synthetic Scene Breaks</dc:title>'
+    '<dc:creator>Test Author</dc:creator>'
+    '<dc:language>en</dc:language></metadata>'
+    '<manifest>'
+    '{nav_item}'
+    '<item id="ch" href="ch.xhtml" media-type="{media_type}"/>'
+    '</manifest><spine><itemref idref="ch"/></spine></package>')
+NAV = (
+    '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" '
+    'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Nav</title>'
+    '</head><body><nav epub:type="toc"><ol>'
+    '<li><a href="ch.xhtml#later">Later Title</a></li>'
+    '</ol></nav></body></html>')
+
+
+def epub(body, *, media_type='application/xhtml+xml', navigation=False):
+    """One-spine synthetic EPUB whose chapter body is ``body``."""
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('mimetype', 'application/epub+zip',
+                         compress_type=zipfile.ZIP_STORED)
+        archive.writestr('META-INF/container.xml', CONTAINER)
+        archive.writestr('OEBPS/content.opf', PACKAGE.format(
+            media_type=media_type,
+            nav_item=('<item id="nav" href="nav.xhtml" '
+                      'media-type="application/xhtml+xml" properties="nav"/>'
+                      if navigation else '')))
+        if navigation:
+            archive.writestr('OEBPS/nav.xhtml', NAV)
+        archive.writestr('OEBPS/ch.xhtml',
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<html xmlns="http://www.w3.org/1999/xhtml" '
+            'xmlns:epub="http://www.idpf.org/2007/ops"><head>'
+            '<title>Chapter One</title></head><body>' + body +
+            '</body></html>')
+    return raw.getvalue()
+
+
+def extract(body, **kwargs):
+    return extract_epub_text('scene-break.epub',
+                             archive_bytes=epub(body, **kwargs))
+
+
+def annotate(text):
+    """One narrator entry per blank-line paragraph, as the annotator returns."""
+    return [{'speaker': 'NARRATOR', 'text': paragraph, 'instruct': ''}
+            for paragraph in text.split('\n\n') if paragraph.strip()]
+
+
+def whole_entry(text):
+    return {'speaker': 'NARRATOR', 'text': text, 'instruct': ''}
+
+
+def pauses(parts):
+    return [part.get('pause_after') for part in parts if part.get('pause_after')]
+
+
+class SceneBreakExtractionTests(unittest.TestCase):
+    def test_rule_between_paragraphs_becomes_one_marker_paragraph(self):
+        self.assertEqual(
+            'Scene one.\n\n' + SCENE_BREAK_MARKER + '\n\nScene two.',
+            extract('<p>Scene one.</p><hr/><p>Scene two.</p>'))
+
+    def test_text_html_chapter_gets_the_same_rule(self):
+        self.assertEqual(
+            'Scene one.\n\n' + SCENE_BREAK_MARKER + '\n\nScene two.',
+            extract('<p>Scene one.</p><hr/><p>Scene two.</p>',
+                    media_type='text/html'))
+
+    def test_leading_rule_is_ignored(self):
+        self.assertEqual('Scene one.', extract('<hr/><p>Scene one.</p>'))
+
+    def test_trailing_rule_is_ignored(self):
+        self.assertEqual('Scene one.', extract('<p>Scene one.</p><hr/>'))
+
+    def test_consecutive_rules_are_one_break(self):
+        text = extract('<p>Scene one.</p><hr/><hr/><hr/><p>Scene two.</p>')
+        self.assertEqual(1, text.count(SCENE_BREAK_MARKER))
+
+    def test_rule_under_a_heading_is_not_a_break(self):
+        for body in ('<h2>Chapter Two</h2><hr/><p>Body text.</p>',
+                     '<h2>Chapter Two</h2><p></p><hr/><p>Body text.</p>',
+                     '<h2>Chapter Two</h2><p> </p><hr/><p>Body text.</p>'):
+            with self.subTest(body=body):
+                self.assertNotIn(SCENE_BREAK_MARKER, extract(body))
+
+    def test_rule_after_the_heading_paragraph_is_a_break(self):
+        text = extract('<h2>Chapter Two</h2><p>Intro words.</p><hr/>'
+                       '<p>Body text.</p>')
+        self.assertEqual(1, text.count(SCENE_BREAK_MARKER))
+        self.assertLess(text.index('Intro words.'), text.index(SCENE_BREAK_MARKER))
+
+    def test_rule_above_a_footnote_section_is_not_a_break(self):
+        for attributes in ('epub:type="footnotes"',
+                           'epub:type="endnotes"',
+                           'role="doc-endnotes"',
+                           'class="footnotes"',
+                           'class="calibre footnote"'):
+            with self.subTest(attributes=attributes):
+                body = ('<p>Scene one.</p><hr/>'
+                        '<div ' + attributes + '><p>1. A note.</p></div>')
+                self.assertNotIn(SCENE_BREAK_MARKER, extract(body))
+
+    def test_rule_inside_a_footnote_section_is_not_a_break(self):
+        body = ('<div epub:type="footnotes"><p>1. First note.</p><hr/>'
+                '<p>2. Second note.</p></div>')
+        self.assertNotIn(SCENE_BREAK_MARKER, extract(body))
+
+    def test_rule_beside_a_printed_scene_break_ornament_adds_no_marker(self):
+        for ornament in ('* * *', '◆ ◆ ◆', '•••', '───'):
+            with self.subTest(ornament=ornament):
+                self.assertNotIn(
+                    SCENE_BREAK_MARKER,
+                    extract('<p>Scene one.</p><hr/><p>' + ornament +
+                            '</p><p>Scene two.</p>'))
+                self.assertNotIn(
+                    SCENE_BREAK_MARKER,
+                    extract('<p>Scene one.</p><p>' + ornament +
+                            '</p><hr/><p>Scene two.</p>'))
+
+    def test_rule_beside_a_silent_glyph_ornament_keeps_its_pause(self):
+        # A glyph like "❦" or "—" is not a scene-break rendering, so it
+        # carries no pause on its own; the rule is the only scene break here.
+        for ornament in ('❦ ❦ ❦', '—', '✿ ✿'):
+            with self.subTest(ornament=ornament):
+                text = extract('<p>Scene one.</p><hr/><p>' + ornament +
+                               '</p><p>Scene two.</p>')
+                self.assertEqual(
+                    1, text.count(SCENE_BREAK_MARKER),
+                    'a silent ornament must not swallow the rule')
+                parts = get_speakable_entries(annotate(text))
+                self.assertEqual(1, len(pauses(parts)))
+                whole, _ = split_on_unspeakable(whole_entry(text),
+                                                EXPLICIT_SILENCE_MS)
+                self.assertEqual(1, len(pauses(whole)))
+
+    def test_ornament_between_two_rules_gets_one_pause(self):
+        for ornament in ('❦ ❦ ❦', '—', '* * *'):
+            with self.subTest(ornament=ornament):
+                text = extract('<p>Scene one.</p><hr/><p>' + ornament +
+                               '</p><hr/><p>Scene two.</p>')
+                parts = get_speakable_entries(annotate(text))
+                self.assertEqual(1, len(pauses(parts)))
+                whole, _ = split_on_unspeakable(whole_entry(text),
+                                                EXPLICIT_SILENCE_MS)
+                self.assertEqual(1, len(pauses(whole)))
+
+    def test_rule_followed_by_a_word_ornament_paragraph_is_a_break(self):
+        # The ornament glyph is its own paragraph, so it cannot also claim the
+        # rule's pause: dropping the marker would lose the scene break.
+        text = extract('<p>Scene one.</p><hr/><p>❦ The next scene.</p>')
+        self.assertEqual(1, text.count(SCENE_BREAK_MARKER))
+
+
+class SceneBreakPauseTests(unittest.TestCase):
+    def test_rule_gets_the_printed_ornament_pause(self):
+        rule = extract('<p>Scene one.</p><hr/><p>Scene two.</p>')
+        ornament = extract('<p>Scene one.</p><p>* * *</p><p>Scene two.</p>')
+        self.assertEqual(
+            [(part['text'], part.get('pause_after'))
+             for part in split_on_unspeakable(whole_entry(ornament),
+                                              EXPLICIT_SILENCE_MS)[0]],
+            [(part['text'], part.get('pause_after'))
+             for part in split_on_unspeakable(whole_entry(rule),
+                                              EXPLICIT_SILENCE_MS)[0]])
+        self.assertEqual(
+            [(part['text'], part.get('pause_after'))
+             for part in get_speakable_entries(annotate(ornament))],
+            [(part['text'], part.get('pause_after'))
+             for part in get_speakable_entries(annotate(rule))])
+
+    def test_lone_rule_paragraph_makes_no_entry_of_its_own(self):
+        parts = get_speakable_entries(
+            annotate(extract('<p>Scene one.</p><hr/><p>Scene two.</p>')))
+        self.assertEqual(['Scene one.', 'Scene two.'], [p['text'] for p in parts])
+        self.assertEqual(1, len(pauses(parts)))
+
+    def test_printed_ornament_beside_the_rule_keeps_one_pause(self):
+        before = get_speakable_entries(annotate(
+            extract('<p>Scene one.</p><p>❦ ❦ ❦</p><hr/><p>Scene two.</p>')))
+        after = get_speakable_entries(annotate(
+            extract('<p>Scene one.</p><hr/><p>❦ ❦ ❦</p><p>Scene two.</p>')))
+        self.assertEqual(1, len(pauses(before)))
+        self.assertEqual(1, len(pauses(after)))
+        self.assertEqual(['Scene one.', 'Scene two.'],
+                         [part['text'] for part in after])
+
+
+class SceneBreakNarrationTests(unittest.TestCase):
+    def test_marker_never_reaches_chunk_or_prepared_text(self):
+        text = extract('<p>Scene one.</p><hr/><p>Scene two.</p>')
+        entries = annotate(text)
+        chunks = group_into_chunks(entries)
+        for chunk in chunks:
+            self.assertNotIn(SCENE_BREAK_MARKER, chunk['text'])
+            prepared = get_speech_preparation(chunk.get('text', ''),
+                                              chunk.get('instruct'))
+            self.assertNotIn(SCENE_BREAK_MARKER, prepared['text'])
+        self.assertIn('Scene one.', ' '.join(chunk['text'] for chunk in chunks))
+        self.assertIn('Scene two.', ' '.join(chunk['text'] for chunk in chunks))
+
+    def test_scene_break_keeps_the_two_scenes_in_separate_chunks(self):
+        text = extract('<p>Scene one.</p><hr/><p>Scene two.</p>')
+        chunks = group_into_chunks(annotate(text))
+        self.assertEqual(['Scene one.', 'Scene two.'],
+                         [chunk['text'] for chunk in chunks])
+
+    def test_pass1_source_recall_counts_the_rule_and_the_ornament_alike(self):
+        rule = extract('<p>Scene one.</p><hr/><p>Scene two.</p>')
+        ornament = extract('<p>Scene one.</p><p>* * *</p><p>Scene two.</p>')
+        for text in (rule, ornament):
+            quality = validate_chunk_quality(text, annotate(text))
+            self.assertEqual(1.0, quality['metrics']['source_token_recall'])
+            self.assertEqual(1.0, quality['metrics']['ordered_trigram_recall'])
+            self.assertNotIn('low_source_token_recall',
+                             {finding['code'] for finding in quality['findings']})
+
+    def test_readaloud_maps_the_paragraphs_on_both_sides_of_the_rule(self):
+        raw = epub('<p>Scene one.</p><hr/><p>Scene two.</p>')
+        text = extract_epub_text('scene-break.epub', archive_bytes=raw)
+        chunks = group_into_chunks(annotate(text))
+        script_entries = []
+        for index, chunk in enumerate(chunks):
+            prepared = get_speech_preparation(chunk.get('text', ''),
+                                              chunk.get('instruct'))['text']
+            self.assertNotIn(SCENE_BREAK_MARKER, prepared)
+            script_entries.append({'index': index, 'prepared_text': prepared,
+                                   'start_frame': index * 24000,
+                                   'end_frame': (index + 1) * 24000,
+                                   'sample_rate': 24000})
+        _root, segments, _full = er.get_xhtml_segments(
+            raw, 'OEBPS/ch.xhtml', media_type='application/xhtml+xml')
+        self.assertEqual(['Scene one.', 'Scene two.'],
+                         [segment['text'] for segment in segments])
+        mapping, cursor, _consumed = er.map_spine_to_chunks(
+            segments, script_entries, allow_span=True,
+            require_full_coverage=True)
+        self.assertEqual([0, 1], [row['segment_index'] for row in mapping])
+        self.assertEqual([[0], [1]], [row['chunk_indexes'] for row in mapping])
+        self.assertEqual(len(script_entries), cursor)
+
+    def test_navigation_label_lands_after_the_marker(self):
+        raw = epub('<p>Scene one.</p><hr/><p id="later">Scene two.</p>',
+                   navigation=True)
+        text = extract_epub_text('scene-break.epub', archive_bytes=raw)
+        self.assertEqual(
+            'Scene one.\n\n' + SCENE_BREAK_MARKER + '\n\nLater Title\n\n'
+            'Scene two.', text)
+
+    def test_extraction_report_still_hashes_the_marker_text(self):
+        text, report = extract_epub_text(
+            'scene-break.epub',
+            archive_bytes=epub('<p>Scene one.</p><hr/><p>Scene two.</p>'),
+            include_report=True)
+        self.assertIn(SCENE_BREAK_MARKER, text)
+        spine_rows = [row for row in report['rows'] if row.get('kind') == 'spine']
+        self.assertEqual(['included'], [row.get('reason') for row in spine_rows])
+        self.assertIn('resource_sha256', spine_rows[0])
+
+
+if __name__ == '__main__':
+    unittest.main()
