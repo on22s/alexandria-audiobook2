@@ -345,6 +345,34 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 self._assert_wrong_quote_paste_keeps_truthful_retry(
                     f"‘Yes’ {continuation}", wrong, correct)
 
+    def test_sentence_boundaries_preserve_pasted_speech(self):
+        stem = "she said, holding up 'Exhibit “A”' to the jurors’ faces."
+        for lead, quote, tail in (
+                ("She repeated the word", "Stop", " from the stage. It was her last warning."),
+                ("She repeated the word", "Stop", " from the stage.\r\nIt was her last warning."),
+                ("She shouted the words", "Stop now", " from the balcony. Then she was quiet."),
+                ("She said the password", "Silver birch", " from the doorway. It no longer worked."),
+                ("(Everyone looked up. She repeated the word", "Stop", " from the stage.)"),
+                ("(Everyone looked up. She repeated the word", "Stop",
+                 " from the stage.) Everyone listened."),
+                ("[Everyone looked up. She repeated the word", "Stop",
+                 " from the stage.] Everyone listened."),
+                ("[(Everyone looked up. She repeated the word", "Stop",
+                 " from the stage.)] Everyone listened."),
+                ("(Everyone looked up.", "Stop!", " she said.) Everyone listened.")):
+            with self.subTest(lead=lead, tail=tail):
+                prefix = f"{stem} {lead}"
+                continuation = f"{prefix} ‘{quote}’{tail}"
+                first = {"type": "SPOKEN", "text": "Yes"}
+                wrong = [first, {"type": "NARRATOR", "text": continuation}]
+                truthful = [
+                    first, {"type": "NARRATOR", "text": prefix},
+                    {"type": "SPOKEN", "text": quote},
+                    {"type": "NARRATOR", "text": tail.strip()},
+                ]
+                self._assert_wrong_quote_paste_keeps_truthful_retry(
+                    f"‘Yes’ {continuation}", wrong, truthful)
+
     def test_edited_title_cannot_reuse_the_utterance_evidence(self):
         first = {"type": "SPOKEN", "text": "Yes"}
         narration = "she said, holding up 'Exhibit “A”' to the jurors’ faces."
