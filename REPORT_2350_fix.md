@@ -114,17 +114,18 @@ failure because both skips are the same host limitation, not a test failure:
 
 ```text
 tests.test_book_state_transaction.BookStateTransactionTests.test_linux_generation_distinguishes_a_reused_inode_number
-  (protocol='v3') skipped: filesystem did not reuse the inode number
-  (protocol='v4') skipped: filesystem did not reuse the inode number
+  (protocol='v3') skipped: filesystem does not report inode generations
+  (protocol='v4') skipped: filesystem does not report inode generations
 ```
 
-The verifier allows skips only on a native Windows shard. This host's temp
-filesystem reports an inode generation but never reuses the inode after
-unlink and rewrite, so the test skips before its assertion. `git diff
-cf842f1ac..HEAD` is empty for `app/tests/test_book_state_transaction.py`,
-`app/book_state_transaction.py` and `app/books.py`, so the skip predates this
-branch. The same run's 0 failures and 0 errors are the relevant signal for this
-change.
+The verifier allows skips only on a native Windows shard. On this host's
+`/tmp`, `get_book_file_generation` returns `None`, so the test skips before its
+assertion. The `/home` filesystem reports a generation but does not reuse the
+inode after unlink and rewrite, so it cannot reach the assertion there either.
+`git diff cf842f1ac..HEAD` is empty for
+`app/tests/test_book_state_transaction.py`, `app/book_state_transaction.py` and
+`app/books.py`, so the skip predates this branch. The same run's 0 failures and
+0 errors are the relevant signal for this change.
 
 ## Overlap with open PRs
 
