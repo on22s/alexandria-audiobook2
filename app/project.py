@@ -860,24 +860,25 @@ def get_chunk_grouping_profiles(script_entries=None):
     (#1353) or narration coalescing.
 
     Given ``script_entries``, profiles that cannot change this script's result
-    are dropped: a reduced CJK limit needs a Han or kana letter, and narration
-    coalescing only joins an unlocated row to a ``spoken: false`` row. A caller
-    then compares a stored layout against each distinct result instead of
-    regrouping the whole script for parameters that cannot differ (#2496).
+    are dropped. A reduced CJK limit needs a Han or kana letter. Coalescing
+    cannot change grouping when the raw spoken flags are all missing or all
+    booleans. Retain both coalescing profiles for other legacy flags (#2496).
     """
     cjk_limits_values = (True, False)
     coalesce_values = (True, False)
     if script_entries is not None:
         entries = [entry for entry in script_entries if isinstance(entry, dict)]
         if not any(isinstance(entry.get("text"), str)
-                   and any(is_han_or_kana_letter(char) for char in entry["text"])
+                   and not entry["text"].isascii()
+                   and any(not char.isascii() and is_han_or_kana_letter(char)
+                           for char in entry["text"])
                    for entry in entries):
             cjk_limits_values = (True,)
         spoken = [entry.get("spoken") for entry in entries]
-        # Coalescing only changes None versus False. A heading split can turn a
-        # raw True into False, so the two raw kinds must both be present.
-        if not (any(value is None for value in spoken)
-                and any(type(value) is bool for value in spoken)):
+        # Heading splits can turn True into False. Older non-boolean flags
+        # still need strict equality when reconstructing a saved layout.
+        if (all(value is None for value in spoken)
+                or all(type(value) is bool for value in spoken)):
             coalesce_values = (True,)
     for sentence_cuts in (True, False):
         for cjk_limits in cjk_limits_values:
@@ -890,10 +891,9 @@ def get_chunk_grouping_profiles(script_entries=None):
 def get_chunk_content_key(rows):
     """Ordered chunk text with separators removed, or None if unmeasurable.
 
-    Merging joins rows with a space and a split piece drops leading ``,;:`` and
-    whitespace, so this key is identical for every grouping profile of one
-    script. Comparing it with the stored rows proves that no profile can
-    reconstruct them, without assuming where a sentence or word boundary fell.
+    A merge may add a space. A split piece may drop leading ``,;:`` and
+    whitespace. These changes leave the same key for every grouping profile
+    of one script. A different stored key proves no profile can reconstruct it.
     """
     if not rows:
         return None
@@ -917,7 +917,6 @@ def find_stored_chunk_grouping(script_entries, chunks, matches):
 
     Returns ``(profile, groups)`` or ``(None, None)``.
     """
-    stored_key = None
     first = True
     for profile in get_chunk_grouping_profiles(script_entries):
         groups = group_into_chunks(script_entries, include_source_indices=True,

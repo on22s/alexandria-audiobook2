@@ -12101,6 +12101,7 @@
     , "tests.test_project_scope_partition.ScopePartitionTests.test_grouping_profiles_drop_flags_that_cannot_change_the_result"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_identity_or_authored_drift_and_invalid_selection_are_refused"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_legacy_long_paragraph_layout_is_recognised_for_scope"
+    , "tests.test_project_scope_partition.ScopePartitionTests.test_legacy_spoken_flags_preserve_scope_and_delivery_layouts"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_literal_boundary_requires_a_new_scope_proof_and_retains_original_policy"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_long_entry_splits_keep_each_exact_source_owner"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_malformed_script_text_is_a_refusal_before_grouping"

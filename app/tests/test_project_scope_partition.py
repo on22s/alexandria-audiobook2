@@ -102,6 +102,27 @@ class ScopePartitionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no longer match'):
             get_scope_partition(script, edited, 1)
 
+    def test_legacy_spoken_flags_preserve_scope_and_delivery_layouts(self):
+        from delivery_review import get_delivery_retry_chunks
+
+        for first, second in ((1, {}), (0, {}), ('true', {'spoken': 'false'}),
+                              (1, {'spoken': 0})):
+            script = [{'speaker': 'NARRATOR', 'text': 'Rain fell.', 'instruct': '',
+                       'spoken': first},
+                      {'speaker': 'NARRATOR', 'text': 'Wind rose.', 'instruct': '', **second}]
+            legacy = group_into_chunks(script, include_source_indices=True,
+                                       coalesce_unlocated=False)
+            self.assertEqual(2, len(legacy))
+            self.assertEqual(1, len(group_into_chunks(script)))
+            chunks = [dict(row, id=i, uid=f'legacy-{i}', status='done',
+                           audio_path=f'{i}.wav') for i, row in enumerate(legacy)]
+            with self.subTest(first=first, second=second, caller='scope'):
+                plan = get_scope_partition(script, chunks, 1)
+                self.assertEqual(1, plan['chunk_start'])
+                self.assertEqual([[0]], plan['source_entry_indices'])
+            with self.subTest(first=first, second=second, caller='delivery'):
+                self.assertEqual(chunks, get_delivery_retry_chunks(script, script, chunks))
+
     def test_long_entry_splits_keep_each_exact_source_owner(self):
         script, _ = self.fixture(); script[3]['text'] = 'Long synthetic sentence. ' * 100
         script, chunks = self.fixture(script)
@@ -164,7 +185,9 @@ class ScopePartitionTests(unittest.TestCase):
         from project import get_chunk_grouping_profiles
 
         latin = [{'speaker': 'ALICE', 'text': 'Plain synthetic line.', 'instruct': ''}]
-        latin_profiles = list(get_chunk_grouping_profiles(latin))
+        with patch.object(project, 'is_han_or_kana_letter') as lookup:
+            latin_profiles = list(get_chunk_grouping_profiles(latin))
+        lookup.assert_not_called()
         self.assertEqual({True}, {profile['cjk_limits'] for profile in latin_profiles})
         self.assertEqual({True}, {profile['coalesce_unlocated']
                                   for profile in latin_profiles})
@@ -185,10 +208,8 @@ class ScopePartitionTests(unittest.TestCase):
         self.assertEqual({True, False}, {profile['coalesce_unlocated']
                                          for profile in full})
         self.assertEqual({True, False}, {profile['sentence_cuts'] for profile in full})
-        self.assertEqual((True, True, True), (
-            next(get_chunk_grouping_profiles())['cjk_limits'],
-            next(get_chunk_grouping_profiles())['coalesce_unlocated'],
-            next(get_chunk_grouping_profiles())['sentence_cuts']))
+        self.assertEqual({'cjk_limits': True, 'coalesce_unlocated': True,
+                          'sentence_cuts': True}, full[0])
 
     def test_pre_cjk_limit_layout_is_recognised_for_scope(self):
         # #2496: a layout written before the CJK limits (#1353) still matches,
