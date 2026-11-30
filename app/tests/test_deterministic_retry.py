@@ -6,6 +6,7 @@ malformed response then stopped generation before a second sample could run.
 import io
 import json
 import os
+import re
 import tempfile
 import types
 import unittest
@@ -396,6 +397,15 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
         self.assertEqual([], result)
 
     def test_guard_uses_the_temperature_serialized_by_the_sdk(self):
+        """Both custom override directions must drive the guard and the logs.
+
+        The guard, the request-log headline and the attempt record all have to
+        read the temperature the SDK serialized, not params.temperature: a
+        custom body can raise 0.0 to 0.7 (the retry must still go out) or lower
+        0.7 to 0.0 (an identical retry must stop). Reasoning profiles that
+        strip sampling report "omitted" rather than pretending a numeric value
+        was sent (#2519).
+        """
         from llm_provider import ConfiguredOpenAI
 
         cases = (
@@ -407,6 +417,10 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
         for model, temperature, defaults, extra, wire_temp, count in cases:
             with self.subTest(model=model, temperature=temperature, defaults=defaults, extra=extra):
                 bodies = []
+                attempts = []
+                request_log = os.path.join(self._tmp.name, "retry.requests.log")
+                if os.path.exists(request_log):
+                    os.remove(request_log)
 
                 def handle(request):
                     bodies.append(json.loads(request.content))
@@ -423,9 +437,16 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
                         base_url="http://provider.test/v1", api_key="test",
                         http_client=httpx2.Client(transport=httpx2.MockTransport(handle))) as sdk:
                     result = self._run(ConfiguredOpenAI(sdk, defaults), model=model,
-                                       temperature=temperature, provider_extra_body=extra)
+                                       temperature=temperature, provider_extra_body=extra,
+                                       attempt_observer=attempts.append)
                 self.assertEqual([wire_temp] * count, [body.get("temperature") for body in bodies])
                 self.assertEqual(count == 2, bool(result))
+                label = "omitted" if wire_temp is None else str(wire_temp)
+                with open(request_log, encoding="utf-8") as log:
+                    self.assertEqual([label] * count,
+                                     re.findall(r"temperature=([^ |]+)", log.read()))
+                self.assertEqual([label if wire_temp is None else wire_temp] * count,
+                                 [attempt["effective_temperature"] for attempt in attempts])
 
     def test_repeat_guard_uses_the_active_failover_model(self):
         from llm_provider import FailoverClient
@@ -494,6 +515,10 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
                 self.assertEqual(json.loads(self.GOOD), result)
 
     def test_sampling_prediction_uses_the_planned_failover_profile(self):
+        """Direct helper control: after switching clients, pass the primary
+        model name and still predict the secondary profile's sampling. The
+        helper must replace that stale name, or a reasoning primary would hide
+        the secondary's real temperature 0."""
         from llm_provider import FailoverClient, get_completion_sampling_options
 
         client = FailoverClient(self._wire_client([self.GOOD]), "o3",
@@ -507,6 +532,69 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
         self.assertNotIn("temperature", primary)
         self.assertEqual("qwen3-14b", secondary["model"])
         self.assertEqual(0.0, secondary["temperature"])
+
+    def test_api_error_recovery_record_reports_the_effective_temperature(self):
+        """A provider error records the temperature of the request it received.
+
+        It must name the temperature the provider received, not the generation
+        parameter that a custom body overrides, and it must say "omitted" when
+        reasoning strips sampling (#2519). The custom body itself stays
+        captured for replay.
+        """
+        from llm_provider import ConfiguredOpenAI
+
+        for model, temperature, extra, wire_temp in (
+            ("qwen3-14b", 0.0, {"temperature": 0.7}, 0.7),
+            ("qwen3-14b", 0.7, {"temperature": 0.0}, 0.0),
+            ("o3", 0.0, {"temperature": 0.0}, None),
+        ):
+            with self.subTest(model=model, temperature=temperature, extra=extra):
+                bodies = []
+                attempts = []
+                request_log = os.path.join(self._tmp.name, "retry.requests.log")
+                if os.path.exists(request_log):
+                    os.remove(request_log)
+
+                def handle(request):
+                    bodies.append(json.loads(request.content))
+                    return httpx2.Response(
+                        400, json={"error": {"message": "invalid request"}})
+
+                with OpenAI(
+                        base_url="http://provider.test/v1", api_key="test",
+                        http_client=httpx2.Client(transport=httpx2.MockTransport(handle))) as sdk:
+                    result = self._run(ConfiguredOpenAI(sdk, {}), model=model,
+                                       temperature=temperature, retries=0,
+                                       provider_extra_body=extra,
+                                       attempt_observer=attempts.append)
+                self.assertEqual([], result)
+                self.assertEqual([wire_temp], [body.get("temperature") for body in bodies])
+                label = "omitted" if wire_temp is None else str(wire_temp)
+                with open(request_log, encoding="utf-8") as log:
+                    self.assertEqual([label], re.findall(r"temperature=([^ |]+)", log.read()))
+                self.assertEqual(1, len(attempts))
+                self.assertEqual(label if wire_temp is None else wire_temp,
+                                 attempts[0]["effective_temperature"])
+                self.assertEqual(label if wire_temp is None else wire_temp,
+                                 attempts[0]["request"]["temperature"])
+                self.assertEqual(extra["temperature"],
+                                 attempts[0]["request"]["extra_body"]["temperature"])
+
+    def test_context_refusal_reports_an_unprepared_temperature(self):
+        client = self._wire_client([self.GOOD])
+        params = generate_script.LLMGenParams(
+            temperature=0.7, max_tokens=256, context_length=64)
+        attempts = []
+        result = generate_script.call_llm_for_entries(
+            client, "qwen3-14b", "sys", "word " * 500, params,
+            max_retries=0, log_name="retry.log", label="ATTRIBUTE",
+            validate_entries=self._passed, attempt_observer=attempts.append)
+        self.assertEqual([], result)
+        self.assertEqual([], client.calls)
+        self.assertEqual(1, len(attempts))
+        self.assertEqual("context_budget", attempts[0]["error_category"])
+        self.assertEqual("unprepared", attempts[0]["effective_temperature"])
+        self.assertEqual("unprepared", attempts[0]["request"]["temperature"])
 
     def test_reasoning_effort_none_keeps_the_guard(self):
         """Explicit effort none is the adapter's documented exception: the
