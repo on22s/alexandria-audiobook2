@@ -82,8 +82,6 @@ def _load_epub_from_bytes(raw: bytes) -> str:
 
 
 # Known-issue scope for parity mode (`build_structured_epub(..., parity_mode=True)`):
-# - Handled explicitly below:
-#   * #2369: non-exact `application/xhtml+xml` spine items (e.g. `text/html`).
 # - #2350 is closed: `linear="no"` is one shared decision in extraction,
 #   `load_epub` and read-aloud, and the comparisons below treat it like any
 #   other reading-order decision (a recurrence fails the harness).
@@ -175,11 +173,8 @@ def test_one_input(data: bytes) -> None:
     if extract_marked_nav and extract_has_nav_prose:
         raise AssertionError("extract_epub_text marked nav as skipped yet emitted its prose")
 
-    # Issue #2369: alexandria_alignment.load_epub currently skips non-exact
-    # application/xhtml+xml spine items (such as text/html) because ebooklib
-    # classifies them as ITEM_UNKNOWN, whereas extract_epub_text narrates them.
-    canonical_xhtml_nav = spec.nav_media_type == "application/xhtml+xml"
-
+    # Issue #2369: load_epub and extract_epub_text select readable HTML spine
+    # documents with one media-type rule, so no exemption is needed.
     if load_error is not None:
         # "EPUB has no readable spine documents" is expected whenever every
         # linear document in the spine was skipped (e.g. nav-only spine or empty spine).
@@ -192,7 +187,6 @@ def test_one_input(data: bytes) -> None:
                 spec.nav_in_spine
                 and not extract_marked_nav
                 and not spec.nav_omitted
-                and canonical_xhtml_nav
                 and extract_has_nav_prose
             ):
                 raise AssertionError(
@@ -219,10 +213,8 @@ def test_one_input(data: bytes) -> None:
             )
         # #2350: extraction and load_epub share the linear="no" decision, so a
         # non-nav spine item narrated by only one path is a real disagreement.
-        # #2369: skip when media-type is not exact application/xhtml+xml.
         if (
             not extract_marked_nav
-            and canonical_xhtml_nav
             and extract_has_nav_prose
             and not load_has_nav_prose
         ):
