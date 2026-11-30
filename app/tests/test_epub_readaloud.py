@@ -578,6 +578,144 @@ class LegacyDeclaredChapterEncodingTests(unittest.TestCase):
             get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', max_xml_bytes=64)
 
 
+def _retained_page(*, encoding, title, body, with_ops=False):
+    """Synthetic retained XHTML page encoded in ``encoding``."""
+    ops = ' xmlns:epub="http://www.idpf.org/2007/ops"' if with_ops else ''
+    markup = (f'<?xml version="1.0" encoding="{encoding}"?>'
+              f'<html xmlns="http://www.w3.org/1999/xhtml"{ops}>'
+              f'<head><title>{title}</title></head><body>{body}</body></html>')
+    return markup.encode(encoding)
+
+
+_COVER_PAGE_BODY = ('<div id="cover-page"><img src="cover.jpg" '
+                    'alt="表紙"/></div>')
+_AUX_PAGE_BODY = ('<p id="aux-p">補助ページ</p>'
+                  '<p id="aux-hidden" hidden="">Hidden auxiliary note.</p>'
+                  '<p><a href="ch2.xhtml">第二章</a></p>')
+_LEGACY_NAV_BODY = ('<nav epub:type="toc"><ol>'
+                    '<li><a href="ch1.xhtml">第一章</a></li>'
+                    '<li><a href="ch2.xhtml">第二章</a></li>'
+                    '</ol></nav>')
+
+
+def _with_retained_pages(archive_bytes, encoding):
+    """Copy with a spine image-only cover, an auxiliary page and matching nav."""
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as source:
+        opf = source.read('OEBPS/content.opf').decode('utf-8')
+    opf = opf.replace(
+        '<item id="cover"',
+        '<item id="coverpage" href="cover.xhtml" '
+        'media-type="application/xhtml+xml"/>'
+        '<item id="aux" href="aux.xhtml" media-type="application/xhtml+xml"/>'
+        '<item id="cover"')
+    opf = opf.replace('<spine>', '<spine><itemref idref="coverpage"/>')
+    raw = _put_member(archive_bytes, 'OEBPS/content.opf', opf.encode('utf-8'))
+    raw = _put_member(raw, 'OEBPS/cover.xhtml', _retained_page(
+        encoding=encoding, title='表紙', body=_COVER_PAGE_BODY))
+    raw = _put_member(raw, 'OEBPS/aux.xhtml', _retained_page(
+        encoding=encoding, title='補助', body=_AUX_PAGE_BODY))
+    return _put_member(raw, 'OEBPS/nav.xhtml', _retained_page(
+        encoding=encoding, title='目次', body=_LEGACY_NAV_BODY, with_ops=True))
+
+
+class RetainedLegacyXhtmlExportTests(unittest.TestCase):
+    """#2503: copied auxiliary/nav XHTML is UTF-8 before output validation."""
+
+    def _build(self, raw):
+        return build_epub_readaloud(
+            retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+            audio_filename='audiobook.mp3', script_entries=_script_entries())
+
+    def test_legacy_auxiliary_pages_export_like_the_utf8_control(self):
+        cases = (
+            ('shift_jis', _with_retained_pages(_make_source_epub(), 'shift_jis')),
+            ('utf8-control', _with_retained_pages(_make_source_epub(), 'utf-8')),
+        )
+        outputs = {}
+        for label, raw in cases:
+            with self.subTest(case=label):
+                built, report = self._build(raw)
+                self.assertEqual(2, report['spine_documents'])
+                self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+                outputs[label] = built
+        with zipfile.ZipFile(io.BytesIO(outputs['shift_jis'])) as legacy, \
+                zipfile.ZipFile(io.BytesIO(outputs['utf8-control'])) as control:
+            self.assertEqual(b'\xff\xd8\xff\xe0\xff\xd9',
+                             legacy.read('OEBPS/cover.jpg'))
+            self.assertEqual(['OEBPS/ch1.smil', 'OEBPS/ch2.smil'],
+                             sorted(name for name in legacy.namelist()
+                                    if name.endswith('.smil')))
+            for name in ('OEBPS/cover.xhtml', 'OEBPS/aux.xhtml',
+                         'OEBPS/nav.xhtml'):
+                legacy_bytes = legacy.read(name)
+                control_bytes = control.read(name)
+                self.assertNotIn(b'shift_jis', legacy_bytes)
+                self.assertIn(b'encoding="utf-8"', legacy_bytes)
+                legacy_root = ET.fromstring(legacy_bytes)
+                control_root = ET.fromstring(control_bytes)
+                # Same namespace, ids, references, hidden attributes and text
+                # as the already-valid UTF-8 control.
+                self.assertEqual(control_root.tag, legacy_root.tag)
+                self.assertEqual(''.join(control_root.itertext()),
+                                 ''.join(legacy_root.itertext()))
+            cover = ET.fromstring(legacy.read('OEBPS/cover.xhtml'))
+            cover_div = next(el for el in cover.iter()
+                             if el.get('id') == 'cover-page')
+            image = next(el for el in cover_div.iter()
+                         if er._local(el.tag) == 'img')
+            self.assertEqual('cover.jpg', image.get('src'))
+            self.assertEqual('表紙', image.get('alt'))
+            aux = ET.fromstring(legacy.read('OEBPS/aux.xhtml'))
+            aux_hidden = next(el for el in aux.iter()
+                              if el.get('id') == 'aux-hidden')
+            self.assertEqual('', aux_hidden.get('hidden'))
+            nav = ET.fromstring(legacy.read('OEBPS/nav.xhtml'))
+            nav_element = next(el for el in nav.iter()
+                               if er._local(el.tag) == 'nav')
+            self.assertEqual('toc', nav_element.get(
+                '{http://www.idpf.org/2007/ops}type'))
+            links = [(el.get('href'), ''.join(el.itertext()))
+                     for el in nav.iter() if er._local(el.tag) == 'a']
+            self.assertEqual([('ch1.xhtml', '第一章'),
+                              ('ch2.xhtml', '第二章')], links)
+
+    def test_legacy_navigation_document_exports_in_the_same_copy_path(self):
+        nav = _retained_page(encoding='shift_jis', title='目次',
+                             body=_LEGACY_NAV_BODY, with_ops=True)
+        raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml', nav)
+        built, report = self._build(raw)
+        self.assertEqual(2, report['spine_documents'])
+        self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            output = archive.read('OEBPS/nav.xhtml')
+        self.assertNotIn(b'shift_jis', output)
+        self.assertIn('第一章'.encode('utf-8'), output)
+        self.assertIn('第二章'.encode('utf-8'), output)
+        root = ET.fromstring(output)
+        self.assertEqual(['ch1.xhtml', 'ch2.xhtml'],
+                         [el.get('href') for el in root.iter()
+                          if er._local(el.tag) == 'a'])
+
+    def test_unreadable_auxiliary_xhtml_keeps_the_output_refusal(self):
+        # The shared decoder refuses an unusable declaration over non-UTF-8
+        # bytes. Those bytes stay retained, so validation still names the
+        # malformed built XHTML exactly as before #2503.
+        payload = (b'<?xml version="1.0" encoding="bogus"?>'
+                   b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>'
+                   + '日本語'.encode('shift_jis') + b'</p></body></html>')
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as source:
+            opf = source.read('OEBPS/content.opf').decode('utf-8')
+        opf = opf.replace(
+            '<item id="cover"',
+            '<item id="aux" href="aux.xhtml" '
+            'media-type="application/xhtml+xml"/><item id="cover"')
+        raw = _put_member(_make_source_epub(), 'OEBPS/content.opf',
+                          opf.encode('utf-8'))
+        raw = _put_member(raw, 'OEBPS/aux.xhtml', payload)
+        with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
+            self._build(raw)
+
+
 def _add_ncx(archive_bytes, ncx_bytes, *, keep_nav,
              media_type='application/x-dtbncx+xml', spine_toc=True):
     """Return a copy with an NCX member; drop the nav reader when asked."""
