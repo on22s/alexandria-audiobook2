@@ -1969,8 +1969,8 @@ def _is_single_letter_uncased_name(text):
                     if unicodedata.category(ch).startswith("L")) == 1)
 
 
-def _count_uncased_occurrences(name, source_text):
-    """Literal occurrences of an uncased name, with the script heuristics.
+def _count_uncased_occurrences(name, source_text, *, flexible_whitespace=False):
+    """Count occurrences of an uncased name with the script heuristics.
 
     KNOWN RESIDUALS, pinned by tests.test_unattested_speakers so that changing
     these heuristics is deliberate:
@@ -1986,13 +1986,16 @@ def _count_uncased_occurrences(name, source_text):
       - Vocalized Arabic/Hebrew (harakat/niqqud) is not normalised, so those
         spellings count 0.
     """
+    pattern = (r"\s+".join(map(re.escape, name.split())) if flexible_whitespace
+               else re.escape(name))
+    matches = re.finditer(pattern, source_text)
     if _UNSPACED_SCRIPT_RE.search(name):
-        return sum(1 for _ in re.finditer(re.escape(name), source_text))
+        return sum(1 for _ in matches)
     arabic = bool(_ARABIC_CHAR_RE.match(name))
     hebrew = bool(_HEBREW_CHAR_RE.match(name))
     hangul = bool(_HANGUL_CHAR_RE.search(name))
     count = 0
-    for found in re.finditer(re.escape(name), source_text):
+    for found in matches:
         start, end = found.start(), found.end()
         if start > 0 and _is_word_char(source_text[start - 1]):
             prefix_re = _ARABIC_PREFIX_RE if arabic else (_HEBREW_PREFIX_RE if hebrew else None)
@@ -2009,6 +2012,26 @@ def _count_uncased_occurrences(name, source_text):
                 continue
         count += 1
     return count
+
+
+def get_uncased_name_attestation_verdict(name, source_text, min_attestations,
+                                         *, flexible_whitespace=False):
+    """Assess normalized uncased names, or return None for other names.
+
+    Narrator admission allows runs of whitespace between name parts to match.
+    This leaves the roster and Pass 2 matchers on literal spacing.
+    """
+    if not _is_uncased_letter_name(name):
+        return None
+    count = _count_uncased_occurrences(
+        name, source_text, flexible_whitespace=flexible_whitespace)
+    if not count:
+        return NAME_ATTESTATION_UNATTESTED
+    if _is_single_letter_uncased_name(name):
+        return NAME_ATTESTATION_UNVERIFIABLE
+    threshold = max(UNCASED_MIN_NAME_ATTESTATIONS, min_attestations)
+    return (NAME_ATTESTATION_ATTESTED if count >= threshold
+            else NAME_ATTESTATION_UNVERIFIABLE)
 
 
 def get_name_attestation_verdict(name, source_text, min_attestations=MIN_NAME_ATTESTATIONS):
@@ -2046,18 +2069,10 @@ def get_name_attestation_verdict(name, source_text, min_attestations=MIN_NAME_AT
         # (#2316). Without this it skipped every check and could be stored as a
         # SPOKEN speaker that folded to "". An actually empty name stays a no-op.
         return NAME_ATTESTATION_UNATTESTED
-    if _is_uncased_letter_name(name):
-        count = _count_uncased_occurrences(name, source_text)
-        if count == 0:
-            return NAME_ATTESTATION_UNATTESTED
-        if _is_single_letter_uncased_name(name):
-            # A single letter is never attested by counting (see docstring).
-            # At most "unverifiable": the output gate accepts it, the roster
-            # refuses it. A supplied cast is handled before this gate.
-            return NAME_ATTESTATION_UNVERIFIABLE
-        threshold = max(UNCASED_MIN_NAME_ATTESTATIONS, min_attestations)
-        return (NAME_ATTESTATION_ATTESTED if count >= threshold
-                else NAME_ATTESTATION_UNVERIFIABLE)
+    uncased_verdict = get_uncased_name_attestation_verdict(
+        name, source_text, min_attestations)
+    if uncased_verdict is not None:
+        return uncased_verdict
     # Reporting verbs after a pronoun ("He said") are not personal-name
     # evidence. Explicit cast names are handled by the caller before this gate.
     if name.casefold().strip(".?!…") in _NON_PERSON_NAME_WORDS:
@@ -2230,31 +2245,34 @@ def _is_dotted_title_name(name):
     return bool(_DOTTED_TITLE_START.match(name or ""))
 
 
-def _resolve_dotted_tag_speaker(name, labels, exact_candidates, aliases, alias_index):
-    """Resolve a period-titled source tag to an established identity (#2386).
+def _resolve_dotted_tag_speaker(name, labels, folded_titled_candidates, aliases, alias_index):
+    """Resolve a dotted tag after the caller has checked its titled spelling.
 
-    A dotted title may not invent a character. The exact titled spelling wins
-    when the roster or a registered alias already holds it ("MR. VALE" for
-    ``Mr. Vale``); otherwise the tag's whole title-stripped form must be one
-    established label ("WATSON" for ``Mrs. Watson``, "VALE" for the roster
-    label VALE). A conflicting title on the label or its canonical alias
-    target rules out that fallback. A surname form of a longer name and a
-    name only the source can attest (``Mr. Then``) also abstain. The caller
-    supplies exact candidates from the same ordered lookup used for undotted tags.
+    With the title removed, prefer the same spelling before trying the accent
+    fold. A folded match with the title still outranks a folded bare match.
+    A conflicting title on the label or its canonical alias target rules out
+    the title-stripped match. A partial name and a name only the source can
+    attest (``Mr. Then``) also abstain.
     """
-    from speaker_identity import get_speaker_identity_key
-    if exact_candidates:
-        return next(iter(exact_candidates)) if len(exact_candidates) == 1 else None
+    from speaker_identity import (get_main_speaker_identity_key,
+                                  get_speaker_identity_key)
     titles, words = _get_speaker_title_and_words(name)
     if not titles or not words:
         return None
-    personal_key = get_speaker_identity_key(" ".join(words))
+    personal_name = " ".join(words)
+    personal_key = get_main_speaker_identity_key(personal_name)
     if not personal_key:
         return None
-    candidates = set()
+    folded_key = get_speaker_identity_key(personal_name)
+    exact_matches, folded_matches = set(), set()
     for label in labels:
         label_titles, label_words = _get_speaker_title_and_words(label)
-        if get_speaker_identity_key(" ".join(label_words)) != personal_key:
+        label_name = " ".join(label_words)
+        if get_main_speaker_identity_key(label_name) == personal_key:
+            matches = exact_matches
+        elif get_speaker_identity_key(label_name) == folded_key:
+            matches = folded_matches
+        else:
             continue
         canonical = _resolve_alias_canonical(label, aliases, alias_index)
         canonical_titles, _ = _get_speaker_title_and_words(canonical)
@@ -2267,7 +2285,8 @@ def _resolve_dotted_tag_speaker(name, labels, exact_candidates, aliases, alias_i
         if (_MARRIED_WOMAN_TITLES.intersection(titles)
                 and len(words) > 1 and not label_titles):
             continue
-        candidates.add(canonical)
+        matches.add(canonical)
+    candidates = exact_matches or folded_titled_candidates or folded_matches
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
@@ -2712,6 +2731,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         return {}, {}
     from dialogue_spans import get_source_match_positions, spoken_spans
     from speaker_identity import (get_alias_resolution_index,
+                                  get_main_speaker_identity_key,
                                   get_speaker_identity_key,
                                   get_speaker_label_index)
     aliases = speaker_aliases or {}
@@ -2792,11 +2812,15 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         name = remove_silent_word_characters(name)
         if not _is_valid_tag_name(name):
             return None
-        candidates = identities.get(form_index.resolve(name), set())
+        matched_form = form_index.resolve(name)
+        candidates = identities.get(matched_form, set())
         if _is_dotted_title_name(name):
             # #2386 / F4: a dotted candidate must already be an established
             # identity. Source attestation can confirm a bare name but cannot
             # invent a titled one across the period ("Mr. Then").
+            if (candidates and get_main_speaker_identity_key(matched_form)
+                    == get_main_speaker_identity_key(name)):
+                return next(iter(candidates)) if len(candidates) == 1 else None
             return _resolve_dotted_tag_speaker(
                 name, identity_labels, candidates, aliases, alias_index)
         if len(candidates) == 1:

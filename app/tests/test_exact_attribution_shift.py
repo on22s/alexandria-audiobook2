@@ -172,6 +172,42 @@ class ExactShiftTests(unittest.TestCase):
                 self.assertEqual(['JOSÉ', 'NARRATOR'],
                                  [row['speaker'] for row in result])
 
+    def test_dotted_tag_spelling_precedes_folded_cast_matches(self):
+        cases = (
+            ('Mr. Jose', [{'name': 'JOSE'}, {'name': 'JOSÉ'}], 'JOSE', 'JOSÉ'),
+            ('Mrs. José', [{'name': 'JOSE'}, {'name': 'JOSÉ'}], 'JOSÉ', 'JOSE'),
+            ('Dr. Jose', [{'name': 'JOSE'}, {'name': 'DR. JOSÉ'}], 'JOSE', 'DR. JOSÉ'),
+            ('Ms. Jose', [{'name': 'JOSE'}, {'name': 'ANNA', 'aliases': ['MS. JOSÉ']}],
+             'JOSE', 'ANNA'),
+            ('Ms. Jose', [{'name': 'JOSE'}, {'name': 'ANNA', 'aliases': ['MS. JOSE']}],
+             'ANNA', 'JOSE'),
+            ('Dr. Jose', [{'name': 'DR. JOSÉ'}, {'name': 'ANNA'}], 'DR. JOSÉ', 'ANNA'),
+            ('Dr. Jose', [{'name': 'JOSÉ'}, {'name': 'ANNA'}], 'JOSÉ', 'ANNA'),
+        )
+        for tag, cast_rows, expected, other in cases:
+            cast = tp.get_cast_from_data(cast_rows)
+            source = f'“Yes,” said {tag}.'
+            frozen = [FROZEN[0], {**FROZEN[1], 'text': f'said {tag}.'}]
+            for exact_shift in (False, True):
+                with self.subTest(tag=tag, expected=expected, other=other,
+                                  repair_exact_shift=exact_shift):
+                    attempts = []
+                    with self.assertRaises(tp.PassExhausted):
+                        self.batch(
+                            [[{'n': 0, 'speaker': other},
+                              {'n': 1, 'speaker': 'NARRATOR'}]],
+                            frozen=frozen, source=source, roster=list(cast['names']),
+                            cast=cast, repair_exact_shift=exact_shift, attempts=attempts)
+                    self.assertEqual(['speaker_contradicts_source_tag'],
+                                     attempts[0]['failure_codes'])
+                    result, _, _ = self.batch(
+                        [[{'n': 0, 'speaker': expected},
+                          {'n': 1, 'speaker': 'NARRATOR'}]],
+                        frozen=frozen, source=source, roster=list(cast['names']),
+                        cast=cast, repair_exact_shift=exact_shift)
+                    self.assertEqual([expected, 'NARRATOR'],
+                                     [row['speaker'] for row in result])
+
     def test_silent_only_tag_speaker_abstains_through_the_shared_rule(self):
         # N1: the response-side emptiness check is the shared speaker rule,
         # not a local .strip(). Every silent-only label reaches it and abstains.
