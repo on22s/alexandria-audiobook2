@@ -501,6 +501,50 @@ def resolve_saved_book_reattachment(
         require_terminal_file=False, cancel_check=cancel_check)
 
 
+def get_active_saved_script_digest(data_dir, saved_script_path, *, required=False,
+                                   cancel_check=None):
+    """The digest the active binding recorded for a loaded saved script.
+
+    The upload route compares a saved chain's hop 0 against the active
+    binding's ``source_sha256`` (the saved script bytes the book was loaded
+    from), not against the script's current bytes. The recovery text asks this
+    same function, so it can never offer a re-upload the route would refuse
+    (Rule 15). A binding that names a different path is refused rather than
+    treated as absent, because the upload route refuses that selection too.
+
+    Returns None when there is no active binding and ``required`` is false.
+    A missing binding with ``required`` set, an unreadable one, or a
+    mismatching target raises ``SavedSourceResolutionError``.
+    """
+    if not isinstance(saved_script_path, str) or not saved_script_path:
+        raise SavedSourceResolutionError('damaged_binding', 'Loaded saved script path is invalid.')
+    from project_scope_files import capture_scope_file
+    try:
+        proof, raw = capture_scope_file(
+            data_dir, BINDING_NAME, limit=MAX_BINDING_BYTES, include_bytes=True,
+            cancel_check=cancel_check)
+    except (OSError, ValueError) as error:
+        raise SavedSourceResolutionError(
+            'damaged_binding', 'Active script binding cannot be read.') from error
+    if not proof.get('exists') or raw is None:
+        if required:
+            raise SavedSourceResolutionError('missing_binding', 'Active script binding is missing.')
+        return None
+    try:
+        binding = parse_script_binding(raw)
+    except (ValueError, RecursionError) as error:
+        raise SavedSourceResolutionError(
+            'damaged_binding', 'Active script binding is invalid.') from error
+    abs_path = os.path.abspath(saved_script_path)
+    spellings = {saved_script_path, abs_path, Path(saved_script_path).as_posix(),
+                 Path(abs_path).as_posix()}
+    if not any(_path_digest(spelling) == binding['source_path_sha256']
+               for spelling in spellings):
+        raise SavedSourceResolutionError(
+            'damaged_binding', 'Active script binding does not match the loaded saved script.')
+    return binding['source_sha256']
+
+
 def _validated_script_entries(script_bytes, *, require_entries=True):
     if not isinstance(script_bytes, bytes) or len(script_bytes) > 512 * 1024**2:
         raise ValueError('Invalid script publication bytes')

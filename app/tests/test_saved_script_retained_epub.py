@@ -215,6 +215,130 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(epub_bytes).hexdigest(),
                                  receipt["retained_epub_sha256"])
 
+    # --- shared reattachment walk (#2419) --------------------------------
+
+    def test_message_builder_uses_the_active_script_digest_like_the_upload_route(self):
+        """A replaced saved script is refused by the message builder too.
+
+        The upload route compares hop 0 with the digest the active binding
+        recorded when the book was loaded. The recovery text must make the same
+        check, or it would offer a re-upload the route refuses (#2419).
+        """
+        with self.fixture() as (root, api, epub_bytes):
+            self.upload_and_load(api, root, epub_bytes)
+            self.bind_saved_script(root)
+            saved = Path(json.loads((root / "state.json").read_text())["input_file_path"])
+            saved.write_bytes(json.dumps(
+                [{"speaker": "A", "text": "replaced bytes"}]).encode("utf-8"))
+            state, missing = readalong_export._saved_book_reattachment_state(
+                str(root), str(saved))
+            self.assertEqual(("changed_source", False), (state, missing))
+            message = readalong_export._retained_epub_missing_message(
+                str(saved), str(core.UPLOADS_DIR), state, source_file_missing=missing)
+            self.assertIn("changed after they were linked", message)
+            self.assertNotIn("re-upload the byte-identical EPUB", message)
+            self.assertNotIn("keeps rendered audio", message)
+
+    def test_unreadable_reattachment_walk_stays_unverifiable_and_offers_no_reupload(self):
+        """An unexpected read failure fails closed; a mutant to 'verified' dies."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            uploads = root / "uploads"
+            uploads.mkdir()
+            scripts = root / "scripts"
+            scripts.mkdir()
+            source = uploads / "book.txt"
+            source.write_text("synthetic source text")
+            saved = scripts / "Saved.json"
+            saved.write_text(json.dumps(
+                [{"speaker": "A", "text": "synthetic source text"}]))
+            from book_state_transaction import get_book_operation_token
+            from script_selection_binding import (BINDING_NAME,
+                                                  make_script_selection_binding)
+            token = get_book_operation_token(str(root))
+            (scripts / "Saved.selection_binding.json").write_text(json.dumps(
+                make_script_selection_binding(
+                    token, hashlib.sha256(source.read_bytes()).hexdigest(),
+                    saved.read_bytes(), source_path=str(source))))
+            (root / BINDING_NAME).write_text(json.dumps(
+                make_script_selection_binding(
+                    token, hashlib.sha256(saved.read_bytes()).hexdigest(),
+                    saved.read_bytes(), source_path=str(saved))))
+            with patch("script_selection_binding.resolve_saved_book_reattachment",
+                       side_effect=OSError("simulated EIO")):
+                with self.assertLogs("readalong_export", level="DEBUG") as logs:
+                    state, missing = readalong_export._saved_book_reattachment_state(
+                        str(root), str(saved))
+            self.assertEqual(("unverifiable", False), (state, missing))
+            self.assertIn("OSError", "\n".join(logs.output))
+            message = readalong_export._retained_epub_missing_message(
+                str(saved), str(uploads), state, source_file_missing=missing)
+            self.assertIn("cannot be verified", message)
+            self.assertNotIn("re-upload the byte-identical", message)
+            self.assertNotIn("keeps rendered audio", message)
+
+    def test_fallback_walks_the_saved_chain_once(self):
+        """A missing retained file resolves the shared chain once (#2419)."""
+        from script_selection_binding import resolve_saved_book_reattachment as real
+        with self.fixture() as (root, api, epub_bytes):
+            self.upload_and_load(api, root, epub_bytes)
+            self.bind_saved_script(root)
+            source = json.loads((root / "state.json").read_text())["input_file_path"]
+            self.only_retained_upload(root).unlink()
+            calls = []
+
+            def counted(*args, **kwargs):
+                calls.append((args, kwargs))
+                return real(*args, **kwargs)
+
+            with patch("script_selection_binding.resolve_saved_book_reattachment",
+                       side_effect=counted):
+                with self.assertRaises(ValueError):
+                    readalong_export.get_verified_retained_epub(
+                        source, {hashlib.sha256(epub_bytes).hexdigest()},
+                        lambda: False, data_dir=str(root),
+                        uploads_dir=str(core.UPLOADS_DIR))
+            self.assertEqual(1, len(calls))
+
+    def test_saved_script_check_accepts_path_and_string_alike(self):
+        """One saved-script predicate serves the locator and the message builder."""
+        with self.fixture() as (root, api, epub_bytes):
+            self.upload_and_load(api, root, epub_bytes)
+            self.bind_saved_script(root)
+            saved = Path(json.loads((root / "state.json").read_text())["input_file_path"])
+            as_text = readalong_export._saved_book_reattachment_state(
+                str(root), str(saved))
+            as_path = readalong_export._saved_book_reattachment_state(
+                str(root), saved)
+            self.assertEqual(("verified", False), as_text)
+            self.assertEqual(as_text, as_path)
+
+    def test_missing_active_binding_keeps_the_route_refusal_but_still_locates(self):
+        """The saved chain may locate bytes, but the route still refuses.
+
+        Without the active binding the upload route cannot reattach the saved
+        book, so the recovery text must not offer a re-upload even though the
+        saved binding still finds the retained file for the build.
+        """
+        with self.fixture() as (root, api, epub_bytes):
+            self.upload_and_load(api, root, epub_bytes)
+            self.bind_saved_script(root)
+            saved = Path(json.loads((root / "state.json").read_text())["input_file_path"])
+            (root / "annotated_script.selection_binding.json").unlink()
+            origin, state, missing = readalong_export._saved_book_origin_state(
+                str(root), str(saved))
+            self.assertIsNotNone(origin)
+            self.assertEqual(("missing_binding", False), (state, missing))
+            message = readalong_export._retained_epub_missing_message(
+                str(saved), str(core.UPLOADS_DIR), state, source_file_missing=missing)
+            self.assertNotIn("re-upload the byte-identical", message)
+            path, content = readalong_export.get_verified_retained_epub(
+                str(saved), {hashlib.sha256(epub_bytes).hexdigest()},
+                lambda: False, data_dir=str(root),
+                uploads_dir=str(core.UPLOADS_DIR), read_bytes=True)
+            self.assertEqual(epub_bytes, content)
+            self.assertTrue(path.endswith(".source.epub"))
+
     # --- messages (#2355 L1/L5) ------------------------------------------
 
     def test_direct_txt_missing_message_offers_the_identical_reupload(self):
@@ -311,18 +435,16 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             self.assertEqual([str(upper)], directories)
 
     def test_saved_source_resolution_refusal_logs_the_code_and_falls_back(self):
-        from script_selection_binding import SavedSourceResolutionError
+        """The real missing-binding chain logs its code and the build falls back."""
         with self.fixture() as (root, api, epub_bytes):
             self.upload_and_load(api, root, epub_bytes)
             saved = json.loads((root / "state.json").read_text())["input_file_path"]
-            with patch("script_selection_binding.resolve_saved_book_origin",
-                       side_effect=SavedSourceResolutionError(
-                           "missing_binding", "no binding")):
-                with self.assertLogs("readalong_export", level="DEBUG") as logs:
-                    path, state = readalong_export._resolve_saved_book_retained_epub(
-                        str(root), saved)
-                    self.assertIsNone(path)
-                    self.assertEqual("missing_binding", state)
+            with self.assertLogs("readalong_export", level="DEBUG") as logs:
+                origin, state, source_file_missing = readalong_export._saved_book_origin_state(
+                    str(root), saved)
+                self.assertIsNone(origin)
+                self.assertEqual("missing_binding", state)
+                self.assertFalse(source_file_missing)
             self.assertIn("missing_binding", "\n".join(logs.output))
             self.render_chunks(root)
             ok, message = readalong_export.build_epub_export(
@@ -472,7 +594,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                 return len(polls) >= 2
 
             with self.assertRaises(AudioGenerationCancelled):
-                readalong_export._resolve_saved_book_retained_epub(
+                readalong_export._saved_book_origin_state(
                     str(root), saved, cancel_check=cancel)
             self.assertGreaterEqual(len(polls), 2,
                                     "cancellation must be polled inside the read")
