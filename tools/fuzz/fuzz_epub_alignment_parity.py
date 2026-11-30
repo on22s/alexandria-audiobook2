@@ -25,7 +25,6 @@ from _common import (
     is_expected_epub_extract_value_error,
     is_expected_load_epub_value_error,
     is_expected_missing_member_key_error,
-    is_known_ebooklib_parse_nav_index_error,
     require_linux,
     set_headless_env,
 )
@@ -88,7 +87,8 @@ def _load_epub_from_bytes(raw: bytes) -> str:
 #     chapters deliberately never generate `chapter_linear="no"` in parity_mode,
 #     so #2350 is only reachable via the nav-candidate itemref).
 #   * #2369: non-exact `application/xhtml+xml` spine items (e.g. `text/html`).
-#   * #2371: `ebooklib._parse_nav` `IndexError` on multi-token/non-toc `<nav>`.
+# - #2371: the multi-token and non-TOC nav inputs remain in the corpus. A
+#   recurrence fails the harness.
 # - Not exercisable in parity mode by construction (their #2367/#2368/#2370/
 #   #2375 exemptions are retired; a recurrence now crashes the harness):
 #   * #2367: every archive entry written by `_epub_builder` has a non-empty path
@@ -156,12 +156,6 @@ def test_one_input(data: bytes) -> None:
         load_error = exc
     except KeyError as exc:
         if is_expected_missing_member_key_error(exc):
-            load_error = exc
-        else:
-            raise
-    except IndexError as exc:
-        # Excluded pending fix for #2371 (ebooklib._parse_nav IndexError on multi-token/non-toc <nav>).
-        if is_known_ebooklib_parse_nav_index_error(exc):
             load_error = exc
         else:
             raise
