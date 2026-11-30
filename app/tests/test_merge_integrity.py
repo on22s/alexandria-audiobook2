@@ -595,6 +595,9 @@ class MergeIntegrityAdmission(unittest.TestCase):
                 self.assertEqual('unavailable', report['status'], report)
                 self.assertIn(expected_hint, report['reason'])
                 self.assertNotIn(forbidden_raw, report['reason'])
+                if kind in ('corrupt_binding', 'oversized_binding'):
+                    self.assertIn('generate the script again', report['reason'])
+                    self.assertNotIn('save the script again', report['reason'])
                 if kind == 'missing_script':
                     self.assertIn('Re-import', report['reason'])
                 self.assertEqual(409, self.client.post('/api/merge', json={}).status_code)
@@ -714,14 +717,240 @@ class MergeIntegrityAdmission(unittest.TestCase):
 
         # When the script itself matches neither preparation, the rows being
         # compared pick the one with fewer differences, and the report says so.
+        # Each distinct preparation is ranked with exactly one diff.
+        import merge_integrity
+        real_diff = merge_integrity.word_diff
+        diff_calls = []
+        def counting_diff(text, rows):
+            diff_calls.append(1)
+            return real_diff(text, rows)
         edited_script = [{'speaker': 'A', 'text': edited}]
         self.script.write_text(json.dumps(edited_script))
-        fallback = api.get('/api/editor/integrity').json()
+        merge_integrity._get_cached_diff.cache_clear()
+        with patch.object(merge_integrity, 'word_diff', counting_diff):
+            fallback = api.get('/api/editor/integrity').json()
+        self.assertEqual(2, len(diff_calls), diff_calls)
         self.assertEqual('differences', fallback['status'], fallback)
         self.assertEqual(1, len(fallback['hunks']), fallback)
         self.assertIs(True, fallback['resolved_strip_front_matter'])
         self.assertIn('no front-matter preparation choice', fallback['preparation_note'])
         self.assertEqual(409, api.post('/api/merge', json={}).status_code)
+
+    def test_unrecorded_book_without_front_matter_collapses_identical_preparations(self):
+        import merge_integrity
+        api = self.library_client()
+        source = self.root / 'uploads' / 'plain.txt'
+        source.write_text('alpha beta gamma delta')
+        self.write_saved_copy(
+            'plain', source, entries=[{'speaker': 'A', 'text': 'alpha beta gamma delta'}],
+            meta={'book_id': 'plain'})
+        self.load_saved(api, 'plain')
+        real_prepared, real_diff = merge_integrity.get_prepared_source, merge_integrity.word_diff
+        counts = {'prepared': 0, 'diff': 0}
+        def counting_prepared(text, choice):
+            counts['prepared'] += 1
+            return real_prepared(text, choice)
+        def counting_diff(text, rows):
+            counts['diff'] += 1
+            return real_diff(text, rows)
+        merge_integrity.get_prepared_source.cache_clear()
+        merge_integrity._get_cached_diff.cache_clear()
+        self.addCleanup(merge_integrity.get_prepared_source.cache_clear)
+        self.addCleanup(merge_integrity._get_cached_diff.cache_clear)
+        with patch.object(merge_integrity, 'get_prepared_source', counting_prepared), \
+                patch.object(merge_integrity, 'word_diff', counting_diff):
+            first = api.get('/api/editor/integrity').json()
+            self.assertEqual('verified', first['status'], first)
+            self.assertIs(False, first['resolved_strip_front_matter'])
+            self.assertNotIn('preparation_note', first)
+            # Both choices prepared identical text: one comparison, not two.
+            self.assertEqual({'prepared': 2, 'diff': 1}, counts)
+            second = api.get('/api/editor/integrity').json()
+            self.assertEqual(first['snapshot'], second['snapshot'])
+            self.assertEqual(1, counts['diff'])  # repeat hits the diff cache
+            self.assertEqual(2, real_prepared.cache_info().hits)  # both variants stay cached
+
+        # Re-saving records the only observable choice so later checks prepare once.
+        self.assertEqual(200, api.post('/api/scripts/save', json={'name': 'plain_resaved'}).status_code)
+        meta = json.loads((self.root / 'scripts' / 'plain_resaved.meta.json').read_text())
+        self.assertIs(False, meta['strip_front_matter'])
+        self.load_saved(api, 'plain_resaved')
+        merge_integrity.get_prepared_source.cache_clear()
+        merge_integrity._get_cached_diff.cache_clear()
+        counts.update(prepared=0, diff=0)
+        with patch.object(merge_integrity, 'get_prepared_source', counting_prepared), \
+                patch.object(merge_integrity, 'word_diff', counting_diff):
+            recorded = api.get('/api/editor/integrity').json()
+        self.assertEqual('verified', recorded['status'], recorded)
+        self.assertNotIn('preparation_note', recorded)
+        self.assertEqual({'prepared': 1, 'diff': 1}, counts)
+
+    def test_resave_keeps_front_matter_when_neither_preparation_matches(self):
+        api = self.library_client()
+        source = self.root / 'uploads' / 'plain.txt'
+        source.write_text('alpha beta gamma delta')
+        self.write_saved_copy(
+            'plain', source, entries=[{'speaker': 'A', 'text': 'alpha gamma delta'}],
+            meta={'book_id': 'plain'})
+        self.load_saved(api, 'plain')
+        report = api.get('/api/editor/integrity').json()
+        self.assertEqual('differences', report['status'], report)
+        self.assertNotIn('preparation_note', report)
+        response = api.post('/api/scripts/save', json={'name': 'plain_resaved'})
+        self.assertEqual(200, response.status_code, response.text)
+        meta = json.loads((self.root / 'scripts' / 'plain_resaved.meta.json').read_text())
+        self.assertIs(False, meta['strip_front_matter'])
+
+    def test_save_as_preserves_inherited_preparation_and_refusal(self):
+        api = self.library_client()
+        source = self.root / 'uploads' / 'plain.txt'
+        source.write_text('alpha beta')
+        for name, choice in (('invalid', 'not-a-boolean'), ('recorded', True)):
+            with self.subTest(choice=choice):
+                parent = self.write_saved_copy(
+                    f'{name}_parent', source,
+                    meta={'book_id': name, 'strip_front_matter': choice})
+                self.write_saved_copy(name, parent, meta={'book_id': name})
+                self.load_saved(api, name)
+                self.change_rows('alpha beta')
+                recorded = choice is True
+                expected_status = 'verified' if recorded else 'unavailable'
+                before = api.get('/api/editor/integrity').json()
+                self.assertEqual(expected_status, before['status'], before)
+
+                copy_name = f'{name}_copy'
+                response = api.post('/api/scripts/save', json={'name': copy_name})
+                self.assertEqual(200, response.status_code, response.text)
+                meta = json.loads((self.root / 'scripts' / f'{copy_name}.meta.json').read_text())
+                self.load_saved(api, copy_name)
+                self.change_rows('alpha beta')
+                after = api.get('/api/editor/integrity').json()
+                self.assertEqual(expected_status, after['status'], after)
+                merge = api.post('/api/merge', json={})
+                if recorded:
+                    self.assertIs(True, before['resolved_strip_front_matter'])
+                    self.assertIs(True, after['resolved_strip_front_matter'])
+                    self.assertIs(True, meta['strip_front_matter'])
+                    self.assertEqual(200, merge.status_code, merge.text)
+                else:
+                    self.assertNotIn('strip_front_matter', meta)
+                    self.assertEqual(before['reason'], after['reason'])
+                    self.assertEqual(409, merge.status_code, merge.text)
+                    self.assertEqual([], self.scheduled)
+
+    def test_save_as_ignores_preparation_from_replaced_source(self):
+        import generation_completion
+
+        api = self.library_client()
+        source = self.root / 'uploads' / 'front.txt'
+        original = (self.WN_FRONT + self.WN_STORY).encode()
+        source.write_bytes(original)
+        self.write_saved_copy('book', source, text=self.WN_STORY, meta={'book_id': 'book'})
+        self.load_saved(api, 'book')
+        self.change_rows(self.WN_STORY)
+        real_read = generation_completion.get_generation_input
+
+        def read_replacement(path, *, owning_root=None):
+            self.assertEqual(source, Path(path))
+            source.write_bytes(b'Temporary replacement with no front matter.')
+            try:
+                return real_read(path, owning_root=owning_root)
+            finally:
+                source.write_bytes(original)
+
+        with patch.object(generation_completion, 'get_generation_input',
+                          side_effect=read_replacement) as read:
+            response = api.post('/api/scripts/save', json={'name': 'book_copy'})
+        self.assertEqual(200, response.status_code, response.text)
+        read.assert_called_once()
+        self.assertEqual(original, source.read_bytes())
+        meta = json.loads((self.root / 'scripts' / 'book_copy.meta.json').read_text())
+        self.load_saved(api, 'book_copy')
+        self.change_rows(self.WN_STORY)
+        report = api.get('/api/editor/integrity').json()
+        self.assertEqual('verified', report['status'], report)
+        self.assertIs(True, report['resolved_strip_front_matter'])
+        self.assertNotIn('strip_front_matter', meta)
+        self.assertEqual(200, api.post('/api/merge', json={}).status_code)
+
+    def test_prepared_source_cache_evicts_variants_when_switching_books(self):
+        from merge_integrity import get_prepared_source
+
+        get_prepared_source.cache_clear()
+        self.addCleanup(get_prepared_source.cache_clear)
+        for source in ('alpha beta', 'gamma delta', 'alpha beta'):
+            for strip in (False, True):
+                self.assertEqual(source, get_prepared_source(source, strip))
+        self.assertEqual(2, get_prepared_source.cache_info().currsize)
+        self.assertEqual(6, get_prepared_source.cache_info().misses)
+
+    def test_source_changing_between_binding_and_read_is_refused(self):
+        import merge_integrity
+        api = self.library_client()
+        source = self.root / 'uploads' / 'book.txt'
+        source.write_text('alpha beta')
+        self.write_saved_copy('book', source, meta={'book_id': 'book'})
+        self.load_saved(api, 'book')
+        self.change_rows('alpha beta')
+        self.assertEqual('verified', api.get('/api/editor/integrity').json()['status'])
+
+        real_read = merge_integrity.get_generation_input
+        def swap_before_read(path, *, owning_root=None):
+            Path(path).write_text('alpha gamma')
+            return real_read(path, owning_root=owning_root)
+        with patch.object(merge_integrity, 'get_generation_input', swap_before_read):
+            report = api.get('/api/editor/integrity').json()
+        self.assertEqual('unavailable', report['status'], report)
+        self.assertIn('has changed since the script was saved', report['reason'])
+        self.assertEqual(409, api.post('/api/merge', json={}).status_code)
+        self.assertEqual([], self.scheduled)
+
+    def test_real_publish_then_save_records_the_published_preparation(self):
+        api = self.library_client()
+        source = self.root / 'uploads' / 'published.txt'
+        source.write_text('alpha beta')
+        script_bytes = json.dumps([{'speaker': 'A', 'text': 'alpha beta'}]).encode()
+        self.script.write_bytes(script_bytes)
+        self.change_rows('alpha beta')
+        run_id = 'e' * 32
+        self.state['input_file_path'] = str(source)
+        self.state['script_generation_base_sha256'] = hashlib.sha256(script_bytes).hexdigest()
+        self.write_state()
+        self.admit_run(source, {'strip_front_matter': False}, run_id=run_id)
+
+        from book_state_transaction import get_book_operation_token
+        from script_selection_binding import publish_generated_script
+        state = json.loads((self.root / 'state.json').read_text())
+        publish_generated_script(
+            str(self.root), get_book_operation_token(self.temp.name, state=state), str(source),
+            hashlib.sha256(source.read_bytes()).hexdigest(), script_bytes, expected_run_id=run_id)
+        published = json.loads((self.root / 'state.json').read_text())
+        self.assertEqual(run_id, published['script_generation_published_run_id'])
+        self.assertNotIn('script_generation_run_id', published)
+        self.assertNotIn('script_generation_base_sha256', published)
+
+        response = api.post('/api/scripts/save', json={'name': 'published'})
+        self.assertEqual(200, response.status_code, response.text)
+        meta = json.loads((self.root / 'scripts' / 'published.meta.json').read_text())
+        self.assertIs(False, meta['strip_front_matter'])
+
+    def test_unavailable_report_does_not_claim_a_preparation(self):
+        import merge_integrity
+        api = self.library_client()
+        source = self.root / 'uploads' / 'wn_book.txt'
+        source.write_text(self.WN_FRONT + self.WN_STORY)
+        self.write_saved_copy(
+            'legacy', source, entries=[{'speaker': 'A', 'text': self.WN_STORY}],
+            meta={'book_id': 'legacy'})
+        self.load_saved(api, 'legacy')
+        # The script matches neither preparation, so the rows would be ranked.
+        self.script.write_text(json.dumps([{'speaker': 'A', 'text': 'edited beyond both'}]))
+        self.change_rows('edited beyond both')
+        with patch.object(merge_integrity, 'word_diff', side_effect=ValueError('probe failure')):
+            report = api.get('/api/editor/integrity').json()
+        self.assertEqual('unavailable', report['status'], report)
+        self.assertIn('probe failure', report['reason'])
+        self.assertNotIn('preparation_note', report)
 
     def test_saved_book_snapshot_survives_a_cancelled_runs_option_change(self):
         api = self.library_client()
