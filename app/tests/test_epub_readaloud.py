@@ -738,10 +738,11 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(control)) as archive:
             expected = archive.read('OEBPS/aux.xhtml')
         self.assertIn('Café. Literal \ufffd.', ''.join(ET.fromstring(expected).itertext()))
+        uppercase = auxiliary.replace(b'"utf-8"', b'"UTF-8"', 1)
         for label, payload in (
                 ('unusable declaration', auxiliary.replace(b'"utf-8"', b'"bogus"', 1)),
-                ('UTF-8 BOM and uppercase declaration',
-                 b'\xef\xbb\xbf' + auxiliary.replace(b'"utf-8"', b'"UTF-8"', 1))):
+                ('uppercase declaration without BOM', uppercase),
+                ('UTF-8 BOM and uppercase declaration', b'\xef\xbb\xbf' + uppercase)):
             with self.subTest(case=label):
                 built, _ = self._build(_put_member(raw, 'OEBPS/aux.xhtml', payload))
                 with zipfile.ZipFile(io.BytesIO(built)) as archive:
