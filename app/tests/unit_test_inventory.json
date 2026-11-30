@@ -19784,8 +19784,11 @@
     , "tests.test_ui_followups.UiFollowupTests.test_waveform_seek_is_bounded_and_does_not_cross_take_identity"
   ]
   , "test_ui_followups_rendered": [
-    "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_tree_stops_before_profile_cleanup_on_success_and_timeout"
+    "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_exit_notice_is_read_when_the_reaper_outlives_the_root"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_tree_stops_before_profile_cleanup_on_success_and_timeout"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_waits_for_async_fixture_completion"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_exited_browser_fails_fast_instead_of_waiting_for_the_fixture"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_loaded_page_without_a_result_names_the_stalled_stage"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_metrics_remain_available_on_compact_navigation"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_populated_collection_keeps_locale_overflow_inside_its_container"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_script_header_wraps_in_all_locales_at_phone_and_desktop_widths"
