@@ -280,6 +280,36 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 self._assert_wrong_quote_paste_keeps_truthful_retry(
                     f"‘Yes’ {continuation}", wrong, truthful)
 
+    def test_complete_reporting_clauses_determine_later_quote_roles(self):
+        stem = "she said, holding up 'Exhibit “A”' to the jurors’ faces."
+        for lead, quote, tail, spoken in (
+                ("She cataloged the book called", "Where Is Home?", ", he said, before shelving it.", False),
+                ("She shelved the book named", "Where Is Home?", ", he said,\n before returning to the desk.", False),
+                ("The book was called", "Where Is Home?", "\nShe said quietly that the catalog was complete.", False),
+                ("The book was called", "Where Is Home?", ".\nShe said quietly that the catalog was complete.", False),
+                ("She recorded", "Where Is Home?", "—he said—in the catalog.", False),
+                ("She said the word", "Stop", " in this sentence was redundant.", False),
+                ("She said the word", "Stop", " usually appears in legal notices.", False),
+                ("She said the word", "Stop", "\n and its plural were banned from the signs.", False),
+                ("She shouted the final words", "Stop now", " to the driver.", True),
+                ("She screamed the words", "Stop now", " to the driver.", True),
+                ("She repeated the exact words", "Stop now", " to the driver.", True),
+                ("", "Stop!", " she said again.", True),
+                ("", "Stop!", " she said very quietly.", True),
+                ("", "Stop!", "—she said, louder this time.", True),
+                ("She shouted", "Stop!", "—then fled the hall.", True)):
+            with self.subTest(lead=lead, tail=tail):
+                prefix = f"{stem} {lead}".rstrip()
+                continuation = f"{prefix} ‘{quote}’{tail}"
+                first = {"type": "SPOKEN", "text": "Yes"}
+                narration = [first, {"type": "NARRATOR", "text": continuation}]
+                speech = [first, {"type": "NARRATOR", "text": prefix},
+                          {"type": "SPOKEN", "text": quote},
+                          {"type": "NARRATOR", "text": tail.strip()}]
+                wrong, correct = (narration, speech) if spoken else (speech, narration)
+                self._assert_wrong_quote_paste_keeps_truthful_retry(
+                    f"‘Yes’ {continuation}", wrong, correct)
+
     def test_edited_title_cannot_reuse_the_utterance_evidence(self):
         first = {"type": "SPOKEN", "text": "Yes"}
         narration = "she said, holding up 'Exhibit “A”' to the jurors’ faces."
@@ -309,6 +339,37 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                         "type": "NARRATOR", "text": f"{narration} She entered the title"},
                         speech, {"type": "NARRATOR", "text": f"{pad} Anna shouted"}, speech, tail]
                 self._assert_wrong_quote_paste_keeps_truthful_retry(source, wrong, truthful)
+
+    def test_later_quotation_cannot_be_omitted_between_rows(self):
+        stem = "she said, holding up 'Exhibit “A”' to the jurors’ faces."
+        title = "She entered the title ‘No Entry!’ in the catalog."
+        context = (
+            "The librarian checked the accession numbers against the original ledger. "
+            "Seven entries had been corrected that morning. The red marks on the margin "
+            "corresponded to the corrections made while the building was closed.")
+        first = {"type": "SPOKEN", "text": "Yes"}
+        speech = {"type": "SPOKEN", "text": "No Entry!"}
+        for speech_first in (False, True):
+            if speech_first:
+                before = f"{stem} Anna shouted"
+                after = f"from the hall. {title} {context}"
+            else:
+                before = f"{stem} {title} {context} Anna shouted"
+                after = "from the hall."
+            source = f"‘Yes’ {before} ‘No Entry!’ {after}"
+            truthful = [first, {"type": "NARRATOR", "text": before},
+                        speech, {"type": "NARRATOR", "text": after}]
+            without_title = []
+            for row in truthful:
+                if "‘No Entry!’" in row["text"]:
+                    without_title.extend({"type": "NARRATOR", "text": text.strip()}
+                                         for text in row["text"].split("‘No Entry!’"))
+                else:
+                    without_title.append(row)
+            for missing, wrong in (("title", without_title),
+                                   ("speech", [row for row in truthful if row is not speech])):
+                with self.subTest(speech_first=speech_first, missing=missing):
+                    self._assert_wrong_quote_paste_keeps_truthful_retry(source, wrong, truthful)
 
 
 if __name__ == "__main__":

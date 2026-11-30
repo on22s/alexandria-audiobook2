@@ -2611,6 +2611,10 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             ("She repeated", "Run", " to the reading list" + " " * 141 + "committee."),
             ("She said the word", "Stop", " was banned."),
             ("She whispered the password", "Silver birch", " would expire at dawn."),
+            ("She labeled the folder", "Stop!", ", she said, before filing it."),
+            ("She said the word", "Stop", " and changed spellings were banned."),
+            ("She said the word", "Stop", ", then rare, was cited by the editor."),
+            ("She said the word", "Stop", " to the children meant danger."),
         )
         for lead, quoted, suffix in cases:
             tail = f"{lead} ‘{quoted}’{suffix}"
