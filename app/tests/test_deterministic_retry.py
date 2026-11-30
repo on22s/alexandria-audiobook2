@@ -1,25 +1,4 @@
-"""At temperature 0, re-sending a rejected prompt cannot help. Rule 10.
-
-WHAT WAS OBSERVED. owarimonogatari3's pass-2 attribution failed a one-entry
-batch after four attempts. Attempts 3 and 4 sent a prompt of the same 764
-tokens and received a completion of the same 325 tokens, and both were rejected
-by the same validator with the same message. Attribution runs at
-`attribute_temperature` 0.0 - deliberately, so a book does not produce
-different speakers on every run - and a deterministic model given an identical
-prompt returns an identical answer. The fourth attempt was arithmetic, not
-inference.
-
-WHY NOT JUST CUT max_retries. The retries are not wasted in general: the loop
-appends validator feedback to the prompt, so attempt 2 asks a genuinely
-different question from attempt 1, and that often works. Only a repeat of a
-prompt already sent is provably useless. The stopping rule has to be "this
-exact prompt was already rejected", not a smaller budget.
-
-WHY IT IS GUARDED ON TEMPERATURE. Above 0 the sampler makes a repeated prompt a
-legitimate second sample, and stopping there would remove a retry that can
-genuinely succeed. The guard is `not params.temperature`, so any non-zero value
-keeps the old behaviour.
-"""
+"""The repeat guard uses the outbound temperature and prompt and budget key."""
 import io
 import json
 import os
@@ -27,6 +6,9 @@ import tempfile
 import types
 import unittest
 from contextlib import redirect_stdout
+
+import httpx2
+from openai import OpenAI
 
 import generate_script
 
@@ -377,10 +359,12 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
         return {"passed": True, "findings": []}
 
     def _run(self, client, model="o3", temperature=0.0, retries=3,
-             validate=None, reasoning_effort=None, user_prompt="user"):
+             validate=None, reasoning_effort=None, user_prompt="user",
+             provider_extra_body=None):
         params = generate_script.LLMGenParams(
             temperature=temperature, max_tokens=256,
-            reasoning_effort=reasoning_effort)
+            reasoning_effort=reasoning_effort,
+            provider_extra_body=provider_extra_body)
         return generate_script.call_llm_for_entries(
             client, model, "sys", user_prompt, params,
             max_retries=retries, log_name="retry.log", label="ATTRIBUTE",
@@ -405,6 +389,54 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
         self.assertEqual(1, len(client.calls))
         self.assertEqual([0.0], [call.get("temperature") for call in client.calls])
         self.assertEqual([], result)
+
+    def test_guard_uses_the_temperature_serialized_by_the_sdk(self):
+        from llm_provider import ConfiguredOpenAI
+
+        cases = (
+            ("qwen3-14b", 0.0, {}, {"temperature": 0.7}, 0.7, 2),
+            ("qwen3-14b", 0.7, {}, {"temperature": 0.0}, 0.0, 1),
+            ("qwen3-14b", 0.0, {"temperature": 0.7}, {}, 0.0, 1),
+            ("o3", 0.0, {}, {"temperature": 0.0}, None, 2),
+        )
+        for model, temperature, defaults, extra, wire_temp, count in cases:
+            with self.subTest(model=model, temperature=temperature, defaults=defaults, extra=extra):
+                bodies = []
+
+                def handle(request):
+                    bodies.append(json.loads(request.content))
+                    content = "malformed" if len(bodies) == 1 else self.GOOD
+                    return httpx2.Response(200, json={
+                        "id": "test", "object": "chat.completion", "created": 0,
+                        "model": model, "choices": [{
+                            "index": 0, "message": {"role": "assistant", "content": content},
+                            "finish_reason": "stop",
+                        }],
+                    })
+
+                with OpenAI(
+                        base_url="http://provider.test/v1", api_key="test",
+                        http_client=httpx2.Client(transport=httpx2.MockTransport(handle))) as sdk:
+                    result = self._run(ConfiguredOpenAI(sdk, defaults), model=model,
+                                       temperature=temperature, provider_extra_body=extra)
+                self.assertEqual([wire_temp] * count, [body.get("temperature") for body in bodies])
+                self.assertEqual(count == 2, bool(result))
+
+    def test_repeat_guard_uses_the_active_failover_model(self):
+        from llm_provider import FailoverClient
+
+        for primary_model, secondary_model, calls in (("qwen3-14b", "o3", 2),
+                                                       ("o3", "qwen3-14b", 1)):
+            with self.subTest(primary=primary_model, secondary=secondary_model):
+                primary = self._wire_client(["malformed"])
+                secondary = self._wire_client(["malformed", self.GOOD])
+                client = FailoverClient(primary, primary_model, secondary, secondary_model)
+                with redirect_stdout(io.StringIO()):
+                    client.failover({"category": "rate_limit", "status_code": 429})
+                result = self._run(client, model=primary_model)
+                self.assertEqual([], primary.calls)
+                self.assertEqual([secondary_model] * calls, [call["model"] for call in secondary.calls])
+                self.assertEqual(calls == 2, bool(result))
 
     def test_reasoning_effort_none_keeps_the_guard(self):
         """Explicit effort none is the adapter's documented exception: the

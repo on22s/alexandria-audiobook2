@@ -5148,6 +5148,7 @@
   , "test_deterministic_retry": [
     "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_configured_manual_client_sends_the_retry"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_gpt_5_1_default_effort_none_keeps_the_guard"
+    , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_guard_uses_the_temperature_serialized_by_the_sdk"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_manual_transport_sends_the_retry"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_missing_payload_branch_sends_the_retry"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_missing_payload_branch_still_stops_a_deterministic_repeat"
@@ -5156,6 +5157,7 @@
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_profile_level_effort_none_keeps_the_guard"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_reasoning_effort_none_keeps_the_guard"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_reasoning_model_sends_the_retry_without_a_temperature"
+    , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_repeat_guard_uses_the_active_failover_model"
     , "tests.test_deterministic_retry.AdaptedRequestRepeatGuardTest.test_retry_bounds_hold_for_a_reasoning_profile"
     , "tests.test_deterministic_retry.BudgetEscalationIsNotARepeatTest.test_distinct_prompts_are_not_blocked_at_temperature_zero"
     , "tests.test_deterministic_retry.BudgetEscalationIsNotARepeatTest.test_nonzero_temperature_still_retries"
