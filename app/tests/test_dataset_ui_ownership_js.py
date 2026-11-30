@@ -7,7 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 
 SOURCE = Path(__file__).resolve().parent.parent / "static/js/app-workbench.js"
@@ -52,22 +52,11 @@ class _DelayedStartNode:
         return '', 'PHASE 0.3 scenario-start\n'
 
 
-class _SurvivingPipeNode:
-    """A killed Node whose inherited pipe never closes."""
-
-    returncode = None
-
-    def kill(self):
-        pass
-
-    def communicate(self, timeout=None):
-        raise subprocess.TimeoutExpired('node', timeout, stderr='PHASE 0.1 scenario-start\n')
-
-
-def _node_phase_trace(trace):
+def _node_phase_trace(trace, *, started=False):
     if isinstance(trace, bytes):
         trace = trace.decode('utf-8', errors='replace')
-    return trace or 'No Node phase marker received (process startup/setup).'
+    return trace or ('No Node phase trace available after the scenario started.' if started
+                     else 'No Node phase marker received (process startup/setup).')
 
 
 def _kill_and_collect(process, *, drain_timeout=5):
@@ -75,7 +64,7 @@ def _kill_and_collect(process, *, drain_timeout=5):
 
     A killed process normally closes its pipes at once. A grandchild that
     inherited them can keep communicate() blocked forever, so drain under a
-    bound and keep the partial trace the timeout exception already carries.
+    bound. Keep the partial trace when the platform includes it in the timeout.
     """
     process.kill()
     try:
@@ -785,8 +774,42 @@ const retainedText=text;run("dsbCurrentProject='Other';");tick(['old owner']);as
         with patch.object(subprocess, 'Popen', _DelayedStartNode):
             self.run_scenario('', timeout=0.05, startup_timeout=5)
 
-    def test_a_killed_node_pipe_that_survives_cannot_block_the_phase_trace(self):
-        self.assertIn('scenario-start', _kill_and_collect(_SurvivingPipeNode()))
+    def test_scenario_timeout_kills_node_and_bounds_pipe_drain(self):
+        for stderr, expected in (
+            (b'PHASE 0.1 scenario-start\n', 'PHASE 0.1 scenario-start'),
+            (None, 'No Node phase trace available after the scenario started.'),
+        ):
+            process = Mock()
+            process.communicate.side_effect = [
+                subprocess.TimeoutExpired('node', 1),
+                subprocess.TimeoutExpired('node', 5, stderr=stderr),
+            ]
+
+            def start_node(*args, **kwargs):
+                Path(kwargs['env']['AA2_SCENARIO_READY']).touch()
+                return process
+
+            with self.subTest(stderr=stderr), patch.object(
+                    subprocess, 'Popen', side_effect=start_node):
+                with self.assertRaisesRegex(
+                        AssertionError, rf'(?s)timed out after 1s.*{expected}'):
+                    self.run_scenario('', timeout=1)
+                self.assertEqual([call.communicate(timeout=1), call.kill(),
+                                  call.communicate(timeout=5)], process.mock_calls)
+
+    def test_node_exit_before_the_handshake_fails_even_with_status_zero(self):
+        for exit_code, trace, expected in (
+            (0, '', r'(?s)exited before the scenario started.*No Node phase marker'),
+            (3, 'node could not launch', 'node could not launch'),
+        ):
+            process = Mock(returncode=exit_code)
+            process.poll.return_value = exit_code
+            process.communicate.return_value = ('', trace)
+            with self.subTest(exit_code=exit_code), patch.object(
+                    subprocess, 'Popen', return_value=process):
+                with self.assertRaisesRegex(AssertionError, expected):
+                    self.run_scenario('')
+                process.kill.assert_not_called()
 
     def run_scenario(self, scenario, *, timeout=20, startup_timeout=60):
         # CONDITION THE SCENARIO, NOT THE SPAWN. #2412: both held-save scenarios
@@ -895,12 +918,14 @@ setScenarioPhase('scenario-complete');
             _await_node_scenario_start(process, ready, startup_timeout=startup_timeout)
             try:
                 _, trace = process.communicate(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                trace = _kill_and_collect(process)
+            except subprocess.TimeoutExpired as error:
+                trace = _kill_and_collect(process) or error.stderr
                 raise self.failureException(
                     f'Node scenario timed out after {timeout}s; phase trace:\n'
-                    + _node_phase_trace(trace)) from None
-        self.assertEqual(0, process.returncode, trace)
+                    + _node_phase_trace(trace, started=ready.exists())) from None
+            self.assertEqual(0, process.returncode, trace)
+            self.assertTrue(ready.exists(), 'Node exited before the scenario started.\n'
+                            + _node_phase_trace(trace))
 
     def test_debounced_metadata_and_rows_stay_with_originating_project(self):
         self.run_scenario(r'''
