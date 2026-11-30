@@ -23,3 +23,11 @@ Token counts use the existing conservative character estimate, not a provider-sp
 Nothing changes for an existing configuration until a profile limit is set. Baseline Response Tokens stays a starting budget, not a cap: truncation retries still escalate above it to each task's own ceiling (16384, or the baseline if higher, for three-pass; 32768 for review), so a reasoning model is not cut off at the baseline. Set a profile Output ceiling to cap a model; the combined context check still applies.
 
 No new global input ceiling is imposed on existing configurations: its absent/blank value retains context-based checking. A blank profile input ceiling inherits the global one at run time without changing saved profile settings. Manual transport enforces the same declared limits before presenting a request for copying. Failover uses the secondary profile's limits rather than enlarging them to the primary model's budget.
+
+## Truncation evidence
+
+When a server cuts a prompt to fit a smaller real context, it answers from the rest and reports the smaller count in `usage.prompt_tokens`. Alexandria compares that report with a packed character estimate and prints a warning; call paths that persist attempt or cast provenance record the fact. The warning is advisory: it never retries, rejects or changes a budget.
+
+This is evidence, not a guarantee. A report warns only below half the packed estimate, which for ordinary prose is about one sixth of the characters sent, so keeping roughly three quarters of a Latin prompt is not caught. Contents pages that tokenize near 2.3 characters per token are caught only below about 38% kept. Dense scripts tokenize near 0.95-2.1 characters per token, so Chinese, Japanese and Korean prompts are caught only below roughly 16-36% kept. A faithful report below about six characters per token also looks truncated.
+
+The check needs `prompt_tokens`. A provider or gateway that reports only Anthropic `input_tokens`, or omits usage, gives no evidence. Cached tokens are added back only from the separate Anthropic `cache_read_input_tokens`; a gateway that includes that field inside `prompt_tokens` would double-count it, which can only hide a truncation.
