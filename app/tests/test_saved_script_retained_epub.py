@@ -476,6 +476,11 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                 ok, message = readalong_export.build_epub_export(
                     ProjectManager(str(root)), lambda: False)
                 self.assertFalse(ok, message)
+                self.assertIn("Restore the active book's 'state.json' "
+                              "from a matching backup", message)
+                self.assertNotIn("re-upload", message)
+                self.assertFalse((root / "readaloud.epub").exists())
+                self.assertFalse((root / "readaloud.receipt.json").exists())
                 state_file.write_bytes(state_bytes)
                 ok, message = readalong_export.build_epub_export(
                     ProjectManager(str(root)), lambda: False)
