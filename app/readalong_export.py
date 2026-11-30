@@ -1089,7 +1089,8 @@ def build_sidecar_export(manager, cancel_check, progress_callback=None, *,
 # The resolver's refusal codes, in words a user can act on. The recovery text
 # below is chosen from the code so a message only offers a route that works for
 # that case (#2355 L1/L2): a re-upload cannot reattach a saved book whose
-# binding chain the upload route would also refuse.
+# binding chain the upload route would also refuse. The ``active_*`` codes name
+# the root active binding rather than the saved book's companion file.
 _SAVED_SOURCE_REFUSAL_REASONS = {
     'missing_binding': "The saved book has no original-source binding",
     'missing_source': "The saved book's bound source file is missing",
@@ -1099,89 +1100,148 @@ _SAVED_SOURCE_REFUSAL_REASONS = {
     'cycle': "The saved book's source binding chain loops",
     'hop_limit': "The saved book's source binding chain is too long",
     'unverifiable': "The saved book's source binding cannot be verified",
+    # The root active binding is a different file from the saved companion.
+    # Naming it separately keeps a refusal from blaming the saved book's
+    # intact binding (#2419 review).
+    'active_missing_binding': "The active book has no original-source binding",
+    'active_damaged_binding': "The active book's source binding is damaged",
+    'active_changed_source': "The active book was loaded from an earlier copy of the saved script",
 }
+
+# A refusal from reading the active binding, named as that binding. Any
+# unexpected code fails closed as a damaged active binding; the resolver only
+# raises the two mapped codes today.
+_ACTIVE_BINDING_STATE = {
+    'missing_binding': 'active_missing_binding',
+    'damaged_binding': 'active_damaged_binding',
+}
+
+
+def _active_binding_state(code):
+    """The route refusal code for the root active binding, named as such."""
+    return _ACTIVE_BINDING_STATE.get(code, 'active_damaged_binding')
+
+
+def _saved_script_source_name(source_txt):
+    """The source spelling when it is a saved script, else None.
+
+    One check for the message builder, the locator and the candidate scan
+    (Rule 15). Path-like inputs are accepted so callers need not normalize the
+    selected source first.
+    """
+    if not isinstance(source_txt, (str, os.PathLike)):
+        return None
+    try:
+        source_name = os.fspath(source_txt)
+    except TypeError:
+        return None
+    if not isinstance(source_name, str) or not source_name.lower().endswith('.json'):
+        return None
+    return source_name
 
 
 def _is_saved_script_source(source_txt):
     """True when the selected source is a saved script (the only kind with a chain)."""
-    return isinstance(source_txt, str) and source_txt.lower().endswith('.json')
+    return _saved_script_source_name(source_txt) is not None
 
 
-def _resolve_saved_book_retained_epub(data_dir, source_txt, cancel_check=None):
-    """Locate a saved script's canonical retained EPUB: ``(path, state)``.
+def _retained_epub_candidate(origin):
+    """The canonical retained EPUB named by a verified origin, if it exists."""
+    source_path = origin.get('source_path') if isinstance(origin, dict) else None
+    if not isinstance(source_path, str) or not source_path:
+        return None
+    from source_upload_publication import get_retained_epub_path
+    retained_path = get_retained_epub_path(source_path)
+    return retained_path if os.path.isfile(retained_path) else None
 
-    This walk requires the terminal source file (``require_terminal_file=True``)
-    because the retained ``<origin stem>.source.epub`` is only known from a real
-    origin path. ``state`` is ``'not_saved_script'`` for a non-script source,
-    ``'verified'`` when the whole chain verifies (the canonical file may still be
-    absent, and the bounded fallback scan decides), or the resolver's refusal
-    code.
 
-    The refusal code is **not** used for the recovery wording: a missing
-    terminal file here does not mean an identical re-upload cannot reattach the
-    saved book (the upload route trusts the recorded digest). Wording comes from
-    ``_saved_book_reattachment_state``, the same check the upload route runs
-    (#2355 gate 2).
+def _saved_book_origin_state(data_dir, source_txt, cancel_check=None):
+    """Walk a saved book's chain once: ``(origin, state, source_file_missing)``.
+
+    This is the one walk the retained-EPUB locator and the recovery text share
+    (#2355, #2419). ``origin`` is the resolver's verified result, or None when
+    the source is not a saved script or the chain is refused; the canonical
+    retained file is derived from it by ``_retained_epub_candidate``. A missing
+    terminal source file is not a refusal here: the upload route trusts the
+    saved binding's recorded digest. ``state`` is ``'not_saved_script'``,
+    ``'verified'``, a resolver refusal code for the saved companion, an
+    ``active_*`` code for the root active binding, or ``'unverifiable'`` for an
+    unexpected read failure. ``source_file_missing`` is true when the verified
+    walk did not end at a real terminal file.
+
+    The saved chain is walked without the active digest, so a stale active
+    binding cannot hide a canonical retained EPUB whose saved chain verifies
+    (#2419 review). The active binding's recorded digest is read independently
+    and compared with the digest the walk recorded for hop 0; a mismatch only
+    refuses the reattachment advice (``active_changed_source``), never the
+    retained file. Missing or unreadable active bindings likewise refuse that
+    advice while the saved chain can still locate the bytes.
+    Cancellation from any read propagates by its own type instead of becoming
+    a fallback case.
     """
+    source_name = _saved_script_source_name(source_txt)
+    if source_name is None:
+        return None, 'not_saved_script', False
+    from script_selection_binding import (
+        SavedSourceResolutionError, get_active_saved_script_digest,
+        resolve_saved_book_reattachment)
+    active_state = None
+    active_sha256 = None
     try:
-        source_name = os.fspath(source_txt)
-    except TypeError:
-        return None, 'not_saved_script'
-    if not isinstance(source_name, str) or not source_name.lower().endswith('.json'):
-        return None, 'not_saved_script'
-    try:
-        from script_selection_binding import (SavedSourceResolutionError,
-                                              resolve_saved_book_origin)
-        origin = resolve_saved_book_origin(
-            data_dir, source_txt, require_terminal_file=True,
-            cancel_check=cancel_check)
-        source_path = origin.get('source_path') if isinstance(origin, dict) else None
-        if not isinstance(source_path, str) or not source_path:
-            logger.debug("retained EPUB: saved-source resolver returned no source path")
-            return None, 'unverifiable'
-        from source_upload_publication import get_retained_epub_path
-        retained_path = get_retained_epub_path(source_path)
-        return (retained_path if os.path.isfile(retained_path) else None,
-                'verified')
+        active_sha256 = get_active_saved_script_digest(
+            data_dir, source_name, cancel_check=cancel_check)
     except SavedSourceResolutionError as error:
-        # An unverifiable chain is a fallback case, never a build failure; the
-        # code names why (missing_binding, changed_source, ...).
-        logger.debug("retained EPUB: saved-source resolution refused (%s)", error.code)
-        return None, error.code
+        logger.debug("retained EPUB: active script binding refused (%s)",
+                     error.code)
+        active_state = _active_binding_state(error.code)
     except (OSError, ValueError) as error:
-        logger.debug("retained EPUB: saved-source resolution failed (%s)",
+        logger.debug("retained EPUB: active script binding failed (%s)",
                      type(error).__name__)
-        return None, 'unverifiable'
+        active_state = 'active_damaged_binding'
+    else:
+        if active_sha256 is None:
+            active_state = _active_binding_state('missing_binding')
+    try:
+        origin = resolve_saved_book_reattachment(
+            data_dir, source_txt, cancel_check=cancel_check)
+    except SavedSourceResolutionError as error:
+        # An unverifiable saved chain is a fallback case, never a build
+        # failure; the code names why (missing_binding, changed_source, ...).
+        logger.debug("retained EPUB: saved-source reattachment refused (%s)",
+                     error.code)
+        return None, error.code, False
+    except (OSError, ValueError) as error:
+        logger.debug("retained EPUB: saved-source reattachment failed (%s)",
+                     type(error).__name__)
+        return None, 'unverifiable', False
+    source_path = origin.get('source_path') if isinstance(origin, dict) else None
+    hop0_script_sha256 = (origin.get('hop0_script_sha256')
+                          if isinstance(origin, dict) else None)
+    # Preserve the settled contract: only None means the walk ended without a
+    # terminal file; the resolver never returns an empty-string path.
+    source_file_missing = source_path is None
+    if active_state is None and active_sha256 != hop0_script_sha256:
+        active_state = 'active_changed_source'
+    return origin, active_state or 'verified', source_file_missing
 
 
 def _saved_book_reattachment_state(data_dir, source_txt, cancel_check=None):
     """The upload route's answer: ``(state, source_file_missing)``.
 
-    Calls ``script_selection_binding.resolve_saved_book_reattachment``, the same
-    walk the upload route performs (``require_terminal_file=False``), so the
+    Uses ``_saved_book_origin_state``, the same single walk the locator uses
+    and the upload route performs (``require_terminal_file=False``), so the
     recovery text only ever offers a route that route accepts. ``state`` is
-    ``'verified'`` when the chain resolves to its recorded origin digest, else
-    the resolver's refusal code, so each message can name the actual reason
-    (#2355 gate 2). ``source_file_missing`` is true when that walk did not end
-    at a real terminal file, which is what makes a leftover companion force the
-    re-upload under a new name; it never decides whether the re-upload works.
+    ``'verified'`` when the chain resolves and the active binding's recorded
+    digest still matches hop 0, else a refusal code that names the refused
+    file: ``active_*`` for the root active binding, otherwise the resolver's
+    saved-companion code (#2355 gate 2, #2419 review). ``source_file_missing``
+    is true when that walk did not end at a real terminal file, which is what
+    makes a leftover companion force the re-upload under a new name; it never
+    decides whether the re-upload works.
     """
-    if not _is_saved_script_source(source_txt):
-        return 'not_saved_script', False
-    try:
-        from script_selection_binding import (SavedSourceResolutionError,
-                                              resolve_saved_book_reattachment)
-        origin = resolve_saved_book_reattachment(
-            data_dir, source_txt, cancel_check=cancel_check)
-        return 'verified', origin.get('source_path') is None
-    except SavedSourceResolutionError as error:
-        logger.debug("retained EPUB: saved-source reattachment refused (%s)",
-                     error.code)
-        return error.code, False
-    except (OSError, ValueError) as error:
-        logger.debug("retained EPUB: saved-source reattachment failed (%s)",
-                     type(error).__name__)
-        return 'unverifiable', False
+    _origin, state, source_file_missing = _saved_book_origin_state(
+        data_dir, source_txt, cancel_check=cancel_check)
+    return state, source_file_missing
 
 
 def get_retained_epub_receipt_sha256(receipt):
@@ -1391,10 +1451,13 @@ def get_verified_retained_epub(source_txt, expected_sha256, cancel_check=None, *
             return hashlib.sha256(content).hexdigest(), content
         return get_retained_epub_sha256(path, cancel_check), None
 
-    candidate, _locating_state = (None, 'not_saved_script')
-    if data_dir:
-        candidate, _locating_state = _resolve_saved_book_retained_epub(
-            data_dir, source_txt, cancel_check)
+    # One chain walk supplies both the canonical candidate and the recovery
+    # state; a missing terminal file does not stop an identical re-upload from
+    # reattaching the saved book (#2355 gate 2, #2419).
+    origin, reattachment_state, source_file_missing = (
+        _saved_book_origin_state(data_dir, source_txt, cancel_check)
+        if data_dir else (None, 'not_saved_script', False))
+    candidate = _retained_epub_candidate(origin)
     if candidate is not None:
         try:
             digest, content = verify(candidate)
@@ -1402,13 +1465,6 @@ def get_verified_retained_epub(source_txt, expected_sha256, cancel_check=None, *
             digest, content = None, None
         if digest in wants:
             return candidate, content
-    # The recovery wording comes from the upload route's own check, not from
-    # the locating walk above: a missing terminal file does not stop an
-    # identical re-upload from reattaching the saved book (#2355 gate 2).
-    reattachment_state, source_file_missing = ('not_saved_script', False)
-    if data_dir:
-        reattachment_state, source_file_missing = _saved_book_reattachment_state(
-            data_dir, source_txt, cancel_check)
     retained_path = get_retained_epub_candidate_path(
         source_txt, cancel_check, origin_hashes=wants,
         uploads_dir=uploads_dir, saved_chain_state=reattachment_state,
