@@ -134,11 +134,11 @@ class AnalysisFreeQuoteGateTests(unittest.TestCase):
 class PastedRecoveryQuoteGateTests(unittest.TestCase):
     """The production path: a pass-1 paste through `apply_manual_recovery`."""
 
-    def _failed_segment_harness(self):
+    def _failed_segment_harness(self, source=FIVE_PAIR_CHUNK):
         case = {"case": "issue-2407", "inputs": {}, "order": [], "expected": {},
                 "observed": {}, "artifacts": {}, "comparison": {}}
         harness = _Harness(case, config=_config(force_segment_llm=True),
-                           source_text=FIVE_PAIR_CHUNK)
+                           source_text=source)
         self.addCleanup(harness.close)
         command, _receipt_path, _digest, _receipt = harness.admit()
         harness.worker(command, _factory(_payloads(), fail=("segment",)),
@@ -167,6 +167,39 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
         accepted = script.apply_manual_recovery(
             FIVE_PAIR_TRUTHFUL, "manual", expected_checkpoint_token=token)
         self.assertTrue(accepted["accepted"], accepted)
+
+    def test_uncertain_quote_refusals_preserve_the_recovery_checkpoint(self):
+        narration = "she said, displaying 'card “North”' to the guides’ faces."
+        for lead, quote, suffix, wrong_role in (
+                ("She added", "Who Goes There?", " to her reading list.", "SPOKEN"),
+                ("She added", "The Odyssey", "\n to her reading list.", "SPOKEN"),
+                ("She continued", "Go", "\nfrom the gallery.", "SPOKEN"),
+                ("Then she turned and said", "Go", " from the steps.", "NARRATOR"),
+                ("She repeated", "Go", " to the reading list" + " " * 141 + "committee.",
+                 "NARRATOR")):
+            tail = f"{lead} ‘{quote}’{suffix}"
+            source = f"‘Yes’ {narration} {tail}"
+            with self.subTest(lead=lead, quote=quote):
+                harness = self._failed_segment_harness(source)
+                try:
+                    before = harness.snapshot()
+                    checkpoint = Path(three_pass_checkpoint_path(str(harness.script_path)))
+                    token = script.get_script_recovery_token(json.loads(checkpoint.read_text()))
+                    rows = [{"type": "SPOKEN", "text": "Yes"}]
+                    if wrong_role == "SPOKEN":
+                        rows.extend((
+                            {"type": "NARRATOR", "text": f"{narration} {lead}"},
+                            {"type": "SPOKEN", "text": quote},
+                            {"type": "NARRATOR", "text": suffix.strip()},
+                        ))
+                    else:
+                        rows.append({"type": "NARRATOR", "text": f"{narration} {tail}"})
+                    refused = script.apply_manual_recovery(
+                        rows, "manual", expected_checkpoint_token=token)
+                    self.assertFalse(refused["accepted"], refused)
+                    self.assertEqual(before, harness.snapshot())
+                finally:
+                    harness.close()
 
 
 if __name__ == "__main__":

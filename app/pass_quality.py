@@ -1378,7 +1378,8 @@ def _later_single_quote_role(text, opener, closer):
     if text[opener] not in _SINGLE_QUOTE_OPEN_CLOSE:
         return None
     prefix = text[max(0, opener - 160):opener]
-    suffix = text[closer + 1:closer + 161]
+    suffix_end = min(closer + 161, len(text))
+    suffix = text[closer + 1:suffix_end]
     lead = _LATER_TAG_CLAUSE_BREAK.split(prefix)[-1].strip()
     content = text[opener + 1:closer].rstrip()
     marked_speech = content.endswith((",", "?", "!"))
@@ -1409,25 +1410,31 @@ def _later_single_quote_role(text, opener, closer):
             nominal_head and _LATER_PERSONAL_HEAD.search(nominal_head))
         subject_is_person = (personal_tag
                              or _later_tag_subject_is_person(prefix_tag, lead))
+        if prefix_tag.group("coordinated_action") and not subject_is_person:
+            return _LATER_ROLE_AMBIGUOUS
+        # A single line break can wrap the same attribution. The shared fold
+        # stops at a blank line. Only the actual source end can close an
+        # unpunctuated reading-list destination.
+        prose = _fold_continuation_line_wraps(suffix)
+        if ambiguous and subject_is_person:
+            destination = _LATER_READING_LIST_DESTINATION.match(prose)
+            if destination and (destination["punctuation"] or (
+                    suffix_end == len(text) and not _PARAGRAPH_BREAK.search(suffix))):
+                return "NARRATOR"
         if attached:
             return "SPOKEN"
-        if not continues_prose and (not ambiguous or not nominal or personal_tag):
+        if not _LATER_INLINE_PROSE.match(prose) and (not ambiguous or not nominal or personal_tag):
             return "SPOKEN"
-        if subject_is_person and _LATER_TAG_TRAILING_ADVERB.match(suffix):
+        if subject_is_person and _LATER_TAG_TRAILING_ADVERB.match(prose):
             # An adverb ("very quietly", "more than once") modifies the speech
             # act, so it keeps the tag speech even after an ambiguous verb.
             return "SPOKEN"
-        if subject_is_person and _LATER_TAG_TRAILING_MODIFIER.match(suffix):
+        if subject_is_person and _LATER_TAG_TRAILING_MODIFIER.match(prose):
             # A prepositional phrase after an unambiguous reporting tag is a
             # modifier of the speech act ("said 'Run' from the hall"). After an
             # ambiguous verb it can be that verb's own complement ("added 'Run'
-            # to the list"). A reading-list phrase ending at punctuation or
-            # the end of the text supplies evidence of a reference.
-            if not ambiguous:
-                return "SPOKEN"
-            if _LATER_READING_LIST_DESTINATION.match(suffix):
-                return "NARRATOR"
-            return _LATER_ROLE_AMBIGUOUS
+            # to the list").
+            return _LATER_ROLE_AMBIGUOUS if ambiguous else "SPOKEN"
         if ambiguous and nominal and not personal_tag:
             if _LATER_INANIMATE_HEAD.search(nominal_head):
                 return "NARRATOR"
@@ -3010,7 +3017,7 @@ _LATER_TAG_TRAILING_ADVERB = re.compile(
     r")\b", re.IGNORECASE)
 _LATER_READING_LIST_DESTINATION = re.compile(
     r"^[ \t]+(?:to|into|onto)[ \t]+(?:an?|the|my|your|his|her|its|our|their)"
-    r"[ \t]+reading[ \t]+list[ \t]*(?=[,.!?;:]|$)",
+    r"[ \t]+reading[ \t]+list[ \t]*(?:(?P<punctuation>[,.!?;:])|\Z)",
     re.IGNORECASE)
 _LATER_TAG_TRAILING_MODIFIER = re.compile(
     rf"^[ \t]+{_LATER_PREPOSITION_ALT}\b", re.IGNORECASE)
@@ -3023,7 +3030,8 @@ _LATER_TAG_RECIPIENT = rf"(?:[ \t]+to[ \t]+{_LATER_TAG_OBJECT})?"
 _LATER_TOLD_TAG = rf"(?:told|tells)[ \t]+{_LATER_TAG_OBJECT}"
 _LATER_SPEECH_TAG_PREFIX = re.compile(
     rf"(?:(?:{_CONTINUATION_SENTENCE_OPENER_ALT})[ \t]*,?[ \t]+){{0,2}}"
-    rf"(?:(?:{_LATER_TAG_PERSON}|(?P<nominal_subject>{_CONTINUATION_LONG_SUBJECT}))"
+    rf"(?:(?:{_LATER_TAG_PERSON}(?P<coordinated_action>[ \t]+(?:{_TAG_WORD}[ \t]+){{1,4}}and)?"
+    rf"|(?P<nominal_subject>{_CONTINUATION_LONG_SUBJECT}))"
     rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]+"
     rf"(?:(?P<verb>{_LATER_SPEECH_VERBS}){_LATER_TAG_RECIPIENT}|{_LATER_TOLD_TAG})|"
     rf"(?P<inverted_verb>{_LATER_SPEECH_VERBS})[ \t]+{_LATER_TAG_SUBJECT}|{_LATER_TOLD_TAG})"

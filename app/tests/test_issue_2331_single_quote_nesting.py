@@ -2324,6 +2324,9 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('She whispered ', '‘Run’', ' with a smile.'),
                     ('She shouted ', '‘Run’', ' through the door.'),
                     ('She said ', '‘Run’', ' to the class.'),
+                    ('Then she turned and said ', '‘Run’', ' from the steps.'),
+                    ('She repeated ', '‘Run!’', ' to the reading list committee.'),
+                    ('She continued ', '‘Run’', '\n\nFrom the steps she watched.'),
                     ('Then she said, ', '‘Run’', ' and left.')):
                 chunk = f'‘Yes’ {narration} {prefix}{quoted}{trailing}'
                 analysis = analyze_outer_quote_regions(chunk)
@@ -2387,6 +2390,10 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('The series ', 'Hamlet', ', she added, ran for years.'),
                     ('She said, ', 'Hamlet', ' was banned.'),
                     ('She added, ', 'Hamlet', ' to the reading list.'),
+                    ('She added ', 'Who Goes There?', ' to her reading list.'),
+                    ('She added ', 'The Odyssey', '\n to her reading list.'),
+                    ('She added ', 'The Odyssey', '\r\n to her reading list.'),
+                    ('She added, ', 'Hamlet', ' into her reading list'),
                     ('She added, ', 'Hamlet', ' into her reading list.'),
                     ('She added, ', 'Hamlet', ' onto the reading list.'),
                     ('She continued, ', 'Hamlet', ' to the reading list.'),
@@ -2548,7 +2555,10 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             ("She added", "Run", " from the hall."),
             ("They added", "Run", " over her shoulder."),
             ("Anna added", "Run", " from the hall."),
+            ("She continued", "Go", "\nfrom the gallery."),
+            ("She continued", "Go", "\r\nfrom the gallery."),
             ("She repeated", "Run", " to the reading list committee."),
+            ("She repeated", "Run", " to the reading list" + " " * 141 + "committee."),
         )
         for lead, quoted, suffix in cases:
             tail = f"{lead} ‘{quoted}’{suffix}"
