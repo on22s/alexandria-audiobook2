@@ -1,6 +1,9 @@
 """A scope preview must never guess chunk provenance or change authored rows."""
 import copy
 import unittest
+from unittest.mock import patch
+
+import project
 from project import group_into_chunks
 from project_scope_partition import get_scope_partition
 
@@ -99,6 +102,27 @@ class ScopePartitionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no longer match'):
             get_scope_partition(script, edited, 1)
 
+    def test_legacy_spoken_flags_preserve_scope_and_delivery_layouts(self):
+        from delivery_review import get_delivery_retry_chunks
+
+        for first, second in ((1, {}), (0, {}), ('true', {'spoken': 'false'}),
+                              (1, {'spoken': 0}), (None, {})):
+            script = [{'speaker': 'NARRATOR', 'text': 'Rain fell.', 'instruct': '',
+                       'spoken': first},
+                      {'speaker': 'NARRATOR', 'text': 'Wind rose.', 'instruct': '', **second}]
+            legacy = group_into_chunks(script, include_source_indices=True,
+                                       coalesce_unlocated=False)
+            self.assertEqual(2, len(legacy))
+            self.assertEqual(1, len(group_into_chunks(script)))
+            chunks = [dict(row, id=i, uid=f'legacy-{i}', status='done',
+                           audio_path=f'{i}.wav') for i, row in enumerate(legacy)]
+            with self.subTest(first=first, second=second, caller='scope'):
+                plan = get_scope_partition(script, chunks, 1)
+                self.assertEqual(1, plan['chunk_start'])
+                self.assertEqual([[0]], plan['source_entry_indices'])
+            with self.subTest(first=first, second=second, caller='delivery'):
+                self.assertEqual(chunks, get_delivery_retry_chunks(script, script, chunks))
+
     def test_pre_2495_sentence_layout_is_recognised_for_scope(self):
         # #2495: a layout saved after #2465 with the old abbreviation policy
         # must still pass the boundary check. Current grouping prefers the
@@ -152,3 +176,91 @@ class ScopePartitionTests(unittest.TestCase):
         chunks[-1]['focus_speaker'] = 'BOB'
         with self.assertRaisesRegex(ValueError, 'no longer match'):
             get_scope_partition(script, chunks, 2)
+
+    def test_edited_long_layout_is_refused_after_one_grouping(self):
+        # #2496: an edited stored chunk cannot match any grouping profile, so
+        # the refusal must not regroup the whole script once per historical
+        # profile. The unedited layout still matches and keeps its owners.
+        text = (
+            "The rain fell hard against the window while the old house settled "
+            "and the wind pushed at every shutter. Mara counted the drops on the "
+            "glass and waited for the storm to pass before she lit the lamp. "
+            "Then she left the room without a word, and the door closed behind "
+            "her. Outside the road turned to mud and the last cart of the day "
+            "rolled slowly toward the village, its wheels throwing water. "
+            "Nobody followed her that night, and the house stayed quiet until "
+            "morning. " * 3)
+        script = [{'speaker': 'NARRATOR', 'text': 'Prelude.', 'instruct': ''},
+                  {'speaker': 'ALICE', 'text': text, 'instruct': ''}]
+        chunks = [{**row, 'id': i, 'uid': f'edited-{i}', 'status': 'done',
+                   'audio_path': f'{i}.wav'}
+                  for i, row in enumerate(group_into_chunks(
+                      script, include_source_indices=True))]
+        plan = get_scope_partition(script, chunks, 1)
+        self.assertEqual(1, plan['chunk_start'])
+        self.assertTrue(all(indices == [0] for indices in plan['source_entry_indices']))
+        edited = copy.deepcopy(chunks)
+        edited[-1]['text'] = 'Editor correction.'
+        calls = []
+        new_grouping = project.group_into_chunks
+
+        def counted(*args, **kwargs):
+            calls.append(kwargs)
+            return new_grouping(*args, **kwargs)
+
+        with patch.object(project, 'group_into_chunks', counted):
+            with self.assertRaisesRegex(ValueError, 'no longer match'):
+                get_scope_partition(script, edited, 1)
+        self.assertEqual(1, len(calls))
+
+    def test_grouping_profiles_drop_flags_that_cannot_change_the_result(self):
+        from project import get_chunk_grouping_profiles
+
+        latin = [{'speaker': 'ALICE', 'text': 'Plain synthetic line.', 'instruct': ''}]
+        with patch.object(project, 'is_han_or_kana_letter') as lookup:
+            latin_profiles = list(get_chunk_grouping_profiles(latin))
+        lookup.assert_not_called()
+        self.assertEqual({True}, {profile['cjk_limits'] for profile in latin_profiles})
+        self.assertEqual({True}, {profile['coalesce_unlocated']
+                                  for profile in latin_profiles})
+        self.assertEqual({True, False}, {profile['sentence_cuts']
+                                         for profile in latin_profiles})
+        cjk = [{'speaker': 'ALICE', 'text': '汉' * 300, 'instruct': ''}]
+        self.assertEqual({True, False}, {profile['cjk_limits']
+                                         for profile in get_chunk_grouping_profiles(cjk)})
+        unlocated = [{'speaker': 'ALICE', 'text': 'One.', 'instruct': '', 'spoken': False},
+                     {'speaker': 'BOB', 'text': 'Two.', 'instruct': ''}]
+        self.assertEqual({True, False}, {profile['coalesce_unlocated']
+                                         for profile in get_chunk_grouping_profiles(
+                                             unlocated)})
+        # Without a script every historical profile is still offered, current
+        # rules first.
+        full = list(get_chunk_grouping_profiles())
+        self.assertEqual({True, False}, {profile['cjk_limits'] for profile in full})
+        self.assertEqual({True, False}, {profile['coalesce_unlocated']
+                                         for profile in full})
+        self.assertEqual({True, False}, {profile['sentence_cuts'] for profile in full})
+        for flag in ('cjk_limits', 'coalesce_unlocated', 'sentence_cuts'):
+            self.assertIs(True, full[0][flag], flag)
+
+    def test_pre_cjk_limit_layout_is_recognised_for_scope(self):
+        # #2496: a layout written before the CJK limits (#1353) still matches,
+        # and the suffix grouping reuses that profile's source ownership.
+        script = [{'speaker': 'NARRATOR', 'text': '汉' * 900 + '。', 'instruct': ''},
+                  {'speaker': 'ALICE', 'text': '汉' * 120 + '。', 'instruct': ''}]
+        legacy = group_into_chunks(script, include_source_indices=True,
+                                   cjk_limits=False)
+        current = group_into_chunks(script, include_source_indices=True)
+        self.assertNotEqual([row['text'] for row in legacy],
+                            [row['text'] for row in current])
+        chunks = [{**row, 'id': i, 'uid': f'pre-cjk-{i}', 'status': 'done',
+                   'audio_path': f'{i}.wav'}
+                  for i, row in enumerate(legacy)]
+        before = copy.deepcopy((script, chunks))
+        plan = get_scope_partition(script, chunks, 1)
+        self.assertEqual(1, plan['script_start'])
+        self.assertEqual(len(legacy) - plan['chunk_start'],
+                         len(plan['source_entry_indices']))
+        self.assertTrue(all(indices == [0]
+                            for indices in plan['source_entry_indices']))
+        self.assertEqual(before, (script, chunks))
