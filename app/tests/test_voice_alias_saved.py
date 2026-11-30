@@ -80,8 +80,9 @@ class VoiceSpellingResolutionTests(unittest.TestCase):
             voices, {"speaker": "José", "text": "Hello."}, 0)))
 
     def test_the_saved_config_path_resolves_the_script_spelling_after_a_save(self):
-        directory = tempfile.mkdtemp()
-        path = os.path.join(directory, "voice_config.json")
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = os.path.join(directory.name, "voice_config.json")
         saved = save(path, {
             "ANNA": {"type": "custom", "voice": "Ryan", "seed": "-1"},
             "JOSÉ": {"type": "custom", "voice": "Eric", "seed": "-1",
