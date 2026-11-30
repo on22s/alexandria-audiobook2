@@ -1347,30 +1347,45 @@ def _sentence_end_after(text, start):
 
 
 def _later_single_quote_role(text, opener, closer):
-    """Identify attached reporting tags and quoted references in prose."""
+    """Identify reporting tags and quoted references in prose.
+
+    A role of None preserves the existing allowance for a complete unadopted
+    quote. It does not force an untagged quote into either role.
+    """
     if text[opener] not in _SINGLE_QUOTE_OPEN_CLOSE:
         return None
     prefix = text[max(0, opener - 160):opener]
     suffix = text[closer + 1:closer + 161]
     lead = _LATER_TAG_CLAUSE_BREAK.split(prefix)[-1].strip()
     content = text[opener + 1:closer].rstrip()
-    attached = content.endswith((",", "?", "!")) or suffix.lstrip().startswith(",")
+    marked_speech = content.endswith((",", "?", "!"))
+    attached = marked_speech or suffix.lstrip().startswith(",")
     prefix_tag = _LATER_SPEECH_TAG_PREFIX.fullmatch(lead)
     continues_prose = _LATER_INLINE_PROSE.match(suffix)
     if attached or not lead:
-        if _LATER_SPEECH_TAG_SUFFIX.match(suffix):
+        suffix_tag = _LATER_SPEECH_TAG_SUFFIX.match(suffix)
+        if suffix_tag:
+            # In "the title 'Hamlet', she said, was banned", the tag is
+            # parenthetical and the quoted words still name the subject.
+            if (not marked_speech and suffix.lstrip().startswith(",")
+                    and _LATER_APPOSITIVE_CONTINUATION.match(suffix, suffix_tag.end())
+                    and (_LEXICAL_LABEL_CONTEXT.search(lead)
+                         or _LATER_NOMINAL_LEAD.fullmatch(lead))):
+                return "NARRATOR"
             return "SPOKEN"
     if prefix_tag:
-        # A bare quoted title can be the object of "she added" or follow an
-        # inanimate subject such as "the list continued".
-        ambiguous_noun_tag = (
-            prefix_tag.group("nominal_subject") is not None
-            and prefix_tag.group("verb").casefold() in _LATER_AMBIGUOUS_TAG_VERBS
-        )
-        if attached or (not ambiguous_noun_tag and not continues_prose):
+        verb = prefix_tag.group("verb") or prefix_tag.group("inverted_verb") or ""
+        ambiguous = verb.casefold() in _LATER_AMBIGUOUS_TAG_VERBS
+        if attached:
+            return "SPOKEN"
+        if not continues_prose and not (ambiguous and prefix_tag.group("nominal_subject")):
+            return "SPOKEN"
+        if (_LATER_TAG_TRAILING_ADVERB.match(suffix)
+                or (not ambiguous and _LATER_TAG_TRAILING_MODIFIER.match(suffix))):
             return "SPOKEN"
         return "NARRATOR"
-    if (_get_quote_role(prefix, content, suffix)
+    if (_LATER_REFERENCE_PREPOSITION.search(lead)
+            or _get_quote_role(prefix, content, suffix)
             or (lead and not _QUOTED_CLAUSE_END.search(content) and continues_prose)):
         return "NARRATOR"
     return None
@@ -2828,12 +2843,20 @@ _LATER_SPEECH_VERBS = (
     rf"(?:{_SOURCE_TAG_VERBS}|{_CONTINUATION_OWN_TAG_VERBS}|"
     r"laugh(?:ed|s)|sigh(?:ed|s)|snap(?:ped|s)|"
     r"yell(?:ed|s)|scream(?:ed|s)|hiss(?:ed|es)|growl(?:ed|s)|"
-    r"agree[ds]|warn(?:ed|s)|suggest(?:ed|s))"
+    r"agree[ds]|warn(?:ed|s)|suggest(?:ed|s)|"
+    r"admit(?:ted|s)|mumble[ds]|breathe[ds]|announce[ds]|promise[ds]|"
+    r"order(?:ed|s)|command(?:ed|s)|confess(?:ed|es)|note[ds]|comment(?:ed|s)|"
+    r"quip(?:ped|s)|joke[ds]|tease[ds]|offer(?:ed|s)|wonder(?:ed|s)|muse[ds]|"
+    r"reflect(?:ed|s)|recall(?:ed|s)|remember(?:ed|s)|decide[ds]|conclude[ds]|"
+    r"lie[ds]|threaten(?:ed|s)|reassure[ds]|correct(?:ed|s)|persist(?:ed|s)|"
+    r"press(?:ed|es)|quer(?:ied|ies)|snarl(?:ed|s)|chuckle[ds]|giggle[ds]|"
+    r"sob(?:bed|s)|wept|weeps|groan(?:ed|s)|moan(?:ed|s)|grunt(?:ed|s)|"
+    r"bark(?:ed|s)|disagree[ds])"
 )
 _LATER_AMBIGUOUS_TAG_VERBS = frozenset({
     "added", "adds", "continued", "continues", "returned", "returns",
     "resumed", "resumes", "began", "begun", "started", "starts",
-    "repeated", "repeats",
+    "repeated", "repeats", "recalled", "recalls", "remembered", "remembers",
 })
 _LATER_TAG_PERSON = (
     rf"(?:{_CONTINUATION_TAG_PRONOUN_ALT}|"
@@ -2842,15 +2865,27 @@ _LATER_TAG_PERSON = (
 _LATER_TAG_SUBJECT = rf"(?:{_LATER_TAG_PERSON}|{_CONTINUATION_LONG_SUBJECT})"
 _LATER_TAG_CLAUSE_BREAK = re.compile(r"[.!?…][ \t]+|[\r\n]")
 _LATER_INLINE_PROSE = re.compile(r"^[ \t]+(?!(?:and|but|or|then)\b)[^\W\d_]", re.IGNORECASE)
+_LATER_REFERENCE_PREPOSITION = re.compile(r"\b(?:at|of|on|about|by)\Z", re.IGNORECASE)
+_LATER_NOMINAL_LEAD = re.compile(_CONTINUATION_LONG_SUBJECT, re.IGNORECASE)
+_LATER_APPOSITIVE_CONTINUATION = re.compile(r"[ \t]*,[ \t]+[^\W\d_]")
+_LATER_TAG_TRAILING_ADVERB = re.compile(
+    rf"^[ \t]+(?:{_TAG_ADVERB}|again|once|twice|first)\b", re.IGNORECASE)
+_LATER_TAG_TRAILING_MODIFIER = re.compile(
+    r"^[ \t]+(?:as|before|after|with|through|in|for|to)\b", re.IGNORECASE)
 _CONTINUATION_SENTENCE_OPENER_ALT = "|".join(sorted(_SENTENCE_OPENING_WORDS))
+_LATER_TAG_RECIPIENT = rf"(?:[ \t]+to[ \t]+{_TAG_OBJECT})?"
+_LATER_TOLD_TAG = rf"(?:told|tells)[ \t]+{_TAG_OBJECT}"
 _LATER_SPEECH_TAG_PREFIX = re.compile(
     rf"(?:(?:{_CONTINUATION_SENTENCE_OPENER_ALT})[ \t]*,?[ \t]+){{0,2}}"
-    rf"(?:{_LATER_TAG_PERSON}|(?P<nominal_subject>{_CONTINUATION_LONG_SUBJECT}))"
-    rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]+(?P<verb>{_LATER_SPEECH_VERBS})"
-    rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]*[,;:]", re.IGNORECASE)
+    rf"(?:(?:{_LATER_TAG_PERSON}|(?P<nominal_subject>{_CONTINUATION_LONG_SUBJECT}))"
+    rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]+"
+    rf"(?:(?P<verb>{_LATER_SPEECH_VERBS}){_LATER_TAG_RECIPIENT}|{_LATER_TOLD_TAG})|"
+    rf"(?P<inverted_verb>{_LATER_SPEECH_VERBS})[ \t]+{_LATER_TAG_SUBJECT})"
+    rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]*[,;:]?", re.IGNORECASE)
 _LATER_SPEECH_TAG_SUFFIX = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"
-    rf"{_LATER_TAG_SUBJECT}(?:[ \t]+{_TAG_ADVERB})?[ \t]+{_LATER_SPEECH_VERBS}\b|"
+    rf"{_LATER_TAG_SUBJECT}(?:[ \t]+{_TAG_ADVERB})?[ \t]+"
+    rf"(?:{_LATER_SPEECH_VERBS}\b|{_LATER_TOLD_TAG}\b)|"
     rf"{_LATER_SPEECH_VERBS}[ \t]+{_LATER_TAG_SUBJECT}"
     rf"(?:[ \t]+{_TAG_ADVERB})?(?=[ \t]*[,.!?:;]|[ \t]*$))", re.IGNORECASE)
 

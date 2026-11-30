@@ -2267,12 +2267,27 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('', '‘Run,’', ' she agreed.'),
                     ('', '‘Run,’', ' she warned.'),
                     ('', '‘Run,’', ' she suggested.'),
+                    ('', '‘Run,’', ' she told him.'),
+                    ('', '‘Run,’', ' she tells the old woman.'),
+                    ('', '‘Run,’', ' he admitted.'),
+                    ('', '‘Run,’', ' she mumbled.'),
+                    ('', '‘Run,’', ' he breathed.'),
+                    ('', '‘Run,’', ' Anna announced.'),
+                    ('', '‘Run,’', ' she promised.'),
                     ('', '‘Run,’', ' she said quietly and left.'),
                     ('Then she said, ', '‘Run’', '.'),
                     ('Then Anna added, ', '‘Run’', '.'),
                     ('Then she laughed, ', '‘Run’', '.'),
                     ('Then she went on, ', '‘Run’', '.'),
                     ('Then the very tall old woman said, ', '‘Run’', '.'),
+                    ('Then she said to the jurors, ', '‘Run’', '.'),
+                    ('Then she told him, ', '‘Run’', '.'),
+                    ('Then said the old woman, ', '‘Run’', '.'),
+                    ('She said ', '‘Run’', ' quietly.'),
+                    ('She asked ', '‘Run’', ' twice.'),
+                    ('She whispered ', '‘Run’', ' with a smile.'),
+                    ('She shouted ', '‘Run’', ' through the door.'),
+                    ('She said ', '‘Run’', ' to the class.'),
                     ('Then she said, ', '‘Run’', ' and left.')):
                 chunk = f'‘Yes’ {narration} {prefix}{quoted}{trailing}'
                 analysis = analyze_outer_quote_regions(chunk)
@@ -2307,13 +2322,19 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     ('The name ', 'Anna', ' continued to haunt him.'),
                     ('The list continued, ', 'Hamlet', '.'),
                     ('The books returned, ', 'Hamlet', '.'),
+                    ('The actor laughed at ', 'Hamlet', '.'),
+                    ('They agreed on ', 'Hamlet', '.'),
+                    ('The word ', 'run', ', she said, was banned.'),
+                    ('The title ', 'Hamlet', ', she said, was banned.'),
+                    ('The series ', 'Hamlet', ', she added, ran for years.'),
+                    ('She said, ', 'Hamlet', ' was banned.'),
                     ('She added, ', 'Hamlet', ' to the reading list.')):
                 continuation = f'{narration} {prefix}‘{title}’{suffix}'
                 chunk = f'‘Yes’ {continuation}'
                 analysis = analyze_outer_quote_regions(chunk)
                 good = [first, {'type': 'NARRATOR', 'text': continuation}]
                 wrong = [first, {'type': 'NARRATOR', 'text': (narration + ' ' + prefix).rstrip()},
-                         {'type': 'SPOKEN', 'text': title}]
+                         {'type': 'SPOKEN', 'text': title + ('.' if suffix == '.' else '')}]
                 if suffix != '.':
                     wrong.append({'type': 'NARRATOR', 'text': suffix.strip()})
                 for kwargs in ({}, {'quote_analysis': analysis}):
@@ -2344,6 +2365,7 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                 with self.subTest(end=end, backed=bool(kwargs)):
                     report = validate_segment_quality(chunk, rows, **kwargs)
                     self.assertTrue(report['passed'], report['findings'])
+        self.assertIsNone(pq._later_single_quote_role('Before. ‘Run.’', 8, 13))
 
         chunk = f'‘Yes’ {narration}'
         analysis = analyze_outer_quote_regions(chunk)
