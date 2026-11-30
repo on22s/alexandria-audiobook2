@@ -463,11 +463,18 @@ class SpeakerIdentityConsumerTests(unittest.TestCase):
                 self.assertFalse(is_attested_name(name, source))
         # An actually empty name keeps its old no-op meaning.
         self.assertTrue(is_attested_name("", source))
-        report = validate_attribution(
-            frozen, [{"n": 0, "speaker": SOFT}], source)
-        self.assertFalse(report["passed"])
-        self.assertEqual(["speaker_not_in_source"],
-                         [finding["code"] for finding in report["findings"]])
+        for label in (SOFT, "\u200b", "\u200d", "   "):
+            with self.subTest(label=repr(label)):
+                report = validate_attribution(
+                    frozen, [{"n": 0, "speaker": label}], source)
+                self.assertFalse(report["passed"])
+                self.assertEqual(["spoken_not_named"],
+                                 [finding["code"] for finding in report["findings"]])
+                no_source = validate_attribution(
+                    frozen, [{"n": 0, "speaker": label}])
+                self.assertFalse(no_source["passed"])
+                self.assertEqual(["spoken_not_named"],
+                                 [finding["code"] for finding in no_source["findings"]])
         self.assertEqual("", three_pass_generate.get_cast_speaker(SOFT, {}))
 
     def test_the_narrator_canonicaliser_folds_into_one_roster_name(self):

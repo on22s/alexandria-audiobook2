@@ -1319,9 +1319,10 @@ class SourceTagTests(unittest.TestCase):
         # adds rows for senora and signora, which were already listed.
         # The two decomposed rows pin that NFD input is refused; they do not
         # discriminate the NFC fold, because with the fold's NFC step removed
-        # they still key to the plain dona/fraulein that are also listed. The
-        # fold itself is pinned by the composed/decomposed DOÑA MARIA join in
-        # test_tag_carrying_the_extra_person_word_still_joins.
+        # they still key to the plain dona/fraulein that are also listed. NFC
+        # itself is pinned in test_speaker_identity by the kana and nukta
+        # lookups; #2460's composed/decomposed DOÑA MARIA join keys the same
+        # way without NFC, so that row does not pin it either.
         entry = [{'type': 'SPOKEN', 'text': 'Let us go,'}]
         source = '“Let us go,” said John Vale. Ben waited.'
         for label in (
@@ -1452,12 +1453,12 @@ class SourceTagTests(unittest.TestCase):
                 self.assertTrue(validate_attribution(
                     entry, [{'n': 0, 'speaker': label}],
                     source_text=source, known_names=roster)['passed'])
-        # The composed prediction and the decomposed tag evidence are the same
-        # identity only because the identity key runs NFC first. Removing that
-        # step keys the tag's DON\u0303A as "dona" while the prediction keeps
-        # "doña", so the identity words differ and the prefix/suffix comparison
-        # refuses the join; the word list is not what decides this row. The
-        # decomposed refusing rows above only pin that NFD input is refused.
+        # The composed prediction and the decomposed tag evidence are one
+        # identity through the accent fold: both key to "dona" (#2378). Before
+        # that fold the equality depended on the NFC step; without it the tag's
+        # DON\u0303A keyed as "dona" while the prediction kept "doña". The word
+        # list is not what decides this row. The decomposed refusing rows above
+        # only pin that NFD input is refused.
         self.assertTrue(validate_attribution(
             entry, [{'n': 0, 'speaker': 'DOÑA MARIA'}],
             source_text='“Let us go,” said Doña Maria. Ben waited.',
@@ -1482,6 +1483,34 @@ class SourceTagTests(unittest.TestCase):
         self.assertTrue(validate_attribution(
             entry, [{'n': 0, 'speaker': 'JOHN VALE THE ELDER'}],
             source_text=source, known_names=roster)['passed'])
+
+    def test_tag_join_answers_with_main_key_for_both_fold_spellings(self):
+        # L1 `pq_tag_join_folded`: the tag is looked up through the same ordered
+        # index as the canonical sets, so an accented tag answers its own
+        # main-key spelling (JOSÉ), not the folded group's first label.
+        entry = [{'type': 'SPOKEN', 'text': 'Hello.'}]
+        roster = {'JOSÉ', 'JOSE', 'BOB'}
+        self.assertEqual({0: 'JOSÉ'}, get_attribution_tag_evidence(
+            entry, '“Hello.” said José.', roster))
+        self.assertEqual({0: 'JOSE'}, get_attribution_tag_evidence(
+            entry, '“Hello.” said Jose.', roster))
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'JOSÉ'}],
+            source_text='“Hello.” said José.', known_names=roster)['passed'])
+        report = validate_attribution(
+            entry, [{'n': 0, 'speaker': 'BOB'}],
+            source_text='“Hello.” said José.', known_names=roster)
+        self.assertFalse(report['passed'], report)
+        self.assertEqual('speaker_contradicts_source_tag',
+                         report['findings'][0]['code'])
+
+    def test_nfc_alone_joins_composed_and_decomposed_kana(self):
+        # r6 N8: NFC is the only step that joins ガ and カ+゙; the #2378 accent
+        # fold touches only Latin/Greek/Cyrillic. Removing NFC fails this
+        # module, which the decomposed Latin rows alone could not do.
+        from speaker_identity import get_speaker_identity_key
+        self.assertEqual(get_speaker_identity_key('ガ'),
+                         get_speaker_identity_key('カ\u3099'))
 
     def test_non_manner_ly_word_fills_the_adverb_slot(self):
         # _TAG_ADVERB accepts any lowercase -ly word ("Anna family said.").
@@ -1518,6 +1547,127 @@ class SourceTagTests(unittest.TestCase):
         self.assertEqual({0: 'FANNY VALE'}, get_attribution_tag_evidence(
             entry, '“Let us go,” said Lady John Vale. Ben waited.',
             roster, aliases))
+
+    def test_alias_chain_through_the_fold_accepts_mains_correct_answer(self):
+        # F2 (#2464 r4): main's index resolved the accepted legacy chain
+        # {"JOSE": "JOSÉ", "JOSÉ": "BOB"} to BOB for either spelling. The one
+        # main-key-first order keeps that, so the gate does not refuse an
+        # answer main accepted.
+        entry = [{'type': 'SPOKEN', 'text': 'Hello there.'}]
+        source = '\u201cHello there.\u201d Bob said. JOSE waved.'
+        roster = {'JOSE', 'JOS\u00c9', 'BOB'}
+        aliases = {'JOSE': 'JOS\u00c9', 'JOS\u00c9': 'BOB'}
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'JOSE'}], source_text=source,
+            known_names=roster, speaker_aliases=aliases)['passed'])
+
+    def test_roster_holding_both_fold_spellings_keeps_mains_tag_proof(self):
+        # F1 (#2464 r4): with both JOSÉ and JOSE on the roster, the tag "Jose"
+        # resolves by main's key first, so main's contradiction proof is kept
+        # instead of the tag join abstaining.
+        #
+        # #2464 A2: once the roster establishes BOTH spellings as different
+        # characters, the exact tag spelling is authoritative. JOSÉ is the
+        # other established identity here, so the fold can no longer accept
+        # it against the tag's JOSE (main refused it too); a roster with only
+        # JOSE keeps the fold fallback, pinned in the accent-evidence test
+        # below.
+        entry = [{'type': 'SPOKEN', 'text': 'Hello there.'}]
+        source = '\u201cHello there.\u201d Jose said. Jose waved. Jose sat.'
+        roster = {'JOS\u00c9', 'JOSE', 'BOB'}
+        self.assertEqual({0: 'JOSE'},
+                         get_attribution_tag_evidence(entry, source, roster))
+        report = validate_attribution(
+            entry, [{'n': 0, 'speaker': 'BOB'}], source_text=source,
+            known_names=roster)
+        self.assertFalse(report['passed'], report)
+        self.assertEqual('speaker_contradicts_source_tag',
+                         report['findings'][0]['code'])
+        self.assertEqual('JOSE', report['findings'][0]['expected'])
+        report = validate_attribution(
+            entry, [{'n': 0, 'speaker': 'JOS\u00c9'}], source_text=source,
+            known_names=roster)
+        self.assertFalse(report['passed'], report)
+        self.assertEqual('speaker_contradicts_source_tag',
+                         report['findings'][0]['code'])
+        self.assertEqual('JOSE', report['findings'][0]['expected'])
+
+    def test_title_stripping_preserves_separate_accented_roster_identities(self):
+        cases = (
+            ("Mr. José", "MR. JOSÉ", "JOSE", False),
+            ("José", "JOSÉ", "MR. JOSE", False),
+            ("Mr. Jose", "MR. JOSE", "JOSE", True),
+        )
+        for tag, expected, speaker, passes in cases:
+            with self.subTest(tag=tag, speaker=speaker):
+                source = f'“Yes,” said {tag}.'
+                entries = [{"type": "SPOKEN", "text": "Yes,"}]
+                roster = {expected, speaker}
+                self.assertEqual({0: expected}, get_attribution_tag_evidence(
+                    entries, source, roster))
+                report = validate_attribution(entries, [{"n": 0, "speaker": speaker}],
+                                              source_text=source, known_names=roster)
+                self.assertEqual(passes, report["passed"])
+                self.assertEqual(
+                    [] if passes else ["speaker_contradicts_source_tag"],
+                    [finding["code"] for finding in report["findings"]])
+
+    def test_exact_accent_tag_evidence_rejects_the_other_established_spelling(self):
+        # #2464 A2 (Sol gate 4, high): the source writes the exact accent, so
+        # the tag names one established identity and the answer names another.
+        # The fold joins their keys, but it must not override exact evidence.
+        # Both directions of the pair are checked, plus the cases that must
+        # keep working: ordinary case normalization, an explicit compatible
+        # alias, and the fold fallback when the roster establishes only one of
+        # the two spellings.
+        entry = [{'type': 'SPOKEN', 'text': 'Yes,'}]
+        roster = {'JOSE', 'JOS\u00c9', 'BOB'}
+        accented = '\u201cYes,\u201d said Jos\u00e9.'
+        plain = '\u201cYes,\u201d said Jose.'
+        self.assertEqual({0: 'JOS\u00c9'},
+                         get_attribution_tag_evidence(entry, accented, roster))
+        self.assertEqual({0: 'JOSE'},
+                         get_attribution_tag_evidence(entry, plain, roster))
+        for source, expected, wrong, right in (
+            (accented, 'JOS\u00c9', 'JOSE', 'JOS\u00c9'),
+            (plain, 'JOSE', 'JOS\u00c9', 'JOSE'),
+        ):
+            with self.subTest(source=source):
+                report = validate_attribution(
+                    entry, [{'n': 0, 'speaker': wrong}], source_text=source,
+                    known_names=roster)
+                self.assertFalse(report['passed'], report)
+                self.assertEqual('speaker_contradicts_source_tag',
+                                 report['findings'][0]['code'])
+                self.assertEqual(expected, report['findings'][0]['expected'])
+                self.assertTrue(validate_attribution(
+                    entry, [{'n': 0, 'speaker': right}], source_text=source,
+                    known_names=roster)['passed'])
+        # Ordinary spelling normalization is not the accent fold: a case
+        # variant of the tag's own spelling is the same established identity,
+        # while a case variant of the other spelling still contradicts.
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'jos\u00e9'}], source_text=accented,
+            known_names=roster)['passed'])
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'Jose'}], source_text=plain,
+            known_names=roster)['passed'])
+        self.assertFalse(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'Jose'}], source_text=accented,
+            known_names=roster)['passed'])
+        # An explicit compatible alias is a human decision, so the two
+        # spellings are one character and the answer is not a contradiction.
+        self.assertTrue(validate_attribution(
+            entry, [{'n': 0, 'speaker': 'JOSE'}], source_text=accented,
+            known_names=roster, speaker_aliases={'JOSE': 'JOS\u00c9'})['passed'])
+        # The unique fallback: with only one of the two spellings
+        # established, an accent variant of it is the same character.
+        for only, source in (({'JOSE'}, accented), ({'JOS\u00c9'}, plain)):
+            with self.subTest(only=only, source=source):
+                other = ({'JOS\u00c9'} if only == {'JOSE'} else {'JOSE'}).pop()
+                self.assertTrue(validate_attribution(
+                    entry, [{'n': 0, 'speaker': other}], source_text=source,
+                    known_names=only)['passed'])
 
     def test_alias_chains_follow_to_the_final_label_and_cycles_terminate(self):
         import pass_quality as pq

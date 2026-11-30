@@ -63,7 +63,8 @@ from epub_package import (EpubAmbiguousResourceError,
                           get_epub_encoding_refusal, get_epub_package,
                           get_epub_resource_key, get_spine_index_by_key,
                           is_navigation_document, is_ncx_document,
-                          parse_epub_xml, split_epub_href)
+                          parse_epub_xhtml_chapter, parse_epub_xml,
+                          split_epub_href)
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -619,7 +620,12 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     for every spine file without them. Every other media type gets its
     hidden attributes stripped before the walk, so the text is narrated
     exactly as ``origin/main`` narrated it. Well-formedness is guaranteed
-    here: the document has already parsed as XML or this function raised.
+    here: the document has already parsed as XML or this function raised. A
+    declaration Expat cannot stream but the shared chapter decode can
+    (``shift_jis``, ``euc-jp``, ``gb18030``, ``big5``, ``utf-7``, or UTF-16
+    spelled ``utf_16``) is decoded with extraction's rule and parsed as UTF-8
+    (:func:`epub_package.parse_epub_xhtml_chapter`, #2450); every other
+    declaration keeps the refusal above.
     """
     if path.startswith("../") or "\\" in path:
         raise ValueError("Spine path escapes the archive.")
@@ -639,8 +645,11 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     try:
         # size-bounded archive member. UTF-32 is refused by name before Expat
         # sees the bytes, so it keeps the shared refusal instead of becoming
-        # "Spine document is malformed" (#2448).
-        root = parse_epub_xml(raw, path)
+        # "Spine document is malformed" (#2448). A valid chapter whose declared
+        # codec Expat cannot stream is decoded with the same rule extraction
+        # uses, then parsed as UTF-8 (#2450); every other declaration keeps
+        # parse_epub_xml's behavior.
+        root = parse_epub_xhtml_chapter(raw, path)
     except (ET.ParseError, EpubXmlEncodingError) as error:
         # An unprocessable encoding declaration is malformed input here, not
         # an unhandled ValueError (#2370).

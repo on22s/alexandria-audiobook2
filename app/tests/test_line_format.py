@@ -72,8 +72,14 @@ class LineFormatFailsLoud(unittest.TestCase):
             line_format.parse_entries("NARRATOR|only two fields")
 
     def test_empty_speaker_raises(self):
-        with self.assertRaises(line_format.LineFormatError):
-            line_format.parse_entries("|Flat.|Some text.")
+        for speaker in ("", "   ", "\u00ad", "\u200b", "\u200d", "\u2060", " \u00ad "):
+            with self.subTest(speaker=repr(speaker)):
+                line = f"{speaker}|Flat.|Some text."
+                with self.assertRaises(line_format.LineFormatError):
+                    line_format.parse_entries(line)
+                entries, skipped = line_format.salvage_entries(line)
+                self.assertEqual([], entries)
+                self.assertEqual(1, len(skipped))
 
     def test_salvage_reports_what_it_skipped(self):
         text = "\n".join(["NARRATOR|Flat.|Good line.",

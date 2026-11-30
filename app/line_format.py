@@ -19,6 +19,8 @@ reports what it skipped rather than swallowing it, mirroring the existing
 salvage_json_entries in generate_script.
 """
 
+from speaker_identity import get_normalized_speaker_label
+
 DELIMITER = "|"
 FIELDS = ("speaker", "instruct", "text")
 
@@ -76,7 +78,7 @@ def _parse_line(line):
         raise LineFormatError(
             "expected 'speaker%sinstruct%stext', got %r" % (DELIMITER, DELIMITER, line))
     speaker, instruct, text = (_unescape(p) for p in parts)
-    if not speaker.strip():
+    if not get_normalized_speaker_label(speaker):
         raise LineFormatError("entry has no speaker: %r" % (line,))
     return {"speaker": speaker.strip(), "text": text, "instruct": instruct.strip()}
 

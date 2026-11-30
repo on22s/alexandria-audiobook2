@@ -7,6 +7,7 @@ Synthetic labels and lines only.
 """
 import contextlib
 import io
+import json
 import tempfile
 import time
 import unittest
@@ -124,6 +125,97 @@ class DedupeStageLoggingTests(unittest.TestCase):
         self.assertIn("1 speaker label(s), no model call needed", merge[0])
         self.assertIn("no duplicate names found", merge[1])
         self.assertFalse(any("asking the model" in line for line in merge), merge)
+
+    def test_registry_target_stops_a_fold_only_hop(self):
+        # r6 B2: JOSÉ is a target spelling in the registry, so main's key finds
+        # it and dedupe must not move it onto JOSE's edge to BOB. Main kept
+        # AL+JOSÉ together on JOSÉ and JOSE+BOB on BOB; so does this head.
+        registry = Path(self._tmp.name) / "aliases.json"
+        registry.write_text(json.dumps({"AL": "JOSÉ", "JOSE": "BOB"}),
+                            encoding="utf-8")
+        result, _ = self._run(_client("{}"),
+                              _entries("AL", "JOSÉ", "JOSE", "BOB"),
+                              registry_path=str(registry))
+        self.assertEqual({"AL": "JOSÉ", "JOSE": "BOB"}, result[0])
+        self.assertEqual({"AL": "JOSÉ", "JOSE": "BOB"},
+                         json.loads(registry.read_text(encoding="utf-8")))
+
+    def test_known_alias_prompt_uses_the_registry_source_for_a_target(self):
+        # r6: the known-alias prompt is built with resolve_alias_source, so the
+        # target JOSÉ is not moved onto JOSE's edge. A mutant that resolves the
+        # prompt with the general label lookup puts JOSÉ -> BOB in it.
+        registry = Path(self._tmp.name) / "aliases.json"
+        registry.write_text(json.dumps({"AL": "JOSÉ", "JOSE": "BOB"}),
+                            encoding="utf-8")
+        seen = {}
+
+        def fake_call(client, model, system, user, params, **kwargs):
+            seen["user"] = user
+            return {}
+
+        with contextlib.redirect_stdout(io.StringIO()), \
+                patch.object(review_script, "call_llm_for_object",
+                             side_effect=fake_call):
+            review_script.dedupe_speakers(
+                None, "model", _entries("AL", "JOSÉ", "JOSE", "BOB"),
+                registry_path=str(registry))
+        self.assertIn('"AL": "JOSÉ"', seen["user"])
+        self.assertIn('"JOSE": "BOB"', seen["user"])
+        self.assertNotIn('"JOSÉ": "BOB"', seen["user"])
+
+    def test_known_alias_prompt_keeps_a_project_speaker_out_of_a_fold_edge(self):
+        # gate-3 N1: the forced-map lookup passes the script's speakers as known
+        # names, so JOSE is not pulled into JOSÉ's edge to BOB. A mutant that
+        # drops `speakers` puts `"JOSE": "BOB"` in the model prompt.
+        registry = Path(self._tmp.name) / "aliases.json"
+        registry.write_text(json.dumps({"JOSÉ": "BOB"}), encoding="utf-8")
+        seen = {}
+
+        def fake_call(client, model, system, user, params, **kwargs):
+            seen["user"] = user
+            return {}
+
+        with contextlib.redirect_stdout(io.StringIO()), \
+                patch.object(review_script, "call_llm_for_object",
+                             side_effect=fake_call):
+            review_script.dedupe_speakers(
+                None, "model", _entries("JOSE", "JOSÉ", "BOB"),
+                registry_path=str(registry))
+        self.assertIn('"JOSÉ": "BOB"', seen["user"])
+        self.assertNotIn('"JOSE": "BOB"', seen["user"])
+
+    def test_removed_alias_guard_is_absorbed_by_the_human_key_guard(self):
+        # gate-3 N1: dropping `speakers` from the removed-alias guard only makes
+        # it skip a proposal the human-key guard drops anyway, so the survivor is
+        # equivalent. The fold-collided human source still blocks the proposal.
+        registry = Path(self._tmp.name) / "aliases.json"
+        registry.write_text(json.dumps({"JOSÉ": "ANNA"}), encoding="utf-8")
+        result, _ = self._run(_client('{"JOSE": "BOB"}'),
+                              _entries("JOSE", "ANNA"),
+                              registry_path=str(registry))
+        self.assertEqual({}, result[0])
+        self.assertEqual({"JOSÉ": "ANNA"},
+                         json.loads(registry.read_text(encoding="utf-8")))
+
+    def test_a_proposal_changes_only_the_roster_spelling_it_names(self):
+        # rev5 N4 under the r6 fallback rule: a proposal for an exact roster
+        # spelling changes that spelling only (one change, as on main). A
+        # spelling only the fold links resolves to the roster spelling the fold
+        # joins and is visible in the returned mapping (one change; main made
+        # none because its key found no roster label). The rev5 sibling rename
+        # is gone.
+        result, _ = self._run(_client('{"JOSE": "ALICE"}'),
+                              _entries("JOSÉ", "JOSE", "ALICE"))
+        self.assertEqual({"JOSE": "ALICE"}, result[0])
+        self.assertEqual(1, result[1])
+        result, _ = self._run(_client('{"JOSÉ": "ALICE"}'),
+                              _entries("JOSÉ", "JOSE", "ALICE"))
+        self.assertEqual({"JOSÉ": "ALICE"}, result[0])
+        self.assertEqual(1, result[1])
+        result, _ = self._run(_client('{"Josè": "ALICE"}'),
+                              _entries("JOSÉ", "JOSE", "ALICE"))
+        self.assertEqual({"JOSE": "ALICE"}, result[0])
+        self.assertEqual(1, result[1])
 
 
 class ComputeEtaMergeStageTests(unittest.TestCase):
