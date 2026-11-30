@@ -790,11 +790,14 @@ SENTENCE_CUT_LOOKAHEAD = 256
 MIN_SENTENCE_CHUNK_CHARS = 8
 
 
-def get_sentence_chunk_cut(text, limit):
+def get_sentence_chunk_cut(text, limit, accept_terminal_abbreviations=True):
     """Return the last sentence boundary cut at or before ``limit``, or None.
 
     Reuses the aligner's abbreviation-aware splitter (Rule 15) so chunk
     boundaries land between sentences instead of at the last space (#2465).
+    ``accept_terminal_abbreviations=False`` reproduces the #2465 policy for a
+    saved layout, before terminal clock marks and company suffixes were
+    accepted (#2495); new builds use the default.
     Only a bounded window (``limit`` plus SENTENCE_CUT_LOOKAHEAD) is scanned,
     so chunking a long entry costs the entry's length once across its pieces
     instead of rescanning the shrinking suffix for every piece.
@@ -811,7 +814,8 @@ def get_sentence_chunk_cut(text, limit):
     cut = None
     for _start, end in split_sentences(
             text[:limit + SENTENCE_CUT_LOOKAHEAD],
-            accept_ambiguous_starts=True):
+            accept_ambiguous_starts=True,
+            accept_terminal_abbreviations=accept_terminal_abbreviations):
         if end > limit:
             break
         boundary = end
@@ -856,7 +860,8 @@ def get_chunk_grouping_profiles(script_entries=None):
 
     A stored ``chunks.json`` is reconstructed by the first profile that matches
     it. Delivery retry and scope partition share this order, so both recognise
-    a layout written before #2465 (``sentence_cuts`` False), the CJK limits
+    a layout written before #2465 (``sentence_cuts`` False), a #2465 sentence
+    layout before terminal abbreviations were accepted (#2495), the CJK limits
     (#1353) or narration coalescing.
 
     Given ``script_entries``, profiles that cannot change this script's result
@@ -879,12 +884,14 @@ def get_chunk_grouping_profiles(script_entries=None):
         if (all("spoken" not in entry for entry in entries)
                 or all(type(entry.get("spoken")) is bool for entry in entries)):
             coalesce_values = (True,)
-    for sentence_cuts in (True, False):
+    for sentence_cuts, terminal_abbreviations in (
+            (True, True), (True, False), (False, True)):
         for cjk_limits in cjk_limits_values:
             for coalesce_unlocated in coalesce_values:
                 yield {"cjk_limits": cjk_limits,
                        "coalesce_unlocated": coalesce_unlocated,
-                       "sentence_cuts": sentence_cuts}
+                       "sentence_cuts": sentence_cuts,
+                       "terminal_abbreviations": terminal_abbreviations}
 
 
 def get_chunk_content_key(rows):
@@ -950,15 +957,18 @@ def get_chunk_char_limit(text, base=MAX_CHUNK_CHARS):
 
 def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
                       review_sink=None, include_source_indices=False, cjk_limits=True,
-                      coalesce_unlocated=True, sentence_cuts=True):
+                      coalesce_unlocated=True, sentence_cuts=True,
+                      terminal_abbreviations=True):
     """Group consecutive entries by same speaker into chunks up to max_chars
 
     cjk_limits=False reproduces grouping from before the Chinese/Japanese
     limits (#1353), so chunks made then can still be recognised.
     coalesce_unlocated=False preserves the older missing/False spoken-context
     boundaries for delivery retry. sentence_cuts=False reproduces the bounded
-    word/punctuation cut saved before #2465. Rebuilds keep the current
-    defaults (see get_chunk_grouping_profiles for the recognition order).
+    word/punctuation cut saved before #2465. terminal_abbreviations=False
+    reproduces the #2465 sentence cuts saved before clock marks and company
+    suffixes were accepted (#2495). Rebuilds keep the current defaults (see
+    get_chunk_grouping_profiles for the recognition order).
     """
     if not isinstance(max_chars, int) or isinstance(max_chars, bool) or max_chars < 1:
         raise ValueError("max_chars must be a positive integer")
@@ -1029,7 +1039,9 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
         limit = get_chunk_char_limit(chunk["text"], max_chars) if cjk_limits else max_chars
         while len(remaining) > limit:
             if sentence_cuts:
-                cut = get_sentence_chunk_cut(remaining, limit)
+                cut = get_sentence_chunk_cut(
+                    remaining, limit,
+                    accept_terminal_abbreviations=terminal_abbreviations)
                 if (cut is not None and limit >= MIN_SENTENCE_CHUNK_CHARS
                         and cut < MIN_SENTENCE_CHUNK_CHARS):
                     # A tiny leading sentence earns its own chunk only when
@@ -1038,7 +1050,9 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
                     # and the bounded fallback with its minimum-size guard
                     # applies (#F5). At limits this small a sentence cut is
                     # already the best available piece.
-                    if get_sentence_chunk_cut(remaining[cut:], limit) is None:
+                    if get_sentence_chunk_cut(
+                            remaining[cut:], limit,
+                            accept_terminal_abbreviations=terminal_abbreviations) is None:
                         cut = None
                 if cut is None:
                     # A single sentence exceeds the budget. Keep the existing

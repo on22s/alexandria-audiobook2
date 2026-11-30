@@ -21,6 +21,26 @@ class SentenceSplitTests(unittest.TestCase):
         ranges = qa.split_sentences("Dr. Smith went home. He slept.")
         self.assertEqual([(0, 20), (20, 30)], ranges)
 
+    def test_terminal_abbreviations_need_the_tts_policy(self):
+        for text in (
+                "She left at 5 p.m. The door closed.",
+                "They hired Vale Co. The door closed.",
+                "They hired Vale Inc. The door closed."):
+            with self.subTest(text=text):
+                self.assertEqual([(0, len(text))], qa.split_sentences(text))
+                self.assertEqual(2, len(qa.split_sentences(
+                    text, accept_ambiguous_starts=True)))
+
+    def test_tts_terminal_abbreviation_flag_keeps_the_pre_2495_policy(self):
+        for text in (
+                "She left at 5 p.m. The door closed.",
+                "They hired Vale Co. The door closed.",
+                "They hired Vale Inc. The door closed."):
+            with self.subTest(text=text):
+                self.assertEqual([(0, len(text))], qa.split_sentences(
+                    text, accept_ambiguous_starts=True,
+                    accept_terminal_abbreviations=False))
+
     def test_ellipsis_and_quotes_stay_together(self):
         ranges = qa.split_sentences('Wait... He said "stop." Then left.')
         self.assertEqual([(0, 7), (7, 23), (23, 34)], ranges)

@@ -8,10 +8,10 @@ from project import (MIN_SENTENCE_CHUNK_CHARS, SENTENCE_CUT_LOOKAHEAD,
                      get_legacy_chunk_cut, get_sentence_chunk_cut, group_into_chunks)
 
 
-def chunk_texts(text, max_chars):
+def chunk_texts(text, max_chars, **kwargs):
     return [chunk["text"] for chunk in group_into_chunks(
         [{"speaker": "NARRATOR", "text": text, "instruct": ""}],
-        max_chars=max_chars)]
+        max_chars=max_chars, **kwargs)]
 
 
 LONG_SENTENCE = ("The long road went on past the hills and the river " * 25
@@ -153,6 +153,119 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
         # A dotted acronym with a confident starter still ends its sentence.
         self.assertEqual([(0, 8), (8, 22)], qwen_align.split_sentences(
             "The U.S. He was there.", accept_ambiguous_starts=True))
+
+    def test_terminal_clock_and_company_abbreviations_split_at_exact_offsets(self):
+        cases = {
+            "She left at 5 p.m. The door closed.": [(0, 18), (18, 35)],
+            "They hired Vale Co. The door closed.": [(0, 19), (19, 36)],
+            "They hired Vale Inc. The door closed.": [(0, 20), (20, 37)],
+            "We met at 9 a.m. The room was cold.": [(0, 16), (16, 35)],
+            "Vale Ltd. The door closed.": [(0, 9), (9, 26)],
+            "Vale Corp. The door closed.": [(0, 10), (10, 27)],
+            "Vale Co. Ltd. The door closed.": [(0, 13), (13, 30)],
+        }
+        for text, ranges in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(ranges, qwen_align.split_sentences(
+                    text, accept_ambiguous_starts=True))
+
+    def test_terminal_abbreviations_leave_the_aligner_default_unchanged(self):
+        for text in (
+                "She left at 5 p.m. The door closed.",
+                "They hired Vale Co. The door closed.",
+                "They hired Vale Inc. The door closed."):
+            with self.subTest(text=text):
+                self.assertEqual([(0, len(text))], qwen_align.split_sentences(text))
+                self.assertEqual([(0, len(text))], qwen_align.split_sentences(
+                    text, accept_ambiguous_starts=True,
+                    accept_terminal_abbreviations=False))
+
+    def test_inline_clock_and_company_abbreviations_stay_together(self):
+        # Inline abbreviations continue into a lowercase complement or another
+        # name token. Only a high-confidence sentence starter plus (for a clock
+        # mark) a preceding numeral may promote them.
+        for text in (
+                "The 5 p.m. train was late.",
+                "Vale Co. supplies parts to the plant.",
+                "Vale Inc. announced its results.",
+                "Vale Co. Ltd. announced its results.",
+                "She left at five p.m. The door closed.",
+                "It was p.m. The door closed.",
+                "Co. The door closed.",
+                "Inc. The door closed."):
+            with self.subTest(text=text):
+                self.assertEqual([(0, len(text))], qwen_align.split_sentences(
+                    text, accept_ambiguous_starts=True))
+                self.assertIsNone(get_sentence_chunk_cut(text, len(text) - 1))
+
+    def test_terminal_abbreviation_rule_keeps_titles_numbers_and_acronyms_protected(self):
+        cases = {
+            "Mr. Vale waited. The rain fell.": 16,
+            "St. John waited. The rain fell.": 16,
+            "No. 3 was empty. The road went on.": 16,
+            "It cost 3.50 euros. Cheap.": 19,
+            "The U.S. Army marched. He left.": 22,
+        }
+        for text, first_end in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(first_end, qwen_align.split_sentences(
+                    text, accept_ambiguous_starts=True)[0][1])
+
+    def test_chunk_budget_at_terminal_abbreviation_uses_the_sentence_cut(self):
+        cases = {
+            "She left at 5 p.m. The door closed.": (
+                18, [17, 18, 19],
+                ["She left at 5 p.m.", "The door closed."],
+                ["She left at 5 ", "p.m. The door ", "closed."]),
+            "They hired Vale Co. The door closed.": (
+                19, [18, 19, 20],
+                ["They hired Vale Co.", "The door closed."],
+                ["They hired Vale ", "Co. The door ", "closed."]),
+            "They hired Vale Inc. The door closed.": (
+                20, [19, 20, 21],
+                ["They hired Vale Inc.", "The door closed."],
+                ["They hired Vale ", "Inc. The door ", "closed."]),
+        }
+        for text, (boundary, adjacent, chunks, below) in cases.items():
+            with self.subTest(text=text):
+                self.assertIsNone(get_sentence_chunk_cut(text, boundary - 1))
+                self.assertEqual(boundary, get_sentence_chunk_cut(text, boundary))
+                self.assertEqual(boundary + 1,
+                                 get_sentence_chunk_cut(text, boundary + 1))
+                self.assertEqual(chunks, [chunk.strip() for chunk in
+                                          chunk_texts(text, boundary)])
+                # One character below the boundary keeps the old word cut.
+                # A suffix left at the start of the continuation must not
+                # become a tiny chunk of its own.
+                self.assertEqual(below, chunk_texts(text, boundary - 1))
+                for limit in adjacent:
+                    with self.subTest(limit=limit):
+                        pieces = chunk_texts(text, limit)
+                        self.assertLessEqual(max(map(len, pieces)), limit)
+                        self.assertEqual(" ".join(text.split()),
+                                         " ".join(" ".join(pieces).split()))
+
+    def test_pre_2495_profile_reproduces_the_old_word_cut(self):
+        # A chunks.json saved after #2465, before #2495, cut at the last space
+        # instead of the missed abbreviation boundary. The historical profile
+        # must reproduce those exact pieces at and around the boundary.
+        cases = {
+            "She left at 5 p.m. The door closed.": {
+                18: ["She left at 5 ", "p.m. The door ", "closed."],
+            },
+            "They hired Vale Co. The door closed.": {
+                19: ["They hired Vale ", "Co. The door ", "closed."],
+            },
+            "They hired Vale Inc. The door closed.": {
+                20: ["They hired Vale ", "Inc. The door ", "closed."],
+            },
+        }
+        for text, expected_by_limit in cases.items():
+            for limit, expected in expected_by_limit.items():
+                with self.subTest(text=text, limit=limit):
+                    self.assertEqual(expected, chunk_texts(
+                        text, limit, terminal_abbreviations=False))
+                    self.assertNotEqual(expected, chunk_texts(text, limit))
 
     def test_boundary_scan_is_bounded_per_piece_not_the_whole_suffix(self):
         lengths = []
