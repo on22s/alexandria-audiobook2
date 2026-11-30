@@ -785,6 +785,33 @@ class MergeIntegrityAdmission(unittest.TestCase):
         self.assertNotIn('preparation_note', recorded)
         self.assertEqual({'prepared': 1, 'diff': 1}, counts)
 
+    def test_resave_keeps_front_matter_when_neither_preparation_matches(self):
+        api = self.library_client()
+        source = self.root / 'uploads' / 'plain.txt'
+        source.write_text('alpha beta gamma delta')
+        self.write_saved_copy(
+            'plain', source, entries=[{'speaker': 'A', 'text': 'alpha gamma delta'}],
+            meta={'book_id': 'plain'})
+        self.load_saved(api, 'plain')
+        report = api.get('/api/editor/integrity').json()
+        self.assertEqual('differences', report['status'], report)
+        self.assertNotIn('preparation_note', report)
+        response = api.post('/api/scripts/save', json={'name': 'plain_resaved'})
+        self.assertEqual(200, response.status_code, response.text)
+        meta = json.loads((self.root / 'scripts' / 'plain_resaved.meta.json').read_text())
+        self.assertIs(False, meta['strip_front_matter'])
+
+    def test_prepared_source_cache_evicts_variants_when_switching_books(self):
+        from merge_integrity import get_prepared_source
+
+        get_prepared_source.cache_clear()
+        self.addCleanup(get_prepared_source.cache_clear)
+        for source in ('alpha beta', 'gamma delta', 'alpha beta'):
+            for strip in (False, True):
+                self.assertEqual(source, get_prepared_source(source, strip))
+        self.assertEqual(2, get_prepared_source.cache_info().currsize)
+        self.assertEqual(6, get_prepared_source.cache_info().misses)
+
     def test_source_changing_between_binding_and_read_is_refused(self):
         import merge_integrity
         api = self.library_client()
