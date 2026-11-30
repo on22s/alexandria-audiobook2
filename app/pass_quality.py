@@ -1289,7 +1289,6 @@ def _region_has_number_mark(region, token):
 
 
 def _get_allowed_nested_quote_positions(text, adopted_spans, source_text,
-                                        allow_span_substring=False,
                                         extra_sources=()):
     """-> positions in `text` of quote marks that are content, not delimiters.
 
@@ -1299,12 +1298,12 @@ def _get_allowed_nested_quote_positions(text, adopted_spans, source_text,
     position. A row that keeps the outer delimiters, or merely repeats the same
     character elsewhere, is not covered, so `mixed_quote_region` still fires.
 
-    `allow_span_substring` also maps a row that is itself an exact substring of
-    the span content. An uncertain mixed-convention chunk can be split at an
-    earlier `…s’` closer (`‘Yes’ she said …`), so the truthful narration row is
-    only the span's suffix, not its whole content (#2446). `extra_sources`
-    names additional source texts whose exact substrings keep their quote
-    marks as content (the narration suffix past the span's wrong closer).
+    `extra_sources` names narration readings that begin at an earlier `…s’`
+    attribution (`she said, holding up 'Exhibit “A”' …`). A row must START with
+    one of those readings to keep its quote marks: the source evidence is the
+    attribution plus the narration that follows it (#2446). An absorbed
+    attribution row that begins after the evidence (`holding up …`), or one
+    that runs past it into a later speech, gets no positions from it.
     """
     allowed = set()
     for _opener, content_start, content_end, _closer in adopted_spans:
@@ -1320,21 +1319,11 @@ def _get_allowed_nested_quote_positions(text, adopted_spans, source_text,
                 if source_text[position] in _QUOTE_CHARS:
                     allowed.add(offset + position - base)
             offset = text.find(content, offset + 1)
-        if not allow_span_substring:
-            continue
-        offset = content.find(text)
-        if offset == -1:
-            continue
-        for position, char in enumerate(text):
-            if (char in _QUOTE_CHARS
-                    and source_text[base + offset + position] in _QUOTE_CHARS):
-                allowed.add(position)
     for source in extra_sources:
-        offset = source.find(text)
-        if offset == -1:
+        if not source.startswith(text):
             continue
         for position, char in enumerate(text):
-            if char in _QUOTE_CHARS and source[offset + position] in _QUOTE_CHARS:
+            if char in _QUOTE_CHARS and source[position] in _QUOTE_CHARS:
                 allowed.add(position)
     return allowed
 
@@ -1346,31 +1335,137 @@ _ATTRIBUTION_AFTER_CLOSER = re.compile(
     rf"^\s*(?:[\w’'-]+\s+){{0,3}}{_REPORTING_VERBS}\b", re.IGNORECASE)
 
 
-def _uncertain_narration_suffixes(source_text, adopted_spans):
-    """-> the narration readings of an uncertain mixed-convention span (#2446).
+def _sentence_end_after(text, start):
+    """-> the offset just past the first sentence terminator at/after `start`."""
+    for position in range(start, len(text)):
+        if text[position] not in _SENTENCE_END:
+            continue
+        following = text[position + 1] if position + 1 < len(text) else ""
+        if not following or following.isspace():
+            return position + 1
+    return len(text)
+
+
+def _attribution_after(text, opener, closer):
+    """Does a reporting attribution follow the single-quote span's closer?"""
+    return (text[opener] in _SINGLE_QUOTE_OPEN_CLOSE
+            and bool(_ATTRIBUTION_AFTER_CLOSER.match(text[closer + 1:])))
+
+
+def _attribution_marks(source_text, adopted_spans, unadopted_spans):
+    """-> the earlier `…s’`/`…s'` marks an attribution can follow (#2446).
+
+    A mark inside an adopted span is offered only when it is a possessive-shaped
+    closer outside every paired quote the span nests: an apostrophe inside
+    `“the boss’ said no”` is quoted content, not a speech/narration boundary.
+    A complete unadopted span can also be the earlier speech, with its own
+    closer followed by the attribution (`‘Yes’ she said …`), which is how the
+    alternate straight-possessive positions stay discoverable.
+    """
+    marks = set()
+    for _opener, content_start, content_end, _closer in adopted_spans:
+        nested = _paired_quote_ranges(source_text, content_start, content_end)
+        for position in range(content_start, content_end):
+            if (source_text[position] not in _SINGLE_QUOTE_OPEN_CLOSE.values()
+                    or not _is_possessive_shaped_closer(source_text, position)):
+                continue
+            if any(start < position < end for start, end in nested):
+                continue
+            marks.add(position)
+    for _opener, _content_start, _content_end, closer in unadopted_spans:
+        if (source_text[closer] in _SINGLE_QUOTE_OPEN_CLOSE.values()
+                and _is_possessive_shaped_closer(source_text, closer)):
+            marks.add(closer)
+    return marks
+
+
+def _uncertain_narration_evidence(source_text, adopted_spans,
+                                  unadopted_spans=()):
+    """-> (suffixes, marks, later speech spans) for an uncertain span (#2446).
 
     An adopted span can hold an earlier `…s’` mark followed by a reporting
     attribution (`Yes’ she said, …`). The analysis cannot settle which mark
-    closes the speech, so both readings stay open and the gate accepts the
-    narration from that mark to the end of the chunk as narration. A
-    possessive inside the speech (`The dogs’ 'game “fetch”' …`) has no
-    attribution after it and is not offered as narration.
+    closes the speech, so the narration reading from that mark stays open. It is
+    bounded at the next speech: after an adopted span, the next span opener
+    past its closer; after an unadopted earlier speech, the next speech-shaped
+    unadopted span and any adopted span that starts after the mark's sentence.
+    A later separately quoted speech is therefore never narration evidence, and
+    a row that starts after the attribution (`holding up …`) is not either.
+
+    `later speech spans` are the unadopted speech shapes the bound excluded;
+    the caller removes their text from the analysed narration regions so a
+    NARRATOR row cannot reproduce them as narration.
     """
-    suffixes = []
+    marks = sorted(_attribution_marks(
+        source_text, adopted_spans, unadopted_spans))
+    if not marks:
+        return [], [], []
+    # A later unadopted span counts as speech only when an attribution follows
+    # its closer: a complete span without one can be a quoted title in
+    # narration (`Later ‘Hamlet’ was banned.`), which stays narration.
+    unadopted_speech = [span for span in unadopted_spans
+                        if _attribution_after(source_text, span[0], span[3])]
+    adopted_openers = sorted(span[0] for span in adopted_spans)
+    speech_openers = sorted(span[0] for span in unadopted_speech)
+    suffixes, accepted = [], []
+    for mark in marks:
+        containing = [span for span in adopted_spans
+                      if span[1] <= mark < span[3]]
+        if containing:
+            anchor = max(span[3] for span in containing)
+            bounds = [opener for opener in adopted_openers if opener > anchor]
+            bounds += [opener for opener in speech_openers if opener > anchor]
+        else:
+            sentence_end = _sentence_end_after(source_text, mark + 1)
+            bounds = [opener for opener in speech_openers if opener > mark]
+            bounds += [opener for opener in adopted_openers
+                       if opener >= sentence_end]
+        bound = min(bounds) if bounds else len(source_text)
+        suffix = source_text[mark + 1:bound].strip()
+        if suffix and _ATTRIBUTION_AFTER_CLOSER.match(suffix):
+            suffixes.append(suffix)
+            accepted.append(mark)
+    if not accepted:
+        return [], [], []
+    earliest = min(accepted)
+    later_spans = [(span[0], span[3]) for span in unadopted_speech
+                   if span[0] > earliest]
+    return suffixes, accepted, later_spans
+
+
+def _without_quoted_spans(text, source_text, spans):
+    """Remove later quoted speech text from an analysed narration region."""
+    for opener, closer in spans:
+        quoted = source_text[opener:closer + 1]
+        if quoted:
+            text = text.replace(quoted, " ")
+    return text
+
+
+def _with_bounded_speech(source_text, regions, adopted_spans, marks):
+    """End the gate's speech evidence for a span at the attribution mark.
+
+    The analysis's SPOKEN region for an adopted span can absorb the `she said`
+    attribution (`Yes’ she said, …`). The truthful speech is only the text
+    before the mark, so a SPOKEN row that keeps the attribution is not
+    contained in the speech evidence and is rejected (#2446). Regions are
+    matched by normalized text because the analysis already omits the nested
+    quote delimiters.
+    """
+    replacements = {}
     for _opener, content_start, content_end, _closer in adopted_spans:
-        content = source_text[content_start:content_end]
-        for position, char in enumerate(content):
-            if char not in _SINGLE_QUOTE_OPEN_CLOSE.values():
-                continue
-            previous = content[position - 1] if position else ""
-            following = (content[position + 1]
-                         if position + 1 < len(content) else "")
-            if not previous or previous.isspace() or not following.isspace():
-                continue
-            suffix = source_text[content_start + position + 1:].strip()
-            if suffix and _ATTRIBUTION_AFTER_CLOSER.match(suffix):
-                suffixes.append(suffix)
-    return suffixes
+        containing = [mark for mark in marks
+                      if content_start <= mark < content_end]
+        if not containing:
+            continue
+        speech = source_text[content_start:min(containing)].strip()
+        if speech:
+            replacements[normalize_text(
+                source_text[content_start:content_end])] = speech
+    if not replacements:
+        return regions
+    return [replacements.get(normalize_text(region), region)
+            for region in regions]
 
 
 def _has_quote_delimiter(text, region_texts, allowed_positions=frozenset()):
@@ -1631,10 +1726,20 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
             and adopted_spans):
         # A mixed-convention span can hold an earlier `…s’` attribution
         # (`‘Yes’ she said, holding 'Exhibit “A”' …`). The analysis abstains,
-        # so the gate accepts that narration reading too (#2446).
-        uncertain_suffixes = _uncertain_narration_suffixes(
-            source_text, adopted_spans)
-        outside = outside + uncertain_suffixes
+        # so the gate accepts that narration reading too, bounded at the next
+        # speech (#2446). The speech evidence ends at the attribution mark, and
+        # a later speech is removed from the narration regions, so neither an
+        # absorbed attribution nor a later speech can pass in the wrong role.
+        (uncertain_suffixes, attribution_marks,
+         later_speech_spans) = _uncertain_narration_evidence(
+            source_text, adopted_spans, unadopted_spans)
+        if uncertain_suffixes:
+            outside = [
+                _without_quoted_spans(region, source_text, later_speech_spans)
+                for region in outside]
+            inside = _with_bounded_speech(
+                source_text, inside, adopted_spans, attribution_marks)
+            outside = outside + uncertain_suffixes
     else:
         uncertain_suffixes = []
     # In a targeted chunk the adopted span's single-quote delimiters are real
@@ -1660,15 +1765,12 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
             continue
         expected = inside if entry.get("type") == "SPOKEN" else outside
         other = outside if entry.get("type") == "SPOKEN" else inside
-        narrator_relaxed = (entry.get("type") == "NARRATOR"
-                            and bool(source_analysis.get(
-                                "uncertain_single_quoted_speech")))
         if _has_quote_delimiter(
                 text, expected + other,
                 _get_allowed_nested_quote_positions(
                     text, adopted_spans, source_text,
-                    allow_span_substring=narrator_relaxed,
-                    extra_sources=uncertain_suffixes if narrator_relaxed else ())):
+                    extra_sources=(uncertain_suffixes
+                                   if entry.get("type") == "NARRATOR" else ()))):
             findings.append({"code": "mixed_quote_region", "entry_number": number,
                              "message": "An entry combines quote delimiters with narration or dialogue; split at the quote boundary."})
             continue
