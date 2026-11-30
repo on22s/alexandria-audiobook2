@@ -744,6 +744,10 @@ def get_speakable_entries(script_entries, review_sink=None):
 # "Ugh" at the other 3; without the comma, 5 of 5 rendered clean (#1121, #1122).
 LEADING_SEPARATORS = re.compile(r"^[\s,;:]+")
 JOINS_WITHOUT_SPACE = re.compile(r"^[,;:.!?]")
+# The same separators anywhere in a chunk. Merging adds only a space and
+# splitting only moves these characters to a later piece's start, so removing
+# them leaves a key that every grouping profile reproduces (#2496).
+CHUNK_CONTENT_SEPARATORS = re.compile(r"[\s,;:]")
 
 
 def get_tts_chunk_text(text):
@@ -847,20 +851,87 @@ def get_bounded_word_chunk_cut(text, limit):
     return cut
 
 
-def get_chunk_grouping_profiles():
+def get_chunk_grouping_profiles(script_entries=None):
     """Ordered grouping parameters, current rules first.
 
     A stored ``chunks.json`` is reconstructed by the first profile that matches
     it. Delivery retry and scope partition share this order, so both recognise
     a layout written before #2465 (``sentence_cuts`` False), the CJK limits
     (#1353) or narration coalescing.
+
+    Given ``script_entries``, profiles that cannot change this script's result
+    are dropped: a reduced CJK limit needs a Han or kana letter, and narration
+    coalescing only joins an unlocated row to a ``spoken: false`` row. A caller
+    then compares a stored layout against each distinct result instead of
+    regrouping the whole script for parameters that cannot differ (#2496).
     """
+    cjk_limits_values = (True, False)
+    coalesce_values = (True, False)
+    if script_entries is not None:
+        entries = [entry for entry in script_entries if isinstance(entry, dict)]
+        if not any(isinstance(entry.get("text"), str)
+                   and any(is_han_or_kana_letter(char) for char in entry["text"])
+                   for entry in entries):
+            cjk_limits_values = (True,)
+        spoken = [entry.get("spoken") for entry in entries]
+        # Coalescing only changes None versus False. A heading split can turn a
+        # raw True into False, so the two raw kinds must both be present.
+        if not (any(value is None for value in spoken)
+                and any(type(value) is bool for value in spoken)):
+            coalesce_values = (True,)
     for sentence_cuts in (True, False):
-        for cjk_limits, coalesce_unlocated in (
-                (True, True), (True, False), (False, True), (False, False)):
-            yield {"cjk_limits": cjk_limits,
-                   "coalesce_unlocated": coalesce_unlocated,
-                   "sentence_cuts": sentence_cuts}
+        for cjk_limits in cjk_limits_values:
+            for coalesce_unlocated in coalesce_values:
+                yield {"cjk_limits": cjk_limits,
+                       "coalesce_unlocated": coalesce_unlocated,
+                       "sentence_cuts": sentence_cuts}
+
+
+def get_chunk_content_key(rows):
+    """Ordered chunk text with separators removed, or None if unmeasurable.
+
+    Merging joins rows with a space and a split piece drops leading ``,;:`` and
+    whitespace, so this key is identical for every grouping profile of one
+    script. Comparing it with the stored rows proves that no profile can
+    reconstruct them, without assuming where a sentence or word boundary fell.
+    """
+    if not rows:
+        return None
+    parts = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            return None
+        parts.append(CHUNK_CONTENT_SEPARATORS.sub("", row["text"]))
+    return "".join(parts)
+
+
+def find_stored_chunk_grouping(script_entries, chunks, matches):
+    """First distinct grouping profile that reconstructs ``chunks``, or None.
+
+    ``matches(groups, chunks)`` applies the caller's authored fields. Merging
+    and splitting only move separators between chunks, so a stored layout whose
+    content key differs from the first grouping cannot match any profile. That
+    case stops after the first grouping instead of retrying every historical
+    profile (#2496); a layout that differs only by separators still gets the
+    full comparison.
+
+    Returns ``(profile, groups)`` or ``(None, None)``.
+    """
+    stored_key = None
+    first = True
+    for profile in get_chunk_grouping_profiles(script_entries):
+        groups = group_into_chunks(script_entries, include_source_indices=True,
+                                   **profile)
+        if matches(groups, chunks):
+            return profile, groups
+        if first:
+            first = False
+            stored_key = get_chunk_content_key(chunks)
+            grouped_key = get_chunk_content_key(groups)
+            if (stored_key is not None and grouped_key is not None
+                    and stored_key != grouped_key):
+                return None, None
+    return None, None
 
 
 def get_chunk_char_limit(text, base=MAX_CHUNK_CHARS):
