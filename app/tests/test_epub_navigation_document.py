@@ -31,7 +31,9 @@ CHAPTERS = 'A Cold Morning\n\nStory begins.\n\nThe Bridge\n\nStory ends.'
 def navigation_epub(*, version='3.0', nav_in_spine=True, nav_linear=None,
                     nav_properties='nav', nav_body=None, include_ncx=False,
                     chapter_in_spine=True, cover=False, omit_nav_member=False,
-                    empty_body=False, ncx_declaration='<?xml version="1.0"?>'):
+                    empty_body=False, ncx_declaration='<?xml version="1.0"?>',
+                    nav_media_type='application/xhtml+xml',
+                    chapter_media_type='application/xhtml+xml'):
     """Synthetic EPUB whose navigation document links to two chapters."""
     if nav_body is None:
         nav_body = ('<html xmlns="http://www.w3.org/1999/xhtml" '
@@ -46,9 +48,9 @@ def navigation_epub(*, version='3.0', nav_in_spine=True, nav_linear=None,
     two = ('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>The Bridge</title></head>'
            f'<body>{prose_two}</body></html>')
     properties = f' properties="{nav_properties}"' if nav_properties is not None else ''
-    manifest = ('<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml"%s/>' % properties
-                + '<item id="one" href="one.xhtml" media-type="application/xhtml+xml"/>'
-                + '<item id="two" href="two.xhtml" media-type="application/xhtml+xml"/>')
+    manifest = ('<item id="nav" href="nav.xhtml" media-type="%s"%s/>' % (nav_media_type, properties)
+                + '<item id="one" href="one.xhtml" media-type="%s"/>' % chapter_media_type
+                + '<item id="two" href="two.xhtml" media-type="%s"/>' % chapter_media_type)
     if cover:
         manifest += '<item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>'
     if include_ncx:
