@@ -70,8 +70,9 @@ _LANGUAGE_NAMES = {
 TERMINATORS = ".!?…。！？"
 CLOSERS = "\"'”’)]}）」』»"
 
-_ABBREVIATIONS = frozenset(
-    ("mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc",
+DOTTED_TITLE_PREFIXES = frozenset({"mr", "mrs", "ms", "dr"})
+_ABBREVIATIONS = DOTTED_TITLE_PREFIXES | frozenset(
+    ("prof", "sr", "jr", "st", "vs", "etc",
      "fig", "no", "vol", "ch", "chap", "ed", "al", "inc", "ltd", "co",
      "corp", "dept", "univ", "approx", "est", "min", "max", "sec", "hr",
      "mt", "ft", "ave", "blvd", "rd", "gen", "col", "capt", "lt", "sgt")

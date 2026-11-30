@@ -10,6 +10,7 @@ import re
 import unicodedata
 
 from recall_core import tokens, ngrams, counter_recall
+from qwen_align import DOTTED_TITLE_PREFIXES
 from review_script import normalize_text
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters,
@@ -1854,12 +1855,8 @@ _KOREAN_SUFFIX_RE = re.compile(
     r"(?:께서|에게서|에게|한테서|한테|으로부터|로부터|으로|부터|까지|보다|처럼|하고|이랑|마저|조차|라고|이라|라서|여서|이다|였다|[이가은는을를의에도만로와과랑야아께])?"
     r"[은는도만]?"
 )
-# The ONE intentional title vocabulary (Rule 15). The source-tag regex admits
-# only the dotted entries, and the identity title list is their union with the
-# rest, so adding or removing a dotted title changes both in one place.
-# qwen_align._ABBREVIATIONS carries its own copy for alignment; the four dotted
-# titles common to both are the ones a source tag may cross a period with.
-DOTTED_TITLE_PREFIXES = frozenset({"mr", "mrs", "ms", "dr"})
+# The source-tag regex shares the dotted title vocabulary with sentence
+# splitting. Other identity titles do not permit a period in a source tag.
 _OTHER_TITLE_PREFIXES = frozenset({
     "miss", "doctor", "professor", "captain",
     "king", "queen", "prince", "princess", "lord", "lady", "sir", "dame",
@@ -2221,9 +2218,10 @@ def _resolve_dotted_tag_speaker(name, labels, identities, aliases, alias_index):
     when the roster or a registered alias already holds it ("MR. VALE" for
     ``Mr. Vale``); otherwise the tag's whole title-stripped form must be one
     established label ("WATSON" for ``Mrs. Watson``, "VALE" for the roster
-    label VALE). A surname form of a longer name, a conflicting title
-    (``Mrs. Vale`` against MR VALE), and a name only the source can attest
-    (``Mr. Then``) all abstain. ``identities`` is the same index
+    label VALE). A conflicting title on the label or its canonical alias
+    target rules out that fallback. A surname form of a longer name and a
+    name only the source can attest (``Mr. Then``) also abstain.
+    ``identities`` is the same index
     ``resolve_name_speaker`` uses, so aliases and title forms resolve exactly
     as they do for an undotted tag.
     """
@@ -2243,9 +2241,10 @@ def _resolve_dotted_tag_speaker(name, labels, identities, aliases, alias_index):
         label_titles, label_words = _get_speaker_title_and_words(label)
         if get_speaker_identity_key(" ".join(label_words)) != personal_key:
             continue
-        # A different established title is a different character: Mrs. Vale is
-        # not MR VALE. A label with no title is the bare surname main accepted.
-        if label_titles and label_titles != titles:
+        canonical = _resolve_alias_canonical(label, aliases, alias_index)
+        canonical_titles, _ = _get_speaker_title_and_words(canonical)
+        if any(candidate_titles and candidate_titles != titles
+               for candidate_titles in (label_titles, canonical_titles)):
             continue
         # "Mrs. John Vale" names the wife; a titleless full name (JOHN VALE)
         # is the husband. Only a single bare surname may stand for the wife
@@ -2253,7 +2252,7 @@ def _resolve_dotted_tag_speaker(name, labels, identities, aliases, alias_index):
         if (_MARRIED_WOMAN_TITLES.intersection(titles)
                 and len(words) > 1 and not label_titles):
             continue
-        candidates.add(_resolve_alias_canonical(label, aliases, alias_index))
+        candidates.add(canonical)
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
