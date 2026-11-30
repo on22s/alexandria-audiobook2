@@ -4977,6 +4977,7 @@
   ]
   , "test_delivery_fallback": [
     "tests.test_delivery_fallback.DeliveryFallbackTests.test_adaptive_split_marks_only_exhausted_leaf"
+    , "tests.test_delivery_fallback.DeliveryFallbackTests.test_edited_long_layout_is_refused_after_one_grouping"
     , "tests.test_delivery_fallback.DeliveryFallbackTests.test_exhaustion_marks_defaults_without_mutating_inputs"
     , "tests.test_delivery_fallback.DeliveryFallbackTests.test_legacy_long_paragraph_layout_survives_delivery_retry"
     , "tests.test_delivery_fallback.DeliveryFallbackTests.test_native_regrouping_preserves_unaffected_audio_and_detaches_changed_rows"
@@ -12105,13 +12106,17 @@
     , "tests.test_project_scope_literal.ScopeLiteralTests.test_selected_policy_admits_unchanged_retained_marker_without_rewriting_generation_inputs"
   ]
   , "test_project_scope_partition": [
-    "tests.test_project_scope_partition.ScopePartitionTests.test_exact_suffix_provenance_preserves_all_caller_bytes_and_take_fields"
+    "tests.test_project_scope_partition.ScopePartitionTests.test_edited_long_layout_is_refused_after_one_grouping"
+    , "tests.test_project_scope_partition.ScopePartitionTests.test_exact_suffix_provenance_preserves_all_caller_bytes_and_take_fields"
+    , "tests.test_project_scope_partition.ScopePartitionTests.test_grouping_profiles_drop_flags_that_cannot_change_the_result"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_identity_or_authored_drift_and_invalid_selection_are_refused"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_legacy_long_paragraph_layout_is_recognised_for_scope"
+    , "tests.test_project_scope_partition.ScopePartitionTests.test_legacy_spoken_flags_preserve_scope_and_delivery_layouts"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_literal_boundary_requires_a_new_scope_proof_and_retains_original_policy"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_long_entry_splits_keep_each_exact_source_owner"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_malformed_script_text_is_a_refusal_before_grouping"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_merged_entry_boundary_is_refused_instead_of_regenerating_saved_audio"
+    , "tests.test_project_scope_partition.ScopePartitionTests.test_pre_cjk_limit_layout_is_recognised_for_scope"
     , "tests.test_project_scope_partition.ScopePartitionTests.test_scene_split_and_narrator_context_are_retained_and_checked"
   ]
   , "test_project_scope_plan": [
