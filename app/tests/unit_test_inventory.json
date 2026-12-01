@@ -6571,6 +6571,7 @@
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_declared_encoding_still_decodes_every_body"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_export_references_both_bodies_and_the_flow_around_them"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_extraction_and_segments_agree_on_every_visible_body"
+    , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_foreign_head_text_is_narrated_and_retained"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_head_root_uses_visible_body_and_skips_script_bodies"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_head_script_and_style_text_are_never_narrated"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_hidden_attributes_are_narrated_only_outside_xhtml"

@@ -103,13 +103,20 @@ _CONTAINER = {"body", "div", "section", "article", "main", "header", "footer",
               "aside", "figure", "ul", "ol", "dl", "table", "thead", "tbody",
               "tfoot", "tr", "fieldset", "nav", "hgroup"}
 _EXCLUDE = {"script", "style"}
-_EXCLUDE_METADATA = _EXCLUDE | {"head"}
+_XHTML_HEAD = f"{{{XHTML_NS}}}head"
+_EXCLUDE_METADATA = _EXCLUDE | {_XHTML_HEAD}
 
 
 def _local(tag):
     if not isinstance(tag, str):
         return ""
     return tag.rsplit("}", 1)[-1]
+
+
+def _is_excluded_tag(tag, excluded_tags):
+    # Script and style keep their local-name rule. Head is XHTML metadata
+    # only in the XHTML namespace.
+    return tag in excluded_tags or _local(tag) in excluded_tags
 
 
 # --- URI <-> archive-path boundary -------------------------------------
@@ -416,7 +423,7 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE):
     if node.text:
         yield node.text
     for child in node:
-        if _local(child.tag) in excluded_tags or _is_hidden_element(child):
+        if _is_excluded_tag(child.tag, excluded_tags) or _is_hidden_element(child):
             if child.tail:
                 yield child.tail
             continue
@@ -495,7 +502,8 @@ def _get_ruby_element_spoken_text(ruby, excluded_tags):
 
     def _walk(node):
         tag = _local(node.tag)
-        if tag in excluded_tags or tag == RUBY_FALLBACK_TAG or _is_hidden_element(node):
+        if (_is_excluded_tag(node.tag, excluded_tags) or tag == RUBY_FALLBACK_TAG
+                or _is_hidden_element(node)):
             return
         if tag == RUBY_READING_TAG:
             collector.start_reading()
@@ -524,7 +532,7 @@ def _direct_pieces(node, is_root=True, excluded_tags=_EXCLUDE):
     if node.text:
         out.append(node.text)
     for child in node:
-        if _local(child.tag) in excluded_tags or _is_hidden_element(child):
+        if _is_excluded_tag(child.tag, excluded_tags) or _is_hidden_element(child):
             if child.tail:
                 out.append(child.tail)
             continue
@@ -549,7 +557,7 @@ def _has_block_descendant(node):
     # subtrees are outside the visible flow.
     for child in node:
         tag = _local(child.tag)
-        if tag == 'head' or _is_hidden_element(child):
+        if child.tag == _XHTML_HEAD or _is_hidden_element(child):
             continue
         if tag in _BLOCK or _has_block_descendant(child):
             return True
@@ -593,7 +601,7 @@ def _first_visible_body(root):
         if tag in _EXCLUDE:
             continue
         element_hidden = hidden_ancestor or _is_hidden_element(element)
-        in_head = in_head or tag == 'head'
+        in_head = in_head or element.tag == _XHTML_HEAD
         if tag == 'body':
             saw_body = True
             if not element_hidden:
@@ -710,7 +718,7 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
 
     def _process(el):
         tag = _local(el.tag)
-        if tag in _EXCLUDE_METADATA or _is_hidden_element(el):
+        if _is_excluded_tag(el.tag, _EXCLUDE_METADATA) or _is_hidden_element(el):
             return
         if tag == 'html':
             # Chunk timing can use the legacy root fragment when head text
@@ -718,7 +726,7 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
             excluded = _EXCLUDE if legacy_bodyless_root else _EXCLUDE_METADATA
             if el is root and not saw_body and _has_direct_text(el, excluded):
                 _emit(el)
-                head = el.find(f'{{{XHTML_NS}}}head')
+                head = el.find(_XHTML_HEAD)
                 if segments and head is not None and not _is_hidden_element(head):
                     title = head.find(f'{{{XHTML_NS}}}title')
                     if title is not None and not _is_hidden_element(title):
@@ -1606,7 +1614,7 @@ def _inline_events(element):
             add_text(node.text)
         for child in node:
             tag = _local(child.tag)
-            if tag in _EXCLUDE_METADATA or not isinstance(child.tag, str):
+            if _is_excluded_tag(child.tag, _EXCLUDE_METADATA) or not isinstance(child.tag, str):
                 events.append(("atom", child))
             elif _is_hidden_element(child):
                 # A hidden subtree carries no spoken text. Skip it exactly

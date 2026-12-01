@@ -267,6 +267,39 @@ class MultiBodySegmentationTests(unittest.TestCase):
                     self.assertEqual([('ch1.xhtml#one', '00:00:00.000', clip_end)], clips)
                     self.assertEqual(ET.tostring(ET.fromstring(document)), ET.tostring(xhtml))
 
+    def test_foreign_head_text_is_narrated_and_retained(self):
+        from generate_script import split_into_chunks
+
+        foreign = '<f:head xmlns:f="urn:fiction">rises</f:head>'
+        raw = _make_epub(
+            f'<html xmlns="{XHTML_NS}"><body>'
+            f'<p id="one">Creek {foreign} now. Rail arrives.</p></body></html>',
+            toc_label='Creek rises now.')
+        extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
+        self.assertEqual('Creek rises now. Rail arrives.', extracted)
+        chunks = split_into_chunks(extracted)
+        _root, segments, full = get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        self.assertEqual(extracted, full)
+        self.assertEqual(['one'], [segment['fragment'] for segment in segments])
+        for qwen, expected in (
+                (False, [('00:00:00.000', '00:00:01.300')]),
+                (True, [('00:00:00.000', '00:00:00.750'),
+                        ('00:00:00.750', '00:00:01.250')])):
+            with self.subTest(qwen=qwen):
+                result, _report = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
+                    audio_filename='audiobook.mp3', script_entries=_script_entries(chunks),
+                    aligned_rows=_aligned_rows(chunks) if qwen else None)
+                validate_epub_readaloud(result)
+                with zipfile.ZipFile(io.BytesIO(result)) as archive:
+                    smil = ET.fromstring(archive.read('OEBPS/ch1.smil'))
+                    xhtml = ET.fromstring(archive.read('OEBPS/ch1.xhtml'))
+                self.assertEqual(expected, [(audio.get('clipBegin'), audio.get('clipEnd'))
+                                            for audio in smil.iter(f'{{{SMIL_NS}}}audio')])
+                self.assertEqual(['rises'],
+                                 [el.text for el in xhtml.iter('{urn:fiction}head')])
+                self.assertEqual(extracted, ''.join(xhtml.itertext()))
+
     def test_bodyless_loose_flow_and_head_nested_body_keep_legacy_export(self):
         for markup, text, anchor_tag in (
                 ('<head/><p>Alpha.</p> Bare tail', 'Alpha. Bare tail', 'html'),
