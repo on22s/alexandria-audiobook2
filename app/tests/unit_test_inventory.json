@@ -8839,6 +8839,7 @@
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_cleanup_has_no_fixed_launcher_timeout"
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_foreign_missing_or_unmanaged_caller_cannot_stop_any_checkout_jobs"
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_held_shutdown_is_awaited_and_each_success_log_follows_completion"
+    , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_native_fixture_reset_ignores_an_inherited_caller_data_root"
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_real_writer_children_exit_before_reset_and_saved_libraries_remain_exact"
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_reset_and_update_use_the_same_awaited_step_before_any_mutation"
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_reset_delegates_the_canonical_book_cleanup_to_the_backend"
