@@ -145,8 +145,10 @@ def _parse_book_state(raw):
     try:
         state = json.loads(raw, parse_constant=_reject_non_finite_constant,
                            parse_float=_parse_finite_float)
-    except (json.JSONDecodeError, UnicodeDecodeError) as error:
-        raise InvalidBookState('Book state is not valid JSON.') from error
+    except NonFiniteBookState:
+        raise
+    except ValueError as error:
+        raise InvalidBookState('Book state is not valid JSON for this reader.') from error
     except RecursionError as error:
         raise InvalidBookState('Book state JSON is too deeply nested.') from error
     if not isinstance(state, dict):

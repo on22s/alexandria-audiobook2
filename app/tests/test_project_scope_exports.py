@@ -3,6 +3,7 @@ import asyncio
 import copy
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -80,6 +81,11 @@ class ScopeExportTests(unittest.TestCase):
                 ('deep', '{"extra":' + '[' * 2000 + '0' + ']' * 2000 + '}',
                  'deeply nested', 'malformed'),
             )
+            if hasattr(sys, 'set_int_max_str_digits'):
+                self.addCleanup(sys.set_int_max_str_digits, sys.get_int_max_str_digits())
+                sys.set_int_max_str_digits(4300)
+                cases += (('oversized integer', '{"extra":' + '9' * 5000 + '}',
+                           'not valid JSON', 'malformed'),)
             for label, payload, state_needle, detail_needle in cases:
                 with self.subTest(state=label):
                     state.write_text(payload)
