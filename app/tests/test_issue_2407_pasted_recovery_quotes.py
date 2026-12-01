@@ -199,6 +199,7 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                  "The Odyssey", ". Then they shelved the book under Classics.", "SPOKEN"),
                 ("She said", "Go.", "\nThe room fell silent.", "NARRATOR"),
                 ("She said the password", "Silver birch", " from the Rev. 2", "SPOKEN"),
+                ("She said the password", "Silver birch", " from Rev. 2", "SPOKEN"),
                 ("She said the password", "Silver birch", " from the Iss.", "NARRATOR"),
                 ("She repeated", "Go", " to the reading list" + " " * 141 + "committee.",
                  "NARRATOR")):
@@ -339,6 +340,8 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                     (f"off the dogs{closer} trail before dawn.\u2029{end},", "she said."),
                     (f"before dawn.\u2029I called it {inner_open}last chance{inner_close}.\u2029{end},",
                      "she said."),
+                    (f"before dawn.\u2029{inner_open}Last chance{inner_close} was the phrase we used."
+                     f"\u2029{end},", "she said."),
                     (f"before dawn.\u2029{end},", "Łucja said."),
                     (f"before dawn.\u2029{end}.", "")):
                 with self.subTest(opener=opener, body=body, tag=tag):
@@ -362,15 +365,92 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
             self.assertFalse(validate_segment_quality(source, inverse)["passed"])
             self.assertFalse(validate_segment_quality(source, inverse, quote_analysis=analysis)["passed"])
 
+    def test_tagless_continuation_can_close_before_more_text(self):
+        speech = 'I told him “go” before dawn.\u2029That was the last time I saw him.'
+        narrator = "The room went quiet."
+        for opener, closer in (("‘", "’"), ("'", "'")):
+            for gap in (" ", "\u2029"):
+                with self.subTest(opener=opener, gap=gap):
+                    source = f"{opener}{speech}{closer}{gap}{narrator}"
+                    wrong = [{"type": "NARRATOR", "text": "I told him"},
+                             {"type": "SPOKEN", "text": "go"},
+                             {"type": "NARRATOR",
+                              "text": f"before dawn.\u2029That was the last time I saw him.{gap}{narrator}"}]
+                    correct = [{"type": "SPOKEN", "text": speech},
+                               {"type": "NARRATOR", "text": narrator}]
+                    self._assert_wrong_quote_paste_keeps_truthful_retry(source, wrong, correct)
+
+    def test_a_later_speech_does_not_certify_an_unclosed_earlier_quote(self):
+        first = 'I told him “go” before dawn.\u2029That was the last time I saw him.'
+        later = 'Then he “ran” at dawn,'
+        ending = [{"type": "SPOKEN", "text": later}, {"type": "NARRATOR", "text": "Jo said."}]
+        for opener, closer in (("‘", "’"), ("'", "'")):
+            with self.subTest(opener=opener):
+                source = f"{opener}{first}\u2029{opener}{later}{closer} Jo said."
+                wrong = [{"type": "NARRATOR", "text": "I told him"},
+                         {"type": "SPOKEN", "text": "go"},
+                         {"type": "NARRATOR", "text": "before dawn.\u2029That was the last time I saw him."}]
+                candidates = (wrong + ending, [{"type": "SPOKEN", "text": first}] + ending)
+                harness = self._failed_segment_harness(source)
+                try:
+                    before = harness.snapshot()
+                    checkpoint = Path(three_pass_checkpoint_path(str(harness.script_path)))
+                    token = script.get_script_recovery_token(json.loads(checkpoint.read_text()))
+                    analysis = analyze_outer_quote_regions(source)
+                    self.assertTrue(analysis["adopted_single_quote_spans"])
+                    for rows in candidates:
+                        for supplied in (None, analysis):
+                            self.assertFalse(validate_segment_quality(
+                                source, rows, quote_analysis=supplied)["passed"])
+                        rejected = script.apply_manual_recovery(
+                            rows, "manual", expected_checkpoint_token=token)
+                        self.assertFalse(rejected["accepted"], rejected)
+                        self.assertEqual(before, harness.snapshot())
+                finally:
+                    harness.close()
+
+    def test_possessive_and_joined_aside_stay_in_the_continuing_speech(self):
+        first = 'I showed the “new” owners'
+        inner = 'notice “to vacate”'
+        ending = [{"type": "SPOKEN", "text": "Then I left,"}, {"type": "NARRATOR", "text": "she said."}]
+        for opener, closer, inner_open, inner_close in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            for join, aside in ((" — ", "It was the last one on the table."),
+                                ("; ", "it was the last one on the table.")):
+                with self.subTest(opener=opener, join=join):
+                    speech = f"{first}{closer} {inner_open}{inner}{inner_close}{join}{aside}"
+                    source = f"{opener}{speech}\u2029{opener}Then I left,{closer} she said."
+                    wrong = [{"type": "SPOKEN", "text": first}, {"type": "SPOKEN", "text": inner},
+                             {"type": "NARRATOR", "text": aside}] + ending
+                    correct = [{"type": "SPOKEN", "text": speech}] + ending
+                    self._assert_wrong_quote_paste_keeps_truthful_retry(source, wrong, correct)
+
+    def test_simple_repeated_opener_can_continue_to_its_closer(self):
+        first = 'I told him “go” before dawn.'
+        final = "That was the last time I saw him."
+        for opener, closer in (("‘", "’"), ("'", "'")):
+            with self.subTest(opener=opener):
+                source = f"{opener}{first}\u2029{opener}{final}{closer} she said."
+                wrong = [{"type": "NARRATOR", "text": "I told him"},
+                         {"type": "SPOKEN", "text": "go"},
+                         {"type": "NARRATOR", "text": f"before dawn.\u2029{final} she said."}]
+                correct = [{"type": "SPOKEN", "text": first}, {"type": "SPOKEN", "text": final},
+                           {"type": "NARRATOR", "text": "she said."}]
+                joined = [{"type": "SPOKEN", "text": f"{first}\u2029{opener}{final}"}, correct[-1]]
+                self.assertTrue(validate_segment_quality(source, joined)["passed"])
+                self._assert_wrong_quote_paste_keeps_truthful_retry(source, wrong, correct)
+
     def test_an_unpunctuated_quote_can_end_before_an_action(self):
         first = 'Tell “them” to call us'
         second = 'Walk “now”'
         final = "We can go, just wait,"
         ending = [{"type": "SPOKEN", "text": final}, {"type": "NARRATOR", "text": "she said."}]
         for opener, closer, inner_open, inner_close in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
-            for action in ("The officer stood still.", "she turned off the microphone."):
-                with self.subTest(opener=opener, action=action):
-                    first_para = f"{first}{closer} {inner_open}{second}{inner_close} {action}"
+            for join, action in (
+                    (" ", "The officer stood still."), (" ", "she turned off the microphone."),
+                    (" ", "Dr. Vale raised one hand."), (" ", "(The officer stood still.)"),
+                    (" — ", "The officer stood still."), ("; ", "The officer stood still.")):
+                with self.subTest(opener=opener, join=join, action=action):
+                    first_para = f"{first}{closer} {inner_open}{second}{inner_close}{join}{action}"
                     source = f"{opener}{first_para}\u2029{opener}{final}{closer} she said."
                     combined = [{"type": "SPOKEN", "text": first_para}] + ending
                     separate = [{"type": "SPOKEN", "text": first}, {"type": "SPOKEN", "text": second},
@@ -539,8 +619,12 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("ǅana said:", "Run", "\u2028The door was closing.", True),
                 ("Z\u030cofie said:", "Run", "\u2028The door was closing.", True),
                 ("李明 said:", "Run", "\u2028The door was closing.", True),
+                ("A\u0331na said:", "Run", "\u2028The door was closing.", True),
                 ("", "Run?", " Łucja said. The door was closing.", True),
                 ("With a sigh, Mara said:", "Run", "\u2028The door was closing.", True),
+                ("With a long, steady breath, Mara said:", "Run", "\u2028The door was closing.", True),
+                ("At dawn, near the entrance, after the rehearsal, with a sigh, Mara said:",
+                 "Run", "\u2028The door was closing.", True),
                 ("Between the songs, Mara said:", "Run", "\u2028The door was closing.", True),
                 ("At dawn, near the entrance, after the rehearsal, Mara said:",
                  "Run", "\u2028The door was closing.", True),
@@ -558,6 +642,11 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("Mara said", "Hairspray!", "\u2028won three awards at the festival.", False),
                 ("Mara said", "Hairspray!", "\u2028lost three awards at the festival.", False),
                 ("Mara said", "Hairspray!", "\u2028opened last night after the rehearsal.", False),
+                ("Mara said", "Hairspray!", "\u2028opens tomorrow night.", False),
+                ("Mara said", "Hairspray!", "\u2028opens next week.", False),
+                ("Mara said", "Hairspray!", "\u2028opened in October.", False),
+                ("Mara said", "Hairspray!", "\u2028wins several awards every year.", False),
+                ("Mara said", "Hairspray!", "\u2028received three awards at the festival.", False),
                 ("Mara said", "Hairspray!", "\u2028opens at approximately eight tonight.", False),
                 ("Mara said", "Hairspray!", "\u2028closed last night after forty shows.", False),
                 ("Mara said", "Hairspray!", " has never been the working title.", False),
@@ -571,6 +660,8 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("Mara said", "Hairspray!", " was the final showing, wasn’t it?", False),
                 ("Mara said", "Hairspray!", " was the final showing， didn’t she？", False),
                 ("Mara shouted the exact words", "Run", " then remained silent； she held her breath.", True),
+                ("Mara shouted the exact words", "Run!", " from the Rev. 2 handbook.", True),
+                ("Mara shouted the exact words", "Run!", " from the No. 2 stage.", True),
                 ("She said the password", "Silver birch",
                  " from the v2.5 No. 2 Owner’s Manual was obsolete.", False),
                 ("She said the password", "Silver birch",
