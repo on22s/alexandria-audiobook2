@@ -6642,6 +6642,16 @@
     , "tests.test_epub_scene_break_rule.SceneBreakPauseTests.test_printed_ornament_beside_the_rule_keeps_one_pause"
     , "tests.test_epub_scene_break_rule.SceneBreakPauseTests.test_rule_gets_the_printed_ornament_pause"
   ]
+  , "test_epub_tolerant_metadata_diagnostics": [
+    "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_diagnostic_cli_entry_points_report_no_navigation_parser_error"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_extractor_comparison_baseline_reads_both_navigation_shapes"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_non_navigation_read_failure_does_not_retry"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_ordinary_diagnostics_use_one_plain_read"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_structural_diagnostic_reads_both_navigation_shapes"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantMetadataNamingTests.test_missing_malformed_and_non_epub_inputs_keep_the_none_fallback"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantMetadataNamingTests.test_multi_token_and_toc_less_navigation_supply_production_naming"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantMetadataNamingTests.test_ordinary_metadata_keeps_the_plain_reader_path"
+  ]
   , "test_epub_unclosed_skip_tags": [
     "tests.test_epub_unclosed_skip_tags.UnclosedRubyTests.test_unclosed_reading_at_eof_matches_the_closed_markup"
     , "tests.test_epub_unclosed_skip_tags.UnclosedRubyTests.test_unclosed_ruby_at_eof_keeps_its_base_text"
