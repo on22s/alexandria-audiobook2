@@ -685,6 +685,50 @@ def _pop_source_label(current):
     return candidate
 
 
+_NEXT_SINGLE_MARK = re.compile(r"[^\S\r\n\u2028\u2029]+(['‘])")
+
+
+def _has_unclosed_nested_prefix(text, failed_ranges):
+    # Before the second single mark arrives there is no sibling to inspect.
+    # An inner mark in this lone unfinished speech cannot certify its own role.
+    if failed_ranges != [(0, len(text))] or any(c in "'‘’" for c in text[1:]):
+        return False
+    return any(c in QUOTE_MARKS and not _is_inch_mark(text, pos, c)
+               for pos, c in enumerate(text))
+
+
+def _has_unresolved_mixed_sibling(text, spans):
+    for number, (opener, start, end, closer) in enumerate(spans):
+        if text[end - 1].lower() != "s":
+            continue
+        next_mark = _NEXT_SINGLE_MARK.match(text, closer + 1)
+        if not next_mark or next_mark[1] == text[opener]:
+            continue
+        if not _contains_paired_quote(text, start, end):
+            continue
+        # A possessive immediately before another convention can look exactly
+        # like a closed speech followed by a second speech or a printed title.
+        # A punctuated second speech with its own report keeps its usual gate.
+        second = next_mark.start(1)
+        if number + 1 < len(spans) and spans[number + 1][0] == second:
+            second_end = spans[number + 1][2]
+            # Object and possessive pronouns do not take a plural possessive
+            # mark. Keep the existing decision for a completed following report
+            # or action. No new reading is admitted by this check.
+            paragraph_end = _single_quote_span_limit(text, second)
+            tail = text[second_end + 1:paragraph_end].strip()
+            if (tail and tail[-1] in _SENTENCE_END
+                    and re.search(r"\b(?:us|ours|yours|theirs|ourselves|yourselves|themselves)$",
+                                  text[start:end], re.IGNORECASE)):
+                continue
+            if (text[second_end - 1] in ",!?"
+                    and _DIALOGUE_QUOTE_SUFFIX.match(tail)
+                    and tail[-1] in _SENTENCE_END):
+                continue
+        return True
+    return False
+
+
 def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
@@ -1088,6 +1132,18 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
               # gate accepts them as SPOKEN rows and "quotes" mode abstains from
               # certifying when any exist (#2331 review 2).
               "unadopted_single_quote_spans": unadopted_single_spans}
+    if not initial_depth:
+        displayed = get_displayed_object_regions(text)
+        if displayed:
+            end = len(displayed[0]["text"]) + 1
+            result.update(regions=displayed, exact_displayed_object=True,
+                          uncertain_single_quoted_speech=True,
+                          adopted_single_quote_spans=[(0, 1, end, end)],
+                          unadopted_single_quote_spans=[])
+        elif (_has_unresolved_mixed_sibling(text, _all_single_spans)
+              or _has_unclosed_nested_prefix(text, _failed_single_ranges)):
+            result.update(unresolved_single_boundary=True,
+                          uncertain_single_quoted_speech=True)
     if unverified_dash:
         result["unverified_dash"] = True
         # The gate can still vouch for the opening speech of each unverified
@@ -1119,6 +1175,27 @@ _DIALOGUE_QUOTE_SUFFIX = re.compile(
     rf"^\s*[,;:]?\s*(?:{_REPORTING_SUBJECT}\s+"
     rf"(?:[\w’'-]+ly\s+)?(?i:{_REPORTING_VERBS})\b|"
     rf"(?i:{_REPORTING_VERBS})\s+{_REPORTING_SUBJECT}\b)")
+# A quoted object displayed in the opening speech's attribution. Require the
+# whole construction: additional dialogue, a second sentence or an unfinished
+# object cannot inherit the narrator role from the reporting tag.
+_DISPLAYED_OBJECT = re.compile(
+    rf"(?P<open>['‘])(?P<speech>\w+)(?P<close>['’]) "
+    rf"(?P<report>{_REPORTING_SUBJECT} (?i:{_REPORTING_VERBS}), holding(?: up)? "
+    r"(?P<object_open>['‘])[\w -]+(?:“[\w -]+”|«[\w -]+»)(?P<object_close>['’])"
+    r" to (?:[\w -]|(?<=\w)['’](?=\w)|(?<=s)['’](?= ))+\w\.)")
+
+
+def get_displayed_object_regions(text):
+    """Return the exact speech and attribution when both pairs close in order."""
+    match = _DISPLAYED_OBJECT.fullmatch(text)
+    if (match and match["open"] != match["object_open"]
+            and _SINGLE_QUOTE_OPEN_CLOSE[match["open"]] == match["close"]
+            and _SINGLE_QUOTE_OPEN_CLOSE[match["object_open"]] == match["object_close"]):
+        return [{"type": "SPOKEN", "text": match["speech"]},
+                {"type": "NARRATOR", "text": match["report"]}]
+    return []
+
+
 _LEXICAL_RELATION_CONTEXT = re.compile(
     r"(?:\b(?:known|classified)\s+as|\breferred\s+to\s+as|"
     r"\b(?:rated|ranked)(?:\s+as)?|"
@@ -1459,7 +1536,8 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
                     # Nested guillemets can establish a paired-quote
                     # convention inside an outer single-quoted speech.
                     single_analysis = analyze_outer_quote_regions(source_text)
-                    if single_analysis.get("adopted_single_quote_spans"):
+                    if (single_analysis.get("adopted_single_quote_spans")
+                            or single_analysis.get("unresolved_single_boundary")):
                         quote_analysis = single_analysis
             except Exception as exc:                        # noqa: BLE001
                 return [], "skipped:error:" + type(exc).__name__
@@ -1496,6 +1574,19 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
                   if entry["type"] == "SPOKEN"]
         adopted_spans = quote_analysis.get("adopted_single_quote_spans")
         source_analysis = quote_analysis
+    enforce_both = quoted_must_be_spoken and unquoted_must_be_narrator
+    if enforce_both and source_analysis.get("unresolved_single_boundary"):
+        return [{"code": "mixed_quote_region", "entry_number": 1,
+                 "message": "The source does not establish where the single-quoted speech ends."}], "ran"
+    if source_analysis.get("exact_displayed_object"):
+        expected = get_displayed_object_regions(source_text)
+        actual = [{"type": row.get("type"), "text": row.get("text")}
+                  for row in entries if isinstance(row, dict)]
+        if expected and actual == expected:
+            return [], "ran"
+        if enforce_both:
+            return [{"code": "quote_region_misclassified", "entry_number": 1,
+                     "message": "Keep the displayed quotation in the attribution following the speech."}], "ran"
     if adopted_spans is None:
         # The spans the analyzer actually adopted (Rule 15): a span it could
         # not open is not speech, so its marks are not content either.
