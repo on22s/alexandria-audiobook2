@@ -564,13 +564,18 @@ def _get_editor_chunk_views(chunks, book_token):
 
 def _ensure_editor_selection():
     """Refuse operations against retained chunks from an older selection."""
+    from script_selection_binding import (
+        MalformedSelectionState, SELECTION_STATE_RESTORE_ADVICE, require_published_selection)
+
     try:
-        from script_selection_binding import require_published_selection
         require_published_selection(os.path.dirname(SCRIPT_PATH))
     except (ValueError, OSError, RecursionError) as error:
         fault = get_book_fault_response(error)
+        detail = fault.detail if fault else str(error)
+        if isinstance(error, MalformedSelectionState):
+            detail = f"{detail}. {SELECTION_STATE_RESTORE_ADVICE} before retrying."
         raise HTTPException(status_code=fault.status_code if fault else 409,
-                            detail=fault.detail if fault else str(error)) from error
+                            detail=detail) from error
 
 
 CHUNK_SNAPSHOT_CONFLICT_DETAIL = (
