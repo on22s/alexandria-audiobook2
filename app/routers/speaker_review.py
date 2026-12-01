@@ -19,7 +19,8 @@ from config_settings import load_app_config
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
 from lmstudio_settings import get_active_llm_config
 from routers.scripts_library import _build_saved_scripts_list, _require_saved_book_name
-from speaker_identity import get_alias_identity_review_rows, get_validated_alias_graph
+from speaker_identity import (get_accent_fold_alias_review_rows, get_alias_identity_review_rows,
+                              get_validated_alias_graph)
 from alias_registry_apply import alias_task_lease
 from speaker_review import (SCHEMA, SOURCE_REVISION, PROMPT, MODES, MAX_PAIRS, MAX_ATTEMPTS,
     WARNING, digest, validate_entries, get_checkpoint_prefix, get_candidates,
@@ -278,6 +279,9 @@ def _is_owned(run_id):
 def _public_run(record, stale=False, aliases=None):
     result = {key: copy.deepcopy(value) for key, value in record.items()
               if key not in ('cache', 'provenance', 'selection')}
+    if 'alias_identity_review' in result:
+        result['alias_identity_review'] = get_accent_fold_alias_review_rows(
+            result['alias_identity_review'])
     result['stale'] = stale or bool(record.get('applied'))
     if result['status'] == 'running':
         if not _is_owned(record['run_id']):

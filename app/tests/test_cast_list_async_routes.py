@@ -13,6 +13,7 @@ from fastapi import FastAPI
 
 from cast_list import get_cast_list_path, save_cast_list
 from routers import script
+from three_pass_generate import get_cast_from_data
 from utils import atomic_json_write, file_lock
 
 
@@ -63,6 +64,39 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
             result = await asyncio.wait_for(request, 3)
         self.assertEqual(200, result.status_code)
         return result.json()
+
+    async def test_get_reports_accent_identity_collisions_and_keeps_other_payloads_unchanged(self):
+        # #2468: a fold-only pair main loaded stays loadable, is reported, and
+        # is returned unrenamed. The editor still decides what to show.
+        accent = [{'name': 'JOSÉ', 'aliases': []}, {'name': 'JOSE', 'aliases': []}]
+        collision = [{'kind': 'canonical', 'variants': ['JOSE', 'JOSÉ']}]
+        save_cast_list(str(self.cast_path), accent)
+        result = (await self.client.get('/api/cast_list')).json()
+        self.assertEqual(accent, result['cast'])
+        self.assertEqual(collision, result['identity_collisions'])
+        with patch('three_pass_generate.get_cast_from_data', wraps=get_cast_from_data) as validate:
+            saved = (await self.client.post('/api/cast_list', json={'cast': accent})).json()
+        validate.assert_called_once_with(accent)
+        self.assertEqual({'status': 'saved', 'count': 2, 'identity_collisions': collision}, saved)
+        # Case/punctuation variants main itself collapsed are not fold rows, and
+        # their payload is exactly the pre-#2468 shape a consumer already reads.
+        benign = [{'name': 'MR. SMITH', 'aliases': []}, {'name': 'MR SMITH', 'aliases': []}]
+        save_cast_list(str(self.cast_path), benign)
+        self.assertEqual({'cast': benign, 'count': 2, 'written': None, 'edited': False},
+                         (await self.client.get('/api/cast_list')).json())
+        # An older file without provenance still loads and reports the pair.
+        atomic_json_write({'cast': accent}, self.cast_path)
+        older = (await self.client.get('/api/cast_list')).json()
+        self.assertEqual(accent, older['cast'])
+        self.assertEqual(collision, older['identity_collisions'])
+        # A file generation would refuse stays readable, with no invented row.
+        atomic_json_write({'cast': [{'name': 'JOSÉ', 'aliases': []},
+                                   {'name': 'josé', 'aliases': []}]}, self.cast_path)
+        refused = (await self.client.get('/api/cast_list')).json()
+        self.assertEqual(2, refused['count'])
+        self.assertNotIn('identity_collisions', refused)
+        self.cast_path.unlink()
+        self.assertEqual({'cast': None}, (await self.client.get('/api/cast_list')).json())
 
     async def test_get_reads_cast_in_worker_and_preserves_response(self):
         entered, release, threads = threading.Event(), threading.Event(), []

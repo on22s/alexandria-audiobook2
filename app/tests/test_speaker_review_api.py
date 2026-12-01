@@ -270,6 +270,23 @@ class SpeakerReviewApiTests(unittest.TestCase):
                          speaker_identity.get_resolved_speaker_merge_map(legacy))
         clean = fixture('alias_fold_clean')
         self.assertEqual([], self.preview(clean)['alias_identity_review'])
+        save(c.CHARACTER_ALIASES_PATH, {'AL.': 'ALICE', 'BOB': 'AL'})
+        punctuation_preview = self.preview(sel)
+        self.assertEqual([], punctuation_preview['alias_identity_review'])
+
+        run_id = self.start(sel, punctuation_preview)
+        path = r._run_path(run_id)
+        record = json.loads(path.read_text())
+        record['alias_identity_review'] = [
+            {'variants': ['AL', 'AL.'], 'targets': {'AL': 'AL', 'AL.': 'ALICE'}},
+            *p['alias_identity_review'],
+        ]
+        save(path, record)
+        before = path.read_bytes()
+        report = self.client.get('/api/speaker_review/' + run_id)
+        self.assertEqual(200, report.status_code, report.text)
+        self.assertEqual(p['alias_identity_review'], report.json()['alias_identity_review'])
+        self.assertEqual(before, path.read_bytes())
 
     def test_protected_labels_and_cycles(self):
         candidate={'id':'x','labels':['ALICE','NARRATOR']};reviews=[{'candidate_id':'x','mode':mode,'verdict':{'same_identity':True,'reason':'x'}} for mode in m.MODES]

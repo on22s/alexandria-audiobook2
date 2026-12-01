@@ -1317,8 +1317,8 @@ Request bodies are Pydantic models in `app/routers/*.py` — `GenerateScriptRequ
 | `POST` | `/api/character_aliases` | Overwrite the alias map (lets the user correct discovered nicknames before review). |
 | `POST` | `/api/cast_list/build` | Ask the model for everyone who speaks in the selected book, unnamed people |
 | `POST` | `/api/cast_list/cancel` | cast list cancel |
-| `GET` | `/api/cast_list` | The selected book's cast list, or {"cast": null} when it has none. |
-| `POST` | `/api/cast_list` | Save a hand-edited list. Refused, and nothing written, if generation |
+| `GET` | `/api/cast_list` | Return the selected book's cast list, or {"cast": null} if absent. |
+| `POST` | `/api/cast_list` | Save a hand-edited cast list that passes generation validation. |
 | `DELETE` | `/api/cast_list` | delete cast list |
 | `POST` | `/api/review_script/batch/start` | Review multiple saved scripts from the Scripts library, in place. |
 | `POST` | `/api/review_script/batch/cancel` | review script batch cancel |

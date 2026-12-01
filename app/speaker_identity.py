@@ -64,7 +64,11 @@ Limits
   source tag written as one of them contradicts an answer naming the other,
   even though their folded keys match; the fold remains a fallback for a
   spelling the roster does not establish. Normal case/composed spellings,
-  explicit aliases, and the unique fallback are unchanged.
+  explicit aliases, and the unique fallback are unchanged. Source-tag and
+  answer lookup share one form/identity index (#2509): an undotted tag whose
+  fold only reaches an alias's bare form keeps the source-attested spelling
+  instead of the alias target, and a dotted answer prefers exact personal-name
+  evidence over a fold-only alias hop. An exact saved alias target still wins.
 - A legacy alias registry may spell one variant with and without an accent when
   the chain still has one target (`{"JOSÉ": "JOSE", "JOSE": "ALICE"}`). The
   graph keeps main's behaviour and resolves the chain; the redundant edge is
@@ -151,6 +155,12 @@ def get_validated_alias_map(value):
     return result
 
 
+def get_accent_fold_alias_review_rows(rows):
+    """Keep rows whose variants differ before the optional accent fold."""
+    return [row for row in rows
+            if len({_main_identity_key(name) for name in row["variants"]}) > 1]
+
+
 def get_alias_identity_review_rows(value):
     """One review row per folded identity whose names main kept apart.
 
@@ -181,13 +191,11 @@ def get_alias_identity_review_rows(value):
     rows = []
     for key in sorted(groups):
         colliding = sorted(groups[key])
-        if len(colliding) < 2:
-            continue
         if len({_identity_key(edges[name]) for name in colliding}) < 2:
             continue
         rows.append({"variants": colliding,
                      "targets": {name: edges[name] for name in colliding}})
-    return rows
+    return get_accent_fold_alias_review_rows(rows)
 
 
 # Characters that render as nothing but whose category is not Cf, so the
