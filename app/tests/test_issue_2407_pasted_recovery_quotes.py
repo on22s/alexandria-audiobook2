@@ -318,6 +318,14 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("She said the password", "Silver birch", " from the No. 2 manual was obsolete.", False),
                 ("She said the password", "Silver birch", " from the U.S.\u2028field guide was obsolete.", False),
                 ("She said the password", "Silver birch", " from the v2.5.4 manual was obsolete.", False),
+                ("She said the password", "Silver birch", " from the v2.2027 manual was obsolete.", False),
+                ("She said the password", "Silver birch", " from the v2.5 3rd edition was obsolete.", False),
+                ("She said the password", "Silver birch", " from the v2.5 No. 2 manual was obsolete.", False),
+                ("She said the password", "Silver birch", " from the 2.718 training manual was obsolete.", False),
+                ("She said the password", "Silver birch", " from the E.E.C. manual was obsolete.", False),
+                ("Mara said", "Silver birch", "\u2028was the password she chose.", False),
+                ("Mara said", "Silver birch", "\nwas the password she chose.", False),
+                ("Mara said", "Silver birch", "\r\nwas the password she chose.", False),
                 ("She said the password", "Silver birch", " from the v2.1 manual no longer worked.", False),
                 ("She screamed the two words", "Stop now", " to the driver.", True),
                 ("She called out the words", "Stop now", " to the driver.", True),
@@ -340,7 +348,9 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 prefix = f"{stem} {lead}".rstrip()
                 continuation = f"{prefix} ‘{quote}’{tail}"
                 first = {"type": "SPOKEN", "text": "Yes"}
-                narration = [first, {"type": "NARRATOR", "text": continuation}]
+                # TXT source loading normalizes CRLF before recovery.
+                narration = [first, {"type": "NARRATOR",
+                                     "text": continuation.replace("\r\n", "\n")}]
                 speech = [first, {"type": "NARRATOR", "text": prefix},
                           {"type": "SPOKEN", "text": quote},
                           {"type": "NARRATOR", "text": tail.strip()}]

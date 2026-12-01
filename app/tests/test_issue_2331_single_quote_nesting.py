@@ -2641,6 +2641,9 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             ("She repeated the password", "Silver birch", " from the Vale Co.\u2029manual was the next word."),
             ("She repeated the password", "Silver birch", " from the Vale Co.\u2028\u2028manual was the next word."),
             ("She repeated the password", "Silver birch", " from the Vale Co.\u2028\r\nmanual was the next word."),
+            ("She repeated the password", "Silver birch", " from the U.S.U.K. manual was obsolete."),
+            ("She repeated the password", "Silver birch", " from the vault B2.2027 was their last year."),
+            ("She repeated the password", "Silver birch", " from the vault 2.2027 was their last year."),
             ("She said the password", "Silver birch", clipped_predicate),
             ("She shouted the desperate words", "Stop now", " to the driver."),
         )
