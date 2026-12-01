@@ -21224,6 +21224,8 @@
     , "tests.test_windows_native_ci.NativeWindowsCiTests.test_native_dialogue_checks_refuse_wrong_host_before_application_imports"
     , "tests.test_windows_native_ci.NativeWindowsCiTests.test_native_dialogue_runner_rejects_incomplete_or_skipped_checks"
     , "tests.test_windows_native_ci.NativeWindowsCiTests.test_native_transaction_checks_refuse_a_non_windows_host"
+    , "tests.test_windows_native_ci.NativeWindowsCiTests.test_receipt_denial_fixture_locks_a_receipt_published_after_a_missing_observation"
+    , "tests.test_windows_native_ci.NativeWindowsCiTests.test_receipt_denial_fixture_propagates_unexpected_lock_errors"
     , "tests.test_windows_native_ci.NativeWindowsCiTests.test_wrong_host_is_refused_instead_of_printing_a_successful_skipped_suite"
   ]
   , "test_windows_owner_close_deadline": [
