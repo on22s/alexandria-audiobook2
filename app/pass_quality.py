@@ -1138,6 +1138,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
         opened = set(opened_single_spans)
         unadopted_single_spans = [span for span in _all_single_spans
                                   if span not in opened]
+    open_paragraph_speech, unresolved_sibling = _resolve_sibling_paragraphs(
+        text, opened_single_spans, _ambiguous_single_marks)
     result = {"regions": regions if saw_quote and complete else [],
               "repairs": repairs, "initial_depth": initial_depth,
               "final_depth": depth,
@@ -1156,6 +1158,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
               # allows nested quote marks only at positions inside these spans
               # (#2331); an empty list means the chunk is untouched.
               "adopted_single_quote_spans": opened_single_spans,
+              "open_paragraph_speech": open_paragraph_speech,
+              "uncertain_sibling_split": unresolved_sibling,
               # Complete single-quoted speeches the analysis did not adopt. The
               # gate accepts them as SPOKEN rows and "quotes" mode abstains from
               # certifying when any exist (#2331 review 2).
@@ -1391,7 +1395,7 @@ def _later_single_quote_role(text, opener, closer):
     at_end = suffix_end == len(text) or paragraph_break is not None
     separator = prose.lstrip()[:1]
     attached = content.endswith((",", "?", "!")) or separator == ","
-    tag_lead = _LATER_REPORTING_LOCATIVE.sub("", lead)
+    tag_lead = _LATER_REPORTING_ADJUNCT.sub("", lead.translate(_LATER_REPORTING_PUNCTUATION))
     prefix_tag = _LATER_SPEECH_TAG_PREFIX.fullmatch(tag_lead)
     coordinated = _LATER_COORDINATED_TAG_PREFIX.fullmatch(_LATER_TAG_OPENER.sub("", tag_lead))
     if coordinated:
@@ -1470,13 +1474,20 @@ def _later_single_quote_role(text, opener, closer):
         terminal_quote = bool(content) and content[-1] in _SENTENCE_END
         if subject_is_person and (terminal_quote or prefix_tag["separator"]):
             action = prose.lstrip()
-            if _LATER_REPORTER_CONTINUATION.match(action) and _later_reporting_clause_complete(
-                    prose, action, at_end, _SENTENCE_END):
+            if (_LATER_REPORTER_CONTINUATION.match(action)
+                    and _later_reporting_clause_complete(prose, action, at_end, _SENTENCE_END)
+                    and not _later_quote_was_named(paragraph, content)):
                 return "SPOKEN"
         reported_clause = _LATER_REPORTED_CLAUSE.match(prose)
         if reported_clause and (at_end or reported_clause.end() < len(prose)):
-            if terminal_quote and _later_reported_clause_is_uncertain(prose, at_end):
-                return _LATER_ROLE_AMBIGUOUS
+            explicit_intro = prefix_tag["separator"] == ":"
+            if terminal_quote or explicit_intro:
+                following = "" if at_end else text[suffix_end:suffix_end + 1]
+                question = _later_reported_tail_question(prose, following)
+                if question is None:
+                    return _LATER_ROLE_AMBIGUOUS
+                if question:
+                    return "SPOKEN" if explicit_intro else _LATER_ROLE_AMBIGUOUS
             return "NARRATOR"
         ends_sentence = terminal_quote and separator.isupper()
         if attached or ends_sentence or (subject_is_person and (
@@ -1496,13 +1507,25 @@ def _later_single_quote_role(text, opener, closer):
     return _LATER_ROLE_AMBIGUOUS
 
 
-def _later_reported_clause_is_uncertain(prose, at_end):
-    """Whether the tail may ask a separate question about preceding speech."""
-    _, end = split_sentences(prose)[0]
-    if end == len(prose) and not at_end:
-        return True
+def _later_quote_was_named(lead, content):
+    """Whether a preceding naming expression identifies the quote as a name."""
+    for match in _LATER_NAME_CONTEXT.finditer(lead):
+        name = lead[match.end():].lstrip(" \t" + "".join(QUOTE_MARKS))
+        if name[:len(content)].casefold() == content.casefold() and (
+                len(name) == len(content) or not name[len(content)].isalnum()):
+            return True
+    return False
+
+
+def _later_reported_tail_question(prose, following):
+    """Return whether the tail asks a separate question, or None if clipped."""
+    bounded = _LATER_NUMBERED_ADDRESS.sub(r"\1 ", prose)
+    _, end = split_sentences(bounded)[0]
     sentence = prose[:end].rstrip().rstrip(CLOSERS)
     marks = _LATER_TERMINAL_MARKS.search(sentence)
+    trailing = prose[end:]
+    if following and not trailing.strip() and (not marks or not (trailing or following)[0].isspace()):
+        return None
     return bool(marks and ("?" in marks[0] or "？" in marks[0])
                 and not _LATER_REPORTED_TAG_QUESTION.search(sentence))
 
@@ -1513,11 +1536,13 @@ def _later_quoted_word_has_predicate(prose, at_end):
     if not predicate or (not at_end and predicate.end() == len(prose)):
         return False
     reference = predicate["from_reference"] or ""
+    versioned_document = False
     for version in _LATER_REFERENCE_VERSION.finditer(reference):
         # A dotted number alone can also be a merged sentence boundary.
         # A named document after it establishes the source of the quote.
         label = _LATER_VERSION_DOCUMENT_LABEL.sub("", reference[version.end():].strip())
-        if version[0][0].casefold() == "v" and not version[0].endswith("."):
+        versioned_document = version[0][0].casefold() == "v" and not version[0].endswith(".")
+        if versioned_document:
             label = label.casefold()
         document = _LATER_REFERENCE_DOCUMENT.fullmatch(label)
         if not document or document["number"]:
@@ -1529,7 +1554,8 @@ def _later_quoted_word_has_predicate(prose, at_end):
         # form a document descriptor, even if the next token is uncased.
         label = prose[period.end():reference_end].strip()
         word = prose[:period.end()].rsplit(maxsplit=1)[-1]
-        if _LATER_KNOWN_LONG_INITIALISM.fullmatch(word.casefold()):
+        if (_LATER_KNOWN_LONG_INITIALISM.fullmatch(word.casefold())
+                or (period["ordinal"] and versioned_document)):
             label = label.casefold()
         continuation = _LATER_REFERENCE_DOCUMENT.fullmatch(label)
         if (period["ellipsis"] or not continuation
@@ -1543,7 +1569,8 @@ def _later_reporting_tail(tail):
     for index in range(2):
         # "Then left" is a continuation clause. A lone "then" can
         # still modify the reporting verb.
-        if _LATER_UTTERANCE_ACTION.match(tail.lstrip()):
+        if (_LATER_UTTERANCE_ACTION.match(tail.lstrip())
+                or _LATER_REPORTER_CONTINUATION.match(tail.lstrip())):
             break
         join = _LATER_ADVERB_JOIN.match(tail) if index else None
         modifier = tail[join.end():] if join else tail
@@ -1567,7 +1594,9 @@ def _later_reporting_clause_complete(tail, remainder, at_end, punctuation):
     if remainder[0] != ".":
         return remainder[0] in punctuation
     if remainder.startswith(".."):
-        return False
+        ellipsis = re.match(r"\.{3,}", remainder)
+        return bool(ellipsis and (len(remainder) == ellipsis.end() and at_end
+                                  or remainder[ellipsis.end():ellipsis.end() + 1].isspace()))
     # Sentence ranges use the original token around the period. A
     # period left over inside U.S. or v2.1 gives no boundary evidence.
     end = len(tail) - len(remainder) + 1
@@ -1671,6 +1700,31 @@ def _uncertain_narration_evidence(source_text, adopted_spans,
                        if role == _LATER_ROLE_AMBIGUOUS
                        and span[0] > earliest]
     return suffixes, accepted, later_spans, prose_spans, ambiguous_spans
+
+
+def _resolve_sibling_paragraphs(text, spans, ambiguous_marks):
+    """Use a repeated paragraph opener and following attribution as evidence."""
+    if not ambiguous_marks:
+        return [], False
+    speech, unresolved = [], False
+    ambiguous = set(ambiguous_marks)
+    for index, (previous, sibling) in enumerate(zip(spans, spans[1:])):
+        if (sibling[0] not in ambiguous
+                or not _is_possessive_shaped_closer(text, previous[3])
+                or text[previous[3] + 1:sibling[0]].strip()):
+            continue
+        if index + 2 < len(spans):
+            opener, content_start, _, closer = spans[index + 2]
+            boundary = SOURCE_PARAGRAPH_BREAK.match(text, _single_quote_span_limit(text, previous[0]))
+            if (boundary and sibling[3] < boundary.start()
+                    and not text[boundary.end():opener].strip()
+                    and boundary.end() <= opener and text[opener] == text[previous[0]]
+                    and re.match(r"(?:and|but|or|then)\b", text[content_start:closer])
+                    and _ATTRIBUTION_AFTER_CLOSER.match(text[closer + 1:])):
+                speech.append((previous[0], boundary.start()))
+                continue
+        unresolved = True
+    return speech, unresolved
 
 
 def _without_quoted_spans(text, source_text, spans):
@@ -2047,11 +2101,25 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         # The spans the analyzer actually adopted (Rule 15): a span it could
         # not open is not speech, so its marks are not content either.
         adopted_spans = source_analysis.get("adopted_single_quote_spans", [])
+    if (source_analysis.get("uncertain_sibling_split")
+            and quoted_must_be_spoken and unquoted_must_be_narrator):
+        # Provisional sibling regions can put part of an open outer speech
+        # in narration. Do not turn that split into a saved answer.
+        return [{
+            "code": "crosses_quote_boundary",
+            "entry_number": 1,
+            "message": "The source does not establish where the outer single-quoted speech ends.",
+        }], "ran"
     # Complete single-quoted speeches the analysis did not adopt (#2331
     # review 2). Only a targeted chunk reports them.
     unadopted_spans = source_analysis.get("unadopted_single_quote_spans") or []
     ambiguous_quotes = []
-    later_role_conflicts = {}
+    open_paragraph_speech = source_analysis.get("open_paragraph_speech", [])
+    inside = inside + [source_text[opener + 1:end].strip() for opener, end in open_paragraph_speech]
+    nested_content_spans = list(adopted_spans) + [
+        (opener, opener + 1, end, end) for opener, end in open_paragraph_speech]
+    later_role_conflicts = _later_quote_role_conflicts(
+        source_text, entries, open_paragraph_speech, (), ()) if open_paragraph_speech else {}
     if (source_analysis.get("uncertain_single_quoted_speech")
             and adopted_spans):
         # A mixed-convention span can hold an earlier `…s’` attribution
@@ -2066,7 +2134,8 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
             source_text, adopted_spans, unadopted_spans)
         if uncertain_suffixes:
             later_role_conflicts = _later_quote_role_conflicts(
-                source_text, entries, later_speech_spans, quoted_prose_spans, ambiguous_spans)
+                source_text, entries, open_paragraph_speech + later_speech_spans,
+                quoted_prose_spans, ambiguous_spans)
             for _, start, end, _ in ambiguous_spans:
                 quote = normalize_text(source_text[start:end])
                 if quote:
@@ -2124,7 +2193,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         if _has_quote_delimiter(
                 text, expected + other,
                 _get_allowed_nested_quote_positions(
-                    text, adopted_spans, source_text,
+                    text, nested_content_spans, source_text,
                     extra_sources=(uncertain_suffixes
                                    if entry.get("type") == "NARRATOR" else ()))):
             findings.append({"code": "mixed_quote_region", "entry_number": number,
@@ -3184,11 +3253,19 @@ _LATER_REPORTING_WRAP = re.compile(rf"[ \t]*{SOURCE_LINE_BREAK}[ \t]*")
 _LATER_TAG_CLAUSE_BREAK = re.compile(r"[。！？][ \t]*|[.!?…][ \t]+")
 _LATER_TERMINAL_MARKS = re.compile(r"[.!?…。！？]+\Z")
 _REPORTING_SEPARATORS = frozenset(",;:–—")
-_LATER_REPORTING_LOCATIVE = re.compile(
-    r"^(?:outside|inside|upstairs|downstairs|nearby|elsewhere),[ \t]+", re.IGNORECASE)
+_LATER_REPORTING_PUNCTUATION = str.maketrans("，：", ",:")
+_LATER_REPORTING_ADJUNCT = re.compile(
+    r"^(?:outside|inside|upstairs|downstairs|nearby|elsewhere|"
+    r"(?:at|in|by|near|before|after)[ \t]+(?:the|an?|their|his|her|this|that)"
+    r"(?:[ \t]+[^\W\d_]+){1,4}|(?:this|that|next)[ \t]+"
+    r"(?:morning|afternoon|evening|night|day)),[ \t]+", re.IGNORECASE)
+_LATER_NUMBERED_ADDRESS = re.compile(r"\b(apt|bldg|rm|ste)\.(?=[ \t]+\d)", re.IGNORECASE)
+_LATER_NAME_CONTEXT = re.compile(
+    r"\b(?:named(?:[ \t]+[\w’'-]+){1,4}?|painting|sculpture|robot|novel|film|play|book)"
+    r"[ \t]+", re.IGNORECASE)
 _LATER_REPORTED_TAG_QUESTION = re.compile(
     r",[ \t]+(?:did|does|do)"
-    r"(?:n['’]t)?[ \t]+(?:i|you|he|she|it|we|they)[ \t]*[!?！？]+\Z",
+    r"(?:n['’]t)?[ \t]+(?:i|you|he|she|it|we|they)(?:[ \t]+not)?[ \t]*[!?！？]+\Z",
     re.IGNORECASE)
 _LATER_CONJUNCTION = r"(?:and|but|or|then)\b"
 _LATER_INLINE_PROSE = re.compile(rf"^[ \t]+(?!{_LATER_CONJUNCTION})[^\W\d_]", re.IGNORECASE)
@@ -3206,9 +3283,11 @@ _LATER_REPORTED_CLAUSE = re.compile(
     r"(?:(?:its|the|this|that)[ \t]+(?:[a-z'-]+[ \t]+){1,4}?|\d{4}[ \t]+))?"
     r"(?:(?:is|was|were)(?![ \t]+(?:i|you|he|she|it|we|they)\b)"
     r"|(?:will|would)(?:[ \t]+not|n['’]t)?[ \t]+be"
-    r"|had(?:[ \t]+not|n['’]t)?[ \t]+been|became|becomes?"
+    r"|(?:had|has|have)(?:[ \t]+not|n['’]t)?[ \t]+been|became|becomes?"
     r"|remains?|remained|means?|meant|appears?|appeared|stood[ \t]+for"
-    r"|open(?:ed|s)[ \t]+at[ \t]+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"|(?:(?:did|does)(?:[ \t]+not|n['’]t)[ \t]+open|open(?:ed|s))"
+    r"[ \t]+(?:at[ \t]+(?:about[ \t]+)?|around[ \t]+|until[ \t]+)"
+    r"(?:half[ \t]+past[ \t]+)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|"
     r"eleven|twelve|noon|midnight))\b)")
 # One closed-class preposition alternation for both uses below (Rule 15):
 # a trailing modifier of a reporting tag (`She said 'Run' from the hall.`) and
@@ -3356,10 +3435,11 @@ _LATER_UTTERANCE_ACTION = re.compile(
     r"(?:left|went|ran|spoke|walked[ \t]+away|turned[ \t]+away|"
     r"(?:slammed|closed|opened|shut|locked|left)[ \t]+"
     r"(?:the|a|his|her|their)[ \t]+[\w'-]+)"
-    r"(?=[ \t]*(?:[,.!?;:]|\Z))", re.IGNORECASE)
+    r"(?=[ \t]*(?:[,.!?…。！？;:]|\Z))", re.IGNORECASE)
 _LATER_REPORTER_CONTINUATION = re.compile(
-    r"^then[ \t]+remained[ \t]+(?:rooted[ \t]+to[ \t]+the[ \t]+spot|"
+    r"^(?:[,;:–—][ \t]*)?(?:and[ \t]+)?then[ \t]+remained[ \t]+(?:rooted[ \t]+to[ \t]+the[ \t]+spot|"
     r"alone|frozen|motionless|quiet|silent|seated|sitting|standing|still|there)"
+    r"(?:[ \t]+(?:for|until)(?:[ \t]+[\w’'-]+){1,5})?"
     r"(?=[ \t]*(?:[.!?…。！？;:]|\Z))", re.IGNORECASE)
 # Recognize short initialisms and attested longer organization names.
 # Arbitrary runs of initials can join two sentences, as in U.S.U.K.

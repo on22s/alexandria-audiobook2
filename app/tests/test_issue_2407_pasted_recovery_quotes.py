@@ -17,6 +17,7 @@ from dialogue_spans import detect_convention
 from pass_quality import analyze_outer_quote_regions, validate_segment_quality
 from routers import script
 from three_pass_generate import three_pass_checkpoint_path
+from tests.test_issue_2331_single_quote_nesting import MIXED_CONVENTION_UNCLOSED_CASES
 from tests.test_recovery_validation_matrix import (
     _Harness, _config, _factory, _payloads)
 
@@ -223,6 +224,33 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 finally:
                     harness.close()
 
+    def test_outer_continuation_never_accepts_the_provisional_split(self):
+        for name, source in MIXED_CONVENTION_UNCLOSED_CASES.items():
+            with self.subTest(name=name):
+                analysis = analyze_outer_quote_regions(source)
+                first, _, second = source.partition("\n\n")
+                outer = [{"type": "SPOKEN", "text": first[1:]}]
+                if second:
+                    speech, _, _ = second.rpartition(",")
+                    outer.extend(({"type": "SPOKEN", "text": speech[1:] + ","},
+                                  {"type": "NARRATOR", "text": "she said."}))
+                harness = self._failed_segment_harness(source)
+                try:
+                    before = harness.snapshot()
+                    checkpoint = Path(three_pass_checkpoint_path(str(harness.script_path)))
+                    token = script.get_script_recovery_token(json.loads(checkpoint.read_text()))
+                    for rows, accepted in ((analysis["regions"], False), (outer, bool(second))):
+                        for supplied in (None, analysis):
+                            report = validate_segment_quality(source, rows, quote_analysis=supplied)
+                            self.assertEqual(accepted, report["passed"], report)
+                        recovered = script.apply_manual_recovery(
+                            rows, "manual", expected_checkpoint_token=token)
+                        self.assertEqual(accepted, recovered["accepted"], recovered)
+                        if not accepted:
+                            self.assertEqual(before, harness.snapshot())
+                finally:
+                    harness.close()
+
     def test_repeated_title_cannot_borrow_later_speech_during_recovery(self):
         narration = "she said, displaying 'card “North”' to the guides’ faces."
         lead = f"{narration} She entered the title"
@@ -336,6 +364,27 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("Mara said", "Run!", " was she serious?", True),
                 ("Mara said,", "Run!", " then remained rooted to the spot.", True),
                 ("Mara said", "Run!", " then remained standing.", True),
+                ("They named their robot Freeze! yesterday. Mara said", "Freeze!",
+                 " then remained motionless. Its servomotors had locked.", False),
+                ("The museum lent out the painting Wow! yesterday. Mara said", "Wow!",
+                 " then remained there. Its frame was broken during shipment.", False),
+                ("Mara said,", "Run!", " then remained silent until daylight.", True),
+                ("Mara said:", "Run", "\u2028was anyone outside the apartment?!", True),
+                ("Mara said", "Hairspray!", " hasn't been the working title since June.", False),
+                ("Mara said", "Hairspray!", " didn't open until eight.", False),
+                ("Mara said", "Hairspray!", "\u2028opened around eight.", False),
+                ("Mara said", "Hairspray!", "\u2028opened at about eight.", False),
+                ("Mara said", "Hairspray!", "\u2028opens at half past eight tonight.", False),
+                ("At the door, Mara said:", "Run", "\u2028The door was closing.", True),
+                ("That morning, Mara said:", "Run", "\u2028The door was closing.", True),
+                ("Mara said：", "Run", "\u2028The door was closing.", True),
+                ("Mara said，", "Run", "\u2028The door was closing.", True),
+                ("Mara shouted the exact words", "Run!", " then remained silent.", True),
+                ("", "Run!", " she said then remained silent.", True),
+                ("Mara shouted the exact words", "Run", " then left。 The guards scattered.", True),
+                ("Mara shouted the exact words", "Run", "... The guards scattered.", True),
+                ("Mara said", "Hairspray!", " was the last showing, did she not?", False),
+                ("She said the password", "Silver birch", " from the v2.5 No. 2 Manual was obsolete.", False),
                 ("Mara said", "Hairspray!", " had not been the working title.", False),
                 ("Mara said", "Hairspray!", "\u2028opened at eight.", False),
                 ("Mara said", "Hairspray!", " was the last showing, didn't she?", False),
