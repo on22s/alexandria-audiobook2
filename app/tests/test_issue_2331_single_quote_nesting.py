@@ -2628,6 +2628,12 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             ("She repeated the password", "Silver birch", " from the U.S. No Labels campaign was allowed to solicit here."),
             ("She said the password", "Silver birch", " from the U.S. No. 2 manual was obsolete."),
             ("She said the phrase", "Common ground", " from the U.S. No Labels campaign was misleading."),
+            ("She repeated the password", "Silver birch", " from the U.S. ’Round Midnight was playing."),
+            ("She repeated the password", "Silver birch", " from the U.S. ’98 was their last year."),
+            ("She repeated the password", "Silver birch", " from the U.S. 東京 station was closed."),
+            ("She repeated the password", "Silver birch", " from the U.S. 東京's airport was closed."),
+            ("She repeated the password", "Silver birch", " from the U.S. why was the line tapped?"),
+            ("She repeated the password", "Silver birch", " from the Vale Co.\r\nhow was the line tapped?"),
             ("She said the password", "Silver birch", clipped_predicate),
             ("She shouted the desperate words", "Stop now", " to the driver."),
         )
