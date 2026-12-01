@@ -25,7 +25,8 @@ from pronunciation import (ensure_pronunciation_snapshot, ensure_occurrence_pron
 from speech_text import get_speech_normalization
 from script_repair import EXPLICIT_SILENCE_MS
 from speech_policy import (get_spoken_symbol, get_spoken_word_text,
-                           get_spoken_text_spacing, get_scene_break_text, is_sentence_terminated)
+                           get_spoken_text_spacing, get_scene_break_text,
+                           has_scene_break, is_sentence_terminated)
 from verbalization import (SET_APART_HINT, classify,
                            extract_delivery_cues, is_pictographic_kana,
                            split_bracketed_spans)
@@ -525,7 +526,8 @@ def get_leading_heading(text):
     return None, text
 
 
-def split_on_unspeakable(entry, scene_break_pause_ms):
+def split_on_unspeakable(entry, scene_break_pause_ms, *, previous_part=None,
+                         coalesce_scene_breaks=True):
     """Split one entry into speakable parts, handling each glyph by class.
 
     A scene break inside prose becomes a boundary carrying pause_after rather
@@ -533,13 +535,18 @@ def split_on_unspeakable(entry, scene_break_pause_ms):
     Delivery cues move into instruct. Anything unmapped is left in place and
     reported, so an unknown glyph stays visible instead of being silently voiced.
 
-    Returns (parts, review_chars). Never mutates the entry it is given.
+    Returns (parts, review_chars). A leading break can extend the pause on
+    ``previous_part``, an already prepared copy owned by the caller. The source
+    entry is never mutated. Saved chunk matching can opt into the old break
+    behavior to keep the stored boundaries and audio.
     """
     # A run of repeated emoji is a section divider, the same role as a row of
     # box-drawing characters, so it is folded to a scene-break glyph before
     # classification. Done first because each emoji is category So on its own
     # and would otherwise be reported for review one character at a time.
     original_text = str(entry.get("text") or "")
+    if not coalesce_scene_breaks:
+        previous_part = None
     if str(get_speaker(entry)).upper() == "NARRATOR" and entry.get("spoken") is True:
         # Annotation can return a chapter heading as the first paragraph of a
         # narrator entry it marked spoken because later paragraphs quote speech
@@ -552,10 +559,15 @@ def split_on_unspeakable(entry, scene_break_pause_ms):
             first = {key: value for key, value in entry.items()
                      if key not in whole_entry_facts and (rest.strip() == "" or key != "pause_after")}
             first.update(text=heading, spoken=False)
-            head_parts, head_review = split_on_unspeakable(first, scene_break_pause_ms)
+            head_parts, head_review = split_on_unspeakable(
+                first, scene_break_pause_ms, previous_part=previous_part,
+                coalesce_scene_breaks=coalesce_scene_breaks)
             if not rest.strip():
                 return head_parts, head_review
-            rest_parts, rest_review = split_on_unspeakable(dict(entry, text=rest), scene_break_pause_ms)
+            rest_parts, rest_review = split_on_unspeakable(
+                dict(entry, text=rest), scene_break_pause_ms,
+                previous_part=head_parts[-1] if head_parts else previous_part,
+                coalesce_scene_breaks=coalesce_scene_breaks)
             return head_parts + rest_parts, head_review + rest_review
     split_chapters = (str(get_speaker(entry)).upper() == "NARRATOR"
                       and entry.get("spoken") is not True
@@ -583,6 +595,7 @@ def split_on_unspeakable(entry, scene_break_pause_ms):
     parts, plain_indices = [], set()
     for index, segment in enumerate(segments):
         segment_parts = []
+        plain_segment_indices = []
         # A bracketed span is delivered differently from the prose around it,
         # so it becomes its own part rather than inheriting the entry's
         # instruct. These boundaries are NOT scene breaks and carry no pause.
@@ -601,14 +614,18 @@ def split_on_unspeakable(entry, scene_break_pause_ms):
                 part["instruct"] = " ".join(filter(None, [existing] + hints))
             segment_parts.append(part)
             if not set_apart:
-                plain_indices.add(len(parts) + len(segment_parts) - 1)
+                plain_segment_indices.append(len(parts) + len(segment_parts) - 1)
 
-        if not segment_parts:
-            # A scene break with nothing before it has no audio anchor to
-            # attach a pause to, mirroring the leading-nonverbal rule below.
-            if parts:
-                parts[-1]["pause_after"] = max(
-                    int(parts[-1].get("pause_after") or 0), scene_break_pause_ms)
+        if not segment_parts or (coalesce_scene_breaks and len(segments) > 1 and all(
+                is_nonverbal_text(part["text"]) for part in segment_parts)):
+            # Silent glyphs beside a scene break do not make a TTS part. A
+            # break at an entry's leading edge belongs to the prior audible
+            # part, just as it does when both are in one entry (#2521).
+            anchor = parts[-1] if parts else previous_part
+            if anchor is not None and (not coalesce_scene_breaks
+                                       or index < len(segments) - 1):
+                anchor["pause_after"] = max(
+                    int(anchor.get("pause_after") or 0), scene_break_pause_ms)
             continue
         # The gap between segments is the scene break, so the pause goes on the
         # last part of every segment except the final one.
@@ -617,6 +634,7 @@ def split_on_unspeakable(entry, scene_break_pause_ms):
                 int(segment_parts[-1].get("pause_after") or 0),
                 scene_break_pause_ms)
         parts.extend(segment_parts)
+        plain_indices.update(plain_segment_indices)
 
     if parts and entry.get("pause_after") is not None:
         parts[-1]["pause_after"] = max(int(parts[-1].get("pause_after") or 0),
@@ -711,7 +729,7 @@ def get_chapter_text_parts(text, unnumbered_labels=UNNUMBERED_CHAPTER_HEADINGS):
     return joined
 
 
-def get_speakable_entries(script_entries, review_sink=None):
+def get_speakable_entries(script_entries, review_sink=None, *, coalesce_scene_breaks=True):
     """Return copied TTS entries, converting nonverbal marks into a pause.
 
     Punctuation-only and block-glyph dialogue remains in annotated_script.json
@@ -729,7 +747,10 @@ def get_speakable_entries(script_entries, review_sink=None):
             previous["pause_after"] = max(
                 int(previous.get("pause_after") or 0), DEFAULT_PAUSE_MS)
         else:
-            parts, review = split_on_unspeakable(entry, EXPLICIT_SILENCE_MS)
+            parts, review = split_on_unspeakable(
+                entry, EXPLICIT_SILENCE_MS,
+                previous_part=speakable[-1] if speakable else None,
+                coalesce_scene_breaks=coalesce_scene_breaks)
             if review_sink is not None:
                 review_sink.extend({"entry_index": entry_index,
                                     "character": character}
@@ -898,8 +919,8 @@ def get_chunk_content_key(rows):
     """Ordered chunk text with separators removed, or None if unmeasurable.
 
     A merge may add a space. A split piece may drop leading ``,;:`` and
-    whitespace. These changes leave the same key for every grouping profile
-    of one script. A different stored key proves no profile can reconstruct it.
+    whitespace. These changes leave the same key for every chunk cut with
+    the same speech preparation policy.
     """
     if not rows:
         return None
@@ -914,28 +935,33 @@ def get_chunk_content_key(rows):
 def find_stored_chunk_grouping(script_entries, chunks, matches):
     """First distinct grouping profile that reconstructs ``chunks``, or None.
 
-    ``matches(groups, chunks)`` applies the caller's authored fields. Merging
-    and splitting only move separators between chunks, so a stored layout whose
-    content key differs from the first grouping cannot match any profile. That
-    case stops after the first grouping instead of retrying every historical
-    profile (#2496); a layout that differs only by separators still gets the
-    full comparison.
+    ``matches(groups, chunks)`` applies the caller's authored fields. For each
+    speech preparation policy, a different content key rules out all other
+    ways of splitting or merging that prepared text (#2496). Layouts with
+    scene breaks can still match under the previous preparation policy.
 
     Returns ``(profile, groups)`` or ``(None, None)``.
     """
-    first = True
-    for profile in get_chunk_grouping_profiles(script_entries):
-        groups = group_into_chunks(script_entries, include_source_indices=True,
-                                   **profile)
-        if matches(groups, chunks):
-            return profile, groups
-        if first:
-            first = False
-            stored_key = get_chunk_content_key(chunks)
-            grouped_key = get_chunk_content_key(groups)
-            if (stored_key is not None and grouped_key is not None
-                    and stored_key != grouped_key):
-                return None, None
+    for coalesce_scene_breaks in (True, False):
+        if not coalesce_scene_breaks and not any(
+                has_scene_break(str(entry.get("text") or ""))
+                for entry in script_entries):
+            break
+        # The content key is invariant across chunk cuts for each scene-break
+        # policy. An older policy may leave standalone glyphs in the text.
+        for index, profile in enumerate(get_chunk_grouping_profiles(script_entries)):
+            if not coalesce_scene_breaks:
+                profile = {**profile, "coalesce_scene_breaks": False}
+            groups = group_into_chunks(script_entries, include_source_indices=True,
+                                       **profile)
+            if matches(groups, chunks):
+                return profile, groups
+            if index == 0:
+                stored_key = get_chunk_content_key(chunks)
+                grouped_key = get_chunk_content_key(groups)
+                if (stored_key is not None and grouped_key is not None
+                        and stored_key != grouped_key):
+                    break
     return None, None
 
 
@@ -958,7 +984,7 @@ def get_chunk_char_limit(text, base=MAX_CHUNK_CHARS):
 def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
                       review_sink=None, include_source_indices=False, cjk_limits=True,
                       coalesce_unlocated=True, sentence_cuts=True,
-                      terminal_abbreviations=True):
+                      terminal_abbreviations=True, *, coalesce_scene_breaks=True):
     """Group consecutive entries by same speaker into chunks up to max_chars
 
     cjk_limits=False reproduces grouping from before the Chinese/Japanese
@@ -967,7 +993,8 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
     boundaries for delivery retry. sentence_cuts=False reproduces the bounded
     word/punctuation cut saved before #2465. terminal_abbreviations=False
     reproduces the #2465 sentence cuts saved before clock marks and company
-    suffixes were accepted (#2495). Rebuilds keep the current defaults (see
+    suffixes were accepted (#2495). coalesce_scene_breaks=False retains
+    layouts saved before #2521. Rebuilds keep the current defaults (see
     get_chunk_grouping_profiles for the recognition order).
     """
     if not isinstance(max_chars, int) or isinstance(max_chars, bool) or max_chars < 1:
@@ -977,7 +1004,8 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
         script_entries = [{**entry, "_source_entry_indices": [index]}
                           for index, entry in enumerate(script_entries)]
     script_entries = get_speakable_entries(script_entries,
-                                           review_sink=review_sink)
+                                           review_sink=review_sink,
+                                           coalesce_scene_breaks=coalesce_scene_breaks)
     if not script_entries:
         return []
 
