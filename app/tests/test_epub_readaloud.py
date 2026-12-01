@@ -1,10 +1,12 @@
 """AA2 EPUB 3 read-aloud (#1779) — source-preserving SMIL, fail-closed mapping."""
+import codecs
 import io
 import zipfile
 import unittest
 from unittest import mock
 import xml.etree.ElementTree as ET
 
+import alexandria_alignment as alignment
 import epub_readaloud as er
 from epub_readaloud import (build_epub_readaloud, map_spine_to_chunks,
                             validate_epub_readaloud, get_xhtml_segments,
@@ -53,6 +55,50 @@ def _make_source_epub():
                          '</body></html>')
         # Minimal JPEG (SOI/EOI) — bytes preserved, never decoded.
         archive.writestr('OEBPS/cover.jpg', b'\xff\xd8\xff\xe0\xff\xd9')
+    return buffer.getvalue()
+
+
+_CHAPTER_ONE_MARKUP = (
+    '<html xmlns="http://www.w3.org/1999/xhtml">'
+    '<head><title>Chapter One</title></head><body>'
+    '<h1>Chapter One</h1><p>Hello synthetic world.</p>'
+    '<p>Second paragraph here.</p></body></html>')
+
+
+def _make_single_chapter_epub(media_type, chapter):
+    """Tiny EPUB 3 with one declared chapter and a matching nav document."""
+    chapter = chapter.encode('utf-8') if isinstance(chapter, str) else chapter
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('mimetype', 'application/epub+zip',
+                         compress_type=zipfile.ZIP_STORED)
+        archive.writestr(
+            'META-INF/container.xml',
+            '<?xml version="1.0"?><container version="1.0" '
+            'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+            '<rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles>'
+            '</container>')
+        archive.writestr(
+            'OEBPS/content.opf',
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" '
+            'unique-identifier="id"><metadata '
+            'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<dc:identifier id="id">urn:test:single</dc:identifier>'
+            '<dc:title>Single Chapter</dc:title><dc:creator>Test Author</dc:creator>'
+            '<dc:language>en</dc:language></metadata><manifest>'
+            '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" '
+            'properties="nav"/>'
+            f'<item id="c1" href="ch1.xhtml" media-type="{media_type}"/>'
+            '</manifest><spine><itemref idref="c1"/></spine></package>')
+        archive.writestr(
+            'OEBPS/nav.xhtml',
+            '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" '
+            'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Nav</title>'
+            '</head><body><nav epub:type="toc"><ol>'
+            '<li><a href="ch1.xhtml">Chapter One</a></li>'
+            '</ol></nav></body></html>')
+        archive.writestr('OEBPS/ch1.xhtml', chapter)
     return buffer.getvalue()
 
 
@@ -214,6 +260,78 @@ class EpubReadaloudTests(unittest.TestCase):
                 out.writestr(item.filename, data)
         with self.assertRaises(ValueError):
             validate_epub_readaloud(buffer.getvalue())
+
+
+class AlternateHtmlMediaTypeExportTests(unittest.TestCase):
+    """#2533: spine selection and output declarations match shared rules."""
+
+    def _assert_declaration_exports_as_xhtml(self, media_type):
+        source = _make_single_chapter_epub(media_type, _CHAPTER_ONE_MARKUP)
+        epub_bytes, report = build_epub_readaloud(
+            retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
+            audio_filename="audiobook.mp3",
+            script_entries=_script_entries()[:3])
+        self.assertEqual(1, report["spine_documents"])
+        self.assertEqual(1, validate_epub_readaloud(epub_bytes)["smil_files"])
+        with zipfile.ZipFile(io.BytesIO(epub_bytes)) as archive:
+            opf = ET.fromstring(archive.read('OEBPS/content.opf'))
+            opf_ns = '{http://www.idpf.org/2007/opf}'
+            item = next(element for element in opf.iter(opf_ns + 'item')
+                        if element.get('id') == 'c1')
+            self.assertEqual('application/xhtml+xml', item.get('media-type'))
+            self.assertIsNotNone(item.get('media-overlay'))
+            self.assertNotIn(b'text/html', archive.read('OEBPS/content.opf'))
+            chapter = ET.fromstring(archive.read('OEBPS/ch1.xhtml'))
+            self.assertIn('Hello synthetic world.', ' '.join(chapter.itertext()))
+        # Narration selection sees exactly the text extraction sees for this
+        # declaration, so the generated script and the overlay stay aligned.
+        from routers.script import extract_epub_text
+        extracted = ' '.join(extract_epub_text(
+            'synthetic.epub', archive_bytes=source).split())
+        segments_text = ' '.join(
+            segment['text'] for segment in
+            get_xhtml_segments(source, 'OEBPS/ch1.xhtml', media_type=media_type)[1])
+        self.assertEqual(extracted, segments_text)
+
+    def test_text_html_xml_compatible_chapter_exports_as_xhtml(self):
+        self._assert_declaration_exports_as_xhtml('text/html')
+
+    def test_uppercase_xhtml_with_parameters_chapter_exports_as_xhtml(self):
+        self._assert_declaration_exports_as_xhtml(
+            'APPLICATION/XHTML+XML; charset=utf-8')
+
+    def test_genuinely_non_xhtml_text_html_chapter_still_refuses(self):
+        source = _make_single_chapter_epub(
+            'text/html', '<html><body><p>No XHTML namespace.</p></body></html>')
+        with self.assertRaisesRegex(
+                ValueError, 'Spine document is not in the XHTML namespace'):
+            build_epub_readaloud(
+                retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
+                audio_filename="audiobook.mp3",
+                script_entries=[{"index": 0, "prepared_text": "No XHTML namespace.",
+                                 "start_frame": 0, "end_frame": 24000,
+                                 "sample_rate": 24000}])
+
+    def test_malformed_text_html_chapter_still_refuses(self):
+        source = _make_single_chapter_epub(
+            'text/html',
+            '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Unclosed')
+        with self.assertRaisesRegex(ValueError, 'Spine document is malformed'):
+            build_epub_readaloud(
+                retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
+                audio_filename="audiobook.mp3",
+                script_entries=[{"index": 0, "prepared_text": "Unclosed",
+                                 "start_frame": 0, "end_frame": 24000,
+                                 "sample_rate": 24000}])
+
+    def test_blank_media_type_spine_item_still_refuses(self):
+        source = _make_single_chapter_epub('', _CHAPTER_ONE_MARKUP)
+        with self.assertRaisesRegex(
+                ValueError, 'Retained EPUB spine item has no media type'):
+            build_epub_readaloud(
+                retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
+                audio_filename="audiobook.mp3",
+                script_entries=_script_entries()[:3])
 
 
 _BOGUS_DECLARATION = b'<?xml version="1.0" encoding="bogus"?>'
@@ -578,6 +696,338 @@ class LegacyDeclaredChapterEncodingTests(unittest.TestCase):
             get_xhtml_segments(raw, 'OEBPS/ch1.xhtml', max_xml_bytes=64)
 
 
+def _retained_page(*, encoding, title, body, with_ops=False):
+    """Synthetic retained XHTML page encoded in ``encoding``."""
+    ops = ' xmlns:epub="http://www.idpf.org/2007/ops"' if with_ops else ''
+    markup = (f'<?xml version="1.0" encoding="{encoding}"?>'
+              f'<html xmlns="http://www.w3.org/1999/xhtml"{ops}>'
+              f'<head><title>{title}</title></head><body>{body}</body></html>')
+    return markup.encode(encoding)
+
+
+_COVER_PAGE_BODY = ('<div id="cover-page"><img src="cover.jpg" '
+                    'alt="表紙"/></div>')
+_AUX_PAGE_BODY = ('<p id="aux-p">補助ページ</p>'
+                  '<p id="aux-hidden" hidden="">Hidden auxiliary note.</p>'
+                  '<p><a href="ch2.xhtml">第二章</a></p>')
+_LEGACY_NAV_BODY = ('<nav epub:type="toc"><ol>'
+                    '<li><a href="ch1.xhtml">第一章</a></li>'
+                    '<li><a href="ch2.xhtml">第二章</a></li>'
+                    '</ol></nav>')
+
+
+def _with_retained_pages(archive_bytes, encoding):
+    """Copy with a spine image-only cover, an auxiliary page and matching nav."""
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as source:
+        opf = source.read('OEBPS/content.opf').decode('utf-8')
+    opf = opf.replace(
+        '<item id="cover"',
+        '<item id="coverpage" href="cover.xhtml" '
+        'media-type="application/xhtml+xml"/>'
+        '<item id="aux" href="aux.xhtml" media-type="application/xhtml+xml"/>'
+        '<item id="cover"')
+    opf = opf.replace('<spine>', '<spine><itemref idref="coverpage"/>')
+    raw = _put_member(archive_bytes, 'OEBPS/content.opf', opf.encode('utf-8'))
+    raw = _put_member(raw, 'OEBPS/cover.xhtml', _retained_page(
+        encoding=encoding, title='表紙', body=_COVER_PAGE_BODY))
+    raw = _put_member(raw, 'OEBPS/aux.xhtml', _retained_page(
+        encoding=encoding, title='補助', body=_AUX_PAGE_BODY))
+    return _put_member(raw, 'OEBPS/nav.xhtml', _retained_page(
+        encoding=encoding, title='目次', body=_LEGACY_NAV_BODY, with_ops=True))
+
+
+class RetainedLegacyXhtmlExportTests(unittest.TestCase):
+    """#2503: copied auxiliary/nav XHTML is UTF-8 before output validation."""
+
+    def _build(self, raw):
+        return build_epub_readaloud(
+            retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+            audio_filename='audiobook.mp3', script_entries=_script_entries())
+
+    def test_legacy_auxiliary_pages_export_like_the_utf8_control(self):
+        cases = (
+            ('shift_jis', _with_retained_pages(_make_source_epub(), 'shift_jis')),
+            ('utf8-control', _with_retained_pages(_make_source_epub(), 'utf-8')),
+        )
+        outputs = {}
+        for label, raw in cases:
+            with self.subTest(case=label):
+                built, report = self._build(raw)
+                self.assertEqual(2, report['spine_documents'])
+                self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+                outputs[label] = built
+        with zipfile.ZipFile(io.BytesIO(outputs['shift_jis'])) as legacy, \
+                zipfile.ZipFile(io.BytesIO(outputs['utf8-control'])) as control:
+            self.assertEqual(b'\xff\xd8\xff\xe0\xff\xd9',
+                             legacy.read('OEBPS/cover.jpg'))
+            self.assertEqual(['OEBPS/ch1.smil', 'OEBPS/ch2.smil'],
+                             sorted(name for name in legacy.namelist()
+                                    if name.endswith('.smil')))
+            for name in ('OEBPS/cover.xhtml', 'OEBPS/aux.xhtml',
+                         'OEBPS/nav.xhtml'):
+                legacy_bytes = legacy.read(name)
+                control_bytes = control.read(name)
+                self.assertNotIn(b'shift_jis', legacy_bytes)
+                self.assertIn(b'encoding="utf-8"', legacy_bytes)
+                legacy_root = ET.fromstring(legacy_bytes)
+                control_root = ET.fromstring(control_bytes)
+                # Same namespace, ids, references, hidden attributes and text
+                # as the already-valid UTF-8 control.
+                self.assertEqual(control_root.tag, legacy_root.tag)
+                self.assertEqual(''.join(control_root.itertext()),
+                                 ''.join(legacy_root.itertext()))
+            cover = ET.fromstring(legacy.read('OEBPS/cover.xhtml'))
+            cover_div = next(el for el in cover.iter()
+                             if el.get('id') == 'cover-page')
+            image = next(el for el in cover_div.iter()
+                         if er._local(el.tag) == 'img')
+            self.assertEqual('cover.jpg', image.get('src'))
+            self.assertEqual('表紙', image.get('alt'))
+            aux = ET.fromstring(legacy.read('OEBPS/aux.xhtml'))
+            aux_hidden = next(el for el in aux.iter()
+                              if el.get('id') == 'aux-hidden')
+            self.assertEqual('', aux_hidden.get('hidden'))
+            nav = ET.fromstring(legacy.read('OEBPS/nav.xhtml'))
+            nav_element = next(el for el in nav.iter()
+                               if er._local(el.tag) == 'nav')
+            self.assertEqual('toc', nav_element.get(
+                '{http://www.idpf.org/2007/ops}type'))
+            links = [(el.get('href'), ''.join(el.itertext()))
+                     for el in nav.iter() if er._local(el.tag) == 'a']
+            self.assertEqual([('ch1.xhtml', '第一章'),
+                              ('ch2.xhtml', '第二章')], links)
+
+    def test_legacy_navigation_document_exports_in_the_same_copy_path(self):
+        nav = _retained_page(encoding='shift_jis', title='目次',
+                             body=_LEGACY_NAV_BODY, with_ops=True)
+        raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml', nav)
+        built, report = self._build(raw)
+        self.assertEqual(2, report['spine_documents'])
+        self.assertEqual(2, report['toc_entries'])
+        self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            output = archive.read('OEBPS/nav.xhtml')
+        self.assertNotIn(b'shift_jis', output)
+        self.assertIn('第一章'.encode('utf-8'), output)
+        self.assertIn('第二章'.encode('utf-8'), output)
+        root = ET.fromstring(output)
+        self.assertEqual(['ch1.xhtml', 'ch2.xhtml'],
+                         [el.get('href') for el in root.iter()
+                          if er._local(el.tag) == 'a'])
+
+    def test_unreadable_auxiliary_xhtml_keeps_the_output_refusal(self):
+        # The shared decoder refuses an unusable declaration over non-UTF-8
+        # bytes. Those bytes stay retained, so validation still names the
+        # malformed built XHTML exactly as before #2503.
+        payload = (b'<?xml version="1.0" encoding="bogus"?>'
+                   b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>'
+                   + '日本語'.encode('shift_jis') + b'</p></body></html>')
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as source:
+            opf = source.read('OEBPS/content.opf').decode('utf-8')
+        opf = opf.replace(
+            '<item id="cover"',
+            '<item id="aux" href="aux.xhtml" '
+            'media-type="application/xhtml+xml"/><item id="cover"')
+        raw = _put_member(_make_source_epub(), 'OEBPS/content.opf',
+                          opf.encode('utf-8'))
+        raw = _put_member(raw, 'OEBPS/aux.xhtml', payload)
+        with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
+            self._build(raw)
+
+    def test_generated_navigation_report_includes_unlabelled_nested_points(self):
+        ncx = _NCX.replace(
+            b'</navPoint></navMap>',
+            b'<navPoint id="child"><content src="ch2.xhtml"/></navPoint>'
+            b'</navPoint></navMap>')
+        raw = _add_ncx(_make_source_epub(), ncx, keep_nav=False)
+        built, report = self._build(raw)
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            nav = ET.fromstring(archive.read('OEBPS/nav.xhtml'))
+        self.assertEqual(
+            [('ch1.xhtml', 'Chapter One'), ('ch2.xhtml', '')],
+            [(link.get('href'), ''.join(link.itertext())) for link in nav.iter()
+             if er._local(link.tag) == 'a'])
+        self.assertEqual(2, report['toc_entries'])
+
+    def test_undecodable_auxiliary_bytes_are_not_replaced(self):
+        raw = _with_retained_pages(_make_source_epub(), 'utf-8')
+        for encoding, body in (('utf-8', b'caf\xe9'),
+                               (None, b'caf\xe9'),
+                               ('shift_jis', b'\x95\xe2\x82')):
+            declaration = (f'<?xml version="1.0" encoding="{encoding}"?>'.encode()
+                           if encoding else b'')
+            payload = (declaration
+                       + b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>'
+                       + body + b'</p></body></html>')
+            with self.subTest(encoding=encoding):
+                damaged = _put_member(raw, 'OEBPS/aux.xhtml', payload)
+                with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
+                    self._build(damaged)
+
+    def test_malformed_retained_declarations_are_not_normalized(self):
+        raw = _with_retained_pages(_make_source_epub(), 'utf-8')
+        body = (b'<!DOCTYPE html>\n'
+                b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Appendix.'
+                b'</p></body></html>')
+        start = b'<?xml version="1.0" encoding="'
+        oversized = start + b'X' * (
+            alignment.EPUB_XML_DECL_MAX_BYTES + 1 - len(start) - 3) + b'"?>'
+        declarations = (
+            ('invalid encoding syntax', start + b'utf 8"?>' + body),
+            ('NUL in encoding', start + b'utf\x00-8"?>' + body),
+            ('missing version', b'<?xml encoding="bad\xff" standalone="yes"?>' + body),
+            ('unrelated invalid byte', start + b'Unknown-Synthetic" extra="\xff"?>' + body),
+            ('malformed declaration with UTF-8 BOM',
+             b'\xef\xbb\xbf' + start + b'utf 8"?>' + body),
+            ('over the byte limit', oversized + body),
+        )
+        for case, payload in declarations:
+            with self.subTest(case=case):
+                malformed = _put_member(raw, 'OEBPS/aux.xhtml', payload)
+                with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
+                    self._build(malformed)
+        nav_body = _retained_page(encoding='utf-8', title='目次',
+                                  body=_LEGACY_NAV_BODY, with_ops=True).partition(b'?>')[2]
+        utf16 = (start + b'utf 16"?>' + body).decode('ascii').encode('utf-16')
+        with self.assertRaisesRegex(ValueError, 'EPUB resource is not well-formed'):
+            self._build(_put_member(raw, 'OEBPS/aux.xhtml', utf16))
+
+        for member, page_body in (('OEBPS/aux.xhtml', body),
+                                  ('OEBPS/nav.xhtml', nav_body)):
+            for case, declaration in (('invalid encoding', start + b'utf 8"?>'),
+                                      ('oversized declaration', oversized)):
+                with self.subTest(case=case, member=member, bom_count=2):
+                    payload = codecs.BOM_UTF8 * 2 + declaration + page_body
+                    malformed = _put_member(raw, member, payload)
+                    with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
+                        self._build(malformed)
+            malformed_text = (start + b'utf 8"?>' + page_body).decode('utf-8')
+            for encoding, bom in (('utf-16-le', codecs.BOM_UTF16_LE),
+                                  ('utf-16-be', codecs.BOM_UTF16_BE)):
+                with self.subTest(member=member, encoding=encoding, bom_count=2):
+                    payload = bom * 2 + malformed_text.encode(encoding)
+                    with self.assertRaisesRegex(ValueError, 'EPUB resource is not well-formed'):
+                        self._build(_put_member(raw, member, payload))
+
+    def test_retained_declaration_at_the_read_limit_can_be_normalized(self):
+        raw = _with_retained_pages(_make_source_epub(), 'utf-8')
+        start = b'<?xml version="1.0"'
+        end = b'encoding="bogus"?>'
+        padding = b' ' * (alignment.EPUB_XML_DECL_MAX_BYTES - len(start) - len(end))
+        body = (b'<!DOCTYPE html>\n'
+                b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Caf\xc3\xa9.'
+                b'</p></body></html>')
+        raw = _put_member(raw, 'OEBPS/aux.xhtml', start + padding + end + body)
+        built, _ = self._build(raw)
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            self.assertEqual(start + padding + b'encoding="utf-8"?>' + body,
+                             archive.read('OEBPS/aux.xhtml'))
+
+    def test_short_declared_encoding_can_be_rewritten_at_the_byte_limit(self):
+        raw = _with_retained_pages(_make_source_epub(), 'utf-8')
+        start = b'<?xml version="1.0"'
+        limit = alignment.EPUB_XML_DECL_MAX_BYTES
+        for member in ('OEBPS/aux.xhtml', 'OEBPS/nav.xhtml'):
+            links = ('<nav epub:type="toc"><ol><li><a href="ch1.xhtml">Open</a>'
+                     '</li></ol></nav>' if member.endswith('/nav.xhtml') else '')
+            body = ('<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml" '
+                    'xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                    f'{links}<p>Café.</p></body></html>')
+            for declared, codec in (('L1', 'latin-1'), ('X', 'utf-8')):
+                end = f' encoding="{declared}" standalone="yes"?>'.encode('ascii')
+                padding = b' ' * (limit - len(start) - len(end))
+                with self.subTest(member=member, declared=declared):
+                    payload = start + padding + end + body.encode(codec)
+                    built, _ = self._build(_put_member(raw, member, payload))
+                    with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                        self.assertEqual(
+                            b'<?xml version="1.0" encoding="utf-8" standalone="yes"?>'
+                            + body.encode('utf-8'),
+                            archive.read(member))
+                    oversized = start + b' ' + padding + end + body.encode(codec)
+                    with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
+                        self._build(_put_member(raw, member, oversized))
+
+    def test_retained_declarations_conflicting_with_byte_encoding_keep_refusal(self):
+        raw = _with_retained_pages(_make_source_epub(), 'utf-8')
+        for member in ('OEBPS/aux.xhtml', 'OEBPS/nav.xhtml'):
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                page = archive.read(member).decode('utf-8')
+            for actual, bom, declared in (
+                    ('utf-8', b'', 'UTF-16'),
+                    ('utf-8', codecs.BOM_UTF8, 'UTF-16'),
+                    ('utf-16-le', codecs.BOM_UTF16_LE, 'UTF-8'),
+                    ('utf-16-be', codecs.BOM_UTF16_BE, 'UTF-8'),
+                    ('utf-16-le', codecs.BOM_UTF16_LE, 'UTF-16BE'),
+                    ('utf-16-be', codecs.BOM_UTF16_BE, 'UTF-16LE'),
+                    ('utf-16-le', b'', 'UTF-16BE'),
+                    ('utf-16-be', b'', 'UTF-16LE')):
+                with self.subTest(member=member, actual=actual, bom=bom, declared=declared):
+                    refusal = ('Built EPUB XHTML is malformed' if actual == 'utf-8'
+                               else 'EPUB resource is not well-formed')
+                    payload = bom + page.replace(
+                        'encoding="utf-8"', f'encoding="{declared}"', 1).encode(actual)
+                    with self.assertRaisesRegex(ValueError, refusal):
+                        self._build(_put_member(raw, member, payload))
+
+    def test_retained_transport_normalization_preserves_original_decoding(self):
+        raw = _with_retained_pages(_make_source_epub(), 'utf-8')
+        control, _ = self._build(raw)
+        for member in ('OEBPS/aux.xhtml', 'OEBPS/nav.xhtml'):
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                original = archive.read(member).decode('utf-8')
+            with zipfile.ZipFile(io.BytesIO(control)) as archive:
+                expected = archive.read(member)
+            for actual, bom, declared in (
+                    ('utf-8', codecs.BOM_UTF8, 'UTF-8'),
+                    ('utf-8', codecs.BOM_UTF8, 'bogus'),
+                    ('utf-16-le', codecs.BOM_UTF16_LE, 'UTF-16'),
+                    ('utf-16-be', codecs.BOM_UTF16_BE, 'UTF-16'),
+                    ('utf-16-le', b'', 'UTF-16LE'),
+                    ('utf-16-be', b'', 'UTF-16BE')):
+                with self.subTest(member=member, actual=actual, bom=bom, declared=declared):
+                    page = original.replace(
+                        'encoding="utf-8"', f'encoding="{declared}"', 1)
+                    built, _ = self._build(_put_member(raw, member, bom + page.encode(actual)))
+                    with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                        self.assertEqual(expected, archive.read(member))
+
+            # The old validator honors some single-byte declarations over a
+            # UTF-8 BOM. Preserve their original bytes and parser behavior.
+            body = ('<nav epub:type="toc"><ol><li><a href="ch1.xhtml">Open</a>'
+                    '</li></ol></nav>' if member.endswith('/nav.xhtml') else '<p>Appendix</p>')
+            payload = codecs.BOM_UTF8 + _retained_page(
+                encoding='utf-8', title='Café', body=body, with_ops=True
+            ).replace(b'utf-8', b'windows-1252', 1).replace(
+                b'?>', b'?>\n<!DOCTYPE html>', 1)
+            with self.subTest(member=member, declared='windows-1252'):
+                built, _ = self._build(_put_member(raw, member, payload))
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    self.assertEqual(payload, archive.read(member))
+
+    def test_retained_literal_replacement_character_survives(self):
+        raw = _with_retained_pages(_make_source_epub(), 'utf-8')
+        auxiliary = _retained_page(encoding='utf-8', title='Appendix',
+                                   body='<p>Café. Literal \ufffd.</p>')
+        control, _ = self._build(_put_member(raw, 'OEBPS/aux.xhtml', auxiliary))
+        with zipfile.ZipFile(io.BytesIO(control)) as archive:
+            expected = archive.read('OEBPS/aux.xhtml')
+        self.assertIn('Café. Literal \ufffd.', ''.join(ET.fromstring(expected).itertext()))
+        uppercase = auxiliary.replace(b'"utf-8"', b'"UTF-8"', 1)
+        for label, payload, usable in (
+                ('unusable declaration', auxiliary.replace(b'"utf-8"', b'"bogus"', 1), False),
+                ('uppercase declaration without BOM', uppercase, True),
+                ('UTF-8 BOM and uppercase declaration', codecs.BOM_UTF8 + uppercase, True),
+                ('single UTF-16 BOM', auxiliary.decode('utf-8').replace(
+                    'encoding="utf-8"', 'encoding="utf-16"', 1).encode('utf-16'), True)):
+            with self.subTest(case=label):
+                _, declared_usable = alignment._read_epub_markup(payload, errors='strict')
+                self.assertIs(usable, declared_usable)
+                built, _ = self._build(_put_member(raw, 'OEBPS/aux.xhtml', payload))
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    self.assertEqual(expected, archive.read('OEBPS/aux.xhtml'))
+
+
 def _add_ncx(archive_bytes, ncx_bytes, *, keep_nav,
              media_type='application/x-dtbncx+xml', spine_toc=True):
     """Return a copy with an NCX member; drop the nav reader when asked."""
@@ -674,6 +1124,30 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
         self.assertIn('Hello synthetic world.', text)
         self.assertIn('missing_or_malformed_navigation',
                       [row.get('reason') for row in report['rows']])
+
+    def test_a_decoding_refusal_names_the_navigation_member_in_the_export(self):
+        # #2478: the retained nav is parsed once by
+        # _repair_recovered_nav_links before the output validator. A nav the
+        # shared decode refuses must name the member, as every other reader
+        # does, instead of surfacing only the kind of markup.
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as archive:
+            nav = archive.read('OEBPS/nav.xhtml')
+        nav_text = nav.decode('utf-8')
+        rows = (
+            ('utf32', nav_text.encode('utf-32')),
+            ('nul', nav.replace(b'Chapter One', b'Chapter\x00One')),
+            ('truncated-utf16',
+             (('\t' * 8 + nav_text).encode('utf-16-le')) + b'\x00'),
+        )
+        for label, payload in rows:
+            with self.subTest(case=label):
+                raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml', payload)
+                with self.assertRaisesRegex(
+                        alignment.EpubMarkupRefusal, r"'OEBPS/nav\.xhtml'"):
+                    build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                        audio_filename='audiobook.mp3',
+                        script_entries=_script_entries())
 
     def test_a_nul_bearing_or_truncated_advisory_navigation_drops_only_the_toc(self):
         # Review 7 MEDIUM-1: a stray NUL, an NCX NUL, a truncated BOM-less
