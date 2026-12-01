@@ -2317,7 +2317,7 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         mixed = ('She said gone away and left, he told them. '
                  'She said \u201cgone away" and left, he told them. '
                  'She said "gone away" and left, he told them.')
-        body = spoken_spans(mixed, "paired_quotes")[0]
+        body = spoken_spans(mixed, "paired_quotes", strip_edges=False)[0]
         self.assertEqual(" and left, he told them. She said ",
                          mixed[body[0]:body[1]])
         self.assertIsNone(_trusted_quotation_range(mixed, *body))

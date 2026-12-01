@@ -19,9 +19,10 @@ class SafeCutSweepTests(unittest.TestCase):
                 lines = []
                 for i in range(rng.randint(1, 30)):
                     speech = ' '.join(rng.choice(['Yes.', 'No!', 'Maybe?', 'word', 'é']) for _ in range(rng.randint(1, 12)))
-                    lines.append({'paired_quotes': f'Narration. “{speech}” More.', 'dash_lines': f'—{speech}', 'label_lines': f'Alice: {speech}'}[convention])
+                    padding = ' ' if i % 2 else ''
+                    lines.append({'paired_quotes': f'Narration. “{speech}{padding}” More.', 'dash_lines': f'—{speech}', 'label_lines': f'Alice: {speech}'}[convention])
                 text = '\n'.join(lines)
-                spans = spoken_spans(text, convention)
+                spans = spoken_spans(text, convention, strip_edges=False)
                 points = {m.start() for m in re.finditer(r'\n', text)}
                 points.update(m.end() for m in re.finditer(r"[.!?][\"'\u201d\u2019)]*(?=\s)", text))
                 expected = sorted(o for o in points if 0 < o < len(text) and not any(a < o < b for a, b in spans))

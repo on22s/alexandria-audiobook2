@@ -710,6 +710,88 @@ class DeterministicAccentTagEvidenceTests(unittest.TestCase):
                 self.assertFalse(_main_gate_accepts(
                     answer, main_proof, {}, roster))
 
+    def test_folded_alias_and_dotted_lookup_keep_mains_spelling(self):
+        # #2509: the differential only compared single-word tags. These rows
+        # pin the two alias cases the #2464 gate left open, against the same
+        # main reference the other properties use.
+        from pass_quality import (get_attribution_snapshot_digest,
+                                  get_attribution_tag_evidence,
+                                  get_attribution_tag_proofs,
+                                  get_exact_attribution_shift_repair,
+                                  validate_attribution)
+
+        def gate(answer, roster, aliases, source):
+            return validate_attribution(
+                [{'type': 'SPOKEN', 'text': 'Yes,'}],
+                [{'n': 0, 'speaker': answer}], source_text=source,
+                known_names=roster, speaker_aliases=aliases)['passed']
+
+        # N1: `Mr. Jose` proves the exact personal name JOSE; the same answer
+        # spelling must pass instead of following `MR. JOSÉ -> ANNA`.
+        dotted_roster = {'JOSE', 'ANNA', 'MR. JOSÉ'}
+        dotted_aliases = {'MR. JOSÉ': 'ANNA'}
+        dotted_source = '“Yes,” said Mr. Jose.'
+        self.assertEqual({0: 'JOSE'}, get_attribution_tag_evidence(
+            [{'type': 'SPOKEN', 'text': 'Yes,'}], dotted_source,
+            dotted_roster, dotted_aliases))
+        for answer in ('MR. JOSE', 'JOSE', 'ANNA', 'MR. JOSÉ'):
+            with self.subTest(case='dotted', answer=answer):
+                main_ok = _main_gate_accepts(
+                    answer, 'JOSE', dotted_aliases, dotted_roster)
+                self.assertEqual(main_ok, gate(
+                    answer, dotted_roster, dotted_aliases, dotted_source))
+
+        # N2: with only the alias `MR. JOSE -> ANNA`, the undotted `José` keeps
+        # the written JOSÉ, exactly as main; the unaccented spelling still
+        # follows the saved alias. The reference's single-word proof
+        # reproduces main's JOSÉ.
+        copied_roster = {'ANNA', 'MR. JOSE'}
+        copied_aliases = {'MR. JOSE': 'ANNA'}
+        accented_source = '“Yes,” said José.'
+        self.assertEqual(
+            {0: _main_tag_proof('José', copied_roster, copied_aliases)},
+            get_attribution_tag_evidence(
+                [{'type': 'SPOKEN', 'text': 'Yes,'}], accented_source,
+                copied_roster, copied_aliases))
+        for answer in ('ANNA', 'JOSÉ', 'MR. JOSE'):
+            with self.subTest(case='undotted', answer=answer):
+                main_ok = _main_gate_accepts(
+                    answer, 'JOSÉ', copied_aliases, copied_roster)
+                self.assertEqual(main_ok, gate(
+                    answer, copied_roster, copied_aliases, accented_source))
+
+        # Both shared paths: the native gate above and the exact-shift repair.
+        frozen = [{'type': 'SPOKEN', 'text': 'Yes,', 'uid': 'q'},
+                  {'type': 'NARRATOR', 'text': 'said Mr. Jose.', 'uid': 't'}]
+        proofs, continuations = get_attribution_tag_proofs(
+            frozen, dotted_source, dotted_roster, dotted_aliases)
+        evidence = {0: 'JOSE'}
+        snapshot = get_attribution_snapshot_digest(
+            [frozen, sorted(dotted_roster), [], dotted_aliases])
+        result = get_exact_attribution_shift_repair(
+            frozen, [{'n': 0, 'speaker': 'NARRATOR'},
+                     {'n': 1, 'speaker': 'MR. JOSE'}],
+            dotted_source, proofs, evidence, snapshot,
+            established_names=dotted_roster, speaker_aliases=dotted_aliases)
+        self.assertEqual('JOSE', result['accepted_metadata']['repairs'][0]['speaker'])
+        copied_frozen = [frozen[0], {**frozen[1], 'text': 'said José.'}]
+        copied_proofs, _ = get_attribution_tag_proofs(
+            copied_frozen, accented_source, copied_roster, copied_aliases)
+        copied_snapshot = get_attribution_snapshot_digest(
+            [copied_frozen, sorted(copied_roster), [], copied_aliases])
+        shifted = get_exact_attribution_shift_repair(
+            copied_frozen, [{'n': 0, 'speaker': 'NARRATOR'},
+                            {'n': 1, 'speaker': 'JOSÉ'}],
+            accented_source, copied_proofs, {0: 'JOSÉ'}, copied_snapshot,
+            established_names=copied_roster, speaker_aliases=copied_aliases)
+        self.assertEqual('JOSÉ', shifted['accepted_metadata']['repairs'][0]['speaker'])
+        refused = get_exact_attribution_shift_repair(
+            copied_frozen, [{'n': 0, 'speaker': 'NARRATOR'},
+                            {'n': 1, 'speaker': 'ANNA'}],
+            accented_source, copied_proofs, {0: 'JOSÉ'}, copied_snapshot,
+            established_names=copied_roster, speaker_aliases=copied_aliases)
+        self.assertNotIn('accepted_metadata', refused)
+
 
 class ProfileTests(unittest.TestCase):
     def test_this_modules_property_tests_use_the_bounded_profile(self):

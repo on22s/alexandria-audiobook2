@@ -3,8 +3,10 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[2]
 PYTHON=os.environ.get('AA2_TEST_PYTHON',sys.executable)
@@ -13,6 +15,33 @@ WRITER_ARTIFACTS=['annotated_script.json','voice_config.json','state.json','chun
 PRESERVED={'scripts/saved.json':'exact saved book',
            'voice_library.json':'exact reusable cast',
            'pronunciation.json':'shared lexicon'}
+
+
+def fixture_env():
+    # Native fixtures own a disposable data root; a caller's override must not
+    # redirect the real Reset child into the caller's directory (#2562).
+    return {name:value for name,value in os.environ.items()
+            if name!='ALEXANDRIA_DATA_DIR'}
+
+
+def snapshot(root):
+    return {str(path.relative_to(root)):None if path.is_dir() else path.read_bytes()
+            for path in root.rglob('*')}
+
+
+def seed_caller(root):
+    for name in WRITER_ARTIFACTS:
+        path=root/name
+        path.parent.mkdir(parents=True,exist_ok=True)
+        if name in ('chapter_exports','voicelines'):
+            path.mkdir(exist_ok=True)
+            (path/'fixture.bin').write_bytes(b'caller fixture binary')
+        else:
+            path.write_bytes(b'caller active project fixture')
+    for name,payload in PRESERVED.items():
+        path=root/name
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(payload.encode())
 
 
 def descriptor(name):
@@ -48,8 +77,11 @@ class LauncherLifecycleTests(unittest.TestCase):
         self.assertEqual(set(result['actual'])-{'update.js'},set(result['update']))
         self.assertIn('run_stage4_checkpoint.js',result['reset']);self.assertIn('start_llm.js',result['reset']);self.assertIn('install.js',result['reset'])
 
+    def run_native_process(self,case):
+        return subprocess.run(['node','-e',NATIVE_LIFECYCLE,str(ROOT),case,PYTHON],capture_output=True,text=True,timeout=20,env=fixture_env())
+
     def run_native_case(self,case):
-        result=subprocess.run(['node','-e',NATIVE_LIFECYCLE,str(ROOT),case,PYTHON],capture_output=True,text=True,timeout=20)
+        result=self.run_native_process(case)
         self.assertEqual(0,result.returncode,result.stdout+result.stderr)
         return json.loads(result.stdout)
 
@@ -67,6 +99,17 @@ class LauncherLifecycleTests(unittest.TestCase):
         self.assertEqual(3,result['nativeChildrenStopped'])
         self.assertEqual(len(WRITER_ARTIFACTS),result['pathsRemoved'])
         self.assertTrue(result['savedLibraryPreserved']);self.assertFalse(result['recreatedChunks'])
+
+    def test_native_fixture_reset_ignores_an_inherited_caller_data_root(self):
+        with tempfile.TemporaryDirectory(prefix='alexandria-caller-') as directory:
+            caller=Path(directory).resolve()
+            seed_caller(caller)
+            before=snapshot(caller)
+            with patch.dict(os.environ,{'ALEXANDRIA_DATA_DIR':str(caller)}):
+                result=self.run_native_process('writers')
+            self.assertEqual(before,snapshot(caller),
+                             'fixture Reset followed the inherited caller data root')
+            self.assertEqual(0,result.returncode,result.stdout+result.stderr)
 
     def test_cleanup_has_no_fixed_launcher_timeout(self):
         result=self.run_native_case('timeout')
