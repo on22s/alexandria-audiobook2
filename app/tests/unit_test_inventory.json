@@ -8733,6 +8733,7 @@
     , "tests.test_issue_2407_pasted_recovery_quotes.AnalysisFreeQuoteGateTests.test_truthful_row_passes_both_gate_paths"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_a_completed_sibling_attribution_stays_in_narration"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_an_action_after_a_completed_quote_does_not_confirm_continuation"
+    , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_an_unpunctuated_quote_can_end_before_an_action"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_catalog_titles_and_reported_words_keep_their_source_roles"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_complete_reporting_clauses_determine_later_quote_roles"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_edited_title_cannot_reuse_the_utterance_evidence"
@@ -8743,6 +8744,7 @@
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_reporting_modifiers_keep_the_quote_bound_to_its_clause"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_sentence_boundaries_preserve_pasted_speech"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_uncertain_quote_refusals_preserve_the_recovery_checkpoint"
+    , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_unmarked_continuation_uses_the_outer_closer"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_unmarked_unicode_paragraph_keeps_the_outer_speech"
   ]
   , "test_issue_628_whitespace_entries": [

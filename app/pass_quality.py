@@ -572,16 +572,47 @@ def _at_single_quote_span_cap(text, index, limit):
     return limit < len(text) and limit == index + _SINGLE_QUOTE_MAX_SPAN + 1
 
 
-def _single_quote_close_with_attribution(text, start, limit, closer, memo=None):
-    """Find a close with its own tag before any new single-quote opener."""
-    end = _find_single_quote_closer(text, start, limit, closer, memo=memo)
-    if end < 0 or any(text[index] in _SINGLE_QUOTE_OPEN_CLOSE
-                      and _is_single_quote_opener(text, index)
-                      for index in range(start, end)):
+def _walk_single_quote_stack(text, opener, closer, limit, ambiguous, memo):
+    """Return the closing offset or the innermost opener left on the stack."""
+    stack = [(opener, closer)]
+    for cursor in range(opener + 1, limit):
+        if (text[cursor] == stack[-1][1]
+                and _record_single_quote_closer(
+                    text, cursor, limit, stack[-1][0], ambiguous, memo)):
+            stack.pop()
+            if not stack:
+                return cursor, None
+        elif text[cursor] in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(text, cursor):
+            stack.append((cursor, _SINGLE_QUOTE_OPEN_CLOSE[text[cursor]]))
+    return None, stack[-1][0]
+
+
+def _get_unmarked_paragraph_close(text, opener, closer, boundary, memo):
+    """Carry a single opener across paragraphs only through a proven close."""
+    limit = min(opener + _SINGLE_QUOTE_MAX_SPAN + 1, len(text))
+    if boundary >= limit or not _text_has_paired_quote(text, memo):
+        return None
+    for paragraph in SOURCE_PARAGRAPH_BREAK.finditer(text, boundary, limit):
+        following = _LATER_HORIZONTAL_SPACE.match(text, paragraph.end(), limit)
+        start = following.end() if following else paragraph.end()
+        if start < limit and text[start] in _SINGLE_QUOTE_OPEN_CLOSE and _is_single_quote_opener(text, start):
+            # A paragraph opener needs its own continuation or speaker evidence.
+            limit = paragraph.start()
+            break
+    if boundary >= limit:
+        return None
+    end, _ = _walk_single_quote_stack(text, opener, closer, limit, None, memo)
+    if (end is None or end <= boundary
+            or not _contains_paired_quote_cached(text, opener + 1, end, memo)):
         return None
     tail_end = _single_quote_span_limit(text, end)
+    tail = text[end + 1:tail_end]
     if _later_has_closing_attribution(
-            text[end + 1:tail_end], _at_single_quote_span_cap(text, end, tail_end)):
+            tail, _at_single_quote_span_cap(text, end, tail_end)):
+        return end
+    if (tail_end == len(text) and not tail.strip()
+            and text[opener + 1:end].rstrip()[-1:] in _SENTENCE_END):
+        # A terminal quote with its own sentence mark needs no trailing tag.
         return end
     return None
 
@@ -596,40 +627,20 @@ def _scan_single_quoted_speech_spans(text):
             index += 1
             continue
         limit = _single_quote_span_limit(text, index)
-        stack = [(index, closer)]
-        cursor = index + 1
-        closed = False
-        while cursor < limit:
-            level_closer = stack[-1][1]
-            if (text[cursor] == level_closer
-                    and _record_single_quote_closer(text, cursor, limit,
-                                                    stack[-1][0], ambiguous,
-                                                    memo)):
-                stack.pop()
-                if not stack:
-                    if text[index + 1:cursor].strip():
-                        spans.append((index, index + 1, cursor, cursor))
-                    index = cursor + 1
-                    closed = True
-                    break
-            else:
-                inner_closer = _SINGLE_QUOTE_OPEN_CLOSE.get(text[cursor])
-                if (inner_closer is not None
-                        and _is_single_quote_opener(text, cursor)):
-                    stack.append((cursor, inner_closer))
-            cursor += 1
-        if not closed and len(stack) == 1:
-            max_end = min(index + _SINGLE_QUOTE_MAX_SPAN + 1, length)
-            if limit < max_end and _text_has_paired_quote(text, memo):
-                boundary = SOURCE_PARAGRAPH_BREAK.match(text, limit, max_end)
-                if boundary and boundary.end() < max_end:
-                    end = _single_quote_close_with_attribution(
-                        text, boundary.end(), max_end, closer, memo)
-                    if end is not None and _contains_paired_quote_cached(text, index + 1, end, memo):
-                        spans.append((index, index + 1, end, end))
-                        index = end + 1
-                        continue
-        if not closed:
+        mark_count = len(ambiguous)
+        end, unclosed = _walk_single_quote_stack(text, index, closer, limit, ambiguous, memo)
+        if (limit < min(index + _SINGLE_QUOTE_MAX_SPAN + 1, length)
+                and (end is None or (_is_possessive_shaped_closer(text, end)
+                                     and not _later_has_closing_attribution(text[end + 1:limit], False)))):
+            extended = _get_unmarked_paragraph_close(text, index, closer, limit, memo)
+            if extended is not None:
+                end = extended
+                del ambiguous[mark_count:]
+        if end is not None:
+            if text[index + 1:end].strip():
+                spans.append((index, index + 1, end, end))
+            index = end + 1
+        else:
             # The nesting could not be resolved: nothing inside this opener's
             # range can be adopted, or a span that was only "top level" because
             # the outer quote failed would be certified as speech.
@@ -645,10 +656,9 @@ def _scan_single_quoted_speech_spans(text):
             # can reach a pair past the outer bound. Recording the whole stack
             # made the uncertainty pass superlinear on the 75 KB all-opener
             # input.
-            if len(stack) > 1:
-                nested_index = stack[-1][0]
+            if unclosed != index:
                 failed_ranges.append(
-                    (nested_index, _single_quote_span_limit(text, nested_index)))
+                    (unclosed, _single_quote_span_limit(text, unclosed)))
             # No span starting inside a failed range can be adopted (it is
             # dropped below), so resume after the range instead of scanning
             # every opener inside it. Without this an adversarial all-opener
@@ -665,8 +675,8 @@ def get_single_quoted_speech_spans(text):
 
     ONE function decides what a single-quoted speech span is, so the quote
     decision and the segment gate cannot disagree (#2331). A span opens only on
-    a real opener and must close before the paragraph ends and within
-    `_SINGLE_QUOTE_MAX_SPAN` characters of that opener.
+    a real opener and must close within `_SINGLE_QUOTE_MAX_SPAN` characters.
+    An unmarked paragraph continuation also needs evidence of the closing mark.
 
     A span may itself quote with single quotes (`‘He said “run” to ‘Bob’ then
     left,’`): an inner real opener raises the single-quote depth and its closer
@@ -870,6 +880,11 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
         # and a sibling speech; the scan took the sibling reading so the spans
         # still split, but the chunk must not be certified (#2331 review 4).
         uncertain_single = True
+    unresolved_paragraph = uncertain_single and not adopted_single_spans and any(
+        SOURCE_PARAGRAPH_BREAK.match(text, end)
+        and _is_plausible_uncertain_opener(text, start)
+        and _contains_paired_quote(text, start, end)
+        for start, end in _failed_single_ranges)
     span_by_opener = {span[0]: span for span in adopted_single_spans}
     single_openers = {opener: closer
                       for opener, _content_start, _content_end, closer
@@ -1190,6 +1205,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
               # gate accepts them as SPOKEN rows and "quotes" mode abstains from
               # certifying when any exist (#2331 review 2).
               "unadopted_single_quote_spans": unadopted_single_spans}
+    if unresolved_paragraph:
+        result["uncertain_unmarked_paragraph"] = True
     if unverified_dash:
         result["unverified_dash"] = True
         # The gate can still vouch for the opening speech of each unverified
@@ -1399,6 +1416,13 @@ def _later_tag_subject_is_person(prefix_tag, lead):
     return first.casefold() not in _LATER_IMPERSONAL_PRONOUNS
 
 
+def _normalize_reporting_names(text):
+    """Match cased and uncased Unicode name initials in reporting clauses."""
+    return _LATER_NON_ASCII_INITIAL.sub(
+        lambda match: "A" if match[0].isalpha() and not match[0].islower() else match[0],
+        unicodedata.normalize("NFC", text))
+
+
 def _later_single_quote_role(text, opener, closer):
     """Identify reporting tags and quoted references in prose.
 
@@ -1418,14 +1442,13 @@ def _later_single_quote_role(text, opener, closer):
     lead = _LATER_TAG_CLAUSE_BREAK.split(
         _LATER_REPORTING_WRAP.sub(" ", paragraph))[-1].strip()
     content = text[opener + 1:closer].rstrip()
-    prose = _LATER_REPORTING_WRAP.sub(" ", suffix.translate(_LATER_REPORTING_PUNCTUATION))
+    prose = _LATER_REPORTING_WRAP.sub(
+        " ", unicodedata.normalize("NFC", suffix.translate(_LATER_REPORTING_PUNCTUATION)))
     at_end = suffix_end == len(text) or paragraph_break is not None
     separator = prose.lstrip()[:1]
     attached = content.endswith((",", "?", "!", "，", "？", "！")) or separator == ","
-    tag_lead = _LATER_REPORTING_ADJUNCT.sub("", lead.translate(_LATER_REPORTING_PUNCTUATION))
-    # The name test needs only the case of each initial, not its spelling.
-    tag_lead = _LATER_NON_ASCII_INITIAL.sub(
-        lambda match: "A" if match[0].isupper() else match[0], tag_lead)
+    tag_lead = _LATER_REPORTING_ADJUNCT.sub(
+        "", _normalize_reporting_names(lead.translate(_LATER_REPORTING_PUNCTUATION)))
     prefix_tag = _LATER_SPEECH_TAG_PREFIX.fullmatch(tag_lead)
     coordinated = _LATER_COORDINATED_TAG_PREFIX.fullmatch(_LATER_TAG_OPENER.sub("", tag_lead))
     if coordinated:
@@ -1434,7 +1457,7 @@ def _later_single_quote_role(text, opener, closer):
     verb = ((prefix_tag["verb"] or prefix_tag["inverted_verb"] or "")
             if prefix_tag else "")
     ambiguous = verb.casefold() in _LATER_AMBIGUOUS_TAG_VERBS
-    suffix_tag = (_LATER_SPEECH_TAG_SUFFIX.match(prose)
+    suffix_tag = (_LATER_SPEECH_TAG_SUFFIX.match(_normalize_reporting_names(prose))
                   if attached or separator in ("–", "—") or not lead else None)
     parenthetical_tail = ""
     if suffix_tag:
@@ -1450,6 +1473,8 @@ def _later_single_quote_role(text, opener, closer):
     if prefix_tag and prefix_tag["utterance"]:
         if _later_quoted_word_has_predicate(prose, at_end):
             return "NARRATOR"
+        if _LATER_NUMBERED_REFERENCE_LEAD.match(prose):
+            return _LATER_ROLE_AMBIGUOUS
         utterance_tail = _later_reporting_tail(prose)
         if (_later_tag_subject_is_person(prefix_tag, tag_lead)
                 and _later_reporting_clause_complete(prose, utterance_tail, at_end, _SENTENCE_END)):
@@ -1756,7 +1781,8 @@ def _uncertain_narration_evidence(source_text, adopted_spans,
 def _later_has_closing_attribution(tail, clipped):
     """A self-contained reporting clause can delimit a spoken paragraph."""
     tail = _flatten_continuation_dotted_title(
-        _LATER_REPORTING_WRAP.sub(" ", tail.translate(_LATER_REPORTING_PUNCTUATION)))
+        _normalize_reporting_names(_LATER_REPORTING_WRAP.sub(
+            " ", tail.translate(_LATER_REPORTING_PUNCTUATION))))
     tag = _LATER_SPEECH_TAG_SUFFIX.match(tail)
     if not tag:
         return False
@@ -1810,11 +1836,18 @@ def _resolve_sibling_paragraphs(text, opened, scanned, ambiguous_marks):
         if _later_has_closing_attribution(
                 tail, _at_single_quote_span_cap(text, previous[0], limit)):
             continue
-        sibling_text = text[sibling[1]:sibling[2]].rstrip()
-        if (sibling_text and sibling_text[-1] in _SENTENCE_END
-                and not _LATER_REPORTED_CLAUSE.match(_LATER_REPORTING_WRAP.sub(" ", tail))):
-            # A completed quote can be followed by an action beat in
-            # narration. The next paragraph's opener cannot resolve its role.
+        terminal = text[sibling[1]:sibling[2]].rstrip()[-1:] in _SENTENCE_END
+        tail = _LATER_REPORTING_WRAP.sub(" ", tail)
+        if not _LATER_REPORTED_CLAUSE.match(tail) and (terminal or tail.strip()):
+            # A continuation may retain a dependent predicate such as "is
+            # the order." An independent sentence belongs to a separate
+            # reading. With competing terminal punctuation, leave both open.
+            action = _CONTINUATION_ACTION_BEAT.match(_normalize_reporting_names(tail))
+            if (not terminal and action and tail.rstrip()[-1:] in _SENTENCE_END
+                    and (action["subject"][:1].isupper()
+                         or action["subject"].casefold() in _CONTINUATION_TAG_PRONOUNS
+                         or action["subject"].casefold() in _CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS)):
+                continue
             unresolved = True
             continue
         boundary = SOURCE_PARAGRAPH_BREAK.match(text, limit)
@@ -2201,7 +2234,8 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         # The spans the analyzer actually adopted (Rule 15): a span it could
         # not open is not speech, so its marks are not content either.
         adopted_spans = source_analysis.get("adopted_single_quote_spans", [])
-    if (source_analysis.get("uncertain_sibling_split")
+    if ((source_analysis.get("uncertain_sibling_split")
+         or source_analysis.get("uncertain_unmarked_paragraph"))
             and quoted_must_be_spoken and unquoted_must_be_narrator):
         # Provisional sibling regions can put part of an open outer speech
         # in narration. Do not turn that split into a saved answer.
@@ -3355,11 +3389,6 @@ _LATER_TAG_CLAUSE_BREAK = re.compile(r"[。！？][ \t]*|[.!?…][ \t]+")
 _LATER_TERMINAL_MARKS = re.compile(r"[.!?…。！？]+\Z")
 _REPORTING_SEPARATORS = frozenset(",;:–—")
 _LATER_REPORTING_PUNCTUATION = str.maketrans("，：；", ",:;")
-_LATER_REPORTING_ADJUNCT = re.compile(
-    r"^(?:(?:outside|inside|upstairs|downstairs|nearby|elsewhere|"
-    r"(?:at|in|on|by|near|before|after|during)[ \t]+(?:[\w’'-]+[ \t]+){0,11}[\w’'-]+"
-    r"|(?:this|that|next)[ \t]+"
-    r"(?:morning|afternoon|evening|night|day)),[ \t]+){1,2}", re.IGNORECASE)
 _LATER_NUMBERED_ADDRESS = re.compile(r"\b(apt|bldg|rm|ste)\.(?=[ \t]+\d)", re.IGNORECASE)
 _LATER_NAME_CONTEXT = re.compile(
     r"\b(?:named(?:[ \t]+[\w’'-]+){1,4}?|painting|sculpture|robot|novel|film|play|book|flashed)"
@@ -3398,13 +3427,14 @@ _LATER_REPORTED_CLAUSE = re.compile(
     r"|(?:will|would)(?:[ \t]+not|n['’]t)?[ \t]+be"
     r"|(?:had|has|have)(?:[ \t]+(?:not|never)|n['’]t)?[ \t]+been|became|becomes?"
     r"|remains?|remained|means?|meant|appears?|appeared|stood[ \t]+for"
-    r"|won(?=[ \t])"
+    r"|(?:won|lost)(?=[ \t])"
     r"|(?:(?:did|does)(?:[ \t]+not|n['’]t)[ \t]+(?:open|close)|open(?:ed|s)|clos(?:ed|es))"
     r"[ \t]+(?:at[ \t]+(?:(?:about|approximately)[ \t]+)?|around[ \t]+|until[ \t]+)"
     r"(?:(?:half[ \t]+past|a[ \t]+quarter[ \t]+(?:past|to))[ \t]+)?"
     r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)"
-    r"|closed[ \t]+(?:last[ \t]+night|yesterday))\b)")
-# One closed-class preposition alternation for both uses below (Rule 15):
+    r"|(?:opened|closed)[ \t]+(?:(?:last|this)[ \t]+(?:morning|afternoon|evening|night|week)"
+    r"|yesterday|today))\b)")
+# One closed-class preposition alternation shared by the reporting rules:
 # a trailing modifier of a reporting tag (`She said 'Run' from the hall.`) and
 # a reference lead (`She sighed across 'Hamlet'.`). Prepositions are a closed
 # grammatical class, so this is a vocabulary of the class, not a tail list:
@@ -3419,6 +3449,11 @@ _LATER_PREPOSITION_ALT = (
     r"outside|over|past|per|since|through|throughout|till|to|toward|towards|"
     r"under|underneath|until|up|upon|with|within|without)"
 )
+_LATER_REPORTING_ADJUNCT = re.compile(
+    r"^(?:(?:outside|inside|upstairs|downstairs|nearby|elsewhere|"
+    rf"{_LATER_PREPOSITION_ALT}[ \t]+(?:[\w’'-]+[ \t]+){{0,11}}[\w’'-]+"
+    r"|(?:this|that|next)[ \t]+"
+    r"(?:morning|afternoon|evening|night|day)),[ \t]+){1,3}", re.IGNORECASE)
 _LATER_REFERENCE_PREPOSITION = re.compile(
     rf"\b{_LATER_PREPOSITION_ALT}\Z", re.IGNORECASE)
 _LATER_NOMINAL_LEAD = re.compile(_CONTINUATION_LONG_SUBJECT, re.IGNORECASE)
@@ -3533,7 +3568,7 @@ _LATER_SPEECH_TAG_SUFFIX = re.compile(
     rf"(?:{_LATER_SPEECH_VERBS}\b|{_LATER_TOLD_TAG}\b)|"
     rf"{_LATER_SPEECH_VERBS}[ \t]+{_LATER_TAG_SUBJECT}\b)", re.IGNORECASE)
 _LATER_ATTRIBUTION_LOCATIVE = re.compile(
-    rf"^[ \t]+(?:at|by|beside|near|inside|outside)[ \t]+"
+    rf"^[ \t]+{_LATER_PREPOSITION_ALT}[ \t]+"
     rf"(?:the|an?|his|her|their)[ \t]+(?:{_TAG_WORD}[ \t]+){{0,2}}{_TAG_WORD}"
     rf"(?:[ \t]+(?:nearest|by|near|beside)[ \t]+the[ \t]+{_TAG_WORD})?"
     rf"(?=[ \t]*(?:[,.!?;。！？]|\Z))", re.IGNORECASE)
@@ -3572,13 +3607,19 @@ _LATER_LONG_INITIALISM = (
 _LATER_KNOWN_LONG_INITIALISM = re.compile(_LATER_LONG_INITIALISM)
 _LATER_REFERENCE_INITIALISM = rf"(?:[A-Za-z]\.){{2,3}}|{_LATER_LONG_INITIALISM}"
 _LATER_REFERENCE_NUMERIC = r"v?\d+(?:\.\d+)+\.?"
-_LATER_REFERENCE_WORD = rf"(?:{_LATER_REFERENCE_INITIALISM}|{_LATER_REFERENCE_NUMERIC}|[\w'’-]+[.．]?)"
+_LATER_NUMBERED_DOCUMENT_LABEL = r"(?:no|vol|rev|iss|ch)"
+_LATER_NUMBERED_DOCUMENT_PREFIX = rf"{_LATER_NUMBERED_DOCUMENT_LABEL}[.．]"
+_LATER_REFERENCE_WORD = (
+    rf"(?:{_LATER_NUMBERED_DOCUMENT_PREFIX}\d+|{_LATER_REFERENCE_INITIALISM}"
+    rf"|{_LATER_REFERENCE_NUMERIC}|[\w'’-]+[.．]?)")
 _LATER_REFERENCE_VERSION = re.compile(
     rf"(?<!\S){_LATER_REFERENCE_NUMERIC}(?=[ \t])", re.IGNORECASE)
-_LATER_NUMBERED_DOCUMENT_LABEL = r"(?:no|vol|rev)"
 _LATER_VERSION_DOCUMENT_LABEL = re.compile(
-    rf"^(?:{_LATER_NUMBERED_DOCUMENT_LABEL}[.．][ \t]+\d+|\d+(?:st|nd|rd|th))[ \t]+",
+    rf"^(?:{_LATER_NUMBERED_DOCUMENT_PREFIX}[ \t]*\d+|\d+(?:st|nd|rd|th))[ \t]+",
     re.IGNORECASE)
+_LATER_NUMBERED_REFERENCE_LEAD = re.compile(
+    rf"^[ \t]+from[ \t]+(?:the|this|that|its)[ \t]+(?:{_LATER_REFERENCE_NUMERIC}[ \t]+)?"
+    rf"{_LATER_NUMBERED_DOCUMENT_PREFIX}(?=[ \t]*\d|[ \t]*\Z)", re.IGNORECASE)
 _LATER_QUOTED_WORD_PREDICATE = re.compile(
     r"^[ \t]+(?:(?:(?:in[ \t]+(?:this|the)[ \t]+(?:sentence|context)"
     r"|(?:usually|often|always|sometimes))[ \t]+"
@@ -3588,10 +3629,11 @@ _LATER_QUOTED_WORD_PREDICATE = re.compile(
     r"(?:is|was|had[ \t]+been|no[ \t]+longer[ \t]+work(?:s|ed)?)\b)",
     re.IGNORECASE)
 _LATER_REFERENCE_PERIOD = re.compile(
-    rf"(?P<ellipsis>[.．]{{2,}})|(?P<ordinal>(?<!\S){_LATER_NUMBERED_DOCUMENT_LABEL})?[.．](?=[ \t])",
+    rf"(?P<ellipsis>[.．]{{2,}})|(?P<ordinal>(?<!\S){_LATER_NUMBERED_DOCUMENT_LABEL})[.．](?=[ \t]*\d)"
+    r"|[.．](?=[ \t])",
     re.IGNORECASE)
 _LATER_NUMBERED_DOCUMENT = re.compile(
-    rf"(?<!\S)({_LATER_NUMBERED_DOCUMENT_LABEL})[.．](?=[ \t]+\d)", re.IGNORECASE)
+    rf"(?<!\S)({_LATER_NUMBERED_DOCUMENT_LABEL})[.．](?=[ \t]*\d)", re.IGNORECASE)
 _LATER_REFERENCE_DOCUMENT = re.compile(
     r"(?:(?P<number>\d+)[ \t]+)?"
     r"(?:(?:campaign|deployment|edition|édition|field|owner['’]s|reference|"
