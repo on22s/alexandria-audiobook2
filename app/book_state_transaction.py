@@ -6504,9 +6504,8 @@ def _published_binding_for_selection_locked(data_dir, state, previous_token, pre
     authoritative.
     """
     from script_selection_binding import (BINDING_NAME, MAX_BINDING_BYTES,
-        is_script_selection_pending, parse_script_binding, check_binding_source,
-        saved_binding_matches, make_script_selection_binding, _validated_script_entries,
-        carry_scope_cut_evidence)
+        is_script_selection_pending, parse_script_binding, make_script_selection_binding,
+        _require_rebind_selection, _read_published_script_for_rebind, carry_scope_cut_evidence)
     from project_scope_files import capture_scope_file
     previous_digest = None
     if is_script_selection_pending(state):
@@ -6525,16 +6524,9 @@ def _published_binding_for_selection_locked(data_dir, state, previous_token, pre
                 data_dir, saved_books_root, previous_path, previous_digest, new_digest)
             if origin is None:
                 return None, previous_digest
-        check_binding_source(raw, previous_token, previous_digest,
-                             source_path=previous_path)
-        script_proof, script_bytes = capture_scope_file(
-            data_dir, 'annotated_script.json', limit=512 * 1024**2, include_bytes=True)
-        if script_bytes is None:
-            return None, previous_digest
-        script_sha256 = hashlib.sha256(script_bytes).hexdigest()
-        if not saved_binding_matches(binding, script_sha256=script_sha256,
-                                     entries=_validated_script_entries(script_bytes)):
-            return None, previous_digest
+        # Recovery guidance checks the same selection and publication proof.
+        _require_rebind_selection(binding, previous_token, previous_path)
+        script_bytes = _read_published_script_for_rebind(data_dir, binding)
         rebound = make_script_selection_binding(new_token, new_digest, script_bytes,
                                                  source_path=new_path)
         rebound = carry_scope_cut_evidence(raw, rebound)
