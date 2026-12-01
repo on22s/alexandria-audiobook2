@@ -16,7 +16,9 @@ from unittest.mock import patch
 import cast_list
 import three_pass_generate as tp
 from generate_script import LLMGenParams
-from llm_request_budget import get_suspect_prompt_tokens
+from llm_request_budget import (get_packed_prompt_token_estimate,
+                                get_prompt_token_estimate,
+                                get_suspect_prompt_tokens)
 
 LATIN = "The quick brown fox jumps over the lazy dog. " * 1000
 CHINESE = ("这是服务器应当如实报告的提示词文本。" * 3000)[:45000]
@@ -34,6 +36,8 @@ PADDED = ("A line of ordinary prose about the harbour and the tide." + " " * 40 
 BLANK_LINES = "\n" * 5000
 SPACE_RUNS = (" " * 80 + "\n") * 600
 INDENTED = (" " * 100 + "word\n") * 100
+ALTERNATING = ("-=-=" * 4 + "\n") * 706  # about 12,000 characters
+ALTERNATING_WINDOW = ("-=-=" * 8 + "\n") * 909  # about 30,000 characters
 
 
 class SuspectPromptTokensTest(unittest.TestCase):
@@ -101,12 +105,50 @@ class SuspectPromptTokensTest(unittest.TestCase):
                     [{"role": "user", "content": prompt}],
                     NS(prompt_tokens=reported)))
 
+    def test_alternating_rules_with_faithful_counts_are_not_suspect(self):
+        # The merge-gate review measured the -=-= rule at about 2.95 times
+        # fewer tokens than the characters/3 estimate (about 8.85 characters
+        # per token). Reporting at one token per 9 characters is honest or
+        # harsher, and must not look truncated in a chunk or a cast window.
+        for label, prompt in (("chunk", ALTERNATING),
+                              ("cast window", ALTERNATING_WINDOW)):
+            with self.subTest(prompt=label, characters=len(prompt)):
+                self.assertIsNone(get_suspect_prompt_tokens(
+                    [{"role": "user", "content": prompt}],
+                    NS(prompt_tokens=len(prompt) // 9)))
+
+    def test_alternating_rules_do_not_hide_a_real_truncation(self):
+        # Packing a decorative rule must not suppress the warning for a report
+        # far below the ordinary prose that follows it.
+        finding = get_suspect_prompt_tokens(
+            [{"role": "user", "content": ALTERNATING + LATIN}],
+            NS(prompt_tokens=100))
+        self.assertIsNotNone(finding)
+        self.assertGreater(finding["prompt_tokens_estimate"], 100)
+
+    def test_packed_run_lower_bounds_keep_ordinary_text(self):
+        # Punctuation pairs pack after four repetitions. Whitespace and
+        # single-character runs keep their eight-character threshold.
+        prose = "The bookkeeper's committee met.\n\nNext paragraph."
+        for text in (prose, "abc###def###ghi###", "abc####def", "abc" + "-=" * 3 + "def",
+                     "abc" + " " * 7 + "def", "go" * 12, "哈哈哈哈",
+                     "咚锵" * 12, "x" * 7):
+            with self.subTest(text=repr(text)):
+                self.assertEqual(get_prompt_token_estimate([{"content": text}]),
+                                 get_packed_prompt_token_estimate([{"content": text}]))
+        for text in ("abc########def", "abc" + "-=" * 4 + "def",
+                     "abc" + " " * 8 + "def", "x" * 8):
+            with self.subTest(text=repr(text)):
+                self.assertLess(get_packed_prompt_token_estimate([{"content": text}]),
+                                get_prompt_token_estimate([{"content": text}]))
+
     def test_subset_cache_tokens_do_not_suppress_a_true_warning(self):
         # 45,000 chars, estimate 15,000: a 5,000 report is about half the
         # prompt, so it must warn. Cached tokens are a subset of prompt_tokens
         # in every OpenAI-compatible shape; adding them would hide the cut.
         for usage in (NS(prompt_tokens=5000, prompt_tokens_details=NS(cached_tokens=4500)),
                       {"prompt_tokens": 5000, "prompt_cache_hit_tokens": 4500},
+                      {"prompt_tokens": 5000, "cached_tokens": 4500},
                       {"prompt_tokens": 5000,
                        "input_tokens_details": {"cached_tokens": 4500}}):
             with self.subTest(usage=usage):
