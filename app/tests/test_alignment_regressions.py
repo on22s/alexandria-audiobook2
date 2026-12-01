@@ -372,8 +372,9 @@ class AlignmentCliRegressionTests(unittest.TestCase):
 
     def test_duplicate_manifest_ids_are_refused_by_both_readers(self):
         # #2553: a manifest id must be unique, including off the spine.
+        with patch.object(sys, 'path', [str(ROOT), *sys.path]):
+            from tools.fuzz import _common as fuzz_common
         from routers.script import extract_epub_text
-        from tools.fuzz import _common as fuzz_common
 
         first = '<item id="b" href="a.xhtml" media-type="application/xhtml+xml"/>'
         alternate = '<item id="b" href="b.html" media-type="application/xhtml+xml"/>'
@@ -418,6 +419,39 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                     alignment.load_epub(str(path))
                 self.assertTrue(fuzz_common.is_expected_load_epub_value_error(
                     loading.exception))
+
+    def test_duplicate_manifest_ids_are_refused_after_ebooklib_xml_recovery(self):
+        chapter = '<item id="b" href="a.xhtml" media-type="application/xhtml+xml"/>'
+        blank_media = '<item id="b" href="b.html" media-type=""/>'
+        members = {'a.xhtml': '<html><body><p>CHAPTER A</p></body></html>',
+                   'b.html': '<html><body><p>CHAPTER B</p></body></html>'}
+        cases = {
+            'extra-opf-element': ('book.opf', lambda xml: xml + b'<extra/>'),
+            'extra-container-element': ('META-INF/container.xml', lambda xml: xml + b'<extra/>'),
+            'repeated-attribute': ('book.opf', lambda xml: xml.replace(
+                b'<dc:title>', b'<dc:title id="t" id="t">')),
+            'shift-jis': ('book.opf', lambda xml: xml.decode().replace(
+                'encoding="utf-8"', 'encoding="shift_jis"').replace(
+                'Synthetic', '合成').encode('shift_jis')),
+        }
+        for name, (member, change) in cases.items():
+            for duplicate in (False, True):
+                with self.subTest(name=name, duplicate=duplicate), \
+                        tempfile.TemporaryDirectory() as tmp:
+                    second = blank_media if duplicate else blank_media.replace('id="b"', 'id="other"')
+                    raw = spine_epub(chapter + second, '<itemref idref="b"/>', members)
+                    path = Path(tmp) / 'book.epub'
+                    with zipfile.ZipFile(io.BytesIO(raw)) as original, \
+                            zipfile.ZipFile(path, 'w') as archive:
+                        for name in original.namelist():
+                            content = original.read(name)
+                            archive.writestr(name, change(content) if name == member else content)
+                    if duplicate:
+                        with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
+                                                    r"Invalid EPUB: duplicate manifest id 'b'"):
+                            alignment.load_epub(str(path))
+                    else:
+                        self.assertEqual('CHAPTER A', ' '.join(alignment.load_epub(str(path)).split()))
 
     def test_unique_manifest_id_control_is_read_by_both_readers(self):
         from routers.script import extract_epub_text
@@ -539,7 +573,10 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as tmp:
                     path = Path(tmp) / 'multi_nav.epub'
                     path.write_bytes(raw)
-                    loaded = alignment.load_epub(str(path))
+                    with patch.object(alignment, '_needs_manifest_properties',
+                                      wraps=alignment._needs_manifest_properties) as check:
+                        loaded = alignment.load_epub(str(path))
+                    check.assert_not_called()
                 extracted, report = extract_epub_text(
                     'synthetic.epub', archive_bytes=raw, include_report=True,
                 )

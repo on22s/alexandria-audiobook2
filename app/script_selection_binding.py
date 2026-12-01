@@ -18,6 +18,11 @@ MAX_SOURCE_BINDING_HOPS = 8
 MAX_SELECTION_STATE_BYTES = 4 * 1024**2
 BINDING_NAME = 'annotated_script.selection_binding.json'
 STALE_SOURCE_MESSAGE = 'Selected source changed during generation; preserving prior output'
+SELECTION_STATE_RESTORE_ADVICE = "Restore the active book's 'state.json' from a matching backup"
+
+
+class MalformedSelectionState(ValueError):
+    """The active selection state was read but did not contain valid JSON state."""
 
 
 class PublicationProof(int):
@@ -161,10 +166,11 @@ def require_unchanged_source(source_path, expected_sha256, *, owning_root=None):
         raise ValueError(STALE_SOURCE_MESSAGE)
 
 
-def _read_selection_state(data_dir, *, required):
+def _read_selection_state(data_dir, *, required, cancel_check=None):
     """Read bounded state; the caller is responsible for operation admission."""
     from project_scope_files import capture_scope_file
-    _, raw = capture_scope_file(data_dir, 'state.json', limit=MAX_SELECTION_STATE_BYTES, include_bytes=True)
+    _, raw = capture_scope_file(data_dir, 'state.json', limit=MAX_SELECTION_STATE_BYTES,
+                                include_bytes=True, cancel_check=cancel_check)
     if raw is None:
         if required:
             raise ValueError('Selected source state is missing')
@@ -173,9 +179,11 @@ def _read_selection_state(data_dir, *, required):
         state = json.loads(raw, object_pairs_hook=_unique_pairs, parse_float=_finite_float,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid state number')))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
-        raise ValueError('Selected source state is invalid') from error
+        raise MalformedSelectionState('Selected source state is invalid') from error
+    except ValueError as error:
+        raise MalformedSelectionState(str(error)) from error
     if not isinstance(state, dict):
-        raise ValueError('Selected source state is invalid')
+        raise MalformedSelectionState('Selected source state is invalid')
     return state
 
 
@@ -512,25 +520,16 @@ def resolve_saved_book_reattachment(
         require_terminal_file=False, cancel_check=cancel_check)
 
 
-def get_active_saved_script_digest(data_dir, saved_script_path, *, required=False,
+def _read_active_selection_binding(data_dir, saved_script_path, *, required=False,
                                    cancel_check=None):
-    """The digest the active binding recorded for a loaded saved script.
+    """Read the root binding that owns a loaded saved script.
 
-    The upload route compares a saved chain's hop 0 against the active
-    binding's ``source_sha256`` (the saved script bytes the book was loaded
-    from), not against the script's current bytes. The recovery text asks this
-    same function, so the digest gate it applies can never accept a re-upload
-    that gate would refuse (Rule 15).
-
-    This helper covers only that active-path/hop-0 digest comparison. The
-    upload route also checks the book token and the published Editor script;
-    those remaining gates stay the route's own and are not mirrored here. A
-    binding that names a different path is refused rather than treated as
-    absent, because the upload route refuses that selection too.
-
-    Returns None when there is no active binding and ``required`` is false.
-    A missing binding with ``required`` set, an unreadable one, or a
-    mismatching target raises ``SavedSourceResolutionError``.
+    The path digest is checked here because every caller must agree with the
+    upload route on which saved script the active binding names. Identity
+    checks stay with the callers: ``get_active_saved_script_digest`` reads the
+    recorded source digest only, while ``get_active_reattachment_digest`` also
+    checks the book token and published Editor script the route requires
+    before it rebinds.
     """
     if not isinstance(saved_script_path, str) or not saved_script_path:
         raise SavedSourceResolutionError('damaged_binding', 'Loaded saved script path is invalid.')
@@ -558,7 +557,101 @@ def get_active_saved_script_digest(data_dir, saved_script_path, *, required=Fals
                for spelling in spellings):
         raise SavedSourceResolutionError(
             'damaged_binding', 'Active script binding does not match the loaded saved script.')
+    return binding
+
+
+def get_active_saved_script_digest(data_dir, saved_script_path, *, required=False,
+                                   cancel_check=None):
+    """The digest the active binding recorded for a loaded saved script.
+
+    The upload route compares a saved chain's hop 0 against the active
+    binding's ``source_sha256`` (the saved script bytes the book was loaded
+    from), not against the script's current bytes.
+
+    This helper covers only that active-path/hop-0 digest comparison. Use
+    ``get_active_reattachment_digest`` when the caller needs the upload
+    route's full decision, including the book token and the published Editor
+    script. A binding that names a different path is refused rather than
+    treated as absent, because the upload route refuses that selection too.
+
+    Returns None when there is no active binding and ``required`` is false.
+    A missing binding with ``required`` set, an unreadable one, or a
+    mismatching target raises ``SavedSourceResolutionError``.
+    """
+    binding = _read_active_selection_binding(
+        data_dir, saved_script_path, required=required, cancel_check=cancel_check)
+    return None if binding is None else binding['source_sha256']
+
+
+def get_active_reattachment_digest(data_dir, saved_script_path, *, cancel_check=None):
+    """Verify the active selection and script before offering saved-book reattachment.
+
+    The upload route checks these same active-book requirements under its
+    publication locks. The returned digest still needs to match the saved
+    chain's hop-0 script, as the route requires. Every read is bounded and
+    accepts the caller's cancellation check.
+    """
+    from book_state_transaction import get_book_operation_token
+
+    try:
+        state = _read_selection_state(data_dir, required=True, cancel_check=cancel_check)
+    except (OSError, ValueError) as error:
+        raise SavedSourceResolutionError(
+            'unverifiable_state', 'Active selection state cannot be verified.') from error
+    if is_script_selection_pending(state):
+        raise SavedSourceResolutionError(
+            'pending_selection', 'Active selection has no published script yet.')
+
+    binding = _read_active_selection_binding(
+        data_dir, saved_script_path, required=True, cancel_check=cancel_check)
+    _require_rebind_selection(
+        binding, get_book_operation_token(data_dir, state=state), state.get('input_file_path'))
+    try:
+        _read_published_script_for_rebind(data_dir, binding, cancel_check=cancel_check)
+    except OSError as error:
+        raise SavedSourceResolutionError(
+            'damaged_script', 'Active published script cannot be read.') from error
     return binding['source_sha256']
+
+
+def _require_rebind_selection(binding, book_token, source_path):
+    """Check that the active binding still owns the exact selection."""
+    if binding['book_token'] != book_token:
+        raise SavedSourceResolutionError(
+            'changed_token', 'Active script binding names a different book generation.')
+    if binding['source_path_sha256'] != _path_digest(source_path):
+        raise SavedSourceResolutionError(
+            'damaged_binding', 'Active script binding does not match the selected source.')
+
+
+def _read_published_script_for_rebind(data_dir, binding, *, cancel_check=None):
+    """Read the exact script bytes an active binding certifies for reattachment.
+
+    Validation refusals have a reason for recovery guidance. I/O failures
+    propagate so the upload route can abort before publishing a selection.
+    """
+    from project_scope_files import MAX_SCRIPT_BYTES, capture_scope_file
+
+    try:
+        proof, raw = capture_scope_file(
+            data_dir, 'annotated_script.json', limit=MAX_SCRIPT_BYTES,
+            include_bytes=True, cancel_check=cancel_check)
+    except ValueError as error:
+        raise SavedSourceResolutionError(
+            'damaged_script', 'Active published script cannot be read.') from error
+    if raw is None:
+        raise SavedSourceResolutionError(
+            'missing_script', 'Active published script is missing.')
+    try:
+        entries = _validated_script_entries(raw)
+        matches = saved_binding_matches(binding, script_sha256=proof['sha256'], entries=entries)
+    except (ValueError, RecursionError) as error:
+        raise SavedSourceResolutionError(
+            'damaged_script', 'Active published script is malformed.') from error
+    if not matches:
+        raise SavedSourceResolutionError(
+            'changed_script', 'Active script differs from its published binding.')
+    return raw
 
 
 def _validated_script_entries(script_bytes, *, require_entries=True):
