@@ -39,7 +39,7 @@
             'llm-transport': {what: 'Send requests to the server above, or Manual: each request appears on the Script tab for you to answer elsewhere and paste back. The reply is checked exactly as a model’s would be.'},
             'llm-on-this-gpu': {what: 'Whether the LLM shares this machine’s GPU with audio generation. If not, script work can run while audio renders instead of waiting for the card. Auto treats a local address as yes and a remote one as no.'},
             'llm-reasoning-effort': {what: 'Sent as reasoning_effort on every request from this profile, for models that think before answering. Server default leaves it unset.', recommend: 'medium on a base model when time allows: minor-character attribution rose 57 → 63% at about 3× the time.', source: 'RECIPES.md → Prompt (reasoning on the base model)'},
-            'llm-provider-extra-body': {what: 'Extra JSON fields merged into every request body, for provider-specific options. Output-size fields here are still capped by the task limits.'},
+            'llm-provider-extra-body': {what: 'Extra JSON fields merged into every request body, for provider-specific options. A sampling value the task sets (temperature, top_p, penalties) wins over this body; keys the task leaves unset fall back to it. Output-size fields here are still capped by the task limits.'},
             'llm-failover': {what: 'If this profile gives up (retries exhausted or a content-policy refusal), the rest of the run switches to the other profile. You are asked to confirm first when that would use a billed endpoint.'},
             'llm-ssh': {what: 'SSH host alias for the remote machine. Only the Optimize button uses it, to reconfigure a remote LM Studio.'},
 
