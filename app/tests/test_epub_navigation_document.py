@@ -33,7 +33,8 @@ def navigation_epub(*, version='3.0', nav_in_spine=True, nav_linear=None,
                     chapter_in_spine=True, cover=False, omit_nav_member=False,
                     empty_body=False, ncx_declaration='<?xml version="1.0"?>',
                     nav_media_type='application/xhtml+xml',
-                    chapter_media_type='application/xhtml+xml'):
+                    chapter_media_type='application/xhtml+xml',
+                    title='Synthetic', author=None):
     """Synthetic EPUB whose navigation document links to two chapters."""
     if nav_body is None:
         nav_body = ('<html xmlns="http://www.w3.org/1999/xhtml" '
@@ -62,9 +63,11 @@ def navigation_epub(*, version='3.0', nav_in_spine=True, nav_linear=None,
         spine += f'<itemref idref="nav"{linear}/>'
     if chapter_in_spine:
         spine += '<itemref idref="one"/><itemref idref="two"/>'
+    creator = f'<dc:creator>{author}</dc:creator>' if author else ''
     package = ('<package xmlns="http://www.idpf.org/2007/opf" version="%s" unique-identifier="uid">'
                '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
-               '<dc:identifier id="uid">urn:test:2327</dc:identifier><dc:title>Synthetic</dc:title>'
+               f'<dc:identifier id="uid">urn:test:2327</dc:identifier><dc:title>{title}</dc:title>'
+               f'{creator}'
                '<dc:language>en</dc:language></metadata>'
                '<manifest>%s</manifest><spine%s>%s</spine></package>'
                % (version, manifest, spine_attributes, spine))

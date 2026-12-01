@@ -17,6 +17,38 @@ from export_staging import MARKER, create_export_staging, reclaim_export_staging
 from windows_export_staging_retirement import DIRECTORY, reclaim_windows_retired_slots
 
 
+def _owned_receipt_reader(api, read, denied, on_denied=None, last_error=None):
+    """Read a receipt only after locking a published one with share mode zero.
+
+    The lock makes the following ordinary read fail with a real Windows
+    sharing violation. Never probe with Path.exists() first: that probe and
+    the ordinary read are separate operations, so the supervisor can publish
+    the receipt between them and the read then consumes it without exercising
+    the denial. FileNotFoundError means "not published yet"; the owner retry
+    loop already treats it as such.
+    """
+    def reader(path):
+        if denied:
+            return read(path)
+        handle = api.CreateFileW(str(path), 0x80000000, 0, None, 3, 0x80, None)
+        if handle == ctypes.c_void_p(-1).value:
+            error = ctypes.get_last_error() if last_error is None else last_error()
+            if error in (2, 3):  # ERROR_FILE_NOT_FOUND / ERROR_PATH_NOT_FOUND
+                raise FileNotFoundError(error, 'owner receipt is not published')
+            raise ctypes.WinError(error)
+        try:
+            return read(path)
+        except PermissionError:
+            if on_denied is not None:
+                on_denied()
+            denied.append(True)
+            raise
+        finally:
+            if not api.CloseHandle(handle):
+                raise OSError('could not release the owner receipt lock')
+    return reader
+
+
 class NativeWindowsOwnerTests(unittest.TestCase):
     def check_detached_child(self, close_pipe):
         api = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -186,24 +218,14 @@ while not pathlib.Path(sys.argv[4]).exists():
             process = launch(*args, **kwargs)
             spawned.append(process)
             return process
-        def read_with_sharing_denial(path):
-            if denied or not path.exists():
-                return original(path)
-            handle = api.CreateFileW(str(path),0x80000000,0,None,3,0x80,None)
-            if handle == ctypes.c_void_p(-1).value:
-                raise ctypes.WinError(ctypes.get_last_error())
-            try:
-                return original(path)
-            except PermissionError:
-                deadline = time.monotonic() + 5
-                while spawned[0].poll() is None:
-                    if time.monotonic() >= deadline:
-                        self.fail('fast supervisor did not exit while its valid receipt was locked')
-                    time.sleep(.01)
-                denied.append(True)
-                raise
-            finally:
-                self.assertTrue(api.CloseHandle(handle))
+        def wait_for_supervisor_exit():
+            deadline = time.monotonic() + 5
+            while spawned[0].poll() is None:
+                if time.monotonic() >= deadline:
+                    self.fail('fast supervisor did not exit while its valid receipt was locked')
+                time.sleep(.01)
+        read_with_sharing_denial = _owned_receipt_reader(
+            api, original, denied, wait_for_supervisor_exit)
         with patch.object(owner,'read_windows_owner_message',side_effect=read_with_sharing_denial), \
              patch.object(owner, '_popen_owned_python', side_effect=capture_supervisor):
             process = start_windows_owned_subprocess([sys.executable, '-c', command])

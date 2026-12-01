@@ -3005,7 +3005,7 @@ def extract_metadata_for_naming(source_path: str) -> tuple[Optional[str], Option
     if not getattr(alignment, "EPUB_AVAILABLE", False):
         return None, None
     try:
-        book = alignment.epub.read_epub(source_path, options={"ignore_ncx": True})
+        book = alignment.read_epub_book(source_path, options={"ignore_ncx": True})
         title_md = book.get_metadata("DC", "title")
         author_md = book.get_metadata("DC", "creator")
         title = title_md[0][0] if title_md else None

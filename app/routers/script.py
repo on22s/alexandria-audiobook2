@@ -113,6 +113,7 @@ from alexandria_alignment import (
     EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
+    validate_epub_manifest_ids,
     html_hidden_handling_applies,
     is_well_formed_xml,
     validate_epub_archive,
@@ -687,7 +688,7 @@ class _HTMLTextExtractor(HTMLParser):
 
     @staticmethod
     def _is_scene_break_ornament(text):
-        """Whether the paragraph is the book's own scene-break rendering.
+        """Whether the text is the book's own scene-break rendering.
 
         The speech splitter folds ornaments to a pause marker even when
         punctuation surrounds them. Require a marker and no words or numbers
@@ -695,6 +696,28 @@ class _HTMLTextExtractor(HTMLParser):
         """
         folded = get_scene_break_text(text or '')
         return SCENE_BREAK_MARKER in folded and is_nonverbal_text(folded)
+
+    @classmethod
+    def _has_trailing_scene_break_ornament(cls, text):
+        """Whether a paragraph ends with a printed ornament next to a rule.
+
+        A soft break can put prose and an ornament in one paragraph:
+
+            <p>Prose.<br/>* * *</p>
+
+        ``_is_scene_break_ornament`` sees the prose and says no, so a rule
+        beside that paragraph keeps its marker and the ornament adds a second
+        pause (#2521). The ornament line itself is still the printed divider;
+        the rule is redundant only when it follows that ornament without
+        intervening prose.
+        """
+        lines = [line for line in (text or '').splitlines() if line.strip()]
+        for line in reversed(lines):
+            if not is_nonverbal_text(line):
+                break
+            if cls._is_scene_break_ornament(line):
+                return True
+        return False
 
     def _start_scene_break(self):
         """Register an eligible <hr/> as a pending scene-break placeholder.
@@ -713,8 +736,9 @@ class _HTMLTextExtractor(HTMLParser):
         # A rule with nothing before it has no audio anchor to pause at.
         if not self._saw_text or self._last_text_was_heading:
             return
-        # The book printed its own scene-break rendering immediately above.
-        if self._is_scene_break_ornament(self._paragraph_tail):
+        # The book printed its own scene-break rendering at the paragraph edge
+        # immediately above.
+        if self._has_trailing_scene_break_ornament(self._paragraph_tail):
             return
         # A kept marker already pauses before the silent ornament glyphs
         # between it and this rule; a second pause there would read as a long
@@ -752,12 +776,13 @@ class _HTMLTextExtractor(HTMLParser):
         if self._pending_scene_break is None:
             return
         if self._scene_break_word_seen:
-            # Real story text follows the rule: this is a scene break.
+            # Keep the marker before prose, even when a leading ornament is
+            # folded into the following script entry. Speech preparation
+            # coalesces adjacent breaks at the previous speakable part.
             self._keep_pending_scene_break()
             return
         if self._is_scene_break_ornament(self._scene_break_following_text):
-            # The book prints its own scene-break rendering: that paragraph
-            # already pauses, so a marker here would be a second one.
+            # The following block is entirely a printed ornament.
             self._drop_pending_scene_break()
             return
         if self._scene_break_text_seen:
@@ -807,11 +832,20 @@ class _HTMLTextExtractor(HTMLParser):
 
     def _append_text(self, data):
         if self._pending_newline and self.parts:
-            self.parts.append('\n' * self._pending_newline)
+            newlines = '\n' * self._pending_newline
+            self.parts.append(newlines)
             if self._pending_newline >= 2:
                 # A blank line is the paragraph boundary trailing text is
                 # measured against.
                 self._paragraph_tail = ''
+            else:
+                # A soft break is a line boundary, not a paragraph boundary.
+                # Keep it in the structural text so an ornament on its own
+                # line is still recognised beside a rule (#2521).
+                self._paragraph_tail = (self._paragraph_tail + newlines)[-400:]
+                if self._pending_scene_break is not None:
+                    self._scene_break_following_text = (
+                        self._scene_break_following_text + newlines)[-400:]
         self._pending_newline = 0
         self.parts.append(data)
         if data.strip():
@@ -1117,18 +1151,15 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
         try:
             # archive admitted by validate_epub_archive.
             root = parse_epub_xml(zf.read(nav_member), nav_member)
-        except EpubMarkupRefusal:
+        except (EpubMarkupRefusal, KeyError, ET.ParseError,
+                EpubXmlEncodingError):
             # Navigation is advisory, in the spine or out of it (#2461's rule;
             # review gate 2 MEDIUM-1). Every narrator skips a navigation
             # document, so a nav member the shared decode refuses (a NUL,
-            # truncated BOM-less UTF-16 or UTF-32) loses only the table of
+            # truncated BOM-less UTF-16 or UTF-32), or one whose encoding
+            # declaration is unprocessable (#2370), loses only the table of
             # contents, exactly as origin/main lost it for the malformed
             # documents it could not parse.
-            decisions.append((nav_member, 'missing_or_malformed_navigation'))
-            continue
-        except (KeyError, ET.ParseError, EpubXmlEncodingError):
-            # An unprocessable encoding declaration is malformed navigation
-            # (#2370), not an unhandled import failure.
             decisions.append((nav_member, 'missing_or_malformed_navigation'))
             continue
         for nav in root.iter():
@@ -1200,13 +1231,11 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
     try:
         # archive admitted by validate_epub_archive.
         root = parse_epub_xml(zf.read(ncx_member), ncx_member)
-    except EpubMarkupRefusal:
+    except (EpubMarkupRefusal, KeyError, ET.ParseError, EpubXmlEncodingError):
         # Advisory navigation, exactly as for the EPUB 3 nav above: an NCX is
         # navigation in the spine or out of it, never a text chapter (review
-        # gate 2 MEDIUM-1).
-        return [], [(ncx_member, 'missing_or_malformed_navigation')]
-    except (KeyError, ET.ParseError, EpubXmlEncodingError):
-        # An unprocessable encoding declaration is malformed navigation (#2370).
+        # gate 2 MEDIUM-1), and an unprocessable encoding declaration is
+        # malformed navigation, not an import failure (#2370).
         return [], [(ncx_member, 'missing_or_malformed_navigation')]
     entries = []
     for nav_point in root.iter():
@@ -1385,10 +1414,16 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         # Detect OPF namespace (varies between EPUB 2 and 3)
         opf_ns = opf.tag.split('}')[0] + '}' if '}' in opf.tag else ''
 
-        # Build manifest, resolving hrefs relative to the OPF file.
+        # Build manifest from the package's direct manifest children. EbookLib
+        # reads the same set, so an OPF-namespaced element elsewhere (metadata,
+        # for example) cannot supply a spine item or navigation properties.
         manifest = {}
         manifest_item_ids = set()
-        for item in opf.findall(f'.//{opf_ns}item'):
+        manifest_element = opf.find(f'{opf_ns}manifest')
+        manifest_items = (manifest_element.findall(f'{opf_ns}item')
+                          if manifest_element is not None else ())
+        validate_epub_manifest_ids(item.get('id') for item in manifest_items)
+        for item in manifest_items:
             item_id = item.get('id')
             href = item.get('href')
             if not item_id:
