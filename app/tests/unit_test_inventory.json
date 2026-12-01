@@ -14020,6 +14020,7 @@
     , "tests.test_reset_book_artifacts.ResetBookArtifactTests.test_protected_aliases_are_skipped_without_touching_their_targets"
     , "tests.test_reset_book_artifacts.ResetBookArtifactTests.test_reset_serializes_checkpoint_removal_with_a_standalone_writer"
     , "tests.test_reset_book_artifacts.ResetBookArtifactTests.test_shard_failure_keeps_header_and_retry_cannot_false_complete"
+    , "tests.test_reset_book_artifacts.ResetBookArtifactTests.test_unrelated_caller_data_root_survives_both_layouts"
   ]
   , "test_residency_diagnostics": [
     "tests.test_residency_diagnostics.ResidencyDiagnosticsTests.test_actual_http_report_keeps_uninitialized_engine_unloaded"
