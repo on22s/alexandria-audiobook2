@@ -1310,6 +1310,37 @@ class InchMarkTests(unittest.TestCase):
                     [source[start:end] for start, end in
                      spoken_spans(source, "paired_quotes")])
 
+    def test_speech_regions_match_the_source_map_with_whitespace_inside_the_quote(self):
+        # #2470: whitespace just inside a delimiter is not speakable text.
+        # The analyzer already dropped it; the source map kept it, so the two
+        # surfaces disagreed. Trailing and leading controls both stay in step.
+        from dialogue_spans import spoken_spans
+        cases = [
+            ('„Es ist 6“ breit. “', ['Es ist 6“ breit.'], False),
+            ('„Es ist 6“ breit.\t“', ['Es ist 6“ breit.'], False),
+            ('„Es ist 6 “ breit.', ['Es ist 6'], False),
+            ('„ Es ist 6“ breit.', ['Es ist 6'], False),
+            ('„Guten Tag “ sagte er.', ['Guten Tag'], True),
+        ]
+        for source, expected, gate_passes in cases:
+            with self.subTest(source=source):
+                analysis = analyze_outer_quote_regions(source)
+                self.assertEqual(
+                    expected,
+                    [row["text"] for row in analysis["regions"]
+                     if row["type"] == "SPOKEN"])
+                self.assertEqual(
+                    expected,
+                    [source[start:end] for start, end in
+                     spoken_spans(source, "paired_quotes")])
+                if gate_passes:
+                    # The digit-adjacent `“` in the inch cases is a delimiter
+                    # to the gate by design (its documented limit), so only a
+                    # plain speech checks the direct gate path here.
+                    self.assertTrue(validate_segment_quality(
+                        source, analysis["regions"],
+                        quote_analysis=analysis)["passed"])
+
     def test_an_opener_glued_after_a_dash_keeps_todays_close(self):
         self.assertEqual(
             [("SPOKEN", "I counted 5"),

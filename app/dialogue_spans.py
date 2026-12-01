@@ -1819,6 +1819,23 @@ def _has_non_inch_high_mark(text, start, end, inches):
     return False
 
 
+def _content_span(text, start, end):
+    """Trim whitespace just inside a quote pair from `[start, end)` (#2470).
+
+    `analyze_outer_quote_regions` emits speakable text without the whitespace
+    that sits just inside a delimiter, so a span that kept it disagreed with
+    the analyzer's region text for the same words. Trimming here keeps the
+    span surface (`spoken_spans`) and the region surface aligned; offsets for
+    every pair without edge whitespace are unchanged.
+    """
+    content = text[start:end]
+    stripped = content.strip()
+    if not stripped:
+        return (start, start)
+    leading = len(content) - len(content.lstrip())
+    return (start + leading, start + leading + len(stripped))
+
+
 def _paired_spans(text):
     spans = []
     german_ranges = []
@@ -2533,12 +2550,17 @@ def _dash_line_spans(text, convention=None, weak_dash=None):
     ]
 
 
-def spoken_spans(text, convention=None, weak_dash=None):
+def spoken_spans(text, convention=None, weak_dash=None, *, strip_edges=True):
     """-> sorted, non-overlapping (start, end) offsets of spoken text.
 
     `weak_dash` is the whole-book `--` decision for a chunk that cannot see
     its book (`mark_entries`, `split_into_chunk_records` pass it); when unset,
     `iter_dash_lines` asks `text` itself.
+
+    `strip_edges=False` keeps the raw pair bounds, including the whitespace
+    just inside a delimiter. Callers that protect a quotation from a cut or
+    prove a source pair need those bounds; the default is the speakable text
+    `analyze_outer_quote_regions` emits (#2470).
     """
     if convention is None:
         convention = detect_convention(text)
@@ -2560,6 +2582,18 @@ def spoken_spans(text, convention=None, weak_dash=None):
             merged[-1] = (merged[-1][0], max(merged[-1][1], end))
         else:
             merged.append((start, end))
+    if convention == "paired_quotes" and strip_edges:
+        # Speakable spans omit the whitespace just inside a delimiter, the
+        # same characters `analyze_outer_quote_regions` leaves out of its
+        # region text (#2470). Trim AFTER the merge so an overlap the raw
+        # pair bounds already joined is not split into two spans; callers
+        # that need the raw bounds pass `strip_edges=False`.
+        trimmed = []
+        for start, end in merged:
+            start, end = _content_span(text, start, end)
+            if start < end:  # a whitespace-only body has no words to speak
+                trimmed.append((start, end))
+        merged = trimmed
     return merged
 
 
@@ -3083,7 +3117,9 @@ def speaker_labels(text, minimum_repeats=3, speaker_names=()):
 
 def uses_speaker_labels(text, threshold=0.3, speaker_names=()):
     """Does this book print the speaker before the line, as a rule?"""
-    spans = spoken_spans(text)
+    # Keep the label threshold based on the same set of detected pairs,
+    # including pairs whose bodies contain only whitespace.
+    spans = spoken_spans(text, strip_edges=False)
     if not spans:
         return False
     labelled = speaker_labels(text, speaker_names=speaker_names)
