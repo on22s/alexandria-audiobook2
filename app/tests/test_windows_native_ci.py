@@ -2,6 +2,7 @@
 import ast
 import builtins
 import contextlib
+import ctypes
 import fnmatch
 import hashlib
 import importlib.util
@@ -4829,6 +4830,57 @@ class NativeWindowsCiTests(unittest.TestCase):
         self.assertIn('run: python -m unittest tests.test_export_staging -v', workflow)
         self.assertIn('PYTHONPATH: .', workflow)
         self.assertFalse((SCRIPT.parent / 'test_windows_owner_native.py').exists())
+
+    def test_receipt_denial_fixture_locks_a_receipt_published_after_a_missing_observation(self):
+        from tests import native_windows_owner_checks as native
+
+        class Kernel:
+            def __init__(self):
+                self.published = False
+                self.locked = False
+                self.opens = 0
+
+            def CreateFileW(self, path, access, share, security, disposition, flags, template):
+                self.opens += 1
+                if not self.published:
+                    return ctypes.c_void_p(-1).value
+                self.locked = True
+                return 0x1234
+
+            def CloseHandle(self, handle):
+                self.locked = False
+                return 1
+
+        kernel = Kernel()
+        reads = []
+
+        def read(path):
+            reads.append(kernel.locked)
+            if kernel.locked:
+                raise PermissionError(13, 'sharing violation')
+            return {'started': 1234}
+
+        denied, waits = [], []
+        reader = native._owned_receipt_reader(
+            kernel, read, denied, lambda: waits.append(True), last_error=lambda: 2)
+        receipt = Path('worker.json')
+        # An unpublished receipt must be reported as absent, not read.
+        with self.assertRaises(FileNotFoundError):
+            reader(receipt)
+        self.assertEqual(1, kernel.opens)
+        self.assertEqual([], reads)
+        # Publish immediately after the missing observation: the next attempt
+        # still locks first, so the ordinary read is denied rather than
+        # consuming the receipt and hiding the interleaving.
+        kernel.published = True
+        with self.assertRaises(PermissionError):
+            reader(receipt)
+        self.assertEqual([True], reads)
+        self.assertEqual([True], waits)
+        self.assertEqual([True], denied)
+        # Once the denial is recorded the retry reads normally.
+        self.assertEqual({'started': 1234}, reader(receipt))
+        self.assertEqual([True, False], reads)
 
     def test_wrong_host_is_refused_instead_of_printing_a_successful_skipped_suite(self):
         result = subprocess.run([sys.executable, str(SCRIPT)],
