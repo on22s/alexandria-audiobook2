@@ -3775,14 +3775,20 @@ _LATER_QUOTED_VARIANTS = (
 _LATER_PREDICATE_ADVERB = (
     rf"(?:already|just|yet|still|ever|never|not|even|only|also|very|soon|later|now|tomorrow|again|today|tonight|"
     rf"at[ \t]+last|{_TAG_ADVERB})")
-_LATER_MODAL_AUXILIARY = (
-    r"(?:(?:will|would|may|might|can|could|must|should|shall)(?:n['’]t)?|(?:ca|wo|sha)n['’]t)")
+_LATER_MODAL_WORD = r"(?:will|would|may|might|can|could|must|should|shall)"
+_LATER_MODAL_AUXILIARY = rf"(?:{_LATER_MODAL_WORD}(?:n['’]t)?|(?:ca|wo|sha)n['’]t)"
+_LATER_OUGHT_TO = r"ought(?:n['’]t|[ \t]+not)?[ \t]+to"
+_LATER_AUXILIARY_MODIFIERS = rf"[ \t]+(?:{_LATER_PREDICATE_ADVERB}[ \t]+){{0,3}}"
+_LATER_PERFECT_BE = rf"have{_LATER_AUXILIARY_MODIFIERS}been"
+_LATER_MODAL_BE = (
+    rf"(?:{_LATER_MODAL_AUXILIARY}|{_LATER_OUGHT_TO}){_LATER_AUXILIARY_MODIFIERS}"
+    rf"(?:be|{_LATER_PERFECT_BE})")
+_LATER_PROSE_COPULA = rf"(?:is|was|were|are|{_LATER_MODAL_BE})"
 _LATER_OPEN_CLOSE_VERB = (
     r"(?:open(?:ed|s)|reopen(?:ed|s)|clos(?:ed|es)"
     r"|(?:(?:will|can|could|may|might|must|should|would|did|does)(?:[ \t]+not|n['’]t)?|won['’]t)"
     rf"[ \t]+(?:{_LATER_PREDICATE_ADVERB}[ \t]+){{0,3}}(?:open|reopen|close)"
-    rf"|(?:{_LATER_MODAL_AUXILIARY}[ \t]+(?:{_LATER_PREDICATE_ADVERB}[ \t]+){{0,3}}be|is|was|were|are)[ \t]+"
-    rf"(?:{_LATER_PREDICATE_ADVERB}[ \t]+){{0,3}}(?:reopen|open|clos)ing"
+    rf"|{_LATER_PROSE_COPULA}{_LATER_AUXILIARY_MODIFIERS}(?:reopen|open|clos)ing"
     r"|(?:is|was|were|are)[ \t]+(?:due|scheduled)[ \t]+to[ \t]+(?:open|reopen|close))")
 _LATER_SCHEDULE_VERB = (
     rf"{_LATER_OPEN_CLOSE_VERB}(?:[ \t]+(?:its|their)[ \t]+doors)?(?:[ \t]+to[ \t]+the[ \t]+public)?")
@@ -3812,18 +3818,18 @@ _LATER_CALENDAR_DATE = (
 _LATER_DURATION_COUNT = (
     rf"(?:an?|{_LATER_TIME_NUMBER}(?:[ \t]+and[ \t]+a[ \t]+half)?|half[ \t]+an?)")
 _LATER_MISS_AWARD_TAIL = r"[ \t]+out[ \t]+on"
-_LATER_AWARD_MODIFIERS = rf"[ \t]+(?:{_LATER_PREDICATE_ADVERB}[ \t]+){{0,3}}"
 _LATER_AWARD_PARTICIPLE = rf"(?:won|received|lost|earned|garnered|missed{_LATER_MISS_AWARD_TAIL})"
 _LATER_AWARD_VERB = (
     r"(?:wins?|receiv(?:ed|es?)|earn(?:ed|s)?|garner(?:ed|s)?"
     rf"|miss(?:ed|es)?{_LATER_MISS_AWARD_TAIL}"
-    r"|(?:(?:did|does|will|would|may|might|can|could|should|shall|must)(?:[ \t]+not|n['’]t)?"
-    r"|ought(?:n['’]t|[ \t]+not)?[ \t]+to)"
-    rf"{_LATER_AWARD_MODIFIERS}(?:win|receive|lose|earn|garner|miss{_LATER_MISS_AWARD_TAIL}"
-    rf"|have{_LATER_AWARD_MODIFIERS}{_LATER_AWARD_PARTICIPLE})"
-    rf"|(?:had|has|have)(?:n['’]t)?{_LATER_AWARD_MODIFIERS}{_LATER_AWARD_PARTICIPLE})")
+    rf"|(?:(?:did|does)(?:n['’]t)?|{_LATER_MODAL_AUXILIARY}|{_LATER_OUGHT_TO})"
+    rf"{_LATER_AUXILIARY_MODIFIERS}(?:win|receive|lose|earn|garner|miss{_LATER_MISS_AWARD_TAIL}"
+    rf"|have{_LATER_AUXILIARY_MODIFIERS}{_LATER_AWARD_PARTICIPLE})"
+    rf"|(?:had|has|have)(?:n['’]t)?{_LATER_AUXILIARY_MODIFIERS}{_LATER_AWARD_PARTICIPLE}"
+    rf"|{_LATER_PROSE_COPULA}{_LATER_AUXILIARY_MODIFIERS}"
+    rf"(?:nominated[ \t]+for|winning|receiving|losing|earning|garnering|missing{_LATER_MISS_AWARD_TAIL}))")
 _LATER_PARENTHETICAL_ABBREVIATION = (
-    rf"\b(?:(?i:{_TAG_DOTTED_TITLE})|(?:Prof|Sen|St|Rev)\.(?=[ \t]+(?:[A-Z]|\d)))")
+    rf"\b(?:(?i:{_TAG_DOTTED_TITLE})|(?:Prof|Sen|St|Capt|Rev)\.(?=[ \t]+(?:{_LATER_NAME_START}|\d)))")
 _LATER_PREDICATE_MODIFIERS = (
     rf"(?:\((?=[^()]{{1,55}}\))(?:{_LATER_PARENTHETICAL_ABBREVIATION}|[^().!?])+\)[ \t]+)?"
     r"(?:(?:first|then|later|initially|eventually|previously|"
@@ -3883,15 +3889,17 @@ _LATER_DEGREE_ALT = (
     r"extremely|really|awfully|terribly|fairly|pretty)"
 )
 _LATER_ADJUNCT_NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)*[a-z]?"
+_LATER_FIGURE_ID = r"[a-z]?\d+(?:[.:]\d+)*[a-z]?"
 _LATER_ADJUNCT_LABEL = r"\([a-z\d]{1,3}(?:[-‐‑–—][a-z\d]{1,3})?\)"
-_LATER_ADJUNCT_ENDPOINT = rf"{_LATER_ADJUNCT_NUMBER}(?:[ \t]*{_LATER_ADJUNCT_LABEL}){{0,2}}"
+_LATER_ADJUNCT_ENDPOINT = (
+    rf"(?:{_LATER_ADJUNCT_NUMBER}|{_LATER_FIGURE_ID})(?:[ \t]*{_LATER_ADJUNCT_LABEL}){{0,2}}")
 _LATER_ADJUNCT_UNIT_SUFFIX = (
     r"(?-i:uphill|downhill|further|farther|away|(?:north|south)(?:east|west)?|east|west|along|of)\b")
 _LATER_ADJUNCT_WORD = (
     rf"(?:(?-i:(?:[A-Z]\.){{2,6}})|[ap]\.m\.|{_TAG_DOTTED_TITLE}"
     rf"|(?-i:[A-Z](?:[a-z]{{1,5}}|[A-Z]{{1,5}})\.(?=[ \t]+{_LATER_NAME_START}))"
     r"|(?:apt|bldg|rm|ste)\.(?=[ \t]+(?:no\.[ \t]+)?\d)"
-    r"|(?:figs?|no|pp?|sec|refs?)\.(?=[ \t]+\d)|§(?=[ \t]+\d)"
+    rf"|figs?\.(?=[ \t]+{_LATER_FIGURE_ID}\b)|(?:no|pp?|sec|refs?)\.(?=[ \t]+\d)|§(?=[ \t]+\d)"
     r"|(?:km|m|mi|ft|in|cm|mm|kg|lbs?|oz|min|sec|hr)\."
     rf"(?=[ \t]*,|[ \t]+{_LATER_ADJUNCT_UNIT_SUFFIX})"
     rf"|{_LATER_ADJUNCT_ENDPOINT}(?:[ \t]*[-‐‑–—][ \t]*(?:{_LATER_ADJUNCT_ENDPOINT}|{_LATER_ADJUNCT_LABEL}))?"
@@ -3996,7 +4004,12 @@ _LATER_NAMED_WORK_PHRASE = (
     rf"(?:the|an?|my|your|his|her|its|our|their|this|that|{_LATER_TAG_PERSON}['’]s)[ \t]+"
     rf"(?:(?:{_TAG_WORD}|\d+)[ \t]+){{0,3}}{_LATER_NAMED_WORK_NOUN}")
 _LATER_TITLE_DESIGNATION = r"(?:(?:full|official|working|formal|original|current|new|complete)[ \t]+)?(?:sub)?title"
-_LATER_NAMED_WORK_AUX = r"[ \t]+(?:is|are|was|were|will[ \t]+be|(?:has|have|had)[ \t]+been)"
+_LATER_NAMED_WORK_MODIFIERS = (
+    rf"[ \t]+(?:(?!(?:not|never)\b){_LATER_PREDICATE_ADVERB}[ \t]+){{0,3}}")
+_LATER_NAMED_WORK_AUX = (
+    r"[ \t]+(?:is|are|was|were"
+    rf"|{_LATER_MODAL_WORD}{_LATER_NAMED_WORK_MODIFIERS}be"
+    rf"|(?:has|have|had){_LATER_NAMED_WORK_MODIFIERS}been)")
 _LATER_NAMED_WORK_VERB = (
     rf"(?:[ \t]+{_TAG_ADVERB})?[ \t]+(?:called|named|titled|entitled)"
     r"\b(?:[ \t]*[,:])?")
@@ -4127,7 +4140,8 @@ _LATER_QUESTION_FINAL_PREPOSITION = re.compile(
 _LATER_QUESTION_DEPENDENT_CLAUSE = re.compile(
     r"\b(?:while|when|before|after|because|although|though|unless|until|if)\b", re.IGNORECASE)
 _LATER_COORDINATED_WH_QUESTION = re.compile(
-    rf"\b(?:and|or|but)[ \t]+(?={_LATER_WH_QUESTION.pattern}[ \t]+"
+    rf"\b(?:and|or|but)[ \t]+(?={_LATER_WH_QUESTION.pattern}"
+    rf"(?:[ \t]+(?!(?:i|you|he|she|it|we|they)\b){_TAG_WORD}){{0,2}}[ \t]+"
     rf"{_LATER_QUESTION_AUXILIARY}[ \t]+{_LATER_TAG_SUBJECT}\b)", re.IGNORECASE)
 # An object question can leave a preposition at the end of its clause.
 _LATER_QUESTION_OBJECT_GAP = re.compile(
@@ -4139,8 +4153,8 @@ _LATER_QUESTION_OBJECT_GAP = re.compile(
     r"|what[ \t]+if\Z|any[ \t]+news[ \t]+since\Z)", re.IGNORECASE)
 _LATER_COMPLETED_VERB_PARTICLE = re.compile(
     r"\b(?:(?:turn|switch)(?:[ \t]+(?:it|them))?[ \t]+(?:on|off)"
-    r"|(?:give|stand|wake|get|look|line)[ \t]+up"
-    r"|(?:head|step|walk|move)[ \t]+(?:in|out|away|back)|move[ \t]+over"
+    r"|(?:give|stand|wake|get|look|line|queue)[ \t]+(?:(?:right|straight)[ \t]+)?up"
+    r"|(?:head|step|walk|move)[ \t]+(?:in|out|away|back)|(?:move|scoot)[ \t]+(?:right[ \t]+)?over"
     r"|(?:come|came|go|went|stepped|walked|ran)[ \t]+(?:in|out)"
     r"|(?:calm|sit|settle|look|duck)[ \t]+down"
     rf"|let[ \t]+{_LATER_ACTION_OBJECT}[ \t]+(?:in|out)"
@@ -4232,9 +4246,10 @@ _LATER_CLIPPED_CLAUSE_AUX = rf"(?:[ \t]+{_LATER_FINITE_AUXILIARY}|['’](?:ll|d|
 _LATER_CLIPPED_CLAUSE_MODIFIER = re.compile(
     r"(?<![^ \t])(?:right[ \t]+now|(?:tomorrow|today|yesterday)[ \t]+(?:morning|afternoon|evening|night)"
     r"|(?:next|last|this)[ \t]+(?:week|weekend|month|year|morning|afternoon|evening|night)"
+    rf"|(?:by|on|before|after|until)[ \t]+(?:(?:next|last|this)[ \t]+)?{_LATER_WEEKDAY}"
     r"|(?:before|after)[ \t]+(?:breakfast|lunch|dinner|dawn|noon|sunset"
-    rf"|(?:the|my|our|his|her|their)[ \t]+(?:{_TAG_WORD}[ \t]+){{0,2}}"
-    r"(?:rehearsal|meeting|performance|show|concert|service|ceremony|lesson|intermission|break|class))"
+    rf"|(?:(?:the|my|our|his|her|their)[ \t]+(?:{_TAG_WORD}[ \t]+){{0,2}})?"
+    r"(?:rehearsal|interview|meeting|match|performance|show|concert|service|ceremony|lesson|intermission|break|class))"
     rf"|{_LATER_PREDICATE_ADVERB})(?=[ \t]|\Z)", re.IGNORECASE)
 _LATER_CLIPPED_NUMBERED_CLAUSE = re.compile(
     rf"\b(?:{_LATER_SUBORDINATE_LINK}[ \t]+{_LATER_CLIPPED_CLAUSE_SUBJECT}{_LATER_CLIPPED_CLAUSE_AUX}"
