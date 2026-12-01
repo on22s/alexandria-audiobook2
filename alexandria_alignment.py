@@ -29,6 +29,7 @@ import difflib
 import functools
 import sys
 import os
+import posixpath
 import zipfile
 import unicodedata
 import xml.parsers.expat as expat
@@ -41,6 +42,7 @@ try:
     import ebooklib
     from ebooklib import epub
     from bs4 import BeautifulSoup, NavigableString
+    from lxml.etree import XMLSyntaxError
     EPUB_AVAILABLE = True
 except ImportError:
     EPUB_AVAILABLE = False
@@ -1456,14 +1458,13 @@ def validate_epub_archive(path: str, *, archive_bytes: bytes | None = None) -> N
 
 if EPUB_AVAILABLE:
     class _TolerantEpubReader(epub.EpubReader):
-        """ebooklib reader that tolerates valid EPUB 3 navigation shapes.
+        """EbookLib reader that tolerates unsupported navigation shapes.
 
         ebooklib 0.20 selects the toc nav with an exact whole-attribute XPath
-        match and indexes the result. A valid nav document may carry several
-        space-separated ``epub:type`` tokens (``landmarks toc``) or no toc nav
-        at all; ebooklib then raises ``IndexError`` while ``load_epub`` only
-        needs the spine. A missing toc is safe here because ``load_epub``
-        never reads ``book.toc`` (#2371).
+        match and indexes the result. It can raise ``IndexError`` when
+        ``epub:type`` holds several space-separated tokens or when there is no
+        toc nav. The spine, metadata, and diagnostic readers only use the
+        other parts of the book (#2371).
         """
 
         def _load_manifest(self):
@@ -1498,11 +1499,30 @@ if EPUB_AVAILABLE:
                 return None
 
 
-def _load_tolerant_epub(path: str):
+def _load_tolerant_epub(path: str, options=None):
     """Read ``path`` through :class:`_TolerantEpubReader` and return its book."""
-    reader = _TolerantEpubReader(path)
+    reader = _TolerantEpubReader(path, options=options)
     book = reader.load()
     reader.process()
+    return book
+
+
+def read_epub_book(path: str, options=None, *, recover_manifest_properties=False):
+    """Read an EPUB book with a fallback for EbookLib navigation errors.
+
+    Start with the public ``read_epub`` API. On ``IndexError``, retry with the
+    tolerant reader, which handles the navigation parser's missing toc match
+    (#2371). Callers manage archive admission. Spine readers can also request a
+    reread when the plain reader loses HTML manifest properties.
+    """
+    try:
+        book = epub.read_epub(path, options=options)
+    except IndexError:
+        return _load_tolerant_epub(path, options=options)
+    if recover_manifest_properties and _needs_manifest_properties(book):
+        # Preserve the manifest's properties for HTML types EbookLib
+        # classifies as generic items (#2369).
+        return _load_tolerant_epub(path, options=options)
     return book
 
 
@@ -1524,6 +1544,61 @@ def _needs_manifest_properties(book) -> bool:
     return False
 
 
+def repair_sigil_opf_identifier(raw: bytes) -> bytes:
+    """Remove the known malformed Sigil identifier-refinement attribute."""
+    return raw.replace(b' refines">"#pub-i"', b'')
+
+
+def validate_epub_manifest_ids(item_ids) -> None:
+    """Require every declared, nonempty OPF manifest id to be unique.
+
+    Apply this to all manifest items, including off-spine items and items
+    without an href. Read-aloud checks uniqueness among items with an href.
+    Missing or empty ids are left to the caller's manifest and spine checks.
+    """
+    seen = set()
+    for item_id in item_ids:
+        if not item_id:
+            continue
+        if item_id in seen:
+            # EbookLib resolves the first match. A manifest dictionary
+            # retains the last, so choosing either can change narration.
+            raise EpubMarkupRefusal(f'Invalid EPUB: duplicate manifest id {item_id!r}')
+        seen.add(item_id)
+
+
+def _validate_epub_package_manifest_ids(path: str) -> None:
+    """Check ids in the same recovered OPF that EbookLib will load."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            container = epub.parse_string(archive.read('META-INF/container.xml'))
+            container_ns = epub.NAMESPACES['CONTAINERNS']
+            rootfiles = container.findall(
+                f'.//{{{container_ns}}}rootfile'
+                "[@media-type='application/oebps-package+xml']")
+            opf_path = rootfiles[-1].get('full-path') if rootfiles else None
+            if opf_path is None:
+                return
+            raw = archive.read(posixpath.normpath(opf_path))
+    except (XMLSyntaxError, KeyError, LookupError, OSError, RuntimeError,
+            ValueError, zipfile.BadZipFile):
+        # The book reader owns errors that prevent package discovery.
+        return
+
+    # Also inspect the known Sigil repair that extraction can apply.
+    repaired = repair_sigil_opf_identifier(raw)
+    opf = f"{{{epub.NAMESPACES['OPF']}}}"
+    for xml in (raw,) if repaired == raw else (raw, repaired):
+        try:
+            package = epub.parse_string(xml)
+        except (XMLSyntaxError, LookupError, ValueError):
+            continue
+        manifest = package.find(f'{opf}manifest')
+        if manifest is not None:
+            validate_epub_manifest_ids(item.get('id')
+                                       for item in manifest.iterfind(f'{opf}item'))
+
+
 def load_epub(path: str) -> str:
     if not EPUB_AVAILABLE:
         sys.exit(
@@ -1533,22 +1608,8 @@ def load_epub(path: str) -> str:
             "  pip install ebooklib beautifulsoup4"
         )
     validate_epub_archive(path)
-    used_tolerant_reader = False
-    try:
-        book = epub.read_epub(path)
-    except IndexError:
-        # ebooklib's nav parser indexes an exact-`toc` XPath, so a valid
-        # multi-token or toc-less nav crashes it (#2371). Retry through the
-        # tolerant reader, which suppresses IndexError only in _parse_nav.
-        # The retry still raises an IndexError from other reader steps.
-        book = _load_tolerant_epub(path)
-        used_tolerant_reader = True
-    if not used_tolerant_reader and _needs_manifest_properties(book):
-        # ebooklib dropped `properties` for an HTML spine member it did not
-        # classify as EpubHtml. Re-read through the subclass that keeps them,
-        # so the navigation decision sees the same manifest value extraction
-        # sees (#2369).
-        book = _load_tolerant_epub(path)
+    _validate_epub_package_manifest_ids(path)
+    book = read_epub_book(path, recover_manifest_properties=True)
     parts = []
     considered_documents = 0
     every_document_entirely_hidden = True

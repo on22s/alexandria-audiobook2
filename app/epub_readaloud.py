@@ -64,9 +64,10 @@ from epub_package import (EpubAmbiguousResourceError,
                           get_epub_declaration_refusal,
                           get_epub_encoding_refusal, get_epub_package,
                           get_epub_resource_key, get_spine_index_by_key,
-                          is_linear_spine_item, is_navigation_document,
-                          is_ncx_document, parse_epub_xhtml_chapter,
-                          parse_epub_xml, split_epub_href)
+                          is_html_document, is_linear_spine_item,
+                          is_navigation_document, is_ncx_document,
+                          parse_epub_xhtml_chapter, parse_epub_xml,
+                          split_epub_href)
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -369,12 +370,11 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                     root = parse_epub_xml(_read_archive_member_bounded(
                         archive, item['path'], _get_retained_xml_limit(),
                         member_index=member_index), item['path'])
-                except EpubMarkupRefusal:
+                except (EpubMarkupRefusal, ET.ParseError, EpubXmlEncodingError):
                     # Navigation is advisory, in the spine or out of it
                     # (#2461's rule; review gate 2 MEDIUM-1): a nav member the
-                    # shared decode refuses loses only the table of contents.
-                    continue
-                except (ET.ParseError, EpubXmlEncodingError):
+                    # shared decode refuses, or that does not parse, loses only
+                    # the table of contents.
                     continue
                 for nav in root.iter():
                     if nav.tag.rsplit('}', 1)[-1] != 'nav':
@@ -2532,12 +2532,10 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
     try:
         # size-bounded archive member.
         root = parse_epub_xml(raw, ncx_path)
-    except EpubMarkupRefusal:
+    except (EpubMarkupRefusal, ET.ParseError, EpubXmlEncodingError):
         # Advisory navigation, in the spine or out of it (#2461's rule; review
-        # gate 2 MEDIUM-1): an NCX the shared decode refuses drops only the
-        # table of contents, as origin/main did.
-        return []
-    except (ET.ParseError, EpubXmlEncodingError):
+        # gate 2 MEDIUM-1): an NCX the shared decode refuses, or that does not
+        # parse, drops only the table of contents, as origin/main did.
         return []
     nav_map = root.find('.//{%s}navMap' % 'http://www.daisy.org/z3986/2005/ncx/')
     if nav_map is None:
@@ -2600,7 +2598,7 @@ def _nav_links_href(full, fragment, nav_dir):
 def _repair_recovered_nav_links(nav_bytes, nav_path, resolver):
     """Rewrite toc links whose path matched an archive member only by case."""
     try:
-        root = parse_epub_xml(nav_bytes)
+        root = parse_epub_xml(nav_bytes, nav_path)
     except (ET.ParseError, EpubXmlEncodingError):
         return nav_bytes
     nav_dir = str(PurePosixPath(nav_path).parent)
@@ -2740,10 +2738,13 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 except (KeyError, ET.ParseError, EpubXmlEncodingError):
                     continue
             continue
-        if mtype != XHTML_MEDIA_TYPE and 'html' not in mtype:
-            if not mtype:
-                raise ValueError(f"Retained EPUB spine item has no media type: {spine_item['path']}")
-            # Cover / non-content spine items keep no overlay.
+        if not mtype:
+            raise ValueError(f"Retained EPUB spine item has no media type: {spine_item['path']}")
+        if not is_html_document(mtype):
+            # Cover / non-content spine items keep no overlay. The shared
+            # predicate accepts text/html and XHTML with case/parameter
+            # variants exactly as extraction does (Rule 15); a blank media
+            # type is refused above rather than guessed from the href (#2528).
             continue
         root, segments, _full = get_xhtml_segments(
             retained_epub_bytes, spine_item["path"], media_type=mtype,
@@ -3023,6 +3024,12 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
         if target is None:
             raise ValueError("Retained EPUB spine document has no manifest item.")
         target.set('media-overlay', record["smil_id"])
+        # The narrated document parsed as XHTML before an overlay was built,
+        # so the output declares the one media type EPUB 3 overlays and the
+        # built-XHTML validator require. This canonicalizes case/parameter
+        # variants and records an XML-compatible text/html chapter as XHTML;
+        # text/html that was not XML-compatible never reaches this point.
+        target.set('media-type', XHTML_MEDIA_TYPE)
     for itemref in spine_el.findall(namespace + 'itemref'):
         if 'media-overlay' in itemref.attrib:
             del itemref.attrib['media-overlay']
