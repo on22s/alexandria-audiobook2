@@ -378,7 +378,7 @@
                 const targets = Object.entries(row.targets || {})
                     .map(([name, target]) => `${name} → ${target}`).join('; ');
                 list.append(node('li', t('speaker_review.alias-review.row',
-                    '{variants} share one identity after accent folding but resolve to different names ({targets}). The registry keeps them separate; no aliases were merged or changed.',
+                    'Accent folding groups {variants}. The targets shown are for one alias step ({targets}).',
                     {variants, targets})));
             }
             review.append(list); container.append(review);
