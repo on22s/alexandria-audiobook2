@@ -1482,18 +1482,19 @@ def _later_quoted_word_has_predicate(prose, at_end):
     predicate = _LATER_QUOTED_WORD_PREDICATE.match(prose)
     if not predicate or (not at_end and predicate.end() == len(prose)):
         return False
-    reference = predicate["from_reference"]
-    seam = _LATER_DOTTED_REFERENCE_SEAM.search(reference.rstrip()) if reference else None
-    if seam:
-        # A capital after a period can start the next subject even when
-        # the splitter protects the period. A numbered or named label
-        # can instead continue the same noun phrase.
-        if not _LATER_DOTTED_REFERENCE_LABEL.fullmatch(seam["label"]):
+    reference_end = predicate.end("from_reference")
+    for period in _LATER_REFERENCE_PERIOD.finditer(prose, 0, predicate.end()):
+        # Check through the predicate itself. An abbreviation followed by
+        # a name, a label or even the predicate verb can end the sentence.
+        # Only a lowercase nominal continuation or "No. <number> <noun>"
+        # supplies evidence across a period the splitter would protect.
+        word = period["following"]
+        continuation = prose[period.start("following"):reference_end]
+        numbered = word.isdecimal() and period["preceding"].casefold() == "no"
+        if (period["ellipsis"] or not continuation.islower()
+                or word.casefold() in _LATER_REFERENCE_CLAUSE_OPENERS
+                or (not word[0].isalpha() and not numbered)):
             return False
-        start = predicate.start("from_reference") + seam.start("label")
-        # Lowercase "No" for the splitter's opener heuristic. Offsets
-        # and all other sentence boundaries remain available.
-        prose = prose[:start] + "n" + prose[start + 1:]
     return predicate.end() <= split_sentences(prose)[0][1]
 
 
@@ -3298,11 +3299,12 @@ _LATER_QUOTED_WORD_PREDICATE = re.compile(
     r"|from[ \t]+(?:the|this|that|its)[ \t]+(?P<from_reference>(?:[\w.'’-]+[ \t]+){1,4})"
     r"(?:is|was|had[ \t]+been|no[ \t]+longer[ \t]+work(?:s|ed)?)\b)",
     re.IGNORECASE)
-_LATER_DOTTED_REFERENCE_SEAM = re.compile(
-    r"\.[ \t]+(?P<label>[A-Z].*)\Z")
-_LATER_DOTTED_REFERENCE_LABEL = re.compile(
-    r"No(?:\.[ \t]+\d+[ \t]+[a-z][\w'-]*"
-    r"|[ \t]+[A-Z][\w'-]*[ \t]+(?:campaign|edition|initiative|manual|movement|program(?:me)?|project))")
+_LATER_REFERENCE_PERIOD = re.compile(
+    r"(?P<preceding>\w+)\.(?P<ellipsis>\.*)[ \t]+(?=(?P<following>\w+))")
+_LATER_REFERENCE_CLAUSE_OPENERS = _CONTINUATION_TAG_PRONOUNS | {
+    "a", "an", "the", "this", "that", "these", "those", "there", "here", "no",
+    "who", "what", "anyone", "everyone", "nobody", "someone",
+}
 
 
 def _fold_continuation_line_wraps(text):
