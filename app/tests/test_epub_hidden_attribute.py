@@ -1824,6 +1824,28 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 self.assertNotIn('SECRET', loaded)
                 self.assertNotIn('\ufffd', loaded)
 
+    def test_unusable_declaration_omits_a_hidden_non_ascii_tag(self):
+        # #2520 fallback control: XML names may carry non-ASCII letters. The
+        # checked ASCII decoder turns this tag's last letter into U+FFFD,
+        # which is not an XML name character, so that path cannot parse the
+        # document. The #2514 strict-UTF-8 fallback parses it and hidden
+        # omission still applies to the element. (A usable ASCII declaration
+        # over this tag is a decode limitation outside this fix.)
+        tag = 's\u00e9ct'
+        doc = (
+            '<?xml version="1.0" encoding="bogus"?>\n'
+            '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title>'
+            f'</head><body><p>Before.</p><{tag} hidden="">SECRET</{tag}>'
+            '<p>After.</p></body></html>'
+        ).encode('utf-8')
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        self.assertEqual(
+            'Before.\n\nAfter.',
+            extract_epub_text('synthetic.epub', archive_bytes=raw))
+        loaded = _load_bytes(raw)
+        self.assertEqual('Before. After.', _normalised(loaded))
+        self.assertNotIn('SECRET', loaded)
+
     def test_an_unusable_declaration_preserves_a_literal_replacement_character(self):
         # The literal U+FFFD control: a real U+FFFD in the recovered UTF-8
         # text is source text, not a decode failure, so hidden omission still
@@ -1940,6 +1962,68 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 hidden_text = _load_bytes(make_epub('', raw_document=hidden, toc_links=[]))
                 self.assertEqual(f'{visible} After.', _normalised(plain_text))
                 self.assertEqual(_normalised(plain_text), _normalised(hidden_text))
+
+    def test_ascii_retry_visibility_follows_the_accepted_literal_cut(self):
+        # #2520: every byte of a literal UTF-8 NBSP is U+FFFD under the
+        # declared ASCII codec, and U+FFFD is non-whitespace, so the checked
+        # cut called a chapter with only NBSP visible "readable" and narrated
+        # whitespace. The accepted literal cut is the text narration keeps,
+        # so its whitespace answer decides visibility: the chapter refuses
+        # exactly like its UTF-8-declared equivalent. Extraction keeps its
+        # documented replacement-character policy (#2504).
+        nbsp = '\u00a0'.encode('utf-8')
+        body = (b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                b'<title>T</title></head><body>'
+                b'<p>' + nbsp + b'</p><p hidden="">SECRET</p></body></html>')
+        for declaration in (b'ascii', b'utf-8'):
+            with self.subTest(declaration=declaration):
+                doc = (b'<?xml version="1.0" encoding="' + declaration
+                       + b'"?>' + body)
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                with self.assertRaisesRegex(
+                        ValueError,
+                        r'no readable text after omitting HTML hidden elements'):
+                    _load_bytes(raw)
+        # A literal visible word keeps the chapter readable, NBSP or not.
+        visible = (b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                   b'<title>T</title></head><body><p>' + nbsp
+                   + b' After.</p><p hidden="">SECRET</p></body></html>')
+        raw = make_epub(
+            '', raw_document=b'<?xml version="1.0" encoding="ascii"?>'
+            + visible, toc_links=[])
+        loaded = _load_bytes(raw)
+        self.assertEqual('After.', _normalised(loaded))
+        self.assertNotIn('SECRET', loaded)
+        # Hidden whitespace is not hidden prose under either declaration: the
+        # literal cut removed no non-whitespace hidden text, so the chapter
+        # keeps its whitespace instead of taking the entirely-hidden refusal.
+        # This pins the hidden-omission answer too, not just the visible one.
+        whitespace = (b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                      b'<title>T</title></head><body><p>' + nbsp
+                      + b'</p><p hidden="">' + nbsp + b'</p></body></html>')
+        for declaration in (b'ascii', b'utf-8'):
+            with self.subTest(declaration=declaration, hidden='whitespace'):
+                doc = (b'<?xml version="1.0" encoding="' + declaration
+                       + b'"?>' + whitespace)
+                self.assertEqual(
+                    '', _normalised(_load_bytes(
+                        make_epub('', raw_document=doc, toc_links=[]))))
+
+    def test_ascii_only_retry_keeps_a_usable_non_ascii_codec(self):
+        # #2520 scope control: the literal UTF-8 retry is gated on the
+        # canonical ASCII codec. cp1252 is usable and leaves 0x81 undefined,
+        # so its checked cut contains U+FFFD even though the bytes are valid
+        # UTF-8 (U+0081). The declared decode must be narrated; only the
+        # ASCII codec may retry, and broader codec policy is #2504.
+        doc = (b'<?xml version="1.0" encoding="cp1252"?>'
+               b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+               b'<title>T</title></head><body><p>A\xc2\x81B</p>'
+               b'<p hidden="">SECRET</p><p>After.</p></body></html>')
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        loaded = _load_bytes(raw)
+        self.assertEqual('A\u00c2\ufffdB After.', _normalised(loaded))
+        self.assertNotIn('\u0081', loaded)
+        self.assertNotIn('SECRET', loaded)
 
     def test_utf8_retry_keeps_the_hidden_cut_when_literal_xml_is_invalid(self):
         for noncharacter in ('\ufffe', '\uffff'):
