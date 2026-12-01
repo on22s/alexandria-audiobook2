@@ -4,6 +4,7 @@ import base64
 import contextvars
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -106,6 +107,36 @@ def is_scope_export_inventory_compatible(recorded, current):
     return all(current[name] == {} for name in EXPORTS if name not in keys)
 
 
+class InvalidBookState(ValueError):
+    """Book state is unreadable JSON or not a JSON object."""
+
+
+class NonFiniteBookState(InvalidBookState):
+    """Book state carries a non-finite number."""
+
+
+def _reject_non_finite_constant(_text):
+    raise NonFiniteBookState('Book state contains a non-finite number.')
+
+
+def _parse_finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise NonFiniteBookState('Book state contains a non-finite number.')
+    return value
+
+
+def _parse_book_state(raw):
+    try:
+        state = json.loads(raw, parse_constant=_reject_non_finite_constant,
+                           parse_float=_parse_finite_float)
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise InvalidBookState('Book state is not valid JSON.') from error
+    if not isinstance(state, dict):
+        raise InvalidBookState('Invalid book state.')
+    return state
+
+
 def _read_export_fence(root):
     """Return (state, inventory) for a rooted book; inventory may be absent."""
     proof, raw = capture_scope_file(root, 'state.json',
@@ -113,9 +144,7 @@ def _read_export_fence(root):
     from book_placeholder import is_book_placeholder_bytes
     if not proof['exists'] or is_book_placeholder_bytes(raw):
         return {}, None
-    state = json.loads(raw)
-    if not isinstance(state, dict):
-        raise ValueError('Invalid book state.')
+    state = _parse_book_state(raw)
     inventory = state.get('_source_scope_exports')
     if inventory is None:
         return state, None
@@ -1664,9 +1693,24 @@ def open_current_export_reader(root, path, *, expected=None):
 
 def require_scope_export_current(root, path, *, expected_sha256=None, expected_version=None,
                                  force_stale=False):
-    with export_reader_admission(root):
-        reason = get_historical_export_reason(root, path,
-            expected_sha256=expected_sha256, expected_version=expected_version) if not force_stale else 'book'
+    try:
+        with export_reader_admission(root):
+            reason = get_historical_export_reason(root, path,
+                expected_sha256=expected_sha256, expected_version=expected_version) if not force_stale else 'book'
+    except NonFiniteBookState as error:
+        from core import AppError
+        raise AppError(
+            409,
+            'Book state contains a non-finite number; the export cannot be verified. '
+            'Repair state.json or reload the book before downloading.',
+            key='safety.export.non_finite_book_state') from error
+    except InvalidBookState as error:
+        from core import AppError
+        raise AppError(
+            409,
+            'Book state is malformed or unreadable; the export cannot be verified. '
+            'Repair state.json or reload the book before downloading.',
+            key='safety.export.malformed_book_state') from error
     if reason is not None:
         from core import AppError
         if reason == 'book':

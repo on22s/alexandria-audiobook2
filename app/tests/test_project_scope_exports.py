@@ -68,6 +68,29 @@ class ScopeExportTests(unittest.TestCase):
                     self.assertEqual(before_state, state.read_bytes())
                     self.assertEqual(before_mp3, mp3.read_bytes())
 
+    def test_unreadable_or_non_finite_book_state_is_a_controlled_refusal(self):
+        from project_scope_exports import InvalidBookState
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();mp3=root/'cloned_audiobook.mp3';mp3.write_bytes(b'artifact')
+            state=root/'state.json'
+            cases=(
+                ('malformed', '{', 'not valid JSON', 'malformed'),
+                ('nan', '{"active_book_id": NaN}', 'non-finite number', 'non-finite'),
+                ('overflow', '{"book_generation": 1e999}', 'non-finite number', 'non-finite'),
+            )
+            for label, payload, state_needle, detail_needle in cases:
+                with self.subTest(state=label):
+                    state.write_text(payload)
+                    before_state=state.read_bytes(); before_mp3=mp3.read_bytes()
+                    with self.assertRaisesRegex(InvalidBookState, state_needle):
+                        is_scope_export_historical(root, mp3)
+                    with self.assertRaises(HTTPException) as blocked:
+                        require_scope_export_current(root, mp3)
+                    self.assertEqual(409, blocked.exception.status_code)
+                    self.assertIn(detail_needle, blocked.exception.detail)
+                    self.assertEqual(before_state, state.read_bytes())
+                    self.assertEqual(before_mp3, mp3.read_bytes())
+
     def test_pending_set_member_reader_names_pending_recovery(self):
         from export_quality import get_export_file_identity
         from project_scope_exports import get_historical_export_reason, read_set_journal, write_set_journal
