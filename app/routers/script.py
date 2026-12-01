@@ -113,6 +113,7 @@ from alexandria_alignment import (
     EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
+    validate_epub_manifest_ids,
     html_hidden_handling_applies,
     is_well_formed_xml,
     validate_epub_archive,
@@ -1117,18 +1118,15 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
         try:
             # archive admitted by validate_epub_archive.
             root = parse_epub_xml(zf.read(nav_member), nav_member)
-        except EpubMarkupRefusal:
+        except (EpubMarkupRefusal, KeyError, ET.ParseError,
+                EpubXmlEncodingError):
             # Navigation is advisory, in the spine or out of it (#2461's rule;
             # review gate 2 MEDIUM-1). Every narrator skips a navigation
             # document, so a nav member the shared decode refuses (a NUL,
-            # truncated BOM-less UTF-16 or UTF-32) loses only the table of
+            # truncated BOM-less UTF-16 or UTF-32), or one whose encoding
+            # declaration is unprocessable (#2370), loses only the table of
             # contents, exactly as origin/main lost it for the malformed
             # documents it could not parse.
-            decisions.append((nav_member, 'missing_or_malformed_navigation'))
-            continue
-        except (KeyError, ET.ParseError, EpubXmlEncodingError):
-            # An unprocessable encoding declaration is malformed navigation
-            # (#2370), not an unhandled import failure.
             decisions.append((nav_member, 'missing_or_malformed_navigation'))
             continue
         for nav in root.iter():
@@ -1200,13 +1198,11 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
     try:
         # archive admitted by validate_epub_archive.
         root = parse_epub_xml(zf.read(ncx_member), ncx_member)
-    except EpubMarkupRefusal:
+    except (EpubMarkupRefusal, KeyError, ET.ParseError, EpubXmlEncodingError):
         # Advisory navigation, exactly as for the EPUB 3 nav above: an NCX is
         # navigation in the spine or out of it, never a text chapter (review
-        # gate 2 MEDIUM-1).
-        return [], [(ncx_member, 'missing_or_malformed_navigation')]
-    except (KeyError, ET.ParseError, EpubXmlEncodingError):
-        # An unprocessable encoding declaration is malformed navigation (#2370).
+        # gate 2 MEDIUM-1), and an unprocessable encoding declaration is
+        # malformed navigation, not an import failure (#2370).
         return [], [(ncx_member, 'missing_or_malformed_navigation')]
     entries = []
     for nav_point in root.iter():
@@ -1393,6 +1389,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         manifest_element = opf.find(f'{opf_ns}manifest')
         manifest_items = (manifest_element.findall(f'{opf_ns}item')
                           if manifest_element is not None else ())
+        validate_epub_manifest_ids(item.get('id') for item in manifest_items)
         for item in manifest_items:
             item_id = item.get('id')
             href = item.get('href')
