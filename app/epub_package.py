@@ -298,15 +298,24 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
 NCX_MEDIA_TYPE = 'application/x-dtbncx+xml'
 
 
+def get_normalized_media_type(media_type):
+    """Return a manifest media type without parameters, lowercased.
+
+    RFC 6838 section 4.2 makes a media type's type/subtype case-insensitive;
+    parameters after ``;`` are not part of it. One normalization for every
+    media-type decision here and in read-aloud (Rule 15).
+    """
+    return (media_type or '').split(';', 1)[0].strip().lower()
+
+
 def is_ncx_document(media_type):
     """Return whether a manifest ``media-type`` value names the EPUB 2 NCX.
 
-    RFC 6838 section 4.2 makes a media type's type/subtype case-insensitive;
-    parameters after ``;`` are not part of it. The value is therefore compared
-    after dropping parameters, stripping surrounding whitespace and
-    lowercasing. One rule for text extraction and read-aloud (Rule 15).
+    The type/subtype is compared through :func:`get_normalized_media_type`, so
+    case and parameters are ignored. One rule for text extraction and
+    read-aloud (Rule 15).
     """
-    return (media_type or '').split(';', 1)[0].strip().lower() == NCX_MEDIA_TYPE
+    return get_normalized_media_type(media_type) == NCX_MEDIA_TYPE
 
 
 def is_navigation_document(properties):
@@ -349,7 +358,7 @@ def is_html_document(media_type):
     the ``html`` subtype fragment keeps both ``text/html`` and
     ``application/xhtml+xml`` (Rule 15).
     """
-    return 'html' in (media_type or '').split(';', 1)[0].strip().lower()
+    return 'html' in get_normalized_media_type(media_type)
 
 
 class EpubResourceError(ValueError):

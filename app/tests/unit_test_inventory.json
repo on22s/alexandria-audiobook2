@@ -6469,7 +6469,12 @@
     , "tests.test_epub_publication.EpubPublicationTests.test_xml_and_archive_limits_apply_before_suggestions_are_returned"
   ]
   , "test_epub_readaloud": [
-    "tests.test_epub_readaloud.CaseInsensitiveReadaloudResolutionTests.test_a_missing_in_spine_navigation_document_is_advisory"
+    "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_blank_media_type_spine_item_still_refuses"
+    , "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_genuinely_non_xhtml_text_html_chapter_still_refuses"
+    , "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_malformed_text_html_chapter_still_refuses"
+    , "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_text_html_xml_compatible_chapter_exports_as_xhtml"
+    , "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_uppercase_xhtml_with_parameters_chapter_exports_as_xhtml"
+    , "tests.test_epub_readaloud.CaseInsensitiveReadaloudResolutionTests.test_a_missing_in_spine_navigation_document_is_advisory"
     , "tests.test_epub_readaloud.CaseInsensitiveReadaloudResolutionTests.test_a_navigation_target_cannot_recover_another_items_exact_file"
     , "tests.test_epub_readaloud.CaseInsensitiveReadaloudResolutionTests.test_a_spine_item_cannot_read_another_items_exact_file"
     , "tests.test_epub_readaloud.CaseInsensitiveReadaloudResolutionTests.test_a_text_spine_item_cannot_read_an_image_items_exact_file"
