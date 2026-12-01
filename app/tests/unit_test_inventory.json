@@ -17210,6 +17210,7 @@
     , "tests.test_speaker_identity.CombiningMarkIdentityTests.test_casefold_and_optional_diacritics_merge_end_to_end"
     , "tests.test_speaker_identity.CombiningMarkIdentityTests.test_controls_and_latin_keys_are_unchanged"
     , "tests.test_speaker_identity.CombiningMarkIdentityTests.test_devanagari_vowel_signs_are_kept_in_the_key"
+    , "tests.test_speaker_identity.CombiningMarkIdentityTests.test_documented_unfolded_nasal_pairs_stay_distinct_by_policy"
     , "tests.test_speaker_identity.CombiningMarkIdentityTests.test_every_unicode_nasal_sign_maps_to_its_own_scripts_plain_anusvara"
     , "tests.test_speaker_identity.CombiningMarkIdentityTests.test_label_lookup_keeps_combining_mark_names_apart"
     , "tests.test_speaker_identity.CombiningMarkIdentityTests.test_lao_cancellation_and_thai_thanthakhat_are_kept"
