@@ -2567,6 +2567,12 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         clipped_predicate = " from the manual was".rjust(160) + "pishly criticized."
         cases = (
             ("Mara said", "Run!", " was the door closing?"),
+            ("Mara said", "Run!", "\u2028was the door closing?!"),
+            ("Mara said", "Run！", "\u2028was the door closing？！"),
+            ("Mara said", "Run!", " was the gate open, wasn't it?"),
+            ("Mara said", "Run!", "\u2028was the door really closing, or could it stay open "
+             "long enough for the people still waiting in the narrow corridor outside the station "
+             "to pass through before the power failed?"),
             ("Then the author added,", "Run", "."),
             ("Then the king continued,", "Run", "."),
             ("Then the index continued,", "Hamlet", "."),
