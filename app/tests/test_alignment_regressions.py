@@ -373,6 +373,7 @@ class AlignmentCliRegressionTests(unittest.TestCase):
     def test_duplicate_manifest_ids_are_refused_by_both_readers(self):
         # #2553: a manifest id must be unique, including off the spine.
         from routers.script import extract_epub_text
+        from tools.fuzz import _common as fuzz_common
 
         first = '<item id="b" href="a.xhtml" media-type="application/xhtml+xml"/>'
         alternate = '<item id="b" href="b.html" media-type="application/xhtml+xml"/>'
@@ -405,14 +406,18 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                      'cover.png': b'synthetic image'}, metadata=metadata)
                 with self.assertRaisesRegex(
                         ValueError,
-                        r"Invalid EPUB: duplicate manifest id 'b'"):
+                        r"Invalid EPUB: duplicate manifest id 'b'") as extraction:
                     extract_epub_text('book.epub', archive_bytes=raw)
+                self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(
+                    extraction.exception))
                 path = Path(tmp) / 'book.epub'
                 path.write_bytes(raw)
                 with self.assertRaisesRegex(
                         alignment.EpubMarkupRefusal,
-                        r"Invalid EPUB: duplicate manifest id 'b'"):
+                        r"Invalid EPUB: duplicate manifest id 'b'") as loading:
                     alignment.load_epub(str(path))
+                self.assertTrue(fuzz_common.is_expected_load_epub_value_error(
+                    loading.exception))
 
     def test_unique_manifest_id_control_is_read_by_both_readers(self):
         from routers.script import extract_epub_text
@@ -450,6 +455,7 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                         '<rootfiles><rootfile full-path="duplicate.opf"/>'
                         '<rootfile full-path="clean.opf" media-type="application/oebps-package+xml"/>'
                         f'<rootfile full-path="./{last_package}" media-type="application/oebps-package+xml"/>'
+                        '<rootfile full-path="duplicate.opf"/>'
                         '</rootfiles></container>')
                 if duplicate:
                     with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'duplicate manifest id'):
