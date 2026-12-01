@@ -327,6 +327,7 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     "Invalid EPUB package member",
     "Unsafe EPUB package member",
     "Invalid EPUB: no rootfile found in container.xml",
+    "Invalid EPUB: duplicate manifest id ",
     # app.epub_package.get_epub_package's documented refusals (#2375): an XML
     # encoding declaration Expat cannot process is reported as a malformed
     # package, from the container and from the OPF.
@@ -376,12 +377,12 @@ _EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES = (
     "EPUB resource is truncated UTF-16",
 )
 
-# alexandria_alignment.load_epub: archive admission, then its own two spine
-# refusals. It does not call the extractor, so the extractor messages are
-# deliberately absent here.
+# alexandria_alignment.load_epub: archive admission, manifest ID validation,
+# then spine and markup refusals. This reader has its own call path.
 _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     "EPUB spine references missing document: ",
     "EPUB has no readable spine documents",
+    "Invalid EPUB: duplicate manifest id ",
     # alexandria_alignment.get_epub_markup_refusal (#2448, review 6 NIT-2).
     "EPUB resource is UTF-32 encoded",
     "EPUB resource is not well-formed: it starts with U+0000",
