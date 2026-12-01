@@ -6576,6 +6576,7 @@
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_hidden_attributes_are_narrated_only_outside_xhtml"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_hidden_body_between_visible_bodies_is_never_segmented"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_malformed_multibody_document_is_still_refused"
+    , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_nested_head_metadata_and_ornaments_keep_the_spoken_anchor"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_single_body_document_text_and_anchors_are_unchanged"
     , "tests.test_epub_readaloud_multibody.MultiBodySegmentationTests.test_visible_flow_and_every_visible_body_are_segmented_in_order"
   ]

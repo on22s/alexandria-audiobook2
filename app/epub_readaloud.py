@@ -426,7 +426,7 @@ def _visible_pieces(node, excluded_tags=_EXCLUDE):
             yield " "
         elif _local(child.tag) == RUBY_TAG:
             # Spoken form, by the same rule as script extraction (ruby_text).
-            yield _get_ruby_element_spoken_text(child)
+            yield _get_ruby_element_spoken_text(child, excluded_tags)
         else:
             yield from _visible_pieces(child, excluded_tags)
         if child.tail:
@@ -490,12 +490,12 @@ def _get_optional_titles(root, segments, toc, path):
     return titles
 
 
-def _get_ruby_element_spoken_text(ruby):
+def _get_ruby_element_spoken_text(ruby, excluded_tags):
     collector = RubyCollector()
 
     def _walk(node):
         tag = _local(node.tag)
-        if tag in _EXCLUDE or tag == RUBY_FALLBACK_TAG or _is_hidden_element(node):
+        if tag in excluded_tags or tag == RUBY_FALLBACK_TAG or _is_hidden_element(node):
             return
         if tag == RUBY_READING_TAG:
             collector.start_reading()
@@ -545,12 +545,13 @@ def _has_direct_text(node, excluded_tags=_EXCLUDE):
 def _has_block_descendant(node):
     # origin/main counted any block descendant, including one inside
     # script/style (those subtrees are only skipped when narrating, not when
-    # deciding whether a block is a segment root). The one change here is that
-    # a hidden subtree and everything inside it does not count.
+    # deciding whether a block is a segment root). Metadata and hidden
+    # subtrees are outside the visible flow.
     for child in node:
-        if _is_hidden_element(child):
+        tag = _local(child.tag)
+        if tag == 'head' or _is_hidden_element(child):
             continue
-        if _local(child.tag) in _BLOCK or _has_block_descendant(child):
+        if tag in _BLOCK or _has_block_descendant(child):
             return True
     return False
 
@@ -613,8 +614,8 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     A bodyless document can keep its legacy root fragment for loose flow.
     With ``legacy_bodyless_root``, head text can also select that fragment
     for chunk-timed export, with metadata still excluded from the mapped text.
-    If the flow walk finds no segments, a visible body inside ``head`` can
-    supply them. The surrounding metadata stays out.
+    If the flow walk finds no spoken words, a visible body inside ``head``
+    can supply the segments. The surrounding metadata stays out.
 
     Hidden handling is scoped by the one shared predicate
     (:func:`alexandria_alignment.html_hidden_handling_applies`): it applies
@@ -701,8 +702,8 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
         return root, [], ""
     segments = []
 
-    def _emit(el, excluded_tags=_EXCLUDE):
-        text = _visible_text(el, excluded_tags)
+    def _emit(el):
+        text = _visible_text(el, _EXCLUDE_METADATA)
         if not text:
             return
         segments.append({"fragment": el.get('id') or None, "text": text, "element": el})
@@ -716,7 +717,7 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
             # alone selected it. Keep metadata out of the fragment text.
             excluded = _EXCLUDE if legacy_bodyless_root else _EXCLUDE_METADATA
             if el is root and not saw_body and _has_direct_text(el, excluded):
-                _emit(el, _EXCLUDE_METADATA)
+                _emit(el)
                 head = el.find(f'{{{XHTML_NS}}}head')
                 if segments and head is not None and not _is_hidden_element(head):
                     title = head.find(f'{{{XHTML_NS}}}title')
@@ -727,7 +728,7 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
                 _process(child)
             return
         if tag in _BLOCK or tag in _CONTAINER:
-            if _has_direct_text(el):
+            if _has_direct_text(el, _EXCLUDE_METADATA):
                 _emit(el)
                 return
             if tag in _BLOCK and not _has_block_descendant(el):
@@ -741,8 +742,10 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
 
     try:
         _process(root)
-        if not segments and body_in_head:
+        if body_in_head and not any(get_spoken_words(segment["text"]) for segment in segments):
             # Older books can place their only body inside a head element.
+            # Ornaments outside it carry no timing and do not replace it.
+            segments.clear()
             _process(body)
     except RecursionError as error:
         raise ValueError(f"Spine document is too deeply nested to segment: {path}") from error
@@ -1243,7 +1246,6 @@ def build_smil_document(mapping, audio_filename, sample_rate, *, existing_ids,
 # preserved; every source character appears exactly once. The sentence
 # splitter and span redistribution adapt ReadAloudMaker (MIT), with AA2
 # remaining the authority for segment mapping and clip validation.
-_INLINE_SKIP = {"script", "style"}
 
 
 def _is_textless_element(node):
@@ -1581,7 +1583,7 @@ def _inline_events(element):
     Block or container descendants make the structure ambiguous for
     sentence spans; those refuse explicitly instead of risking a
     malformed book. Textless inline elements (img/br, empty <em>, and
-    script/style) surface as atoms so they survive redistribution
+    metadata/script/style) surface as atoms so they survive redistribution
     exactly once; their tails remain separate text events.
 
     A hidden element is skipped exactly like ``_EXCLUDE``, so it emits no
@@ -1604,7 +1606,7 @@ def _inline_events(element):
             add_text(node.text)
         for child in node:
             tag = _local(child.tag)
-            if tag in _INLINE_SKIP or not isinstance(child.tag, str):
+            if tag in _EXCLUDE_METADATA or not isinstance(child.tag, str):
                 events.append(("atom", child))
             elif _is_hidden_element(child):
                 # A hidden subtree carries no spoken text. Skip it exactly
