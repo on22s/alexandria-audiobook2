@@ -370,6 +370,71 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                 self.assertEqual(readable, 'CHAPTER B' in extracted)
                 self.assertEqual(expected, ' '.join(extracted.split()))
 
+    def test_duplicate_manifest_ids_are_refused_by_both_readers(self):
+        # #2553: EbookLib resolves the first matching id while extraction's
+        # manifest dictionary retained the last, so the two readers narrated
+        # different chapters (or extraction narrated nothing). A manifest id
+        # is unique in a valid EPUB; read-aloud already refuses the shape, so
+        # both script readers refuse it explicitly instead of disagreeing.
+        from routers.script import extract_epub_text
+
+        html = 'application/xhtml+xml'
+        cases = {
+            'valid_first_blank_second': (
+                f'<item id="b" href="a.xhtml" media-type="{html}"/>'
+                '<item id="b" href="b.html" media-type=""/>'),
+            'blank_first_valid_second': (
+                '<item id="b" href="b.html" media-type=""/>'
+                f'<item id="b" href="a.xhtml" media-type="{html}"/>'),
+            'both_valid_first_a_then_b': (
+                f'<item id="b" href="a.xhtml" media-type="{html}"/>'
+                f'<item id="b" href="b.html" media-type="{html}"/>'),
+            'both_valid_first_b_then_a': (
+                f'<item id="b" href="b.html" media-type="{html}"/>'
+                f'<item id="b" href="a.xhtml" media-type="{html}"/>'),
+            'first_item_missing_href': (
+                '<item id="b" media-type="application/xhtml+xml"/>'
+                f'<item id="b" href="b.html" media-type="{html}"/>'),
+            'second_item_missing_href': (
+                f'<item id="b" href="a.xhtml" media-type="{html}"/>'
+                '<item id="b" media-type="application/xhtml+xml"/>'),
+        }
+        for name, manifest in cases.items():
+            with self.subTest(name=name):
+                raw = spine_epub(
+                    manifest, '<itemref idref="b"/>',
+                    {'a.xhtml': '<html><body><p>CHAPTER A</p></body></html>',
+                     'b.html': '<html><body><p>CHAPTER B</p></body></html>'})
+                with self.assertRaisesRegex(
+                        ValueError,
+                        r"Invalid EPUB: duplicate manifest id 'b'"):
+                    extract_epub_text('book.epub', archive_bytes=raw)
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / 'book.epub'
+                    path.write_bytes(raw)
+                    with self.assertRaisesRegex(
+                            ValueError,
+                            r"Invalid EPUB: duplicate manifest id 'b'"):
+                        alignment.load_epub(str(path))
+
+    def test_unique_manifest_id_control_is_read_by_both_readers(self):
+        # Control for #2553: the same archive shape with one manifest item
+        # still imports normally through both readers, so the refusal above
+        # is about the duplicate id and not manifest items in general.
+        from routers.script import extract_epub_text
+
+        raw = spine_epub(
+            '<item id="b" href="a.xhtml" media-type="application/xhtml+xml"/>',
+            '<itemref idref="b"/>',
+            {'a.xhtml': '<html><body><p>CHAPTER A</p></body></html>'})
+        self.assertEqual('CHAPTER A',
+                         extract_epub_text('book.epub', archive_bytes=raw))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'book.epub'
+            path.write_bytes(raw)
+            loaded = alignment.load_epub(str(path))
+        self.assertEqual('CHAPTER A', ' '.join(loaded.split()))
+
     def test_html_manifest_recovery_visits_off_spine_items_linearly(self):
         from ebooklib import epub
 
