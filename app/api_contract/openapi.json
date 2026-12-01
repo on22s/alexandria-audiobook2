@@ -8534,7 +8534,7 @@
         "summary": "Delete Cast List"
       },
       "get": {
-        "description": "The selected book's cast list, or {\"cast\": null} when it has none.",
+        "description": "Return the selected book's cast list, or {\"cast\": null} if absent.\n\nIncludes identity_collisions when validation reports accent-fold conflicts.",
         "operationId": "get_cast_list_api_cast_list_get",
         "responses": {
           "200": {
@@ -8549,7 +8549,7 @@
         "summary": "Get Cast List"
       },
       "post": {
-        "description": "Save a hand-edited list. Refused, and nothing written, if generation\nwould refuse it.",
+        "description": "Save a hand-edited cast list that passes generation validation.\n\nIncludes identity_collisions when validation reports accent-fold conflicts.",
         "operationId": "save_cast_list_endpoint_api_cast_list_post",
         "requestBody": {
           "content": {

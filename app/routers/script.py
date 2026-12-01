@@ -5942,20 +5942,39 @@ async def cast_list_cancel():
     return _cancel_task("cast_list", "No cast list is being built.", "Cast list build already exited.")
 
 
+def get_saved_cast_identity_collisions(document):
+    """Review rows for a saved cast, or [] when generation would refuse the file.
+
+    The editor still shows a saved file generation would refuse, so a refusal
+    here means only that there is no collision report to add (#2468)."""
+    from three_pass_generate import get_cast_from_data
+    try:
+        return get_cast_from_data(document)["identity_collisions"]
+    except (TypeError, ValueError):
+        return []
+
+
 def get_current_cast_list():
     _, path = get_current_cast_list_target()
     document = safe_load_json(path, default=None)
     if not isinstance(document, dict) or not isinstance(document.get("cast"), list):
         return {"cast": None}
     provenance = document.get("provenance") or {}
-    return {"cast": document["cast"], "count": len(document["cast"]),
-            "written": provenance.get("edited") or provenance.get("written"),
-            "edited": bool(provenance.get("edited"))}
+    result = {"cast": document["cast"], "count": len(document["cast"]),
+              "written": provenance.get("edited") or provenance.get("written"),
+              "edited": bool(provenance.get("edited"))}
+    collisions = get_saved_cast_identity_collisions(document)
+    if collisions:
+        result["identity_collisions"] = collisions
+    return result
 
 
 @router.get("/api/cast_list")
 async def get_cast_list():
-    """The selected book's cast list, or {"cast": null} when it has none."""
+    """Return the selected book's cast list, or {"cast": null} if absent.
+
+    Includes identity_collisions when validation reports accent-fold conflicts.
+    """
     return await asyncio.to_thread(get_current_cast_list)
 
 
@@ -5969,16 +5988,21 @@ def save_current_cast_list(update: CastListUpdate):
             previous = safe_load_json(path, default={})
             provenance = dict((previous.get("provenance") or {}) if isinstance(previous, dict) else {})
             provenance["edited"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-            save_cast_list(path, update.cast, provenance, lock=False)
+            collisions = save_cast_list(path, update.cast, provenance, lock=False)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Cast list refused: {exc}") from exc
-    return {"status": "saved", "count": len(update.cast)}
+    result = {"status": "saved", "count": len(update.cast)}
+    if collisions:
+        result["identity_collisions"] = collisions
+    return result
 
 
 @router.post("/api/cast_list")
 async def save_cast_list_endpoint(update: CastListUpdate):
-    """Save a hand-edited list. Refused, and nothing written, if generation
-    would refuse it."""
+    """Save a hand-edited cast list that passes generation validation.
+
+    Includes identity_collisions when validation reports accent-fold conflicts.
+    """
     return await asyncio.to_thread(save_current_cast_list, update)
 
 

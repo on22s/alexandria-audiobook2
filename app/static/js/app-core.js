@@ -5334,14 +5334,38 @@
 
         function renderCastListStatus(result) {
             const status = document.getElementById('cast-list-status');
+            const warnings = getCastIdentityCollisionWarnings(result && result.identity_collisions)
+                .map(warning => `<div class="alert alert-warning py-1 px-2 small mt-1 mb-0">${escapeHtml(warning)}</div>`)
+                .join('');
             if (result && result.cast) {
                 const message = result.edited
                     ? t('script.cast_list.status-edited', "Generate will use this book's cast list ({count} people, edited).", {count: result.count})
                     : t('script.cast_list.status', "Generate will use this book's cast list ({count} people).", {count: result.count});
-                status.innerHTML = `<span class="text-success"><i class="fas fa-check me-1"></i>${escapeHtml(message)}</span>`;
+                status.innerHTML = `<span class="text-success"><i class="fas fa-check me-1"></i>${escapeHtml(message)}</span>${warnings}`;
             } else {
                 status.textContent = t('script.cast_list.status-none', 'No cast list for this book. Generation finds speakers on its own; people the book never names come out as UNKNOWN.');
             }
+        }
+
+        function getCastIdentityCollisionWarnings(collisions) {
+            return (Array.isArray(collisions) ? collisions : []).map(row => {
+                const variants = (Array.isArray(row.variants) ? row.variants : []).join(' / ');
+                if (row.kind === 'alias') {
+                    const owners = Object.entries(row.owners || {})
+                        .map(([alias, owner]) => `${alias} → ${owner}`).join('; ');
+                    return t('script.cast_list.identity-review.alias',
+                        'Cast identity review: the aliases {variants} share one identity after accent folding but belong to different cast members ({owners}). Nothing was merged; check these rows by hand.',
+                        {variants, owners});
+                }
+                if (row.kind === 'alias_canonical') {
+                    return t('script.cast_list.identity-review.alias-canonical',
+                        'Cast identity review: {variants} share one identity after accent folding but one is an alias and the other a cast name. Nothing was merged; check these rows by hand.',
+                        {variants});
+                }
+                return t('script.cast_list.identity-review.canonical',
+                    'Cast identity review: {variants} share one identity after accent folding. They stay separate cast members with their own voices; nothing was merged.',
+                    {variants});
+            });
         }
 
         function getCastListRowHtml(entry) {
@@ -5443,7 +5467,8 @@
                 const res = await API.post('/api/cast_list', { cast });
                 if (book !== currentBookFilename) { return; }
                 castListEditorSnapshot = savedSnapshot;
-                renderCastListStatus({ cast, count: res.count, edited: true });
+                renderCastListStatus({ cast, count: res.count, edited: true,
+                    identity_collisions: res.identity_collisions });
                 showToast(t('script.cast_list.saved', 'Saved {count} people. Generate will use them.', {count: res.count}), 'success');
             } catch (e) {
                 showActionError(t('script.cast_list.save-unconfirmed', 'Cast-list save was not confirmed'), e, t('script.cast_list.save-recovery', 'Keep your edited rows and check the saved cast list before saving again.'));
