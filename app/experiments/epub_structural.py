@@ -44,8 +44,8 @@ def flat_text(path):
     import ebooklib
     from alexandria_alignment import read_epub_book
     from bs4 import BeautifulSoup
-    # Plain read_epub first; the shared reader only tolerates a valid
-    # multi-token or toc-less nav document that EbookLib cannot index.
+    # Try plain read_epub first. The shared fallback handles navigation
+    # index failures in multi-token navs and books with no TOC nav.
     book = read_epub_book(path, options={"ignore_ncx": True})
     parts = []
     for item in book.get_items():

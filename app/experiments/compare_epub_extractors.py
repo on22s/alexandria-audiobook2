@@ -42,11 +42,11 @@ def ebooklib_soup(path, parser="lxml"):
     """Extract with EbookLib + BeautifulSoup, the comparison baseline.
 
     Plain ``epub.read_epub`` stays the first read so the baseline is the
-    library as shipped. EbookLib 0.20 cannot load a valid book whose
-    navigation document carries several epub:type tokens or no toc nav
-    (#2371); only that parser failure falls back to the shared tolerant
-    reader. The fallback changes neither the document set nor the text
-    extraction, so the control remains EbookLib's output.
+    library as shipped. EbookLib 0.20 can fail to index navigation with
+    multiple epub:type tokens. It can also fail when a book lacks a TOC
+    nav (#2371). The shared reader retries that parser failure and
+    keeps the same document set and text extraction, so the control
+    remains EbookLib's output.
     """
     import ebooklib
     from alexandria_alignment import read_epub_book
