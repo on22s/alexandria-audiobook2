@@ -4760,7 +4760,7 @@
   "sound.renditions.use-master": "Usar el máster en la señal",
   "sound.renditions.use-master-title": "Revisa el diálogo y los tiempos actuales antes de seleccionar este máster grabado.",
   "speaker_review.active-book": "Libro activo: {book}",
-  "speaker_review.alias-review.row": "{variants} comparten una identidad al ignorar los acentos, pero se resuelven a nombres distintos ({targets}). El registro los mantiene separados; no se fusionó ni cambió ningún alias.",
+  "speaker_review.alias-review.row": "Al ignorar los acentos, se agrupan {variants}. Los destinos corresponden a un solo paso de alias ({targets}).",
   "speaker_review.alias-review.title": "Revisión de identidad de alias",
   "speaker_review.alias.apply": "Aplicar alias…",
   "speaker_review.alias.apply-aria": "Revisar y aplicar el alias de la entrada {index}",

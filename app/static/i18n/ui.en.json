@@ -5302,7 +5302,7 @@
   "sound.renditions.use-master": "Use master in cue",
   "sound.renditions.use-master-title": "Review current dialogue and timing before selecting this recorded master.",
   "speaker_review.active-book": "Active book: {book}",
-  "speaker_review.alias-review.row": "{variants} share one identity after accent folding but resolve to different names ({targets}). The registry keeps them separate; no aliases were merged or changed.",
+  "speaker_review.alias-review.row": "Accent folding groups {variants}. The targets shown are for one alias step ({targets}).",
   "speaker_review.alias-review.title": "Alias identity review",
   "speaker_review.alias.apply": "Apply alias…",
   "speaker_review.alias.apply-aria": "Review and apply alias for entry {index}",

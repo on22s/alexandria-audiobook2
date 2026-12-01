@@ -4760,7 +4760,7 @@
   "sound.renditions.use-master": "在提示中使用母带",
   "sound.renditions.use-master-title": "选择此已记录母带前，请检查当前对话和计时。",
   "speaker_review.active-book": "当前书籍：{book}",
-  "speaker_review.alias-review.row": "{variants} 在忽略重音差异后属于同一身份，但解析为不同的名字（{targets}）。注册表让它们保持独立；没有合并或更改任何别名。",
+  "speaker_review.alias-review.row": "忽略重音差异后，{variants} 会归入同一组。这里显示的是每个名称沿别名映射查找一步得到的目标（{targets}）。",
   "speaker_review.alias-review.title": "别名身份审核",
   "speaker_review.alias.apply": "应用别名…",
   "speaker_review.alias.apply-aria": "审阅并应用第 {index} 条的别名",

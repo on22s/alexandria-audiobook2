@@ -155,6 +155,12 @@ def get_validated_alias_map(value):
     return result
 
 
+def get_accent_fold_alias_review_rows(rows):
+    """Keep rows whose variants differ before the optional accent fold."""
+    return [row for row in rows
+            if len({_main_identity_key(name) for name in row["variants"]}) > 1]
+
+
 def get_alias_identity_review_rows(value):
     """One review row per folded identity whose names main kept apart.
 
@@ -185,13 +191,11 @@ def get_alias_identity_review_rows(value):
     rows = []
     for key in sorted(groups):
         colliding = sorted(groups[key])
-        if len(colliding) < 2:
-            continue
         if len({_identity_key(edges[name]) for name in colliding}) < 2:
             continue
         rows.append({"variants": colliding,
                      "targets": {name: edges[name] for name in colliding}})
-    return rows
+    return get_accent_fold_alias_review_rows(rows)
 
 
 # Characters that render as nothing but whose category is not Cf, so the
