@@ -632,3 +632,94 @@ class ExactShiftTests(unittest.TestCase):
                                          cast={'known_names': set(names)})
         self.assertEqual(['ALICE', 'NARRATOR', 'ALICE', 'NARRATOR'], [r['speaker'] for r in result])
         self.assertEqual([[0, 1]], [r['indexes'] for r in attempts[-1]['accepted_entry_transform']['repairs']])
+
+    def test_dotted_answer_keeps_exact_personal_evidence_over_folded_alias(self):
+        # #2509 N1: the source tag `Mr. Jose` proves the exact cast spelling
+        # JOSE, but the same spelling as an answer followed the fold-only alias
+        # `MR. JOSÉ -> ANNA` and exhausted. Main accepted it. Both native
+        # validation and the exact-shift path must now agree with the tag, and
+        # the wrong alias target is still refused.
+        cast = tp.get_cast_from_data([{'name': 'JOSE'},
+                                      {'name': 'ANNA', 'aliases': ['MR. JOSÉ']}])
+        source = '“Yes,” said Mr. Jose.'
+        frozen = [FROZEN[0], {**FROZEN[1], 'text': 'said Mr. Jose.'}]
+        self.assertEqual({0: 'JOSE'}, pq.get_attribution_tag_evidence(
+            frozen, source, cast['known_names'], cast['alias_to_name']))
+        for exact_shift in (False, True):
+            with self.subTest(repair_exact_shift=exact_shift):
+                result, _, _ = self.batch(
+                    [[{'n': 0, 'speaker': 'MR. JOSE'},
+                      {'n': 1, 'speaker': 'NARRATOR'}]],
+                    frozen=frozen, source=source, roster=list(cast['names']),
+                    cast=cast, repair_exact_shift=exact_shift)
+                self.assertEqual(['MR. JOSE', 'NARRATOR'],
+                                 [row['speaker'] for row in result])
+                attempts = []
+                with self.assertRaises(tp.PassExhausted):
+                    self.batch(
+                        [[{'n': 0, 'speaker': 'ANNA'},
+                          {'n': 1, 'speaker': 'NARRATOR'}]],
+                        frozen=frozen, source=source, roster=list(cast['names']),
+                        cast=cast, repair_exact_shift=exact_shift,
+                        attempts=attempts)
+                self.assertEqual(['speaker_contradicts_source_tag'],
+                                 attempts[0]['failure_codes'])
+        # The misplaced same spelling can now shift to the tag's exact speaker
+        # instead of expiring as two separate unkeepable labels.
+        result, _, _ = self.batch(
+            [[{'n': 0, 'speaker': 'NARRATOR'},
+              {'n': 1, 'speaker': 'MR. JOSE'}]],
+            frozen=frozen, source=source, roster=list(cast['names']), cast=cast)
+        self.assertEqual(['JOSE', 'NARRATOR'], [row['speaker'] for row in result])
+
+    def test_single_folded_alias_does_not_supply_undotted_tag_evidence(self):
+        # #2509 N2: with only ANNA and the alias `MR. JOSE -> ANNA`, the
+        # undotted tag `José` took the alias target because the fold reached
+        # the alias's bare form. Main kept the source-attested `JOSÉ`. The
+        # exact unaccented spelling still follows the saved alias, and a
+        # cast-established fold still supplies its unique speaker.
+        copied = tp.get_cast_from_data([{'name': 'ANNA', 'aliases': ['MR. JOSE']}])
+        source = '“Yes,” said José.'
+        accented = [FROZEN[0], {**FROZEN[1], 'text': 'said José.'}]
+        self.assertEqual({0: 'JOSÉ'}, pq.get_attribution_tag_evidence(
+            accented, source, copied['known_names'], copied['alias_to_name']))
+        for exact_shift in (False, True):
+            with self.subTest(repair_exact_shift=exact_shift):
+                attempts = []
+                with self.assertRaises(tp.PassExhausted):
+                    self.batch(
+                        [[{'n': 0, 'speaker': 'ANNA'},
+                          {'n': 1, 'speaker': 'NARRATOR'}]],
+                        frozen=accented, source=source, roster=list(copied['names']),
+                        cast=copied, repair_exact_shift=exact_shift,
+                        attempts=attempts)
+                self.assertEqual(['speaker_contradicts_source_tag'],
+                                 attempts[0]['failure_codes'])
+                result, _, _ = self.batch(
+                    [[{'n': 0, 'speaker': 'JOSÉ'},
+                      {'n': 1, 'speaker': 'NARRATOR'}]],
+                    frozen=accented, source=source, roster=list(copied['names']),
+                    cast=copied, repair_exact_shift=exact_shift)
+                self.assertEqual(['JOSÉ', 'NARRATOR'],
+                                 [row['speaker'] for row in result])
+        # The unaccented control is main's exact alias binding, not a fold.
+        plain_source = '“Yes,” said Jose.'
+        plain = [FROZEN[0], {**FROZEN[1], 'text': 'said Jose.'}]
+        self.assertEqual({0: 'ANNA'}, pq.get_attribution_tag_evidence(
+            plain, plain_source, copied['known_names'], copied['alias_to_name']))
+        result, _, _ = self.batch(
+            [[{'n': 0, 'speaker': 'ANNA'},
+              {'n': 1, 'speaker': 'NARRATOR'}]],
+            frozen=plain, source=plain_source, roster=list(copied['names']),
+            cast=copied)
+        self.assertEqual(['ANNA', 'NARRATOR'], [row['speaker'] for row in result])
+        # The #2464 unique cast fallback is unchanged: one established JOSE
+        # still answers the accent spelling, and JOSÉ remains acceptable.
+        cast = tp.get_cast_from_data([{'name': 'JOSE'}])
+        self.assertEqual({0: 'JOSE'}, pq.get_attribution_tag_evidence(
+            accented, source, cast['known_names'], cast['alias_to_name']))
+        result, _, _ = self.batch(
+            [[{'n': 0, 'speaker': 'JOSÉ'},
+              {'n': 1, 'speaker': 'NARRATOR'}]],
+            frozen=accented, source=source, roster=list(cast['names']), cast=cast)
+        self.assertEqual(['JOSÉ', 'NARRATOR'], [row['speaker'] for row in result])
