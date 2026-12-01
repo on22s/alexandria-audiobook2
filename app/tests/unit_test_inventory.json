@@ -15303,6 +15303,7 @@
     , "tests.test_runtime_ab_tools.RuntimeAbAnalyzerTests.test_multiple_manifests_are_flagged_instead_of_chosen_arbitrarily"
     , "tests.test_runtime_ab_tools.RuntimeAbRunnerTests.test_failed_arm_is_counted_for_nonzero_final_status"
     , "tests.test_runtime_ab_tools.RuntimeAbRunnerTests.test_runtime_selection_fails_when_selected_alias_does_not_match"
+    , "tests.test_runtime_ab_tools.RuntimeAbRunnerTests.test_set_model_keeps_caller_data_dir_untouched"
     , "tests.test_runtime_ab_tools.RuntimeAbRunnerTests.test_set_model_rejects_remote_mode"
     , "tests.test_runtime_ab_tools.RuntimeAbRunnerTests.test_set_model_writes_valid_config"
   ]
