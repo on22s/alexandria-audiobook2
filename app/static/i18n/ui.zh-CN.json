@@ -1890,7 +1890,7 @@
   "help.field.llm-model.what": "随每个请求发送的模型名称。它必须与服务器已加载或提供的模型匹配。",
   "help.field.llm-on-api-exhaustion.what": "API 重试用尽后的行为：让该分块失败，或暂停运行，以便你修复服务器并从同一请求 Resume。",
   "help.field.llm-on-this-gpu.what": "LLM 是否与音频生成共用本机 GPU。如果不共用，脚本工作可在音频渲染时运行，而无需等待显卡。Auto 会把本地地址视为是，把远程地址视为否。",
-  "help.field.llm-provider-extra-body.what": "合并进每个请求体的额外 JSON 字段，用于提供方特有的选项。此处的输出大小字段仍受任务限制约束。",
+  "help.field.llm-provider-extra-body.what": "合并进每个请求体的额外 JSON 字段，用于提供方特有的选项。任务设置的采样值（temperature、top_p、惩罚项）优先于此外部请求体；任务未设置的键则使用此外部请求体作为默认值。此处的输出大小字段仍受任务限制约束。",
   "help.field.llm-provider-headers.what": "随每个请求发送的额外 HTTP 头（一个 JSON 对象），供需要它们的提供方使用。否则留空。",
   "help.field.llm-reasoning-effort.recommend": "时间允许时，在基础模型上使用 medium：次要角色归属从 57 → 63%，耗时约为 3 倍。",
   "help.field.llm-reasoning-effort.source": "RECIPES.md → Prompt (reasoning on the base model)",
