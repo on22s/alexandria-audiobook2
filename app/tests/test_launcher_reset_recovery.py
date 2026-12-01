@@ -96,21 +96,31 @@ class LauncherResetRecoveryTests(unittest.TestCase):
             return [('publish', n) for n in range(1, 5)] + [('journal', 2)]
         return [('move', n) for n in range(1, 9)] + [('journal', 2)]
 
+    def child_environment(self, override=None):
+        """Keep the caller's ALEXANDRIA_DATA_DIR out of every fixture child."""
+        environment = {key: value for key, value in os.environ.items()
+                       if key != 'ALEXANDRIA_DATA_DIR'}
+        environment['PYTHONDONTWRITEBYTECODE'] = '1'
+        if override is not None:
+            environment['ALEXANDRIA_DATA_DIR'] = str(override)
+        return environment
+
     def interrupt(self, root, boundary=None, point=None):
         if boundary is None:
             # The fully published, not yet committed row boundary, whichever
             # primitive publishes it.
             boundary, point = self.boundaries(root)[-2]
         result = subprocess.run([PYTHON, '-c', INTERRUPT, str(root), boundary, str(point)],
-                                capture_output=True, text=True, timeout=10)
+                                capture_output=True, text=True, timeout=10,
+                                env=self.child_environment())
         self.assertEqual(77, result.returncode, result.stdout + result.stderr)
         self.assertTrue((root / books.JOURNAL).is_file())
 
-    def reset(self, root, interrupt=False):
+    def reset(self, root, interrupt=False, override=None):
         return subprocess.run(['node', '-e', RESET, str(root), str(ROOT), PYTHON,
                                'interrupt' if interrupt else 'complete'], capture_output=True,
                               text=True, timeout=20,
-                              env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
+                              env=self.child_environment(override))
 
     def test_every_interrupted_switch_boundary_stays_reset_after_restart(self):
         # The probe only asks which protocol this filesystem publishes with;
@@ -131,6 +141,31 @@ class LauncherResetRecoveryTests(unittest.TestCase):
                 self.assertEqual([], list(root.glob('.book-switch-*')))
                 self.assertEqual(b'exact reusable saved book', (root / 'scripts/saved.json').read_bytes())
                 self.assertEqual(b'exact reusable cast', (root / 'voice_library.json').read_bytes())
+
+    def test_configured_root_leaves_external_canary_and_install_bytes_exact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            install, active, external = base / 'install', base / 'active', base / 'external'
+            install.mkdir()
+            active.mkdir()
+            external.mkdir()
+            self.prepare(install)
+            for name in ACTIVE:
+                shutil.copyfile(install / name, active / name)
+                (install / name).write_bytes(b'inactive install ' + name.encode())
+            (install / 'audiobook.m4b').write_bytes(b'INACTIVE INSTALL M4B')
+            canary = external / 'audiobook.m4b'
+            canary.write_bytes(b'EXTERNAL CANARY')
+            result = self.reset(install, override=active)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(len(ACTIVE), json.loads(result.stdout)['removed'])
+            for name in ACTIVE:
+                self.assertFalse((active / name).exists())
+            self.assertEqual(b'inactive install chunks.json', (install / 'chunks.json').read_bytes())
+            self.assertEqual(b'INACTIVE INSTALL M4B', (install / 'audiobook.m4b').read_bytes())
+            self.assertEqual(b'EXTERNAL CANARY', canary.read_bytes())
+            self.assertEqual(b'exact reusable saved book', (install / 'scripts/saved.json').read_bytes())
+            self.assertEqual(b'exact reusable cast', (install / 'voice_library.json').read_bytes())
 
     def test_invalid_recovery_evidence_refuses_before_any_reset_deletion(self):
         for kind in ('changed replacement', 'missing original', 'malformed journal',
