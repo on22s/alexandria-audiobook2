@@ -18,6 +18,11 @@ MAX_SOURCE_BINDING_HOPS = 8
 MAX_SELECTION_STATE_BYTES = 4 * 1024**2
 BINDING_NAME = 'annotated_script.selection_binding.json'
 STALE_SOURCE_MESSAGE = 'Selected source changed during generation; preserving prior output'
+SELECTION_STATE_RESTORE_ADVICE = "Restore the active book's 'state.json' from a matching backup"
+
+
+class MalformedSelectionState(ValueError):
+    """The active selection state was read but did not contain valid JSON state."""
 
 
 class PublicationProof(int):
@@ -174,9 +179,11 @@ def _read_selection_state(data_dir, *, required, cancel_check=None):
         state = json.loads(raw, object_pairs_hook=_unique_pairs, parse_float=_finite_float,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Invalid state number')))
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
-        raise ValueError('Selected source state is invalid') from error
+        raise MalformedSelectionState('Selected source state is invalid') from error
+    except ValueError as error:
+        raise MalformedSelectionState(str(error)) from error
     if not isinstance(state, dict):
-        raise ValueError('Selected source state is invalid')
+        raise MalformedSelectionState('Selected source state is invalid')
     return state
 
 

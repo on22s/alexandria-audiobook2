@@ -486,6 +486,37 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                     ProjectManager(str(root)), lambda: False)
                 self.assertTrue(ok, message)
 
+    def test_editor_refuses_malformed_state_with_restore_advice(self):
+        async def check_routes(api):
+            transport = httpx.ASGITransport(app=api, raise_app_exceptions=False)
+            async with httpx.AsyncClient(transport=transport, base_url="http://fixture") as client:
+                for response in (await client.get("/api/editor/integrity"),
+                                 await client.post("/api/readaloud_epub")):
+                    self.assertEqual(409, response.status_code, response.text)
+                    detail = response.json()["detail"]
+                    self.assertIn("Restore the active book's 'state.json' from a matching backup",
+                                  detail)
+                    self.assertNotIn("re-upload", detail)
+
+        with self.fixture() as (root, api, epub_bytes):
+            self.upload_and_load(api, root, epub_bytes)
+            self.bind_saved_script(root)
+            self.render_chunks(root)
+            self.build_readaloud(root)
+            api.include_router(editor.router)
+            state = root / "state.json"
+            files = [state, root / "chunks.json", self.only_retained_upload(root),
+                     root / "readaloud.epub", root / "readaloud.receipt.json",
+                     *root.rglob("*.wav")]
+            with self.editor_data_dir(root), patch.object(editor, "SCRIPT_PATH",
+                                                        str(root / "annotated_script.json")):
+                for contents in (b"{", b'{"active_book_id":"one","active_book_id":"two"}'):
+                    with self.subTest(contents=contents):
+                        state.write_bytes(contents)
+                        before = [path.read_bytes() for path in files]
+                        asyncio.run(check_routes(api))
+                        self.assertEqual(before, [path.read_bytes() for path in files])
+
     def test_active_script_requires_both_published_proofs_to_reattach(self):
         from script_selection_binding import BINDING_NAME
 
