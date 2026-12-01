@@ -234,6 +234,12 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
             "plain final paragraph": first.replace("and he said “stop”", "And then sat down"),
             "intermediate paragraph": first.replace("and he said", "and that is the rule\n\n‘because he said"),
             "reporting adverb": first.replace("she said.", "she quietly explained."),
+            "unicode indentation": first.replace("\n\n", "\u2029\u2003"),
+            "new sentence after repeated opener": first.replace(
+                "and he said “stop”", "We had practiced that command every morning"),
+            "intermediate possessive": first.replace(
+                "\n\n", "\u2029‘And the dogs’ owner heard the command\u2029"),
+            "closing locative": first.replace("she said.", "she said at the door."),
         })
         for name, source in cases.items():
             with self.subTest(name=name):
@@ -269,13 +275,84 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
         first = 'Tell “them” to call us'
         second = 'Walk “now”!'
         third = 'and he yelled “stop”,'
-        prefix = f"‘{first}’ '{second}' she shouted."
-        source = f"{prefix}\n\n‘{third}’ she said."
         tail = [{"type": "SPOKEN", "text": third}, {"type": "NARRATOR", "text": "she said."}]
-        wrong = [{"type": "SPOKEN", "text": prefix[1:]}] + tail
-        correct = [{"type": "SPOKEN", "text": first}, {"type": "SPOKEN", "text": second},
-                   {"type": "NARRATOR", "text": "she shouted."}] + tail
-        self._assert_wrong_quote_paste_keeps_truthful_retry(source, wrong, correct)
+        for opener, closer, inner_open, inner_close in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            for tag in (
+                    "she shouted.",
+                    "she shouted at the person nearest the door.",
+                    "Dr. Vale shouted.",
+                    "she quietly and urgently shouted.",
+                    "she shouted, turned around, and stormed off.",
+                    "she shouted; her brother bolted."):
+                with self.subTest(opener=opener, tag=tag):
+                    prefix = f"{opener}{first}{closer} {inner_open}{second}{inner_close} {tag}"
+                    source = f"{prefix}\n\n{opener}{third}{closer} she said."
+                    wrong = [{"type": "SPOKEN", "text": prefix[1:]}] + tail
+                    correct = [{"type": "SPOKEN", "text": first}, {"type": "SPOKEN", "text": second},
+                               {"type": "NARRATOR", "text": tag}] + tail
+                    self._assert_wrong_quote_paste_keeps_truthful_retry(source, wrong, correct)
+
+    def test_unmarked_unicode_paragraph_keeps_the_outer_speech(self):
+        second = 'That was the last time I saw him,'
+        before, after = "I told him", "before dawn."
+        first = f'{before} “go” {after}'
+        later_pair = "I met him before sunrise."
+        samples = (
+            ("\u2028", first, second, before, f"{after}\u2028{second}"),
+            ("\u2029", first, second, before, f"{after}\u2029{second}"),
+            ("\u2028\u2028", first, second, before, f"{after}\u2028\u2028{second}"),
+            ("\u2029", first, f"Then I went home.\u2029{second}", before,
+             f"{after}\u2029Then I went home.\u2029{second}"),
+            ("\u2029", later_pair, f"{first}\u2029{second}", f"{later_pair}\u2029{before}",
+             f"{after}\u2029{second}"),
+        )
+        for opener, closer in (("‘", "’"), ("'", "'")):
+            for boundary, opening, closing, lead, tail in samples:
+                with self.subTest(opener=opener, boundary=boundary, opening=opening, closing=closing):
+                    speech = opening + boundary + closing
+                    source = f"{opener}{speech}{closer} she said."
+                    wrong = [{"type": "NARRATOR", "text": lead},
+                             {"type": "SPOKEN", "text": "go"},
+                             {"type": "NARRATOR", "text": f"{tail} she said."}]
+                    correct = [{"type": "SPOKEN", "text": speech},
+                               {"type": "NARRATOR", "text": "she said."}]
+                    analysis = analyze_outer_quote_regions(source)
+                    for supplied in (None, analysis):
+                        self.assertFalse(validate_segment_quality(
+                            source, wrong, quote_analysis=supplied)["passed"])
+                        self.assertTrue(validate_segment_quality(
+                            source, correct, quote_analysis=supplied)["passed"])
+                    self._assert_wrong_quote_paste_keeps_truthful_retry(source, wrong, correct)
+
+    def test_an_action_after_a_completed_quote_does_not_confirm_continuation(self):
+        first = 'Tell “them” to call us'
+        second = 'Walk “now”!'
+        action = "The officer stood still."
+        final = "We can go, not yet,"
+        prefix = f"‘{first}’ '{second}' {action}"
+        source = f"{prefix}\u2029‘{final}’ she said."
+        ending = [{"type": "SPOKEN", "text": final}, {"type": "NARRATOR", "text": "she said."}]
+        readings = (
+            [{"type": "SPOKEN", "text": prefix[1:]}] + ending,
+            [{"type": "SPOKEN", "text": first}, {"type": "SPOKEN", "text": second},
+             {"type": "NARRATOR", "text": action}] + ending,
+        )
+        analysis = analyze_outer_quote_regions(source)
+        harness = self._failed_segment_harness(source)
+        try:
+            before = harness.snapshot()
+            checkpoint = Path(three_pass_checkpoint_path(str(harness.script_path)))
+            token = script.get_script_recovery_token(json.loads(checkpoint.read_text()))
+            for rows in readings:
+                for supplied in (None, analysis):
+                    self.assertFalse(validate_segment_quality(
+                        source, rows, quote_analysis=supplied)["passed"])
+                refused = script.apply_manual_recovery(
+                    rows, "manual", expected_checkpoint_token=token)
+                self.assertFalse(refused["accepted"], refused)
+                self.assertEqual(before, harness.snapshot())
+        finally:
+            harness.close()
 
     def test_repeated_title_cannot_borrow_later_speech_during_recovery(self):
         narration = "she said, displaying 'card “North”' to the guides’ faces."
@@ -398,16 +475,36 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("Mara said:", "Run", "\u2028was anyone outside the apartment?!", True),
                 ("Mara said:", "Run", "\u2028did the guard hear her?!", True),
                 ("Mara said:", "Run", "\u2028wasn’t the west door unlocked?!", True),
+                ("Mara said:", "Run", " why did the guard stay behind?", True),
+                ("Mara said:", "Run", "\u2028who opened the west door?", True),
                 ("On Tuesday, Mara said:", "Run", "\u2028The door was closing.", True),
                 ("At dawn, Mara said:", "Run", "\u2028The door was closing.", True),
                 ("After the roll-call, Mara said:", "Run", "\u2028The door was closing.", True),
                 ("Élodie said:", "Run", "\u2028The door was closing.", True),
+                ("Łucja said:", "Run", "\u2028The door was closing.", True),
+                ("Юлия said:", "Run", "\u2028The door was closing.", True),
+                ("During the rehearsal, Mara said:", "Run", "\u2028The door was closing.", True),
+                ("After the annual rehearsal in the rented auditorium, Mara said:",
+                 "Run", "\u2028The door was closing.", True),
+                ("After the rehearsal, near the entrance, Mara said:",
+                 "Run", "\u2028The door was closing.", True),
+                ("They named their robot Freeze! yesterday.\u2029Mara said,", "Freeze!",
+                 " then remained motionless. She refused to answer.", True),
                 ("Mara said", "Hairspray!", "\u2028opens at a quarter past eight tonight.", False),
+                ("Mara said", "Hairspray!", "\u2028opens at a quarter to eight tonight.", False),
+                ("Mara said", "Hairspray!", "\u2028closes at noon tomorrow for renovation.", False),
+                ("Mara said", "Hairspray!", "\u2028closed at eight after the evening show.", False),
+                ("Mara said", "Hairspray!", "\u2028won three awards at the festival.", False),
                 ("Mara said", "Hairspray!", "\u2028opens at approximately eight tonight.", False),
                 ("Mara said", "Hairspray!", "\u2028closed last night after forty shows.", False),
                 ("Mara said", "Hairspray!", " has never been the working title.", False),
                 ("Mara said", "Hairspray!", " isn’t the working title.", False),
                 ("Mara didn’t say", "Hairspray!", " was the final showing, did she?", False),
+                ("Mara did not actually say", "Hairspray!", " was the final showing, did she?", False),
+                ("Mara didn’t tell Lena", "Hairspray!", " was the final showing, did she?", False),
+                ("Mara said", "Hairspray!", " was a hit at the festival, wasn’t it?", False),
+                ("Mara said:", "Hairspray!", "\u2028was a hit at the festival, wasn’t it?", False),
+                ("Mara said", "Hairspray!", " will be revived this year, won’t it?", False),
                 ("Mara said", "Hairspray!", " was the final showing, wasn’t it?", False),
                 ("Mara said", "Hairspray!", " was the final showing， didn’t she？", False),
                 ("Mara shouted the exact words", "Run", " then remained silent； she held her breath.", True),
@@ -415,6 +512,12 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                  " from the v2.5 No. 2 Owner’s Manual was obsolete.", False),
                 ("She said the password", "Silver birch",
                  " from the Vol. 2 Owner’s Manual was obsolete.", False),
+                ("She said the password", "Silver birch",
+                 " from the Rev. 2 Owner’s Manual was obsolete.", False),
+                ("She said the password", "Silver birch",
+                 " from the No. 2 Revised Owner’s Manual was obsolete.", False),
+                ("She said the password", "Silver birch",
+                 " from the v2.5 Vol． 2 Owner’s Manual was obsolete.", False),
                 ("The display flashed Alert! at dawn. Mara said", "Alert!",
                  " then remained there for three days. The warning was still visible.", False),
                 ("They named their robot Freeze! yesterday. Mara said:", "Freeze!",
