@@ -1125,6 +1125,30 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
         self.assertIn('missing_or_malformed_navigation',
                       [row.get('reason') for row in report['rows']])
 
+    def test_a_decoding_refusal_names_the_navigation_member_in_the_export(self):
+        # #2478: the retained nav is parsed once by
+        # _repair_recovered_nav_links before the output validator. A nav the
+        # shared decode refuses must name the member, as every other reader
+        # does, instead of surfacing only the kind of markup.
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as archive:
+            nav = archive.read('OEBPS/nav.xhtml')
+        nav_text = nav.decode('utf-8')
+        rows = (
+            ('utf32', nav_text.encode('utf-32')),
+            ('nul', nav.replace(b'Chapter One', b'Chapter\x00One')),
+            ('truncated-utf16',
+             (('\t' * 8 + nav_text).encode('utf-16-le')) + b'\x00'),
+        )
+        for label, payload in rows:
+            with self.subTest(case=label):
+                raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml', payload)
+                with self.assertRaisesRegex(
+                        alignment.EpubMarkupRefusal, r"'OEBPS/nav\.xhtml'"):
+                    build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                        audio_filename='audiobook.mp3',
+                        script_entries=_script_entries())
+
     def test_a_nul_bearing_or_truncated_advisory_navigation_drops_only_the_toc(self):
         # Review 7 MEDIUM-1: a stray NUL, an NCX NUL, a truncated BOM-less
         # UTF-16 nav and a UTF-32 nav are all advisory outside the spine --

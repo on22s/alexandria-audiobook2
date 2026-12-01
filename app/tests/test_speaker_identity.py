@@ -26,6 +26,19 @@ def _entry(speaker):
     return {"speaker": speaker, "text": "Spoken text.", "instruct": "Natural."}
 
 
+# Unicode 15.0 assigned U+0CF3 KANNADA SIGN COMBINING ANUSVARA ABOVE RIGHT and
+# the Kawi block (U+11F00 SIGN CANDRABINDU, U+11F01 SIGN ANUSVARA). An
+# interpreter older than Unicode 15.0 - CI runs Python 3.10 / Unicode 13.0 -
+# reports those code points as unassigned (Cn) and cannot classify them. This
+# is the complete exemption for the nasal-sign table test: any other Cn row is
+# a table defect, not an interpreter limitation, and must fail rather than be
+# skipped.
+_UNASSIGNED_NASAL_SIGNS_ADDED_IN_UNICODE_15 = {
+    "\u0cf3": "\u0c82",          # Kannada combining anusvara above right
+    "\U00011f00": "\U00011f01",  # Kawi candrabindu
+}
+
+
 class SpeakerIdentityTests(unittest.TestCase):
     def test_prose_split_repair_respects_established_roster_spelling(self):
         entries = [{"speaker": "R UDEUS", "text": "Rudeus returned."}]
@@ -193,6 +206,7 @@ class CombiningMarkIdentityTests(unittest.TestCase):
         different (`चाँद`/`चाद`), because anusvara itself is an identity mark.
         """
         self.assertEqual(_identity_key("चाँद"), _identity_key("चांद"))
+        self.assertEqual(_identity_key("हँस"), _identity_key("हंस"))
         self.assertNotEqual(_identity_key("चाँद"), _identity_key("चाद"))
         self.assertEqual("चाँद", resolve_speaker_label("चांद", ["चाँद"]))
         result = stabilize_speaker_identities(
@@ -263,11 +277,19 @@ class CombiningMarkIdentityTests(unittest.TestCase):
                          if name.startswith(s + " ")), None)
 
         for src, dst in _CANDRABINDU_ANUSVARA.items():
-            if "Cn" in (unicodedata.category(src), unicodedata.category(dst)):
-                # Unicode 15 added U+0CF3 and the Kawi block. Older
-                # interpreters (CI runs 3.10 / Unicode 13) cannot classify a
-                # code point they do not know; the enumeration below still
-                # checks every mark the running tables do define.
+            src_category = unicodedata.category(src)
+            dst_category = unicodedata.category(dst)
+            if "Cn" in (src_category, dst_category):
+                with self.subTest(entry=(hex(ord(src)), hex(ord(dst)))):
+                    # Control: the exemption is the two Unicode 15 additions,
+                    # not the whole Cn category. A typo or an accidental
+                    # unassigned mapping turns up here as an extra row and
+                    # fails; it no longer disappears behind a broad skip.
+                    self.assertEqual(
+                        _UNASSIGNED_NASAL_SIGNS_ADDED_IN_UNICODE_15.get(src), dst,
+                        f"Unexpected unassigned nasal-sign mapping "
+                        f"U+{ord(src):04X} ({src_category}) to U+{ord(dst):04X} ({dst_category})",
+                    )
                 continue
             with self.subTest(entry=(hex(ord(src)), hex(ord(dst)))):
                 self.assertTrue(_is_identity_mark(src))
@@ -363,6 +385,39 @@ class CombiningMarkIdentityTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertNotEqual(_identity_key(marked),
                                     _identity_key(marked[0]))
+
+    def test_documented_unfolded_nasal_pairs_stay_distinct_by_policy(self):
+        """These nasal pairs are deliberately unfolded, not blocked by a bug.
+
+        #2358 documented Balinese, Javanese, Tibetan and Tulu-Tigalari nasal
+        variants as staying separate: they are mostly sacred-syllable and
+        transliteration distinctions rather than two spellings of one book
+        name, and no book data asks for them to merge. Folding them would be a
+        new production policy change, separate from the Unicode-version test
+        exemption in the table test. Hindi keeps its #2347 behavior in the
+        candrabindu and anusvara tests above.
+        """
+        pairs = [
+            ("Balinese ulu candra vs cecek", "\u1b01", "\u1b02"),
+            ("Javanese panyangga vs cecak", "\ua980", "\ua981"),
+            ("Tibetan sna ldan vs rjes su nga ro", "\u0f83", "\u0f7e"),
+            ("Tibetan nyi zla naa da vs rjes su nga ro", "\u0f82", "\u0f7e"),
+        ]
+        # Tulu-Tigalari arrived in Unicode 16.0. An older interpreter reports
+        # its marks as Cn and cannot name them, so the pair is pinned only
+        # where the code points exist; nothing is silently skipped in the
+        # nasal-sign table test above.
+        if unicodedata.category("\U000113ca") != "Cn":
+            pairs.append(("Tulu-Tigalari candra anunasika vs anusvara",
+                          "\U000113ca", "\U000113cc"))
+        for label, first, second in pairs:
+            with self.subTest(label=label):
+                self.assertTrue(_is_identity_mark(first))
+                self.assertTrue(_is_identity_mark(second))
+                self.assertNotIn(first, _CANDRABINDU_ANUSVARA)
+                self.assertNotIn(second, _CANDRABINDU_ANUSVARA)
+                self.assertNotEqual(_identity_key("a" + first),
+                                    _identity_key("a" + second))
 
     def test_mark_order_is_fixed_without_merging_different_marks(self):
         """NFC does not order a class-0 sign against a tone mark.
