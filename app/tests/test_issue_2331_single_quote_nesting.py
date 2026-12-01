@@ -2564,6 +2564,7 @@ class SingleQuotedSpeechTests(unittest.TestCase):
 
     def test_ambiguous_later_quotes_refuse_both_roles(self):
         first = {"type": "SPOKEN", "text": "Yes"}
+        clipped_predicate = " from the manual was".rjust(160) + "pishly criticized."
         cases = (
             ("Then the author added,", "Run", "."),
             ("Then the king continued,", "Run", "."),
@@ -2617,6 +2618,9 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             ("She said the word", "Stop", " to the children meant danger."),
             ("She said the word", "Stop", " from the U.S. edition lacked a definition."),
             ("She said the word", "Stop", " from the v2.1 manual appeared twice."),
+            ("She repeated the password", "Silver birch", " from the U.S. Ada was already in Paris."),
+            ("She repeated the password", "Silver birch", " from the Vale Co. It was her last warning."),
+            ("She said the password", "Silver birch", clipped_predicate),
             ("She shouted the desperate words", "Stop now", " to the driver."),
         )
         for lead, quoted, suffix in cases:

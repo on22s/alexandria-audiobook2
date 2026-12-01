@@ -1410,9 +1410,7 @@ def _later_single_quote_role(text, opener, closer):
     # A spoken object is licensed by its reporting verb. A bare label or
     # reference lead remains prose even beside a parenthetical reporting tag.
     if prefix_tag and prefix_tag["utterance"]:
-        predicate = _LATER_QUOTED_WORD_PREDICATE.match(prose)
-        # The predicate must belong to the quoted word's sentence.
-        if predicate and predicate.end() <= split_sentences(prose)[0][1]:
+        if _later_quoted_word_has_predicate(prose, at_end):
             return "NARRATOR"
         utterance_tail = _later_reporting_tail(prose)
         if (_later_tag_subject_is_person(prefix_tag, tag_lead)
@@ -1477,6 +1475,26 @@ def _later_single_quote_role(text, opener, closer):
             or (lead and not _QUOTED_CLAUSE_END.search(content) and continues_prose)):
         return "NARRATOR"
     return _LATER_ROLE_AMBIGUOUS
+
+
+def _later_quoted_word_has_predicate(prose, at_end):
+    """Find a reference predicate in the same sentence as the quoted word."""
+    predicate = _LATER_QUOTED_WORD_PREDICATE.match(prose)
+    if not predicate or (not at_end and predicate.end() == len(prose)):
+        return False
+    reference = predicate["from_reference"]
+    seam = _LATER_DOTTED_REFERENCE_SEAM.search(reference.rstrip()) if reference else None
+    if seam:
+        # A capital after a period can start the next subject even when
+        # the splitter protects the period. A numbered or named label
+        # can instead continue the same noun phrase.
+        if not _LATER_DOTTED_REFERENCE_LABEL.fullmatch(seam["label"]):
+            return False
+        start = predicate.start("from_reference") + seam.start("label")
+        # Lowercase "No" for the splitter's opener heuristic. Offsets
+        # and all other sentence boundaries remain available.
+        prose = prose[:start] + "n" + prose[start + 1:]
+    return predicate.end() <= split_sentences(prose)[0][1]
 
 
 def _later_reporting_tail(tail):
@@ -3277,9 +3295,14 @@ _LATER_QUOTED_WORD_PREDICATE = re.compile(
     r"(?:is|was|appears?|means?)\b)"
     r"|and[ \t]+(?:its|their)[ \t]+(?:plural|variants?)[ \t]+"
     r"(?:are|were|appear|mean)\b"
-    r"|from[ \t]+(?:the|this|that|its)[ \t]+(?:[\w.'’-]+[ \t]+){1,4}"
+    r"|from[ \t]+(?:the|this|that|its)[ \t]+(?P<from_reference>(?:[\w.'’-]+[ \t]+){1,4})"
     r"(?:is|was|had[ \t]+been|no[ \t]+longer[ \t]+work(?:s|ed)?)\b)",
     re.IGNORECASE)
+_LATER_DOTTED_REFERENCE_SEAM = re.compile(
+    r"\.[ \t]+(?P<label>[A-Z].*)\Z")
+_LATER_DOTTED_REFERENCE_LABEL = re.compile(
+    r"No(?:\.[ \t]+\d+[ \t]+[a-z][\w'-]*"
+    r"|[ \t]+[A-Z][\w'-]*[ \t]+(?:campaign|edition|initiative|manual|movement|program(?:me)?|project))")
 
 
 def _fold_continuation_line_wraps(text):
