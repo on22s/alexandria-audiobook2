@@ -77,6 +77,8 @@ class ScopeExportTests(unittest.TestCase):
                 ('malformed', '{', 'not valid JSON', 'malformed'),
                 ('nan', '{"active_book_id": NaN}', 'non-finite number', 'non-finite'),
                 ('overflow', '{"book_generation": 1e999}', 'non-finite number', 'non-finite'),
+                ('deep', '{"extra":' + '[' * 2000 + '0' + ']' * 2000 + '}',
+                 'deeply nested', 'malformed'),
             )
             for label, payload, state_needle, detail_needle in cases:
                 with self.subTest(state=label):
@@ -86,6 +88,12 @@ class ScopeExportTests(unittest.TestCase):
                         is_scope_export_historical(root, mp3)
                     with self.assertRaises(HTTPException) as blocked:
                         require_scope_export_current(root, mp3)
+                    self.assertEqual(409, blocked.exception.status_code)
+                    self.assertIn(detail_needle, blocked.exception.detail)
+                    with patch.object(editor, 'DATA_DIR', str(root)), \
+                            patch.object(editor, 'AUDIOBOOK_PATH', str(mp3)):
+                        with self.assertRaises(HTTPException) as blocked:
+                            asyncio.run(editor.get_audiobook())
                     self.assertEqual(409, blocked.exception.status_code)
                     self.assertIn(detail_needle, blocked.exception.detail)
                     self.assertEqual(before_state, state.read_bytes())
