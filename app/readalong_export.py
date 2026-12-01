@@ -54,6 +54,7 @@ from export_quality import (get_export_file_identity,
 from readalong_sidecar import (build_readalong_sidecar, get_audio_file_sha256,
                                map_word_spans_to_frames, get_readalong_timing_report)
 from speech_text import get_speech_preparation
+from script_selection_binding import SELECTION_STATE_RESTORE_ADVICE
 from tts import ExportCancelled, ensure_audio_export_active, iter_timeline, get_trim_bounds_ms
 from audio_generation_owner import AudioGenerationCancelled, ensure_audio_generation_commit_active
 
@@ -1106,19 +1107,30 @@ _SAVED_SOURCE_REFUSAL_REASONS = {
     'active_missing_binding': "The active book has no original-source binding",
     'active_damaged_binding': "The active book's source binding is damaged",
     'active_changed_source': "The active book was loaded from an earlier copy of the saved script",
+    'active_changed_token': "The active book's binding names an earlier book generation",
+    'active_changed_script': "The active book's script has unpublished changes that no longer match its published binding",
+    'active_pending_selection': "The active book is waiting for a published script",
+    'active_missing_script': "The active book has no published script",
+    'active_damaged_script': "The active book's published script cannot be read or validated",
+    'active_unverifiable_state': "The active book's selection state cannot be verified",
 }
 
-# A refusal from reading the active binding, named as that binding. Any
-# unexpected code fails closed as a damaged active binding; the resolver only
-# raises the two mapped codes today.
+# The active selection and the saved chain report refusals independently.
 _ACTIVE_BINDING_STATE = {
     'missing_binding': 'active_missing_binding',
     'damaged_binding': 'active_damaged_binding',
+    'changed_token': 'active_changed_token',
+    'changed_script': 'active_changed_script',
+    'pending_selection': 'active_pending_selection',
+    'missing_script': 'active_missing_script',
+    'damaged_script': 'active_damaged_script',
+    'unverifiable_state': 'active_unverifiable_state',
 }
+_READALOUD_STATE_RESTORE_ADVICE = f"{SELECTION_STATE_RESTORE_ADVICE} before retrying the export."
 
 
 def _active_binding_state(code):
-    """The route refusal code for the root active binding, named as such."""
+    """Tag a refusal from the active selection or its published script."""
     return _ACTIVE_BINDING_STATE.get(code, 'active_damaged_binding')
 
 
@@ -1171,24 +1183,25 @@ def _saved_book_origin_state(data_dir, source_txt, cancel_check=None):
 
     The saved chain is walked without the active digest, so a stale active
     binding cannot hide a canonical retained EPUB whose saved chain verifies
-    (#2419 review). The active binding's recorded digest is read independently
-    and compared with the digest the walk recorded for hop 0; a mismatch only
-    refuses the reattachment advice (``active_changed_source``), never the
-    retained file. Missing or unreadable active bindings likewise refuse that
-    advice while the saved chain can still locate the bytes.
-    Cancellation from any read propagates by its own type instead of becoming
-    a fallback case.
+    (#2419 review). The active book's reattachment gates are read
+    independently: the recorded digest, book token and published Editor
+    script must all still match (#2529), then that digest is compared with the
+    digest the walk recorded for hop 0. A mismatch only refuses the
+    reattachment advice, never the retained file. Missing or unreadable active
+    bindings likewise refuse that advice while the saved chain can still
+    locate the bytes. Cancellation from any read propagates by its own type
+    instead of becoming a fallback case.
     """
     source_name = _saved_script_source_name(source_txt)
     if source_name is None:
         return None, 'not_saved_script', False
     from script_selection_binding import (
-        SavedSourceResolutionError, get_active_saved_script_digest,
+        SavedSourceResolutionError, get_active_reattachment_digest,
         resolve_saved_book_reattachment)
     active_state = None
     active_sha256 = None
     try:
-        active_sha256 = get_active_saved_script_digest(
+        active_sha256 = get_active_reattachment_digest(
             data_dir, source_name, cancel_check=cancel_check)
     except SavedSourceResolutionError as error:
         logger.debug("retained EPUB: active script binding refused (%s)",
@@ -1232,12 +1245,13 @@ def _saved_book_reattachment_state(data_dir, source_txt, cancel_check=None):
     and the upload route performs (``require_terminal_file=False``), so the
     recovery text only ever offers a route that route accepts. ``state`` is
     ``'verified'`` when the chain resolves and the active binding's recorded
-    digest still matches hop 0, else a refusal code that names the refused
-    file: ``active_*`` for the root active binding, otherwise the resolver's
-    saved-companion code (#2355 gate 2, #2419 review). ``source_file_missing``
-    is true when that walk did not end at a real terminal file, which is what
-    makes a leftover companion force the re-upload under a new name; it never
-    decides whether the re-upload works.
+    digest, book token and published Editor script all still match what the
+    route requires, else a refusal code that names the refused file:
+    ``active_*`` for the root active binding, otherwise the resolver's
+    saved-companion code (#2355 gate 2, #2419 review, #2529).
+    ``source_file_missing`` is true when that walk did not end at a real
+    terminal file, which is what makes a leftover companion force the re-upload
+    under a new name; it never decides whether the re-upload works.
     """
     _origin, state, source_file_missing = _saved_book_origin_state(
         data_dir, source_txt, cancel_check=cancel_check)
@@ -1295,7 +1309,8 @@ def _retained_epub_missing_message(source_txt, uploads_dir, saved_chain_state=No
     chain itself is refused (no binding, changed script/source, damaged or
     foreign binding, loop, hop limit), the upload route refuses the same chain
     and leaves the selection pending, so the message names the actual reason
-    and offers restoring the retained file only.
+    and offers restoring the retained file. Unverifiable active state also
+    needs to be restored before export can verify the selected source.
 
     ``source_file_missing`` records that the original source file is gone while
     its stale companion may remain: the re-upload then keeps rendered audio but
@@ -1321,9 +1336,12 @@ def _retained_epub_missing_message(source_txt, uploads_dir, saved_chain_state=No
                     "resets rendered audio.")
         reason = _SAVED_SOURCE_REFUSAL_REASONS.get(saved_chain_state)
         if reason is not None:
+            state_recovery = (
+                " " + _READALOUD_STATE_RESTORE_ADVICE
+                if saved_chain_state == 'active_unverifiable_state' else "")
             return (head + " %s, so re-uploading the EPUB cannot reattach this saved "
                     "book. Restore the original EPUB there as a matching "
-                    "'.source.epub' file." % reason)
+                    "'.source.epub' file." % reason + state_recovery)
         return head + (" Restore the original EPUB there as a matching '.source.epub' "
                        "file.")
     head = ("Retained EPUB bytes are missing for this book: no '.source.epub' file "
@@ -1881,12 +1899,25 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
     pending_receipt = str(staging.path / "readaloud.receipt.json")
     retain = [False]
     try:
-        source_snapshot = ExportSourceSnapshot(manager, chunks, cancel_check)
-        # App seam: required receipt from captured snapshot facts; located
-        # retained bytes are hash-verified in-memory provenance (see
-        # _locate_retained_epub). Receipt joins the same transaction below.
-        app_receipt = _require_app_source_receipt(source_snapshot)
-        captured_source = _captured_source_path(source_snapshot)
+        try:
+            source_snapshot = ExportSourceSnapshot(manager, chunks, cancel_check)
+            # App seam: required receipt from captured snapshot facts; located
+            # retained bytes are hash-verified in-memory provenance (see
+            # _locate_retained_epub). Receipt joins the same transaction below.
+            app_receipt = _require_app_source_receipt(source_snapshot)
+            captured_source = _captured_source_path(source_snapshot)
+        except (OSError, ValueError) as error:
+            # Capture can fail before the retained-source lookup reaches its
+            # recovery guidance. Check the state only to explain that refusal.
+            from project_scope_exports import read_book_state_bounded
+            try:
+                state = read_book_state_bounded(manager.root_dir)
+            except (OSError, ValueError, RecursionError):
+                state = {}
+            selected_source = state.get('input_file_path')
+            if not isinstance(selected_source, str) or not selected_source:
+                raise ValueError(f"{error} {_READALOUD_STATE_RESTORE_ADVICE}") from error
+            raise
         from core import UPLOADS_DIR
         retained_bytes, located_source = _locate_retained_epub(
             manager, cancel_check, source_txt=captured_source,

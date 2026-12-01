@@ -6643,6 +6643,16 @@
     , "tests.test_epub_scene_break_rule.SceneBreakPauseTests.test_printed_ornament_beside_the_rule_keeps_one_pause"
     , "tests.test_epub_scene_break_rule.SceneBreakPauseTests.test_rule_gets_the_printed_ornament_pause"
   ]
+  , "test_epub_tolerant_metadata_diagnostics": [
+    "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_diagnostic_cli_entry_points_report_no_navigation_parser_error"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_extractor_comparison_baseline_reads_both_navigation_shapes"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_non_navigation_read_failure_does_not_retry"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_ordinary_diagnostics_use_one_plain_read"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_structural_diagnostic_reads_both_navigation_shapes"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantMetadataNamingTests.test_missing_malformed_and_non_epub_inputs_keep_the_none_fallback"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantMetadataNamingTests.test_multi_token_and_toc_less_navigation_supply_production_naming"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantMetadataNamingTests.test_ordinary_metadata_keeps_the_plain_reader_path"
+  ]
   , "test_epub_unclosed_skip_tags": [
     "tests.test_epub_unclosed_skip_tags.UnclosedRubyTests.test_unclosed_reading_at_eof_matches_the_closed_markup"
     , "tests.test_epub_unclosed_skip_tags.UnclosedRubyTests.test_unclosed_ruby_at_eof_keeps_its_base_text"
@@ -8840,6 +8850,7 @@
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_cleanup_has_no_fixed_launcher_timeout"
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_foreign_missing_or_unmanaged_caller_cannot_stop_any_checkout_jobs"
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_held_shutdown_is_awaited_and_each_success_log_follows_completion"
+    , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_native_fixture_reset_ignores_an_inherited_caller_data_root"
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_real_writer_children_exit_before_reset_and_saved_libraries_remain_exact"
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_reset_and_update_use_the_same_awaited_step_before_any_mutation"
     , "tests.test_launcher_lifecycle.LauncherLifecycleTests.test_reset_delegates_the_canonical_book_cleanup_to_the_backend"
@@ -8858,7 +8869,8 @@
     , "tests.test_launcher_llama_assets.WhisperAssetVerificationTests.test_wrong_commit_and_dirty_tracked_source_are_rejected_before_success"
   ]
   , "test_launcher_reset_recovery": [
-    "tests.test_launcher_reset_recovery.LauncherResetRecoveryTests.test_every_interrupted_switch_boundary_stays_reset_after_restart"
+    "tests.test_launcher_reset_recovery.LauncherResetRecoveryTests.test_configured_root_leaves_external_canary_and_install_bytes_exact"
+    , "tests.test_launcher_reset_recovery.LauncherResetRecoveryTests.test_every_interrupted_switch_boundary_stays_reset_after_restart"
     , "tests.test_launcher_reset_recovery.LauncherResetRecoveryTests.test_invalid_recovery_evidence_refuses_before_any_reset_deletion"
     , "tests.test_launcher_reset_recovery.LauncherResetRecoveryTests.test_reset_without_journal_and_reset_interruption_do_not_resurrect_deleted_files"
   ]
@@ -14020,6 +14032,7 @@
     , "tests.test_reset_book_artifacts.ResetBookArtifactTests.test_protected_aliases_are_skipped_without_touching_their_targets"
     , "tests.test_reset_book_artifacts.ResetBookArtifactTests.test_reset_serializes_checkpoint_removal_with_a_standalone_writer"
     , "tests.test_reset_book_artifacts.ResetBookArtifactTests.test_shard_failure_keeps_header_and_retry_cannot_false_complete"
+    , "tests.test_reset_book_artifacts.ResetBookArtifactTests.test_unrelated_caller_data_root_survives_both_layouts"
   ]
   , "test_residency_diagnostics": [
     "tests.test_residency_diagnostics.ResidencyDiagnosticsTests.test_actual_http_report_keeps_uninitialized_engine_unloaded"
@@ -15465,7 +15478,12 @@
     , "tests.test_saved_script_hydration_js.SavedScriptHydrationTests.test_load_ack_then_hydration_failure_reports_committed_truth"
   ]
   , "test_saved_script_retained_epub": [
-    "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_binding_canonical_with_wrong_bytes_still_scans_for_the_match"
+    "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_active_binding_path_drift_withholds_the_reupload_and_route_refuses"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_active_script_io_error_stops_upload_before_changing_progress"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_active_script_requires_both_published_proofs_to_reattach"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_active_selection_drift_withholds_the_reupload_and_route_refuses"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_active_selection_reads_poll_cancellation"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_binding_canonical_with_wrong_bytes_still_scans_for_the_match"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_binding_named_canonical_epub_wins_over_an_identical_duplicate"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_byte_identical_reupload_restores_the_retained_epub"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_damaged_or_changed_chain_falls_back_without_matching_unrelated_bytes"
@@ -15475,12 +15493,15 @@
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_download_missing_message_names_a_usable_recovery"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_download_site_uses_the_binding_and_gates_on_the_receipt"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_duplicate_identical_retained_epubs_still_refuse_ambiguity"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_editor_refuses_malformed_state_with_restore_advice"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_every_saved_source_hop_read_polls_cancellation"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_fallback_walks_the_saved_chain_once"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_loaded_saved_script_reaches_the_uploaded_retained_epub"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_malformed_active_binding_names_that_binding_and_still_locates"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_message_builder_uses_the_active_script_digest_like_the_upload_route"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_missing_active_binding_keeps_the_route_refusal_but_still_locates"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_missing_or_damaged_active_script_names_the_script_in_guidance"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_missing_or_malformed_active_state_withholds_reupload"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_missing_retained_bytes_with_a_verified_binding_offers_the_reupload"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_missing_retained_bytes_without_a_binding_offers_only_the_restore"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_old_save_without_companions_offers_only_the_restore"
@@ -15496,6 +15517,8 @@
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_stale_provenance_message_is_consistent_with_the_recovery_advice"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_timing_missing_receipt_digest_does_not_repeat_rebuild"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_timing_site_hash_gates_the_binding_candidate"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_unchanged_active_script_reattaches_and_keeps_rendered_audio"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_unpublished_active_script_edit_withholds_the_reupload_like_the_route"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_unreadable_active_binding_names_that_binding_and_still_locates"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_unreadable_reattachment_walk_stays_unverifiable_and_offers_no_reupload"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_uploads_dir_is_required_at_every_entry_point"
@@ -17198,6 +17221,7 @@
     , "tests.test_speaker_identity.CombiningMarkIdentityTests.test_casefold_and_optional_diacritics_merge_end_to_end"
     , "tests.test_speaker_identity.CombiningMarkIdentityTests.test_controls_and_latin_keys_are_unchanged"
     , "tests.test_speaker_identity.CombiningMarkIdentityTests.test_devanagari_vowel_signs_are_kept_in_the_key"
+    , "tests.test_speaker_identity.CombiningMarkIdentityTests.test_documented_unfolded_nasal_pairs_stay_distinct_by_policy"
     , "tests.test_speaker_identity.CombiningMarkIdentityTests.test_every_unicode_nasal_sign_maps_to_its_own_scripts_plain_anusvara"
     , "tests.test_speaker_identity.CombiningMarkIdentityTests.test_label_lookup_keeps_combining_mark_names_apart"
     , "tests.test_speaker_identity.CombiningMarkIdentityTests.test_lao_cancellation_and_thai_thanthakhat_are_kept"
@@ -19813,8 +19837,13 @@
     , "tests.test_ui_followups.UiFollowupTests.test_waveform_seek_is_bounded_and_does_not_cross_take_identity"
   ]
   , "test_ui_followups_rendered": [
-    "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_tree_stops_before_profile_cleanup_on_success_and_timeout"
+    "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_exit_notice_error_preserves_fixture_diagnostics"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_exit_notice_is_read_when_the_reaper_outlives_the_root"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_result_can_arrive_during_completion_grace"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_tree_stops_before_profile_cleanup_on_success_and_timeout"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_waits_for_async_fixture_completion"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_exited_browser_fails_fast_instead_of_waiting_for_the_fixture"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_loaded_page_without_a_result_names_the_stalled_stage"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_metrics_remain_available_on_compact_navigation"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_populated_collection_keeps_locale_overflow_inside_its_container"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_script_header_wraps_in_all_locales_at_phone_and_desktop_widths"
@@ -21210,6 +21239,8 @@
     , "tests.test_windows_native_ci.NativeWindowsCiTests.test_native_dialogue_checks_refuse_wrong_host_before_application_imports"
     , "tests.test_windows_native_ci.NativeWindowsCiTests.test_native_dialogue_runner_rejects_incomplete_or_skipped_checks"
     , "tests.test_windows_native_ci.NativeWindowsCiTests.test_native_transaction_checks_refuse_a_non_windows_host"
+    , "tests.test_windows_native_ci.NativeWindowsCiTests.test_receipt_denial_fixture_locks_a_receipt_published_after_a_missing_observation"
+    , "tests.test_windows_native_ci.NativeWindowsCiTests.test_receipt_denial_fixture_propagates_unexpected_lock_errors"
     , "tests.test_windows_native_ci.NativeWindowsCiTests.test_wrong_host_is_refused_instead_of_printing_a_successful_skipped_suite"
   ]
   , "test_windows_owner_close_deadline": [

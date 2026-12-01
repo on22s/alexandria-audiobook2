@@ -368,12 +368,11 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                     root = parse_epub_xml(_read_archive_member_bounded(
                         archive, item['path'], _get_retained_xml_limit(),
                         member_index=member_index), item['path'])
-                except EpubMarkupRefusal:
+                except (EpubMarkupRefusal, ET.ParseError, EpubXmlEncodingError):
                     # Navigation is advisory, in the spine or out of it
                     # (#2461's rule; review gate 2 MEDIUM-1): a nav member the
-                    # shared decode refuses loses only the table of contents.
-                    continue
-                except (ET.ParseError, EpubXmlEncodingError):
+                    # shared decode refuses, or that does not parse, loses only
+                    # the table of contents.
                     continue
                 for nav in root.iter():
                     if nav.tag.rsplit('}', 1)[-1] != 'nav':
@@ -2486,12 +2485,10 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
     try:
         # size-bounded archive member.
         root = parse_epub_xml(raw, ncx_path)
-    except EpubMarkupRefusal:
+    except (EpubMarkupRefusal, ET.ParseError, EpubXmlEncodingError):
         # Advisory navigation, in the spine or out of it (#2461's rule; review
-        # gate 2 MEDIUM-1): an NCX the shared decode refuses drops only the
-        # table of contents, as origin/main did.
-        return []
-    except (ET.ParseError, EpubXmlEncodingError):
+        # gate 2 MEDIUM-1): an NCX the shared decode refuses, or that does not
+        # parse, drops only the table of contents, as origin/main did.
         return []
     nav_map = root.find('.//{%s}navMap' % 'http://www.daisy.org/z3986/2005/ncx/')
     if nav_map is None:
