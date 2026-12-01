@@ -7675,6 +7675,15 @@
     "tests.test_full_sequence_scoring.FullSequenceScoringTests.test_recover_logprob_inverts_single_token_bias"
     , "tests.test_full_sequence_scoring.FullSequenceScoringTests.test_recover_logprob_preserves_ranking"
   ]
+  , "test_fuzz_harness_corpus": [
+    "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_checked_in_epub_raw_corpus_keeps_its_synthetic_seeds"
+    , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_empty_corpus_without_checked_in_seeds_warns_about_coverage"
+    , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_explicit_empty_corpus_after_double_dash_still_reaches_the_seeds"
+    , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_explicit_empty_corpus_still_reaches_the_seeds"
+    , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_explicit_populated_corpus_is_left_alone"
+    , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_no_positional_corpus_uses_scratch_then_seeds"
+    , "tests.test_fuzz_harness_corpus.FuzzCorpusArgvTests.test_replay_file_does_not_gain_a_corpus"
+  ]
   , "test_gate_campaign": [
     "tests.test_gate_campaign.GateCampaignTests.test_campaign_writers_serialize_and_preserve_durable_results"
     , "tests.test_gate_campaign.GateCampaignTests.test_changed_other_member_refuses_whole_completed_set"
