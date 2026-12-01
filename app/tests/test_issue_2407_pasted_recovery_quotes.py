@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from dialogue_spans import detect_convention
 from pass_quality import analyze_outer_quote_regions, validate_segment_quality
+from source_normalization import iter_source_paragraph_ranges
 from routers import script
 from three_pass_generate import three_pass_checkpoint_path
 from tests.test_issue_2331_single_quote_nesting import MIXED_CONVENTION_UNCLOSED_CASES
@@ -225,21 +226,34 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                     harness.close()
 
     def test_outer_continuation_never_accepts_the_provisional_split(self):
-        for name, source in MIXED_CONVENTION_UNCLOSED_CASES.items():
+        cases = dict(MIXED_CONVENTION_UNCLOSED_CASES)
+        first = cases["british multi-paragraph"]
+        cases.update({
+            "paragraph separator": first.replace("\n\n", "\u2029"),
+            "paired line separators": first.replace("\n\n", "\u2028\u2028"),
+            "plain final paragraph": first.replace("and he said “stop”", "And then sat down"),
+            "intermediate paragraph": first.replace("and he said", "and that is the rule\n\n‘because he said"),
+            "reporting adverb": first.replace("she said.", "she quietly explained."),
+        })
+        for name, source in cases.items():
             with self.subTest(name=name):
                 analysis = analyze_outer_quote_regions(source)
-                first, _, second = source.partition("\n\n")
-                outer = [{"type": "SPOKEN", "text": first[1:]}]
-                if second:
-                    speech, _, _ = second.rpartition(",")
+                paragraphs = [source[start:end].strip()
+                              for start, end in iter_source_paragraph_ranges(source)]
+                outer = [{"type": "SPOKEN", "text": para[1:]} for para in paragraphs[:-1]]
+                if len(paragraphs) > 1:
+                    speech, _, attribution = paragraphs[-1].rpartition(",")
+                    attribution = attribution[1:].strip()
                     outer.extend(({"type": "SPOKEN", "text": speech[1:] + ","},
-                                  {"type": "NARRATOR", "text": "she said."}))
+                                  {"type": "NARRATOR", "text": attribution}))
+                else:
+                    outer = [{"type": "SPOKEN", "text": source[1:]}]
                 harness = self._failed_segment_harness(source)
                 try:
                     before = harness.snapshot()
                     checkpoint = Path(three_pass_checkpoint_path(str(harness.script_path)))
                     token = script.get_script_recovery_token(json.loads(checkpoint.read_text()))
-                    for rows, accepted in ((analysis["regions"], False), (outer, bool(second))):
+                    for rows, accepted in ((analysis["regions"], False), (outer, len(paragraphs) > 1)):
                         for supplied in (None, analysis):
                             report = validate_segment_quality(source, rows, quote_analysis=supplied)
                             self.assertEqual(accepted, report["passed"], report)
@@ -250,6 +264,18 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                             self.assertEqual(before, harness.snapshot())
                 finally:
                     harness.close()
+
+    def test_a_completed_sibling_attribution_stays_in_narration(self):
+        first = 'Tell “them” to call us'
+        second = 'Walk “now”!'
+        third = 'and he yelled “stop”,'
+        prefix = f"‘{first}’ '{second}' she shouted."
+        source = f"{prefix}\n\n‘{third}’ she said."
+        tail = [{"type": "SPOKEN", "text": third}, {"type": "NARRATOR", "text": "she said."}]
+        wrong = [{"type": "SPOKEN", "text": prefix[1:]}] + tail
+        correct = [{"type": "SPOKEN", "text": first}, {"type": "SPOKEN", "text": second},
+                   {"type": "NARRATOR", "text": "she shouted."}] + tail
+        self._assert_wrong_quote_paste_keeps_truthful_retry(source, wrong, correct)
 
     def test_repeated_title_cannot_borrow_later_speech_during_recovery(self):
         narration = "she said, displaying 'card “North”' to the guides’ faces."
@@ -339,7 +365,7 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                     f"‘Yes’ {continuation}", wrong, correct)
 
     def test_reporting_modifiers_keep_the_quote_bound_to_its_clause(self):
-        stem = "she said, holding up 'Exhibit “A”' to the jurors’ faces."
+        stem = "she said, holding up 'Exhibit “Q”' to the jurors’ faces."
         for lead, quote, tail, spoken in (
                 ("She repeated the word", "Stop", " from the U.S. edition was misspelled.", False),
                 ("She replied the word", "Stop", " from the U.S. edition was misspelled.", False),
@@ -370,6 +396,31 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                  " then remained there. Its frame was broken during shipment.", False),
                 ("Mara said,", "Run!", " then remained silent until daylight.", True),
                 ("Mara said:", "Run", "\u2028was anyone outside the apartment?!", True),
+                ("Mara said:", "Run", "\u2028did the guard hear her?!", True),
+                ("Mara said:", "Run", "\u2028wasn’t the west door unlocked?!", True),
+                ("On Tuesday, Mara said:", "Run", "\u2028The door was closing.", True),
+                ("At dawn, Mara said:", "Run", "\u2028The door was closing.", True),
+                ("After the roll-call, Mara said:", "Run", "\u2028The door was closing.", True),
+                ("Élodie said:", "Run", "\u2028The door was closing.", True),
+                ("Mara said", "Hairspray!", "\u2028opens at a quarter past eight tonight.", False),
+                ("Mara said", "Hairspray!", "\u2028opens at approximately eight tonight.", False),
+                ("Mara said", "Hairspray!", "\u2028closed last night after forty shows.", False),
+                ("Mara said", "Hairspray!", " has never been the working title.", False),
+                ("Mara said", "Hairspray!", " isn’t the working title.", False),
+                ("Mara didn’t say", "Hairspray!", " was the final showing, did she?", False),
+                ("Mara said", "Hairspray!", " was the final showing, wasn’t it?", False),
+                ("Mara said", "Hairspray!", " was the final showing， didn’t she？", False),
+                ("Mara shouted the exact words", "Run", " then remained silent； she held her breath.", True),
+                ("She said the password", "Silver birch",
+                 " from the v2.5 No. 2 Owner’s Manual was obsolete.", False),
+                ("She said the password", "Silver birch",
+                 " from the Vol. 2 Owner’s Manual was obsolete.", False),
+                ("The display flashed Alert! at dawn. Mara said", "Alert!",
+                 " then remained there for three days. The warning was still visible.", False),
+                ("They named their robot Freeze! yesterday. Mara said:", "Freeze!",
+                 " then remained motionless. She refused to answer.", True),
+                ("Mara said,", "Run!",
+                 " then remained silent until the first light of the next day.", True),
                 ("Mara said", "Hairspray!", " hasn't been the working title since June.", False),
                 ("Mara said", "Hairspray!", " didn't open until eight.", False),
                 ("Mara said", "Hairspray!", "\u2028opened around eight.", False),
@@ -442,6 +493,15 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                     f"‘Yes’ {continuation}", wrong, correct)
 
     def test_sentence_boundaries_preserve_pasted_speech(self):
+        narration = "she said, holding up 'Exhibit «Q»' to the jurors’ faces."
+        source = f"‘Yes’ {narration} ‘Run!’，she said. The door was closing."
+        first = {"type": "SPOKEN", "text": "Yes"}
+        wrong = [first, {"type": "NARRATOR",
+                         "text": f"{narration} ‘Run!’，she said. The door was closing."}]
+        correct = [first, {"type": "NARRATOR", "text": narration},
+                   {"type": "SPOKEN", "text": "Run!"},
+                   {"type": "NARRATOR", "text": "she said. The door was closing."}]
+        self._assert_wrong_quote_paste_keeps_truthful_retry(source, wrong, correct)
         stem = "she said, holding up 'Exhibit “A”' to the jurors’ faces."
         for lead, quote, tail in (
                 ("She repeated the word", "Stop", " from the stage. It was her last warning."),

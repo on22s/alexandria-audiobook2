@@ -1158,7 +1158,8 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     return self.pattern.search(text, pos)
                 return self.pattern.search(text, pos, endpos)
 
-        with mock.patch.object(pq, "_BLANK_LINE", Spy(pq._BLANK_LINE)):
+        with mock.patch.object(pq, "SOURCE_PARAGRAPH_BREAK",
+                               Spy(pq.SOURCE_PARAGRAPH_BREAK)):
             spans = get_single_quoted_speech_spans("\u2018a " * 2000)
         self.assertEqual([], spans)
         self.assertLess(len(searched), 50,
@@ -1302,7 +1303,8 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     return self.pattern.search(text, pos)
                 return self.pattern.search(text, pos, endpos)
 
-        with mock.patch.object(pq, "_BLANK_LINE", Spy(pq._BLANK_LINE)):
+        with mock.patch.object(pq, "SOURCE_PARAGRAPH_BREAK",
+                               Spy(pq.SOURCE_PARAGRAPH_BREAK)):
             spans = get_single_quoted_speech_spans(chunk)
         self.assertTrue(spans)
         self.assertTrue(bounded)
@@ -2387,6 +2389,8 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             for prefix, title, suffix in (
                     ('Mara said ', 'Hairspray!', long_report.ljust(149) + ' approved. The show opened Tuesday.'),
                     ('Mara said ', 'Hairspray!', long_report.ljust(150) + ' approved. The show opened Tuesday.'),
+                    ('Mara said ', 'Hairspray!', long_report.ljust(149) + ' approved。The show opened Tuesday.'),
+                    ('Mara said ', 'Hairspray!', long_report.ljust(150) + ' approved。The show opened Tuesday.'),
                     ('Later ', 'Hamlet', ' returned to the stage.'),
                     ('The series ', 'Hamlet', ' continued for three seasons.'),
                     ('The word ', 'run', ' continued to echo.'),
