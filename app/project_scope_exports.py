@@ -115,6 +115,21 @@ class NonFiniteBookState(InvalidBookState):
     """Book state carries a non-finite number."""
 
 
+def _raise_export_book_state_error(error):
+    from core import AppError
+    if isinstance(error, NonFiniteBookState):
+        raise AppError(
+            409,
+            'Book state contains a non-finite number; the export cannot be verified. '
+            'Repair state.json or reload the book before downloading.',
+            key='safety.export.non_finite_book_state') from error
+    raise AppError(
+        409,
+        'Book state is malformed or unreadable; the export cannot be verified. '
+        'Repair state.json or reload the book before downloading.',
+        key='safety.export.malformed_book_state') from error
+
+
 def _reject_non_finite_constant(_text):
     raise NonFiniteBookState('Book state contains a non-finite number.')
 
@@ -132,6 +147,8 @@ def _parse_book_state(raw):
                            parse_float=_parse_finite_float)
     except (json.JSONDecodeError, UnicodeDecodeError) as error:
         raise InvalidBookState('Book state is not valid JSON.') from error
+    except RecursionError as error:
+        raise InvalidBookState('Book state JSON is too deeply nested.') from error
     if not isinstance(state, dict):
         raise InvalidBookState('Invalid book state.')
     return state
@@ -1663,7 +1680,10 @@ def is_scope_export_historical(root, path):
 
 
 def get_export_reader_identity(root):
-    state, _inventory = _read_export_fence(root)
+    try:
+        state, _inventory = _read_export_fence(root)
+    except InvalidBookState as error:
+        _raise_export_book_state_error(error)
     from book_state_transaction import get_book_operation_identity
     return (get_snapshot_digest(get_book_operation_identity(root, state=state)),
             _scope_token(state))
@@ -1697,20 +1717,8 @@ def require_scope_export_current(root, path, *, expected_sha256=None, expected_v
         with export_reader_admission(root):
             reason = get_historical_export_reason(root, path,
                 expected_sha256=expected_sha256, expected_version=expected_version) if not force_stale else 'book'
-    except NonFiniteBookState as error:
-        from core import AppError
-        raise AppError(
-            409,
-            'Book state contains a non-finite number; the export cannot be verified. '
-            'Repair state.json or reload the book before downloading.',
-            key='safety.export.non_finite_book_state') from error
     except InvalidBookState as error:
-        from core import AppError
-        raise AppError(
-            409,
-            'Book state is malformed or unreadable; the export cannot be verified. '
-            'Repair state.json or reload the book before downloading.',
-            key='safety.export.malformed_book_state') from error
+        _raise_export_book_state_error(error)
     if reason is not None:
         from core import AppError
         if reason == 'book':
