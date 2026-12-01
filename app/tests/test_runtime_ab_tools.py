@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 from tests.test_support import (get_bash_path, requires_linux_queue_tools,
                                 run_bash_fixture, write_bash_fixture)
 
@@ -60,6 +62,8 @@ class RuntimeAbRunnerTests(unittest.TestCase):
 
     def _run(self, body, env):
         """Source the real runner through the shared shell transport."""
+        env = env.copy()
+        env.pop("ALEXANDRIA_DATA_DIR", None)
         return run_bash_fixture(["-c", f"source {shlex.quote(get_bash_path(RUNNER))}; {body}"],
                                 env=env, text=True, capture_output=True)
 
@@ -95,6 +99,25 @@ class RuntimeAbRunnerTests(unittest.TestCase):
             with open(os.path.join(app, "config.json")) as fh:
                 config = json.load(fh)
         self.assertEqual("new-model", config["llm"]["model_name"])
+
+    def test_set_model_keeps_caller_data_dir_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, out, caller = (Path(tmp) / name for name in ("app", "out", "caller"))
+            for directory in (app, out, caller):
+                directory.mkdir()
+            original = b'{"llm_mode":"local","llm":{"model_name":"old","base_url":"http://localhost/v1"}}\n'
+            (app / "config.json").write_bytes(original)
+            caller_config = caller / "config.json"
+            caller_config.write_bytes(original)
+            with patch.dict(os.environ, {"ALEXANDRIA_DATA_DIR": str(caller)}):
+                env = {**os.environ, "APP": get_bash_path(app), "OUT": get_bash_path(out),
+                       "LMS": "/bin/true", "PY": get_bash_path(sys.executable),
+                       "PYTHONPATH": os.path.join(ROOT, "app")}
+                result = self._run("set_model new-model", env)
+            self.assertEqual(original, caller_config.read_bytes())
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            config = json.loads((app / "config.json").read_bytes())
+            self.assertEqual("new-model", config["llm"]["model_name"])
 
     def test_set_model_rejects_remote_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
