@@ -29,6 +29,7 @@ import difflib
 import functools
 import sys
 import os
+import posixpath
 import zipfile
 import unicodedata
 import xml.etree.ElementTree as ET
@@ -1525,43 +1526,54 @@ def _needs_manifest_properties(book) -> bool:
     return False
 
 
-def get_duplicate_manifest_id(item_ids) -> str | None:
-    """Return the first duplicate OPF manifest ``id``, or ``None``.
+def repair_sigil_opf_identifier(raw: bytes) -> bytes:
+    """Remove the known malformed Sigil identifier-refinement attribute."""
+    return raw.replace(b' refines">"#pub-i"', b'')
 
-    An OPF manifest id is required to be unique. Two items with the same id
-    make every reader's lookup ambiguous: EbookLib returns the first match
-    while a manifest dictionary retains the last. Read-aloud already refuses
-    the shape (``Retained EPUB has duplicate manifest ids.``), so extraction
-    and ``load_epub`` refuse it for the same reason instead of importing text
-    one reader chose. Empty ids are skipped: they cannot be referenced by a
-    spine and are reported by the caller's own manifest checks.
+
+def validate_epub_manifest_ids(item_ids) -> None:
+    """Require every declared, nonempty OPF manifest id to be unique.
+
+    Apply this to all manifest items, including off-spine items and items
+    without an href. Read-aloud checks uniqueness among items with an href.
+    Missing or empty ids are left to the caller's manifest and spine checks.
     """
     seen = set()
     for item_id in item_ids:
         if not item_id:
             continue
         if item_id in seen:
-            return item_id
+            # EbookLib resolves the first match. A manifest dictionary
+            # retains the last, so choosing either can change narration.
+            raise EpubMarkupRefusal(f'Invalid EPUB: duplicate manifest id {item_id!r}')
         seen.add(item_id)
-    return None
 
 
 def _get_epub_manifest_ids(path: str):
     """Return package manifest ids from ``path`` for the duplicate-id refusal.
 
-    Best effort by design: a package this stdlib read cannot parse is left to
-    EbookLib exactly as before, so only a duplicate among readable manifest
-    items changes ``load_epub``'s behaviour.
+    Match EbookLib's selection of the last rootfile with the OPF media type.
+    This standalone module also serves the CLIs without app/ on sys.path.
+    Apply the shared Sigil repair for this check. If the selected OPF
+    still cannot be parsed, EbookLib handles it through its normal path.
     """
     try:
         with zipfile.ZipFile(path) as archive:
             container = ET.fromstring(archive.read('META-INF/container.xml'))
-            rootfile = container.find(
-                './/{urn:oasis:names:tc:opendocument:xmlns:container}rootfile')
-            opf_path = rootfile.get('full-path') if rootfile is not None else None
+            rootfiles = container.findall(
+                './/{urn:oasis:names:tc:opendocument:xmlns:container}rootfile'
+                "[@media-type='application/oebps-package+xml']")
+            opf_path = rootfiles[-1].get('full-path') if rootfiles else None
             if not opf_path:
                 return []
-            package = ET.fromstring(archive.read(opf_path))
+            raw = archive.read(posixpath.normpath(opf_path))
+            try:
+                package = ET.fromstring(raw)
+            except ET.ParseError:
+                repaired = repair_sigil_opf_identifier(raw)
+                if repaired == raw:
+                    return []
+                package = ET.fromstring(repaired)
     except (ET.ParseError, KeyError, LookupError, OSError, RuntimeError,
             ValueError, zipfile.BadZipFile):
         return []
@@ -1581,9 +1593,7 @@ def load_epub(path: str) -> str:
             "  pip install ebooklib beautifulsoup4"
         )
     validate_epub_archive(path)
-    duplicate_id = get_duplicate_manifest_id(_get_epub_manifest_ids(path))
-    if duplicate_id is not None:
-        raise ValueError(f'Invalid EPUB: duplicate manifest id {duplicate_id!r}')
+    validate_epub_manifest_ids(_get_epub_manifest_ids(path))
     used_tolerant_reader = False
     try:
         book = epub.read_epub(path)

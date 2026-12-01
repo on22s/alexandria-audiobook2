@@ -113,7 +113,7 @@ from alexandria_alignment import (
     EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
-    get_duplicate_manifest_id,
+    validate_epub_manifest_ids,
     html_hidden_handling_applies,
     is_well_formed_xml,
     validate_epub_archive,
@@ -1394,14 +1394,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         manifest_element = opf.find(f'{opf_ns}manifest')
         manifest_items = (manifest_element.findall(f'{opf_ns}item')
                           if manifest_element is not None else ())
-        # Manifest ids must be unique. EbookLib resolves the first matching
-        # item while a manifest dictionary retains the last, so a duplicate
-        # made load_epub and extraction narrate different text (#2553).
-        # Read-aloud already refuses the shape; refuse it here too.
-        duplicate_id = get_duplicate_manifest_id(
-            item.get('id') for item in manifest_items)
-        if duplicate_id is not None:
-            raise ValueError(f'Invalid EPUB: duplicate manifest id {duplicate_id!r}')
+        validate_epub_manifest_ids(item.get('id') for item in manifest_items)
         for item in manifest_items:
             item_id = item.get('id')
             href = item.get('href')
