@@ -2551,7 +2551,7 @@ def _nav_links_href(full, fragment, nav_dir):
 def _repair_recovered_nav_links(nav_bytes, nav_path, resolver):
     """Rewrite toc links whose path matched an archive member only by case."""
     try:
-        root = parse_epub_xml(nav_bytes)
+        root = parse_epub_xml(nav_bytes, nav_path)
     except (ET.ParseError, EpubXmlEncodingError):
         return nav_bytes
     nav_dir = str(PurePosixPath(nav_path).parent)
