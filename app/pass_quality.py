@@ -1553,7 +1553,8 @@ def _later_single_quote_role(text, opener, closer):
             trimmed_tail = predicate_tail.rstrip()
             if (_LATER_INCOMPLETE_NUMBERED_PREDICATE.fullmatch(trimmed_tail)
                     or (numbered_predicate
-                        and _LATER_DANGLING_NUMBERED_COMPLEMENT.search(trimmed_tail)
+                        and (_LATER_DANGLING_NUMBERED_COMPLEMENT.search(trimmed_tail)
+                             or _LATER_CLIPPED_NUMBERED_CLAUSE.search(trimmed_tail))
                         and split_sentences(trimmed_tail)[0][1] == len(trimmed_tail))):
                 return _LATER_ROLE_AMBIGUOUS
         if _later_quoted_word_has_predicate(prose, at_end):
@@ -1975,6 +1976,8 @@ def _joined_sibling_role(text, sibling, prior, action):
     referred = _LATER_REFERENCED_WORK.search(governing)
     if _LATER_ADDRESS_COMMAND.match(inner):
         pairs = _paired_quote_ranges(text, sibling[1], sibling[2])
+        if referred and not addressed and _later_has_title_case(inner):
+            return "uncertain" if _LATER_PERCEIVED_GROUP.search(governing) else "joined"
         # "Bring your ‘Best’" can be a title. In "Put your ‘new’ keys
         # away", the words after the inner pair complete the command.
         if pairs and not text[pairs[-1][1] + 1:sibling[2]].strip() and not addressed:
@@ -1989,6 +1992,13 @@ def _joined_sibling_role(text, sibling, prior, action):
                 _LATER_REFERENCE_ASIDE.match(action) or _LATER_DOCUMENT_HANDLING.search(governing)))):
         return "joined"
     return "uncertain"
+
+
+def _later_has_title_case(text):
+    """Look for capitalized title words around the inner quotation."""
+    words = [word for word in _LATER_TITLE_WORD.findall(text)
+             if word.casefold() not in _LATER_TITLE_MINOR_WORDS]
+    return len(words) > 1 and all(word[0].isupper() for word in words)
 
 
 def _resolve_sibling_paragraphs(text, opened, scanned, ambiguous_marks):
@@ -3625,7 +3635,9 @@ _LATER_MOTION_COMMAND = re.compile(
     r"(?:please )?(?:walk|run|go|leave|come|stay|wait|stop|move)"
     r" (?:now|here|there|back|away|inside|outside|ahead|quietly)")
 _LATER_PERCEIVED_GROUP = re.compile(r"\b(?:saw|see(?:s)?) \Z")
-_LATER_WORK_TRANSFER = re.compile(r"\b(?:borrow(?:ed|s)?|lent|lend(?:s)?|rent(?:ed|s)?) \Z")
+_LATER_WORK_TRANSFER = re.compile(
+    r"\b(?:borrow(?:ed|s)?|lent|lend(?:s)?|rent(?:ed|s)?|bought|buy(?:s)?|"
+    r"purchas(?:ed|es?)|acquir(?:ed|es?)) \Z")
 _LATER_REFERENCED_WORK = re.compile(
     r"\b(?:(?:re)?read(?:s|ing)?|show(?:ed|s)?|saw|see(?:s)?|"
     r"return(?:ed|s)?|inspect(?:ed|s)?|review(?:ed|s)?) \Z")
@@ -3635,11 +3647,14 @@ _LATER_REFERENCE_ASIDE = re.compile(
     r"^(?:it|this|that)[ \t]+(?:is|was|had[ \t]+been|has[ \t]+been)\b", re.IGNORECASE)
 _LATER_DOCUMENT_TITLE = re.compile(
     r"^(?:Notice|Document|Letter|Order|Report|Manual|Handbook|Instructions|Form|Permit|Petition)\b")
-_LATER_SURNAME_PARTICLES = r"(?:da|de|del|della|der|den|di|du|la|le|van|von)"
-_LATER_NAME_START = rf"(?:{_LATER_SURNAME_PARTICLES}[ \t]+){{0,3}}[A-Z]"
+_LATER_TITLE_WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
+_LATER_TITLE_MINOR_WORDS = frozenset("a an and as at but by for in of on or the to with".split())
+_LATER_SURNAME_PARTICLES = r"(?:da|das|de|del|della|der|den|des|di|dos|du|la|le|ten|ter|van|von)"
+_LATER_NAME_START = (
+    rf"(?:{_LATER_SURNAME_PARTICLES}[ \t]+){{0,3}}"
+    r"(?:[A-Z]|[a-z]{1,3}['’ʼʹ][^\W\d_])")
 _HYPHENATED_DOTTED_INITIALS = re.compile(
-    r"\b(?:[A-Z]\.[ \t]*[-‐‑–—−][ \t]*){1,4}[A-Z]\.(?=[ \t]+"
-    rf"(?:{_LATER_NAME_START}|[a-z]{{1,3}}['’ʼ][A-Za-z]))")
+    rf"\b(?:[A-Z]\.[ \t]*[-‐‑–—−][ \t]*){{1,4}}[A-Z]\.(?=[ \t]+{_LATER_NAME_START})")
 _HYPHENATED_INITIAL_PUNCTUATION = str.maketrans("‐‑–—−", "-----", ".")
 _LATER_ELLIPSIS = re.compile(r"(?:\.{3,}|…+)")
 _LATER_INLINE_PROSE = re.compile(rf"^[ \t]+(?!{_LATER_CONJUNCTION})[^\W\d_]", re.IGNORECASE)
@@ -3649,7 +3664,9 @@ _LATER_QUOTED_VARIANTS = (
 _LATER_OPEN_CLOSE_VERB = (
     r"(?:open(?:ed|s)|reopen(?:ed|s)|clos(?:ed|es)"
     r"|(?:(?:will|can|could|may|might|must|should|would|did|does)(?:[ \t]+not|n['’]t)?|won['’]t)"
-    r"[ \t]+(?:open|reopen|close))")
+    r"[ \t]+(?:open|reopen|close)"
+    r"|(?:(?:will|would)[ \t]+be|is|was|were|are)[ \t]+(?:reopen|open|clos)ing"
+    r"|(?:is|was|were|are)[ \t]+(?:due|scheduled)[ \t]+to[ \t]+(?:open|reopen|close))")
 _LATER_TIME_NUMBER = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
 _LATER_TIME_OF_DAY = r"(?:noon|midnight|dawn|dusk|sunrise|sunset|daybreak)"
 _LATER_WEEKDAY = (
@@ -3662,7 +3679,15 @@ _LATER_AWARD_COUNT = (
     r"|(?:last|this)[ \t]+year['’]s)")
 _LATER_MONTH = (
     r"(?i:january|february|march|april|may|june|july|august|september|october|november|december)")
+_LATER_DATE_MONTH = rf"(?:{_LATER_MONTH}|(?i:jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\.?)"
 _LATER_DAY_OF_MONTH = r"(?:[12]?[0-9]|3[01])(?:st|nd|rd|th)?"
+_LATER_DURATION_COUNT = (
+    rf"(?:an?|{_LATER_TIME_NUMBER}(?:[ \t]+and[ \t]+a[ \t]+half)?|half[ \t]+an?)")
+_LATER_AWARD_VERB = (
+    r"(?:wins?|receiv(?:ed|es?)|earn(?:ed|s)?|garner(?:ed|s)?"
+    r"|(?:did|does|will|would|may|might|can|could)(?:[ \t]+not|n['’]t)?"
+    r"[ \t]+(?:win|receive|lose|earn|garner)"
+    r"|(?:had|has|have)[ \t]+(?:won|received|lost|earned|garnered))")
 # Keep the predicate lowercase. A capitalized opener after terminating
 # punctuation can introduce a new sentence.
 _LATER_REPORTED_CLAUSE = re.compile(
@@ -3677,10 +3702,10 @@ _LATER_REPORTED_CLAUSE = re.compile(
     r"|(?:had|has|have)(?:[ \t]+(?:not|never)|n['’]t)?[ \t]+been|became|becomes?"
     r"|remains?|remained|means?|meant|appears?|appeared|stood[ \t]+for"
     r"|(?:won|lost)(?=[ \t])"
-    r"|(?:wins?|receiv(?:ed|es?)|earn(?:ed|s)?|garner(?:ed|s)?|"
-    r"(?:did|does)(?:[ \t]+not|n['’]t)?[ \t]+(?:win|receive|lose|earn|garner))"
+    rf"|{_LATER_AWARD_VERB}"
     r"(?=[ \t]+(?:(?:[\w’'-]+[ \t]+){0,5}(?:awards?|prizes?)"
-    rf"|{_LATER_AWARD_COUNT}[ \t]+[A-Z][\w’'-]+)\b)"
+    rf"|(?:(?:exactly|about|only|at[ \t]+least|more[ \t]+than)[ \t]+)?"
+    rf"{_LATER_AWARD_COUNT}[ \t]+[A-Z][\w’'-]+)\b)"
     rf"|{_LATER_OPEN_CLOSE_VERB}"
     r"[ \t]+(?:at[ \t]+(?:(?:about|approximately)[ \t]+)?|(?:around|before|after|until)[ \t]+)"
     r"(?:(?:half[ \t]+past|a[ \t]+quarter[ \t]+(?:past|to))[ \t]+)?"
@@ -3690,9 +3715,9 @@ _LATER_REPORTED_CLAUSE = re.compile(
     r"|yesterday|today|tomorrow"
     rf"|(?:(?:on|from|until|till|before|after|by)[ \t]+)?"
     rf"(?:(?:last|this(?:[ \t]+coming)?|next|the[ \t]+following)[ \t]+)?{_LATER_WEEKDAY}"
-    rf"|on[ \t]+(?:{_LATER_DAY_OF_MONTH}[ \t]+{_LATER_MONTH}"
-    rf"|{_LATER_MONTH}[ \t]+{_LATER_DAY_OF_MONTH})"
-    rf"|in[ \t]+(?:{_LATER_TIME_NUMBER}[ \t]+(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)"
+    rf"|on[ \t]+(?:{_LATER_DAY_OF_MONTH}[ \t]+{_LATER_DATE_MONTH}"
+    rf"|{_LATER_DATE_MONTH}[ \t]+{_LATER_DAY_OF_MONTH})"
+    rf"|in[ \t]+(?:{_LATER_DURATION_COUNT}[ \t]+(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)"
     rf"|\d{{4}}|{_LATER_MONTH})))\b)")
 # One closed-class preposition alternation shared by the reporting rules:
 # a trailing modifier of a reporting tag (`She said 'Run' from the hall.`) and
@@ -3717,8 +3742,8 @@ _LATER_DEGREE_ALT = (
 _LATER_ADJUNCT_WORD = (
     rf"(?:(?-i:(?:[A-Z]\.){{2,6}})|[ap]\.m\.|{_TAG_DOTTED_TITLE}"
     rf"|(?-i:[A-Z](?:[a-z]{{1,5}}|[A-Z]{{1,5}})\.(?=[ \t]+{_LATER_NAME_START}))"
-    r"|(?:apt|bldg|rm|ste)\.(?=[ \t]+\d)"
-    r"|(?:km|mi|ft|cm|kg|lb|min|sec|hr)\.(?=[ \t]*,)"
+    r"|(?:apt|bldg|rm|ste)\.(?=[ \t]+(?:no\.[ \t]+)?\d)|no\.(?=[ \t]+\d)"
+    r"|(?:km|m|mi|ft|cm|kg|lb|min|sec|hr)\.(?=[ \t]*,)"
     r"|[\w’'-]+|\([^()]{1,48}\))")
 _LATER_REPORTING_ADJUNCT = re.compile(
     r"^(?:(?:outside|inside|upstairs|downstairs|nearby|elsewhere|"
@@ -3770,7 +3795,8 @@ _LATER_TAG_TRAILING_ADVERB = re.compile(
     r"|(?:more|less|so|too|as)[ \t]+(?:than[ \t]+)?"
     r"(?:once|twice|many|much|often|times|long)"
     r"|again|once|twice|first|soon|later|now|then|here|there|often|always"
-    r"|together|as[ \t]+one|(?:almost[ \t]+)?in[ \t]+unison"
+    r"|together|as[ \t]+one|at[ \t]+the[ \t]+same[ \t]+time"
+    r"|(?:(?:almost|nearly)[ \t]+)?in[ \t]+(?:unison|chorus|concert|harmony|sync)"
     r")\b", re.IGNORECASE)
 _LATER_ADVERB_JOIN = re.compile(r"^[ \t]+and(?=[ \t])", re.IGNORECASE)
 _LATER_READING_LIST_DESTINATION = re.compile(
@@ -3870,7 +3896,8 @@ _LATER_ACTION_OBJECT = (
     rf"[ \t]+{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,3}}"
     rf"|(?-i:[A-Z][\w-]*['’ʼ]s)[ \t]+{_TAG_WORD})")
 _LATER_ACTION_PREDICATE = (
-    rf"(?:{_LATER_GRADED_ADVERB}[ \t]+)?(?:left|went|ran|spoke|waited|nodded|smiled|paused"
+    rf"(?:{_LATER_GRADED_ADVERB}[ \t]+)?(?:left|went|ran|spoke|waited"
+    r"|nodded|smiled|paused|saluted|bowed|clapped|blinked|flinched"
     r"|(?:stepped|walked|went|ran|moved|turned)[ \t]+"
     rf"(?:inside|outside|in|out|back|away|aside|forward)(?:[ \t]+{_LATER_ACTION_OBJECT})?"
     rf"|(?:turned|moved|walked)[ \t]+towards?[ \t]+{_LATER_ACTION_OBJECT}"
@@ -3894,7 +3921,12 @@ _LATER_PAUSE_QUESTION = re.compile(
     r"|(?:(?:am|is|are|was|were|do|does|did|have|has|had|can|could|will|would|"
     r"shall|should|may|might|must)(?:n['’]t)?)[ \t]+"
     rf"(?:{_LATER_TAG_SUBJECT}|{_LATER_INDEFINITE_SUBJECT.pattern})(?:[ \t]+.+)?"
-    rf"|{_CONTINUATION_BEAT_ADVERB}|{_LATER_TAG_SUBJECT}", re.IGNORECASE)
+    rf"|{_CONTINUATION_BEAT_ADVERB}|{_LATER_TAG_SUBJECT}"
+    rf"|(?:{_LATER_INDEFINITE_SUBJECT.pattern}|(?:any|some|every|no)[ \t]+one)"
+    r"[ \t]+(?:there|here|else|left|ready)"
+    rf"|(?:all[ \t]+)?(?:ready|set|sure|done|finished|awake|clear|alright|okay)"
+    rf"(?:[ \t]+to[ \t]+{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,4}})?",
+    re.IGNORECASE)
 _LATER_UTTERANCE_ACTION = re.compile(
     r"^(?:[,;:–—][ \t]*)?(?:then|and(?:[ \t]+then)?)[ \t]+"
     rf"(?:(?:{_CONTINUATION_TAG_PRONOUN_ALT})[ \t]+)?{_LATER_ACTION_PREDICATE}"
@@ -3966,8 +3998,14 @@ _LATER_NUMBERED_PREDICATE = re.compile(
 _LATER_INCOMPLETE_NUMBERED_PREDICATE = re.compile(
     r"(?:(?:is|was|were)(?:[ \t]+still)?|(?:has|have|had)[ \t]+been)"
     r"(?:[ \t]+(?:a|an|the))?")
+_LATER_SUBORDINATE_LINK = r"(?:because|if|unless|although|though|while|when|where|since|until|after|before)"
 _LATER_DANGLING_NUMBERED_COMPLEMENT = re.compile(
-    rf"\b(?:{_LATER_PREPOSITION_ALT}|and|or|because|the|an?)\Z", re.IGNORECASE)
+    rf"\b(?:{_LATER_PREPOSITION_ALT}|{_LATER_SUBORDINATE_LINK}|and|or|the|an?|either|neither)\Z",
+    re.IGNORECASE)
+_LATER_CLIPPED_NUMBERED_CLAUSE = re.compile(
+    rf"\b{_LATER_SUBORDINATE_LINK}[ \t]+{_LATER_TAG_SUBJECT}[ \t]+"
+    r"(?:is|are|was|were|has|have|had|do|did|does|can|could|will|would|may|might|must|should)\Z",
+    re.IGNORECASE)
 
 
 def _fold_continuation_line_wraps(text):
