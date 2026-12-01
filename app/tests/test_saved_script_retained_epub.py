@@ -868,6 +868,43 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                 self.assertEqual(409, caught.exception.status_code)
                 self.assertIn("retained source is unavailable", caught.exception.detail)
 
+    def test_download_refuses_unreadable_or_non_finite_state_and_keeps_the_artifact(self):
+        with self.fixture() as (root, api, epub_bytes):
+            self.upload_and_load(api, root, epub_bytes)
+            self.bind_saved_script(root)
+            self.render_chunks(root)
+            self.build_readaloud(root)
+            state_path = root / "state.json"
+            original = state_path.read_text(encoding="utf-8")
+            artifact = root / "readaloud.epub"
+            original_artifact = artifact.read_bytes()
+            with self.editor_data_dir(root):
+                receipt, raw = editor._validated_epub_bytes()
+            self.assertEqual(receipt["epub_sha256"], hashlib.sha256(raw).hexdigest())
+            self.assertEqual(original_artifact, raw)
+            for label, payload, needle in (
+                    ("malformed", "{", "malformed"),
+                    ("nan", original.rstrip()[:-1] + ', "active_book_id": NaN}',
+                     "non-finite"),
+                    ("overflow", original.rstrip()[:-1] + ', "book_generation": 1e999}',
+                     "non-finite")):
+                with self.subTest(state=label):
+                    state_path.write_text(payload, encoding="utf-8")
+                    before_state = state_path.read_bytes()
+                    with self.editor_data_dir(root):
+                        with self.assertRaises(HTTPException) as caught:
+                            editor._validated_epub_bytes()
+                    self.assertEqual(409, caught.exception.status_code)
+                    self.assertIn(needle, caught.exception.detail)
+                    self.assertIn("Repair state.json", caught.exception.detail)
+                    self.assertEqual(before_state, state_path.read_bytes())
+                    self.assertEqual(original_artifact, artifact.read_bytes())
+            state_path.write_text(original, encoding="utf-8")
+            with self.editor_data_dir(root):
+                restored_receipt, restored_raw = editor._validated_epub_bytes()
+            self.assertEqual(receipt, restored_receipt)
+            self.assertEqual(raw, restored_raw)
+
     def test_timing_site_hash_gates_the_binding_candidate(self):
         with self.fixture() as (root, api, epub_bytes):
             self.upload_and_load(api, root, epub_bytes)
