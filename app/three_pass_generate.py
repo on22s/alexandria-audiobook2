@@ -55,7 +55,7 @@ from narrator_prompt import (add_narrator_prior, get_valid_narrator_name,
                              is_narrator_attested, normalize_narrator_name)
 from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           get_name_attestation_verdict,
-                          strip_roster_alias_echo,
+                          get_displayed_object_regions, strip_roster_alias_echo,
                           classify_lexical_quote_regions,
                           validate_segment_quality, validate_attribution,
                           get_attribution_tag_evidence,
@@ -1576,6 +1576,8 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         request_output_ceiling=completion_ceiling,
         temperature=(params.segment_temperature
                      if params.segment_temperature is not None else params.temperature))
+    displayed = get_displayed_object_regions(chunk)
+
     def repair(entries):
         repaired = build_deterministic_repair(
             entries, chunk, merge_empty_into_pause=False)
@@ -1588,6 +1590,11 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
             text = str(entry.get("text") or "").strip()
             if entry.get("type") != "SPOKEN" and params.quoted_must_be_spoken:
                 if any(char in text for char in ('"', '“', '”')):
+                    # A source-attested displayed object belongs to this exact
+                    # narrator row, including its nested marks.
+                    if displayed and text == displayed[1]["text"]:
+                        quote_split.append(entry)
+                        continue
                     parts, current, quoted, opener = [], [], False, None
                     for char_index, char in enumerate(text):
                         if is_inch_mark(text, char_index, char, quoted,

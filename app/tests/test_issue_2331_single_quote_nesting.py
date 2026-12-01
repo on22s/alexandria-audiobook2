@@ -1959,35 +1959,35 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     "quotes", chunk, analysis)
                 self.assertEqual("quote_forced", resolution)
 
-    def test_a_later_same_convention_closer_after_the_candidate_is_a_known_limit(self):
-        # Review 6 finding 1: the mixed family ABSTAINS only when no later
-        # same-convention mark exists. A second plural possessive after the
-        # closed other-convention candidate is read as the real closer by the
-        # lookahead, so the recording condition never fires and `quotes`
-        # certifies the wrong wider span. This is pre-existing (identical on
-        # gate head 187a06674; main certifies a different, inside-out split),
-        # NOT fixed this round. Pin the current output so any change is
-        # deliberate; the Limits section discloses it.
-        chunk = ("\u2018Yes\u2019 she said, holding 'Exhibit \u201cA\u201d' "
-                 "to the jurors\u2019 faces and the boys\u2019 toys.")
-        wrong = [
-            {"type": "SPOKEN",
-             "text": ("Yes\u2019 she said, holding 'Exhibit A' to the "
-                      "jurors\u2019 faces and the boys")},
-            {"type": "NARRATOR", "text": "toys."},
-        ]
-        analysis = analyze_outer_quote_regions(chunk)
-        self.assertEqual(wrong, analysis["regions"])
-        self.assertEqual([(0, 1, 71, 71)],
-                         analysis.get("adopted_single_quote_spans"))
-        self.assertFalse(analysis.get("uncertain_single_quoted_speech"))
-        for mode in ("auto", "lexical"):
-            self.assertEqual(
-                (None, None),
-                tp.quote_regions_decision(mode, chunk, analysis))
-        self.assertEqual(
-            (wrong, "quote_presegmented"),
-            tp.quote_regions_decision("quotes", chunk, analysis))
+    def test_mixed_exhibit_stays_in_the_report(self):
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            report = f"she said, holding {inner}Exhibit “A”{end} to the jurors{close} faces and the boys{close} toys."
+            chunk = f"{outer}Yes{close} {report}"
+            correct = [{"type": "SPOKEN", "text": "Yes"},
+                       {"type": "NARRATOR", "text": report}]
+            analysis = analyze_outer_quote_regions(chunk)
+            self.assertEqual((correct, "quote_forced"), tp.quote_regions_decision("quotes", chunk, analysis))
+            for kwargs in ({}, {"quote_analysis": analysis}):
+                self.assertTrue(validate_segment_quality(chunk, correct, **kwargs)["passed"])
+                self.assertFalse(validate_segment_quality(chunk, list(reversed(correct)), **kwargs)["passed"])
+
+    def test_unresolved_mixed_sibling_refuses_its_own_split(self):
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            prefix = f"{outer}He told “go” to the dogs{close} {inner}"
+            tail = f"walk “now”{end} is the order\n\n{outer}and he said “stop”,{close} she said."
+            source = prefix + tail
+            # At the first eligible single closer the prefix is itself a
+            # complete utterance. Once the opposite opener arrives it is ambiguous.
+            lengths = [*range(source.index("“") + 1, source.index(close, 1) + 1),
+                       *range(len(prefix), len(source) + 1)]
+            for length in lengths:
+                chunk = source[:length]
+                analysis = analyze_outer_quote_regions(chunk)
+                rows, marker = tp.quote_regions_decision("quotes", chunk, analysis)
+                with self.subTest(chunk=chunk):
+                    self.assertEqual("quote_forced", marker)
+                    for kwargs in ({}, {"quote_analysis": analysis}):
+                        self.assertFalse(validate_segment_quality(chunk, rows, **kwargs)["passed"])
 
     def test_a_no_terminator_nested_quotation_still_abstains(self):
         # The forced sibling reading above must not fire when the candidate
