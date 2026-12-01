@@ -29,6 +29,7 @@ import difflib
 import functools
 import sys
 import os
+import posixpath
 import zipfile
 import unicodedata
 import xml.parsers.expat as expat
@@ -41,6 +42,7 @@ try:
     import ebooklib
     from ebooklib import epub
     from bs4 import BeautifulSoup, NavigableString
+    from lxml.etree import XMLSyntaxError
     EPUB_AVAILABLE = True
 except ImportError:
     EPUB_AVAILABLE = False
@@ -1542,6 +1544,61 @@ def _needs_manifest_properties(book) -> bool:
     return False
 
 
+def repair_sigil_opf_identifier(raw: bytes) -> bytes:
+    """Remove the known malformed Sigil identifier-refinement attribute."""
+    return raw.replace(b' refines">"#pub-i"', b'')
+
+
+def validate_epub_manifest_ids(item_ids) -> None:
+    """Require every declared, nonempty OPF manifest id to be unique.
+
+    Apply this to all manifest items, including off-spine items and items
+    without an href. Read-aloud checks uniqueness among items with an href.
+    Missing or empty ids are left to the caller's manifest and spine checks.
+    """
+    seen = set()
+    for item_id in item_ids:
+        if not item_id:
+            continue
+        if item_id in seen:
+            # EbookLib resolves the first match. A manifest dictionary
+            # retains the last, so choosing either can change narration.
+            raise EpubMarkupRefusal(f'Invalid EPUB: duplicate manifest id {item_id!r}')
+        seen.add(item_id)
+
+
+def _validate_epub_package_manifest_ids(path: str) -> None:
+    """Check ids in the same recovered OPF that EbookLib will load."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            container = epub.parse_string(archive.read('META-INF/container.xml'))
+            container_ns = epub.NAMESPACES['CONTAINERNS']
+            rootfiles = container.findall(
+                f'.//{{{container_ns}}}rootfile'
+                "[@media-type='application/oebps-package+xml']")
+            opf_path = rootfiles[-1].get('full-path') if rootfiles else None
+            if opf_path is None:
+                return
+            raw = archive.read(posixpath.normpath(opf_path))
+    except (XMLSyntaxError, KeyError, LookupError, OSError, RuntimeError,
+            ValueError, zipfile.BadZipFile):
+        # The book reader owns errors that prevent package discovery.
+        return
+
+    # Also inspect the known Sigil repair that extraction can apply.
+    repaired = repair_sigil_opf_identifier(raw)
+    opf = f"{{{epub.NAMESPACES['OPF']}}}"
+    for xml in (raw,) if repaired == raw else (raw, repaired):
+        try:
+            package = epub.parse_string(xml)
+        except (XMLSyntaxError, LookupError, ValueError):
+            continue
+        manifest = package.find(f'{opf}manifest')
+        if manifest is not None:
+            validate_epub_manifest_ids(item.get('id')
+                                       for item in manifest.iterfind(f'{opf}item'))
+
+
 def load_epub(path: str) -> str:
     if not EPUB_AVAILABLE:
         sys.exit(
@@ -1551,6 +1608,7 @@ def load_epub(path: str) -> str:
             "  pip install ebooklib beautifulsoup4"
         )
     validate_epub_archive(path)
+    _validate_epub_package_manifest_ids(path)
     book = read_epub_book(path, recover_manifest_properties=True)
     parts = []
     considered_documents = 0
