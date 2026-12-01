@@ -19,7 +19,8 @@ from alexandria_alignment import (EpubMarkupRefusal, decode_epub_markup,
                                   encode_epub_markup_as_utf8,
                                   get_epub_declared_encoding,
                                   get_epub_markup_refusal,
-                                  is_unusable_epub_codec)
+                                  is_unusable_epub_codec,
+                                  repair_sigil_opf_identifier)
 
 # EPUB 3 calls manifest `properties` a space-separated list; XML separates the
 # tokens with space, tab, CR or LF. str.split() would also split on NBSP and
@@ -281,7 +282,7 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     except ET.ParseError:
         # Preserve the narrow repair used for two verified Sigil-generated
         # books; unrelated malformed XML must still fail.
-        repaired = opf_xml.replace(b' refines">"#pub-i"', b'')
+        repaired = repair_sigil_opf_identifier(opf_xml)
         if repaired == opf_xml:
             raise
         # bounded member read (size-capped, review mode).
