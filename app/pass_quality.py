@@ -1543,11 +1543,13 @@ def _later_single_quote_role(text, opener, closer):
     # A spoken object is licensed by its reporting verb. A bare label or
     # reference lead remains prose even beside a parenthetical reporting tag.
     if prefix_tag and prefix_tag["utterance"]:
+        numbered = _LATER_NUMBERED_REFERENCE_LEAD.match(prose)
+        direction = _LATER_NUMBERED_DIRECTION.match(prose, numbered.end()) if numbered else None
+        if direction and _LATER_INCOMPLETE_NUMBERED_PREDICATE.fullmatch(prose[direction.end():]):
+            return _LATER_ROLE_AMBIGUOUS
         if _later_quoted_word_has_predicate(prose, at_end):
             return "NARRATOR"
-        numbered = _LATER_NUMBERED_REFERENCE_LEAD.match(prose)
         if numbered:
-            direction = _LATER_NUMBERED_DIRECTION.match(prose, numbered.end())
             if not direction:
                 return _LATER_ROLE_AMBIGUOUS
             utterance_tail = prose[direction.end():].lstrip()
@@ -1561,6 +1563,9 @@ def _later_single_quote_role(text, opener, closer):
                     and _later_reported_tail_question(predicate_tail, following) is False):
                 return "NARRATOR"
             if pause:
+                if (_later_tag_subject_is_person(prefix_tag, tag_lead)
+                        and _later_closes_after_numbered_pause(predicate_tail.lstrip(), at_end)):
+                    return "SPOKEN"
                 return _LATER_ROLE_AMBIGUOUS
         else:
             utterance_tail = _later_reporting_tail(prose)
@@ -1771,6 +1776,24 @@ def _later_reporting_clause_complete(tail, remainder, at_end, punctuation):
         stop == end for _, stop in split_sentences(tail))
 
 
+def _later_closes_after_numbered_pause(tail, at_end):
+    """A numbered reference can end before a complete action or question."""
+    if not tail:
+        return False
+    action = _LATER_UTTERANCE_ACTION.match(tail)
+    if action and tail[action.end():].lstrip()[:1] in _SENTENCE_END:
+        return _later_reporting_clause_complete(tail, tail, at_end, _SENTENCE_END)
+    if not tail[0].isupper():
+        return False
+    end = split_sentences(tail)[0][1]
+    if end == len(tail) and not at_end:
+        return False
+    sentence = tail[:end].rstrip()
+    return (_LATER_SEPARATE_ACTION.fullmatch(sentence) is not None
+            or (sentence.rstrip(CLOSERS).endswith(("?", "？"))
+                and _LATER_QUESTION_OPENER.match(sentence) is not None))
+
+
 def _attribution_marks(source_text, adopted_spans, unadopted_spans):
     """-> the earlier `…s’`/`…s'` marks an attribution can follow (#2446).
 
@@ -1959,17 +1982,21 @@ def _resolve_sibling_paragraphs(text, opened, scanned, ambiguous_marks):
             words = prior.split()
             possessor = _LATER_DETERMINED_PLURAL_POSSESSOR.search(prior)
             governing = prior[:possessor.start()] if possessor else ""
+            inner = text[sibling[1]:sibling[2]].lstrip()
+            action = tail.lstrip(" \t" + "".join(_REPORTING_SEPARATORS)).rstrip()
             if words and words[-1] in _LATER_NON_NOMINAL_POSSESSORS:
-                tail = tail.lstrip(" \t" + "".join(_REPORTING_SEPARATORS))
+                tail = action
                 joined = False
-            elif _LATER_ADDRESSED_GROUP.search(governing):
-                action = tail.lstrip(" \t" + "".join(_REPORTING_SEPARATORS)).rstrip()
+            elif possessor and (_LATER_ADDRESS_COMMAND.match(inner)
+                                or _LATER_ADDRESSED_GROUP.search(governing)):
                 if _LATER_SEPARATE_ACTION.fullmatch(action):
                     continue
                 unresolved = True
                 continue
-            elif (not text[sibling[1]:sibling[2]].lstrip()[:1].islower()
-                  and not _LATER_REFERENCED_WORK.search(governing)):
+            elif (not inner[:1].islower()
+                  and not (possessor and (_LATER_REFERENCED_WORK.search(governing)
+                                         or (_LATER_DOCUMENT_TITLE.match(inner)
+                                             and _LATER_REFERENCE_ASIDE.match(action))))):
                 unresolved = True
                 continue
         if not _LATER_REPORTED_CLAUSE.match(tail) and (terminal or (tail.strip() and not joined)):
@@ -3522,14 +3549,6 @@ _LATER_TAG_PERSON = (
     rf"(?-i:(?=[A-ZÀ-ÖØ-Þ]){_TAG_WORD}(?:[ \t]+(?=[A-ZÀ-ÖØ-Þ]){_TAG_WORD}){{0,3}}))"
 )
 _LATER_TAG_SUBJECT = rf"(?:{_LATER_TAG_PERSON}|{_CONTINUATION_LONG_SUBJECT})"
-_LATER_MOTION_ACTION = (
-    r"(?:stepped|walked|went|ran|moved|turned)[ \t]+"
-    r"(?:inside|outside|in|out|back|away|aside|forward)")
-# After a call, a complete motion clause supports a separate narrated action.
-# A noun phrase such as "a forgery" can still complete the verb "called".
-_LATER_SEPARATE_ACTION = re.compile(
-    rf"{_LATER_TAG_SUBJECT}[ \t]+{_LATER_MOTION_ACTION}[.!?…。！？]",
-    re.IGNORECASE)
 _LATER_HORIZONTAL_SPACE = re.compile(r"[^\S\r\n\u2028\u2029]")
 _LATER_NON_ASCII_INITIAL = re.compile(r"(?<!\w)[^\W\d_a-zA-Z]")
 _LATER_REPORTING_WRAP = re.compile(rf"[ \t]*{SOURCE_LINE_BREAK}[ \t]*")
@@ -3566,14 +3585,23 @@ _LATER_DETERMINED_PLURAL_POSSESSOR = re.compile(
     r"two|three|four|five|six|seven|eight|nine|ten|\d+)[ ]+(?:\w+[ ]+){0,4}[^\W\d_]+s\Z")
 # A completed call and a reference to somebody's work can end at the same
 # mark. Use the governing verb before accepting the capitalized continuation.
-_LATER_ADDRESSED_GROUP = re.compile(r"\b(?:call(?:ed|s)?|summon(?:ed|s)?) \Z")
+_LATER_ADDRESSED_GROUP = re.compile(
+    r"\b(?:call(?:ed|s)?(?: up)?|summon(?:ed|s)?|phon(?:ed|es?)|contact(?:ed|s)?) \Z")
+_LATER_ADDRESS_COMMAND = re.compile(
+    r"^(?:please[ \t]+)?(?:put|place|leave|bring|take|give|keep|hand|show|"
+    r"hold|move|turn|close|open|drop|raise|lower)[ \t]+(?-i:your)\b", re.IGNORECASE)
 _LATER_REFERENCED_WORK = re.compile(
     r"\b(?:read(?:s|ing)?|show(?:ed|s)?|saw|see(?:s)?|borrow(?:ed|s)?|"
     r"return(?:ed|s)?|inspect(?:ed|s)?|review(?:ed|s)?) \Z")
+_LATER_REFERENCE_ASIDE = re.compile(
+    r"^(?:it|this|that)[ \t]+(?:is|was|had[ \t]+been|has[ \t]+been)\b", re.IGNORECASE)
+_LATER_DOCUMENT_TITLE = re.compile(
+    r"^(?:Notice|Document|Letter|Order|Report|Manual|Handbook|Instructions|Form|Permit)\b")
 _HYPHENATED_DOTTED_INITIALS = re.compile(
-    r"\b(?:[A-Z]\.[-‐‑–]){1,4}[A-Z]\.(?=[ \t]+"
-    r"(?:(?:da|de|del|della|di|du|la|le|van|von)[ \t]+){0,3}[A-Z])")
-_HYPHENATED_INITIAL_PUNCTUATION = str.maketrans("‐‑–", "---", ".")
+    r"\b(?:[A-Z]\.[-‐‑–—]){1,4}[A-Z]\.(?=[ \t]+"
+    r"(?:(?:da|de|del|della|di|du|la|le|van|von)[ \t]+){0,3}"
+    r"(?:[a-z]{1,3}['’])?[A-Z])")
+_HYPHENATED_INITIAL_PUNCTUATION = str.maketrans("‐‑–—", "----", ".")
 _LATER_ELLIPSIS = re.compile(r"(?:\.{3,}|…+)")
 _LATER_INLINE_PROSE = re.compile(rf"^[ \t]+(?!{_LATER_CONJUNCTION})[^\W\d_]", re.IGNORECASE)
 _LATER_QUOTED_VARIANTS = (
@@ -3581,11 +3609,12 @@ _LATER_QUOTED_VARIANTS = (
     r"(?:are|were|appear|mean)\b")
 _LATER_OPEN_CLOSE_VERB = (
     r"(?:open(?:ed|s)|reopen(?:ed|s)|clos(?:ed|es)"
-    r"|(?:will(?:[ \t]+not)?|won['’]t|(?:did|does)(?:[ \t]+not|n['’]t))"
+    r"|(?:will(?:[ \t]+not)?|won['’]t|(?:did|does)(?:[ \t]+not|n['’]t)?)"
     r"[ \t]+(?:open|reopen|close))")
 _LATER_TIME_NUMBER = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
 _LATER_TIME_OF_DAY = r"(?:noon|midnight|dawn|dusk|sunrise|sunset|daybreak)"
-_LATER_WEEKDAY = r"(?i:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+_LATER_WEEKDAY = (
+    r"(?i:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)")
 _LATER_MONTH = (
     r"(?i:january|february|march|april|may|june|july|august|september|october|november|december)")
 _LATER_DAY_OF_MONTH = r"(?:[12]?[0-9]|3[01])(?:st|nd|rd|th)?"
@@ -3606,7 +3635,8 @@ _LATER_REPORTED_CLAUSE = re.compile(
     r"|(?:wins?|receiv(?:ed|es?)|earn(?:ed|s)?|garner(?:ed|s)?|"
     r"(?:did|does)(?:[ \t]+not|n['’]t)[ \t]+(?:win|receive|lose))"
     r"(?=[ \t]+(?:(?:[\w’'-]+[ \t]+){0,5}(?:awards?|prizes?)"
-    r"|(?:an?|the|both|several|(?:last|this)[ \t]+year['’]s)[ \t]+[A-Z][\w’'-]+)\b)"
+    rf"|(?:an?|the|both|several|{_LATER_TIME_NUMBER}|(?:last|this)[ \t]+year['’]s)"
+    r"[ \t]+[A-Z][\w’'-]+)\b)"
     rf"|{_LATER_OPEN_CLOSE_VERB}"
     r"[ \t]+(?:at[ \t]+(?:(?:about|approximately)[ \t]+)?|(?:around|before|after|until)[ \t]+)"
     r"(?:(?:half[ \t]+past|a[ \t]+quarter[ \t]+(?:past|to))[ \t]+)?"
@@ -3614,7 +3644,7 @@ _LATER_REPORTED_CLAUSE = re.compile(
     rf"|{_LATER_OPEN_CLOSE_VERB}[ \t]+"
     r"(?:(?:last|this|next)[ \t]+(?:morning|afternoon|evening|night|weekend|week|month|year|season)"
     r"|yesterday|today|tomorrow"
-    rf"|(?:(?:on|last|this|next)[ \t]+)?{_LATER_WEEKDAY}"
+    rf"|(?:(?:on|until|before|after|by)[ \t]+)?(?:(?:last|this|next)[ \t]+)?{_LATER_WEEKDAY}"
     rf"|on[ \t]+(?:{_LATER_DAY_OF_MONTH}[ \t]+{_LATER_MONTH}"
     rf"|{_LATER_MONTH}[ \t]+{_LATER_DAY_OF_MONTH})"
     rf"|in[ \t]+(?:{_LATER_TIME_NUMBER}[ \t]+(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)"
@@ -3641,12 +3671,14 @@ _LATER_DEGREE_ALT = (
 )
 _LATER_ADJUNCT_WORD = (
     rf"(?:(?-i:(?:[A-Z]\.){{2,6}})|[ap]\.m\.|{_TAG_DOTTED_TITLE}"
+    r"|(?-i:[A-Z][a-z]{1,5}\.(?=[ \t]+[A-Z]))"
     r"|[\w’'-]+|\([^()]{1,48}\))")
 _LATER_REPORTING_ADJUNCT = re.compile(
     r"^(?:(?:outside|inside|upstairs|downstairs|nearby|elsewhere|"
     rf"{_LATER_PREPOSITION_ALT}[ \t]+{_LATER_ADJUNCT_WORD}(?:,?[ \t]+{_LATER_ADJUNCT_WORD}){{0,11}}"
     rf"|(?:(?:{_LATER_DEGREE_ALT})[ \t]+){{0,2}}{_CONTINUATION_BEAT_ADVERB}"
     r"|once[ \t]+more|again|then|once|twice"
+    r"|(?:a[ \t]+little|a[ \t]+while|much|somewhat)[ \t]+later"
     r"|(?:(?:a|one|two|three|a[ \t]+few)[ \t]+)?(?:moments?|seconds?|minutes?|hours?|days?)[ \t]+later"
     r"|(?:(?:early|late)[ \t]+)?(?:this|that|next)[ \t]+"
     r"(?:morning|afternoon|evening|night|day)),[ \t]+)+", re.IGNORECASE)
@@ -3757,7 +3789,8 @@ _LATER_SPEECH_TAG_PREFIX = re.compile(
 _LATER_SPEECH_TAG_SUFFIX = re.compile(
     rf"^[ \t]*(?:[,;–—][ \t]*)?(?:"
     rf"(?:(?:at[ \t]+last|once[ \t]+more|again)[ \t]+)?"
-    rf"(?:{_LATER_TAG_PERSON}{_LATER_COORDINATED_PEOPLE}|{_LATER_TAG_SUBJECT})"
+    rf"(?:{_LATER_TAG_SUBJECT}(?:,[ \t]+{_LATER_TAG_SUBJECT}){{0,3}},?"
+    rf"[ \t]+and[ \t]+{_LATER_TAG_SUBJECT}(?:[ \t]+(?:both|all))?|{_LATER_TAG_SUBJECT})"
     rf"(?:[ \t]+{_LATER_GRADED_ADVERB}"
     rf"(?:[ \t]+and[ \t]+{_LATER_GRADED_ADVERB})?)?[ \t]+"
     rf"(?:{_LATER_SPEECH_VERBS}\b|{_LATER_TOLD_TAG}\b)|"
@@ -3782,12 +3815,26 @@ _LATER_UTTERANCE_DIRECTION = re.compile(
     r"|in[ \t]+a[ \t]+(?:rush|whisper|(?:low|soft|loud)[ \t]+voice)\b"
     r"|before[ \t]+putting[ \t]+(?:the|his|her|their)[ \t]+[\w'-]+[ \t]+away\b)",
     re.IGNORECASE)
+_LATER_ACTION_OBJECT = (
+    rf"(?:it|me|you|him|her|them|us|{_CONTINUATION_SUBJECT_DETERMINER}"
+    rf"[ \t]+{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,3}})")
+_LATER_ACTION_PREDICATE = (
+    rf"(?:{_LATER_GRADED_ADVERB}[ \t]+)?(?:left|went|ran|spoke|waited"
+    r"|(?:stepped|walked|went|ran|moved|turned)[ \t]+"
+    rf"(?:inside|outside|in|out|back|away|aside|forward)(?:[ \t]+{_LATER_ACTION_OBJECT})?"
+    rf"|(?:slammed|closed|opened|shut|locked|left|grabbed|picked[ \t]+up|pushed|pulled|took)"
+    rf"(?:[ \t]+past)?[ \t]+{_LATER_ACTION_OBJECT}"
+    rf"|put[ \t]+{_LATER_ACTION_OBJECT}[ \t]+(?:down|aside|away))"
+    rf"(?:[ \t]+to[ \t]+{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,5}})?")
+# A finite action can separate two readings. A phrase like "a forgery"
+# can still complete "called" and gives no evidence of a separate turn.
+_LATER_SEPARATE_ACTION = re.compile(
+    rf"(?:(?:{_CONTINUATION_SENTENCE_OPENER_ALT})[ \t]*,?[ \t]+)?"
+    rf"{_LATER_TAG_SUBJECT}[ \t]+{_LATER_ACTION_PREDICATE}[.!?…。！？]",
+    re.IGNORECASE)
 _LATER_UTTERANCE_ACTION = re.compile(
     r"^(?:[,;:–—][ \t]*)?(?:then|and(?:[ \t]+then)?)[ \t]+"
-    r"(?:(?:he|she|they|we|you|I)[ \t]+)?"
-    rf"(?:left|went|ran|spoke|waited|{_LATER_MOTION_ACTION}|"
-    r"(?:slammed|closed|opened|shut|locked|left)[ \t]+"
-    r"(?:the|a|his|her|their)[ \t]+[\w'-]+)"
+    rf"(?:(?:{_CONTINUATION_TAG_PRONOUN_ALT})[ \t]+)?{_LATER_ACTION_PREDICATE}"
     r"(?=[ \t]*(?:[,.!?…。！？;:]|\Z))", re.IGNORECASE)
 _LATER_REPORTER_CONTINUATION = re.compile(
     r"^(?:[,;:–—][ \t]*)?(?:and[ \t]+)?then[ \t]+(?:[a-z]+ly[ \t]+)?remained[ \t]+(?:rooted[ \t]+to[ \t]+the[ \t]+spot|"
@@ -3848,7 +3895,12 @@ _LATER_NUMBERED_PREDICATE = re.compile(
     r"^[ \t]+(?:\([^().!?]{1,55}\)[ \t]+)?"
     r"(?:is|was|were|(?:has|have|had)[ \t]+been"
     r"|(?:may|might|can|could|would|will|should|must)[ \t]+be)"
-    r"(?=[ \t]+[^\W_])")
+    r"(?=[ \t]+[^\W_])"
+    r"|^[ \t]+(?:(?:has|had|have)[ \t]+(?:changed|expired|ceased|failed)"
+    r"|did(?:[ \t]+not|n['’]t)[ \t]+(?:work|help|match|apply|fit|last)"
+    r"|no[ \t]+longer[ \t]+(?:works?|worked|applies|applied))\b")
+_LATER_INCOMPLETE_NUMBERED_PREDICATE = re.compile(
+    r"[ \t]+(?:is|was|were)(?:[ \t]+(?:a|an|the))?[ \t]*")
 
 
 def _fold_continuation_line_wraps(text):
