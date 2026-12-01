@@ -316,6 +316,8 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("She repeated the word", "Stop", " from the U.S. edition was misspelled.", False),
                 ("She replied the word", "Stop", " from the U.S. edition was misspelled.", False),
                 ("She said the password", "Silver birch", " from the No. 2 manual was obsolete.", False),
+                ("She said the password", "Silver birch", " from the U.S.\u2028field guide was obsolete.", False),
+                ("She said the password", "Silver birch", " from the v2.5.4 manual was obsolete.", False),
                 ("She said the password", "Silver birch", " from the v2.1 manual no longer worked.", False),
                 ("She screamed the two words", "Stop now", " to the driver.", True),
                 ("She called out the words", "Stop now", " to the driver.", True),
