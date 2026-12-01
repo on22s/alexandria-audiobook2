@@ -39,6 +39,16 @@ app/env/bin/python tools/fuzz/fuzz_epub_structured.py \
 
 `tools/fuzz/.gitignore` also ignores stray `crash-*`, `timeout-*`, `oom-*`, `slow-unit-*`, `fuzz*.log`, and locally grown 40-hex libFuzzer corpus files under `tools/fuzz/corpus/*/`.
 
+An explicitly passed corpus directory is normally used as-is. If every
+positional corpus directory is empty (for example a fresh `mktemp -d` that was
+never populated),
+the harness appends the checked-in `tools/fuzz/corpus/<target>/` seeds read-only
+after it and prints a notice, so the run still reaches ordinary EPUB/TXT parsing
+while the explicit directory remains the writable output. If the checked-in
+seed directory is also missing or empty, the harness prints a warning that
+libFuzzer starts from an empty corpus and coverage will be limited. A positional
+path that is a file is treated as a replay input and never gets seeds added.
+
 To replay a single crash artifact:
 
 ```bash

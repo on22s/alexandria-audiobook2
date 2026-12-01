@@ -640,7 +640,9 @@ def _safe_cut_points(piece, convention=None, weak_dash=None):
     from dialogue_spans import spoken_spans, detect_convention
     convention = convention or detect_convention(piece) or (
         "paired_quotes" if re.search(r'["\u201c\u201d]', piece) else None)
-    spans = (spoken_spans(piece, convention, weak_dash)
+    # Raw pair bounds: a cut must not land in the whitespace just inside a
+    # delimiter either, even though that whitespace is not speakable (#2470).
+    spans = (spoken_spans(piece, convention, weak_dash, strip_edges=False)
              if convention else [])
 
     points = set(m.start() for m in re.finditer(r"\n", piece))
