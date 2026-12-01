@@ -205,13 +205,19 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("She said the password", "Silver birch", " from the Rev. 2 handbook...", "SPOKEN"),
                 ("She said the password", "Silver birch", " from the Rev. 2 handbook was", "NARRATOR"),
                 ("She said the password", "Silver birch", " from the Rev. 2 handbook was the", "NARRATOR"),
+                ("She said the password", "Silver birch",
+                 " from the Rev. 2 handbook… didn't work on", "NARRATOR"),
+                ("She said the password", "Silver birch",
+                 " from the Rev. 2 handbook… didn't work on \t", "NARRATOR"),
+                ("She said the password", "Silver birch",
+                 " from the Rev. 2 handbook… has changed because", "NARRATOR"),
                 ("She said the password", "Silver birch", " from the No. 2 training manual", "SPOKEN"),
                 ("She said the password", "Silver birch", " from the Iss.", "NARRATOR"),
                 ("She repeated", "Go", " to the reading list" + " " * 141 + "committee.",
                  "NARRATOR")):
             tail = f"{lead} ‘{quote}’{suffix}"
             source = f"‘Yes’ {narration} {tail}"
-            with self.subTest(lead=lead, quote=quote):
+            with self.subTest(lead=lead, quote=quote, suffix=suffix):
                 harness = self._failed_segment_harness(source)
                 try:
                     before = harness.snapshot()
@@ -227,6 +233,11 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                             rows.append({"type": "NARRATOR", "text": suffix.strip()})
                     else:
                         rows.append({"type": "NARRATOR", "text": f"{narration} {tail}"})
+                    if suffix != suffix.rstrip():
+                        analysis = analyze_outer_quote_regions(source)
+                        for supplied in (None, analysis):
+                            report = validate_segment_quality(source, rows, quote_analysis=supplied)
+                            self.assertFalse(report["passed"], report["findings"])
                     refused = script.apply_manual_recovery(
                         rows, "manual", expected_checkpoint_token=token)
                     self.assertFalse(refused["accepted"], refused)
@@ -394,6 +405,9 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                     ("‘", "’", "she said and grabbed her coat."),
                     ("'", "'", "Mara and the guard said."),
                     ("'", "'", "Mara and Jo both said."),
+                    ("'", "'", "Mara and Jo said in unison."),
+                    ("‘", "’", "Mara and Jo answered together."),
+                    ("‘", "’", "Mara and Jo each said."),
                     ("'", "'", "Mara and Jo said.")):
                 with self.subTest(opener=opener, later_opener=later_opener, tag=tag):
                     source = f"{opener}{speech}{closer} {later_opener}Let me in,{later_closer} {tag}"
@@ -449,6 +463,7 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                     ("showed the", 'Notice “to Vacate”', " — ", "It was the last one on the table."),
                     ("saw both", 'Notice “to Vacate”', " — ", "It was the last one."),
                     ("signed the", 'Notice “to Vacate”', " — ", "It was the last one."),
+                    ("borrowed both", 'Bring your “Best”', " — ", "The guard stepped aside."),
                     ("read both", 'Notice “to Vacate”', " — ", "It was the last one on the table."),
                     ("read several", 'Notice “to Vacate”', " — ", "It was the last one on the table.")):
                 with self.subTest(opener=opener, lead=lead, join=join):
@@ -486,7 +501,9 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
             (" ", "N.-J. Vale raised one hand."), (" ", "N.–J. Vale raised one hand."),
             (" ", "N.-J. de la Cruz raised one hand."),
             (" ", "N.-J. d’Angelo raised one hand."),
+            (" ", "N.-J. dʼAngelo raised one hand."),
             (" ", "N.-J. d'Orsay raised one hand."),
+            (" ", "N.-J. van der Velde raised one hand."),
             (" — ", "The officer stood still."), ("; ", "The officer stood still."),
         )
         readings = [(pronoun_speech, command, join, action) for join, action in actions]
@@ -494,7 +511,13 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
             ('I called the “new” owners', command, " — ", "The guard stepped aside."),
             ('I called the “new” owners', 'Never say “that” again', " — ", "The guard stepped aside."),
             ('I saw both “new” owners', 'Put your “new” keys on my desk', " — ", "The guard stepped aside."),
+            ('I saw both “new” owners', 'Put YOUR “new” keys away', " — ", "The guard stepped aside."),
+            ('I saw both “new” owners', 'Open the “old” gate', " — ", "The guard stepped aside."),
+            ('I saw both “new” owners', command, " — ", "The guard stepped aside."),
             ('I called both “new” owners', command, " — ", "The guard opened the door."),
+            ('I called both “new” owners', command, " — ", "The guard nodded."),
+            ('I called both “new” owners', command, " — ", "The guard turned toward the door."),
+            ('I called both “new” owners', command, " — ", "The guard stepped aside near the door."),
             ('I called both “new” owners', 'Never say “that” again', " — ",
              "The guard stepped aside to let them pass."),
         ))
@@ -679,6 +702,10 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("At 8 a.m., Mara said:", "Run", "\u2028The door was closing.", True),
                 ("With Dr. Vale nearby, Mara said:", "Run", "\u2028The door was closing.", True),
                 ("After meeting Prof. Vale, Mara said:", "Run", "\u2028The guard left.", True),
+                ("After meeting Prof. de Vale, Mara said:", "Run", "\u2028The guard left.", True),
+                ("Long after they met Prof. Vale, Mara said:", "Run", "\u2028The guard left.", True),
+                ("After travelling 5 km., Mara said:", "Run", "\u2028The guard left.", True),
+                ("After leaving Apt. 7, Mara said:", "Run", "\u2028The guard left.", True),
                 ("A little later, Mara said:", "Run", "\u2028The guard left.", True),
                 ("The meeting ended at 8 a.m. Mara said:", "Run", "\u2028The guard left.", True),
                 ("Once more, Mara said:", "Run", "\u2028The door was closing.", True),
@@ -716,6 +743,9 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("Mara said", "Hairspray!", "\u2028does open on Friday.", False),
                 ("Mara said", "Hairspray!", "\u2028will not open until Friday.", False),
                 ("Mara said", "Hairspray!", "\u2028opens on Fri.", False),
+                ("Mara said", "Hairspray!", "\u2028opens on Thurs.", False),
+                ("Mara said", "Hairspray!", "\u2028can open next Friday.", False),
+                ("Mara said", "Hairspray!", "\u2028will open this coming Friday.", False),
                 ("Mara said", "Hairspray!", "\u2028will open tomorrow.", False),
                 ("Mara said", "Hairspray!", "\u2028opens in two minutes.", False),
                 ("Mara said", "Hairspray!", "\u2028opened before noon.", False),
@@ -729,6 +759,9 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("Mara said", "Hairspray!", "\u2028received both Oscars.", False),
                 ("Mara said", "Hairspray!", "\u2028received five Oscars.", False),
                 ("Mara said", "Hairspray!", "\u2028received two Academy Awards.", False),
+                ("Mara said", "Hairspray!", "\u2028received thirteen Tonys.", False),
+                ("Mara said", "Hairspray!", "\u2028received a pair of Tonys.", False),
+                ("Mara said", "Hairspray!", "\u2028did receive three Academy Awards.", False),
                 ("Mara said", "Hairspray!", "\u2028opens at approximately eight tonight.", False),
                 ("Mara said", "Hairspray!", "\u2028closed last night after forty shows.", False),
                 ("Mara said", "Hairspray!", " has never been the working title.", False),
@@ -744,6 +777,10 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("Mara shouted the exact words", "Run", " then remained silent； she held her breath.", True),
                 ("Mara shouted the exact words", "Run!", " from the Rev. 2 handbook.", True),
                 ("She said the exact words", "Run", " from the Rev. 2 handbook… Then the guard left.", True),
+                ("She said the exact words", "Run", " from the Rev. 2 handbook… The guard nodded.", True),
+                ("She said the exact words", "Run", " from the Rev. 2 handbook… Mara reached for the latch.", True),
+                ("She said the exact words", "Run", " from the Rev. 2 handbook… Really?", True),
+                ("She said the exact words", "Run", " from the Rev. 2 handbook… The guard?", True),
                 ("She said the exact words", "Run", " from the Rev. 2 handbook... The guard left.", True),
                 ("She said the exact words", "Run", " from the Sec. 2 bunker… Was the guard listening?", True),
                 ("Mara shouted the exact words", "Run!", " from the No. 2 stage.", True),
@@ -756,6 +793,8 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("She said the password", "Silver birch", " from the Rev. 2 handbook… was obsolete.", False),
                 ("She said the password", "Silver birch", " from the Rev. 2 handbook... was obsolete.", False),
                 ("She said the password", "Silver birch", " from the Rev. 2 handbook… had changed.", False),
+                ("She said the password", "Silver birch",
+                 " from the Rev. 2 handbook… didn't work on the side door.", False),
                 ("She said the password", "Silver birch",
                  " from the Rev.2 Owner’s Manual was obsolete.", False),
                 ("She said the password", "Silver birch",
