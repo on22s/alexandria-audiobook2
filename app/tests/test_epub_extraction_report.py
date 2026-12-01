@@ -8,6 +8,11 @@ import zipfile
 
 from epub_extraction_report import (EpubExtractionReport, MAX_REPORT_FIELD_CHARS,
                                    MAX_REPORT_ROWS_BYTES)
+
+
+def _serialized_row_bytes(row):
+    """The 128 KiB accounting unit: JSON bytes plus the ``", "`` separator."""
+    return len(json.dumps(row, ensure_ascii=False).encode('utf-8')) + 2
 from epub_package import EpubAmbiguousResourceError, EpubMissingSpineResourceError
 from routers import script
 from tests import test_upload_publication_source as uploads
@@ -154,6 +159,144 @@ class EpubExtractionReportTests(unittest.TestCase):
         result = report.get_report('text')
         self.assertEqual(140, sum(row['kind'] == 'spine' for row in result['rows']))
         self.assertNotIn('spine', result['omitted_rows_by_kind'])
+
+    def test_merged_recovery_detail_cannot_exceed_the_group_or_report_budget(self):
+        # #2480: a merge used to add contexts/fields after admission without
+        # ever re-checking the detail budget. Fill that group to the brim, then
+        # merge a large new field into an early row. The merge must be refused,
+        # the admitted row (and its truncation report) must stay untouched, and
+        # the counters must not claim completeness the bytes cannot back.
+        half = MAX_REPORT_ROWS_BYTES // 2
+        long_href = 'OPS/' + 'a' * 600 + '.xhtml'
+        long_member = 'OPS/CASE-' + 'A' * 600 + '.XHTML'
+        cases = (('ascii', 'x' * MAX_REPORT_FIELD_CHARS),
+                 ('multibyte', '\U0001F600' * MAX_REPORT_FIELD_CHARS))
+        for label, added in cases:
+            with self.subTest(case=label):
+                report = EpubExtractionReport(b'synthetic archive #2480')
+                report.apply_resource_recovery(
+                    context='spine', href=long_href, member=long_member)
+                row = report.rows[0]
+                self.assertEqual(['href', 'member'], row['truncated_fields'])
+                detail_before = report.row_bytes_by_group['detail']
+
+                index = 0
+                while half - report.row_bytes_by_group['detail'] >= 400:
+                    report.apply_row('navigation_target', index=index)
+                    index += 1
+                # Near-full identity keeps the whole-report bound in play too.
+                while half - report.row_bytes_by_group['identity'] >= 400:
+                    report.apply_row('spine', index=index, item_id=f'i{index}')
+                    index += 1
+
+                report.apply_resource_recovery(
+                    context='navigation_target', href=long_href,
+                    member=long_member, declared_href=added)
+
+                self.assertEqual(['spine'], row['contexts'])
+                self.assertNotIn('declared_href', row)
+                self.assertEqual(['href', 'member'], row['truncated_fields'])
+                self.assertEqual(1, report.omitted_detail_updates)
+                self.assertEqual(0, report.omitted_rows)
+                self.assertEqual(detail_before + sum(
+                    _serialized_row_bytes(item)
+                    for item in report.rows[1:]
+                    if item['kind'] == 'navigation_target'), report.row_bytes_by_group['detail'])
+                self.assertLessEqual(report.row_bytes_by_group['detail'], half)
+                self.assertEqual(
+                    report.row_bytes,
+                    report.row_bytes_by_group['identity']
+                    + report.row_bytes_by_group['detail'])
+                self.assertEqual(
+                    report.row_bytes,
+                    sum(_serialized_row_bytes(item) for item in report.rows))
+                self.assertLessEqual(
+                    len(json.dumps(report.rows, ensure_ascii=False).encode('utf-8')),
+                    MAX_REPORT_ROWS_BYTES)
+                result = report.get_report('Unchanged source')
+                self.assertEqual(1, result['omitted_detail_updates'])
+                self.assertFalse(result['detail_complete'])
+                self.assertEqual(hashlib.sha256(b'Unchanged source').hexdigest(),
+                                 result['extracted_text_sha256'])
+
+    def test_merged_recovery_detail_at_the_exact_boundary_is_admitted(self):
+        # A merge whose serialized delta lands exactly on the half-budget line
+        # is admitted, and the next byte is refused: the check is ``>`` like
+        # ``apply_row``'s, not a stricter ``>=``.
+        half = MAX_REPORT_ROWS_BYTES // 2
+        report = EpubExtractionReport(b'boundary')
+        report.apply_resource_recovery(context='spine', href='OPS/a.xhtml',
+                                       member='OPS/A.xhtml')
+        row = report.rows[0]
+
+        index = 0
+        while half - report.row_bytes_by_group['detail'] > 100:
+            report.apply_row('navigation_target', index=index)
+            index += 1
+        remaining = half - report.row_bytes_by_group['detail']
+        self.assertGreater(remaining, 0)
+
+        def delta(value):
+            candidate = dict(row)
+            candidate['contexts'] = list(row['contexts']) + ['navigation_target']
+            candidate['declared_href'] = value
+            return _serialized_row_bytes(candidate) - _serialized_row_bytes(row)
+
+        width = next(width for width in range(1, MAX_REPORT_FIELD_CHARS + 1)
+                     if delta('x' * width) == remaining)
+        report.apply_resource_recovery(context='navigation_target',
+                                       href='OPS/a.xhtml', member='OPS/A.xhtml',
+                                       declared_href='x' * width)
+        self.assertEqual(0, report.omitted_detail_updates)
+        self.assertEqual(half, report.row_bytes_by_group['detail'])
+        self.assertEqual(['spine', 'navigation_target'], row['contexts'])
+        self.assertEqual('x' * width, row['declared_href'])
+
+        report.apply_resource_recovery(context='ncx', href='OPS/a.xhtml',
+                                       member='OPS/A.xhtml', spine_index=1)
+        self.assertEqual(1, report.omitted_detail_updates)
+        self.assertEqual(['spine', 'navigation_target'], row['contexts'])
+        self.assertNotIn('spine_index', row)
+        self.assertLessEqual(report.row_bytes_by_group['detail'], half)
+
+    def test_repeated_recovery_merges_accumulate_and_then_refuse_new_detail(self):
+        # Repeated merges into one row keep the accounting exact until the
+        # detail group is full; from then on new detail is refused, an
+        # identical repeat is a no-op, and the original row order/context
+        # order never changes.
+        half = MAX_REPORT_ROWS_BYTES // 2
+        report = EpubExtractionReport(b'repeated merges')
+        report.apply_resource_recovery(context='spine', href='OPS/a.xhtml',
+                                       member='OPS/A.xhtml')
+        row = report.rows[0]
+        report.apply_row('package', resource='OPS/content.opf')
+        first_row_count = len(report.rows)
+
+        accepted = []
+        for index in range(1000):
+            report.apply_resource_recovery(
+                context='navigation_target', href='OPS/a.xhtml',
+                member='OPS/A.xhtml', **{f'field_{index}': 'x' * 120})
+            if f'field_{index}' in row:
+                accepted.append(index)
+            self.assertLessEqual(report.row_bytes_by_group['detail'], half)
+        self.assertTrue(accepted)
+        self.assertLess(len(accepted), 1000)
+        self.assertEqual(first_row_count, len(report.rows))
+        self.assertIs(row, report.rows[0])
+        self.assertEqual(['spine', 'navigation_target'], row['contexts'])
+        self.assertGreater(report.omitted_detail_updates, 0)
+        self.assertLessEqual(report.row_bytes_by_group['detail'], half)
+        self.assertEqual(
+            report.row_bytes,
+            sum(_serialized_row_bytes(item) for item in report.rows))
+
+        refused_before = report.omitted_detail_updates
+        report.apply_resource_recovery(
+            context='navigation_target', href='OPS/a.xhtml',
+            member='OPS/A.xhtml', **{f'field_{accepted[0]}': 'x' * 120})
+        self.assertEqual(refused_before, report.omitted_detail_updates)
+        self.assertEqual(['spine', 'navigation_target'], row['contexts'])
 
     def test_path_only_report_matches_captured_bytes(self):
         raw = archive()

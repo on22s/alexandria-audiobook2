@@ -369,6 +369,20 @@
             if (report.skipped_count > report.skipped.length) { list.append(node('li', t('speaker_review.skipped.capped', 'Showing the first {count} skipped entries.', {count: report.skipped.length}))); }
             skipped.append(list); container.append(skipped);
         }
+        if (report.alias_identity_review?.length) {
+            const review = node('div', undefined, 'alert alert-warning small mb-2');
+            review.append(node('p', t('speaker_review.alias-review.title', 'Alias identity review'), 'fw-bold mb-1'));
+            const list = node('ul', undefined, 'mb-0');
+            for (const row of report.alias_identity_review) {
+                const variants = (Array.isArray(row.variants) ? row.variants : []).join(' / ');
+                const targets = Object.entries(row.targets || {})
+                    .map(([name, target]) => `${name} → ${target}`).join('; ');
+                list.append(node('li', t('speaker_review.alias-review.row',
+                    'Accent folding groups {variants}. The targets shown are for one alias step ({targets}).',
+                    {variants, targets})));
+            }
+            review.append(list); container.append(review);
+        }
         for (const [index, candidate] of (report.candidates || []).entries()) {
             const choices = getEligibleDirections(candidate, report);
             const card = node('section', undefined, 'border rounded p-3 mb-2');

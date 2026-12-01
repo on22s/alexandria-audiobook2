@@ -14,8 +14,9 @@ duplicate-anchor first-occurrence behavior, title insertion/suppression decision
 omitted HTML `hidden` content in well-formed XHTML (`hidden_content` rows
 recording omitted element counts and first element location, never the hidden
 text), recovered case/NFC-mismatched resources (`resource_recovery` rows naming
-the declared href, the member read and every context), duplicate ZIP member names
-(`duplicate_archive_member`), and skipped missing/non-HTML/empty resources.
+the declared href, the member read and the contexts that fit the report budget),
+duplicate ZIP member names (`duplicate_archive_member`), and skipped
+missing/non-HTML/empty resources.
 
 Hidden handling applies only where the browser itself parses the document as
 XML: an `application/xhtml+xml` spine item that is well-formed XML. One shared
@@ -191,9 +192,9 @@ described above; each reader's limit is stated here once.
 
 ### Resource recovery rows
 
-`resource_recovery` records one row per `(href, member)` pair, not per place
-that resolved it. `contexts` lists every context in which that pair was
-recovered: `spine`, `navigation_document`, `ncx`, or `navigation_target`.
+`resource_recovery` records one row per `(href, member)` pair. `contexts` lists
+the contexts admitted for that pair within the report budget, drawn from
+`spine`, `navigation_document`, `ncx`, and `navigation_target`.
 `reason` is `normalized_full_path` (NFC then casefold; the label covers both an
 NFC-only and a case-only match); `href` is the declared path and
 `member` the archive path actually read. A recovered `spine` row also carries
@@ -245,8 +246,13 @@ span is silently repaired by this report.
 
 Report rows have a 128 KiB byte budget and 512-character fields. Half the row
 budget is reserved for package/spine identity; navigation and policy detail cannot
-consume it. Large books can still exceed either budget: `detail_complete` becomes
-false, `omitted_rows_by_kind` counts missing rows per category, and
+consume it. A repeated `resource_recovery` merge that adds contexts or fields is
+charged its serialized byte delta against the same detail budget as a new row.
+When that update no longer fits, the row stays exactly as admitted (its earlier
+contexts and `truncated_fields` included). `omitted_detail_updates` counts each
+refused attempt, including repeated attempts to apply the same update. Large
+books can still exceed either budget: `detail_complete`
+becomes false, `omitted_rows_by_kind` counts missing rows per category, and
 `truncated_fields` names shortened fields. Such a report is not complete resource
 or target coverage. Truncation never changes the
 imported text. Hashes remain full length. The report is an upload snapshot held

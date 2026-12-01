@@ -386,14 +386,30 @@ def merge_provider_extra_body(provider_extra_body, request_extra_body):
 
 
 def get_completion_extra_body(provider_defaults, request):
-    """Merge completion defaults after removing keys set as typed arguments."""
+    """Merge completion defaults after removing keys set as typed arguments.
+
+    The profile Custom body reaches the wire through two paths: as a client
+    default here, or copied into the request body by the generation, review and
+    three-pass callers. Both treat it as a default for sampling. A copied
+    sampling value that matches the profile default and that the task also
+    typed is therefore dropped, so the typed value wins; a value the task left
+    unset still comes from the profile, and a genuinely distinct explicit
+    request override still overlays the typed body. Budgets, reasoning effort
+    and provider-specific keys keep their established precedence.
+    """
+    provider_defaults = dict(provider_defaults or {})
+    request_body = dict(request.get("extra_body") or {})
+    for key in _SAMPLING_KEYS:
+        if (key in request and key in request_body and key in provider_defaults
+                and request_body[key] == provider_defaults[key]):
+            request_body.pop(key)
     defaults = {
         key: value for key, value in provider_defaults.items()
         if key not in request and not (
             key in ("max_tokens", "max_completion_tokens")
             and any(name in request for name in ("max_tokens", "max_completion_tokens")))
     }
-    return merge_provider_extra_body(defaults, request.get("extra_body"))
+    return merge_provider_extra_body(defaults, request_body)
 
 
 def classify_llm_error(error):

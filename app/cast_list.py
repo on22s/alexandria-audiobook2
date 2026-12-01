@@ -289,7 +289,7 @@ def get_cast_list_path(input_file, data_dir):
 
 
 def save_cast_list(path, cast, provenance=None, *, lock=True, source_guard=None):
-    """Validate with the generator's own validator, then write atomically.
+    """Validate and write atomically, then return any identity collisions.
 
     Raises ValueError and writes nothing when generation would refuse the list.
     Takes the list's file lock, so this build and the Editor's save and delete
@@ -297,17 +297,18 @@ def save_cast_list(path, cast, provenance=None, *, lock=True, source_guard=None)
     lock=False.
     """
     from three_pass_generate import get_cast_from_data
-    get_cast_from_data(cast)
+    collisions = get_cast_from_data(cast)["identity_collisions"]
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     if not lock:
         if source_guard:
             source_guard()
         atomic_json_write({"cast": cast, "provenance": provenance or {}}, path, allow_nonatomic_fallback=False)
-        return
+        return collisions
     with file_lock(path):
         if source_guard:
             source_guard()
         atomic_json_write({"cast": cast, "provenance": provenance or {}}, path, allow_nonatomic_fallback=False)
+    return collisions
 
 
 def main(argv=None):

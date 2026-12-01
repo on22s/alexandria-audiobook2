@@ -28,6 +28,7 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 APP = os.path.join(REPO, "app")
+sys.path.insert(0, REPO)
 sys.path.insert(0, APP)
 from experiments.provenance import provenance  # noqa: E402
 
@@ -38,10 +39,19 @@ def ours(path):
 
 
 def ebooklib_soup(path, parser="lxml"):
+    """Extract with EbookLib + BeautifulSoup, the comparison baseline.
+
+    Plain ``epub.read_epub`` stays the first read so the baseline is the
+    library as shipped. EbookLib 0.20 can fail to index navigation with
+    multiple epub:type tokens. It can also fail when a book lacks a TOC
+    nav (#2371). The shared reader retries that parser failure and
+    keeps the same document set and text extraction, so the control
+    remains EbookLib's output.
+    """
     import ebooklib
-    from ebooklib import epub
+    from alexandria_alignment import read_epub_book
     from bs4 import BeautifulSoup
-    book = epub.read_epub(path, options={"ignore_ncx": True})
+    book = read_epub_book(path, options={"ignore_ncx": True})
     parts = []
     for item in book.get_items_of_type(ebooklib.ITEM_DOCUMENT):
         soup = BeautifulSoup(item.get_content(), parser)

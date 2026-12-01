@@ -113,6 +113,7 @@ from alexandria_alignment import (
     EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
+    validate_epub_manifest_ids,
     html_hidden_handling_applies,
     is_well_formed_xml,
     validate_epub_archive,
@@ -687,7 +688,7 @@ class _HTMLTextExtractor(HTMLParser):
 
     @staticmethod
     def _is_scene_break_ornament(text):
-        """Whether the paragraph is the book's own scene-break rendering.
+        """Whether the text is the book's own scene-break rendering.
 
         The speech splitter folds ornaments to a pause marker even when
         punctuation surrounds them. Require a marker and no words or numbers
@@ -695,6 +696,28 @@ class _HTMLTextExtractor(HTMLParser):
         """
         folded = get_scene_break_text(text or '')
         return SCENE_BREAK_MARKER in folded and is_nonverbal_text(folded)
+
+    @classmethod
+    def _has_trailing_scene_break_ornament(cls, text):
+        """Whether a paragraph ends with a printed ornament next to a rule.
+
+        A soft break can put prose and an ornament in one paragraph:
+
+            <p>Prose.<br/>* * *</p>
+
+        ``_is_scene_break_ornament`` sees the prose and says no, so a rule
+        beside that paragraph keeps its marker and the ornament adds a second
+        pause (#2521). The ornament line itself is still the printed divider;
+        the rule is redundant only when it follows that ornament without
+        intervening prose.
+        """
+        lines = [line for line in (text or '').splitlines() if line.strip()]
+        for line in reversed(lines):
+            if not is_nonverbal_text(line):
+                break
+            if cls._is_scene_break_ornament(line):
+                return True
+        return False
 
     def _start_scene_break(self):
         """Register an eligible <hr/> as a pending scene-break placeholder.
@@ -713,8 +736,9 @@ class _HTMLTextExtractor(HTMLParser):
         # A rule with nothing before it has no audio anchor to pause at.
         if not self._saw_text or self._last_text_was_heading:
             return
-        # The book printed its own scene-break rendering immediately above.
-        if self._is_scene_break_ornament(self._paragraph_tail):
+        # The book printed its own scene-break rendering at the paragraph edge
+        # immediately above.
+        if self._has_trailing_scene_break_ornament(self._paragraph_tail):
             return
         # A kept marker already pauses before the silent ornament glyphs
         # between it and this rule; a second pause there would read as a long
@@ -752,12 +776,13 @@ class _HTMLTextExtractor(HTMLParser):
         if self._pending_scene_break is None:
             return
         if self._scene_break_word_seen:
-            # Real story text follows the rule: this is a scene break.
+            # Keep the marker before prose, even when a leading ornament is
+            # folded into the following script entry. Speech preparation
+            # coalesces adjacent breaks at the previous speakable part.
             self._keep_pending_scene_break()
             return
         if self._is_scene_break_ornament(self._scene_break_following_text):
-            # The book prints its own scene-break rendering: that paragraph
-            # already pauses, so a marker here would be a second one.
+            # The following block is entirely a printed ornament.
             self._drop_pending_scene_break()
             return
         if self._scene_break_text_seen:
@@ -807,11 +832,20 @@ class _HTMLTextExtractor(HTMLParser):
 
     def _append_text(self, data):
         if self._pending_newline and self.parts:
-            self.parts.append('\n' * self._pending_newline)
+            newlines = '\n' * self._pending_newline
+            self.parts.append(newlines)
             if self._pending_newline >= 2:
                 # A blank line is the paragraph boundary trailing text is
                 # measured against.
                 self._paragraph_tail = ''
+            else:
+                # A soft break is a line boundary, not a paragraph boundary.
+                # Keep it in the structural text so an ornament on its own
+                # line is still recognised beside a rule (#2521).
+                self._paragraph_tail = (self._paragraph_tail + newlines)[-400:]
+                if self._pending_scene_break is not None:
+                    self._scene_break_following_text = (
+                        self._scene_break_following_text + newlines)[-400:]
         self._pending_newline = 0
         self.parts.append(data)
         if data.strip():
@@ -1117,18 +1151,15 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
         try:
             # archive admitted by validate_epub_archive.
             root = parse_epub_xml(zf.read(nav_member), nav_member)
-        except EpubMarkupRefusal:
+        except (EpubMarkupRefusal, KeyError, ET.ParseError,
+                EpubXmlEncodingError):
             # Navigation is advisory, in the spine or out of it (#2461's rule;
             # review gate 2 MEDIUM-1). Every narrator skips a navigation
             # document, so a nav member the shared decode refuses (a NUL,
-            # truncated BOM-less UTF-16 or UTF-32) loses only the table of
+            # truncated BOM-less UTF-16 or UTF-32), or one whose encoding
+            # declaration is unprocessable (#2370), loses only the table of
             # contents, exactly as origin/main lost it for the malformed
             # documents it could not parse.
-            decisions.append((nav_member, 'missing_or_malformed_navigation'))
-            continue
-        except (KeyError, ET.ParseError, EpubXmlEncodingError):
-            # An unprocessable encoding declaration is malformed navigation
-            # (#2370), not an unhandled import failure.
             decisions.append((nav_member, 'missing_or_malformed_navigation'))
             continue
         for nav in root.iter():
@@ -1200,13 +1231,11 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
     try:
         # archive admitted by validate_epub_archive.
         root = parse_epub_xml(zf.read(ncx_member), ncx_member)
-    except EpubMarkupRefusal:
+    except (EpubMarkupRefusal, KeyError, ET.ParseError, EpubXmlEncodingError):
         # Advisory navigation, exactly as for the EPUB 3 nav above: an NCX is
         # navigation in the spine or out of it, never a text chapter (review
-        # gate 2 MEDIUM-1).
-        return [], [(ncx_member, 'missing_or_malformed_navigation')]
-    except (KeyError, ET.ParseError, EpubXmlEncodingError):
-        # An unprocessable encoding declaration is malformed navigation (#2370).
+        # gate 2 MEDIUM-1), and an unprocessable encoding declaration is
+        # malformed navigation, not an import failure (#2370).
         return [], [(ncx_member, 'missing_or_malformed_navigation')]
     entries = []
     for nav_point in root.iter():
@@ -1393,6 +1422,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         manifest_element = opf.find(f'{opf_ns}manifest')
         manifest_items = (manifest_element.findall(f'{opf_ns}item')
                           if manifest_element is not None else ())
+        validate_epub_manifest_ids(item.get('id') for item in manifest_items)
         for item in manifest_items:
             item_id = item.get('id')
             href = item.get('href')
@@ -5912,20 +5942,39 @@ async def cast_list_cancel():
     return _cancel_task("cast_list", "No cast list is being built.", "Cast list build already exited.")
 
 
+def get_saved_cast_identity_collisions(document):
+    """Review rows for a saved cast, or [] when generation would refuse the file.
+
+    The editor still shows a saved file generation would refuse, so a refusal
+    here means only that there is no collision report to add (#2468)."""
+    from three_pass_generate import get_cast_from_data
+    try:
+        return get_cast_from_data(document)["identity_collisions"]
+    except (TypeError, ValueError):
+        return []
+
+
 def get_current_cast_list():
     _, path = get_current_cast_list_target()
     document = safe_load_json(path, default=None)
     if not isinstance(document, dict) or not isinstance(document.get("cast"), list):
         return {"cast": None}
     provenance = document.get("provenance") or {}
-    return {"cast": document["cast"], "count": len(document["cast"]),
-            "written": provenance.get("edited") or provenance.get("written"),
-            "edited": bool(provenance.get("edited"))}
+    result = {"cast": document["cast"], "count": len(document["cast"]),
+              "written": provenance.get("edited") or provenance.get("written"),
+              "edited": bool(provenance.get("edited"))}
+    collisions = get_saved_cast_identity_collisions(document)
+    if collisions:
+        result["identity_collisions"] = collisions
+    return result
 
 
 @router.get("/api/cast_list")
 async def get_cast_list():
-    """The selected book's cast list, or {"cast": null} when it has none."""
+    """Return the selected book's cast list, or {"cast": null} if absent.
+
+    Includes identity_collisions when validation reports accent-fold conflicts.
+    """
     return await asyncio.to_thread(get_current_cast_list)
 
 
@@ -5939,16 +5988,21 @@ def save_current_cast_list(update: CastListUpdate):
             previous = safe_load_json(path, default={})
             provenance = dict((previous.get("provenance") or {}) if isinstance(previous, dict) else {})
             provenance["edited"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-            save_cast_list(path, update.cast, provenance, lock=False)
+            collisions = save_cast_list(path, update.cast, provenance, lock=False)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Cast list refused: {exc}") from exc
-    return {"status": "saved", "count": len(update.cast)}
+    result = {"status": "saved", "count": len(update.cast)}
+    if collisions:
+        result["identity_collisions"] = collisions
+    return result
 
 
 @router.post("/api/cast_list")
 async def save_cast_list_endpoint(update: CastListUpdate):
-    """Save a hand-edited list. Refused, and nothing written, if generation
-    would refuse it."""
+    """Save a hand-edited cast list that passes generation validation.
+
+    Includes identity_collisions when validation reports accent-fold conflicts.
+    """
     return await asyncio.to_thread(save_current_cast_list, update)
 
 

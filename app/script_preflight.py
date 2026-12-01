@@ -1014,7 +1014,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                       and str(e.get("speaker") or e.get("type") or "").casefold()
                       not in {"", "narrator", "narration"}}
     quoted = [[canonical(e["text"][a:b], word_boundaries=output_boundaries)
-               for a, b in spoken_spans(e["text"], "paired_quotes")]
+               for a, b in spoken_spans(e["text"], "paired_quotes",
+                                        strip_edges=False)]
               if isinstance(e, dict) and isinstance(e.get("text"), str) else [] for e in entries]
     # Token Aho-Corasick: scan each source/output region once, not once per
     # character phrase. Suffix matches have a fixed budget; exhaustion abstains.
@@ -1281,7 +1282,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                            if "„" in source_text else ((), ()))
         quotation_spans = []
         ranges = []
-        parsed_spans = spoken_spans(source_text, "paired_quotes")
+        parsed_spans = spoken_spans(source_text, "paired_quotes",
+                                    strip_edges=False)
         for index, (parsed_start, parsed_stop) in enumerate(parsed_spans):
             limit = parsed_spans[index + 1][0] - 1 if index + 1 < len(parsed_spans) else None
             trusted = _trusted_quotation_range(
