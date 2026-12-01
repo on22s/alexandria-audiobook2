@@ -2379,10 +2379,14 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                         text, text.index('‘'), text.index('’')))
 
     def test_later_quoted_references_stay_in_narration(self):
+        long_report = (" was the working title in the programme prepared for the first showing "
+                       "in the town square, which the committee had announced in the morning and then ")
         first = {'type': 'SPOKEN', 'text': 'Yes'}
         for apostrophe in ('’', "'"):
             narration = MIXED_NARRATION_READING.replace('jurors’', f'jurors{apostrophe}')
             for prefix, title, suffix in (
+                    ('Mara said ', 'Hairspray!', long_report.ljust(149) + ' approved. The show opened Tuesday.'),
+                    ('Mara said ', 'Hairspray!', long_report.ljust(150) + ' approved. The show opened Tuesday.'),
                     ('Later ', 'Hamlet', ' returned to the stage.'),
                     ('The series ', 'Hamlet', ' continued for three seasons.'),
                     ('The word ', 'run', ' continued to echo.'),
@@ -2568,6 +2572,10 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         cases = (
             ("Mara said", "Run!", " was the door closing?"),
             ("Mara said", "Run!", "\u2028was the door closing?!"),
+            ("Mara said", "Run!", "\u2028was anyone outside Apt. 3?!"),
+            ("Mara said:", "Run", "\u2028was the door really closing, or could it stay open "
+             "long enough for the people still waiting in the narrow corridor outside the station "
+             "to pass through before the power failed?"),
             ("Mara said", "Run！", "\u2028was the door closing？！"),
             ("Mara said", "Run!", " was the gate open, wasn't it?"),
             ("Mara said", "Run!", "\u2028was the door really closing, or could it stay open "
