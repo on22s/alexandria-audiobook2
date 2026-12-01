@@ -1484,16 +1484,13 @@ def _later_quoted_word_has_predicate(prose, at_end):
         return False
     reference_end = predicate.end("from_reference")
     for period in _LATER_REFERENCE_PERIOD.finditer(prose, 0, predicate.end()):
-        # Check through the predicate itself. An abbreviation followed by
-        # a name, a label or even the predicate verb can end the sentence.
-        # Only a lowercase nominal continuation or "No. <number> <noun>"
-        # supplies evidence across a period the splitter would protect.
-        word = period["following"]
-        continuation = prose[period.start("following"):reference_end]
-        numbered = word.isdecimal() and period["preceding"].casefold() == "no"
-        if (period["ellipsis"] or not continuation.islower()
-                or word.casefold() in _LATER_REFERENCE_CLAUSE_OPENERS
-                or (not word[0].isalpha() and not numbered)):
+        # A protected period does not prove that a source reference
+        # continues. Require the remaining words before the predicate to
+        # form a document descriptor, even if the next token is uncased.
+        continuation = _LATER_REFERENCE_DOCUMENT.fullmatch(
+            prose[period.end():reference_end].strip())
+        if (period["ellipsis"] or not continuation
+                or bool(period["ordinal"]) != bool(continuation["number"])):
             return False
     return predicate.end() <= split_sentences(prose)[0][1]
 
@@ -3300,11 +3297,12 @@ _LATER_QUOTED_WORD_PREDICATE = re.compile(
     r"(?:is|was|had[ \t]+been|no[ \t]+longer[ \t]+work(?:s|ed)?)\b)",
     re.IGNORECASE)
 _LATER_REFERENCE_PERIOD = re.compile(
-    r"(?P<preceding>\w+)\.(?P<ellipsis>\.*)[ \t]+(?=(?P<following>\w+))")
-_LATER_REFERENCE_CLAUSE_OPENERS = _CONTINUATION_TAG_PRONOUNS | {
-    "a", "an", "the", "this", "that", "these", "those", "there", "here", "no",
-    "who", "what", "anyone", "everyone", "nobody", "someone",
-}
+    r"(?P<ellipsis>\.{2,})|(?P<ordinal>\b[Nn][Oo])?\.(?=[ \t])")
+_LATER_REFERENCE_DOCUMENT = re.compile(
+    r"(?:(?P<number>\d+)[ \t]+)?"
+    r"(?:(?:campaign|edition|édition|field|reference|revised|technical|training)[ \t]+)?"
+    r"(?:appendix|booklet|brochure|catalog(?:ue)?|chapter|dictionary|document|"
+    r"edition|édition|guide|handbook|leaflet|manual|memo|notice|pamphlet|report|transcript|version)")
 
 
 def _fold_continuation_line_wraps(text):
