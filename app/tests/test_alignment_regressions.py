@@ -370,6 +370,154 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                 self.assertEqual(readable, 'CHAPTER B' in extracted)
                 self.assertEqual(expected, ' '.join(extracted.split()))
 
+    def test_duplicate_manifest_ids_are_refused_by_both_readers(self):
+        # #2553: a manifest id must be unique, including off the spine.
+        with patch.object(sys, 'path', [str(ROOT), *sys.path]):
+            from tools.fuzz import _common as fuzz_common
+        from routers.script import extract_epub_text
+
+        first = '<item id="b" href="a.xhtml" media-type="application/xhtml+xml"/>'
+        alternate = '<item id="b" href="b.html" media-type="application/xhtml+xml"/>'
+        blank = '<item id="b" href="b.html" media-type=""/>'
+        missing_href = '<item id="b" media-type="application/xhtml+xml"/>'
+        image = '<item id="b" href="cover.png" media-type="image/png"/>'
+        cases = {
+            'valid_first_blank_second': first + blank,
+            'blank_first_valid_second': blank + first,
+            'both_valid_first_a_then_b': first + alternate,
+            'both_valid_first_b_then_a': alternate + first,
+            'first_item_missing_href': missing_href + alternate,
+            'second_item_missing_href': first + missing_href,
+            'same_href': first + first,
+            'sigil_repair': first + first,
+            'image_first': image + first,
+            'image_second': first + image,
+            'off_spine': image + first.replace('href="a.xhtml"', 'href="b.html"')
+                         + first.replace('id="b"', 'id="chapter"'),
+        }
+        for name, manifest in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                spine_id = 'chapter' if name == 'off_spine' else 'b'
+                metadata = ('<meta property="identifier" refines">"#pub-i">Fixture</meta>'
+                            if name == 'sigil_repair' else '')
+                raw = spine_epub(
+                    manifest, f'<itemref idref="{spine_id}"/>',
+                    {'a.xhtml': '<html><body><p>CHAPTER A</p></body></html>',
+                     'b.html': '<html><body><p>CHAPTER B</p></body></html>',
+                     'cover.png': b'synthetic image'}, metadata=metadata)
+                with self.assertRaisesRegex(
+                        ValueError,
+                        r"Invalid EPUB: duplicate manifest id 'b'") as extraction:
+                    extract_epub_text('book.epub', archive_bytes=raw)
+                self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(
+                    extraction.exception))
+                path = Path(tmp) / 'book.epub'
+                path.write_bytes(raw)
+                with self.assertRaisesRegex(
+                        alignment.EpubMarkupRefusal,
+                        r"Invalid EPUB: duplicate manifest id 'b'") as loading:
+                    alignment.load_epub(str(path))
+                self.assertTrue(fuzz_common.is_expected_load_epub_value_error(
+                    loading.exception))
+
+    def test_duplicate_manifest_ids_are_refused_after_ebooklib_xml_recovery(self):
+        chapter = '<item id="b" href="a.xhtml" media-type="application/xhtml+xml"/>'
+        blank_media = '<item id="b" href="b.html" media-type=""/>'
+        members = {'a.xhtml': '<html><body><p>CHAPTER A</p></body></html>',
+                   'b.html': '<html><body><p>CHAPTER B</p></body></html>'}
+        cases = {
+            'extra-opf-element': ('book.opf', lambda xml: xml + b'<extra/>'),
+            'extra-container-element': ('META-INF/container.xml', lambda xml: xml + b'<extra/>'),
+            'repeated-attribute': ('book.opf', lambda xml: xml.replace(
+                b'<dc:title>', b'<dc:title id="t" id="t">')),
+            'shift-jis': ('book.opf', lambda xml: xml.decode().replace(
+                'encoding="utf-8"', 'encoding="shift_jis"').replace(
+                'Synthetic', '合成').encode('shift_jis')),
+        }
+        for name, (member, change) in cases.items():
+            for duplicate in (False, True):
+                with self.subTest(name=name, duplicate=duplicate), \
+                        tempfile.TemporaryDirectory() as tmp:
+                    second = blank_media if duplicate else blank_media.replace('id="b"', 'id="other"')
+                    raw = spine_epub(chapter + second, '<itemref idref="b"/>', members)
+                    path = Path(tmp) / 'book.epub'
+                    with zipfile.ZipFile(io.BytesIO(raw)) as original, \
+                            zipfile.ZipFile(path, 'w') as archive:
+                        for name in original.namelist():
+                            content = original.read(name)
+                            archive.writestr(name, change(content) if name == member else content)
+                    if duplicate:
+                        with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
+                                                    r"Invalid EPUB: duplicate manifest id 'b'"):
+                            alignment.load_epub(str(path))
+                    else:
+                        self.assertEqual('CHAPTER A', ' '.join(alignment.load_epub(str(path)).split()))
+
+    def test_unique_manifest_id_control_is_read_by_both_readers(self):
+        from routers.script import extract_epub_text
+
+        chapter = '<item id="b" href="a.xhtml" media-type="application/xhtml+xml"/>'
+        for empty_id in ('id=""', ''):
+            with self.subTest(empty_id=empty_id), tempfile.TemporaryDirectory() as tmp:
+                raw = spine_epub(
+                    chapter + ''.join(f'<item {empty_id} href="{name}" media-type="text/css"/>'
+                                      for name in ('a.css', 'b.css')),
+                    '<itemref idref="b"/>',
+                    {'a.xhtml': '<html><body><p>CHAPTER A</p></body></html>',
+                     'a.css': '', 'b.css': ''})
+                self.assertEqual('CHAPTER A',
+                                 extract_epub_text('book.epub', archive_bytes=raw))
+                path = Path(tmp) / 'book.epub'
+                path.write_bytes(raw)
+                self.assertEqual('CHAPTER A', ' '.join(alignment.load_epub(str(path)).split()))
+
+    def test_duplicate_probe_uses_the_package_selected_by_ebooklib(self):
+        chapter = '<item id="b" href="a.xhtml" media-type="application/xhtml+xml"/>'
+        raw = spine_epub(chapter, '<itemref idref="b"/>',
+                        {'a.xhtml': '<html><body><p>CHAPTER A</p></body></html>'})
+        for last_package, duplicate in (('clean.opf', False), ('duplicate.opf', True)):
+            with self.subTest(last_package=last_package), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / 'book.epub'
+                with zipfile.ZipFile(io.BytesIO(raw)) as original, zipfile.ZipFile(path, 'w') as archive:
+                    opf = original.read('book.opf')
+                    archive.writestr('duplicate.opf', opf.replace(b'</manifest>',
+                                      chapter.encode() + b'</manifest>'))
+                    archive.writestr('clean.opf', opf)
+                    archive.writestr('a.xhtml', original.read('a.xhtml'))
+                    archive.writestr('META-INF/container.xml',
+                        '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                        '<rootfiles><rootfile full-path="duplicate.opf"/>'
+                        '<rootfile full-path="clean.opf" media-type="application/oebps-package+xml"/>'
+                        f'<rootfile full-path="./{last_package}" media-type="application/oebps-package+xml"/>'
+                        '<rootfile full-path="duplicate.opf"/>'
+                        '</rootfiles></container>')
+                if duplicate:
+                    with self.assertRaisesRegex(alignment.EpubMarkupRefusal, 'duplicate manifest id'):
+                        alignment.load_epub(str(path))
+                else:
+                    self.assertEqual('CHAPTER A', ' '.join(alignment.load_epub(str(path)).split()))
+
+    def test_duplicate_manifest_has_a_clean_exit_in_both_source_clis(self):
+        from tests.test_preparer_run_state import preparer
+
+        chapter = '<item id="b" href="a.xhtml" media-type="application/xhtml+xml"/>'
+        raw = spine_epub(chapter + chapter, '<itemref idref="b"/>',
+                        {'a.xhtml': '<html><body><p>CHAPTER A</p></body></html>'})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'book.epub'
+            source.write_bytes(raw)
+            script = root / 'book.jsonl'
+            script.write_text('{"text":"CHAPTER A"}\n')
+            output = root / 'corrected.jsonl'
+            with patch.object(sys, 'argv', ['compare', '--jsonl', str(script), '--source',
+                                          str(source), '--output', str(output)]):
+                with self.assertRaisesRegex(SystemExit, "duplicate manifest id 'b'"):
+                    compare.main()
+            self.assertFalse(output.exists())
+            with self.assertRaisesRegex(SystemExit, "duplicate manifest id 'b'"):
+                preparer._build_source_state(str(source), no_auto_anchor=True)
+
     def test_html_manifest_recovery_visits_off_spine_items_linearly(self):
         from ebooklib import epub
 

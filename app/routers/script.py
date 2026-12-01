@@ -113,6 +113,7 @@ from alexandria_alignment import (
     EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
+    validate_epub_manifest_ids,
     html_hidden_handling_applies,
     is_well_formed_xml,
     validate_epub_archive,
@@ -1388,6 +1389,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         manifest_element = opf.find(f'{opf_ns}manifest')
         manifest_items = (manifest_element.findall(f'{opf_ns}item')
                           if manifest_element is not None else ())
+        validate_epub_manifest_ids(item.get('id') for item in manifest_items)
         for item in manifest_items:
             item_id = item.get('id')
             href = item.get('href')
