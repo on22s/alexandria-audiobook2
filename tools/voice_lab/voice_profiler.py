@@ -52,7 +52,7 @@ from archive_utils import read_zip_member_bounded
 # NUL-bearing member instead of decoding it into a NUL-interleaved passage
 # (#2448, review 3 N6).
 from epub_package import parse_epub_xml
-from alexandria_alignment import EpubMarkupRefusal, decode_epub_markup
+from alexandria_alignment import decode_epub_markup
 
 # Bounds apply to expanded bytes; reference clips and passages are read in memory.
 MAX_REF_WAV_BYTES = 32 * 1024**2
@@ -474,7 +474,7 @@ def extract_epub_passage(epub_path: str, target_chars: int = 600) -> str:
                 chapter_bytes = read_member(fpath, MAX_EPUB_CHAPTER_BYTES)
                 try:
                     html_bytes = decode_epub_markup(chapter_bytes, resource=fpath)
-                except (EpubMarkupRefusal, ValueError) as error:
+                except ValueError as error:
                     # A refused chapter is extraction's #2368 refusal, so skip
                     # only this chapter and sample the rest (review 9 LOW-1);
                     # discarding the whole book's passage replaced a clean
