@@ -201,6 +201,8 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("She said the password", "Silver birch", " from the Rev. 2", "SPOKEN"),
                 ("She said the password", "Silver birch", " from Rev. 2", "SPOKEN"),
                 ("She said the password", "Silver birch", " from the Rev. 2 handbook", "SPOKEN"),
+                ("She said the password", "Silver birch", " from the Rev. 2 handbook…", "SPOKEN"),
+                ("She said the password", "Silver birch", " from the Rev. 2 handbook...", "SPOKEN"),
                 ("She said the password", "Silver birch", " from the No. 2 training manual", "SPOKEN"),
                 ("She said the password", "Silver birch", " from the Iss.", "NARRATOR"),
                 ("She repeated", "Go", " to the reading list" + " " * 141 + "committee.",
@@ -383,11 +385,14 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                     correct = [{"type": "SPOKEN", "text": speech},
                                {"type": "NARRATOR", "text": narrator}]
                     self._assert_wrong_quote_paste_keeps_truthful_retry(source, wrong, correct)
-            for later_opener, later_closer in (("‘", "’"), ("'", "'")):
-                with self.subTest(opener=opener, later_opener=later_opener):
-                    source = f"{opener}{speech}{closer} {later_opener}Let me in,{later_closer} Jo said."
+            for later_opener, later_closer, tag in (
+                    ("‘", "’", "Jo said."), ("'", "'", "Jo said."),
+                    ("‘", "’", "she said and stepped inside."),
+                    ("'", "'", "Mara and Jo said.")):
+                with self.subTest(opener=opener, later_opener=later_opener, tag=tag):
+                    source = f"{opener}{speech}{closer} {later_opener}Let me in,{later_closer} {tag}"
                     ending = [{"type": "SPOKEN", "text": "Let me in,"},
-                              {"type": "NARRATOR", "text": "Jo said."}]
+                              {"type": "NARRATOR", "text": tag}]
                     wrong = [{"type": "NARRATOR", "text": "I told him"},
                              {"type": "SPOKEN", "text": "go"},
                              {"type": "NARRATOR",
@@ -430,14 +435,16 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                         harness.close()
 
     def test_possessive_and_joined_aside_stay_in_the_continuing_speech(self):
-        first = 'I showed the “new” owners'
         ending = [{"type": "SPOKEN", "text": "Then I left,"}, {"type": "NARRATOR", "text": "she said."}]
         for opener, closer, inner_open, inner_close in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
-            for inner, join, aside in (
-                    ('notice “to vacate”', " — ", "It was the last one on the table."),
-                    ('notice “to vacate”', "; ", "it was the last one on the table."),
-                    ('Notice “to Vacate”', " — ", "It was the last one on the table.")):
-                with self.subTest(opener=opener, join=join):
+            for lead, inner, join, aside in (
+                    ("showed the", 'notice “to vacate”', " — ", "It was the last one on the table."),
+                    ("showed the", 'notice “to vacate”', "; ", "it was the last one on the table."),
+                    ("showed the", 'Notice “to Vacate”', " — ", "It was the last one on the table."),
+                    ("read both", 'Notice “to Vacate”', " — ", "It was the last one on the table."),
+                    ("read several", 'Notice “to Vacate”', " — ", "It was the last one on the table.")):
+                with self.subTest(opener=opener, lead=lead, join=join):
+                    first = f'I {lead} “new” owners'
                     speech = f"{first}{closer} {inner_open}{inner}{inner_close}{join}{aside}"
                     source = f"{opener}{speech}\u2029{opener}Then I left,{closer} she said."
                     wrong = [{"type": "SPOKEN", "text": first}, {"type": "SPOKEN", "text": inner},
@@ -461,17 +468,25 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 self._assert_wrong_quote_paste_keeps_truthful_retry(source, wrong, correct)
 
     def test_an_unpunctuated_quote_can_end_before_an_action(self):
-        first = 'Tell “them” to call us'
-        second = 'Walk “now”'
         final = "We can go, just wait,"
         ending = [{"type": "SPOKEN", "text": final}, {"type": "NARRATOR", "text": "she said."}]
+        pronoun_speech = 'Tell “them” to call us'
+        command = 'Walk “now”'
+        actions = (
+            (" ", "The officer stood still."), (" ", "she turned off the microphone."),
+            (" ", "Dr. Vale raised one hand."), (" ", "(The officer stood still.)"),
+            (" ", "N.-J. Vale raised one hand."), (" ", "N.–J. Vale raised one hand."),
+            (" ", "N.-J. de la Cruz raised one hand."),
+            (" — ", "The officer stood still."), ("; ", "The officer stood still."),
+        )
+        readings = [(pronoun_speech, command, join, action) for join, action in actions]
+        readings.extend((
+            ('I called the “new” owners', command, " — ", "The guard stepped aside."),
+            ('I called the “new” owners', 'Never say “that” again', " — ", "The guard stepped aside."),
+        ))
         for opener, closer, inner_open, inner_close in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
-            for join, action in (
-                    (" ", "The officer stood still."), (" ", "she turned off the microphone."),
-                    (" ", "Dr. Vale raised one hand."), (" ", "(The officer stood still.)"),
-                    (" ", "N.-J. Vale raised one hand."),
-                    (" — ", "The officer stood still."), ("; ", "The officer stood still.")):
-                with self.subTest(opener=opener, join=join, action=action):
+            for first, second, join, action in readings:
+                with self.subTest(opener=opener, first=first, second=second, join=join, action=action):
                     first_para = f"{first}{closer} {inner_open}{second}{inner_close}{join}{action}"
                     source = f"{opener}{first_para}\u2029{opener}{final}{closer} she said."
                     combined = [{"type": "SPOKEN", "text": first_para}] + ending
@@ -646,6 +661,11 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("With a sigh, Mara said:", "Run", "\u2028The door was closing.", True),
                 ("With a sigh (her third), Mara said:", "Run", "\u2028The door was closing.", True),
                 ("Near the U.S. booth, Mara said:", "Run", "\u2028The door was closing.", True),
+                ("At the U.S. Embassy, Mara said:", "Run", "\u2028The door was closing.", True),
+                ("At 8 a.m., Mara said:", "Run", "\u2028The door was closing.", True),
+                ("With Dr. Vale nearby, Mara said:", "Run", "\u2028The door was closing.", True),
+                ("Once more, Mara said:", "Run", "\u2028The door was closing.", True),
+                ("Very quietly, Mara said:", "Run", "\u2028The door was closing.", True),
                 ("Suddenly, Mara said:", "Run", "\u2028The door was closing.", True),
                 ("Early that morning, Mara said:", "Run", "\u2028The door was closing.", True),
                 ("With a long, steady breath, Mara said:", "Run", "\u2028The door was closing.", True),
@@ -673,6 +693,9 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("Mara said", "Hairspray!", "\u2028opened in October.", False),
                 ("Mara said", "Hairspray!", "\u2028opened in 2025.", False),
                 ("Mara said", "Hairspray!", "\u2028opens on Friday.", False),
+                ("Mara said", "Hairspray!", "\u2028opens Friday.", False),
+                ("Mara said", "Hairspray!", "\u2028opens next Friday.", False),
+                ("Mara said", "Hairspray!", "\u2028does not open on Friday.", False),
                 ("Mara said", "Hairspray!", "\u2028will open tomorrow.", False),
                 ("Mara said", "Hairspray!", "\u2028opens in two minutes.", False),
                 ("Mara said", "Hairspray!", "\u2028opened before noon.", False),
@@ -682,6 +705,8 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                 ("Mara said", "Hairspray!", "\u2028received three awards at the festival.", False),
                 ("Mara said", "Hairspray!", "\u2028received the critics’ award at the festival.", False),
                 ("Mara said", "Hairspray!", "\u2028received an Oscar at the festival.", False),
+                ("Mara said", "Hairspray!", "\u2028received the Oscar.", False),
+                ("Mara said", "Hairspray!", "\u2028received both Oscars.", False),
                 ("Mara said", "Hairspray!", "\u2028opens at approximately eight tonight.", False),
                 ("Mara said", "Hairspray!", "\u2028closed last night after forty shows.", False),
                 ("Mara said", "Hairspray!", " has never been the working title.", False),
@@ -703,6 +728,8 @@ class PastedRecoveryQuoteGateTests(unittest.TestCase):
                  " from the Vol. 2 Owner’s Manual was obsolete.", False),
                 ("She said the password", "Silver birch",
                  " from the Rev. 2 Owner’s Manual was obsolete.", False),
+                ("She said the password", "Silver birch", " from the Rev. 2 handbook… was obsolete.", False),
+                ("She said the password", "Silver birch", " from the Rev. 2 handbook... was obsolete.", False),
                 ("She said the password", "Silver birch",
                  " from the Rev.2 Owner’s Manual was obsolete.", False),
                 ("She said the password", "Silver birch",
