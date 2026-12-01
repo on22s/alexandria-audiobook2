@@ -12,6 +12,7 @@ import unicodedata
 from recall_core import tokens, ngrams, counter_recall
 from qwen_align import CLOSERS, DOTTED_TITLE_PREFIXES, split_sentences
 from review_script import normalize_text
+from source_normalization import SOURCE_LINE_BREAK, SOURCE_PARAGRAPH_BREAK
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters,
                                     remove_silent_word_characters_with_offsets)
@@ -1379,12 +1380,15 @@ def _later_single_quote_role(text, opener, closer):
     prefix = _LATER_HORIZONTAL_SPACE.sub(" ", text[max(0, opener - 160):opener])
     suffix_end = min(closer + 161, len(text))
     suffix = _LATER_HORIZONTAL_SPACE.sub(" ", text[closer + 1:suffix_end])
-    paragraph = _PARAGRAPH_BREAK.split(prefix)[-1]
+    paragraph = SOURCE_PARAGRAPH_BREAK.split(prefix)[-1]
+    paragraph_break = SOURCE_PARAGRAPH_BREAK.search(suffix)
+    if paragraph_break:
+        suffix = suffix[:paragraph_break.start()]
     lead = _LATER_TAG_CLAUSE_BREAK.split(
-        _CONTINUATION_LINE_WRAP.sub(" ", paragraph))[-1].strip()
+        _LATER_REPORTING_WRAP.sub(" ", paragraph))[-1].strip()
     content = text[opener + 1:closer].rstrip()
-    prose = _fold_continuation_line_wraps(suffix)
-    at_end = suffix_end == len(text) or bool(_PARAGRAPH_BREAK.search(suffix))
+    prose = _LATER_REPORTING_WRAP.sub(" ", suffix)
+    at_end = suffix_end == len(text) or paragraph_break is not None
     separator = prose.lstrip()[:1]
     attached = content.endswith((",", "?", "!")) or separator == ","
     prefix_tag = _LATER_SPEECH_TAG_PREFIX.fullmatch(lead)
@@ -1432,7 +1436,7 @@ def _later_single_quote_role(text, opener, closer):
         # clause, as in "'The Odyssey', he said, to her reading list."
         destination = _LATER_READING_LIST_DESTINATION.match(parenthetical_tail or prose)
         if destination and (destination["punctuation"] or (
-                suffix_end == len(text) and not _PARAGRAPH_BREAK.search(suffix))):
+                suffix_end == len(text) and not paragraph_break)):
             return "NARRATOR"
     if suffix_tag:
         if parenthetical_tail.strip():
@@ -1471,7 +1475,7 @@ def _later_single_quote_role(text, opener, closer):
         return _LATER_ROLE_AMBIGUOUS
     continues_prose = _LATER_INLINE_PROSE.match(suffix)
     if (_LATER_REFERENCE_PREPOSITION.search(lead)
-            or _get_quote_role(prefix, content, suffix)
+            or _get_quote_role(paragraph, content, suffix)
             or (lead and not _QUOTED_CLAUSE_END.search(content) and continues_prose)):
         return "NARRATOR"
     return _LATER_ROLE_AMBIGUOUS
@@ -3136,7 +3140,8 @@ _LATER_TAG_PERSON = (
     rf"(?-i:(?=[A-Z]){_TAG_WORD}(?:[ \t]+(?=[A-Z]){_TAG_WORD}){{0,3}}))"
 )
 _LATER_TAG_SUBJECT = rf"(?:{_LATER_TAG_PERSON}|{_CONTINUATION_LONG_SUBJECT})"
-_LATER_HORIZONTAL_SPACE = re.compile(r"[^\S\r\n]")
+_LATER_HORIZONTAL_SPACE = re.compile(r"[^\S\r\n\u2028\u2029]")
+_LATER_REPORTING_WRAP = re.compile(rf"[ \t]*{SOURCE_LINE_BREAK}[ \t]*")
 _LATER_TAG_CLAUSE_BREAK = re.compile(r"[.!?…][ \t]+")
 _LATER_CONJUNCTION = r"(?:and|but|or|then)\b"
 _LATER_INLINE_PROSE = re.compile(rf"^[ \t]+(?!{_LATER_CONJUNCTION})[^\W\d_]", re.IGNORECASE)
@@ -3287,17 +3292,20 @@ _LATER_UTTERANCE_ACTION = re.compile(
     r"(?:slammed|closed|opened|shut|locked|left)[ \t]+"
     r"(?:the|a|his|her|their)[ \t]+[\w'-]+)"
     r"(?=[ \t]*(?:[,.!?;:]|\Z))", re.IGNORECASE)
+# Internal dots belong to a dotted initialism or a decimal/version number.
+# A terminal dot can end any token, but it cannot join it to the next word.
+_LATER_REFERENCE_WORD = r"(?:(?:[A-Za-z]\.){2,}|[\w'’-]*\d(?:\.\d+)+\.?|[\w'’-]+\.?)"
 _LATER_QUOTED_WORD_PREDICATE = re.compile(
     r"^[ \t]+(?:(?:(?:in[ \t]+(?:this|the)[ \t]+(?:sentence|context)"
     r"|(?:usually|often|always|sometimes))[ \t]+"
     r"(?:is|was|appears?|means?)\b)"
     r"|and[ \t]+(?:its|their)[ \t]+(?:plural|variants?)[ \t]+"
     r"(?:are|were|appear|mean)\b"
-    r"|from[ \t]+(?:the|this|that|its)[ \t]+(?P<from_reference>(?:[\w.'’-]+[ \t]+){1,4})"
+    rf"|from[ \t]+(?:the|this|that|its)[ \t]+(?P<from_reference>(?:{_LATER_REFERENCE_WORD}[ \t]+){{1,4}})"
     r"(?:is|was|had[ \t]+been|no[ \t]+longer[ \t]+work(?:s|ed)?)\b)",
     re.IGNORECASE)
 _LATER_REFERENCE_PERIOD = re.compile(
-    r"(?P<ellipsis>\.{2,})|(?P<ordinal>\b[Nn][Oo])?\.(?=[ \t])")
+    r"(?P<ellipsis>\.{2,})|(?P<ordinal>(?<!\S)[Nn][Oo])?\.(?=[ \t])")
 _LATER_REFERENCE_DOCUMENT = re.compile(
     r"(?:(?P<number>\d+)[ \t]+)?"
     r"(?:(?:campaign|edition|édition|field|reference|revised|technical|training)[ \t]+)?"

@@ -2634,6 +2634,13 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             ("She repeated the password", "Silver birch", " from the U.S. 東京's airport was closed."),
             ("She repeated the password", "Silver birch", " from the U.S. why was the line tapped?"),
             ("She repeated the password", "Silver birch", " from the Vale Co.\r\nhow was the line tapped?"),
+            ("She repeated the password", "Silver birch", " from the U.S.’Round Midnight was playing."),
+            ("She repeated the password", "Silver birch", " from the Vale Co.’98 was their last year."),
+            ("She repeated the password", "Silver birch", " from the Vale Co.why was the line tapped?"),
+            ("She repeated the password", "Silver birch", " from the U.S.Élodie was outside."),
+            ("She repeated the password", "Silver birch", " from the Vale Co.\u2029manual was the next word."),
+            ("She repeated the password", "Silver birch", " from the Vale Co.\u2028\u2028manual was the next word."),
+            ("She repeated the password", "Silver birch", " from the Vale Co.\u2028\r\nmanual was the next word."),
             ("She said the password", "Silver birch", clipped_predicate),
             ("She shouted the desperate words", "Stop now", " to the driver."),
         )

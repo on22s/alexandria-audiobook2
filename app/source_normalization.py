@@ -20,16 +20,19 @@ EXTREME_PHRASE_MAX_WORDS = 5
 
 
 
+SOURCE_LINE_BREAK = r"(?:\r\n|\r(?!\n)|[\n\u2028\u2029])"
+SOURCE_PARAGRAPH_BREAK = re.compile(
+    rf"(?:{SOURCE_LINE_BREAK}(?:[^\S\r\n\u2028\u2029]*{SOURCE_LINE_BREAK})+|\u2029)")
+
+
 def iter_source_paragraph_ranges(text):
     """Yield lossless paragraph spans, attaching separators to their preceding text.
 
     CRLF is atomic; a single line ending is a wrap, while U+2029 explicitly
     ends a paragraph. Blank lines may contain any Unicode whitespace.
     """
-    newline = r"(?:\r\n|\r(?!\n)|[\n\u2028\u2029])"
-    paragraph_break = r"(?:" + newline + r"(?:[^\S\r\n\u2028\u2029]*" + newline + r")+|\u2029)"
     start = 0
-    for match in re.finditer(paragraph_break, text):
+    for match in SOURCE_PARAGRAPH_BREAK.finditer(text):
         yield start, match.end()
         start = match.end()
     if start < len(text):
