@@ -31,6 +31,7 @@ import sys
 import os
 import zipfile
 import unicodedata
+import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
 from pathlib import Path
 from collections import Counter
@@ -1524,6 +1525,53 @@ def _needs_manifest_properties(book) -> bool:
     return False
 
 
+def get_duplicate_manifest_id(item_ids) -> str | None:
+    """Return the first duplicate OPF manifest ``id``, or ``None``.
+
+    An OPF manifest id is required to be unique. Two items with the same id
+    make every reader's lookup ambiguous: EbookLib returns the first match
+    while a manifest dictionary retains the last. Read-aloud already refuses
+    the shape (``Retained EPUB has duplicate manifest ids.``), so extraction
+    and ``load_epub`` refuse it for the same reason instead of importing text
+    one reader chose. Empty ids are skipped: they cannot be referenced by a
+    spine and are reported by the caller's own manifest checks.
+    """
+    seen = set()
+    for item_id in item_ids:
+        if not item_id:
+            continue
+        if item_id in seen:
+            return item_id
+        seen.add(item_id)
+    return None
+
+
+def _get_epub_manifest_ids(path: str):
+    """Return package manifest ids from ``path`` for the duplicate-id refusal.
+
+    Best effort by design: a package this stdlib read cannot parse is left to
+    EbookLib exactly as before, so only a duplicate among readable manifest
+    items changes ``load_epub``'s behaviour.
+    """
+    try:
+        with zipfile.ZipFile(path) as archive:
+            container = ET.fromstring(archive.read('META-INF/container.xml'))
+            rootfile = container.find(
+                './/{urn:oasis:names:tc:opendocument:xmlns:container}rootfile')
+            opf_path = rootfile.get('full-path') if rootfile is not None else None
+            if not opf_path:
+                return []
+            package = ET.fromstring(archive.read(opf_path))
+    except (ET.ParseError, KeyError, LookupError, OSError, RuntimeError,
+            ValueError, zipfile.BadZipFile):
+        return []
+    namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
+    manifest = package.find(namespace + 'manifest')
+    if manifest is None:
+        return []
+    return [item.get('id') for item in manifest.findall(namespace + 'item')]
+
+
 def load_epub(path: str) -> str:
     if not EPUB_AVAILABLE:
         sys.exit(
@@ -1533,6 +1581,9 @@ def load_epub(path: str) -> str:
             "  pip install ebooklib beautifulsoup4"
         )
     validate_epub_archive(path)
+    duplicate_id = get_duplicate_manifest_id(_get_epub_manifest_ids(path))
+    if duplicate_id is not None:
+        raise ValueError(f'Invalid EPUB: duplicate manifest id {duplicate_id!r}')
     used_tolerant_reader = False
     try:
         book = epub.read_epub(path)
