@@ -4838,10 +4838,10 @@ class NativeWindowsCiTests(unittest.TestCase):
             def __init__(self):
                 self.published = False
                 self.locked = False
-                self.opens = 0
+                self.opens = []
 
             def CreateFileW(self, path, access, share, security, disposition, flags, template):
-                self.opens += 1
+                self.opens.append((path, access, share, security, disposition, flags, template))
                 if not self.published:
                     return ctypes.c_void_p(-1).value
                 self.locked = True
@@ -4862,12 +4862,13 @@ class NativeWindowsCiTests(unittest.TestCase):
 
         denied, waits = [], []
         reader = native._owned_receipt_reader(
-            kernel, read, denied, lambda: waits.append(True), last_error=lambda: 2)
+            kernel, read, denied, lambda: waits.append(kernel.locked), last_error=lambda: 2)
         receipt = Path('worker.json')
+        exclusive_open = (str(receipt), 0x80000000, 0, None, 3, 0x80, None)
         # An unpublished receipt must be reported as absent, not read.
         with self.assertRaises(FileNotFoundError):
             reader(receipt)
-        self.assertEqual(1, kernel.opens)
+        self.assertEqual([exclusive_open], kernel.opens)
         self.assertEqual([], reads)
         # Publish immediately after the missing observation: the next attempt
         # still locks first, so the ordinary read is denied rather than
@@ -4881,6 +4882,37 @@ class NativeWindowsCiTests(unittest.TestCase):
         # Once the denial is recorded the retry reads normally.
         self.assertEqual({'started': 1234}, reader(receipt))
         self.assertEqual([True, False], reads)
+        self.assertEqual([exclusive_open, exclusive_open], kernel.opens)
+
+    def test_receipt_denial_fixture_propagates_unexpected_lock_errors(self):
+        from tests import native_windows_owner_checks as native
+
+        api = mock.Mock()
+        api.CreateFileW.return_value = ctypes.c_void_p(-1).value
+        read = mock.Mock()
+        denied = []
+        reader = native._owned_receipt_reader(api, read, denied)
+        receipt = Path('worker.json')
+        open_failure = OSError(5, 'open failed')
+        with (mock.patch.object(native.ctypes, 'get_last_error', return_value=5,
+                                create=True) as get_last_error,
+              mock.patch.object(native.ctypes, 'WinError', return_value=open_failure,
+                                create=True) as win_error):
+            with self.assertRaises(OSError) as caught:
+                reader(receipt)
+        self.assertIs(open_failure, caught.exception)
+        get_last_error.assert_called_once_with()
+        win_error.assert_called_once_with(5)
+        read.assert_not_called()
+        api.CloseHandle.assert_not_called()
+
+        api.CreateFileW.return_value = 0x1234
+        api.CloseHandle.return_value = 0
+        with self.assertRaisesRegex(OSError, 'could not release the owner receipt lock'):
+            reader(receipt)
+        read.assert_called_once_with(receipt)
+        api.CloseHandle.assert_called_once_with(0x1234)
+        self.assertEqual([], denied)
 
     def test_wrong_host_is_refused_instead_of_printing_a_successful_skipped_suite(self):
         result = subprocess.run([sys.executable, str(SCRIPT)],
