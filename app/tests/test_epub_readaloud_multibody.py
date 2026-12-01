@@ -235,6 +235,38 @@ class MultiBodySegmentationTests(unittest.TestCase):
         for text in texts:
             self.assertNotIn('color', text)
 
+    def test_nested_head_metadata_and_ornaments_keep_the_spoken_anchor(self):
+        from generate_script import split_into_chunks
+
+        title = '<title>Rail Notes</title>'
+        body = '<body><p id="one">Rail arrives.</p></body>'
+        cases = (
+            ('wrapped-head', f'<div><head>{title}</head>{body}</div>'),
+            ('inline-head', f'<body><p id="one">Rail <head>{title}</head>arrives.</p></body>'),
+            ('ornament', f'<head>{title}{body}</head><p id="ornament">…</p>'),
+        )
+        for name, markup in cases:
+            document = f'<html xmlns="{XHTML_NS}">{markup}</html>'
+            raw = _make_epub(document, toc_label='Rail arrives.')
+            extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
+            chunks = split_into_chunks(extracted)
+            for qwen, clip_end in ((False, '00:00:00.550'), (True, '00:00:00.500')):
+                with self.subTest(case=name, qwen=qwen):
+                    result, _report = build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbmp3',
+                        audio_filename='audiobook.mp3', script_entries=_script_entries(chunks),
+                        aligned_rows=_aligned_rows(chunks) if qwen else None)
+                    validate_epub_readaloud(result)
+                    with zipfile.ZipFile(io.BytesIO(result)) as archive:
+                        smil = ET.fromstring(archive.read('OEBPS/ch1.smil'))
+                        xhtml = ET.fromstring(archive.read('OEBPS/ch1.xhtml'))
+                    clips = [(par.find(f'{{{SMIL_NS}}}text').get('src'),
+                              par.find(f'{{{SMIL_NS}}}audio').get('clipBegin'),
+                              par.find(f'{{{SMIL_NS}}}audio').get('clipEnd'))
+                             for par in smil.iter(f'{{{SMIL_NS}}}par')]
+                    self.assertEqual([('ch1.xhtml#one', '00:00:00.000', clip_end)], clips)
+                    self.assertEqual(ET.tostring(ET.fromstring(document)), ET.tostring(xhtml))
+
     def test_bodyless_loose_flow_and_head_nested_body_keep_legacy_export(self):
         for markup, text, anchor_tag in (
                 ('<head/><p>Alpha.</p> Bare tail', 'Alpha. Bare tail', 'html'),
