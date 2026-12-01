@@ -54,6 +54,7 @@ from export_quality import (get_export_file_identity,
 from readalong_sidecar import (build_readalong_sidecar, get_audio_file_sha256,
                                map_word_spans_to_frames, get_readalong_timing_report)
 from speech_text import get_speech_preparation
+from script_selection_binding import SELECTION_STATE_RESTORE_ADVICE
 from tts import ExportCancelled, ensure_audio_export_active, iter_timeline, get_trim_bounds_ms
 from audio_generation_owner import AudioGenerationCancelled, ensure_audio_generation_commit_active
 
@@ -1125,9 +1126,7 @@ _ACTIVE_BINDING_STATE = {
     'damaged_script': 'active_damaged_script',
     'unverifiable_state': 'active_unverifiable_state',
 }
-_READALOUD_STATE_RESTORE_ADVICE = (
-    "Restore the active book's 'state.json' from a matching backup "
-    "before retrying the export.")
+_READALOUD_STATE_RESTORE_ADVICE = f"{SELECTION_STATE_RESTORE_ADVICE} before retrying the export."
 
 
 def _active_binding_state(code):

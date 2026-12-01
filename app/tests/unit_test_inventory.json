@@ -15479,6 +15479,7 @@
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_download_missing_message_names_a_usable_recovery"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_download_site_uses_the_binding_and_gates_on_the_receipt"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_duplicate_identical_retained_epubs_still_refuse_ambiguity"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_editor_refuses_malformed_state_with_restore_advice"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_every_saved_source_hop_read_polls_cancellation"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_fallback_walks_the_saved_chain_once"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_loaded_saved_script_reaches_the_uploaded_retained_epub"
@@ -19821,8 +19822,13 @@
     , "tests.test_ui_followups.UiFollowupTests.test_waveform_seek_is_bounded_and_does_not_cross_take_identity"
   ]
   , "test_ui_followups_rendered": [
-    "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_tree_stops_before_profile_cleanup_on_success_and_timeout"
+    "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_exit_notice_error_preserves_fixture_diagnostics"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_exit_notice_is_read_when_the_reaper_outlives_the_root"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_result_can_arrive_during_completion_grace"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_tree_stops_before_profile_cleanup_on_success_and_timeout"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_browser_waits_for_async_fixture_completion"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_exited_browser_fails_fast_instead_of_waiting_for_the_fixture"
+    , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_loaded_page_without_a_result_names_the_stalled_stage"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_metrics_remain_available_on_compact_navigation"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_populated_collection_keeps_locale_overflow_inside_its_container"
     , "tests.test_ui_followups_rendered.RenderedUiFollowupTests.test_script_header_wraps_in_all_locales_at_phone_and_desktop_widths"
