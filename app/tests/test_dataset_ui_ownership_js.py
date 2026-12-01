@@ -775,21 +775,25 @@ const retainedText=text;run("dsbCurrentProject='Other';");tick(['old owner']);as
             self.run_scenario('', timeout=0.05, startup_timeout=5)
 
     def test_scenario_timeout_kills_node_and_bounds_pipe_drain(self):
-        for stderr, expected in (
-            (b'PHASE 0.1 scenario-start\n', 'PHASE 0.1 scenario-start'),
-            (None, 'No Node phase trace available after the scenario started.'),
+        for original_stderr, drain_stderr, expected in (
+            (None, b'PHASE 0.1 scenario-start\n', 'PHASE 0.1 scenario-start'),
+            (None, None, 'No Node phase trace available after the scenario started.'),
+            # Model a drain timeout that carries no stderr to pin the fallback
+            # to the original timeout's trace.
+            (b'PHASE 0.2 original-timeout\n', None, 'PHASE 0.2 original-timeout'),
         ):
             process = Mock()
             process.communicate.side_effect = [
-                subprocess.TimeoutExpired('node', 1),
-                subprocess.TimeoutExpired('node', 5, stderr=stderr),
+                subprocess.TimeoutExpired('node', 1, stderr=original_stderr),
+                subprocess.TimeoutExpired('node', 5, stderr=drain_stderr),
             ]
 
             def start_node(*args, **kwargs):
                 Path(kwargs['env']['AA2_SCENARIO_READY']).touch()
                 return process
 
-            with self.subTest(stderr=stderr), patch.object(
+            with self.subTest(original_stderr=original_stderr,
+                              drain_stderr=drain_stderr), patch.object(
                     subprocess, 'Popen', side_effect=start_node):
                 with self.assertRaisesRegex(
                         AssertionError, rf'(?s)timed out after 1s.*{expected}'):
