@@ -206,6 +206,11 @@ _SCENE_BREAK_RE = re.compile(
     + r"]+|(?<![\w*_])[*_]+(?![\w*_]))\s*")
 
 
+def has_scene_break(text):
+    """Whether the scene-break fold would find a divider in text."""
+    return bool(_SCENE_BREAK_RE.search(text) or _EMOJI_RUN.search(text))
+
+
 def get_scene_break_text(text):
     """Fold decorative runs and contextual dividers to one shared marker."""
     value, _ = strip_emoji_dividers(text)

@@ -2857,7 +2857,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     # The tag and answer paths share one form/identity index (#2509, Rule 15).
     form_index, identities, established_forms, identity_labels = (
         _get_attribution_name_resolution(established_names, aliases, alias_index))
-    spans = spoken_spans(source_text, "paired_quotes")
+    # Continuation checks use the original delimiter offsets.
+    spans = spoken_spans(source_text, "paired_quotes", strip_edges=False)
     quote_bounds = {}
     span_index = {}
     for span_pos, (start, end) in enumerate(spans):

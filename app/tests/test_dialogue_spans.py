@@ -1601,7 +1601,8 @@ class SpanTest(unittest.TestCase):
                 with self.subTest(mark=opener, size=size):
                     speech = ("word " * size)[:size]
                     text = f"He said, {opener}{speech}{closer} and left."
-                    self.assertEqual([speech], [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
+                    self.assertEqual([speech.rstrip()],
+                                     [text[a:b] for a, b in spoken_spans(text, "paired_quotes")])
 
     def test_a_pair_across_narration_is_refused_whatever_its_length(self):
         # A break the next paragraph does not re-open is narration, so a pair
@@ -5420,9 +5421,9 @@ class ScannerBoundaryAndMeasurementTests(unittest.TestCase):
             ("„He said “X” to me.“", ["He said “X” to me."]),
             ('„He said “6" wide” to me.“', ['He said “6" wide” to me.']),
             ("„He said “it's ＂5＂ wide” to me.“ end", ["He said “it's ＂5＂ wide” to me."]),
-            # Current output keeps the gap before the stray `”`, so the span
-            # ends in a space. That is a cosmetic artifact, not a contract.
-            ("„German “ ”", ["German "]),
+            # The gap before the stray `”` is whitespace inside the pair, not
+            # speakable text, so the span ends at the last word (#2470).
+            ("„German “ ”", ["German"]),
             ("„“Hi”", []),
             ("„A.““Hi.”", ["A.", "Hi."]),
             ("„“Hi” end.“", ["“Hi” end."]),
@@ -5756,6 +5757,9 @@ class OutputContractThresholdAndNullDefaultTests(unittest.TestCase):
         eleven_spans = three_lines + "\n" + "\n".join(f"“Unlabelled {i}.”" for i in range(8))
         self.assertTrue(uses_speaker_labels(ten_spans, speaker_names=["ALICE"]))
         self.assertFalse(uses_speaker_labels(eleven_spans, speaker_names=["ALICE"]))
+        whitespace_pairs = three_lines + "\n" + "“ ”\n" * 8
+        self.assertEqual(3, len(spoken_spans(whitespace_pairs)))
+        self.assertFalse(uses_speaker_labels(whitespace_pairs, speaker_names=["ALICE"]))
         six_spans = three_lines + "\n" + "\n".join(f"“Unlabelled {i}.”" for i in range(3))
         seven_spans = three_lines + "\n" + "\n".join(f"“Unlabelled {i}.”" for i in range(4))
         self.assertTrue(uses_speaker_labels(six_spans, threshold=0.5, speaker_names=["ALICE"]))

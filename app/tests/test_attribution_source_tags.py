@@ -214,6 +214,28 @@ class SourceTagTests(unittest.TestCase):
                                  get_attribution_tag_evidence(
                                      guillemet_frozen, source, {'NITA', 'KIT'}))
 
+    def test_continuation_after_a_padded_quote_rejects_a_conflicting_speaker(self):
+        frozen = [
+            {'type': 'SPOKEN', 'text': 'Go,'},
+            {'type': 'SPOKEN', 'text': 'Stop.'},
+        ]
+        names = {'MARY', 'PORTER'}
+        for before, after in ((' ', ''), ('', ' '), ('', '\t')):
+            source = f'Porter waited. “{before}Go,{after}” Mary said. “Stop.” End.'
+            with self.subTest(before=before, after=after):
+                report = validate_attribution(
+                    frozen, [{'n': 0, 'speaker': 'MARY'}, {'n': 1, 'speaker': 'PORTER'}],
+                    source_text=source, known_names=names, established_names=names)
+                self.assertFalse(report['passed'])
+                self.assertEqual(
+                    [('speaker_contradicts_source_tag', 2, 'MARY')],
+                    [(finding['code'], finding['entry_number'], finding['expected'])
+                     for finding in report['findings']])
+                correct = validate_attribution(
+                    frozen, [{'n': 0, 'speaker': 'MARY'}, {'n': 1, 'speaker': 'MARY'}],
+                    source_text=source, known_names=names, established_names=names)
+                self.assertTrue(correct['passed'])
+
     def test_continuation_own_tag_rule_and_broader_clause_verbs(self):
         names = {'NITA', 'KIT'}
         frozen = [
