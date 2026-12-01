@@ -1038,9 +1038,10 @@ def get_effective_request_temperature(params, model_name, client, extra_body, *,
                                       run_profile_index=None):
     """Return the planned provider's numeric temperature or a safe log label.
 
-    The value is the one the SDK puts on the wire: an explicit extra_body
-    overlays the typed argument, profile defaults lose to a typed argument,
-    and the reasoning adapter may remove sampling entirely. Labels ("omitted",
+    The value is the one the SDK puts on the wire. A typed argument wins over
+    a profile default, including a copy of that default in extra_body.
+    Other request body values overlay typed arguments, and the reasoning
+    adapter may remove sampling entirely. Labels ("omitted",
     "null", "invalid", "manual") keep diagnostics from claiming a numeric
     temperature that was not sent.
     """
@@ -1709,6 +1710,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                                       "top_p": params.top_p,
                                       "presence_penalty": params.presence_penalty,
                                       "max_tokens": effective_max,
+                                      "extra_body_scope": "configured_before_provider_adaptation",
                                       "extra_body": redact_recovery_value(build_extra_body(params)),
                                   },
                                   "outcome": "api_error",
