@@ -1465,17 +1465,17 @@ def _later_single_quote_role(text, opener, closer):
             # Adding or repeating something can describe speech or a quoted
             # reference. Punctuation and adverbs do not resolve that choice.
             return _LATER_ROLE_AMBIGUOUS
-        ends_sentence = content.endswith((".", "?", "!")) and suffix.lstrip()[:1].isupper()
+        ends_sentence = content.endswith((".", "?", "!")) and prose.lstrip()[:1].isupper()
         if attached or ends_sentence or (subject_is_person and (
                 _LATER_TAG_TRAILING_ADVERB.match(prose)
                 or _LATER_TAG_TRAILING_MODIFIER.match(prose))):
             return "SPOKEN"
-        return "NARRATOR" if _LATER_INLINE_PROSE.match(suffix) else "SPOKEN"
+        return "NARRATOR" if _LATER_INLINE_PROSE.match(prose) else "SPOKEN"
     if _LATER_UNCERTAIN_UTTERANCE_LEAD.search(lead):
         return _LATER_ROLE_AMBIGUOUS
-    continues_prose = _LATER_INLINE_PROSE.match(suffix)
+    continues_prose = _LATER_INLINE_PROSE.match(prose)
     if (_LATER_REFERENCE_PREPOSITION.search(lead)
-            or _get_quote_role(paragraph, content, suffix)
+            or _get_quote_role(paragraph, content, prose)
             or (lead and not _QUOTED_CLAUSE_END.search(content) and continues_prose)):
         return "NARRATOR"
     return _LATER_ROLE_AMBIGUOUS
@@ -1486,6 +1486,14 @@ def _later_quoted_word_has_predicate(prose, at_end):
     predicate = _LATER_QUOTED_WORD_PREDICATE.match(prose)
     if not predicate or (not at_end and predicate.end() == len(prose)):
         return False
+    reference = predicate["from_reference"] or ""
+    for version in _LATER_REFERENCE_VERSION.finditer(reference):
+        # A dotted number alone can also be a merged sentence boundary.
+        # A named document after it establishes the source of the quote.
+        label = _LATER_VERSION_DOCUMENT_LABEL.sub("", reference[version.end():].strip())
+        document = _LATER_REFERENCE_DOCUMENT.fullmatch(label)
+        if not document or document["number"]:
+            return False
     reference_end = predicate.end("from_reference")
     for period in _LATER_REFERENCE_PERIOD.finditer(prose, 0, predicate.end()):
         # A protected period does not prove that a source reference
@@ -3292,9 +3300,14 @@ _LATER_UTTERANCE_ACTION = re.compile(
     r"(?:slammed|closed|opened|shut|locked|left)[ \t]+"
     r"(?:the|a|his|her|their)[ \t]+[\w'-]+)"
     r"(?=[ \t]*(?:[,.!?;:]|\Z))", re.IGNORECASE)
-# Internal dots belong to a dotted initialism or a decimal/version number.
-# A terminal dot can end any token, but it cannot join it to the next word.
-_LATER_REFERENCE_WORD = r"(?:(?:[A-Za-z]\.){2,}|[\w'’-]*\d(?:\.\d+)+\.?|[\w'’-]+\.?)"
+# Recognize short initialisms and explicit decimal/version shapes.
+# Adjacent initialisms and arbitrary dotted identifiers are ambiguous.
+_LATER_REFERENCE_NUMERIC = r"v?\d+(?:\.\d+)+\.?"
+_LATER_REFERENCE_WORD = rf"(?:(?:[A-Za-z]\.){{2,3}}|{_LATER_REFERENCE_NUMERIC}|[\w'’-]+\.?)"
+_LATER_REFERENCE_VERSION = re.compile(
+    rf"(?<!\S){_LATER_REFERENCE_NUMERIC}(?=[ \t])", re.IGNORECASE)
+_LATER_VERSION_DOCUMENT_LABEL = re.compile(
+    r"^(?:[Nn][Oo]\.[ \t]+\d+|\d+(?:st|nd|rd|th))[ \t]+")
 _LATER_QUOTED_WORD_PREDICATE = re.compile(
     r"^[ \t]+(?:(?:(?:in[ \t]+(?:this|the)[ \t]+(?:sentence|context)"
     r"|(?:usually|often|always|sometimes))[ \t]+"
