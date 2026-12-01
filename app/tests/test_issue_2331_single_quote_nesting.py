@@ -2566,6 +2566,7 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         first = {"type": "SPOKEN", "text": "Yes"}
         clipped_predicate = " from the manual was".rjust(160) + "pishly criticized."
         cases = (
+            ("Mara said", "Run!", " was the door closing?"),
             ("Then the author added,", "Run", "."),
             ("Then the king continued,", "Run", "."),
             ("Then the index continued,", "Hamlet", "."),

@@ -1465,11 +1465,23 @@ def _later_single_quote_role(text, opener, closer):
             # Adding or repeating something can describe speech or a quoted
             # reference. Punctuation and adverbs do not resolve that choice.
             return _LATER_ROLE_AMBIGUOUS
-        ends_sentence = content.endswith((".", "?", "!")) and prose.lstrip()[:1].isupper()
+        # A finite predicate after the quote can make it the subject of
+        # indirect speech, even when a title ends in an exclamation point.
+        terminal_quote = bool(content) and content[-1] in _SENTENCE_END
+        reported_clause = _LATER_REPORTED_CLAUSE.match(prose)
+        if reported_clause and (at_end or reported_clause.end() < len(prose)):
+            if terminal_quote:
+                _, sentence_end = split_sentences(prose)[0]
+                if prose[:sentence_end].rstrip().endswith(("?", "？")):
+                    return _LATER_ROLE_AMBIGUOUS
+            return "NARRATOR"
+        ends_sentence = terminal_quote and separator.isupper()
         if attached or ends_sentence or (subject_is_person and (
                 _LATER_TAG_TRAILING_ADVERB.match(prose)
                 or _LATER_TAG_TRAILING_MODIFIER.match(prose))):
             return "SPOKEN"
+        if separator.isupper() or separator.isdigit():
+            return "SPOKEN" if prefix_tag["separator"] else _LATER_ROLE_AMBIGUOUS
         return "NARRATOR" if _LATER_INLINE_PROSE.match(prose) else "SPOKEN"
     if _LATER_UNCERTAIN_UTTERANCE_LEAD.search(lead):
         return _LATER_ROLE_AMBIGUOUS
@@ -3153,6 +3165,21 @@ _LATER_REPORTING_WRAP = re.compile(rf"[ \t]*{SOURCE_LINE_BREAK}[ \t]*")
 _LATER_TAG_CLAUSE_BREAK = re.compile(r"[.!?…][ \t]+")
 _LATER_CONJUNCTION = r"(?:and|but|or|then)\b"
 _LATER_INLINE_PROSE = re.compile(rf"^[ \t]+(?!{_LATER_CONJUNCTION})[^\W\d_]", re.IGNORECASE)
+_LATER_QUOTED_VARIANTS = (
+    r"and[ \t]+(?:its|their)[ \t]+(?:plural|variants?)[ \t]+"
+    r"(?:are|were|appear|mean)\b")
+# Keep the predicate lowercase. A capitalized opener after terminating
+# punctuation can introduce a new sentence.
+_LATER_REPORTED_CLAUSE = re.compile(
+    rf"^[ \t]+(?:{_LATER_QUOTED_VARIANTS}|"
+    r"(?:\([^().!?]{1,55}\)[ \t]+)?"
+    r"(?:(?:first|then|later|initially|eventually|previously|"
+    r"usually|often|always|sometimes|[a-z]+ly)[ \t]+)?"
+    r"(?:(?:in|at|on|under|after|before|during)[ \t]+"
+    r"(?:(?:its|the|this|that)[ \t]+(?:[a-z'-]+[ \t]+){1,4}?|\d{4}[ \t]+))?"
+    r"(?:(?:is|was|were)(?![ \t]+(?:i|you|he|she|it|we|they)\b)"
+    r"|will[ \t]+be|had[ \t]+been|became|becomes?"
+    r"|remains?|remained|means?|meant|appears?|appeared|stood[ \t]+for)\b)")
 # One closed-class preposition alternation for both uses below (Rule 15):
 # a trailing modifier of a reporting tag (`She said 'Run' from the hall.`) and
 # a reference lead (`She sighed across 'Hamlet'.`). Prepositions are a closed
@@ -3300,10 +3327,13 @@ _LATER_UTTERANCE_ACTION = re.compile(
     r"(?:slammed|closed|opened|shut|locked|left)[ \t]+"
     r"(?:the|a|his|her|their)[ \t]+[\w'-]+)"
     r"(?=[ \t]*(?:[,.!?;:]|\Z))", re.IGNORECASE)
-# Recognize short initialisms and explicit decimal/version shapes.
-# Adjacent initialisms and arbitrary dotted identifiers are ambiguous.
+# Recognize short initialisms and attested longer organization names.
+# Arbitrary runs of initials can join two sentences, as in U.S.U.K.
+_LATER_REFERENCE_INITIALISM = (
+    r"(?:[A-Za-z]\.){2,3}|n\.a\.(?:s\.a\.|t\.o\.)"
+    r"|u\.(?:n\.e\.s\.c\.o\.|n\.i\.c\.e\.f\.|s\.d\.a\.)")
 _LATER_REFERENCE_NUMERIC = r"v?\d+(?:\.\d+)+\.?"
-_LATER_REFERENCE_WORD = rf"(?:(?:[A-Za-z]\.){{2,3}}|{_LATER_REFERENCE_NUMERIC}|[\w'’-]+\.?)"
+_LATER_REFERENCE_WORD = rf"(?:{_LATER_REFERENCE_INITIALISM}|{_LATER_REFERENCE_NUMERIC}|[\w'’-]+\.?)"
 _LATER_REFERENCE_VERSION = re.compile(
     rf"(?<!\S){_LATER_REFERENCE_NUMERIC}(?=[ \t])", re.IGNORECASE)
 _LATER_VERSION_DOCUMENT_LABEL = re.compile(
@@ -3312,8 +3342,7 @@ _LATER_QUOTED_WORD_PREDICATE = re.compile(
     r"^[ \t]+(?:(?:(?:in[ \t]+(?:this|the)[ \t]+(?:sentence|context)"
     r"|(?:usually|often|always|sometimes))[ \t]+"
     r"(?:is|was|appears?|means?)\b)"
-    r"|and[ \t]+(?:its|their)[ \t]+(?:plural|variants?)[ \t]+"
-    r"(?:are|were|appear|mean)\b"
+    rf"|{_LATER_QUOTED_VARIANTS}"
     rf"|from[ \t]+(?:the|this|that|its)[ \t]+(?P<from_reference>(?:{_LATER_REFERENCE_WORD}[ \t]+){{1,4}})"
     r"(?:is|was|had[ \t]+been|no[ \t]+longer[ \t]+work(?:s|ed)?)\b)",
     re.IGNORECASE)
@@ -3321,9 +3350,11 @@ _LATER_REFERENCE_PERIOD = re.compile(
     r"(?P<ellipsis>\.{2,})|(?P<ordinal>(?<!\S)[Nn][Oo])?\.(?=[ \t])")
 _LATER_REFERENCE_DOCUMENT = re.compile(
     r"(?:(?P<number>\d+)[ \t]+)?"
-    r"(?:(?:campaign|edition|édition|field|reference|revised|technical|training)[ \t]+)?"
+    r"(?:(?:campaign|deployment|edition|édition|field|owner['’]s|reference|"
+    r"revised|service|software|technical|training|user(?:['’]s)?)[ \t]+)?"
     r"(?:appendix|booklet|brochure|catalog(?:ue)?|chapter|dictionary|document|"
-    r"edition|édition|guide|handbook|leaflet|manual|memo|notice|pamphlet|report|transcript|version)")
+    r"edition|édition|guide|handbook|leaflet|manual|memo|notice|pamphlet|report|transcript|version"
+    r"|API[ \t]+reference)")
 
 
 def _fold_continuation_line_wraps(text):
