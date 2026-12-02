@@ -65,7 +65,7 @@ class BatchStyleTimelineTests(unittest.TestCase):
             result=engine.generate_batch(chunks,config,tmp,batch_seed=0)
             self.assertEqual([],result['failed']);self.assertEqual({2,7,9,10},set(result['completed']))
             self.assert_outputs(tmp,[2,7,9,10])
-        instructions={text.rstrip('.'):inst for request in requests for text,inst in zip(request['text'],request['instruct'])}
+        instructions={text.rstrip('.'):inst for request in requests for text,inst in zip(request['text'],request['instruct'],strict=True)}
         self.assertEqual({'middle long line':'aged warm','early':'young soft','last longish line':'elder firm','other':'tired sad'},instructions)
         self.assertEqual(2,len(requests));self.assertTrue(all(len(request['text'])==2 for request in requests))
         self.assertEqual(before,(chunks,config))
@@ -84,7 +84,7 @@ class BatchStyleTimelineTests(unittest.TestCase):
                 path=root/saved[index]['audio_path'];decoded,rate=sf.read(path)
                 self.assertEqual((4000,16000),(len(decoded),rate))
             self.assertEqual(config_bytes,Path(manager.voice_config_path).read_bytes())
-            instructions={text.rstrip('.'):inst for request in requests for text,inst in zip(request['text'],request['instruct'])}
+            instructions={text.rstrip('.'):inst for request in requests for text,inst in zip(request['text'],request['instruct'],strict=True)}
             self.assertEqual({'middle long line':'aged warm','early':'young soft','last longish line':'elder firm','other':'tired sad'},instructions)
 
     def test_native_lora_shared_adapter_keeps_each_sorted_row_style_and_batching(self):
@@ -100,7 +100,7 @@ class BatchStyleTimelineTests(unittest.TestCase):
             config=get_style_config('lora',adapter);chunks=get_chunks();before=copy.deepcopy((chunks,config))
             result=engine.generate_batch(chunks,config,tmp,batch_seed=0)
             self.assertEqual([],result['failed']);self.assert_outputs(tmp,[2,7,9,10])
-            observed={text.rstrip('.'):prompt for request in requests for text,prompt in zip(request['text'],request['instruct_ids'])}
+            observed={text.rstrip('.'):prompt for request in requests for text,prompt in zip(request['text'],request['instruct_ids'],strict=True)}
             self.assertEqual({'middle long line':'<|im_start|>user\nwarm aged<|im_end|>\n','early':'<|im_start|>user\nsoft young<|im_end|>\n','last longish line':'<|im_start|>user\nfirm elder<|im_end|>\n','other':'<|im_start|>user\nsad tired<|im_end|>\n'},observed)
             self.assertEqual(2,len(requests));engine._init_local_lora.assert_called_once();self.assertEqual(before,(chunks,config))
 
@@ -192,7 +192,7 @@ class BatchStyleTimelineTests(unittest.TestCase):
                 'early':'<|im_start|>user\nsoft young<|im_end|>\n',
                 'last longish line':'<|im_start|>user\nfirm elder<|im_end|>\n',
                 'other':'<|im_start|>user\nsad tired<|im_end|>\n'},
-                {text.rstrip('.'):instruct for call in lora_calls for text,instruct in zip(call['text'],call['instruct_ids'])})
+                {text.rstrip('.'):instruct for call in lora_calls for text,instruct in zip(call['text'],call['instruct_ids'],strict=True)})
             self.assertEqual(before,config)
 
     def test_timeline_compatibility_and_late_invalid_narrator_do_not_render_bad_chunk(self):

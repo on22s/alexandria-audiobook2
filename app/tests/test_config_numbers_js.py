@@ -52,7 +52,7 @@ console.log(JSON.stringify(out));
     def test_integer_fields_preserve_exponent_and_decimal_notation(self):
         cases = [{id: value} for id, _, _, value, _ in FIELDS]
         cases += [{id: str(expected) + ".0"} for id, _, _, _, expected in FIELDS]
-        for spec, payload in zip(FIELDS + FIELDS, self.run_inputs(cases)):
+        for spec, payload in zip(FIELDS + FIELDS, self.run_inputs(cases), strict=True):
             id, section, field, _, expected = spec
             with self.subTest(id=id, value=payload[section][field]):
                 self.assertEqual(expected, payload[section][field])
@@ -61,7 +61,7 @@ console.log(JSON.stringify(out));
 
     def test_fractional_integer_fields_reach_server_validation_without_truncation(self):
         cases = [{id: str(expected) + ".5"} for id, _, _, _, expected in FIELDS]
-        for spec, payload in zip(FIELDS, self.run_inputs(cases)):
+        for spec, payload in zip(FIELDS, self.run_inputs(cases), strict=True):
             id, section, field, _, expected = spec
             with self.subTest(id=id):
                 self.assertEqual(expected + .5, payload[section][field])

@@ -224,8 +224,8 @@ class BookStateV4ReplacementTests(unittest.TestCase):
              patch.object(publication, 'exchange_source_upload_names',
                           side_effect=refuse_exchange):
             self._apply({'part-0.json': b'new-0', 'part-1.json': b'new-1'})
-        self.assertEqual({3, 3}, {record['version'] for record in records})
-        self.assertEqual({3, 3}, {record['version'] for record in records})
+        self.assertEqual([(3, 'publishing'), (3, 'committed')],
+                         [(record['version'], record['phase']) for record in records])
 
     def test_unsupported_filesystem_creation_and_removal_stay_v3_without_placeholders(self):
         self._prepare()

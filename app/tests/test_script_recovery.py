@@ -975,13 +975,17 @@ class RecoveryTests(unittest.TestCase):
                         checkpoint = json.loads(Path(cpath).read_text(encoding='utf-8'))
                         checkpoint['failed'].pop('cast_sha256')
                         Path(cpath).write_text(json.dumps(checkpoint), encoding='utf-8')
-        response, checkpoint_before, checkpoint_after, manifest_before, manifest_after = self._inject_http([
-            {"n": 0, "speaker": "SHERLOCK"},
-            {"n": 1, "speaker": "NARRATOR"},
-            {"n": 2, "speaker": "WATSON"}], writer=writer, setup=setup)
-        self.assertEqual(409, response.status_code)
-        self.assertEqual(checkpoint_before, checkpoint_after)
-        self.assertEqual(manifest_before, manifest_after)
+                response, checkpoint_before, checkpoint_after, manifest_before, manifest_after = self._inject_http([
+                    {"n": 0, "speaker": "SHERLOCK"},
+                    {"n": 1, "speaker": "NARRATOR"},
+                    {"n": 2, "speaker": "WATSON"}], writer=writer, setup=setup)
+                self.assertEqual(change == 'manifest-missing',
+                                 json.loads(manifest_before)['telemetry']['cast'] is None)
+                self.assertEqual(change == 'manifest-missing',
+                                 'cast_sha256' in json.loads(checkpoint_before)['failed'])
+                self.assertEqual(409, response.status_code)
+                self.assertEqual(checkpoint_before, checkpoint_after)
+                self.assertEqual(manifest_before, manifest_after)
 
     def test_model_and_pass_identity_contradictions_are_refused(self):
         for field, value in (('model_name', 'other'), ('primary_model', 'other'),

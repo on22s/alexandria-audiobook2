@@ -79,8 +79,23 @@ failover.yes(true);await g;await settle();
 log({posts:effects.posts.map(p=>[p[0],p[1]&&p[1].start_over]),epoch:context._bookSelectionEpoch});
 """
 
-
-
+OBSERVATION_TYPES = {
+    'retry-ack-then-generate-ack': {
+        'posts': list, 'polls': int, 'records': list, 'jobs': int,
+        'errors': list, 'genDisabled': bool, 'active': bool,
+    },
+    'generate-ack-terminal-then-retry-ack': {
+        'posts': int, 'pollsAfterRetry': int, 'jobs': int, 'active': bool,
+        'genDisabled': bool, 'records': list,
+    },
+    'reload-restored-notification': {
+        'jobs': int, 'reads': int, 'releases': list, 'genDisabled': bool, 'status': str,
+    },
+    'stale-claim-cleanup': {
+        'claimedAfterOld': bool, 'claimedFinal': bool, 'releases': list, 'jobs': int,
+    },
+    'failover-selection-fence': {'posts': list, 'epoch': int},
+}
 
 class ProductionScheduleTests(unittest.TestCase):
     def run_case(self, name, core=CORE, workbench=WORKBENCH):
@@ -135,7 +150,6 @@ class ProductionScheduleTests(unittest.TestCase):
         mutant.write_text(source.replace(marker,'window.onScriptTaskTerminal = () => {};',1),encoding='utf-8')
         detail=[]
         for name in CASES:
-            expected_pass=not name.startswith('timeout-while')
             observed=self.run_case(name)
             mutant_observed=self.run_case(name,mutant)
             expected = {
@@ -145,6 +159,25 @@ class ProductionScheduleTests(unittest.TestCase):
                 'stale-claim-cleanup': {'claimedFinal': False, 'jobs': 2},
                 'failover-selection-fence': {'posts': []},
             }[name]
+            fields = OBSERVATION_TYPES[name]
+            for label, observation in (('baseline', observed), ('mutant', mutant_observed)):
+                self.assertIsInstance(observation, dict, f'{name}: {label} observation')
+                missing = fields.keys() - observation.keys()
+                self.assertFalse(missing, f'{name}: missing {label} observations {sorted(missing)}')
+                self.assertEqual(observation.keys(), fields.keys(), f'{name}: extra {label} observations')
+                for key, kind in fields.items():
+                    value = observation[key]
+                    invalid = f'{name}: invalid {label} observation for {key}'
+                    self.assertIs(type(value), kind, invalid)
+                    if name == 'failover-selection-fence' and key == 'posts':
+                        self.assertTrue(all(
+                            isinstance(post, list) and len(post) == 2 and isinstance(post[0], str)
+                            and (post[1] is None or type(post[1]) is bool) for post in value
+                        ), invalid)
+                    elif kind is list:
+                        self.assertTrue(all(isinstance(item, str) for item in value), invalid)
+                    elif kind is int:
+                        self.assertGreaterEqual(value, 0, invalid)
             observed_failures = [f'{key}: expected {value!r}, observed {observed.get(key)!r}'
                                  for key, value in expected.items() if observed.get(key) != value]
             mutant_failures = [f'{key}: expected {value!r}, mutant {mutant_observed.get(key)!r}'
@@ -153,8 +186,14 @@ class ProductionScheduleTests(unittest.TestCase):
                            'observed':observed,'mutant_observed':mutant_observed,
                            'failures':observed_failures,'mutant_failures':mutant_failures,
                            'unmodified_pass': not observed_failures})
-        (target/'production-schedules.json').write_text(json.dumps({'cases':len(detail),'detail':detail},indent=2),encoding='utf-8')
         self.assertEqual(len(detail),5)
+        for row in detail:
+            self.assertEqual([], row['failures'], row['name'])
+            if row['name'] == 'reload-restored-notification':
+                self.assertIn('genDisabled: expected False, mutant True', row['mutant_failures'], row['name'])
+            if row['name'] == 'failover-selection-fence':
+                self.assertEqual([], row['mutant_failures'], row['name'])
+        (target/'production-schedules.json').write_text(json.dumps({'cases':len(detail),'detail':detail},indent=2),encoding='utf-8')
 
     def test_terminal_disabled_fails_named_assertions(self):
         source=CORE.read_text(encoding='utf-8')
