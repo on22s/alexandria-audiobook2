@@ -711,18 +711,19 @@ def split_into_chunk_records(text, max_size=3000):
         for cut in cuts:
             units.append(para[last:cut]); last = cut
         units.append(para[last:])
-        out = []
+        out: list[tuple[str, bool]] = []
         for unit in units:
             if not unit.strip():
                 continue
             if len(unit.strip()) > max_size:
                 for piece in split_long_piece(unit):
-                    out.append([piece, True])
+                    out.append((piece, True))
                 continue
             if out and len(out[-1][0]) + len(unit) <= max_size:
-                out[-1][0] += unit                  # a flagged piece keeps its flag
+                previous, flagged = out[-1]
+                out[-1] = (previous + unit, flagged)
             else:
-                out.append([unit, False])
+                out.append((unit, False))
         return [(piece.strip(), flagged) for piece, flagged in out if piece.strip()]
 
     for para in paragraphs:
@@ -770,20 +771,20 @@ class LLMGenParams:
     top_k=20) and always constructs this explicitly, so don't rely on these
     defaults for review — pass review's values in.
     """
-    system_prompt: str = None
-    user_prompt_template: str = None
+    system_prompt: str | None = None
+    user_prompt_template: str | None = None
     max_tokens: int = 4096
     temperature: float = 0.6
     top_p: float = 0.8
-    top_k: int = None
-    min_p: float = None
+    top_k: int | None = None
+    min_p: float | None = None
     presence_penalty: float = 0.0
-    banned_tokens: list = None
-    context_length: int = None
+    banned_tokens: list | None = None
+    context_length: int | None = None
     hard_max_tokens: int = 16384
-    segment_temperature: float = None
-    attribute_temperature: float = None
-    instruct_temperature: float = None
+    segment_temperature: float | None = None
+    attribute_temperature: float | None = None
+    instruct_temperature: float | None = None
     segment_output_ratio: float = 3.0
     # pass-1 mode (three_pass_generate.SEGMENTATION_MODES); the single-pass
     # path never pre-segments, so "llm" here
@@ -795,32 +796,32 @@ class LLMGenParams:
     # seen, a reasoning model's allowance is unknown, so Pass 2/3 requests stay
     # at the full max_tokens (three_pass_generate.resolve_index_output_ceiling).
     observed_calls: int = 0
-    reasoning_effort: str = None
+    reasoning_effort: str | None = None
     # LM Studio honours seed: same seed twice is identical, a different seed
     # differs, no seed varies. That is what lets sampled voting stay
     # reproducible instead of trading determinism for accuracy.
-    seed: int = None
+    seed: int | None = None
     # Kept at the end so legacy positional constructors retain their meaning.
-    attribute_system_prompt: str = None
+    attribute_system_prompt: str | None = None
     # Wire format the model is asked to emit: "json" (shipped) or "lines".
     # See response_codecs; the compact form drops ~25% of output tokens on real
     # scripts, all of it wrapper around prose the quality gate measures anyway.
     output_format: str = "json"
-    provider_extra_body: dict = None
+    provider_extra_body: dict | None = None
     # "auto" sends response_schema (when a pass sets one) as a request-level
     # JSON schema and falls back for the run if the server rejects it; "off"
     # never sends it. response_schema is set per pass, not from config.
     structured_output: str = "auto"
-    response_schema: dict = None
-    api_retry_limit: int = None
+    response_schema: dict | None = None
+    api_retry_limit: int | None = None
     retry_initial_delay_seconds: float = 0
     retry_multiplier: float = 2
     retry_max_delay_seconds: float = 30
     retry_jitter: float = 0
-    segment_system_prompt: str = None
-    segment_user_prompt_template: str = None
-    instruct_system_prompt: str = None
-    instruct_user_prompt_template: str = None
+    segment_system_prompt: str | None = None
+    segment_user_prompt_template: str | None = None
+    instruct_system_prompt: str | None = None
+    instruct_user_prompt_template: str | None = None
     # What to do when the API retry budget runs out on a RETRYABLE error (rate
     # limit, 5xx, timeout): "fail" gives the chunk up as today; "pause" freezes
     # the run in place so an operator can fix the provider and press Resume,
@@ -840,26 +841,26 @@ class LLMGenParams:
     unquoted_must_be_narrator: bool = True
     request_admission: object = field(default=None, repr=False, compare=False)
     # Appended to preserve positional constructors from older releases.
-    max_input_tokens: int = None
+    max_input_tokens: int | None = None
     # Preserve task policy independently of a serving profile override.
-    task_max_tokens: int = None
-    task_hard_max_tokens: int = None
+    task_max_tokens: int | None = None
+    task_hard_max_tokens: int | None = None
     # A request-specific safety ceiling survives serving-profile switches.
-    request_output_ceiling: int = None
+    request_output_ceiling: int | None = None
     # Explicit literal annotation policy; default speech transformations unchanged.
     literal_source_preserving: bool = False
     # Initial window allowance; truncation retries retain the task hard ceiling.
-    request_initial_max_tokens: int = None
+    request_initial_max_tokens: int | None = None
     # Experimental review transport; full-text boundary editing remains default.
     review_labels_only: bool = False
     # Pure resolver(params, profile_bound=False), refreshed after profile changes.
     request_params_resolver: object = field(default=None, repr=False, compare=False)
-    reasoning_reservation: dict = field(default=None, repr=False, compare=False)
+    reasoning_reservation: dict | None = field(default=None, repr=False, compare=False)
     # Pass 2's user template from a default-shaped attribution preset. Its own
     # field because user_prompt_template is the Pass 1/3 fallback, and a
     # {roster}/{batch} template there crashed Pass 1 with KeyError 'roster'.
     # compare=False: review receipts compare params, and review never sets it.
-    attribute_user_prompt_template: str = field(default=None, compare=False)
+    attribute_user_prompt_template: str | None = field(default=None, compare=False)
     # Shared live run-capability state, like schema_rejected_by; replace()
     # callers intentionally see the same endpoint-specific negotiation result.
     ordered_schema_rejected_by: set = field(default_factory=set, repr=False,
@@ -869,10 +870,10 @@ class LLMGenParams:
     delivery_direction: str = "off"
     # Appended so all legacy positional constructors retain their meaning.
     cast_aliases: bool = False
-    cast_alias_groups: list = None
+    cast_alias_groups: list | None = None
     # Experimental compact request instructions, separate from ordinary Pass 1.
-    compact_system_prompt: str = None
-    compact_user_prompt_template: str = None
+    compact_system_prompt: str | None = None
+    compact_user_prompt_template: str | None = None
 
 
 

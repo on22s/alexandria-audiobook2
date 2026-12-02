@@ -127,7 +127,7 @@ def get_checkpoint_identity(jsonl_path: str, source_path: str, output_path: str)
     return identity
 
 
-def load_checkpoint(jsonl_path: str, identity: dict = None) -> dict:
+def load_checkpoint(jsonl_path: str, identity: dict | None = None) -> dict:
     cp = checkpoint_path(jsonl_path)
     if cp.exists():
         try:
@@ -203,7 +203,7 @@ def clear_checkpoint(jsonl_path):
 
 
 def save_checkpoint(jsonl_path: str, decisions: dict, cursor: int,
-                    identity: dict = None):
+                    identity: dict | None = None):
     cp = checkpoint_path(jsonl_path)
     generation = uuid.uuid4().hex
     temporary = None
@@ -335,7 +335,7 @@ def apply_targeted_reset(
     log_path: Path,
     indices: set,
     also_clear_log: bool,
-    identity: dict = None,
+    identity: dict | None = None,
 ):
     """Restore each indexed entry's text from metadata.jsonl, drop its
     checkpoint decision, and optionally remove matching review-log records.
@@ -439,7 +439,7 @@ def run(
     jsonl_path: str,
     output_path: str,
     log_path: Path,
-    checkpoint_identity: dict = None,
+    checkpoint_identity: dict | None = None,
     proper_nouns: frozenset = frozenset(),
     alignment_prescan = None,
 ):
