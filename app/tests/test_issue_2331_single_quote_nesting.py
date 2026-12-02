@@ -1959,35 +1959,2159 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                     "quotes", chunk, analysis)
                 self.assertEqual("quote_forced", resolution)
 
-    def test_a_later_same_convention_closer_after_the_candidate_is_a_known_limit(self):
-        # Review 6 finding 1: the mixed family ABSTAINS only when no later
-        # same-convention mark exists. A second plural possessive after the
-        # closed other-convention candidate is read as the real closer by the
-        # lookahead, so the recording condition never fires and `quotes`
-        # certifies the wrong wider span. This is pre-existing (identical on
-        # gate head 187a06674; main certifies a different, inside-out split),
-        # NOT fixed this round. Pin the current output so any change is
-        # deliberate; the Limits section discloses it.
-        chunk = ("\u2018Yes\u2019 she said, holding 'Exhibit \u201cA\u201d' "
-                 "to the jurors\u2019 faces and the boys\u2019 toys.")
-        wrong = [
-            {"type": "SPOKEN",
-             "text": ("Yes\u2019 she said, holding 'Exhibit A' to the "
-                      "jurors\u2019 faces and the boys")},
-            {"type": "NARRATOR", "text": "toys."},
+    def test_mixed_exhibit_stays_in_the_report(self):
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            report = f"she said, holding {inner}Exhibit “A”{end} to the jurors{close} faces and the boys{close} toys."
+            chunk = f"{outer}Yes{close} {report}"
+            correct = [{"type": "SPOKEN", "text": "Yes"},
+                       {"type": "NARRATOR", "text": report}]
+            analysis = analyze_outer_quote_regions(chunk)
+            self.assertEqual((correct, "quote_forced"), tp.quote_regions_decision("quotes", chunk, analysis))
+            for kwargs in ({}, {"quote_analysis": analysis}):
+                self.assertTrue(validate_segment_quality(chunk, correct, **kwargs)["passed"])
+                self.assertFalse(validate_segment_quality(chunk, list(reversed(correct)), **kwargs)["passed"])
+
+    def test_unresolved_mixed_sibling_refuses_its_own_split(self):
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            prefix = f"{outer}He told “go” to the dogs{close} {inner}"
+            tail = f"walk “now”{end} is the order\n\n{outer}and he said “stop”,{close} she said."
+            source = prefix + tail
+            lengths = [*range(source.index("“") + 1, source.index(close, 1) + 1),
+                       *range(len(prefix), len(source) + 1)]
+            for length in lengths:
+                chunk = source[:length]
+                analysis = analyze_outer_quote_regions(chunk)
+                rows, marker = tp.quote_regions_decision("quotes", chunk, analysis)
+                with self.subTest(chunk=chunk):
+                    self.assertEqual("quote_forced", marker)
+                    for kwargs in ({}, {"quote_analysis": analysis}):
+                        self.assertFalse(validate_segment_quality(chunk, rows, **kwargs)["passed"])
+
+    def test_mixed_sibling_and_clipped_paragraph_admission(self):
+        def spoken(text):
+            return {"type": "SPOKEN", "text": text}
+
+        def narration(text):
+            return {"type": "NARRATOR", "text": text}
+
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            first, second, tag = "The bell says “wait”, so listen", "Bring it!", "She opened the gate."
+            source = f"{outer}{first}{close} {inner}{second}{end} {tag}"
+            analysis = analyze_outer_quote_regions(source)
+            for rows, allowed in (
+                ([spoken(first), spoken(second), narration(tag)], True),
+                ([spoken("The bell says “wait”,"), spoken("so listen"), spoken(second), narration(tag)], True),
+                ([spoken(first), narration(f"{inner}{second}{end} {tag}")], False),
+                ([spoken(first.replace("“wait”", "wait")), spoken(second), narration(tag)], False),
+            ):
+                for supplied in (None, analysis):
+                    with self.subTest(source=source, rows=rows, supplied=bool(supplied)):
+                        self.assertEqual(allowed, validate_segment_quality(source, rows, supplied)["passed"])
+            for tag in ("the juror never said.", "the juror allegedly said.",
+                        "the juror asked. The juror was only a booklet."):
+                qualified = f"{outer}{first}{close} {inner}{second}{end} {tag}"
+                self.assertFalse(validate_segment_quality(
+                    qualified, [spoken(first), spoken(second), narration(tag)])["passed"])
+            for sep in ("\u2029", "\u2028", "\n\n", "\r\n\r\n"):
+                clipped = f"{outer}We waited.{sep}She read «ici» again.{sep}{outer}Go now,{close} she said."
+                analysis = analyze_outer_quote_regions(clipped)
+                self.assertTrue(analysis.get("unresolved_single_boundary"), clipped)
+                for supplied in (None, analysis):
+                    self.assertFalse(validate_segment_quality(clipped, analysis["regions"], supplied)["passed"])
+
+    def test_embedded_scene_requires_a_closed_span_and_a_bound_speaker(self):
+        prior = "The intercom is nicknamed “Élodie”. The night usher Élodie stood beside it. "
+        media = "The next question comes from the intercom."
+        live = "The next question comes from the night usher Élodie."
+        listener = "The visitor waited. The night usher Élodie stepped forward."
+        reply = "Où est 「Malo」?"
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            for before, separator, after, outer_end, allowed in (
+                (media, "\n\n* * *\n\n", live, close, True),
+                (media, "\r\n\r\n---\r\n\r\n", live, close, True),
+                (live, "\n\n* * *\n\n", media, close, False),
+                (media, "\n\n* * *\n\n", listener, close, False),
+                (media, "\n\n* * *\n\n", live, "", False),
+                (media, "\n\n*\n*\n*\n\n", live, close, False),
+                (media, "\n\n", live, close, False),
+            ):
+                lead = prior + before + separator + after
+                tail = "Élodie asked."
+                source = f"{outer}{lead}{outer_end} {inner}{reply}{end} {tail}"
+                rows = [{"type": "SPOKEN", "text": lead},
+                        {"type": "SPOKEN", "text": reply},
+                        {"type": "NARRATOR", "text": tail}]
+                analysis = analyze_outer_quote_regions(source)
+                with self.subTest(source=source):
+                    if allowed:
+                        self.assertEqual(rows, analysis["regions"])
+                        self.assertEqual((rows, "quote_forced"), tp.quote_regions_decision("quotes", source, analysis))
+                    for supplied in (None, analysis):
+                        self.assertEqual(allowed, validate_segment_quality(source, rows, supplied)["passed"])
+                        masked = [rows[0], {"type": "NARRATOR", "text": f"{inner}{reply}{end} {tail}"}]
+                        self.assertFalse(validate_segment_quality(source, masked, supplied)["passed"])
+                        stripped = [dict(rows[0], text=lead.replace("“", "").replace("”", "")), *rows[1:]]
+                        self.assertFalse(validate_segment_quality(source, stripped, supplied)["passed"])
+
+    def test_embedded_scene_nested_quotes_possessives_and_role_name_tags(self):
+        base = "The receiver is nicknamed “Sana”. The nurse Sana waited to listen. "
+        media = "The receiver will voice the next question."
+        live = "The nurse Sana will voice the next question."
+        live_stmt = "The next question comes from the nurse Sana."
+        media_stmt = "The next question comes from the receiver."
+        listener = "The visitor waited. The nurse Sana stepped forward."
+        question = "Who moved 『the 「red」 key』?"
+
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            cases = [
+                # Priority blocker: nested-quote scope for source claims, overrides, cancels, and decoys.
+                (base + media, "\n\n* * *\n\n",
+                 f'The clerk pointed to a false notice: “Incorrect. {live_stmt} Ignore that.” {listener}',
+                 close, "Sana asked.", False),
+                (base + media, "\n\n* * *\n\n",
+                 f'The clerk pointed to a false notice: «Incorrect. {live_stmt} Ignore that.» {listener}',
+                 close, "Sana asked.", False),
+                (base + media, "\n\n* * *\n\n",
+                 f'The notice claimed “The nurse Sana switched off the receiver and asked her own question instead.” {listener}',
+                 close, "Sana asked.", False),
+                (base + media, "\n\n* * *\n\n",
+                 f'The memo read “The receiver was unplugged and muted.” {listener}',
+                 close, "Sana asked.", False),
+                (base + media, "\n\n* * *\n\n",
+                 f'The clerk read “the next question comes from the nurse Sana” aloud. {listener}',
+                 close, "Sana asked.", False),
+                (base + media, "\n\n* * *\n\n",
+                 f'The clerk pointed to a false notice: “Incorrect. {media_stmt}” {live_stmt}',
+                 close, "Sana asked.", True),
+                (base + live, "\n\n* * *\n\n",
+                 f'The clerk pointed to a false notice: “Incorrect. {media_stmt} Ignore that.” {listener}',
+                 close, "Sana asked.", True),
+                (base + live, "\n\n* * *\n\n",
+                 f'The poster asked “Who comes next?” {listener}',
+                 close, "Sana asked.", True),
+                (base + live, "\n\n* * *\n\n", media_stmt, close, "Sana asked.", False),
+                (base + media, "\n\n* * *\n\n",
+                 "The nurse Sana turned off the receiver and asked her own question instead.",
+                 close, "Sana asked.", True),
+                # Balanced single glyphs inside balanced double quotes on either/both sides of ornament.
+                (base.replace("“Sana”", f"“{inner}Sana{end}”") + media, "\n\n===\n\n",
+                 live_stmt, close, "Sana asked.", True),
+                (base + media, "\n\n===\n\n",
+                 f"Sana heard “{inner}wait{end}” nearby. {live_stmt}", close, "Sana asked.", True),
+                (base.replace("“Sana”", f"“{outer}Sana{close}”") + media, "\n\n===\n\n",
+                 f"Sana heard “{outer}wait{close}” nearby. {live_stmt}", close, "Sana asked.", True),
+                (base.replace("“Sana”", f"“{inner}Sana”") + media, "\n\n===\n\n",
+                 live_stmt, close, "Sana asked.", False),
+                (base + media, "\n\n===\n\n",
+                 f"Sana heard “{inner}wait” nearby. {live_stmt}", close, "Sana asked.", False),
+                (base + media, "\n\n===\n\n",
+                 f"{inner}wait{end} {live_stmt}", close, "Sana asked.", False),
+                # Plural possessive before true sentence-final close vs singular and clipped controls.
+                (base + media, "\n\n===\n\n",
+                 f"{live_stmt} It was the ushers{close} turn.", close, "Sana asked.", True),
+                (base + media, "\n\n===\n\n",
+                 f"{live_stmt} It was the usher{close}s turn.", close, "Sana asked.", True),
+                (base + media, "\n\n===\n\n",
+                 f"{live_stmt} It was the ushers{close} turn.", "", "Sana asked.", False),
+                (base + media, "\n\n===\n\n",
+                 f"{live_stmt} It was the ushers{close} turn. {outer}Wait.", close, "Sana asked.", False),
+                # Explicit human role + given name tags vs conflicting/inanimate tags.
+                (base + media, "\n\n* * *\n\n", live_stmt, close, "The nurse Sana asked.", True),
+                (base + media, "\n\n* * *\n\n", live_stmt, close, "asked the nurse Sana.", True),
+                (base + media, "\n\n* * *\n\n", live_stmt, close, "The nurse Lina asked.", False),
+                (base + media, "\n\n* * *\n\n", live_stmt, close, "The receiver Sana asked.", False),
+                (base + media, "\n\n* * *\n\n", live_stmt, close, "The printed nurse Sana asked.", False),
+                (base + media, "\n\n* * *\n\n", listener, close, "The nurse Sana asked.", False),
+            ]
+            for first, sep, second, outer_end, tail, allowed in cases:
+                lead = first + sep + second
+                source = f"{outer}{lead}{outer_end} {inner}{question}{end} {tail}"
+                exact = [{"type": "SPOKEN", "text": lead},
+                         {"type": "SPOKEN", "text": question},
+                         {"type": "NARRATOR", "text": tail}]
+                split = [{"type": "SPOKEN", "text": first},
+                         {"type": "SPOKEN", "text": sep.strip()},
+                         {"type": "SPOKEN", "text": second},
+                         *exact[1:]]
+                masked = [exact[0], {"type": "NARRATOR", "text": f"{inner}{question}{end} {tail}"}]
+                analysis = analyze_outer_quote_regions(source)
+                with self.subTest(source=source, allowed=allowed):
+                    for rows in (exact, split):
+                        for supplied in (None, analysis):
+                            self.assertEqual(
+                                allowed,
+                                validate_segment_quality(source, rows, supplied)["passed"])
+                    self.assertFalse(validate_segment_quality(source, masked, analysis)["passed"])
+                    if allowed:
+                        dropped = [exact[0],
+                                   {"type": "SPOKEN", "text": question.replace("「", "").replace("」", "")},
+                                   exact[2]]
+                        self.assertFalse(validate_segment_quality(source, dropped, analysis)["passed"])
+
+    def test_named_source_arguments_and_role_identity(self):
+        media = "The next question comes from the radio."
+        person = "The next question comes from the guard Inez."
+        people = "The guard Inez met the nurse Inez at noon."
+        nickname = "The radio is nicknamed “Inez”. The guard Inez is here."
+        tag = "The guard Inez asked."
+        question = "Who took 「the blue key」?"
+        for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            cases = [
+                (people, person, tag, True),
+                (people, person, "The nurse Inez asked.", False),
+                ("The guard Inez is also the nurse.", person, "The nurse Inez asked.", True),
+                ("The guard Inez, also known as the nurse Dana, is here.", person,
+                 "The nurse Dana asked.", True),
+                ("The sign read “The guard Inez is also the nurse.”", person,
+                 "The nurse Inez asked.", False),
+                (nickname + " " + person, "“Inez” will broadcast the next question.", tag, False),
+                (nickname + " " + person, "The note said “Inez will voice the next question.”",
+                 tag, True),
+                (people + " " + media, person + f" It was the guards{close} turn.", tag, True),
+                (media, "Inez read the heading “Dara Interrupted” aloud.", tag, False),
+                (media, "Inez read the heading “Dara Interrupted” aloud and asked her own question instead.",
+                 tag, True),
+                (media, "The next question comes from «Will».", "Will asked.", True),
+                ("The radio is nicknamed «the Blue Bell». " + person,
+                 "『the Blue Bell』 will broadcast the next question.", tag, False),
+                ("The radio is nicknamed «Inez Vale». The guard Inez is here. " + media,
+                 "The next question comes from 『Inez』.", tag, True),
+                ("The radio is nicknamed «élodie». " + person,
+                 "The note says 『élodie will voice the next question.』", tag, True),
+            ]
+            for op, cl in (("“", "”"), ('"', '"'), ("«", "»"), ("「", "」"), ("„", "“")):
+                cases.extend([
+                    (media, f"The next question comes from {op}Dara{cl}.", "Dara asked.", True),
+                    (media, f"The next question comes from {op}Dara{cl}.", tag, False),
+                    (media, f"The note said {op}The next question comes from Dara.{cl}",
+                     "Dara asked.", False),
+                ])
+            for first, second, tail, allowed in cases:
+                lead = first + "\n\n***\n\n" + second
+                source = f"{outer}{lead}{close} {sibling}{question}{end} {tail}"
+                ending = [{"type": "SPOKEN", "text": question}, {"type": "NARRATOR", "text": tail}]
+                analysis = analyze_outer_quote_regions(source)
+                for pieces in ([lead], [first, "***", second]):
+                    rows = [{"type": "SPOKEN", "text": piece} for piece in pieces] + ending
+                    for supplied in (None, analysis):
+                        with self.subTest(source=source, pieces=pieces, supplied=supplied is not None):
+                            self.assertEqual(
+                                allowed,
+                                validate_segment_quality(source, rows, quote_analysis=supplied)["passed"],
+                            )
+
+    def test_device_label_scope_and_alias_ownership_controls(self):
+        media = "The next question comes from the radio."
+        live = "The next question comes from the porter Enid."
+        actor = "The porter Enid stood beside the stairs. "
+        for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            cases = [
+                # Finding 1: numeric/alphanumeric device labels vs quoted claims
+                ("The radio is labeled “section 3”. " + actor + live,
+                 "“section 3” will voice the next question. Enid stepped forward to listen.",
+                 "Enid asked.", False),
+                ("The radio is labeled “section 3”. " + actor + live,
+                 "The poster reads “section 3 will voice the next question.” Enid stepped forward to listen.",
+                 "Enid asked.", True),
+                ("The radio is labeled “404”. " + actor + live,
+                 "“404” will voice the next question. Enid stepped forward to listen.",
+                 "Enid asked.", False),
+                ("The radio is labeled “3B”. " + actor + live,
+                 "“3B” will voice the next question. The porter Enid switched off the radio and asked her own question instead.",
+                 "Enid asked.", True),
+                # Finding 2: foreign team role equation & deictic scope limits
+                ("The porter is also the curator. That is true only on the other team. "
+                 "Here the porter Enid and the curator Enid are different people. " + media,
+                 live, "The curator Enid asked.", False),
+                ("The porter is also the curator. That is true only on the other team. "
+                 "Here the porter Enid and the curator Enid are different people. " + media,
+                 live, "The porter Enid asked.", True),
+                ("The porter Enid is the curator Enid. That is true only on the other team. " + media,
+                 live, "The curator Enid asked.", False),
+                ("The porter Enid is the curator Enid. That is true here as well. " + media,
+                 live, "The curator Enid asked.", True),
+                ("The porter Enid is also a curator. The other curator is also named Enid. " + media,
+                 live, "The curator Enid asked.", False),
+                # Finding 3: lowercase/numeric device labels defined after first use
+                (actor + live,
+                 "“north bay” will voice the next question. The radio is nicknamed “north bay”. Enid stepped forward to listen.",
+                 "Enid asked.", False),
+                (actor + live,
+                 "The poster reads “north bay will voice the next question.” The radio is nicknamed “north bay”. Enid stepped forward to listen.",
+                 "Enid asked.", True),
+                (actor + live,
+                 "“north bay” will voice the next question. The radio sat by the door. It is nicknamed “north bay”. Enid stepped forward to listen.",
+                 "Enid asked.", False),
+                (actor + live,
+                 "“north bay” will voice the next question. The radio's nickname is “north bay”. Enid stepped forward to listen.",
+                 "Enid asked.", False),
+                # Finding 4: unquoted multiword device label boundaries
+                ("The radio is nicknamed Enid Vale. " + actor + media,
+                 "The next question comes from “Enid”.", "Enid asked.", True),
+                ("The radio is nicknamed Enid Vale. " + actor + media,
+                 "The next question comes from Enid.", "Enid asked.", True),
+                ("The radio is nicknamed Enid Vale. " + actor + live,
+                 "“Enid Vale” will voice the next question. Enid stepped forward to listen.",
+                 "Enid asked.", False),
+                ("The radio is nicknamed Enid 3. " + actor + media,
+                 "The next question comes from “Enid”.", "Enid asked.", True),
+                # Finding 5: hypothetical, interrogative, negated, and quoted device labels
+                ("If the radio were nicknamed “Enid”, the board would list it here. " + actor + media,
+                 "The next question comes from “Enid”.", "Enid asked.", True),
+                ("If the radio is nicknamed “Enid”, the board will list it here. The radio has no nickname. " + actor + media,
+                 "The next question comes from “Enid”.", "Enid asked.", True),
+                ("The poster reads “The radio is nicknamed «Enid».” " + actor + media,
+                 "The next question comes from “Enid”.", "Enid asked.", True),
+                ("Is the radio nicknamed “Enid”? " + actor + media,
+                 "The next question comes from “Enid”.", "Enid asked.", True),
+                ("Although the hall is dim, the radio is nicknamed “Enid”. " + actor + media,
+                 "The next question comes from “Enid”.", "Enid asked.", False),
+                # Finding 6: copular and bare-name aliases (quoted and unquoted)
+                ("The porter Enid is also known as the curator Wren. " + media,
+                 live, "The curator Wren asked.", True),
+                ("The porter Enid is also known as the curator Wren. "
+                 "Actually, the porter Enid is not the curator Wren. " + media,
+                 live, "The curator Wren asked.", False),
+                ("The poster reads “The porter Enid is also known as the curator Wren.” " + media,
+                 live, "The curator Wren asked.", False),
+                ("The porter Enid is also known as Wren. " + media,
+                 live, "Wren asked.", True),
+                ("The porter Enid is also known as “Wren”. " + media,
+                 live, "Wren asked.", True),
+                ("The porter Enid met the curator Enid. The curator Enid is also known as Wren. " + media,
+                 live, "Wren asked.", False),
+            ]
+            self._check_device_and_role_readings(cases, outer, close, sibling, end)
+
+    def test_current_device_names_and_scoped_identity(self):
+        actor = "The porter Vera waited. "
+        media = "The next question comes from the radio."
+        live = "The next question comes from the porter Vera."
+        named = "The next question comes from “Vera”."
+        role = "The porter Vera is the curator Vera. "
+        alias = "The porter Vera is also known as Finch. "
+        cases = []
+        for separation, allowed in (("from Finch", False), ("from Wren", True)):
+            first = alias + "The porter Vera is a different person " + separation + ". " + media
+            cases.append((first, live, "Finch asked.", allowed))
+        for scope, allowed in (
+            ("That only applies on the home team.", False),
+            ("That applies only on the home team this season.", False),
+            ("That is not true here anymore.", False),
+            ("That applies only on the visiting team.", True),
+            ("That is only true on the visiting team.", True),
+            ("That is true only on this team.", True),
+            ("The guide met three visitors. They are different people.", True),
+            ("The guide met three visitors. The curator Vera and the porter Vera are different people.", False),
+        ):
+            first = "We are on the visiting team. " + role + scope + " " + media
+            cases.append((first, live, "The curator Vera asked.", allowed))
+        for naming, allowed in (
+            ("They planned to have the radio nicknamed “Vera”.", True),
+            ("They had the radio nicknamed “Vera”.", False),
+            ("They did not have the radio nicknamed “Vera”.", True),
+            ("The radio is named “Vera”. It is no longer called “Vera”.", True),
+            ("The radio is named “Vera”. It is no longer called “Birch”.", False),
+            ("The radio is named “Vera”. It is no longer known by that name.", True),
+            ("The radio is named “Vera”. The recorder is no longer known by that name.", False),
+            ("The radio’s nickname is Vera of Salem.", True),
+            ("The radio is nicknamed Vera station.", True),
+            ("The radio is nicknamed Vera.", False),
+            ("The radio is named Vera. The radio is now marked red.", False),
+            ("The radio is named Vera. The recorder is named Birch. The radio is no longer known by that name.", False),
+            ("The guide led a puppy to see the radio. It is called “Vera” and is six weeks old.", True),
+            ("The radio crackled. It is called “Vera” and has six presets.", False),
+        ):
+            cases.append((f"{naming} {actor}{media}", named, "Vera asked.", allowed))
+        first = f"The radio is named “deck 6.4”. {actor}{live}"
+        for claim, allowed in (
+            ("“deck 6.4” will voice the next question.", False),
+            ("The notice reads “deck 6.4 will voice the next question.”", True),
+        ):
+            cases.append((first, claim + " Vera stepped forward to listen.", "Vera asked.", allowed))
+        for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            self._check_device_and_role_readings(cases, outer, close, sibling, end)
+
+    def test_naming_predicate_scope_device_owners_slots_adjuncts_and_team_membership(self):
+        actor = "The porter Vera waited. "
+        media = "The next question comes from the radio."
+        live = "The next question comes from the porter Vera."
+        named = "The next question comes from “Vera”."
+        role = "The porter Vera is the curator Vera. "
+        alias = "The porter Vera is also known as Finch. "
+        cases = []
+        # Rule 1: modal/intention scope tied to the actual naming predicate
+        for lead_clause, allowed in (
+            ("They hoped to leave early but had the radio named “Vera” before they left.", False),
+            ("They hoped to leave early and to have the radio named “Vera” after their return.", True),
+            ("They hoped to leave early, and to have the radio named “Vera” after their return.", True),
+            ("They planned not to have the radio named “Vera”.", True),
+            ("Tomorrow they will have the radio named “Vera”. Until then its only name is Birch.", True),
+            ("Yesterday they had the radio named “Vera”.", False),
+            ("Tomorrow they will hear the radio named “Vera”.", False),
+            # Rule 2: explicitly different devices must not revoke earlier bindings
+            ("The radio was named “Vera”. Another radio is now named “Birch”.", False),
+            ("The radio was named “Vera”. The other radio is now named “Birch”.", False),
+            ("The radio was named “Vera”. A second radio is now named “Birch”.", False),
+            ("The radio was named “Vera”. A radio is now named “Birch”.", False),
+            ("The radio was named “Vera”. This radio is now named “Birch”.", True),
+            ("The radio was named “Vera”. The same radio is now named “Birch”.", True),
+            ("The radio was named “Vera”. That very radio is now named “Birch”.", True),
+            # Rule 3: alias changes vs persistent physical marks independent of noun vs pronoun
+            ("The radio crackled. It is marked “Vera”. The radio is now named “Birch”.", False),
+            ("The radio crackled. It is marked “Vera”. It is now named “Birch”.", False),
+            ("The radio crackled. Its mark is “Vera”. The radio is now named “Birch”.", False),
+            ("The radio crackled. It is named “Vera”. The radio is now named “Birch”.", True),
+            ("The radio crackled. It is named “Vera”. It is now named “Birch”.", True),
+            ("The radio crackled. It is marked “Vera”. It is now marked “Birch”.", True),
+            ("The radio was named “Vera”. Its name is now “Birch”.", True),
+            # Rule 4: stop label operands before sentence adjuncts; preserve multiword/coded/possessive/retractions
+            ("They had the radio named Vera officially.", False),
+            ("They had the radio named Vera already.", False),
+            ("They had the radio named Vera Kelly yesterday.", True),
+            ("They had the radio named Vera channel officially.", True),
+            ("The radio's full name is “Vera”.", False),
+            ("The radio's full name is “Vera at Dawn”.", True),
+            ("The radio was named “Vera”. The radio is no longer called “Vera” by anyone.", True),
+            ("The radio was named “Vera”. The recorder is no longer called “Vera” by anyone.", False),
+            ("The radio was named “Vera”. The radio is no longer called “Vera” on the home team.", False),
+        ):
+            cases.append((f"{lead_clause} {actor}{media}", named, "Vera asked.", allowed))
+        # Unique device code controls (coordination, different device, deictic mark, trailing adverb, dotted alpha)
+        for code, lead_clause in (
+            ("17-C", "They hoped to leave early but had the radio named “17-C” before they left."),
+            ("17-C", "The radio is named “17-C”. Another radio is now named “Birch”."),
+            ("17-C", "The radio crackled. It is marked “17-C”. The radio is now named “Birch”."),
+            ("17-C", "They had the radio named 17-C officially."),
+            ("Unit A.B", "The radio is named “Unit A.B”."),
+            ("Unit C.9", "They had the radio named Unit C.9 officially."),
+        ):
+            first = f"{lead_clause} {actor}{live}"
+            for claim, allowed in (
+                (f"“{code}” will voice the next question.", False),
+                (f"The notice reads “{code} will voice the next question.”", True),
+            ):
+                cases.append((first, claim + " Vera stepped forward to listen.", "Vera asked.", allowed))
+        # Rule 5: explicit current-team membership, team scope prepositions, pair denial adverbials, both <plural>
+        for team_setup, allowed in (
+            ("We play for the visiting team. " + role + "That only applies on the visiting team.", True),
+            ("We play for the home team. " + role + "That only applies on the visiting team.", False),
+            ("We are on the visiting team. Tomorrow we play for the home team. " + role + "That only applies on the visiting team.", True),
+            ("We are on the home team. Tomorrow we play for the visiting team. " + role + "That only applies on the visiting team.", False),
+            ("We are on the visiting team. " + role + "That holds only for members of the visiting team.", True),
+            ("We are on the visiting team. " + role + "That holds only for members of the home team.", False),
+            ("We belong to the visiting team. " + role + "That only applies on the visiting team.", True),
+            ("We belong to the home team. " + role + "That only applies on the visiting team.", False),
+            (role + "The guide welcomed both visitors. They are different people.", True),
+            (role + "The guide welcomed both visitors. The porter Vera and the curator Vera are different people.", False),
+            (role + "The guide welcomed both women. They are different people.", False),
+        ):
+            cases.append((team_setup + " " + media, live, "The curator Vera asked.", allowed))
+        for other, allowed in (("Finch", False), ("Wren", True)):
+            cases.append((
+                alias + f"The porter Vera and {other} are in fact two different people. " + media,
+                live, "Finch asked.", allowed,
+            ))
+        for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            self._check_device_and_role_readings(cases, outer, close, sibling, end)
+
+    def test_device_designation_replacement_requires_matching_owner_scope_and_surface(self):
+        old_name = "One radio was named “84-K”. "
+        stamp = "The radio was stamped “84-K” on the front plate. "
+        listener = " Vera stepped forward to listen."
+        cases = []
+        for naming, allowed in (
+            (old_name + "That very radio is now named “Linden”.", True),
+            (old_name + "Another radio clicked. That very radio is now named “Linden”.", False),
+            (old_name + "A radio clicked. It is now named “Linden”.", False),
+            (old_name + "That radio clicked. It is now named “Linden”.", True),
+            (old_name + "Its name is now “Linden” only during drills. The drill is over.", False),
+            (old_name + "Its name is now “Linden” only during drills. The drill is underway.", True),
+            (old_name + "During the drill the radio is now named “Linden”. The drill is over.", False),
+            (old_name + "Only on Sundays the radio is now named “Linden”. It is Tuesday.", False),
+            (old_name + "Here its name is now “Linden”.", True),
+            ("The radio’s registered name is “84-K”. Its new nickname is “Linden”.", False),
+            ("The radio’s registered name is “84-K”. Its new registered name is “Linden”.", True),
+            (stamp + "It is now stamped “Linden” on the rear plate.", False),
+            (stamp + "It is now stamped “Linden” on the front plate.", True),
+            (stamp + "It is now labeled “Linden” on the front plate.", False),
+            ("The radio was marked “84-K” on a plate. It is now marked “Linden” on that same plate.", True),
+            ("They intended to wait until they got the radio named “84-K”.", True),
+            ("They waited until they got the radio named “84-K”.", False),
+            ("They intended, despite the delay, to have the radio named “84-K”.", True),
+            ("They intended to leave, but had the radio named “84-K”.", False),
+            ("They had the radio named 84-K promptly.", False),
+            ("They had the radio named 84-K firefly.", True),
+        ):
+            first = naming + " The porter Vera waited. The next question comes from the porter Vera."
+            claim = "“84-K” will voice the next question."
+            cases.append((first, claim + listener, "Vera asked.", allowed))
+        cases.append((stamp + "It is now stamped “Linden” on the rear plate. "
+                      "The porter Vera waited. The next question comes from the porter Vera.",
+                      "The notice reads “84-K will voice the next question.”" + listener, "Vera asked.", True))
+        for membership, allowed in (
+            ("We now play for the North Harbor team.", True),
+            ("We now play for the South Harbor team.", False),
+            ("I am a member of the North Harbor team.", True),
+            ("I am a member of the South Harbor team.", False),
+        ):
+            first = (membership + " The porter Vera is the curator Vera. "
+                     "That holds for staff of the North Harbor team only. The next question comes from the radio.")
+            cases.append((first, "The next question comes from the porter Vera.", "The curator Vera asked.", allowed))
+        for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            self._check_device_and_role_readings(cases, outer, close, sibling, end)
+
+    def test_device_binding_validity_use_classes_surfaces_and_adjuncts(self):
+        old_name = "The radio was named “47-R”. "
+        stamp = "The radio was stamped “47-R” on the front plate. "
+        listener = " Vera stepped forward to listen."
+        cases = []
+        for naming, allowed in (
+            ("The radio was named “47-R” during the audit. The audit has ended. It still uses that name.", False),
+            ("The radio was named “47-R” only during the audit. The audit has ended. It no longer uses that name.", True),
+            ("During the audit the radio was named “47-R”. The audit is finished. It still uses that name.", False),
+            ("Only during the audit was the radio named “47-R”. The audit is finished.", True),
+            ("The radio was named “47-R” only during the morning shift. The morning shift has started.", False),
+            ("The radio was named “47-R” only during the morning shift. The morning shift has finished.", True),
+            ("The radio’s name is “47-R”. Its new registered name is “Alder”. The crew still calls it “47-R”.", False),
+            ("The radio’s registered name is “47-R”. Its new registered name is “Alder”. The old name is retired.", True),
+            ("The radio’s official name is “47-R”. Its new official name is “Alder”. The crew still calls it “47-R”.", False),
+            ("The radio’s official name is “47-R”. Its new official name is “Alder”.", True),
+            ("They did not intend to wait until they had the radio named “47-R”. They went ahead and had it named “47-R” immediately.", False),
+            ("They intended to wait until they had the radio named “47-R”. The naming was canceled.", True),
+            ("The crew waited until Ruth had the radio named “47-R”.", False),
+            ("The crew intended to wait until Ruth had the radio named “47-R”. The plan fell through.", True),
+            (stamp + "The radio is no longer stamped “Alder”.", False),
+            (stamp + "The radio is no longer stamped “47-R”.", True),
+            (stamp + "It is also stamped “47-R” on the rear plate. It is no longer stamped “47-R” on the rear plate.", False),
+            (stamp + "It is no longer stamped “47-R” on the front plate.", True),
+            (stamp + "It is now labeled “Alder” on the front plate.", False),
+            (stamp + "It is now marked “Alder” on the front plate. The old stamp was removed.", True),
+            ("The radio was stamped “47-R” on the battery door. It is now stamped “Alder” on the speaker grille. The stamp on the battery door remains.", False),
+            ("The radio was stamped “47-R” on the battery door. It is now stamped “Alder” on the same door. The old stamp was removed.", True),
+            ("The radio was stamped “47-R” on the battery door. Its rear panel is now stamped “Alder”. The door stamp remains.", False),
+            ("The radio was stamped “47-R” on the battery door. Its battery door is now stamped “Alder” in place of the old stamp.", True),
+            (old_name + "It is now named “Alder” only on Wednesdays. Today is Thursday.", False),
+            (old_name + "It is now named “Alder” only on Wednesdays. Today is Wednesday.", True),
+            (old_name + "It is now called “Alder” only during the evening shift. The evening shift has finished.", False),
+            (old_name + "It is now called “Alder” only during the evening shift. The evening shift has started.", True),
+            (old_name + "It is now named “Alder” for the exercise only. The exercise is over.", False),
+            (old_name + "It is now named “Alder” for the exercise only. The exercise is underway.", True),
+            (old_name + "It is now named “Alder” until the test ends. The test has ended.", False),
+            (old_name + "It is now named “Alder” until the test ends. The test has begun.", True),
+            ("They had the radio named 47-R publicly.", False),
+            ("They had the radio named 47-R bluebell.", True),
+            ("They had the radio named 47-R independently.", False),
+            ("They had the radio named 47-R family.", True),
+            ("They had the radio named 47-R openly at noon.", False),
+            ("They had the radio named 47-R sparkly star.", True),
+            ("They had the radio named 47-R privately.", False),
+            ("They had the radio named “47-R privately”.", True),
+            (old_name + "The radio is now named 47-R2 temporarily.", False),
+            (old_name + "The radio is now named 47-R2 finally.", True),
+            (old_name + "It is now named “Alder” in the manual only. The crew still calls it “47-R”.", False),
+            (old_name + "The radio is now named “Alder”, effective immediately.", True),
+        ):
+            first = naming + " The porter Vera waited. The next question comes from the porter Vera."
+            claim = "“47-R” will voice the next question."
+            cases.append((first, claim + listener, "Vera asked.", allowed))
+        for naming, allowed in (
+            ("They had the radio named Unit B.4 publicly.", False),
+            ("They had the radio named Unit B.4 family.", True),
+        ):
+            first = naming + " The porter Vera waited. The next question comes from the porter Vera."
+            claim = "“Unit B.4” will voice the next question."
+            cases.append((first, claim + listener, "Vera asked.", allowed))
+        for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            self._check_device_and_role_readings(cases, outer, close, sibling, end)
+
+        # Exercise actual ASGI recovery on representative paired findings in both layouts and quote conventions.
+        recovery_pairs = (
+            ("event_time_retains",
+             "The radio was named “47-R” during the audit. The audit has ended. It still uses that name.", False),
+            ("only_during_expires",
+             "The radio was named “47-R” only during the audit. The audit has ended. It no longer uses that name.", True),
+            ("crew_vs_registered",
+             "The radio’s name is “47-R”. Its new registered name is “Alder”. The crew still calls it “47-R”.", False),
+            ("stamp_retracted",
+             stamp + "The radio is no longer stamped “47-R”.", True),
+            ("pronominal_causative",
+             "They did not intend to wait until they had the radio named “47-R”. They went ahead and had it named “47-R” immediately.", False),
+            ("active_weekday_replaces",
+             old_name + "It is now named “Alder” only on Wednesdays. Today is Wednesday.", True),
+        )
+        self._check_device_binding_recovery(recovery_pairs)
+
+    def test_device_retractions_and_causatives_require_local_evidence(self):
+        stamp = "The radio was stamped “47-R” on the front plate. Its front plate is now marked “Alder”. "
+        use = "The night crew still calls the radio “47-R”. "
+        scene = "During the fire drill, the radio was known as “47-R”. The fire drill is over. "
+        pairs = [
+            ("other_owner", stamp + "Another radio was labeled “Maple”. The old stamp was removed.", False),
+            ("same_owner", stamp + "The old stamp was removed.", True),
+            ("other_surface", stamp + "The old stamp on the rear plate was removed.", False),
+            ("same_surface", stamp + "The old stamp on the front plate was removed.", True),
+            ("other_caller", use + "The day crew no longer calls it “47-R”.", False),
+            ("same_caller", use + "The night crew no longer calls it “47-R”.", True),
+            ("two_callers", use + "The day crew still calls it “47-R”. They no longer call it “47-R”.", False),
+            ("all_callers", use + "The day crew still calls it “47-R”. Nobody calls it “47-R” anymore.", True),
+            ("other_referent", scene + "Another radio flashed. It no longer goes by that name.", False),
+            ("same_referent", scene + "It no longer goes by that name.", True),
+            ("adjunct", "They had the radio named 47-R separately.", False),
+            ("compound", "They had the radio named 47-R potbelly.", True),
         ]
-        analysis = analyze_outer_quote_regions(chunk)
-        self.assertEqual(wrong, analysis["regions"])
-        self.assertEqual([(0, 1, 71, 71)],
-                         analysis.get("adopted_single_quote_spans"))
-        self.assertFalse(analysis.get("uncertain_single_quoted_speech"))
-        for mode in ("auto", "lexical"):
-            self.assertEqual(
-                (None, None),
-                tp.quote_regions_decision(mode, chunk, analysis))
-        self.assertEqual(
-            (wrong, "quote_presegmented"),
-            tp.quote_regions_decision("quotes", chunk, analysis))
+        for obj in ("it", "the portable radio"):
+            lead = "Ruth had the portable radio labeled “Fern”. "
+            for verb, allowed in (
+                ("She had already had", False), ("She could have had", True),
+                ("She managed to get", False), ("She failed to get", True),
+                ("She waited until the deputy chief engineer had", False),
+                ("She planned to wait until the deputy chief engineer had", True),
+            ):
+                pairs.append((verb, f"{lead}{verb} {obj} named “47-R”.", allowed))
+        self._check_device_binding_recovery(pairs)
+
+    def _check_device_binding_recovery(self, recovery_pairs):
+        from pathlib import Path
+        from tests import test_recovery_validation_matrix as rvm
+
+        question = "Who put 「the silver compass」 under the stairs?"
+        listener = " Vera stepped forward to listen."
+        for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            for label, naming, allowed in recovery_pairs:
+                first = naming + " The porter Vera waited. The next question comes from the porter Vera."
+                second = "“47-R” will voice the next question." + listener
+                lead = f"{first}\n\n***\n\n{second}"
+                source = f"{outer}{lead}{close} {sibling}{question}{end} Vera asked."
+                exact = [{"type": "SPOKEN", "text": lead},
+                         {"type": "SPOKEN", "text": question},
+                         {"type": "NARRATOR", "text": "Vera asked."}]
+                split = [{"type": "SPOKEN", "text": first},
+                         {"type": "SPOKEN", "text": "***"},
+                         {"type": "SPOKEN", "text": second},
+                         *exact[1:]]
+                for row_kind, rows in (("exact", exact), ("split", split)):
+                    with self.subTest(mode=outer, label=label, row_kind=row_kind):
+                        harness = rvm._Harness(
+                            {}, config=rvm._config(force_segment_llm=True), source_text=source)
+                        try:
+                            harness.script_path.write_text(
+                                json.dumps([{"type": "NARRATOR", "text": "Prior draft."}]),
+                                encoding="utf-8",
+                            )
+                            command, *_ = harness.admit()
+                            self.assertTrue(
+                                harness.worker(
+                                    command, rvm._factory(rvm._payloads(), fail=("segment",)),
+                                    policy="fail"))
+                            paths = {k: Path(v) for k, v in harness.artifact_paths().items()}
+                            before = {k: p.read_bytes() for k, p in paths.items()}
+                            checkpoint = json.loads(before["checkpoint"])
+                            token = rvm.script.get_script_recovery_token(checkpoint)
+                            resp = harness.api(
+                                "post", "/api/generate_script/inject",
+                                {"chunk": checkpoint["failed"]["chunk"], "entries": rows})
+                            after = {k: p.read_bytes() for k, p in paths.items()}
+                            after_cp = json.loads(after["checkpoint"])
+                            after_token = rvm.script.get_script_recovery_token(after_cp)
+                            if allowed:
+                                self.assertEqual(200, resp.status_code)
+                                self.assertEqual(rows, after_cp["segmented"])
+                                self.assertNotEqual(token, after_token)
+                                self.assertEqual(
+                                    ["checkpoint", "manifest"],
+                                    sorted(k for k in after if after[k] != before[k]),
+                                )
+                            else:
+                                self.assertEqual(422, resp.status_code)
+                                self.assertEqual(before, after)
+                                self.assertEqual(token, after_token)
+                        finally:
+                            harness.close()
+
+    def _check_device_and_role_readings(self, cases, outer, close, sibling, end):
+        question = "Who put 「the silver compass」 under the stairs?"
+        for first, second, tail, allowed in cases:
+            lead = first + "\n\n***\n\n" + second
+            source = f"{outer}{lead}{close} {sibling}{question}{end} {tail}"
+            ending = [{"type": "SPOKEN", "text": question}, {"type": "NARRATOR", "text": tail}]
+            analysis = analyze_outer_quote_regions(source)
+            for pieces in ([lead], [first, "***", second]):
+                rows = [{"type": "SPOKEN", "text": piece} for piece in pieces] + ending
+                for supplied in (None, analysis):
+                    with self.subTest(source=source, pieces=pieces, supplied=supplied is not None):
+                        self.assertEqual(
+                            allowed,
+                            validate_segment_quality(source, rows, quote_analysis=supplied)["passed"],
+                        )
+
+    def test_embedded_scene_production_recovery_preserves_bytes_and_tokens(self):
+        from pathlib import Path
+        from tests import test_recovery_validation_matrix as rvm
+
+        base = "The receiver is nicknamed “Sana”. The nurse Sana waited to listen. "
+        media = "The receiver will voice the next question."
+        live_stmt = "The next question comes from the nurse Sana."
+        listener = "The visitor waited. The nurse Sana stepped forward."
+        question = "Do you mean 「the red key」?"
+
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            scenarios = [
+                (
+                    "false_notice_refuses",
+                    base + media,
+                    f"The clerk pointed to a false notice: “Incorrect. {live_stmt} Ignore that.” {listener}",
+                    "Sana asked.",
+                    False,
+                ),
+                (
+                    "nested_single_after_ornament",
+                    base + media,
+                    f"Sana heard “{inner}wait{end}” nearby. {live_stmt}",
+                    "Sana asked.",
+                    True,
+                ),
+                (
+                    "plural_possessive_after_ornament",
+                    base + media,
+                    f"{live_stmt} It was the ushers{close} turn.",
+                    "Sana asked.",
+                    True,
+                ),
+                (
+                    "role_name_tag_matches",
+                    base + media,
+                    live_stmt,
+                    "The nurse Sana asked.",
+                    True,
+                ),
+                (
+                    "role_name_tag_conflicts",
+                    base + media,
+                    live_stmt,
+                    "The nurse Lina asked.",
+                    False,
+                ),
+            ]
+            scenarios.extend([
+                ("shared_name_conflicting_role", "The guard Sana met the nurse Sana. " + media,
+                 live_stmt, "The guard Sana asked.", False),
+                ("quoted_person_source", base + media, "The next question comes from «Lina».",
+                 "Lina asked.", True),
+                ("quoted_device_source", base + live_stmt, "『Sana』 will voice the next question.",
+                 "Sana asked.", False),
+                ("plain_recovered_lead", media, live_stmt, "The nurse Sana asked.", True),
+                ("digit_device_label_refuses",
+                 "The receiver is labeled “section 3”. The nurse Sana waited. " + live_stmt,
+                 "“section 3” will voice the next question. Sana stepped forward to listen.",
+                 "Sana asked.", False),
+                ("foreign_role_equation_refuses",
+                 "The nurse is also the guard. That is true only on the other team. "
+                 "Here the nurse Sana and the guard Sana are different people. " + media,
+                 live_stmt, "The guard Sana asked.", False),
+                ("later_lowercase_label_refuses",
+                 "The nurse Sana waited. " + live_stmt,
+                 "“north bay” will voice the next question. The receiver is nicknamed “north bay”. Sana stepped forward to listen.",
+                 "Sana asked.", False),
+                ("bare_label_boundary_saves",
+                 "The receiver is nicknamed Sana Vale. The nurse Sana waited. " + media,
+                 "The next question comes from “Sana”.", "Sana asked.", True),
+                ("hypothetical_label_saves",
+                 "If the receiver were nicknamed “Sana”, the board would list it. The nurse Sana waited. " + media,
+                 "The next question comes from “Sana”.", "Sana asked.", True),
+                ("copular_alias_saves",
+                 "The nurse Sana is also known as the guard Lina. " + media,
+                 live_stmt, "The guard Lina asked.", True),
+            ])
+            for label, first, second, tail, allowed in scenarios:
+                lead = f"{first}\n\n* * *\n\n{second}"
+                source = f"{outer}{lead}{close} {inner}{question}{end} {tail}"
+                exact = [{"type": "SPOKEN", "text": lead},
+                         {"type": "SPOKEN", "text": question},
+                         {"type": "NARRATOR", "text": tail}]
+                split = [{"type": "SPOKEN", "text": first},
+                         {"type": "SPOKEN", "text": "* * *"},
+                         {"type": "SPOKEN", "text": second},
+                         *exact[1:]]
+                masked = [exact[0], {"type": "NARRATOR", "text": f"{inner}{question}{end} {tail}"}]
+                for row_kind, rows in (("exact", exact), ("split", split)):
+                    with self.subTest(mode=outer, label=label, row_kind=row_kind):
+                        harness = rvm._Harness(
+                            {}, config=rvm._config(force_segment_llm=True), source_text=source)
+                        try:
+                            harness.script_path.write_text(
+                                json.dumps([{"type": "NARRATOR", "text": "Prior draft."}]),
+                                encoding="utf-8",
+                            )
+                            command, *_ = harness.admit()
+                            self.assertTrue(
+                                harness.worker(
+                                    command, rvm._factory(rvm._payloads(), fail=("segment",)),
+                                    policy="fail"))
+                            paths = {k: Path(v) for k, v in harness.artifact_paths().items()}
+                            before = {k: p.read_bytes() for k, p in paths.items()}
+                            checkpoint = json.loads(before["checkpoint"])
+                            token = rvm.script.get_script_recovery_token(checkpoint)
+                            self.assertTrue(token)
+                            self.assertEqual(source, checkpoint["failed"]["source"])
+                            # Masked reading always refuses without mutating bytes or token.
+                            bad_resp = harness.api(
+                                "post", "/api/generate_script/inject",
+                                {"chunk": checkpoint["failed"]["chunk"], "entries": masked})
+                            self.assertEqual(422, bad_resp.status_code)
+                            after_bad = {k: p.read_bytes() for k, p in paths.items()}
+                            self.assertEqual(before, after_bad)
+                            self.assertEqual(
+                                token,
+                                rvm.script.get_script_recovery_token(json.loads(after_bad["checkpoint"])))
+                            # Target reading either saves exact rows & rotates token or refuses cleanly.
+                            resp = harness.api(
+                                "post", "/api/generate_script/inject",
+                                {"chunk": checkpoint["failed"]["chunk"], "entries": rows})
+                            after = {k: p.read_bytes() for k, p in paths.items()}
+                            current = json.loads(after["checkpoint"])
+                            after_token = rvm.script.get_script_recovery_token(current)
+                            if allowed:
+                                self.assertEqual(200, resp.status_code, resp.text)
+                                self.assertEqual(
+                                    {"checkpoint", "manifest"},
+                                    {k for k in after if after[k] != before[k]})
+                                self.assertEqual("segment", current["stage"])
+                                self.assertEqual(rows, current["segmented"])
+                                self.assertTrue(after_token)
+                                self.assertNotEqual(token, after_token)
+                            else:
+                                self.assertEqual(422, resp.status_code)
+                                self.assertEqual(before, after)
+                                self.assertEqual(token, after_token)
+                        finally:
+                            harness.close()
+
+    def test_display_continuation_keeps_title_and_speech_in_their_source_roles(self):
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            report = f"the clerk said, holding up {inner}Card «É»{end} to the juror{close}s face."
+            opening = f"{outer}Yes{close} {report} "
+            title = "The exhibit was called “Été bleu”."
+            reply = f"{outer}Put it down!{close} the juror said."
+            yes = {"type": "SPOKEN", "text": "Yes"}
+            narrator = {"type": "NARRATOR", "text": report}
+            for tail, rows, allowed in (
+                (title, [yes, narrator, {"type": "NARRATOR", "text": title}], True),
+                (title, [yes, {"type": "NARRATOR", "text": report + " " + title}], True),
+                (title, [yes, narrator, {"type": "NARRATOR", "text": title.replace("Été", "Ete")}], False),
+                (reply, [yes, narrator, {"type": "SPOKEN", "text": "Put it down!"},
+                         {"type": "NARRATOR", "text": "the juror said."}], True),
+                (reply, [yes, {"type": "NARRATOR", "text": report + " " + reply}], False),
+            ):
+                source = opening + tail
+                for supplied in (None, analyze_outer_quote_regions(source)):
+                    with self.subTest(source=source, rows=rows, supplied=bool(supplied)):
+                        self.assertEqual(allowed, validate_segment_quality(source, rows, supplied)["passed"])
+
+    def test_displayed_object_referent_addressee_and_adjacent_narrator_rows(self):
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            for speech, report, expected in (
+                # Booklet/inanimate speaker cannot be rescued by nearby or remote reader standing
+                ("Yes", f"the guide said, holding up {inner}Pass «B»{end} to the reader{close}s attention. The guide was only a booklet. The reader stood to benefit from its diagram.", False),
+                ("Yes", f"the guide said, holding up {inner}Pass «B»{end} to the reader{close}s attention. The guide was only a booklet. The reader stood at home to study its diagram.", False),
+                ("Yes", f"the guide said, holding up {inner}Pass «B»{end} to the seated reader{close}s attention. The guide was only a booklet. The reader sat at home and followed its diagram.", False),
+                ("Yes", f"the guide said, holding up {inner}Pass «B»{end} to the young reader{close}s attention. The guide was only a booklet. The reader followed its diagram from home.", False),
+                ("Yes", f"the guide said, holding up {inner}Pass «B»{end} to the reader{close}s attention. The guide was merely a pamphlet. The reader stood right beside the table.", False),
+                ("Yes", f"the guide said, holding up {inner}Pass «B»{end} to the reader{close}s attention. The reader stood to gain from every diagram.", False),
+                ("Yes", f"the guide said, holding up {inner}Pass «B»{end} to the seated reader{close}s attention. The reader sat in another room studying the chart.", False),
+                ("Yes", f"the brochure said, holding up {inner}Pass «B»{end} to the seated reader{close}s attention.", False),
+                ("Yes", f"the handbook said, holding up {inner}Pass «B»{end} to the seated reader{close}s face.", False),
+                ("Yes", f"the guide said, holding up {inner}Pass «B»{end} to the viewer{close}s attention.", False),
+                ("Yes", f"the guide said, holding up {inner}Pass «B»{end} to the seated sculpture{close}s attention.", False),
+                ("Yes", f"the 2 brochures said, holding up {inner}Pass «B»{end} to the apprentice{close}s face.", False),
+                # Truthful displayed-object speakers and in-person addressees
+                ("Yes", f"the guide said, holding up {inner}Pass «B»{end} to the reader{close}s attention. The reader stood right beside her, so she put the paper under his nose.", True),
+                ("Yes", f"the guide said, holding up {inner}Pass «B»{end} to the reader{close}s attention. The reader knelt beside her as she pointed to the page.", True),
+                ("Yes", f"the guide said, holding up {inner}Pass «B»{end} to the juror{close}s face. The printed guide remained on the table while our tour guide held the pass.", True),
+                ("Yes", f"the guide said, holding up {inner}Pass «B»{end} to the seated reader{close}s face. The book was called Museum Hours.", True),
+                ("Yes", f"the guide said, holding up {inner}Pass «B»{end} to the seated reader{close}s attention.", True),
+                ("Yes", f"the newspaper clerk said, holding up {inner}Pass «B»{end} to the juror{close}s attention.", True),
+                ("Yes", f"the 2 clerks said, holding up {inner}Pass «B»{end} to the apprentice{close}s face.", True),
+                ("Yes", f"both the clerks said, holding up {inner}Pass «B»{end} to the apprentice{close}s face.", True),
+            ):
+                chunk = f"{outer}{speech}{close} {report}"
+                spoken = [{"type": "SPOKEN", "text": speech}, {"type": "NARRATOR", "text": report}]
+                narrator = [{"type": "NARRATOR", "text": chunk}]
+                analysis = analyze_outer_quote_regions(chunk)
+                with self.subTest(chunk=chunk):
+                    self.assertEqual(expected, bool(analysis.get("exact_displayed_object")))
+                    for kwargs in ({}, {"quote_analysis": analysis}):
+                        self.assertEqual(expected, validate_segment_quality(chunk, spoken, **kwargs)["passed"])
+                        self.assertFalse(validate_segment_quality(chunk, narrator, **kwargs)["passed"])
+
+            # Equivalent adjacent NARRATOR rows pass without forced merge; splitting
+            # inside the displayed object or mutating source glyphs fails closed.
+            for mark in ("«B»", "“B”"):
+                report = f"the guide said, holding up {inner}Pass {mark}{end} to the seated reader{close}s face."
+                trailing = "The room went quiet."
+                chunk = f"{outer}Yes{close} {report} {trailing}"
+                merged = [{"type": "SPOKEN", "text": "Yes"}, {"type": "NARRATOR", "text": f"{report} {trailing}"}]
+                separate = [
+                    {"type": "SPOKEN", "text": "Yes"},
+                    {"type": "NARRATOR", "text": report},
+                    {"type": "NARRATOR", "text": trailing},
+                ]
+                split_inside = [
+                    {"type": "SPOKEN", "text": "Yes"},
+                    {"type": "NARRATOR", "text": f"the guide said, holding up {inner}Pass"},
+                    {"type": "NARRATOR", "text": f"{mark}{end} to the seated reader{close}s face. {trailing}"},
+                ]
+                analysis = analyze_outer_quote_regions(chunk)
+                with self.subTest(chunk=chunk, mark=mark):
+                    for kwargs in ({}, {"quote_analysis": analysis}):
+                        self.assertTrue(validate_segment_quality(chunk, merged, **kwargs)["passed"])
+                        self.assertTrue(validate_segment_quality(chunk, separate, **kwargs)["passed"])
+                        self.assertFalse(validate_segment_quality(chunk, split_inside, **kwargs)["passed"])
+
+    def test_referent_bound_sibling_speaker_evidence(self):
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            for lead, reply, tail, expected in (
+                ("The screen is named “Élodie”. The nurse Élodie herself is here to listen. The next words come from the screen",
+                 "When 「exactly」?", "Élodie asked.", False),
+                ("The screen is named “Élodie”. The nurse Élodie herself is here to speak. The next words come from the nurse",
+                 "When 「exactly」?", "Élodie asked.", True),
+                ("Beside “wait”, a recording in the catalogue played the following question for the archivist to hear",
+                 "When 「exactly」?", "the archivist asked.", False),
+                ("Beside “wait”, the archivist put down the catalogue and asked me the following question",
+                 "When 「exactly」?", "the archivist asked.", True),
+                ("The comic depicts the school nurse beside “ready”. The ward nurse leaned closer and turned to me",
+                 "When 「exactly」?", "the ward nurse asked.", True),
+                ("The ward nurse left the comic open beside “ready”. The comic depicts the school nurse with the following question in a bubble",
+                 "When 「exactly」?", "the school nurse asked.", False),
+                ("The card is labelled Léonie Tremblay. Listen to Léonie Dubois beside “wait”",
+                 "Did you take 「this」?", "Léonie Dubois asked.", True),
+                ("The nurse élodie herself has already left. Read the screen named “élodie”",
+                 "Did you take 「this」?", "élodie asked.", False),
+                ("Consult the tour guide, a curator who heard “wait”",
+                 "Did you take 「this」?", "the tour guide asked.", True),
+                ("The tour guide is a leaflet with questions beside “wait”",
+                 "Did you take 「this」?", "the tour guide asked.", False),
+                ("Look beside “wait”", "Why 「now」?", "asked the nurse and the usher.", True),
+                ("Look beside “wait”", "Why 「now」?", "asked the nurse and the placard.", False),
+                ("Look beside “wait”", "Why 「now」?", "a pair of ushers asked.", True),
+                ("Look beside “wait”", "Why 「now」?", "a pair of placards asked.", False),
+                # Eponymous sign named after distant nurse vs live person & active wall painting
+                ("The sign is named “dénis” after the nurse, who is miles away. Read the question printed on the sign",
+                 "Did you take 「this」?", "dénis asked.", False),
+                ("The plaque is titled “léonie” after the baker léonie, who lives abroad. Read the warning carved on the plaque",
+                 "Did you take 「this」?", "léonie asked.", False),
+                ("The sign is named “dénis” after the nurse. The nurse dénis himself is here and wants to ask you something",
+                 "Did you take 「this」?", "dénis asked.", True),
+                ("Look for the nurse dénis himself beside the card bearing the word “dénis”",
+                 "Did you take 「this」?", "dénis asked.", True),
+                ("If dénis painted on the wall again, tell him that “wait” means the mural is unfinished",
+                 "Did you take 「this」?", "dénis asked.", True),
+                ("Look at the letters dénis painted on the wall to mean “wait”",
+                 "Did you take 「this」?", "dénis asked.", False),
+                ("If dénis printed on the wall again, remind him that “wait” means stay here",
+                 "Did you take 「this」?", "dénis asked.", True),
+                ("The letters “wait” tell you to read the word dénis printed on the wall",
+                 "Did you take 「this」?", "dénis asked.", False),
+                ("In this legend the placard is labelled écriteau, which means “sign”",
+                 "Take 「this」…", "écriteau said.", False),
+                # Explicit booklet outweighs museum/tour guide wording vs live person
+                ("Read the museum guide, a printed booklet whose next line bears the question after “wait”",
+                 "Did you take 「this」?", "the museum guide asked.", False),
+                ("Read the tour guide, a pocket pamphlet whose second page prints the prompt after “wait”",
+                 "Did you take 「this」?", "the tour guide asked.", False),
+                ("Consult the museum guide; it is a folded brochure listing questions after “wait”",
+                 "Did you take 「this」?", "the museum guide asked.", False),
+                ("Listen to the museum guide. She has a question after “wait”",
+                 "Did you take 「this」?", "the museum guide asked.", True),
+                ("The museum guide nodded and turned toward us after “wait”",
+                 "Did you take 「this」?", "the museum guide asked.", True),
+                ("Our live guide says “wait”, so close the doors",
+                 "Did you take 「this」?", "the guide asked.", True),
+                ("The audio guide is muted, so read the caption that follows “wait”",
+                 "Did you take 「this」?", "the guide asked.", False),
+                # Long-NP comic/mural depiction vs live nurse painted blue for a parade
+                ("The comic depicts the three tall young apprentices, each drawn with a speech bubble after “wait”",
+                 "Did you take 「this」?", "the apprentices asked.", False),
+                ("The mural portrays the four tired young carpenters, each sketched with a word balloon after “wait”",
+                 "Did you take 「this」?", "the carpenters asked.", False),
+                ("Read the caption above the three tall older midwives after “wait”",
+                 "Did you take 「this」?", "the midwives asked.", False),
+                ("The nurse was painted blue for the parade, then walked up to me to ask a question after “wait”",
+                 "Did you take 「this」?", "the nurse asked.", True),
+                ("The nurse was painted onto a board with a speech bubble. Read the question after “wait”",
+                 "Did you take 「this」?", "the nurse asked.", False),
+                ("The portrait of the nurse fell off the wall. The nurse caught it in front of me and asked me a question",
+                 "Did you take 「this」?", "the nurse asked.", True),
+                ("The portrait of the nurse has a speech bubble. Read its printed question after “wait”",
+                 "Did you take 「this」?", "the nurse asked.", False),
+                ("The comic shows an illustrated nurse beside “wait”, while the attending nurse checks the tray",
+                 "Did you take 「this」?", "the attending nurse asked.", True),
+                # Digit numerals & pre-determiner quantifiers vs printed/zero/illustrated negatives
+                ("The notice says “wait”, so close the doors", "Did you take 「this」?", "the 2 apprentices asked.", True),
+                ("The notice says “wait”, so close the doors", "Did you take 「this」?", "2 apprentices asked.", True),
+                ("The notice says “wait”, so close the doors", "Did you take 「this」?", "both the apprentices asked.", True),
+                ("The notice says “wait”, so close the doors", "Did you take 「this」?", "both of the apprentices asked.", True),
+                ("The notice says “wait”, so close the doors", "Did you take 「this」?", "all the clerks asked.", True),
+                ("The notice says “wait”, so close the doors", "Did you take 「this」?", "the 2 crosswords asked.", False),
+                ("The notice says “wait”, so close the doors", "Did you take 「this」?", "both the crosswords asked.", False),
+                ("The notice says “wait”, so close the doors", "Did you take 「this」?", "the 0 apprentices asked.", False),
+                ("The notice says “wait”, so close the doors", "Did you take 「this」?", "the 2 illustrated apprentices asked.", False),
+                ("The notice says “wait”, so close the doors", "Did you take 「this」?", "both illustrated apprentices asked.", False),
+                # Clipped inline guillemet must abstain
+                ("If the notice says “wait”, close the doors", "Take «this…", "", False),
+            ):
+                tail_str = f" {tail}" if tail else ""
+                chunk = f"{outer}{lead}{close} {inner}{reply}{end}{tail_str}"
+                spoken = [{"type": "SPOKEN", "text": lead}, {"type": "SPOKEN", "text": reply}]
+                if tail:
+                    spoken.append({"type": "NARRATOR", "text": tail})
+                analysis = analyze_outer_quote_regions(chunk)
+                with self.subTest(chunk=chunk):
+                    self.assertEqual(not expected, bool(analysis.get("unresolved_single_boundary")))
+                    for kwargs in ({}, {"quote_analysis": analysis}):
+                        self.assertEqual(expected, validate_segment_quality(chunk, spoken, **kwargs)["passed"])
+
+    def test_scoped_quote_source_playback_and_compound_roles(self):
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            for lead, reply, tail, expected in (
+                ("The earpiece is called “Maëlle”. The interpreter Maëlle is here as a listener. The following question comes from the small silver earpiece behind the desk. Maëlle stops to listen",
+                 "Where 「exactly」?", "Maëlle asked.", False),
+                ("The monitor is named “Salomé”. The following question comes from the wall monitor. Salomé switches it off and asks her own question instead",
+                 "Where 「exactly」?", "Salomé asked.", True),
+                ("The recorder marked “ready” cannot replay the following question. The usher will ask it live",
+                 "Where 「exactly」?", "the usher asked.", True),
+                ("The usher waits beside the sign marked “ready”. The recorder, which is not wired to the intercom, will replay the following question through the earpiece",
+                 "Where 「exactly」?", "the usher asked.", False),
+                ("The clerk stood beside the console marked “ready”. The console will broadcast the following prerecorded question over the intercom",
+                 "Where 「exactly」?", "the clerk asked.", False),
+                ("The clerk stood beside the console marked “ready”. The clerk will broadcast the following question over the intercom, live from the studio",
+                 "Where 「exactly」?", "the clerk asked.", True),
+                ("The interpreter waits beside the sign marked “ready”. The recorder will not only play the following question but also repeat it a moment later",
+                 "Where 「exactly」?", "the interpreter asked.", False),
+                ("The poster depicts the north wing night shift guard beside “ready”. The south wing night shift guard stepped toward me to ask a question",
+                 "Where 「exactly」?", "the south wing night shift guard asked.", True),
+                ("The south wing night shift guard hung the poster marked “ready”. The poster depicts the north wing night shift guard with the following question in a bubble",
+                 "Where 「exactly」?", "the north wing night shift guard asked.", False),
+                ("The mural beside “ready” depicts the east gate guard. In the mural the east gate guard stepped closer to ask me the following question",
+                 "Where 「exactly」?", "the east gate guard asked.", False),
+                # Family 1: whole governing source phrase, pure listener preservation,
+                # live-speaker override, and no paragraph-wide matching.
+                ("The screen marked “Inès” is the blue one. The nurse Inès herself is here. The next question comes from the blue screen",
+                 "Where 「exactly」?", "Inès asked.", False),
+                ("The screen marked “Inès” is the blue one. The nurse Inès herself is here. The next question comes from the nurse by the blue screen",
+                 "Where 「exactly」?", "Inès asked.", True),
+                ("The screen is named “Inès”. The nurse Inès herself is here to listen. The following question comes from the screen. Inès leans in to listen",
+                 "Where 「exactly」?", "Inès asked.", False),
+                ("The screen is named “Inès”. The previous question came from the screen. The nurse Inès herself is here and leans in to ask the next question",
+                 "Where 「exactly」?", "Inès asked.", True),
+                ("The screen is named “Inès”. The nurse Inès herself is here. The following question comes from the screen. Instead, Inès steps in to ask her own question",
+                 "Where 「exactly」?", "Inès asked.", True),
+                ("The monitor marked “Chloé” is the grey one. The first question came from the grey monitor. The hall went quiet. The clerk Chloé herself stepped forward",
+                 "Where 「exactly」?", "Chloé asked.", True),
+                # Family 2: active/infinitival/paraphrased playback vs live capture and unrelated device.
+                ("The clerk has come to listen beside the recorder marked “ready”. The recorder will play the following question for the clerk to hear",
+                 "Where 「exactly」?", "the clerk asked.", False),
+                ("The clerk came in beside the recorder marked “ready”. The recorder is running to capture the following question the clerk will ask",
+                 "Where 「exactly」?", "the clerk asked.", True),
+                ("The clerk stood beside the recorder marked “ready”. The recorder captures the clerk’s live question",
+                 "Where 「exactly」?", "the clerk asked.", True),
+                ("The usher waited beside the intercom marked “ready”. The intercom will broadcast the next prompt for the usher to hear",
+                 "Where 「exactly」?", "the usher asked.", False),
+                ("The curator stood beside the dictaphone marked “ready”. The curator waits for the dictaphone to replay the following question",
+                 "Where 「exactly」?", "the curator asked.", False),
+                ("The dictaphone on the shelf marked “ready” will play a chime. The curator turned toward me to ask the following question",
+                 "Where 「exactly」?", "the curator asked.", True),
+                ("The clerk stood beside the blue screen marked “ready”. The blue screen shows the following question for the clerk",
+                 "Where 「exactly」?", "the clerk asked.", False),
+                # Family 3: complete distinguishing role phrase with shared trailing modifiers,
+                # same-role negatives, ambiguity, and distinct full personal names.
+                ("The poster depicts the night shift porter beside “ready”. The day shift porter stepped closer and turned to ask me a question",
+                 "Where 「exactly」?", "the day shift porter asked.", True),
+                ("The day shift porter put up the poster marked “ready”. The poster depicts the night shift porter with the following question in a bubble",
+                 "Where 「exactly」?", "the night shift porter asked.", False),
+                ("The mural portrays the east wing guard beside “ready”. The west wing guard stepped closer and turned to ask me a question",
+                 "Where 「exactly」?", "the west wing guard asked.", True),
+                ("The west wing guard hung the mural marked “ready”. The mural portrays the east wing guard with the following question in a balloon",
+                 "Where 「exactly」?", "the east wing guard asked.", False),
+                ("Look at the east wing guard’s speech bubble beside “ready”. The west wing guard stepped closer and turned to ask me a question",
+                 "Where 「exactly」?", "the west wing guard asked.", True),
+                ("The west wing guard looked at the panel marked “ready”. Read the east wing guard’s speech bubble",
+                 "Where 「exactly」?", "the east wing guard asked.", False),
+                ("The poster depicts the east wing guard beside “ready”. The west wing guard stood quietly by the door",
+                 "Where 「exactly」?", "the guard asked.", False),
+                ("The screen is named “Inès Moreau”. The nurse Inès Laurent herself is here beside the blue screen after “ready”",
+                 "Where 「exactly」?", "Inès Laurent asked.", True),
+            ):
+                chunk = f"{outer}{lead}{close} {inner}{reply}{end} {tail}"
+                spoken = [{"type": "SPOKEN", "text": lead},
+                          {"type": "SPOKEN", "text": reply},
+                          {"type": "NARRATOR", "text": tail}]
+                analysis = analyze_outer_quote_regions(chunk)
+                with self.subTest(chunk=chunk):
+                    self.assertEqual(not expected, bool(analysis.get("unresolved_single_boundary")))
+                    for kwargs in ({}, {"quote_analysis": analysis}):
+                        self.assertEqual(expected, validate_segment_quality(chunk, spoken, **kwargs)["passed"])
+
+    def test_playback_source_persistence_across_listener_continuations(self):
+        """Pin playback source persistence across consecutive listener-only clauses."""
+        from types import SimpleNamespace
+        import generate_script
+        params = generate_script.LLMGenParams(structured_output="off")
+        luc = "The display is called “Luc”. The docent Luc is here. "
+        plaque = "The plaque reads “ready”. The docent Luc is here. "
+        ines = "The screen marked “Inès” is the blue one. The nurse Inès herself is here. "
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            for lead, reply, tail, expected in (
+                # Consecutive listener-only continuations (sentences, coordination, semicolons, appositive display)
+                (luc + "The following question comes from the display. Luc leans closer to listen. The visitor also waits",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (luc + "The following question comes from the display. Luc leans closer to listen.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (luc + "The following question comes from the display. Luc leans closer to listen. The visitor also waits. The clerk watches quietly.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (luc + "The following question comes from the display, while Luc leans closer to listen and the visitor watches. The clerk also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (luc + "The following question comes from the display; Luc leans closer to listen; the visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (luc + "The following question comes from the display Luc. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                # Intentional later live speech & no global paragraph lookback
+                (luc + "The following question comes from the display. Luc leans closer to listen. The visitor also waits. Then Luc steps in to ask his own question.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                (luc + "The following question comes from the display. Luc interrupts and asks his own question instead. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                (luc + "The following question comes from the display. Luc leans closer to listen, and then Luc speaks up instead.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                # Unreassigned media binding inside the adopted span persists across unrelated actions.
+                (luc + "The following question comes from the display. The hall went quiet and the docent Luc stepped forward. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                # Changed question / source
+                (luc + "The previous question came from the display. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                (luc + "The following question comes from the display. Actually, the next question comes from the docent Luc. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                (luc + "The following question comes from the display, but the next question comes from the docent Luc. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                (luc + "The recorded question comes from the display, and the next question comes from the docent Luc. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                (luc + "The following question comes from the display. Luc leans closer to listen, and the next question comes from the docent Luc.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                (luc + "The first question came from the docent Luc, but the next question comes from the display. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                # Negation (direct, contrast, concessive)
+                (luc + "The following question does not come from the display. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                (luc + "The display will not play the following question. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                (luc + "The following question comes from the display, but the display is muted. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                (luc + "The following question comes from the docent Luc, not the display. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                (luc + "The following question comes from the display, not the docent Luc. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (luc + "The following question comes not from the docent Luc, but from the display. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (luc + "The following question comes not from the display, but from the docent Luc. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                (luc + "Although the intercom is not wired, the display will play the following question. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                # Separate listener and speaker
+                (luc + "The following question comes from the docent Luc. The visitor leans closer to listen. The clerk also waits.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                (luc + "The following question comes from the docent Luc. The visitor leans closer to listen. The clerk also waits.",
+                 "Whose 「exactly」?", "the visitor asked.", False),
+                (luc + "The following question comes from the usher. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "the usher asked.", True),
+                (luc + "The following question comes from the usher. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (plaque + "The usher will ask the following question. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "the usher asked.", True),
+                (plaque + "The usher will ask the following question. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (ines + "The next question comes from the nurse by the blue screen. The visitor leans closer to listen. The clerk also waits.",
+                 "Where 「exactly」?", "Inès asked.", True),
+                # Multiple or unresolved sources
+                (luc + "The following question comes from the docent Luc or the display. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (luc + "The following question comes from the display or the docent Luc. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (luc + "The following question comes from either the docent Luc or the usher. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (luc + "The following question comes from the docent Luc and the display. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (luc + "Either the docent Luc or the display will ask the following question. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (luc + "The following question comes from Luc. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (plaque + "The following question comes from Luc. The visitor leans closer to listen. The clerk also waits.",
+                 "Whose 「exactly」?", "Luc asked.", True),
+                (luc + "The following question comes from somewhere in the gallery. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (luc + "The following question comes from an unknown source. Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+                (luc + "Does the following question come from the display? Luc leans closer to listen. The visitor also waits.",
+                 "Whose 「exactly」?", "Luc asked.", False),
+            ):
+                chunk = f"{outer}{lead}{close} {inner}{reply}{end} {tail}"
+                spoken = [{"type": "SPOKEN", "text": lead},
+                          {"type": "SPOKEN", "text": reply},
+                          {"type": "NARRATOR", "text": tail}]
+                narrator = [{"type": "SPOKEN", "text": lead},
+                            {"type": "NARRATOR", "text": f"{inner}{reply}{end} {tail}"}]
+                analysis = analyze_outer_quote_regions(chunk)
+                with self.subTest(chunk=chunk):
+                    self.assertEqual(not expected, bool(analysis.get("unresolved_single_boundary")))
+                    for kwargs in ({}, {"quote_analysis": analysis}):
+                        self.assertEqual(expected, validate_segment_quality(chunk, spoken, **kwargs)["passed"])
+                        self.assertFalse(validate_segment_quality(chunk, narrator, **kwargs)["passed"])
+                    self.assertEqual(
+                        expected,
+                        tp.validate_segment_for_params(chunk, spoken, params, quote_analysis=analysis)["passed"],
+                    )
+                    self.assertFalse(
+                        tp.validate_segment_for_params(chunk, narrator, params, quote_analysis=analysis)["passed"],
+                    )
+                    payload = json.dumps(spoken, ensure_ascii=False)
+                    client = SimpleNamespace(
+                        chat=SimpleNamespace(
+                            completions=SimpleNamespace(
+                                create=lambda **_kw: SimpleNamespace(
+                                    choices=[SimpleNamespace(
+                                        message=SimpleNamespace(content=payload),
+                                        finish_reason="stop",
+                                    )],
+                                    usage=None,
+                                )
+                            )
+                        )
+                    )
+                    native_rows = tp.segment_chunk(client, "mock-model", chunk, params, max_retries=0)
+                    self.assertEqual(spoken if expected else [], native_rows)
+
+            # Local-reader split/merged narration controls stay preserved
+            for target_role, trailing, expected in (
+                ("local reader", ("The remote reader was at home.", "The local reader stood right beside her."), True),
+                ("remote reader", ("The remote reader was at home.", "Another reader stood right beside her."), False),
+            ):
+                report = f"the guide said, holding up {inner}Pass «B»{end} to the {target_role}{close}s attention."
+                remainder = " ".join(trailing)
+                chunk = f"{outer}Yes{close} {report} {remainder}"
+                split = [{"type": "SPOKEN", "text": "Yes"}, {"type": "NARRATOR", "text": report}] + [
+                    {"type": "NARRATOR", "text": part} for part in trailing
+                ]
+                merged = [{"type": "SPOKEN", "text": "Yes"}, {"type": "NARRATOR", "text": f"{report} {remainder}"}]
+                analysis = analyze_outer_quote_regions(chunk)
+                with self.subTest(local_reader=chunk):
+                    for rows in (split, merged):
+                        for kwargs in ({}, {"quote_analysis": analysis}):
+                            self.assertEqual(expected, validate_segment_quality(chunk, rows, **kwargs)["passed"])
+                        self.assertEqual(
+                            expected,
+                            tp.validate_segment_for_params(chunk, rows, params, quote_analysis=analysis)["passed"],
+                        )
+
+    def test_playback_source_appositives_interrogatives_delivery_and_negation(self):
+        """Pin premodified/postposed appositives, end-of-span interrogatives, delivery, relatives, ordinals, and observer negation."""
+        from types import SimpleNamespace
+        import generate_script
+        params = generate_script.LLMGenParams(structured_output="off")
+        disp = "The display is called “Ari”. The docent Ari is here. "
+        intercom = "The hallway intercom is called “Ari”. The keeper Ari is here. "
+        watchmaker = "The hallway intercom is called “Ari”. The watchmaker Ari is here. "
+        notice = "The notice reads “closed”. The keeper Ari is here. "
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            for lead, reply, tail, expected in (
+                # Premodified roles (known + open-class) vs wrong person / non-live / device / unresolved
+                (disp + "The next question comes from the young docent Ari. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", True),
+                (disp + "The next question comes from the young docent Niko. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", False),
+                (disp + "The next question comes from the tall young docent Ari. The visitor listens.",
+                 "When 「exactly」?", "the docent asked.", True),
+                (disp + "The next question comes from the painted docent Ari. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", False),
+                (watchmaker + "The next question comes from the young watchmaker Ari herself. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", True),
+                (watchmaker + "The next question comes from the young widget Ari. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", False),
+                (disp + "The next question comes from the small silver display Ari. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", False),
+                # Postposed appositives vs same-name device / non-live / wrong person / comma splice
+                (disp + "The next question comes from Ari, the docent. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", True),
+                (disp + "The next question comes from Ari, the display. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", False),
+                (disp + "The next question comes from Ari, the young docent.",
+                 "When 「exactly」?", "the docent asked.", True),
+                (intercom + "The next question comes from Ari, the intercom. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", False),
+                (disp + "The next question comes from Niko, the docent. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", False),
+                (disp + "The next question comes from Ari, the visitor listens.",
+                 "When 「exactly」?", "Ari asked.", False),
+                # Terminal interrogatives and immediate vs listener-delayed delivery consistency
+                (disp + "The next question comes from the docent Ari.",
+                 "When 「exactly」?", "Ari asked.", True),
+                (disp + "Does the next question come from the docent Ari?",
+                 "When 「exactly」?", "Ari asked.", False),
+                (disp + "Does the next question come from the docent Ari? The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", False),
+                (disp + "The docent Ari will deliver the following question.",
+                 "When 「exactly」?", "Ari asked.", True),
+                (disp + "The docent Niko will deliver the following question.",
+                 "When 「exactly」?", "Ari asked.", False),
+                (disp + "The docent Niko will deliver the following question. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", False),
+                # Passive delivery, intransitive playback, relative complements, and ordinal questions
+                (intercom + "The following question will be delivered by the keeper Ari. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", True),
+                (intercom + "The following question will be delivered by the intercom. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", False),
+                (intercom + "The following question is playing from the intercom. Ari is reading silently nearby.",
+                 "When 「exactly」?", "Ari asked.", False),
+                (disp + "The visitor stands beside the docent Ari, from whom the following question will be heard. The cook waits.",
+                 "When 「exactly」?", "Ari asked.", True),
+                (intercom + "The keeper Ari stands beside the intercom, from which the following question will be heard. The cook waits.",
+                 "When 「exactly」?", "Ari asked.", False),
+                (disp + "The docent Ari stands beside the display, which will play the following question. The cook waits.",
+                 "When 「exactly」?", "Ari asked.", False),
+                (intercom + "The intercom posed the first question. The second question comes from the keeper Ari. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", True),
+                (intercom + "Ari asked the first question. The second question comes from the intercom. The visitor listens.",
+                 "When 「exactly」?", "Ari asked.", False),
+                # Observer-only negation vs source/device/refusal negation and named intercom eponym
+                (intercom + "The next question will come from the intercom. Ari does not look up. The cook waits.",
+                 "When 「exactly」?", "Ari asked.", False),
+                (intercom + "The next question will not come from the intercom. Ari does not look up. The cook waits.",
+                 "When 「exactly」?", "Ari asked.", True),
+                (intercom + "The next question will come from the intercom. Ari refuses to wait. The cook listens.",
+                 "When 「exactly」?", "Ari asked.", True),
+                (intercom + "The next question comes from Ari. The cook listens and waits.",
+                 "When 「exactly」?", "Ari asked.", False),
+                (notice + "The next question comes from Ari. The cook listens and waits.",
+                 "When 「exactly」?", "Ari asked.", True),
+            ):
+                chunk = f"{outer}{lead}{close} {inner}{reply}{end} {tail}"
+                spoken = [{"type": "SPOKEN", "text": lead},
+                          {"type": "SPOKEN", "text": reply},
+                          {"type": "NARRATOR", "text": tail}]
+                narrator = [{"type": "SPOKEN", "text": lead},
+                            {"type": "NARRATOR", "text": f"{inner}{reply}{end} {tail}"}]
+                analysis = analyze_outer_quote_regions(chunk)
+                with self.subTest(chunk=chunk):
+                    self.assertEqual(not expected, bool(analysis.get("unresolved_single_boundary")))
+                    for kwargs in ({}, {"quote_analysis": analysis}):
+                        self.assertEqual(expected, validate_segment_quality(chunk, spoken, **kwargs)["passed"])
+                        self.assertFalse(validate_segment_quality(chunk, narrator, **kwargs)["passed"])
+                    self.assertEqual(
+                        expected,
+                        tp.validate_segment_for_params(chunk, spoken, params, quote_analysis=analysis)["passed"],
+                    )
+                    self.assertFalse(
+                        tp.validate_segment_for_params(chunk, narrator, params, quote_analysis=analysis)["passed"],
+                    )
+                    payload = json.dumps(spoken, ensure_ascii=False)
+                    client = SimpleNamespace(
+                        chat=SimpleNamespace(
+                            completions=SimpleNamespace(
+                                create=lambda **_kw: SimpleNamespace(
+                                    choices=[SimpleNamespace(
+                                        message=SimpleNamespace(content=payload),
+                                        finish_reason="stop",
+                                    )],
+                                    usage=None,
+                                )
+                            )
+                        )
+                    )
+                    native_rows = tp.segment_chunk(client, "mock-model", chunk, params, max_retries=0)
+                    self.assertEqual(spoken if expected else [], native_rows)
+
+    def test_playback_governed_role_head_uncertainty_and_device_delivery(self):
+        """Pin governed role heads, modal/interrogative uncertainty, and device/voice/ordinal delivery."""
+        from types import SimpleNamespace
+        import generate_script
+        params = generate_script.LLMGenParams(structured_output="off")
+        mara = "The wall intercom is nicknamed “Mara”. The night usher Mara stood by it. "
+        claire = "The hallway intercom is called “Claire”. The relief nurse Claire is here. "
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            for lead, reply, tail, expected in (
+                # Governed role head vs depiction/device head (space, appositive, and U+2028)
+                (mara + "The next question comes from the relief usher Mara. The guest waits.",
+                 "Where 「now」?", "Mara asked.", True),
+                (mara + "The next question comes from the sculpted relief. The guest waits.",
+                 "Where 「now」?", "Mara asked.", False),
+                (mara + "The next question comes from Mara, a relief usher, while the guest adjusts his coat.",
+                 "Where 「now」?", "Mara asked.", True),
+                (mara + "The next question comes from Mara, a carved relief, while the guest adjusts his coat.",
+                 "Where 「now」?", "Mara asked.", False),
+                (mara + "The relief usher Mara will ask the following question.\u2028The guest listened.",
+                 "Where 「now」?", "Mara asked.", True),
+                (mara + "The wall relief Mara will ask the following question.\u2028The guest listened.",
+                 "Where 「now」?", "Mara asked.", False),
+                (mara + "The next question comes from the portrait painter Mara. The guest waits.",
+                 "Where 「now」?", "Mara asked.", True),
+                (mara + "The next question comes from the painted painter Mara. The guest waits.",
+                 "Where 「now」?", "Mara asked.", False),
+                (mara + "The next question comes from the booth attendant Mara. The guest waits.",
+                 "Where 「now」?", "Mara asked.", True),
+                (mara + "The next question comes from the booth speaker Mara. The guest waits.",
+                 "Where 「now」?", "Mara asked.", False),
+                (mara + "The next question comes from Mara, the relief usher greets the guest.",
+                 "Where 「now」?", "Mara asked.", False),
+                # Modal / interrogative uncertainty carried through listener action vs live override
+                (claire + "The guest confirmed that the following question will be delivered by the relief nurse Claire. The guest listens.",
+                 "Where 「now」?", "Claire asked.", True),
+                (claire + "The guest wondered whether the following question would be delivered by the relief nurse Claire. The guest listens.",
+                 "Where 「now」?", "Claire asked.", False),
+                (claire + "The guest knows that the relief nurse Claire will voice the following question. The guest waits.",
+                 "Where 「now」?", "Claire asked.", True),
+                (claire + "The guest wonders whether the relief nurse Claire will voice the following question. The guest waits.",
+                 "Where 「now」?", "Claire asked.", False),
+                (claire + "The guest wonders whether the following question will come from the relief nurse Claire. Then the relief nurse Claire speaks up and asks her own question.",
+                 "Where 「now」?", "Claire asked.", True),
+                (claire + "The guest wonders whether the following question will come from the relief nurse Claire. The next question comes from the relief nurse Claire.",
+                 "Where 「now」?", "Claire asked.", True),
+                (claire + "The guest asks if the following question will come from the relief nurse Claire. The guest waits.",
+                 "Where 「now」?", "Claire asked.", False),
+                (claire + "The relief nurse Claire might deliver the following question. The guest listens.",
+                 "Where 「now」?", "Claire asked.", False),
+                (claire + "Perhaps the following question comes from the relief nurse Claire. The guest listens.",
+                 "Where 「now」?", "Claire asked.", False),
+                # Explicit device delivery: same-name voice, scheduled is-to-be, relative, elliptic ordinal, concession
+                (claire + "The relief nurse Claire will voice the following question. The guest waits.",
+                 "Where 「now」?", "Claire asked.", True),
+                (claire + "The lobby intercom Claire will voice the following question. The guest waits.",
+                 "Where 「now」?", "Claire asked.", False),
+                (claire + "The forthcoming question is to be voiced by the relief nurse Claire. The guest waits.",
+                 "Where 「now」?", "Claire asked.", True),
+                (claire + "The forthcoming question is to be voiced by the hallway intercom. The guest waits.",
+                 "Where 「now」?", "Claire asked.", False),
+                (claire + "The intercom posed the first three questions. The fourth is to be delivered by the relief nurse Claire.",
+                 "Where 「now」?", "Claire asked.", True),
+                (claire + "The relief nurse Claire posed the first three questions. The fourth is to be delivered by the intercom.",
+                 "Where 「now」?", "Claire asked.", False),
+                (claire + "The intercom asked two questions. The third will be read aloud by the relief nurse Claire. The guest waits.",
+                 "Where 「now」?", "Claire asked.", True),
+                (claire + "The relief nurse Claire asked two questions. The third will be read aloud by the intercom. The guest waits.",
+                 "Where 「now」?", "Claire asked.", False),
+                (claire + "The guest faces the relief nurse Claire, who is to voice the next question. The guest waits.",
+                 "Where 「now」?", "Claire asked.", True),
+                (claire + "The relief nurse Claire faces the intercom, which is to voice the next question. The guest waits.",
+                 "Where 「now」?", "Claire asked.", False),
+                (claire + "The following question will come from the intercom, although the relief nurse Claire asked me for a glass of water.",
+                 "Where 「now」?", "Claire asked.", False),
+                (claire + "The following question will come from the intercom, although the relief nurse Claire interrupts and asks her own question.",
+                 "Where 「now」?", "Claire asked.", True),
+            ):
+                chunk = f"{outer}{lead}{close} {inner}{reply}{end} {tail}"
+                spoken = [{"type": "SPOKEN", "text": lead},
+                          {"type": "SPOKEN", "text": reply},
+                          {"type": "NARRATOR", "text": tail}]
+                narrator = [{"type": "SPOKEN", "text": lead},
+                            {"type": "NARRATOR", "text": f"{inner}{reply}{end} {tail}"}]
+                analysis = analyze_outer_quote_regions(chunk)
+                with self.subTest(chunk=chunk):
+                    self.assertEqual(not expected, bool(analysis.get("unresolved_single_boundary")))
+                    for kwargs in ({}, {"quote_analysis": analysis}):
+                        self.assertEqual(expected, validate_segment_quality(chunk, spoken, **kwargs)["passed"])
+                        self.assertFalse(validate_segment_quality(chunk, narrator, **kwargs)["passed"])
+                    self.assertEqual(
+                        expected,
+                        tp.validate_segment_for_params(chunk, spoken, params, quote_analysis=analysis)["passed"],
+                    )
+                    self.assertFalse(
+                        tp.validate_segment_for_params(chunk, narrator, params, quote_analysis=analysis)["passed"],
+                    )
+                    payload = json.dumps(spoken, ensure_ascii=False)
+                    client = SimpleNamespace(
+                        chat=SimpleNamespace(
+                            completions=SimpleNamespace(
+                                create=lambda **_kw: SimpleNamespace(
+                                    choices=[SimpleNamespace(
+                                        message=SimpleNamespace(content=payload),
+                                        finish_reason="stop",
+                                    )],
+                                    usage=None,
+                                )
+                            )
+                        )
+                    )
+                    native_rows = tp.segment_chunk(client, "mock-model", chunk, params, max_retries=0)
+                    self.assertEqual(spoken if expected else [], native_rows)
+
+    def test_playback_source_persistence_adjuncts_greetings_cutin_and_scene_reset(self):
+        """Pin span-local persistence across actions/greetings, whether-adjuncts, cut-in binding, and scene resets."""
+        from types import SimpleNamespace
+        import generate_script
+        params = generate_script.LLMGenParams(structured_output="off")
+        nadia = "The hall console is nicknamed “Nadia”. The shift clerk Nadia stood beside it. "
+        iris = "The hall receiver is nicknamed “Iris”. The relief nurse Iris stood beside it. "
+        zoe = "The answering machine is nicknamed “Zoë”. The night usher Zoë stood by it. "
+        ines = "The intercom is called “Inès”. The relief nurse Inès is here. "
+        renee = "The intercom is nicknamed “Renée”. The night usher Renée stood beside it. "
+
+        def assert_paths(chunk, spoken, narrator, expected):
+            analysis = analyze_outer_quote_regions(chunk)
+            with self.subTest(chunk=chunk):
+                self.assertEqual(not expected, bool(analysis.get("unresolved_single_boundary")))
+                for kwargs in ({}, {"quote_analysis": analysis}):
+                    self.assertEqual(expected, validate_segment_quality(chunk, spoken, **kwargs)["passed"])
+                    self.assertFalse(validate_segment_quality(chunk, narrator, **kwargs)["passed"])
+                self.assertEqual(
+                    expected,
+                    tp.validate_segment_for_params(chunk, spoken, params, quote_analysis=analysis)["passed"],
+                )
+                self.assertFalse(
+                    tp.validate_segment_for_params(chunk, narrator, params, quote_analysis=analysis)["passed"],
+                )
+                payload = json.dumps(spoken, ensure_ascii=False)
+                client = SimpleNamespace(
+                    chat=SimpleNamespace(
+                        completions=SimpleNamespace(
+                            create=lambda **_kw: SimpleNamespace(
+                                choices=[SimpleNamespace(
+                                    message=SimpleNamespace(content=payload),
+                                    finish_reason="stop",
+                                )],
+                                usage=None,
+                            )
+                        )
+                    )
+                )
+                native_rows = tp.segment_chunk(client, "mock-model", chunk, params, max_retries=0)
+                self.assertEqual(spoken if expected else [], native_rows)
+
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            for lead, reply, tail, expected in (
+                # Embedded whether / if / epistemic adverb through comma-delimited adjuncts
+                (iris + "The technician established that, after the announcement, the next question would be voiced by the relief nurse Iris.",
+                 "À midi 「précisément」?", "Iris asked.", True),
+                (iris + "The technician tried to establish whether, after the announcement, the next question would be voiced by the relief nurse Iris.",
+                 "À midi 「précisément」?", "Iris asked.", False),
+                (nadia + "The director confirmed that, after the bell, the shift clerk Nadia would voice the next question.",
+                 "À quelle 「heure」?", "Nadia asked.", True),
+                (nadia + "The director wondered whether, after the bell, the shift clerk Nadia would voice the next question.",
+                 "À quelle 「heure」?", "Nadia asked.", False),
+                (nadia + "The director proved that, after the bell, in the foyer, the next question comes from the shift clerk Nadia.",
+                 "À quelle 「heure」?", "Nadia asked.", True),
+                (nadia + "The director checked whether, after the bell, in the foyer, the next question comes from the shift clerk Nadia.",
+                 "À quelle 「heure」?", "Nadia asked.", False),
+                (nadia + "Clearly, after the bell, the next question comes from the shift clerk Nadia.",
+                 "À quelle 「heure」?", "Nadia asked.", True),
+                (nadia + "Perhaps, after the bell, the next question comes from the shift clerk Nadia.",
+                 "À quelle 「heure」?", "Nadia asked.", False),
+                # Simultaneous unrelated greetings vs real interruption / cancellation
+                (iris + "The relief nurse Iris will ask the next question herself, although the receptionist says hello to a visitor.",
+                 "À midi 「précisément」?", "Iris asked.", True),
+                (iris + "The receiver will play the next question while the relief nurse Iris says hello to an arriving visitor.",
+                 "À midi 「précisément」?", "Iris asked.", False),
+                (nadia + "The hall console starts its question while the shift clerk Nadia interrupts and asks her own question.",
+                 "À quelle 「heure」?", "Nadia asked.", True),
+                (nadia + "The hall console starts its question while the shift clerk Nadia whispers hello to an arriving guest.",
+                 "À quelle 「heure」?", "Nadia asked.", False),
+                (zoe + "The answering machine starts its question. The usher Zoë interrupts it to ask this instead.",
+                 "Where 「exactly」?", "Zoë asked.", True),
+                (zoe + "The answering machine starts its question. The usher Zoë murmurs a greeting without interrupting it.",
+                 "Where 「exactly」?", "Zoë asked.", False),
+                (nadia + "The hall console will play the next question. The shift clerk Nadia unplugs the console.",
+                 "À quelle 「heure」?", "Nadia asked.", True),
+                (nadia + "The hall console will play the next question. The shift clerk Nadia did not unplug the console.",
+                 "À quelle 「heure」?", "Nadia asked.", False),
+                # Persistence across unrelated guest/ambient actions & interrogatives vs genuine reassignment
+                (zoe + "The next question comes from the relief usher Zoë. The guest relaxed.",
+                 "Where 「exactly」?", "Zoë asked.", True),
+                (zoe + "The next question comes from the desk unit Zoë. The guest relaxed.",
+                 "Where 「exactly」?", "Zoë asked.", False),
+                (zoe + "The next question comes from Zoë, our relief usher. The guest relaxed.",
+                 "Where 「exactly」?", "Zoë asked.", True),
+                (zoe + "The next question comes from Zoë, our answering machine. The guest relaxed.",
+                 "Where 「exactly」?", "Zoë asked.", False),
+                (zoe + "The guest faces the relief usher Zoë, who is to voice the next question. The hallway fell quiet.",
+                 "Where 「exactly」?", "Zoë asked.", True),
+                (zoe + "The relief usher Zoë faces the answering machine, which is to voice the next question. The hallway fell quiet.",
+                 "Where 「exactly」?", "Zoë asked.", False),
+                (ines + "The following question will come from the relief nurse Inès. Has the guest settled down?",
+                 "Where 「exactly」?", "Inès asked.", True),
+                (ines + "Will the following question come from the relief nurse Inès? The guest settles down.",
+                 "Where 「exactly」?", "Inès asked.", False),
+                (iris + "The receiver will play the next question. The guest hung up her coat. The relief nurse Iris took over and voiced that question herself.",
+                 "À midi 「précisément」?", "Iris asked.", True),
+                (iris + "The receiver will play the next question. The guest hung up her coat and pushed the empty chair aside.",
+                 "À midi 「précisément」?", "Iris asked.", False),
+                (iris + "The receiver is to voice the next question. Rain ticked on the window. The relief nurse Iris then voiced the next question in person.",
+                 "À midi 「précisément」?", "Iris asked.", True),
+                (iris + "The receiver is to voice the next question. Rain ticked on the window.",
+                 "À midi 「précisément」?", "Iris asked.", False),
+                # Cut-in delivery bound to actor & target utterance vs conflicting tag / unrelated cut-in / device
+                (zoe + "The answering machine chirped, but the relief usher Zoë cut in with the next question.",
+                 "Where 「exactly」?", "Zoë asked.", True),
+                (zoe + "The relief usher Zoë spoke, but Noémie cut in with the next question.",
+                 "Where 「exactly」?", "Zoë asked.", False),
+                (nadia + "While the hall console queued the next question, the shift clerk Nadia cut in and asked that very question.",
+                 "À quelle 「heure」?", "Nadia asked.", True),
+                (nadia + "While the hall console queued the next question, Camille cut in and asked that very question.",
+                 "À quelle 「heure」?", "Nadia asked.", False),
+                (nadia + "The hall console will play the next question. The shift clerk Nadia cut in with the next question.",
+                 "À quelle 「heure」?", "Nadia asked.", True),
+                (nadia + "The hall console will play the next question. The shift clerk Nadia cut in with a laugh.",
+                 "À quelle 「heure」?", "Nadia asked.", False),
+                (nadia + "The next question will now be delivered by the shift clerk Nadia.",
+                 "À quelle 「heure」?", "Nadia asked.", True),
+                (nadia + "The next question will now be delivered by the hall console.",
+                 "À quelle 「heure」?", "Nadia asked.", False),
+            ):
+                chunk = f"{outer}{lead}{close} {inner}{reply}{end} {tail}"
+                spoken = [{"type": "SPOKEN", "text": lead},
+                          {"type": "SPOKEN", "text": reply},
+                          {"type": "NARRATOR", "text": tail}]
+                narrator = [{"type": "SPOKEN", "text": lead},
+                            {"type": "NARRATOR", "text": f"{inner}{reply}{end} {tail}"}]
+                assert_paths(chunk, spoken, narrator, expected)
+
+            # Canonical closed-scene reset controls with and without temporal adverb `now`,
+            # plus a no-source second span confirming no cross-span lookback.
+            transition = "she said.\n\n* * *\n\nThe next morning came."
+            for prior, lead, expected in (
+                ("The intercom will voice the next question.",
+                 renee + "The next question comes from the night usher Renée.", True),
+                ("The night usher Renée will voice the next question.",
+                 renee + "The next question comes from the intercom.", False),
+                ("The intercom will voice the next question.",
+                 renee + "The next question now comes from the night usher Renée.", True),
+                ("The night usher Renée will voice the next question.",
+                 renee + "The next question now comes from the intercom.", False),
+                ("The intercom will voice the next question.",
+                 "The night usher Renée stood beside the hall door.", True),
+            ):
+                reply = "Où est 「Luc」?"
+                tail = "Renée asked."
+                quoted = f"{inner}{reply}{end}"
+                chunk = f"{outer}{prior}{close} {transition}\n\n{outer}{lead}{close} {quoted} {tail}"
+                prefix = [{"type": "SPOKEN", "text": prior},
+                          {"type": "NARRATOR", "text": transition},
+                          {"type": "SPOKEN", "text": lead}]
+                spoken = prefix + [{"type": "SPOKEN", "text": reply},
+                                   {"type": "NARRATOR", "text": tail}]
+                narrator = prefix + [{"type": "NARRATOR", "text": f"{quoted} {tail}"}]
+                assert_paths(chunk, spoken, narrator, expected)
+
+    def test_clause_scoped_concession_same_device_repeat_and_depiction_location(self):
+        from types import SimpleNamespace
+        import generate_script
+        params = generate_script.LLMGenParams(structured_output="off")
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            for lead, reply, tail, expected in (
+                # Finding 1: fronted/causal/coord/trailing concession & unrelated negation
+                # must not hide affirmative playback by another device; negated governing
+                # playback still yields to a live speaker.
+                ("The usher passed the sign marked “wait”. Even though the intercom has no power, the battery recorder will replay the following question",
+                 "When 「precisely」?", "the usher asked.", False),
+                ("The usher passed the sign marked “wait”. The battery recorder will not replay the following question. The usher will ask it herself",
+                 "When 「precisely」?", "the usher asked.", True),
+                ("The nurse saw “go”. Although the intercom is not wired, the recorder will play the following question",
+                 "Where 「exactly」?", "the nurse asked.", False),
+                ("The docent stood beside the plaque marked “ready”. Because the intercom is not connected, the next question comes from the backup player",
+                 "When 「precisely」?", "the docent asked.", False),
+                ("The docent stood beside the plaque marked “ready”. Because the backup player is muted, the next question does not come from the backup player. The docent will ask it herself",
+                 "When 「precisely」?", "the docent asked.", True),
+                ("The clerk waited by the sign marked “ready”. The main radio is not wired, so the desk speaker will broadcast the next prompt",
+                 "When 「precisely」?", "the clerk asked.", False),
+                ("The clerk waited by the sign marked “ready”. The main radio is wired, so the clerk stops the desk speaker from broadcasting the next prompt",
+                 "When 「precisely」?", "the clerk asked.", True),
+                ("The usher stood by the door marked “ready”. The battery recorder will replay the following question, although the intercom is not wired",
+                 "When 「precisely」?", "the usher asked.", False),
+                ("The usher stood by the door marked “ready”. The battery recorder tries to replay the following question, although the usher interrupts and asks her own question",
+                 "When 「precisely」?", "the usher asked.", True),
+                # Finding 2: same-device additive/coordinated repeat stays playback;
+                # a live-subject second conjunct overrides.
+                ("The usher saw “go”. The console not only replays the next prompt but also repeats it",
+                 "Where 「exactly」?", "the usher asked.", False),
+                ("The archivist stood near “ready”. The kiosk broadcasts the following prompt and announces it again",
+                 "When 「precisely」?", "the archivist asked.", False),
+                ("The archivist stood near “ready”. The kiosk broadcasts the following prompt while the archivist asks her own question",
+                 "When 「precisely」?", "the archivist asked.", True),
+                ("The usher stood near “ready”. The terminal not only chimes softly but also replays the next prompt",
+                 "When 「precisely」?", "the usher asked.", False),
+                ("The usher stood near “ready”. The usher not only silences the terminal but also asks the next prompt live",
+                 "When 「precisely」?", "the usher asked.", True),
+                # Finding 3: trailing, post-subject, and mid-predicate depiction locations
+                # bind depicted speech; outside-artwork, object-location, and negated
+                # trailing locations stay live.
+                ("The mural depicts the nurse beside “go”. The nurse stepped forward and asked the next question inside the mural",
+                 "Where 「exactly」?", "the nurse asked.", False),
+                ("The mural depicts the nurse beside “go”. The nurse stepped forward and asked the next question outside the mural",
+                 "Where 「exactly」?", "the nurse asked.", True),
+                ("The mural depicts the curator beside “ready”. The curator inside the mural leaned forward and asked the next question",
+                 "When 「precisely」?", "the curator asked.", False),
+                ("The mural depicts a figure beside “ready”. The curator pointed at the figure inside the mural and asked me a question",
+                 "When 「precisely」?", "the curator asked.", True),
+                ("The comic portrays the apprentice beside “ready”. The apprentice leaned forward in the comic and spoke the next question",
+                 "When 「precisely」?", "the apprentice asked.", False),
+                ("The comic portrays the apprentice beside “ready”. The apprentice stepped past the frame and asked her own question outside the comic, not inside the comic",
+                 "When 「precisely」?", "the apprentice asked.", True),
+                ("The panel marked “wait” depicts the porter. The porter turned and asked the following question from inside the illustration",
+                 "Which 「one」?", "the porter asked.", False),
+                ("The panel marked “wait” depicts the porter. The porter outside the illustration asked me the following question while the porter in the illustration kept smiling",
+                 "Which 「one」?", "the porter asked.", True),
+                ("The panel marked “wait” depicts the porter. The porter inside the illustration asked me the following question while the porter outside the illustration kept smiling",
+                 "Which 「one」?", "the porter asked.", False),
+                ("The conductor noticed a sign marked “wait”. As the old receiver is working, the portable player will not replay the following question, and the conductor will ask it herself",
+                 "Which 「one」?", "the conductor asked.", True),
+                ("The placard reads “stand by”. The player will not replay the following question, and the archivist beside the cartographer will pose it himself",
+                 "Which 「one」?", "the cartographer asked.", False),
+                # Finding 4: depiction in the first conjunct does not suppress a physical
+                # speaker stepping past it in the next conjunct; in-mural/relative stays depicted.
+                ("The mural beside “go” depicts the nurse, but the nurse stepped past it and asked me her own question",
+                 "Where 「exactly」?", "the nurse asked.", True),
+                ("Although the mural beside “ready” depicts the usher, the usher stepped past it to ask me her own question",
+                 "When 「precisely」?", "the usher asked.", True),
+                ("The painting beside “ready” portrays the docent, and inside the painting the docent stepped forward and asked the next question",
+                 "When 「precisely」?", "the docent asked.", False),
+                ("The mural beside “ready” depicts the usher, who stepped forward and asked the next question",
+                 "When 「precisely」?", "the usher asked.", False),
+            ):
+                chunk = f"{outer}{lead}{close} {inner}{reply}{end} {tail}"
+                spoken = [{"type": "SPOKEN", "text": lead},
+                          {"type": "SPOKEN", "text": reply},
+                          {"type": "NARRATOR", "text": tail}]
+                narrator = [{"type": "SPOKEN", "text": lead},
+                            {"type": "NARRATOR", "text": f"{inner}{reply}{end} {tail}"}]
+                analysis = analyze_outer_quote_regions(chunk)
+                with self.subTest(chunk=chunk):
+                    self.assertEqual(not expected, bool(analysis.get("unresolved_single_boundary")))
+                    for kwargs in ({}, {"quote_analysis": analysis}):
+                        self.assertEqual(expected, validate_segment_quality(chunk, spoken, **kwargs)["passed"])
+                        self.assertFalse(validate_segment_quality(chunk, narrator, **kwargs)["passed"])
+                    self.assertEqual(
+                        expected,
+                        tp.validate_segment_for_params(chunk, spoken, params, quote_analysis=analysis)["passed"],
+                    )
+                    self.assertFalse(
+                        tp.validate_segment_for_params(chunk, narrator, params, quote_analysis=analysis)["passed"],
+                    )
+                    payload = json.dumps(spoken, ensure_ascii=False)
+                    client = SimpleNamespace(
+                        chat=SimpleNamespace(
+                            completions=SimpleNamespace(
+                                create=lambda **_kw: SimpleNamespace(
+                                    choices=[SimpleNamespace(
+                                        message=SimpleNamespace(content=payload),
+                                        finish_reason="stop",
+                                    )],
+                                    usage=None,
+                                )
+                            )
+                        )
+                    )
+                    native_rows = tp.segment_chunk(client, "mock-model", chunk, params, max_retries=0)
+                    self.assertEqual(spoken if expected else [], native_rows)
+
+    def test_role_subject_and_predicate_boundaries(self):
+        import pass_quality as pq
+
+        for clause, members, predicate in (
+            ("The clerk and the porter guard the entrance", ("the clerk", "the porter"), "guard the entrance"),
+            ("The clerk and the porter guard old doors", ("the clerk", "the porter"), "guard old doors"),
+            ("The clerk and the porter guard at night", ("the clerk", "the porter"), "guard at night"),
+            ("The clerk and the porter guard inspected doors", ("the clerk", "the porter guard"), "inspected doors"),
+            ("The clerk and the porter guard at night waited", ("the clerk", "the porter guard"), "at night waited"),
+            ("The clerk and the porter guard returned", ("the clerk", "the porter guard"), "returned"),
+            ("The nurse and the coach nurse both patients", ("the nurse", "the coach"), "nurse both patients"),
+            ("At dawn, the student night nurse and the clerk waited", ("the student night nurse", "the clerk"), "waited"),
+            ("At dawn the clerk and the student night porter waited", ("the clerk", "the student night porter"), "waited"),
+            ("In the hall the clerk and the student nurse both returned", ("the clerk", "the student nurse"), "both returned"),
+            ("The clerk and the student nurse each carried parcels", ("the clerk", "the student nurse"), "each carried parcels"),
+            ("The clerk and the student nurse seldom guard the exit", ("the clerk", "the student nurse"), "seldom guard the exit"),
+            ("The clerk and the student nurse guard newly painted doors", ("the clerk", "the student nurse"), "guard newly painted doors"),
+            ("The clerk and the porter guard both", ("the clerk", "the porter"), "guard both"),
+            ("The clerk and the porter guard each of the exits", ("the clerk", "the porter"), "guard each of the exits"),
+            ("The clerk and the porter guard both exits at night", ("the clerk", "the porter"), "guard both exits at night"),
+            ("The clerk and the relief pilot guard both exits facing the street",
+             ("the clerk", "the relief pilot"), "guard both exits facing the street"),
+            ("The clerk and the ferry warden staff both counters reserved for residents",
+             ("the clerk", "the ferry warden"), "staff both counters reserved for residents"),
+            ("The clerk and the quay inspector guard both ramps built by dockworkers",
+             ("the clerk", "the quay inspector"), "guard both ramps built by dockworkers"),
+            ("The clerk and the quay inspector guard both pass close by dockworkers",
+             ("the clerk", "the quay inspector guard"), "both pass close by dockworkers"),
+            ("The clerk and the ferry warden staff both signed in after dawn",
+             ("the clerk", "the ferry warden staff"), "both signed in after dawn"),
+            ("Between the towers the clerk and the harbor scout staff all kiosks overlooking the river",
+             ("the clerk", "the harbor scout"), "staff all kiosks overlooking the river"),
+            ("Beside our pier the clerk and the harbor scout staff each delivered a parcel",
+             ("the clerk", "the harbor scout staff"), "each delivered a parcel"),
+            ("The clerk and the relief pilot regularly move heavy trunks",
+             ("the clerk", "the relief pilot"), "regularly move heavy trunks"),
+            ("A pair of tired porters returned", ("a pair of tired porters",), "returned"),
+        ):
+            with self.subTest(clause=clause):
+                self.assertEqual((members, predicate), pq._get_plural_role_subject(clause))
+
+        self.assertIsNone(pq._get_plural_role_subject("In the hall I saw the nurse and the porter leave"))
+        # Either title can be the antecedent of "they" in "guard both cross paths".
+        # A finite verb with a determiner or an object with a reduced relative
+        # resolves which title the following distinction actually retracts.
+        for title in ("the quay inspector", "the quay inspector guard"):
+            claim = f"The clerk was also {title}"
+            for predicate, equated in (
+                ("both cross paths by the docks", False),
+                ("both cross the bridge", title == "the quay inspector"),
+                ("both crossings built by masons", title == "the quay inspector guard"),
+            ):
+                clause = "The clerk and the quay inspector guard " + predicate
+                with self.subTest(title=title, predicate=predicate):
+                    self.assertEqual(equated, pq._has_role_identity(
+                        [claim, clause, "They were two distinct people"], "the clerk", title))
+        claim = "The ward nurse was also the student nurse"
+        ambiguous = "The ward nurse and the student nurse both guard dogs"
+        distinct = "They were two different people"
+        self.assertFalse(pq._has_role_identity([claim, ambiguous, distinct], "the ward nurse", "the student nurse"))
+        self.assertTrue(pq._has_role_identity([claim, ambiguous, distinct, claim], "the ward nurse", "the student nurse"))
+        for correction, equated in (
+            ("The student nurse wasn’t even the ward nurse", False),
+            ("The student nurse wasn’t even the head nurse", True),
+            ("By noon, the student nurse was no longer the ward nurse", False),
+            ("By noon, the student nurse was no longer the head nurse", True),
+            ("At the winter meeting, the student nurse was no longer the ward nurse", False),
+            ("During the winter recess, the student nurse was no longer the head nurse", True),
+            ("The two nurses were two different people from the start", False),
+            ("The two nurses were two separate people’s attendants", True),
+            ("A pair of porters waited: they were two separate people", True),
+            ("The ward nurse greeted a pair of porters: they were two separate people", False),
+        ):
+            with self.subTest(correction=correction):
+                self.assertEqual(equated, pq._has_role_identity([claim, correction], "the ward nurse", "the student nurse"))
+
+        for title in ("the river pilot", "the river pilot guard", "the station master"):
+            statements = [f"The clerk was also {title}", "The clerk and the river pilot guard cracked crates", distinct]
+            self.assertEqual(title == "the station master", pq._has_role_identity(statements, "the clerk", title))
+
+        denied = [claim, "As of noon, the student nurse was by then no longer the ward nurse"]
+        for latest, equated in (
+            ("At dusk, the student nurse was again the ward nurse", True),
+            ("The ward nurse is once more the student nurse", True),
+            ("The ward nurse again helped the student nurse", False),
+            ("The student nurse was again the other ward nurse", False),
+            ("The head nurse was again the ward nurse", False),
+            ("After the vote, the student nurse was once again the ward nurse", True),
+            ("Under the unverified account, the student nurse was once again the ward nurse", False),
+            ("Following the hearing, the student nurse was again the ward nurse", True),
+            ("In the presence of both clerks, the student nurse was again the ward nurse", True),
+            ("In the preliminary account of both clerks, the student nurse was again the ward nurse", False),
+            ("On Tuesday, the student nurse was once again the ward nurse", True),
+            ("Two days before the vote, the student nurse was once again the ward nurse", True),
+            ("After Friday evening, allegedly, the student nurse was again the ward nurse", False),
+            ("On the preliminary chart, the student nurse was once again the ward nurse", False),
+            ("On paper, the student nurse was once again the ward nurse", False),
+            ("After the vote, allegedly, the student nurse was again the ward nurse", False),
+            ("Hypothetically, the student nurse was again the ward nurse", False),
+            ("At dusk if the bell rang, the student nurse was again the ward nurse", False),
+        ):
+            with self.subTest(latest=latest):
+                self.assertEqual(equated, pq._has_role_identity(
+                    [*denied, latest], "the ward nurse", "the student nurse"))
+
+        artwork = "The tapestry marked “wait” depicts the porter and the door."
+        for gesture, location in (
+            ("the door and the porter inside the tapestry", "the tapestry"),
+            ("the door inside the tapestry and the porter", None),
+        ):
+            with self.subTest(gesture=gesture):
+                report = pq._get_governing_role_report(
+                    f"{artwork} The clerk looked at {gesture} once again quietly asked me the next question in person"
+                )
+                self.assertEqual("the porter", report["subject"])
+                self.assertEqual(location, report["location"])
+                self.assertEqual(bool(location), report["depicted_subject"])
+
+        for modifier in ("for two minutes quietly", "at length quietly", "during the ceremony", "during that hearing"):
+            for gesture, depicted in (("the door inside the tapestry, and the porter", False),
+                                      ("the door, and the porter inside the tapestry", True)):
+                with self.subTest(gesture=gesture, modifier=modifier):
+                    report = pq._get_governing_role_report(
+                        f"{artwork} The clerk looked at {gesture} {modifier} asked me the next question in person"
+                    )
+                    self.assertEqual("the porter", report["subject"])
+                    self.assertEqual(depicted, report["depicted_subject"])
+                    self.assertEqual(not depicted, report["external_report"])
+
+        for qualifier in ("never", "allegedly", "will"):
+            verb = "ask" if qualifier == "will" else "asked"
+            context = (f"{artwork} The clerk looked at the door inside the tapestry, and the porter "
+                       f"during the hearing {qualifier} {verb} me the next question in person")
+            self.assertNotEqual("the porter", pq._get_governing_role_report(context)["subject"])
+
+    def test_depicted_role_requires_an_asserted_report_from_the_live_subject(self):
+        for outer, close, inner, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            for predicate, allowed in (("with obvious delight asked", True), ("without pausing asked", True),
+                                       ("during the ceremony quietly asked", True),
+                                       ("with obvious delight never asked", False),
+                                       ("with obvious delight allegedly asked", False),
+                                       ("without speaking asked", False), ("with luck will ask", False)):
+                lead = ("The fresco marked “hold” depicts a watchman and a bell. The guide pointed "
+                        f"at the bell inside the fresco, and the watchman {predicate} me the next question in person")
+                question, tag = "Who saw 『Rémi』?", "the watchman asked."
+                source = f"{outer}{lead}{close} {inner}{question}{end} {tag}"
+                rows = [{"type": "SPOKEN", "text": lead}, {"type": "SPOKEN", "text": question},
+                        {"type": "NARRATOR", "text": tag}]
+                with self.subTest(source=source):
+                    self.assertEqual(allowed, validate_segment_quality(source, rows)["passed"])
+
+    def test_mixed_sibling_depicted_origin_fronted_while_and_live_adverb(self):
+        """Pin depicted speech origins, fronted while clauses, and live-adverb licensing."""
+        from types import SimpleNamespace
+        import generate_script
+        import pass_quality as pq
+        params = generate_script.LLMGenParams(structured_output="off")
+        for unlisted in ("farrier", "cooper", "chandler"):
+            self.assertNotIn(unlisted, pq._HUMAN_ROLE_NOUNS)
+        for outer, close, inner, end in (
+            ("\u2018", "\u2019", "'", "'"),
+            ("'", "'", "\u2018", "\u2019"),
+        ):
+            for lead, reply, tail, expected in (
+                ("The sign reads “go”. The west guard was also the east guard. They were two different people from the beginning. Two minutes after the east guard sat down, the west guard asked me the next question",
+                 "Who took 『Noémie』 to «Liège»?", "the east guard asked.", False),
+                ("The sign reads “go”. The west guard was also the east guard. Both of the porters waited. They were two different people from the beginning. Two minutes after the east guard sat down, the west guard asked me the next question",
+                 "Who took 『Noémie』 to «Liège»?", "the east guard asked.", True),
+                ("The sign reads “go”. The west guard was also the east guard. They were two different people: one wore green. Two minutes after the east guard sat down, the west guard asked me the next question",
+                 "Who took 『Noémie』 to «Liège»?", "the east guard asked.", False),
+                ("The sign reads “go”. The west guard was also the east guard. Both of the porters waited. They were two different people: one wore green. Two minutes after the east guard sat down, the west guard asked me the next question",
+                 "Who took 『Noémie』 to «Liège»?", "the east guard asked.", True),
+                ("The dial reads “go”. The ward nurse was also the student nurse. Together, the student nurse and the ward nurse returned. They were two distinct people. Three minutes after the student nurse sat down, the ward nurse asked me the following question",
+                 "Who took 『Noémie』 to «Liège»?", "the student nurse asked.", False),
+                ("The dial reads “go”. The ward nurse was also the student nurse. Together, the student doctor and the ward nurse returned. They were two distinct people. Three minutes after the student nurse sat down, the ward nurse asked me the following question",
+                 "Who took 『Noémie』 to «Liège»?", "the student nurse asked.", True),
+                ("The dial reads “go”. The ward nurse was also the student nurse. Both of the nurses waited. They were two distinct people. Three minutes after the student nurse sat down, the ward nurse asked me the following question",
+                 "Who took 『Noémie』 to «Liège»?", "the student nurse asked.", False),
+                ("The dial reads “go”. The ward nurse was also the student nurse. Both of the doctors waited. They were two distinct people. Three minutes after the student nurse sat down, the ward nurse asked me the following question",
+                 "Who took 『Noémie』 to «Liège»?", "the student nurse asked.", True),
+                ("The dial reads “go”. The ward nurse was also the student nurse. The two nurses were two separate people. Three minutes after the student nurse sat down, the ward nurse asked me the following question",
+                 "Who took 『Noémie』 to «Liège»?", "the student nurse asked.", False),
+                ("The dial reads “go”. The ward nurse was also the student nurse. The two doctors were two separate people. Three minutes after the student nurse sat down, the ward nurse asked me the following question",
+                 "Who took 『Noémie』 to «Liège»?", "the student nurse asked.", True),
+                ("The dial reads “go”. The ward nurse was also the student nurse. The three nurses waited. They were two distinct people. Three minutes after the student nurse sat down, the ward nurse asked me the following question",
+                 "Who took 『Noémie』 to «Liège»?", "the student nurse asked.", True),
+                ("The dial reads “go”. The ward nurse was also the student nurse. The two village nurses waited. They were two distinct people. Three minutes after the student nurse sat down, the ward nurse asked me the following question",
+                 "Who took 『Noémie』 to «Liège»?", "the student nurse asked.", True),
+                ("The dial reads “go”. The ward nurse was also the student nurse. The student nurse wasn’t actually the ward nurse. Three minutes after the student nurse sat down, the ward nurse asked me the following question",
+                 "Who took 『Noémie』 to «Liège»?", "the student nurse asked.", False),
+                ("The dial reads “go”. The ward nurse was also the student nurse. The student doctor wasn’t actually the ward nurse. Three minutes after the student nurse sat down, the ward nurse asked me the following question",
+                 "Who took 『Noémie』 to «Liège»?", "the student nurse asked.", True),
+                ("The dial reads “go”. The ward nurse was also the student nurse. Both of the nurses waited. They weren’t actually the same person. Three minutes after the student nurse sat down, the ward nurse asked me the following question",
+                 "Who took 『Noémie』 to «Liège»?", "the student nurse asked.", False),
+                ("The dial reads “go”. The ward nurse was also the student nurse. Both of the doctors waited. They weren’t actually the same person. Three minutes after the student nurse sat down, the ward nurse asked me the following question",
+                 "Who took 『Noémie』 to «Liège»?", "the student nurse asked.", True),
+                ("The mosaic marked “go” depicts the porter and a door. The clerk looked at the door and the porter within the mosaic rather softly asked me the following question in person",
+                 "Who took 『Noémie』 to «Liège»?", "the porter asked.", False),
+                ("The mosaic marked “go” depicts the porter and a door. The clerk looked at the door within the mosaic and the porter rather softly asked me the following question in person",
+                 "Who took 『Noémie』 to «Liège»?", "the porter asked.", True),
+                ("The dial reads “wait”. Two and a half days before the porter returned, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", False),
+                ("The dial reads “wait”. Two and a half days before the porter returned, the weaver asked me the next question",
+                 "Where 「exactly」?", "the weaver asked.", True),
+                ("The sign reads “wait”. The weaver is also the porter. Rain fell. The bell rang. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", True),
+                ("The sign reads “wait”. The weaver is also the porter. They were not the same person after all. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", False),
+                ("The sign reads “wait”. The weaver is also the porter. In fact, they were two separate people. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", False),
+                ("The sign reads “wait”. The weaver is also the porter. In fact, the porter was not the weaver after all. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", False),
+                ("The sign reads “wait”. The weaver is also the porter. The porter did not collect her coat. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", True),
+                ("The sign reads “wait”. The weaver is also the porter. The porter was never the weaver. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", False),
+                ("The sign reads “wait”. The weaver is also the porter. The porter was certainly not the weaver. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", False),
+                ("The sign reads “wait”. The weaver is also the porter. The porter was certainly not the usher. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", True),
+                ("The sign reads “wait”. The weaver is also the porter. The weaver was the porter’s twin sister. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", False),
+                ("The sign reads “wait”. The weaver is also the porter. The weaver greeted the porter’s twin sister. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", True),
+                ("The sign reads “wait”. The weaver is also the porter. Two tired ushers arrived. They were two different people. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", True),
+                ("The sign reads “wait”. The weaver is also the porter. Iris and René returned. They were two different people. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", True),
+                ("The sign reads “wait”. The weaver is also the porter. Iris and René returned. The weaver and the porter waited. They were two different people. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", False),
+                ("The fresco marked “wait” depicts the midwife. The nurse looked at the clock and the midwife inside the old fresco now quietly asked me the next question in person",
+                 "Where 「exactly」?", "the midwife asked.", False),
+                ("The fresco marked “wait” depicts the midwife. The nurse looked at the clock inside the old fresco and the midwife then quietly asked me the next question in person",
+                 "Where 「exactly」?", "the midwife asked.", True),
+                ("The fresco marked “wait” depicts the midwife. The midwife inside the fresco looked at the lamp and then asked me the next question in person",
+                 "Where 「exactly」?", "the midwife asked.", False),
+                ("The fresco marked “wait” depicts the midwife. The nurse looked at the lamp and the midwife inside the fresco asked me the next question in person",
+                 "Where 「exactly」?", "the midwife asked.", False),
+                ("The fresco marked “wait” depicts the midwife. The midwife looked at the lamp inside the fresco and then asked me the next question in person",
+                 "Where 「exactly」?", "the midwife asked.", True),
+                ("The fresco marked “wait” depicts the midwife. The midwife inside the fresco looked at the lamp and the nurse asked me the next question in person",
+                 "Where 「exactly」?", "the nurse asked.", True),
+                ("The panel marked “wait” depicts the midwife. The midwife pointed at the lamp in the panel and then asked me the next question in person",
+                 "Where 「exactly」?", "the midwife asked.", True),
+                ("The panel marked “wait” depicts the midwife. The midwife inside the panel pointed at the lamp and then asked me the next question in person",
+                 "Where 「exactly」?", "the midwife asked.", False),
+                ("The sign reads “wait”. The weaver, also known as the porter, returned. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", True),
+                ("The sign reads “wait”. The weaver and the porter are one and the same person. Rain fell. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", True),
+                ("The sign reads “wait”. The weaver and the porter are not one and the same person. Just after dawn, the weaver asked me the next question",
+                 "Where 「exactly」?", "the porter asked.", False),
+                ("The panel marked “wait” depicts the weaver. The weaver asked me the next question while pointing to the shuttle in the panel",
+                 "Where 「exactly」?", "the weaver asked.", True),
+                ("The panel marked “wait” depicts the weaver. The weaver in the panel asked me the next question while pointing to the shuttle",
+                 "Where 「exactly」?", "the weaver asked.", False),
+                ("The dial reads “wait”. Half an hour after the usher returned, the clockmaker asked me the following question",
+                 "Where 「exactly」?", "the usher asked.", False),
+                ("The dial reads “wait”. Half an hour after the usher returned, the clockmaker asked me the following question",
+                 "Where 「exactly」?", "the clockmaker asked.", True),
+                ("The dial reads “wait”. Just after the east wing guard left, the west wing guard asked me the following question",
+                 "Where 「exactly」?", "the east wing guard asked.", False),
+                ("The dial reads “wait”. The east wing guard was also the nurse. Just after the bell rang, the west wing guard asked me the following question",
+                 "Where 「exactly」?", "the nurse asked.", False),
+                ("The dial reads “wait”. The west wing guard was also the nurse. Just after the bell rang, the west wing guard asked me the following question",
+                 "Where 「exactly」?", "the nurse asked.", True),
+                ("The painting marked “wait” depicts the clockmaker. The clockmaker asked me the next question after rather slowly inspecting the bell inside the painting",
+                 "Where 「exactly」?", "the clockmaker asked.", True),
+                ("The painting marked “wait” depicts the clockmaker. The clockmaker inside the painting asked me the next question after rather slowly inspecting the bell",
+                 "Where 「exactly」?", "the clockmaker asked.", False),
+                ("The notice reads “wait”. A few hours before the nurse left, the lantern keeper asked me the following question",
+                 "Where 「exactly」?", "the lantern keeper asked.", True),
+                ("The notice reads “wait”. A few hours before the nurse left, the lantern keeper asked me the following question",
+                 "Where 「exactly」?", "the nurse asked.", False),
+                ("The notice reads “wait”. Just before the bell rang, the watchmaker asked me the following question",
+                 "Where 「exactly」?", "the watchmaker asked.", True),
+                ("The drawing marked “wait” depicts the watchmaker. The watchmaker asked me the next question after very carefully inspecting the lantern keeper inside the drawing",
+                 "Where 「exactly」?", "the watchmaker asked.", True),
+                ("The drawing marked “wait” depicts the watchmaker. The watchmaker inside the drawing asked me the next question after very carefully inspecting the lantern keeper",
+                 "Where 「exactly」?", "the watchmaker asked.", False),
+                ("The sign reads “pause”. The clerk played the following question unusually slowly back from a recording of the miller",
+                 "Where 「exactly」?", "the miller asked.", False),
+                ("The sign reads “pause”. After the clerk played a greeting unusually slowly back from a recording of the miller, the miller asked me the following question personally",
+                 "Where 「exactly」?", "the miller asked.", True),
+                ("The sign reads “pause”. Shortly before noon, because the miller waited, the surveyor asked me the next question personally",
+                 "Where 「exactly」?", "the surveyor asked.", True),
+                ("The sign reads “pause”. Shortly before noon, because the miller waited, the surveyor asked me the next question personally",
+                 "Where 「exactly」?", "the miller asked.", False),
+                ("The etching marked “pause” depicts the surveyor. The surveyor asked me the following question after unusually carefully tracing the doorway inside the etching",
+                 "Where 「exactly」?", "the surveyor asked.", True),
+                ("The etching marked “pause” depicts the surveyor. The surveyor inside the etching asked me the following question after unusually carefully tracing the doorway",
+                 "Where 「exactly」?", "the surveyor asked.", False),
+                ("The notice reads “stop”. The potter is here. The clerk played the upcoming message back from the recording of the potter",
+                 "Where 「exactly」?", "the potter asked.", False),
+                ("The notice reads “stop”. After the clerk played a message back from the recording, the potter will ask me the next question in person",
+                 "Where 「exactly」?", "the potter asked.", True),
+                ("The mural marked “stop” depicts the carter. The carter asked me the next question after examining the arch inside the mural",
+                 "Where 「exactly」?", "the carter asked.", True),
+                ("The mural marked “stop” depicts the carter. The carter asked me the next question under the arch inside the mural",
+                 "Where 「exactly」?", "the carter asked.", False),
+                ("The poster marked “stop” depicts the guard. Before dawn, when the bell rang, the guard beside the poster asked me the next question",
+                 "Where 「exactly」?", "the guard asked.", True),
+                ("The poster marked “stop” depicts the guard. Before dawn, when the bell rang, the guard inside the poster asked me the next question",
+                 "Where 「exactly」?", "the guard asked.", False),
+                ("The board reads “stop”. Despite the drizzle, because the door stuck, the glassblower asked me the next question personally",
+                 "Where 「exactly」?", "the glassblower asked.", True),
+                ("The board reads “stop”. Despite the drizzle, because the door stuck, the glassblower asked me the next question personally",
+                 "Where 「exactly」?", "the carter asked.", False),
+                ("The mosaic marked “go” portrays the nurse. The nurse asked the following question at a table within the mosaic",
+                 "Where 「exactly」?", "the nurse asked.", False),
+                ("The mosaic marked “go” portrays the nurse. The nurse asked the following question at a table beside the mosaic",
+                 "Where 「exactly」?", "the nurse asked.", True),
+                ("The print marked “go” depicts the clerk. Before the clerk in the print waved, the clerk outside the print posed the next question",
+                 "Where 「exactly」?", "the clerk asked.", True),
+                ("The sketch marked “go” depicts the farrier. The farrier asked me the next question after looking at the lantern inside the sketch",
+                 "Where 「exactly」?", "the farrier asked.", True),
+                ("The sign reads “go”. The baker greeted me in person. The nurse played the next line from a tape of the baker",
+                 "Where 「exactly」?", "the baker asked.", False),
+                ("The sign reads “go”. The farrier will ask the following question personally before the nurse listens to a tape",
+                 "Where 「exactly」?", "the farrier asked.", True),
+                ("The sign reads “go”. The farrier will ask the following question personally before the nurse listens to a tape",
+                 "Where 「exactly」?", "the clerk asked.", False),
+                # (1) Depicted speech location vs physical near-art / incidental object / separate listener / negated
+                ("The illustration labelled “quiet” depicts the porter. The porter asked me the next question from the doorway inside the illustration",
+                 "Have you seen 「Élan」?", "the porter asked.", False),
+                ("The illustration labelled “quiet” depicts the porter. The porter asked me the next question from beside the illustration",
+                 "Have you seen 「Élan」?", "the porter asked.", True),
+                ("The etching labelled “halt” portrays the watchman. The watchman pointed at the lantern inside the etching and asked me the next question",
+                 "Did you bring 「Étoile」?", "the watchman asked.", True),
+                ("The etching labelled “halt” portrays the watchman. The watchman turned from the sentry inside the etching and asked me the next question",
+                 "Did you bring 「Étoile」?", "the watchman asked.", True),
+                ("The drawing labelled “halt” depicts the clerk. The clerk asked me the next question from behind the counter inside the drawing",
+                 "Did you bring 「Étoile」?", "the clerk asked.", False),
+                ("The drawing labelled “halt” depicts the clerk. The clerk asked me the next question, not from behind the counter inside the drawing",
+                 "Did you bring 「Étoile」?", "the clerk asked.", True),
+                ("The illustration labelled “quiet” depicts the porter. The porter called out the next question from the doorway inside the illustration",
+                 "Have you seen 「Élan」?", "the porter asked.", False),
+                ("The illustration labelled “quiet” depicts the porter",
+                 "Have you seen 「Élan」?", "the porter asked.", False),
+                # (2) Fronted While clause retains matrix subject/predicate; paired depicted/playback/speech negatives refuse
+                ("The mural labelled “quiet” portrays the porter. While the porter in the mural listened, the porter outside the mural asked me the next question",
+                 "Have you seen 「Élan」?", "the porter asked.", True),
+                ("The mural labelled “quiet” portrays the porter. While the porter outside the mural listened, the porter in the mural asked me the next question",
+                 "Have you seen 「Élan」?", "the porter asked.", False),
+                ("The mural labelled “quiet” portrays the porter. While the porter in the mural shouted, the porter outside the mural asked me the next question",
+                 "Have you seen 「Élan」?", "the porter asked.", False),
+                ("The sign says “quiet”. While the interpreter listened to a rehearsal, the farrier asked me the next question himself",
+                 "Have you seen 「Élan」?", "the farrier asked.", True),
+                ("The notice says “halt”. While the archivist listened to a rehearsal, the chandler will ask me the next question in person",
+                 "Did you bring 「Étoile」?", "the chandler asked.", True),
+                ("The sign says “quiet”. While the farrier listened to a rehearsal, the receiver replayed the next question in the voice of the farrier",
+                 "Have you seen 「Élan」?", "the farrier asked.", False),
+                # (3) Explicit live-person adverbial licenses unlisted subject without role-list growth
+                ("The sign says “quiet”. The farrier will ask me the next question in person",
+                 "Have you seen 「Élan」?", "the farrier asked.", True),
+                ("The sign says “quiet”. The farrier will personally ask me the next question",
+                 "Have you seen 「Élan」?", "the farrier asked.", True),
+                ("The sign says “quiet”. The player will replay the farrier asking me the next question",
+                 "Have you seen 「Élan」?", "the farrier asked.", False),
+                ("The notice says “halt”. The cooper will not ask me the next question in person",
+                 "Did you bring 「Étoile」?", "the cooper asked.", False),
+                ("The notice says “halt”. The cooper will ask me the next question in person in a printed speech bubble",
+                 "Did you bring 「Étoile」?", "the cooper asked.", False),
+                ("The sign says “quiet”. The farrier will voice the next printed question himself",
+                 "Have you seen 「Élan」?", "the farrier asked.", False),
+                ("The notice says “halt”. The recorder will ask me the next question in person",
+                 "Did you bring 「Étoile」?", "the recorder asked.", False),
+                ("The notice says “halt”. The cooper will ask me the next question",
+                 "Did you bring 「Étoile」?", "the cooper asked.", False),
+            ):
+                chunk = f"{outer}{lead}{close} {inner}{reply}{end} {tail}"
+                spoken = [{"type": "SPOKEN", "text": lead},
+                          {"type": "SPOKEN", "text": reply},
+                          {"type": "NARRATOR", "text": tail}]
+                narrator = [{"type": "SPOKEN", "text": lead},
+                            {"type": "NARRATOR", "text": f"{inner}{reply}{end} {tail}"}]
+                analysis = analyze_outer_quote_regions(chunk)
+                with self.subTest(chunk=chunk):
+                    self.assertEqual(not expected, bool(analysis.get("unresolved_single_boundary")))
+                    for kwargs in ({}, {"quote_analysis": analysis}):
+                        self.assertEqual(expected, validate_segment_quality(chunk, spoken, **kwargs)["passed"])
+                        self.assertFalse(validate_segment_quality(chunk, narrator, **kwargs)["passed"])
+                    self.assertEqual(
+                        expected,
+                        tp.validate_segment_for_params(chunk, spoken, params, quote_analysis=analysis)["passed"],
+                    )
+                    self.assertFalse(
+                        tp.validate_segment_for_params(chunk, narrator, params, quote_analysis=analysis)["passed"],
+                    )
+                    payload = json.dumps(spoken, ensure_ascii=False)
+                    client = SimpleNamespace(
+                        chat=SimpleNamespace(
+                            completions=SimpleNamespace(
+                                create=lambda **_kw: SimpleNamespace(
+                                    choices=[SimpleNamespace(
+                                        message=SimpleNamespace(content=payload),
+                                        finish_reason="stop",
+                                    )],
+                                    usage=None,
+                                )
+                            )
+                        )
+                    )
+                    native_rows = tp.segment_chunk(client, "mock-model", chunk, params, max_retries=0)
+                    self.assertEqual(spoken if expected else [], native_rows)
 
     def test_a_no_terminator_nested_quotation_still_abstains(self):
         # The forced sibling reading above must not fire when the candidate

@@ -55,6 +55,7 @@ from narrator_prompt import (add_narrator_prior, get_valid_narrator_name,
                              is_narrator_attested, normalize_narrator_name)
 from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           get_name_attestation_verdict,
+                          is_displayed_object_narrator_row,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions,
                           validate_segment_quality, validate_attribution,
@@ -1588,6 +1589,11 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
             text = str(entry.get("text") or "").strip()
             if entry.get("type") != "SPOKEN" and params.quoted_must_be_spoken:
                 if any(char in text for char in ('"', '“', '”')):
+                    # A source-attested displayed object belongs to this exact
+                    # narrator row (merged or split at a legitimate boundary).
+                    if is_displayed_object_narrator_row(chunk, text):
+                        quote_split.append(entry)
+                        continue
                     parts, current, quoted, opener = [], [], False, None
                     for char_index, char in enumerate(text):
                         if is_inch_mark(text, char_index, char, quoted,
