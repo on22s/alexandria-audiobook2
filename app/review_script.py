@@ -882,6 +882,7 @@ def is_review_checkpoint_evidence_valid(data, *, source_rows=None, published_row
             recorded_sha = data.get('output_sha256')
             if not is_sha256(recorded_sha):
                 return False
+            assert source_rows is not None
             assembled = corrected + source_rows[offsets[-1]:]
             if get_review_entries_fingerprint(assembled) != recorded_sha:
                 return False
@@ -1626,6 +1627,10 @@ def get_locked_sidecar_identity(path):
 
 class DedupeResult(tuple):
     """The usual three-tuple plus the alias identity this operation committed."""
+
+    alias_identity: dict[str, str | None] | None
+    alias_bytes: dict | None
+    alias_expected: dict[str, str | None] | None
 
     def __new__(cls, mapping, renamed, changes, alias_identity=None, alias_bytes=None,
                 alias_expected=None):

@@ -41,6 +41,7 @@ def _get_windows_file_cache_api():
 
 
 def _get_windows_file_cache_token(path, descriptor):
+    assert sys.platform == 'win32'
     import ctypes
     import msvcrt
 
@@ -641,7 +642,7 @@ def atomic_json_write_pair(first_data, first_path, second_data, second_path):
                 fd, backup = tempfile.mkstemp(prefix=".pair-backup-", suffix=".json", dir=directory)
                 os.close(fd)
             backups.append((path, backup, existed))
-            if existed:
+            if backup is not None:
                 shutil.copy2(path, backup)
         for index, (path, _backup, _existed) in enumerate(backups):
             os.replace(staged[index], path)
