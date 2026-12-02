@@ -100,6 +100,33 @@ class TTSSpeechInputTests(unittest.TestCase):
                 self.assertEqual([9], result['completed'])
                 self.assertEqual('One. Two. Three.', result['speech_inputs'][9]['text'])
 
+    def test_native_batch_rejects_surplus_waveforms_before_writing_any_output(self):
+        fixture = window_fixture.SynthesisWindowDispatchTests()
+        for kind in ('custom', 'clone', 'lora'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                with fixture.fixture(root, kind, chars=1000) as (engine, voices, seen, model):
+                    provider_name = 'generate_custom_voice' if kind == 'custom' else 'generate_voice_clone'
+                    provider = getattr(model, provider_name)
+
+                    def surplus(**kwargs):
+                        waveforms, sample_rate = provider(**kwargs)
+                        return [*waveforms, np.full(2400, .3)], sample_rate
+
+                    rows = [dict(index=9, uid='first', speaker='A', text='Longer speech.'),
+                            dict(index=3, uid='second', speaker='A', text='Short speech.')]
+                    with patch.object(model, provider_name, side_effect=surplus):
+                        result = engine.generate_batch(rows, voices, directory, batch_seed=0,
+                                                       capture_input=True)
+                    self.assertEqual([['Short speech.', 'Longer speech.']],
+                                     [call['text'] for call in seen])
+                    self.assertEqual([], result['completed'])
+                    self.assertEqual([(3, 'Batch error: Batch returned 3 waveforms for 2 chunks'),
+                                      (9, 'Batch error: Batch returned 3 waveforms for 2 chunks')],
+                                     result['failed'])
+                    self.assertEqual({}, result['speech_inputs'])
+                    self.assertEqual([], list(root.glob('temp_batch_*.wav')))
+
     def test_unknown_successful_override_and_disabled_capture_have_no_guessed_input(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

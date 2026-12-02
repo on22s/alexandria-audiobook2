@@ -1217,6 +1217,8 @@ def combine_audio_with_pauses(audio_segments, speakers, pause_ms=DEFAULT_PAUSE_M
             the pause (ms) to insert *after* that segment, or None to use the
             default speaker-change logic. The last entry is ignored.
     """
+    if len(speakers) != len(audio_segments):
+        raise ValueError('Audio segments and speakers must have the same length.')
     if not audio_segments:
         return None
 
@@ -3685,8 +3687,11 @@ class TTSEngine:
 
     def save_batch_waveforms(self, waveforms, indices, sample_rate, output_dir, log_saved=False):
         """Publish available waveforms and return independent results and duration."""
+        waveform_count = len(waveforms)
+        if waveform_count > len(indices):
+            raise ValueError(f"Batch returned {waveform_count} waveforms for {len(indices)} chunks")
         result = {"completed": [], "failed": []}
-        for index in indices[len(waveforms):]:
+        for index in indices[waveform_count:]:
             result["failed"].append((index, "Batch returned no waveform for this chunk"))
         duration = 0.0
         for waveform, index in zip(waveforms, indices):
@@ -3709,7 +3714,7 @@ class TTSEngine:
         result, duration = self.save_batch_waveforms(waveforms, indices, sample_rate, output_dir,
                                                     log_saved=log_saved)
         render = self.save_batch_waveforms
-        if (is_speech_input_capture_active() and len(waveforms) <= len(indices) == len(texts)
+        if (is_speech_input_capture_active() and len(indices) == len(texts)
                 and isinstance(render, MethodType) and render.__func__ is _RAW_SAVE_BATCH_WAVEFORMS):
             submitted = dict(zip(indices, texts))
             for index in result['completed']:
