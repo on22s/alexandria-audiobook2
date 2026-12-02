@@ -287,4 +287,4 @@ class TaskClaimOwnershipTests(unittest.TestCase):
             with self.subTest(claim=claim), self.assertRaises(ValueError):
                 AudioGenerationOwner(claim, legacy)
         with self.assertRaises(ValueError):
-            AudioGenerationOwner('a' * 32, None)
+            AudioGenerationOwner('a' * 32, None)  # ty: ignore[invalid-argument-type] (runtime validation)

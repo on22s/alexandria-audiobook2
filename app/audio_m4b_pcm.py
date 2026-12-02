@@ -127,9 +127,9 @@ def export_pcm_m4b(raw_path, output_path, settings, cancel_check, *, quality_pla
             raise ValueError('M4B exceeds its reserved output allowance')
         report = get_mastering_report(output,mastering,before,stderr,cancel_check,
             executable=runtime.binary.path,timeout=timeout) if before is not None else None
-        cover_identity = ensure_m4b_output_cover(output,cover_sha256,cancel_check)
+        output_identity = ensure_m4b_output_cover(output,cover_sha256,cancel_check)
         def admit_report(receipt):
-            if any(receipt[key] != cover_identity[key] for key in ('sha256','file_version','output_bytes')):
+            if any(receipt[key] != output_identity[key] for key in ('sha256','file_version','output_bytes')):
                 raise ValueError('M4B changed after cover validation')
             if quality_callback is not None:
                 quality_callback(receipt)

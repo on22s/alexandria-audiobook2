@@ -1,10 +1,11 @@
 """Exact-owner admission for Editor synthesis; direct Python callers stay unowned."""
-from contextlib import contextmanager, ExitStack
+from contextlib import AbstractContextManager, contextmanager, ExitStack
 from contextvars import ContextVar
 from dataclasses import dataclass
 import re
 import time
 import threading
+from typing import Callable, Protocol
 
 AUDIO_GENERATION_CANCELLED = "Audio generation cancelled"
 _owner = ContextVar('audio_generation_owner', default=None)
@@ -20,6 +21,10 @@ class ExportCancelled(Exception):
     """Raised when the caller cancels audio assembly or export."""
 
 
+class _AudioAdmission(Protocol):
+    def __call__(self, *, allow_cancelled: bool) -> AbstractContextManager[object]: ...
+
+
 @dataclass(frozen=True)
 class AudioGenerationOwner:
     """Captured live task admission plus stable, non-authorizing claim metadata.
@@ -33,9 +38,9 @@ class AudioGenerationOwner:
     (direct callers and fixtures) simply skip the commit re-check.
     """
     claim_id: str
-    admit: object
-    validate: object = None
-    validate_claim: object = None
+    admit: _AudioAdmission
+    validate: Callable[[], object] | None = None
+    validate_claim: Callable[[], object] | None = None
 
     def __post_init__(self):
         if (not isinstance(self.claim_id, str)
@@ -45,7 +50,7 @@ class AudioGenerationOwner:
                 or (self.validate_claim is not None and not callable(self.validate_claim))):
             raise ValueError('Audio owner needs a live admission and task claim')
 
-    def __call__(self, *, allow_cancelled=False):
+    def __call__(self, *, allow_cancelled: bool = False) -> AbstractContextManager[object]:
         return self.admit(allow_cancelled=allow_cancelled)
 
 
