@@ -175,16 +175,19 @@ class RouteGuards(unittest.TestCase):
 class BenchmarkFixtureGuards(unittest.TestCase):
     """The four fixture validators the benchmark runner trusts before spending
     GPU time. Each is given a fixture missing what it needs."""
-    def _call(self, name, fixture):
-        import benchmark_runner as br
-        return getattr(br, name)(fixture)
-
     def test_each_fixture_validator_rejects_an_empty_fixture(self):
         import benchmark_runner as br
-        for name in ("_validate_profiling_fixture", "_validate_persona_fixture",
-                     "_validate_nickname_fixture", "_validate_export_fixture"):
-            with self.assertRaises(Exception, msg=name):
-                getattr(br, name)({})
+        with tempfile.TemporaryDirectory() as root:
+            for name, args, missing in (
+                ("_validate_profiling_fixture", (root,), "zip_path"),
+                ("_validate_persona_fixture", (), "entries"),
+                ("_validate_nickname_fixture", (), "entries"),
+                ("_validate_export_fixture", (root,), "chunks"),
+            ):
+                with self.subTest(validator=name):
+                    with self.assertRaises(KeyError) as ctx:
+                        getattr(br, name)({}, *args)
+                    self.assertEqual((missing,), ctx.exception.args)
 
 
 if __name__ == "__main__":

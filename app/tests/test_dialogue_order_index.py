@@ -34,7 +34,8 @@ class DialogueOrderIndexTests(unittest.TestCase):
             marked = dialogue.mark_entries(iter(entries), source, 'paired_quotes', speaker_names=iter(['ALICE']))
         self.assertEqual(2, len(observed.searches))
         self.assertEqual(1, observed.traversals)
-        for row, expected in zip(marked, reversed(texts)):
+        self.assertEqual(len(texts), len(marked))
+        for row, expected in zip(marked, reversed(texts), strict=True):
             start, end = row['source_span']
             self.assertEqual(expected, source[start:end])
             self.assertTrue(row['spoken'])

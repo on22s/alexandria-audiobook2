@@ -65,20 +65,26 @@ def parse_variant(value):
 def get_pairs(first, second):
     """-> [(pause in first, pause in second)] for the same mark of the same line.
 
-    Lines must match by id and spoken text; a line is paired only when both runs
-    timed it and found the same number of marks, so marks line up one to one.
+    Both runs must have the same unique line IDs and matching spoken text.
+    A line is paired only when both runs timed it and found the same number of marks.
     """
     first_lines = {line["id"]: line for line in first["lines"]}
+    second_lines = {line["id"]: line for line in second["lines"]}
+    if len(first_lines) != len(first["lines"]) or len(second_lines) != len(second["lines"]):
+        raise ValueError("duplicate line IDs; compare runs with unique line IDs")
+    if first_lines.keys() != second_lines.keys():
+        missing = next(iter(first_lines.keys() ^ second_lines.keys()))
+        raise ValueError(f"runs do not share line {missing}; compare runs of the same lines")
     pairs, unmatched = [], 0
-    for line in second["lines"]:
-        other = first_lines.get(line["id"])
-        if other is None or other["prepared_text"] != line["prepared_text"]:
-            raise ValueError(f"runs do not share line {line['id']}; compare runs of the same lines")
+    for line_id, line in second_lines.items():
+        other = first_lines[line_id]
+        if other["prepared_text"] != line["prepared_text"]:
+            raise ValueError(f"runs do not share line {line_id}; compare runs of the same lines")
         a, b = other["result"].get("pauses"), line["result"].get("pauses")
         if a is None or b is None or len(a) != len(b):
             unmatched += 1
             continue
-        pairs.extend((x["pause_s"], y["pause_s"]) for x, y in zip(a, b))
+        pairs.extend((x["pause_s"], y["pause_s"]) for x, y in zip(a, b, strict=True))
     return pairs, unmatched
 
 

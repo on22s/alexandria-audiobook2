@@ -5,7 +5,9 @@ contiguous like whisper.cpp's, so a silence is absorbed into a neighbouring word
 and only the envelope can measure it.
 """
 import argparse
+from contextlib import redirect_stdout
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -151,8 +153,38 @@ class CommaPauseToolTests(unittest.TestCase):
         self.assertEqual(1, unmatched)  # refused in one run: left out, never treated as 0
         report = tool.compare(first, second)
         self.assertEqual(([0.667, 0.0], 3), (report["share_skipped"], report["marks_paired"]))
-        with self.assertRaisesRegex(ValueError, "do not share line"):
-            tool.get_pairs(first, run([("a", "Other text.", marks(.1))]))
+        changed = run([("a", "Other text.", marks(.1)), ("b", "B, c.", marks(.22)), ("c", "C, d.", marks(.2))])
+        with self.assertRaisesRegex(ValueError, "do not share line a"):
+            tool.get_pairs(first, changed)
+
+    def test_compare_cli_requires_the_same_unique_line_ids(self):
+        a = ("a", "A, then.", {"pauses": [{"pause_s": .03}]})
+        b = ("b", "B, then.", {"pauses": [{"pause_s": .25}]})
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [Path(tmp) / name for name in ("first.json", "second.json")]
+            args = ["--compare", *(str(path) for path in paths)]
+            for first, second, reason in (
+                ([a, b], [a], "do not share line b"),
+                ([a], [a, b], "do not share line b"),
+                ([a, a, b], [a, b], "duplicate line IDs"),
+                ([a, b], [a, a, b], "duplicate line IDs"),
+            ):
+                with self.subTest(first=first, second=second):
+                    for path, lines in zip(paths, (first, second), strict=True):
+                        path.write_text(json.dumps(run(lines)), encoding="utf-8")
+                    with redirect_stdout(io.StringIO()) as output:
+                        with self.assertRaisesRegex(ValueError, reason):
+                            tool.main(args)
+                    self.assertEqual("", output.getvalue())
+
+            paths[0].write_text(json.dumps(run([a, b])), encoding="utf-8")
+            paths[1].write_text(json.dumps(run([b, a])), encoding="utf-8")
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(0, tool.main(args))
+            self.assertEqual({
+                "marks_paired": 2, "lines_unpaired": 0,
+                "median_pause_s": [.14, .14], "share_skipped": [.5, .5],
+            }, json.loads(output.getvalue()))
 
 
 REPORT_PATH = Path(__file__).parent.parent.parent / "tools" / "book_comma_report.py"
