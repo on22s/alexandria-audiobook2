@@ -4203,21 +4203,22 @@
                 panel.innerHTML = `<div class="card-body small text-muted" role="status" aria-live="polite">${escapeHtml(t('script.recovery.status-checking', 'Checking recovery status…'))}</div>`;
             }
             try {
-                const recovery = await API.get('/api/generate_script/recovery?include_detail=true');
+                const recovery = await readScriptRecoveryStatus(true);
                 if (!owner.current()) { return; }
                 owner.settle();
                 window._scriptRecoveryRestoring = false;
                 window._scriptRecoveryRestorationSettled = true;
                 window._scriptRecoveryRestorationSelection = null;
                 if (window._scriptRecoveryRunActive) { return; }
-                window._scriptRecoveryConfirmed = makeScriptRecoveryStatus(owner.generation, recovery.recoverable === true);
+                const action = getScriptRecoveryAction(recovery);
+                window._scriptRecoveryConfirmed = makeScriptRecoveryStatus(owner.generation, action === 'retry');
                 window.refreshScriptRetryToolbar?.();
-                retryBtn.style.display = recovery.recoverable ? 'inline-block' : 'none';
-                if (recovery.start_over_required) {
+                retryBtn.style.display = action === 'retry' ? 'inline-block' : 'none';
+                if (action === 'restart') {
                     renderCastChangedRecovery(recovery.detail);
                     return;
                 }
-                if (recovery.recoverable) {
+                if (action === 'retry') {
                     const resumeAtPass = recovery.failed_pass
                         ? t('script.recovery.can-resume-at', 'Generation can resume from its checkpoint at {pass}.', {pass: recovery.failed_pass})
                         : t('script.recovery.can-resume', 'Generation can resume from its checkpoint.');
@@ -4427,11 +4428,11 @@
             const retryBtn = document.getElementById('btn-retry-script');
             retryBtn.disabled = true;
             try {
-                const recovery = await API.get('/api/generate_script/recovery');
+                const recovery = await readScriptRecoveryStatus();
                 if ((!admission.current() && !admission.restored()) || !admission.confirmed()
                     || !admission.isLatestRetry() || !admission.reclaim()
                     || !admission.claimCurrent()) { return; }
-                if (recovery.recoverable !== true) {
+                if (getScriptRecoveryAction(recovery) !== 'retry') {
                     showToast(t('script.recovery.retry-withheld', 'Recovery is no longer confirmed. Check recovery status before resuming.'), 'warning');
                     refreshScriptRecovery();
                     return;

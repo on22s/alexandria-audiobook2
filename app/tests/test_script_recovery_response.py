@@ -47,6 +47,7 @@ const src=fs.readFileSync(process.argv[1],'utf8');let posts=[],confirm=false;
 const buttons={};for(const id of ['btn-gen-script','btn-retry-script','btn-cancel-script','btn-pause-script']) buttons[id]={disabled:false,style:{}};
 const ctx={window:{_scriptRecoveryGeneration:0,_scriptRecoveryPending:false,_scriptRecoveryConfirmed:{generation:0,recoverable:true,book:'book-A',bookEpoch:0,selection:null},_scriptRecoveryBookEpoch:0,_selectedUploadIdentity:null},currentBookFilename:'book-A',document:{getElementById:id=>buttons[id]},API:{get:async()=>({recoverable:true,legacy_confirmation:{checkpoint_token:'a'.repeat(64),book_token:'b'.repeat(64)}}),post:async(path,data)=>posts.push({path,data})},showConfirm:async()=>confirm,_resetPauseBtn:()=>{},pollScriptLogs:()=>{},refreshScriptRecovery:()=>{},showActionError:()=>{},scriptBatchPoller:null};vm.createContext(ctx),ctx.t=ctx.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))),ctx.formatUiSafetyText=ctx.formatUiSafetyText||((key,english,values=Object())=>ctx.t(key,english,values)),ctx.tSafety=ctx.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',ctx.t(key,english,values)],['secondary',null]]));
 vm.runInContext(src.slice(src.indexOf('function scriptRecoveryContextMatches('),src.indexOf('async function refreshScriptRecovery()')),ctx);
+vm.runInContext(fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-script-recovery.js'),'utf8'),ctx);
 vm.runInContext(src.slice(src.indexOf('window.retryScriptGeneration ='),src.indexOf('// --- Script Batch Mode ---')),ctx);
 (async()=>{await ctx.window.retryScriptGeneration();assert.equal(posts.length,0);confirm=true;await ctx.window.retryScriptGeneration();assert.equal(posts.length,1);assert.equal(posts[0].data.legacy_checkpoint_token,'a'.repeat(64));assert.equal(posts[0].data.legacy_book_token,'b'.repeat(64));})().catch(e=>{console.error(e);process.exit(1)});
 """
@@ -219,6 +220,7 @@ ctx.renderScriptRecovery(null);assert.strictEqual(panel.innerHTML,'');assert.str
         js = r'''
 const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const source=fs.readFileSync(process.argv[1],'utf8');
+const recovery=fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-script-recovery.js'),'utf8');
 const handler=source.slice(source.indexOf('function scriptRecoveryContextMatches('),source.indexOf('// Failed-request recovery panel'));
 (async()=>{
  for(const mode of ['detail','no-detail','none','error']) {
@@ -232,7 +234,7 @@ const handler=source.slice(source.indexOf('function scriptRecoveryContextMatches
    getActionErrorMessage:(label,error,detail)=>[label,error.message,detail].join(' '),
    escapeHtml:text=>text,
    t:(key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))};
-  vm.runInNewContext(handler,context);await context.refreshScriptRecovery();
+  vm.runInNewContext(recovery + '\n' + handler,context);await context.refreshScriptRecovery();
   assert.deepStrictEqual(calls,['/api/generate_script/recovery?include_detail=true']);
   assert.strictEqual(retry.style.display,(mode==='detail'||mode==='no-detail')?'inline-block':'none');
   if(mode==='error'){
@@ -259,6 +261,7 @@ const handler=source.slice(source.indexOf('function scriptRecoveryContextMatches
         js = r'''
 const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const source=fs.readFileSync(process.argv[1],'utf8');
+const recovery=fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-script-recovery.js'),'utf8');
 const handler=source.slice(source.indexOf('function scriptRecoveryContextMatches('),source.indexOf('// Failed-request recovery panel'));
 (async()=>{
  for(const withDetail of [true,false]) {
@@ -269,7 +272,7 @@ const handler=source.slice(source.indexOf('function scriptRecoveryContextMatches
    showToast:(...args)=>toasts.push(args),renderScriptRecovery:value=>renders.push(value),
    escapeHtml:value=>String(value).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])),
    t:(key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))};
-  vm.runInNewContext(handler,context);await context.refreshScriptRecovery();
+  vm.runInNewContext(recovery + '\n' + handler,context);await context.refreshScriptRecovery();
   assert.deepStrictEqual(calls,['/api/generate_script/recovery?include_detail=true']);
   assert.strictEqual(retry.style.display,'none');
   assert.strictEqual(panel.style.display,'');

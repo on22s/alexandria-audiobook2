@@ -140,6 +140,7 @@
   "audio.export-quality.audacity": "Audacity アーカイブ: {tracks} トラック、{members} メンバーの構造と PCM フレームを確認しました。非発話話者の無音は意図的なものです。",
   "audio.export-quality.card": "{kind}: {name} — {status}。",
   "audio.export-quality.chapter": "第 {chapter} 章: 想定 {expected_start}–{expected_end} 秒、実際 {actual_start}–{actual_end} 秒。",
+  "audio.export-quality.chapter-unavailable": "第 {chapter} 章: 想定 {expected_start}–{expected_end} 秒。実測範囲は取得できませんでした。",
   "audio.export-quality.chapters": "確認した章マーカー: {count}。",
   "audio.export-quality.duration": "長さの差: {difference} 秒、コーデック許容 {allowance} 秒。",
   "audio.export-quality.error.recovery": "現在の本のエディターを更新してから再試行してください。",

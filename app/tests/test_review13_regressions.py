@@ -82,6 +82,7 @@ const context = {
     console: {debug() {}},
 };
 vm.createContext(context);
+vm.runInContext(fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]), 'app-script-recovery.js'), 'utf8'), context);
 function load(start, end) {
     const a = text.indexOf(start);
     const b = text.indexOf(end, a);

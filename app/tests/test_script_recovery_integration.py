@@ -7,8 +7,9 @@ import unittest
 RESULTS = []
 CORE = Path(__file__).resolve().parent.parent / 'static/js/app-core.js'
 WORKBENCH = Path(__file__).resolve().parent.parent / 'static/js/app-workbench.js'
+RECOVERY = CORE.with_name('app-script-recovery.js')
 
-HARNESS = r'''
+HARNESS = 'const recoveryPath = ' + json.dumps(str(RECOVERY)) + ';\n' + r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const core=fs.readFileSync(process.argv[1],'utf8'), wb=fs.readFileSync(process.argv[2],'utf8');
 const elements={}, effects={notifications:[],logWrites:[],requests:[],responses:[],posts:[],polls:[],reads:[],releases:[],events:[]};
@@ -55,6 +56,7 @@ vm.createContext(context);
 vm.runInContext('let currentBookFilename="book-A";window._bookSelectionEpoch=0;window._scriptRecoveryBookEpoch=0;window._selectedUploadIdentity=null;let toastSequence=0;let scriptBatchPoller=null;',context);
 function coreSlice(start,end){const a=core.indexOf(start);const b=core.indexOf(end,a);assert(a>=0&&b>a,'missing core slice '+start);vm.runInContext(core.slice(a,b),context);}
 function wbSlice(start,end){const a=wb.indexOf(start);const b=wb.indexOf(end,a);assert(a>=0&&b>a,'missing workbench slice '+start);vm.runInContext(wb.slice(a,b),context);}
+vm.runInContext(fs.readFileSync(recoveryPath, 'utf8'), context);
 context.t=(key,english,values={})=>String(english).replace(/\{(\w+)\}/g,(m,n)=>Object.hasOwn(values,n)?String(values[n]):m);
 coreSlice('function _resetPauseBtn(', '// Same "unknown error"');
 coreSlice('function showToast(', 'function showConfirm(');

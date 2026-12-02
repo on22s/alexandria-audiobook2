@@ -171,6 +171,7 @@
   "audio.export-quality.audacity": "Audacity archive: {tracks} tracks, {members} members checked for structure and PCM frames. Inactive-speaker silence is intentional.",
   "audio.export-quality.card": "{kind}: {name} — {status}.",
   "audio.export-quality.chapter": "Chapter {chapter}: expected {expected_start}–{expected_end} seconds; found {actual_start}–{actual_end} seconds.",
+  "audio.export-quality.chapter-unavailable": "Chapter {chapter}: expected {expected_start}–{expected_end} seconds; observed range unavailable.",
   "audio.export-quality.chapters": "{count} chapter markers checked.",
   "audio.export-quality.duration": "Duration difference: {difference} seconds; codec allowance {allowance} seconds.",
   "audio.export-quality.error.recovery": "Refresh Editor for the current book and retry.",
