@@ -81,14 +81,19 @@ commit, `python mark_pr_ready.py` verifies the branch and marks its draft PR rea
 Test fixtures must use synthetic sentences or public-domain text, never passages
 from books the project has no right to republish.
 
-### Optional Python type check
+### Check Python types with ty
 
-The ty pilot checks the files listed in [ty-pilot.toml](../tools/typecheck/ty-pilot.toml).
-With uv installed and the app environment configured at `app/env`, run this command from the repository root.
+Linux unit shard `1/6` runs ty on the files listed in [ty-pilot.toml](../tools/typecheck/ty-pilot.toml).
+A type error fails the shard and the aggregate `test` check.
+The test requirements in `app/requirements-test.txt` provide `uvx`.
+With the app environment active, run this command from the repository root.
 
 ```bash
-uvx --isolated ty@1.0.0 check --config-file tools/typecheck/ty-pilot.toml --python app/env
+uvx --isolated ty@1.0.0 check --config-file tools/typecheck/ty-pilot.toml --python "$(command -v python)"
 ```
+
+To check a candidate file on its own, append its repository-relative path to the command.
+Once it passes, add the path to `src.include` in the pilot config to check it in CI.
 
 ### Before you commit: `./ready.sh`
 
