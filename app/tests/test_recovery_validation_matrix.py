@@ -10,6 +10,7 @@ into a per-case JSON artifact (see ``MATRIX_ARTIFACT``).
 """
 import copy
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -24,6 +25,7 @@ from unittest.mock import patch
 import book_state_transaction as books
 import core
 import three_pass_generate as worker
+from generate_script import split_into_chunk_records
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pass_quality import split_outer_quote_regions
@@ -88,6 +90,8 @@ def _pick(tag, payloads, fail, calls, text=''):
         match = re.search(r'SOURCE TEXT:\s*(.*)', text, re.DOTALL)
         if match:
             chunk = match.group(1).strip()
+            if chunk in payloads.get('segment_by_source', {}):
+                return payloads['segment_by_source'][chunk]
             if '"' not in chunk and '\u201c' not in chunk:
                 sentences = [part.strip() for part in re.split(r'(?<=[.!?])\s+', chunk)
                              if part.strip()]
@@ -1072,6 +1076,1289 @@ class SpecIdentityAndGuardMatrix(unittest.TestCase):
                              observed={'status': raised.exception.status_code,
                                        'artifacts_preserved': before == after},
                              receipt_path=receipt_path)
+
+
+class AdmittedSegmentCutTests(unittest.TestCase):
+    PREFIX = (
+        '“Yes” said MIRA, holding up Exhibit Q to the jurors’ faces. '
+        + 'The jury reviewed the documents and heard further details from the clerk. ' * 7
+        + 'MIRA yelled “Run!” (her sole warning) and '
+    )
+    CUTS = (('stopped. The badge read the Rev. Green. They dashed past the Rev.', ' Green.'),
+            ('ran across the flooded.', ' road.'),
+            ('ran through the blocked.', ' tunnel.'))
+    CLEAN_BOUNDARIES = (
+        ('dashed past the Rev.', ' Nora waited by the gate.'),
+        ('walked up to the Rev.', ' Omar turned.'),
+        ('ran across the landing.', ' damn.'),
+        ('ran through the crossing.', ' blast.'),
+    )
+
+    def _admit(self, source, following, *, auto=False, quote_gate=True):
+        size = len(source)
+        config = _config(custom_chunk=size, force_segment_llm=not auto)
+        if not quote_gate:
+            config['generation']['three_pass_quoted_must_be_spoken'] = False
+            config['generation']['three_pass_unquoted_must_be_narrator'] = False
+        book = source + following
+        records = split_into_chunk_records(book, size)
+        self.assertEqual(source, records[0]['text'])
+        if following:
+            self.assertEqual(following.strip(), records[1]['text'])
+            self.assertEqual(not following.startswith('\n\n'),
+                             records[0]['continues_paragraph_to_next'])
+        harness = _Harness({}, config=config, source_text=book)
+        self.addCleanup(harness.close)
+        # Seal the historical planner's receipt, then run current code normally.
+        canonical = script.three_pass_run_spec.canonical_spec
+
+        def old_spec(**kwargs):
+            return canonical(**dict(kwargs, relocate_source_cuts=False))
+
+        with patch.object(script.three_pass_run_spec, 'canonical_spec', old_spec):
+            command, _, _, receipt = harness.admit()
+        self.assertNotIn('relocate_source_cuts', receipt['spec'])
+        self.assertEqual(worker.get_segment_chunk_digests(records),
+                         receipt['spec']['chunk_digests'])
+        return harness, command
+
+    def test_saved_cut_requires_a_complete_independently_attested_name(self):
+        from pass_quality import get_admitted_segment_cut, is_completed_prefix_matching
+        printed_question = 'Her plaque displayed “Rev. Ibarra”?'
+        rows = split_outer_quote_regions(printed_question)
+        self.assertTrue(is_completed_prefix_matching(rows, [printed_question], 1))
+        self.assertFalse(is_completed_prefix_matching(rows[:-1], [printed_question], 1))
+        self.assertFalse(is_completed_prefix_matching(rows[:-1] + [{'text': '!'}], [printed_question], 1))
+        cases = [
+            ("The nameplate displayed the Rev. Glen-West.", "Glen-West", True),
+            ("The nameplate displayed the Rev. Glen-West.", "Glen", False),
+            ("Her badge proclaimed the Rev. D’Arcy.", "D'Arcy", True),
+            ("Her badge proclaimed the Rev. D’Arcy.", "D", False),
+            ("His full name was the Rev. José.", "Jose\u0301", True),
+            ("His full name was the Rev. Jose\u0301.", "Jose", False),
+            ("Her card read “Consulting physician to the Rev. Wren.”", "Wren", True),
+            ("Her card read “Summon the physician to the Rev. Wren.”", "Wren", False),
+            ("The badge never proclaimed the Rev. Wren.", "Wren", False),
+            ("The badge listed the bearer’s post. It read “Escort to the Rev. Ash.”", "Ash", True),
+            ("The badge listed the bearer's post. It read “Report to the Rev. Ash.”", "Ash", False),
+            ("The badge listed the post of one officer. The badge read “Escort to the Rev. Ash.”", "Ash", True),
+            ("The badge listed two orders. The badge read “Escort to the Rev. Ash.”", "Ash", False),
+            ("The badge listed the bearer’s post. It read “Do not report to Rev. Ash.”", "Ash", False),
+            ("Her card displayed Rev. Glen‑West — in black ink.", "Glen-West", True),
+            ("Her card displayed Rev. Glen‑West Mason — in black ink.", "Glen-West", False),
+            ("Her card displayed Rev. Glen‑West — in black ink.", "Glen", False),
+            ("Her card displayed Rev. D’Arcy‑Li—in ink.", "D'Arcy-Li", True),
+            ("Her card displayed Rev. D’Arcy‑Li (in ink).", "D'Arcy-Li", True),
+            ("Her card displayed Rev. D’Arcy‑Li’s mark.", "D'Arcy-Li", False),
+            ("Her card displayed Rev. D’Arcy‑Li-Voss (in ink).", "D'Arcy-Li", False),
+            ("Rev. Ibarra appeared on her badge.", "Ibarra", True),
+            ("Rev. Ibarra appeared nowhere on her badge.", "Ibarra", False),
+            ("Rev. Ibarra appeared on her badge in brass letters.", "Ibarra", True),
+            ("Rev. Ibarra signed the parish ledger.", "Ibarra", True),
+            ("Rev. Ibarra signed the parish ledger?", "Ibarra", False),
+            ("Rev. Ibarra Reed signed the ledger.", "Ibarra", False),
+            ("Rev. Ibarra signed the ledger, the clerk claimed.", "Ibarra", False),
+            ("Her plaque displayed Rev. Ibarra, an attendant guessed.", "Ibarra", False),
+            ("Rev. Ibarra opened the heavy door.", "Ibarra", True),
+            ("Rev. Ibarra wrote the final entry.", "Ibarra", True),
+            ("Rev. Ibarra would have opened the door.", "Ibarra", False),
+            ("They claimed that Rev. Ibarra signed the ledger.", "Ibarra", False),
+            ("The door sign showed Rev. Ibarra just above the latch.", "Ibarra", True),
+            ("Her sign showed Rev. Ibarra behind the bent hinge.", "Ibarra", True),
+            ("Her sign showed Rev. Ibarra in a discussion about black ink.", "Ibarra", False),
+            ("Rev. Ibarra never took the keys in her elaborate fantasy.", "Ibarra", False),
+            ("Rev. Ibarra wrote a story about a fictional priest.", "Ibarra", True),
+            ("The inscription read Rev. Ibarra in fine silver lettering.", "Ibarra", True),
+            ("The roster listed Rev. Ibarra under Visiting Clergy.", "Ibarra", True),
+            ("The roster listed Rev. Ibarra under a heading in her fictional scene.", "Ibarra", False),
+            ("The plaque displayed Rev. Ibarra in a fantasy he described.", "Ibarra", False),
+            ("The plaque displayed Rev. Ibarra a little unevenly across the bottom.", "Ibarra", True),
+            ("The sign said “Rev. Ibarra.”, as the photograph confirmed.", "Ibarra", True),
+            ("The sign said “Rev. Ibarra.”, as the porter guessed.", "Ibarra", False),
+            ("The sign said “Rev. Ibarra.” Or so the porter guessed.", "Ibarra", False),
+            ("Her sign read Rev. Ibarra, Jr., in gold letters.", "Ibarra", False),
+            ("The imaginary plaque showed Rev. Ibarra in fine lettering.", "Ibarra", False),
+            ("Rev. Ibarra said “Come.” So the elderly witness insisted.", "Ibarra", False),
+            ("Rev. Ibarra said “Come.” The elderly witness claimed a seat.", "Ibarra", True),
+            ("The sign read “Rev. Ibarra.” Only in her dream, that is.", "Ibarra", False),
+            ("The sign read “Rev. Ibarra.” In her dream, a ship sank at sea.", "Ibarra", True),
+            ("Rev. Ibarra took hold as a proposed name for the ferry.", "Ibarra", False),
+            ("Rev. Ibarra wrote down Copper as a name for the ferry.", "Ibarra", True),
+            ("Rev. Ibarra said “Stay.” That was an unverified claim by the witness.", "Ibarra", False),
+            ("The sign read “Rev. Ibarra.” It bore those words only during rehearsal.", "Ibarra", False),
+            ("Rev. Ibarra never caught the bell rope.", "Ibarra", True),
+            ("Rev. Ibarra never caught on as the bell’s nickname.", "Ibarra", False),
+            ("Rev. Ibarra came to be used as a name for the ferry.", "Ibarra", False),
+            ("Rev. Ibarra did not call for his coat.", "Ibarra", True),
+            ("Rev. Ibarra did not call to mind a real clergyman.", "Ibarra", False),
+            ("Rev. Ibarra did not count among the names for the cart.", "Ibarra", False),
+            ("Rev. Ibarra did not count the candles.", "Ibarra", True),
+            ("Rev. Ibarra did not count as a real person in the index.", "Ibarra", False),
+            ("Rev. Ibarra referred to his own work in the lecture.", "Ibarra", True),
+            ("Rev. Ibarra referred to his own work. The name referred to the book.", "Ibarra", False),
+            ("Rev. Ibarra lowered the shutters they could reach.", "Ibarra", True),
+            ("Rev. Ibarra might have lowered the shutters they could reach.", "Ibarra", False),
+            ("Rev. Ibarra told the porter she could go.", "Ibarra", True),
+            ("Rev. Ibarra said that the porter could go, if the witness was right.", "Ibarra", False),
+            ("Rev. Ibarra was carrying the bell.", "Ibarra", True),
+            ("Had Rev. Ibarra swept the stairs?", "Ibarra", False),
+            ("Rev. Ibarra swept the stairs.", "Ibarra", True),
+            ("The sign showed Rev. Ibarra in cramped handwriting below the crest.", "Ibarra", True),
+            ("The sign showed Rev. Ibarra in purported handwriting below the crest.", "Ibarra", False),
+            ("Rev. Ibarra said “Stay.” This was merely the witness’s allegation.", "Ibarra", False),
+            ("Rev. Ibarra said “Stay.” The witness’s allegation concerned the gate.", "Ibarra", True),
+            ("The sign read “Rev. Ibarra.” In her dream, it snowed.", "Ibarra", True),
+            ("The sign read “Rev. Ibarra.” In her dream, it bore that name.", "Ibarra", False),
+            ("The sign read “Rev. Ibarra.” Those were the words she had imagined.", "Ibarra", False),
+            ("The sign read “Rev. Ibarra.” Those were the words she had engraved.", "Ibarra", True),
+            ("The sign read “Rev. Ibarra.” Only during rehearsal did the sign bear those letters.", "Ibarra", False),
+            ("The sign read “Rev. Ibarra.” Only during rehearsal did the drummer wear gloves.", "Ibarra", True),
+            ("Rev. Ibarra rescued a child at the gate.", "Ibarra", True),
+            ("Rev. Ibarra had not rescued a child at the gate.", "Ibarra", True),
+            ("Rev. Ibarra symbolized a child in the riddle.", "Ibarra", False),
+            ("Rev. Ibarra patiently caught the ball.", "Ibarra", True),
+            ("Rev. Ibarra Reed patiently caught the ball.", "Ibarra", False),
+            ("Rev. Ibarra had not found the keys.", "Ibarra", True),
+            ("Rev. Ibarra had not been the name on the badge.", "Ibarra", False),
+            ("Rev. Ibarra never referred to her earlier posting.", "Ibarra", True),
+            ("Rev. Ibarra never referred to anyone outside the play.", "Ibarra", False),
+            ("Her plaque displayed Rev. Ibarra quite neatly to the left of the seal.", "Ibarra", True),
+            ("Her imaginary plaque displayed Rev. Ibarra quite neatly to the left of the seal.", "Ibarra", False),
+            ("Her sign showed Rev. Ibarra at the top of the nameplate.", "Ibarra", True),
+            ("Did her sign show Rev. Ibarra at the top of the nameplate?", "Ibarra", False),
+            ("Rev. Ibarra quietly put the key away.", "Ibarra", True),
+            ("Rev. Ibarra Rose put the key away.", "Ibarra", False),
+            ("Rev. Ibarra never worked in the vestry.", "Ibarra", True),
+            ("Rev. Ibarra didn't take the key.", "Ibarra", True),
+            ("Rev. Ibarra did not exist outside her imagination.", "Ibarra", False),
+            ("Rev. Ibarra never appeared on her badge.", "Ibarra", False),
+            ("Rev. Ibarra wrote “Why?” in the ledger.", "Ibarra", True),
+            ("Rev. Ibarra wrote “Yes.” in the ledger?", "Ibarra", False),
+            ("“Listen. Rev. Ibarra took the key,” she speculated.", "Ibarra", False),
+            (printed_question, "Ibarra", False),
+            ("Her bronze tablet displayed Rev. Ibarra in raised gold letters.", "Ibarra", True),
+            ("Her bronze tablet displayed Rev. Ibarra in raised gold letters?", "Ibarra", False),
+            ("Her bronze tablet displayed Rev. Ibarra Reed in raised gold letters.", "Ibarra", False),
+            ("Rev. Ibarra read the parish notice aloud by the door.", "Ibarra", True),
+            ("Rev. Ibarra read the parish notice aloud by the door, didn't she?", "Ibarra", False),
+            ("Her plaque displayed “Rev. Ibarra.” in gold letters.", "Ibarra", True),
+            ("Her plaque displayed “Rev. Ibarra.” in gold letters?", "Ibarra", False),
+            ("Her plaque displayed “Rev. Ibarra.” only in his imagination.", "Ibarra", False),
+            ("Her plaque displayed “Rev. Ibarra.” Nobody noticed.", "Ibarra", True),
+            ("Her plaque displayed Rev. Ibarra?", "Ibarra", False),
+            ("Her plaque displayed Rev. Ibarra, if the witness was right.", "Ibarra", False),
+            ("Her plaque displayed Rev. Ibarra, or so they claimed.", "Ibarra", False),
+            ("Rev. Ibarra appeared on neither badge.", "Ibarra", False),
+            ("Rev. Ibarra appeared only in her imagination.", "Ibarra", False),
+            ("Rev. Ibarra appeared on her badge only in a dream.", "Ibarra", False),
+            ("Rev. Ibarra signed the register.", "Ibarra", True),
+            ("Rev. Ibarra signed no register.", "Ibarra", True),
+            ("Her plaque clearly identified her as Rev. Ibarra.", "Ibarra", True),
+            ("Her plaque mistakenly identified her as Rev. Ibarra.", "Ibarra", False),
+            ("Rev. Leal was her name.", "Leal", True),
+            ("Rev. Leal was never her name.", "Leal", False),
+            ("Rev. Leal was not her name.", "Leal", False),
+            ("Rev. Leal was the wrong name.", "Leal", False),
+            ("They called him the Rev. Hale until he had retired.", "Hale", True),
+            ("They called him the Rev. Hale left the room.", "Hale", False),
+            ("They called him the Rev. March until I give the signal.", "March", False),
+        ]
+        plaque = ('The copper plaque read “Rev. Alder.” In reality it was blank. '
+                  'Only in his dream could he read those letters on it. ')
+        two_plaques = ('There were two plaques, a copper one beside the fountain '
+                      'and an iron one near the bridge. ' + plaque)
+        for setup, history, attested in (
+                (plaque, 'She had sanded the lettering off it before the doors opened.', True),
+                (plaque, 'She had sanded the lettering off the iron plaque before the doors opened.', False),
+                (plaque, 'She erased the letters from it long before the sale.', True),
+                (plaque, 'She erased the letters from it in her dream.', False),
+                (plaque, 'The keeper removed the inscription before the children could see it.', True),
+                (plaque, 'The keeper might have removed the inscription before the children saw it.', False),
+                (plaque, 'The keeper removed the inscription before they could see it, or so she claimed.', False),
+                (plaque, 'It had been stripped of its inscription reading “Rev. Alder.”', True),
+                (plaque, 'It had been stripped of its inscription reading “Rev. Ash.”', False),
+                (two_plaques, 'The plaque had been stripped of its inscription beside the fountain.', True),
+                (two_plaques, 'The plaque had been stripped of its inscription near the bridge.', False),
+                (two_plaques, 'The plaque had been stripped of its inscription.', False),
+                (plaque, 'The plaque had been stripped of its inscription in the fire.', True),
+                (plaque, 'The plaque had been stripped of its inscription in the dream.', False),
+                (plaque, 'The plaque had been stripped of its inscription, which read “Rev. Alder.”', True),
+                (plaque, 'The plaque had been stripped of its inscription, which read “Rev. Ash.”', False)):
+            cases.append((setup + history, 'Alder', attested))
+        stone = ('The stone read “Rev. Vale.” Only in her dream could she read those words on the stone. '
+                 'In reality it was blank. ')
+        compound = ('The copper plaque read “Rev. Vale.” In reality the copper plaque was blank, '
+                    'and only in her dream could she read those letters on it.')
+        for setup, attested in (
+                (stone + 'The mason had erased the inscription from the stone after the parish chose not to reopen the chapel.', True),
+                (stone + 'The mason had not erased the inscription from the stone after the parish closed.', False),
+                (stone + 'The mason had erased the inscription from the stone after the parish chose not to reopen, or so she claimed.', False),
+                (stone + 'The mason had erased the inscription from the stone in her dream.', False),
+                (compound, False),
+                ('The copper plaque read “Rev. Vale.” Only in her dream could she read those letters on the copper plaque, and in reality it was blank.', False),
+                (compound + ' The letters she remembered had worn away in the winter storms.', True),
+                (compound + ' The letters she remembered had worn away in her dream.', False),
+                (compound + ' The letters she remembered had not worn away in the winter storms.', False),
+                ('Rev. Vale spoke “North Wind” softly as a proposed name for the ferry.', True),
+                ('Rev. Vale read “North Wind” smoothly as a proposed name for the ferry.', True),
+                ('Rev. Vale read smoothly as a proposed name for the ferry.', False),
+                ('Rev. Vale spoke softly as a proposed name for the ferry.', False),
+                ('Rev. Vale spoke “North Wind” allegedly as a proposed name for the ferry.', False),
+                ('Rev. Vale caught on a protruding nail, tearing her sleeve as she fell.', True),
+                ('Rev. Vale caught on a broken rail, dangling by her coat as she reached for the rope.', True),
+                ('Rev. Vale caught on as a nickname at the parish supper.', False),
+                ('Rev. Vale caught on the following year, becoming a favorite among the crew.', False),
+                ('Rev. Vale caught on a protruding nail, tearing her sleeve, or so she claimed.', False),
+                ('Rev. Vale caught on a protruding nail, tearing her sleeve, an invented detail.', False)):
+            cases.append((setup, 'Vale', attested))
+        for setup, surname, expected in cases:
+            with self.subTest(setup=setup, surname=surname):
+                left = setup + ' She walked past the Rev.'
+                records = split_into_chunk_records(left + ' ' + surname + '.', len(left))
+                self.assertEqual(expected, bool(get_admitted_segment_cut(
+                    records, 0, quoted_must_be_spoken=True, unquoted_must_be_narrator=True)))
+
+    def test_fresh_batch_worker_uses_preflight_chunks_on_repeated_execution(self):
+        left = 'The badge read the Rev. Ash. ' + self.PREFIX + 'hurried past the Rev.'
+        book = left + ' Ash. The bell rang.'
+        config = _config(custom_chunk=len(left))
+        harness = _Harness({}, config=config, source_text=book)
+        self.addCleanup(harness.close)
+        settings = worker.resolve_three_pass_generation_settings(config)
+        params = worker.get_three_pass_run_params(config, {'context_length': 32768},
+                                                  generation_settings=settings)
+        chunks, *_ = worker.get_three_pass_planning_entries(book, settings, params)
+        report = script.get_batch_script_source_preflight(
+            {'input_path': str(harness.source)}, book, settings, 32768, None, None)
+        self.assertEqual(2, report['chunk_count'])
+        self.assertIn('past the Rev. Ash.', chunks[-1])
+        output = str(harness.root / 'batch.json')
+        command = script.build_generate_script_command(str(harness.source), output_path=output)
+        self.assertNotIn('--run-spec-receipt', command)
+        for _ in range(2):
+            self.assertEqual(0, harness.worker(command, _factory(_payloads())))
+            checkpoint = worker.load_generation_delta_checkpoint(worker.three_pass_checkpoint_path(output))
+            self.assertEqual([r for chunk in chunks for r in split_outer_quote_regions(chunk)],
+                             checkpoint['segmented'])
+
+    def test_batch_interruption_checks_the_selected_output_at_every_admission(self):
+        left = 'Her badge read Rev. Ochoa. ' + self.PREFIX + 'hurried past the Rev.'
+        source = left + ' Ochoa. “Run!” her brother called.'
+        harness = _Harness({}, config=_config(custom_chunk=len(left)), source_text=source)
+        self.addCleanup(harness.close)
+        output = harness.root / 'book.json'
+        checkpoint = Path(three_pass_checkpoint_path(str(output)))
+        command = script.build_generate_script_command(str(harness.source), output_path=str(output))
+        request = script.BatchScriptRequest(tasks=[{'filename': 'book.txt'}])
+        api = '/api/generate_script/batch'
+        save = worker._save_three_pass_checkpoint
+
+        class Interrupted(BaseException):
+            pass
+
+        def stop_at_prefix(*args, **kwargs):
+            result = save(*args, **kwargs)
+            if args[2] == 'segment' and args[4] == 1:
+                raise Interrupted
+            return result
+
+        with patch.object(script, 'UPLOADS_DIR', str(harness.root)), \
+                patch.object(script, 'SCRIPTS_DIR', str(harness.root)):
+            self.assertEqual(200, harness.api('post', api + '/preflight', request.model_dump()).status_code)
+            prepared, = script.get_prepared_batch_script_jobs(request)
+            self.assertEqual(str(output), prepared['output_path'])
+            # Simulate a writer that predates relocation and the saved-cut gate.
+            with patch.object(worker, 'get_admitted_segment_cut', return_value=None), \
+                    patch.object(worker, '_save_three_pass_checkpoint', stop_at_prefix), \
+                    self.assertRaises(Interrupted):
+                harness.worker([v for v in command if v != '--relocate-source-cuts'], _factory(_payloads()))
+            prior = worker.load_generation_delta_checkpoint(checkpoint)
+            self.assertEqual(1, prior['chunks_done'])
+            self.assertNotIn('relocate_source_cuts', prior['fingerprint'])
+            self.assertEqual(split_outer_quote_regions(left), prior['segmented'])
+            checkpoint.with_name(checkpoint.name + '.lock').unlink()
+
+            def snapshot():
+                return {p.name: (p.read_bytes(), p.stat().st_mtime_ns)
+                        for p in harness.root.rglob('*') if p.is_file()}
+
+            before = snapshot()
+            for route in ('/preflight', '/start'):
+                response = harness.api('post', api + route, request.model_dump())
+                self.assertEqual(400, response.status_code)
+                self.assertIn('continues this destination', response.json()['detail'])
+            with self.assertRaisesRegex(ValueError, 'continues this destination'):
+                script.build_batch_script_preflight([prepared])
+            with self.assertRaisesRegex(ValueError, 'continues this destination'):
+                script.ensure_batch_dispatch_sizing({**prepared, 'dispatch_context': 32768}, {'workers': 1}, harness.root)
+            self.assertEqual(before, snapshot())
+            calls = []
+            self.assertEqual(1, harness.worker(command, _factory(_payloads(), calls=calls)))
+            self.assertEqual([], calls)
+            self.assertEqual(before[checkpoint.name], snapshot()[checkpoint.name])
+            self.assertFalse(output.exists())
+
+            output.write_text('already published')
+            request.collision_policy = 'version'
+            self.assertEqual(200, harness.api('post', api + '/preflight', request.model_dump()).status_code)
+            versioned, = script.get_prepared_batch_script_jobs(request)
+            self.assertEqual(str(harness.root / 'book_2.json'), versioned['output_path'])
+            request.collision_policy = 'replace'
+            self.assertEqual(400, harness.api('post', api + '/preflight', request.model_dump()).status_code)
+            self.assertEqual('already published', output.read_text())
+            self.assertFalse(list(harness.root.glob('*.bak*')))
+
+            # A different source's checkpoint cannot dictate this source's layout.
+            harness.source.write_text(source.replace('Her badge', 'His badge'))
+            self.assertEqual(200, harness.api('post', api + '/preflight', request.model_dump()).status_code)
+            self.assertEqual(before[checkpoint.name], snapshot()[checkpoint.name])
+
+    def test_batch_refuses_failed_legacy_and_unmovable_fresh_cuts_before_dispatch(self):
+        legacy_left = 'Her plaque displayed Rev. Valdés. ' + self.PREFIX + 'ran past the Rev.'
+        fresh_left = ('Rev. Valdés walked along the lane '
+                      + ' '.join(f'past marker {i} by the stone wall and' for i in range(18))
+                      + ' hurried past the Rev.')
+        short_right = 'Valdés. “Try again!” her brother said.'
+        for legacy, left, right in ((True, legacy_left, short_right), (False, fresh_left, short_right)):
+            with self.subTest(legacy=legacy):
+                source = left + ' ' + right
+                harness = _Harness({}, config=_config(custom_chunk=len(left), force_segment_llm=legacy),
+                                   source_text=source)
+                self.addCleanup(harness.close)
+                output = harness.root / 'book.json'
+                if legacy:
+                    command = script.build_generate_script_command(str(harness.source), output_path=str(output))
+                    with patch.object(worker, 'get_admitted_segment_cut', return_value=None):
+                        calls = []
+                        rc = harness.worker([v for v in command if v != '--relocate-source-cuts'],
+                                            _factory(_payloads(), fail=('segment',), calls=calls))
+                    self.assertEqual(1, rc)
+                    self.assertIn('segment', calls)
+                    ck = worker.load_generation_delta_checkpoint(three_pass_checkpoint_path(str(output)))
+                    self.assertEqual(('segment_failed', 0), (ck['stage'], ck['chunks_done']))
+                    self.assertNotIn('relocate_source_cuts', ck['fingerprint'])
+                request = {'tasks': [{'filename': 'book.txt'}]}
+                with patch.object(script, 'UPLOADS_DIR', str(harness.root)), \
+                        patch.object(script, 'SCRIPTS_DIR', str(harness.root)), \
+                        patch.object(script, 'schedule_claimed_background_task') as schedule:
+                    for route in ('preflight', 'start'):
+                        response = harness.api('post', '/api/generate_script/batch/' + route, request)
+                        self.assertEqual(400, response.status_code, response.text)
+                        self.assertIn('continues this destination', response.json()['detail'])
+                    schedule.assert_not_called()
+                self.assertFalse(output.exists())
+                self.doCleanups()
+
+    def test_batch_sizing_binds_worker_bytes_and_preserves_upload_publication_guard(self):
+        original = 'Mira stopped. “Go!” she said.'
+        revised = 'Mira waited. “Yes!” she said.'
+        for edit_at in ('before sizing', 'after sizing', 'during worker', 'until publication'):
+            with self.subTest(edit_at=edit_at):
+                harness = _Harness({}, source_text=original)
+                self.addCleanup(harness.close)
+                output = harness.root / 'book.json'
+                request = script.BatchScriptRequest(tasks=[{'filename': 'book.txt'}])
+                with patch.object(script, 'UPLOADS_DIR', str(harness.root)), \
+                        patch.object(script, 'SCRIPTS_DIR', str(harness.root)):
+                    job, = script.get_prepared_batch_script_jobs(request)
+                state = {'workers': 1, 'tasks': [{}], 'logs': []}
+                size = script.ensure_batch_dispatch_sizing
+                prepare = worker.get_prepared_source_with_preprocessing
+                paths, calls = [], []
+
+                def edit_at_sizing(job, state, directory):
+                    if edit_at == 'before sizing':
+                        harness.source.write_text(revised)
+                    binding = size(job, state, directory)
+                    if edit_at == 'after sizing':
+                        harness.source.write_text(revised)
+                    return binding
+
+                def observe_source(path, *args, **kwargs):
+                    paths.append(Path(path))
+                    self.assertNotEqual(harness.source, paths[-1])
+                    if edit_at in ('during worker', 'until publication'):
+                        harness.source.write_text(revised)
+                    result = prepare(path, *args, **kwargs)
+                    self.assertEqual(expected, result[0])
+                    if edit_at == 'during worker':
+                        harness.source.write_text(original)
+                    return result
+
+                def dispatch(command, *args, **kwargs):
+                    with patch.object(worker, 'get_prepared_source_with_preprocessing', observe_source):
+                        return harness.worker(command, _factory(_payloads(), calls=calls)), []
+
+                expected = revised if edit_at == 'before sizing' else original
+                with patch.object(script, 'ensure_batch_dispatch_sizing', edit_at_sizing), \
+                        patch.object(script, '_stream_subprocess_to_logs', side_effect=dispatch) as launch:
+                    job = {**job, 'index': 0, 'dispatch_context': 32768}
+                    if edit_at == 'after sizing':
+                        with self.assertRaisesRegex(ValueError, 'changed after sizing'):
+                            script._run_batch_script_job(job, state, None, 1)
+                        launch.assert_not_called()
+                        self.assertEqual([], calls)
+                        self.assertFalse(Path(three_pass_checkpoint_path(str(output))).exists())
+                        self.assertFalse(Path(three_pass_manifest_path(str(output))).exists())
+                        self.assertFalse(output.exists())
+                    else:
+                        if edit_at == 'until publication':
+                            with self.assertRaises(ValueError):
+                                script._run_batch_script_job(job, state, None, 1)
+                            self.assertFalse(output.exists())
+                        else:
+                            script._run_batch_script_job(job, state, None, 1)
+                            self.assertEqual('done', state['tasks'][0]['status'])
+                            rows = json.loads(output.read_bytes())
+                            self.assertEqual([r['text'] for r in split_outer_quote_regions(expected)],
+                                             [r['text'] for r in rows])
+                        launch.assert_called_once()
+                        self.assertEqual(['attribute', 'instruct'], calls)
+                        self.assertEqual(1, len(paths))
+                        self.assertFalse(paths[0].exists())
+                self.doCleanups()
+
+    def test_batch_sizes_captured_source_cast_before_dispatching_two_workers(self):
+        original = 'Anne left before noon. “Stay!” Mira said. The doorman waited.'
+        edited = 'Anne left after lunch. “Leave!” Dana said. The porter watched.'
+        sibling = 'Before noon, Sera paused. “Wait!” Mira said. The clerk nodded.'
+        config = _config()
+        config['generation']['cast_list_incremental'] = True
+        harness = _Harness({}, config=config, source_text=edited)
+        self.addCleanup(harness.close)
+        (harness.root / 'neighbor.txt').write_text(sibling)
+        for text, names in ((edited, ['DANA']), (original, ['MIRA'] + [
+                f'LADY NORTH UPPER CASTLE WING {i}' for i in range(100)])):
+            path = script.get_cast_list_path_for_digest(hashlib.sha256(text.encode()).hexdigest(), harness.root)
+            script.save_cast_list(path, [{'name': name, 'aliases': []} for name in names])
+        harness.states['batch_script'] = {'running': False, 'logs': [], 'cancel': False}
+        context = 5944
+        capacity = {'known': True, 'context': context, 'parallel': 2}
+        pool_size = script._get_batch_script_workers
+        preflight = script.get_batch_script_source_preflight
+        estimates, launches, calls = [], [], []
+
+        def select_workers(jobs):
+            selected = pool_size(jobs)
+            harness.source.write_text(original)
+            return selected
+
+        def size(job, text, settings, context, windows, cast_path):
+            if job['filename'] != 'book.txt' or 'dispatch_context' not in job:
+                return preflight(job, text, settings, context, windows, cast_path)
+            harness.source.write_text(edited)
+            try:
+                report = preflight(job, text, settings, context, windows, cast_path)
+                estimates.append(report['worst_predicted_tokens'])
+                return report
+            finally:
+                harness.source.write_text(original)
+
+        def run(command, *args, **kwargs):
+            launches.append(Path(command[3]).name)
+            return harness.worker(command, _factory(_payloads(), calls=calls)), []
+
+        request = {'tasks': [{'filename': 'book.txt'}, {'filename': 'neighbor.txt'}]}
+        route = '/api/generate_script/batch/'
+        with (patch.object(script, 'UPLOADS_DIR', str(harness.root)),
+              patch.object(script, 'SCRIPTS_DIR', str(harness.root)),
+              patch.object(core, 'RUN_HISTORY_DIR', str(harness.root / 'runs')),
+              patch.object(script, '_init_task_log', return_value=str(harness.root / 'batch.log')),
+              patch.object(script, 'ensure_ideal_settings', return_value=(False, {}, 'fixture')),
+              patch.object(script, 'get_planned_request_context', return_value=capacity),
+              patch.object(script, '_get_batch_script_workers', select_workers),
+              patch.object(script, 'get_batch_script_source_preflight', size),
+              patch.object(script, 'schedule_claimed_background_task') as schedule,
+              patch.object(script, '_stream_subprocess_to_logs', run)):
+            preview = harness.api('post', route + 'preflight', request)
+            self.assertEqual(200, preview.status_code, preview.text)
+            self.assertEqual(2, preview.json()['workers'])
+            start = harness.api('post', route + 'start', request)
+            self.assertEqual(200, start.status_code, start.text)
+            _, _, callback, *args = schedule.call_args.args
+            callback(*args)
+        self.assertEqual(1, len(estimates))
+        self.assertGreater(estimates[0], context // 2)
+        self.assertEqual(['failed', 'done'], [row['status'] for row in harness.states['batch_script']['tasks']])
+        self.assertEqual(['neighbor.txt'], launches)
+        self.assertEqual(['attribute', 'instruct'], calls)
+        refused = harness.root / 'book.json'
+        for path in (refused, three_pass_checkpoint_path(str(refused)), three_pass_manifest_path(str(refused))):
+            self.assertFalse(Path(path).exists())
+        rows = json.loads((harness.root / 'neighbor.json').read_bytes())
+        self.assertEqual([row['text'] for row in split_outer_quote_regions(sibling)], [row['text'] for row in rows])
+
+    def test_batch_skips_invalid_source_and_dispatches_its_valid_neighbor(self):
+        harness = _Harness({}, source_text='Mira stopped. “Go!” she said.')
+        self.addCleanup(harness.close)
+        saved = harness.root / 'skipped.json'
+        saved.write_bytes(b'[]')
+        (harness.root / 'skipped.txt').write_bytes(b'Bad text.\x01')
+        request = {'tasks': [{'filename': name} for name in ('skipped.txt', 'book.txt')]}
+        harness.states['batch_script'] = {'running': False, 'logs': [], 'cancel': False}
+        capture = script._capture_and_validate_batch_script_source
+        with patch.object(script, 'UPLOADS_DIR', str(harness.root)), \
+                patch.object(script, 'SCRIPTS_DIR', str(harness.root)), \
+                patch.object(core, 'RUN_HISTORY_DIR', str(harness.root / 'runs')), \
+                patch.object(script, '_init_task_log', return_value=str(harness.root / 'batch.log')), \
+                patch.object(script, 'ensure_ideal_settings', return_value=(False, {}, 'fixture')), \
+                patch.object(script, '_capture_and_validate_batch_script_source', wraps=capture) as reads, \
+                patch.object(script, 'schedule_claimed_background_task') as schedule, \
+                patch.object(script, '_stream_subprocess_to_logs',
+                             side_effect=lambda cmd, *a, **kw: (harness.worker(cmd, _factory(_payloads())), [])):
+            pre = harness.api('post', '/api/generate_script/batch/preflight', request)
+            self.assertEqual(200, pre.status_code, pre.text)
+            self.assertEqual(['book.txt'], [row['filename'] for row in pre.json()['books']])
+            start = harness.api('post', '/api/generate_script/batch/start', request)
+            self.assertEqual(200, start.status_code, start.text)
+            _, _, callback, *args = schedule.call_args.args
+            callback(*args)
+            self.assertEqual(['skipped', 'done'], [row['status'] for row in harness.states['batch_script']['tasks']])
+            self.assertEqual({'book.txt'}, {call.args[0]['filename'] for call in reads.call_args_list})
+            self.assertEqual(b'[]', saved.read_bytes())
+            rows = json.loads((harness.root / 'book.json').read_bytes())
+            self.assertEqual(['Mira stopped.', 'Go!', 'she said.'], [row['text'] for row in rows])
+
+    def test_batch_preflight_refuses_unowned_evidence_and_source_output_aliases(self):
+        harness = _Harness({}, source_text=self.PREFIX + 'stopped.')
+        self.addCleanup(harness.close)
+        output = harness.root / 'book.json'
+        checkpoint = Path(three_pass_checkpoint_path(str(output)))
+        request = {'tasks': [{'filename': 'book.txt'}], 'collision_policy': 'replace'}
+        route = '/api/generate_script/batch/preflight'
+        with patch.object(script, 'UPLOADS_DIR', str(harness.root)), \
+                patch.object(script, 'SCRIPTS_DIR', str(harness.root)):
+            original = harness.source.read_bytes()
+            output.symlink_to(harness.source)
+            response = harness.api('post', route, request)
+            self.assertEqual(400, response.status_code)
+            self.assertIn('must not replace its source', response.text)
+            output.unlink()
+
+            command = script.build_generate_script_command(str(harness.source), output_path=str(output))
+            saved = harness.root / 'saved.json'
+            saved.write_text('{}')
+            checkpoint.symlink_to(saved)
+            response = harness.api('post', route, request)
+            self.assertEqual(400, response.status_code)
+            self.assertIn('plain path', response.text)
+            checkpoint.unlink()
+
+            for evidence, message in (({worker.CHECKPOINT_DIGEST: 'f' * 64}, 'admitted run spec'),
+                                      ({'fingerprint': {}}, 'invalid fingerprint')):
+                saved.write_text(json.dumps(evidence))
+                saved.replace(checkpoint)
+                before = checkpoint.read_bytes()
+                response = harness.api('post', route, request)
+                self.assertEqual(400, response.status_code)
+                self.assertIn(message, response.text)
+                calls = []
+                self.assertIn(message, str(harness.worker(command, _factory(_payloads(), calls=calls))))
+                self.assertEqual([], calls)
+                self.assertEqual(before, checkpoint.read_bytes())
+            self.assertEqual(original, harness.source.read_bytes())
+            self.assertFalse(output.exists())
+
+    def test_legacy_failed_checkpoint_status_matches_admission(self):
+        for badge, blocked in (('Ash', True), ('Ash-West', False)):
+            with self.subTest(badge=badge):
+                left = f'The badge read the Rev. {badge}. ' + self.PREFIX + 'hurried past the Rev.'
+                harness = _Harness({}, config=_config(custom_chunk=len(left)), source_text=left + ' Ash.')
+                try:
+                    # Only the initial native writer predates the saved-cut guard.
+                    with patch.object(worker, 'get_admitted_segment_cut', return_value=None):
+                        self.assertEqual(1, harness.worker(harness.admit_legacy(),
+                            _factory(_payloads(), fail=('attribute',)), policy='fail'))
+                    before = harness.snapshot()
+                    self.assertIsNone(before['receipt'])
+                    for route in ('/recovery', '/recovery?include_detail=true', '/recovery/detail'):
+                        response = harness.api('get', '/api/generate_script' + route)
+                        self.assertEqual(200, response.status_code)
+                        self.assertEqual(not blocked, response.json()['recoverable'])
+                        self.assertEqual(blocked, bool(response.json().get('start_over_required')))
+                        self.assertEqual(before, harness.snapshot())
+                    response = harness.api('post', '/api/generate_script/retry', {})
+                    self.assertEqual(409 if blocked else 200, response.status_code, response.text)
+                    if blocked:
+                        self.assertEqual(before, harness.snapshot())
+                        self.assertFalse(harness.scheduled)
+                    else:
+                        receipt = script.run_spec_receipt.load_receipt(harness.root)
+                        self.assertEqual(worker.get_segment_chunk_digests(split_into_chunk_records(
+                            left + ' Ash.', len(left))), receipt['spec']['chunk_digests'])
+                finally:
+                    harness.close()
+
+    def test_interrupted_pre_receipt_prefix_uses_verified_source_before_dispatch(self):
+        source = 'Her badge read Rev. Reed. ' + self.PREFIX + 'ran past the Rev.'
+        harness = _Harness({}, config=_config(custom_chunk=len(source)), source_text=source + ' Reed.')
+        self.addCleanup(harness.close)
+        command = harness.admit_legacy()
+        save = worker._save_three_pass_checkpoint
+
+        class Interrupted(BaseException):
+            pass
+
+        def interrupt(*args, **kwargs):
+            save(*args, **kwargs)
+            if args[2] == 'segment' and args[4] == 1:
+                raise Interrupted
+
+        with self.assertRaises(Interrupted), patch.object(worker, 'get_admitted_segment_cut', return_value=None), \
+                patch.object(worker, '_save_three_pass_checkpoint', interrupt):
+            harness.worker(command, _factory(_payloads()))
+        before = harness.snapshot()
+        self.assertIsNone(before['manifest'])
+        self.assertIsNone(before['receipt'])
+        checkpoint = self._checkpoint(harness)
+        token = script.get_script_recovery_token(checkpoint)
+        self._assert_cut_reads(harness, checkpoint)
+        for route, payload in (('', {}), ('/retry', {}), ('/inject', {'entries': []})):
+            response = harness.api('post', '/api/generate_script' + route, payload)
+            self.assertEqual(409, response.status_code)
+            self.assertIn('splits a destination', response.text)
+        calls = []
+        self.assertEqual(1, harness.worker(command, _factory(_payloads(), calls=calls)))
+        self.assertFalse(calls)
+        self.assertFalse(harness.scheduled)
+        self.assertEqual(before, harness.snapshot())
+        self.assertEqual(token, script.get_script_recovery_token(self._checkpoint(harness)))
+
+        # With no reconstruction evidence, keep the older Generate path.
+        state_path = harness.root / 'state.json'
+        original = state_path.read_bytes()
+        state = json.loads(original)
+        state.pop('script_generation_options')
+        atomic_json_write(state, state_path)
+        self.assertFalse(harness.api('get', '/api/generate_script/recovery').json().get('start_over_required'))
+        self.assertEqual(200, harness.api('post', '/api/generate_script', {}).status_code)
+        self.assertEqual(1, len(harness.scheduled))
+
+    def test_fresh_receipt_moves_only_the_risky_cut_and_reopens_exact_rows(self):
+        left = self.PREFIX + 'hurried past the Rev.'
+        book = left + '   Flint. She closed the gate.'
+        size = len(left)
+        records = split_into_chunk_records(book, size, relocate_source_cuts=True)
+        texts = [record['text'] for record in records]
+        self.assertEqual([left[:left.rindex(' MIRA yelled')], book[book.rindex('MIRA yelled'):]], texts)
+        self.assertEqual(book, ' '.join(texts))
+        self.assertTrue(all(len(text) <= size for text in texts))
+        harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True),
+                           source_text=book)
+        self.addCleanup(harness.close)
+        command, _, _, receipt = harness.admit()
+        self.assertTrue(receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.get_segment_chunk_digests(records), receipt['spec']['chunk_digests'])
+        self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
+        response, rows = self._paste(harness, texts[0])
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual(rows, self._checkpoint(harness)['segmented'])
+        retry = harness.api('post', '/api/generate_script', {})
+        self.assertEqual(200, retry.status_code, retry.text)
+        # Fixed provider response with two separate narration rows after speech.
+        # The abbreviation and the original internal whitespace belong to one row.
+        provider_rows = [
+            {'type': 'NARRATOR', 'text': 'MIRA yelled'},
+            {'type': 'SPOKEN', 'text': 'Run!'},
+            {'type': 'NARRATOR', 'text': '(her sole warning) and hurried past the Rev.   Flint.'},
+            {'type': 'NARRATOR', 'text': 'She closed the gate.'},
+        ]
+        calls = []
+        payloads = dict(_payloads(), segment_by_source={texts[1]: provider_rows})
+        self.assertEqual(0, harness.worker(harness.scheduled[-1][4], _factory(payloads, calls=calls)))
+        self.assertIn('segment', calls)
+        self.assertEqual(rows + provider_rows, self._checkpoint(harness)['segmented'])
+        self.assertEqual([r['text'] for r in rows + provider_rows], [r['text'] for r in harness.rows()])
+
+    def test_fresh_planner_keeps_unrelated_and_unmovable_cuts(self):
+        for left, following in (
+            (self.PREFIX + 'hurried past the Rev.', ' Nora waited by the gate.'),
+            (self.PREFIX + 'ran to the landing.', ' Damn.'),
+            (self.PREFIX + 'read “Go past the Rev. Swift.”', ' Next came the morning.'),
+            (self.PREFIX + 'hurried past the Rev.', '\n\nFlint.'),
+            ('Mara ' + 'followed ' * 70 + 'the trail past the Rev.', ' Flint.'),
+            ('Wait. Mara ' + 'followed ' * 70 + 'the trail past the Rev.', ' Blackwood.'),
+        ):
+            with self.subTest(tail=left[-35:], following=following[:15]):
+                book, size = left + following, len(left)
+                self.assertEqual(split_into_chunk_records(book, size),
+                                 split_into_chunk_records(book, size, relocate_source_cuts=True))
+
+    def test_fresh_bounded_split_relocates_overflowing_right_and_preserves_prior_receipts(self):
+        padding = 'The clerk checked the clock above the empty desk and set the papers in order. ' * 8
+        left = (padding + '“Yes” she said, holding up Exhibit Q to the jurors’ faces. '
+                'MIRA yelled “Run!” (her sole warning) and dashed past the Rev.')
+        opening = 'Green. The watchman watched '
+        filler = ('the waves turning beneath the harbor lights and ' * 100)[:len(left) - len(opening) - 1]
+        right = opening + filler.rsplit(' ', 1)[0].removesuffix(' and') + '.'
+        book, size = left + ' ' + right, len(left)
+        self.assertEqual(745, size)
+        self.assertEqual(744, len(right))
+        prior_records = split_into_chunk_records(book, size, relocate_source_cuts=True, allow_split=False)
+        self.assertEqual([left, right], [record['text'] for record in prior_records])
+        split_records = split_into_chunk_records(book, size, relocate_source_cuts=True)
+        texts = [record['text'] for record in split_records]
+        self.assertEqual(3, len(texts))
+        self.assertEqual(book, ' '.join(texts))
+        self.assertTrue(all(len(text) <= size for text in texts))
+        self.assertEqual('MIRA yelled “Run!” (her sole warning) and dashed past the Rev. Green.', texts[1])
+        self.assertEqual((False, True), (split_records[0]['continues_paragraph_from_previous'],
+                                         split_records[0]['continues_paragraph_to_next']))
+        self.assertEqual((True, True), (split_records[1]['continues_paragraph_from_previous'],
+                                        split_records[1]['continues_paragraph_to_next']))
+        self.assertEqual((True, False), (split_records[2]['continues_paragraph_from_previous'],
+                                         split_records[2]['continues_paragraph_to_next']))
+
+        # Fresh admission seals terminal_rank_bounded_splits with the 3-chunk layout.
+        harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
+        self.addCleanup(harness.close)
+        command, _, _, receipt = harness.admit()
+        self.assertEqual('terminal_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
+        self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
+        response, rows = self._paste(harness, texts[0])
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual(200, harness.api('post', '/api/generate_script/retry', {}).status_code)
+        mapping = {t: split_outer_quote_regions(t) or [{'type': 'NARRATOR', 'text': t}] for t in texts}
+        self.assertEqual(0, harness.worker(harness.scheduled[-1][4],
+                                           _factory(dict(_payloads(), segment_by_source=mapping))))
+        self.assertEqual(rows + mapping[texts[1]] + mapping[texts[2]], self._checkpoint(harness)['segmented'])
+
+        # An already-sealed execution_bounded_pairs receipt retains its 2-chunk digests without silent rewrite.
+        saved_harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
+        self.addCleanup(saved_harness.close)
+        canonical = script.three_pass_run_spec.canonical_spec
+        def seal_prior(**kwargs):
+            return canonical(**dict(kwargs, relocate_source_cuts=worker.EXECUTION_CUT_PLAN))
+        with patch.object(script.three_pass_run_spec, 'canonical_spec', seal_prior):
+            saved_cmd, _, _, saved_receipt = saved_harness.admit()
+        self.assertEqual('execution_bounded_pairs', saved_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.get_segment_chunk_digests(prior_records), saved_receipt['spec']['chunk_digests'])
+        self.assertEqual(1, saved_harness.worker(saved_cmd, _factory(_payloads(), fail=('segment',))))
+        pasted, _ = self._paste(saved_harness, left)
+        self.assertEqual(200, pasted.status_code, pasted.text)
+        resumed = saved_harness.api('post', '/api/generate_script/retry', {})
+        self.assertEqual(200, resumed.status_code, resumed.text)
+        self.assertEqual(0, saved_harness.worker(saved_harness.scheduled[-1][4], _factory(_payloads())))
+        self.assertEqual(2, self._checkpoint(saved_harness)['chunks_done'])
+
+        # Start Over on a saved receipt cleanly adopts the 3-chunk terminal_rank_bounded_splits layout.
+        threads = []
+        start_thread = core.start_claimed_task_thread
+
+        def start_worker(*args):
+            thread = start_thread(*args)
+            threads.append(thread)
+            return thread
+
+        def run_worker(command, task):
+            return saved_harness.worker(command, _factory(dict(_payloads(), segment_by_source=mapping)))
+
+        with patch.object(core, 'start_claimed_task_thread', side_effect=start_worker), \
+             patch.object(script, 'run_process', side_effect=run_worker):
+            restarted = saved_harness.api('post', '/api/generate_script', {'start_over': True})
+            self.assertEqual(1, len(threads))
+            threads[0].join(timeout=10)
+            self.assertFalse(threads[0].is_alive())
+        self.assertEqual(200, restarted.status_code, restarted.text)
+        new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
+        self.assertEqual('terminal_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
+        self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
+
+    def test_terminal_rank_recovery_replays_the_admitted_layout(self):
+        left = ('Her badge read Rev. Ashby. ' + 'The stewards counted crates beneath the light. ' * 13
+                + 'Etta rushed past the Rev.')
+        book = (left + ' Ashby. (The board promoted Ives to Cmdr. She checked the cranes and '
+                + 'inspected the lanterns by the quay ' * 16 + 'inspected the went home.)')
+        api = '/api/generate_script'
+        canonical = script.three_pass_run_spec.canonical_spec
+        for plan, cuts in ((worker.TITLE_AWARE_CUT_PLAN, (663,)),
+                           (True, (637, 704))):
+            with self.subTest(plan=plan):
+                bounds = (0, *cuts, len(book))
+                chunks = [book[start:end].strip() for start, end in zip(bounds, bounds[1:])]
+                rows = {text: [{'type': 'NARRATOR', 'text': text}] for text in chunks}
+                h = _Harness({}, config=_config(custom_chunk=len(left), force_segment_llm=True),
+                             source_text=book)
+                self.addCleanup(h.close)
+                with patch.object(script.three_pass_run_spec, 'canonical_spec',
+                                  side_effect=lambda **kw: canonical(**dict(kw, relocate_source_cuts=plan))):
+                    cmd, _, _, receipt = h.admit()
+                self.assertEqual(worker.get_saved_cut_plan(plan), receipt['spec']['relocate_source_cuts'])
+                self.assertEqual([hashlib.sha256(t.encode()).hexdigest() for t in chunks],
+                                 receipt['spec']['chunk_digests'])
+                calls = []
+                self.assertEqual(1, h.worker(cmd, _factory(_payloads(), fail=('segment',), calls=calls)))
+                token = script.get_script_recovery_token(self._checkpoint(h))
+                before = h.snapshot()
+                paste = h.api('post', api + '/inject', {'chunk': 1, 'entries': rows[chunks[0]]})
+                if plan == worker.TITLE_AWARE_CUT_PLAN:
+                    self.assertEqual([], calls)
+                    self.assertEqual(['unresolved_source_cut'], self._checkpoint(h)['failed']['failure_codes'])
+                    self.assertEqual(422, paste.status_code)
+                    for route in (api, api + '/retry'):
+                        self.assertEqual(409, h.api('post', route, {}).status_code)
+                    self.assertEqual(1, len(h.scheduled))
+                    self.assertEqual(before, h.snapshot())
+                    self.assertEqual(token, script.get_script_recovery_token(self._checkpoint(h)))
+                else:
+                    self.assertEqual(200, paste.status_code, paste.text)
+                    self.assertNotEqual(token, script.get_script_recovery_token(self._checkpoint(h)))
+                    self.assertEqual(200, h.api('post', api + '/retry', {}).status_code)
+                    self.assertEqual(0, h.worker(h.scheduled[-1][4], _factory(
+                        dict(_payloads(), segment_by_source=rows))))
+                    self.assertEqual(book, ' '.join(row['text'] for row in h.rows()))
+                self.doCleanups()
+
+    def test_quote_coverage_uses_source_pieces_before_optional_relocation(self):
+        left = ('The clerks put the papers by the gate. ' * 15
+                + 'MIRA yelled “Go now!” (her sole warning) and hurried past the Rev.')
+        right = 'Green. The watchman ' + 'heard waves near the quay and ' * 20 + 'went home.'
+        config = _config(custom_chunk=len(left))
+        config['generation']['three_pass_segmentation'] = 'quotes'
+        settings = script.get_script_sizing_settings(config)
+        for extra in ('', '\n\n' + right):
+            book = left + ' ' + right + extra
+            with self.subTest(extra=bool(extra)):
+                harness = _Harness({}, config=config, source_text=book)
+                try:
+                    seg = worker.build_three_pass_request_preflight(book, settings, 32768, 1)['segmentation']
+                    self.assertEqual({'chunks': 2 + bool(extra), 'chunks_without_quote_marks': 1 + bool(extra)},
+                                     seg['quote_coverage'])
+                    self.assertGreater(seg['chunks_without_quote_marks'] * 2, seg['chunks'])
+                    before = harness.snapshot()
+                    admitted = harness.api('post', '/api/generate_script', {})
+                    if extra:
+                        self.assertEqual(400, admitted.status_code, admitted.text)
+                        self.assertIn('2 of 3 pieces', admitted.json()['detail'])
+                        self.assertEqual(before, harness.snapshot())
+                        self.assertFalse(harness.scheduled)
+                        output = harness.root / 'native.json'
+                        command = script.build_generate_script_command(str(harness.source), output_path=str(output))
+                        calls = []
+                        code = harness.worker(command, _factory(_payloads(), calls=calls))
+                        self.assertIn('2 of 3 pieces', str(code))
+                        self.assertEqual([], calls)
+                        self.assertFalse(output.exists())
+                    else:
+                        self.assertEqual(200, admitted.status_code, admitted.text)
+                        self.assertEqual(0, harness.worker(harness.scheduled[-1][4], _factory(_payloads())))
+                        self.assertEqual(seg['chunks'], self._checkpoint(harness)['chunks_done'])
+                finally:
+                    harness.close()
+
+    def test_quote_only_resume_preserves_a_previously_admitted_split_plan(self):
+        left = ('“Wait!” the clerk said. ' + 'The clerks put the papers by the gate. ' * 15
+                + 'MIRA yelled “Go now!” (her sole warning) and hurried past the Rev.')
+        right = 'Green. The watchman ' + 'heard waves near the quay and ' * 21 + 'went home.'
+        book = left + ' ' + right + '\n\nThen she went home.'
+        config = _config(custom_chunk=len(left))
+        config['generation']['three_pass_segmentation'] = 'quotes'
+        harness = _Harness({}, config=config, source_text=book)
+        self.addCleanup(harness.close)
+        old_plan = worker.EXECUTION_SPLIT_CUT_PLAN
+        settings = script.get_script_sizing_settings(config)
+        canonical = script.three_pass_run_spec.canonical_spec
+        with patch.object(script, 'get_script_sizing_settings', return_value=dict(settings, relocate_source_cuts=old_plan)), \
+                patch.object(script.three_pass_run_spec, 'canonical_spec',
+                             side_effect=lambda **kw: canonical(**dict(kw, relocate_source_cuts=old_plan))):
+            command, _, _, receipt = harness.admit()
+        self.assertEqual(4, receipt['chunk_count'])
+        self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('instruct',))))
+        route = '/api/generate_script'
+        before = harness.snapshot()
+        restart = harness.api('post', route, {'start_over': True})
+        self.assertEqual(400, restart.status_code, restart.text)
+        self.assertIn('2 of 3 pieces', restart.text)
+        self.assertEqual(before, harness.snapshot())
+        resumed = harness.api('post', route, {})
+        self.assertEqual(200, resumed.status_code, resumed.text)
+        self.assertEqual(receipt['spec'], script.run_spec_receipt.load_receipt(str(harness.root))['spec'])
+        self.assertEqual(0, harness.worker(harness.scheduled[-1][4], _factory(_payloads())))
+
+    def test_ambiguous_saved_layout_owns_its_original_chunks(self):
+        left = self.PREFIX + 'hurried past the Rev.'
+        harness, command = self._admit(left, ' Flint.')
+        self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
+        before = harness.snapshot()
+        token = script.get_script_recovery_token(self._checkpoint(harness))
+        scheduled = list(harness.scheduled)
+        canonical = script.three_pass_run_spec.canonical_spec
+
+        def changed_plan(**kwargs):
+            return canonical(**dict(kwargs, relocate_source_cuts=True))
+
+        with patch.object(script.three_pass_run_spec, 'canonical_spec', changed_plan):
+            response = harness.api('post', '/api/generate_script/retry', {})
+        self.assertEqual(409, response.status_code, response.text)
+        self.assertEqual(before, harness.snapshot())
+        self.assertEqual(scheduled, harness.scheduled)
+        response, rows = self._paste(harness, left)
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual(rows, self._checkpoint(harness)['segmented'])
+        self.assertNotEqual(token, script.get_script_recovery_token(self._checkpoint(harness)))
+        self.assertEqual(200, harness.api('post', '/api/generate_script', {}).status_code)
+        self.assertEqual(0, harness.worker(harness.scheduled[-1][4], _factory(_payloads())))
+        self.assertEqual(rows + [{'type': 'NARRATOR', 'text': 'Flint.'}],
+                         self._checkpoint(harness)['segmented'])
+
+    def _checkpoint(self, harness):
+        return worker.load_generation_delta_checkpoint(harness.artifact_paths()['checkpoint'])
+
+    def _paste(self, harness, source, *, wrong_role=False):
+        rows = split_outer_quote_regions(source)
+        if wrong_role:
+            rows[-2]['type'] = 'NARRATOR'
+        checkpoint = self._checkpoint(harness)
+        self.assertEqual(source, checkpoint['failed']['source'])
+        response = harness.api('post', '/api/generate_script/inject',
+                               {'chunk': 1, 'entries': rows})
+        return response, rows
+
+    def test_native_refuses_cut_before_auto_or_model_segmentation_advances(self):
+        for tail, following in self.CUTS:
+            for auto in (True, False):
+                with self.subTest(tail=tail, auto=auto):
+                    harness, command = self._admit(self.PREFIX + tail, following, auto=auto)
+                    calls = []
+                    code = harness.worker(command, _factory(_payloads(), calls=calls))
+                    self.assertNotEqual(0, code)
+                    checkpoint = self._checkpoint(harness)
+                    self.assertEqual(0, checkpoint['chunks_done'])
+                    self.assertEqual('segment_failed', checkpoint['stage'])
+                    self.assertEqual(['unresolved_source_cut'], checkpoint['failed']['failure_codes'])
+                    self.assertEqual([], calls)
+                    self.doCleanups()
+
+    def test_paste_preserves_all_five_artifacts_and_failed_token_on_cut(self):
+        for tail, following in self.CUTS:
+            with self.subTest(tail=tail):
+                source = self.PREFIX + tail
+                harness, command = self._admit(source, following)
+                self.assertNotEqual(0, harness.worker(
+                    command, _factory(_payloads(), fail=('segment',))))
+                before = harness.snapshot()
+                token = script.get_script_recovery_token(self._checkpoint(harness))
+                response, _ = self._paste(harness, source)
+                self.assertEqual(422, response.status_code, response.text)
+                self.assertIn('unresolved_source_cut', {
+                    item['code'] for item in response.json()['detail']['findings']})
+                self.assertEqual(before, harness.snapshot())
+                self.assertTrue(token)
+                self.assertEqual(token, script.get_script_recovery_token(self._checkpoint(harness)))
+                self.doCleanups()
+
+    def test_completed_and_unrelated_controls_accept_exact_rows_and_resume(self):
+        for tail, following, quote_gate in (
+            ('dashed past the Rev. Green.', ' He ran.', True),
+            ('ran across the flooded road.', ' He called.', True),
+            ('ran across the flooded. road.', '', True),
+            ('dashed past the marker on Oak St.', ' He ran.', True),
+            ('dashed past the Rev.', '\n\nGreen.', True),
+            ('dashed past the Rev.', '', True),
+            ('dashed past the Rev.', ' Green.', False),
+            *((tail, following, True) for tail, following in self.CLEAN_BOUNDARIES),
+        ):
+            with self.subTest(tail=tail, following=following, quote_gate=quote_gate):
+                source = self.PREFIX + tail
+                harness, command = self._admit(source, following, quote_gate=quote_gate)
+                self.assertNotEqual(0, harness.worker(
+                    command, _factory(_payloads(), fail=('segment',))))
+                before = harness.snapshot()
+                token = script.get_script_recovery_token(self._checkpoint(harness))
+                if quote_gate:
+                    denied, _ = self._paste(harness, source, wrong_role=True)
+                    self.assertEqual(422, denied.status_code, denied.text)
+                    self.assertIn('quote_region_misclassified', {
+                        item['code'] for item in denied.json()['detail']['findings']})
+                    self.assertEqual(before, harness.snapshot())
+                response, rows = self._paste(harness, source)
+                self.assertEqual(200, response.status_code, response.text)
+                checkpoint = self._checkpoint(harness)
+                self.assertEqual(rows, checkpoint['segmented'])
+                self.assertEqual(1, checkpoint['chunks_done'])
+                self.assertNotEqual(token, script.get_script_recovery_token(checkpoint))
+                resumed = harness.api('post', '/api/generate_script', {})
+                self.assertEqual(200, resumed.status_code, resumed.text)
+                self.assertEqual(0, harness.worker(harness.scheduled[-1][4], _factory(_payloads())))
+                self.doCleanups()
+
+    def test_native_accepts_clean_title_and_noun_boundaries(self):
+        for tail, following in self.CLEAN_BOUNDARIES:
+            with self.subTest(tail=tail, following=following):
+                source = self.PREFIX + tail
+                harness, command = self._admit(source, following, auto=True)
+                self.assertEqual(0, harness.worker(command, _factory(_payloads())))
+                self.assertEqual(split_outer_quote_regions(source) + [
+                    {'type': 'NARRATOR', 'text': following.strip()}],
+                    self._checkpoint(harness)['segmented'])
+                self.doCleanups()
+
+    def test_established_standalone_title_allows_one_word_sentences(self):
+        prefix = 'The minister wanted everyone to call him the Rev. ' + self.PREFIX
+        source = prefix + 'hurried past the Rev.'
+        for following in (' Wait. She had left her keys on the bench.',
+                          ' Ouch. Her ankle buckled on the steps.'):
+            with self.subTest(following=following):
+                harness, command = self._admit(source, following, auto=True)
+                self.assertEqual(0, harness.worker(command, _factory(_payloads())))
+                self.doCleanups()
+                harness, command = self._admit(source, following)
+                self.assertNotEqual(0, harness.worker(
+                    command, _factory(_payloads(), fail=('segment',))))
+                response, rows = self._paste(harness, source)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual(rows, self._checkpoint(harness)['segmented'])
+                self.doCleanups()
+        # An attested full name still supports keeping both parts together.
+        harness, command = self._admit(
+            'Rev. Green was the minister. ' + source, ' Green.', auto=True)
+        calls = []
+        self.assertNotEqual(0, harness.worker(command, _factory(_payloads(), calls=calls)))
+        self.assertEqual([], calls)
+        self.assertEqual(['unresolved_source_cut'], self._checkpoint(harness)['failed']['failure_codes'])
+
+    def test_title_assignment_and_independent_full_name_evidence(self):
+        assignment = 'They called her the Rev. She used the nickname for years.'
+        for setup, following, cut in (
+                ('The badge read Rev. Finch. ' + assignment, ' Finch.', True),
+                ('The badge read REV. FINCH. ' + assignment, ' Finch.', True),
+                ('The badge read THE REV. FINCH. ' + assignment, ' Finch.', True),
+                ('Her badge displayed the Rev. Wren. ' + assignment, ' Wren.', True),
+                ('Her badge bore the Rev. Crane. ' + assignment, ' Wren.', False),
+                ('The plaque gave her full name as the Rev. Wren. ' + assignment, ' Wren.', True),
+                ('The plaque gave her full name as the Rev. Crane. ' + assignment, ' Wren.', False),
+                ('Her badge read “Assistant to the Rev. Wren.” ' + assignment, ' Wren.', False),
+                ('Her card read “To the Rev. Wren.” ' + assignment, ' Wren.', True),
+                ('Her card read “The letter to the Rev. Wren.” ' + assignment, ' Wren.', True),
+                ('Her card read “Deliver the letter to the Rev. Wren.” ' + assignment, ' Wren.', False),
+                ('Her badge read “Run past the Rev. Wren.” ' + assignment, ' Wren.', False),
+                ('Her badge read “March to the Rev. Halt.” ' + assignment, ' Halt.', False),
+                ('The plaque did not give his full name as the Rev. March.', ' March.', False),
+                ('Nobody said her badge read the Rev. March.', ' March.', False),
+                ('They called her the Rev. March when I give the signal.', ' March.', False),
+                ('They called her “the Rev. March.”', ' March.', True),
+                ('They called her the Rev. Ada burst into laughter at the nickname.', ' Halt.', False),
+                ('They called her the Rev. Ada well into adulthood.', ' Ada.', False),
+                ('They called her the Rev. Clara swore it was her idea.', ' March.', False),
+                ('They called her the Rev. Lila when it was cold.', ' Lila.', False),
+                (assignment + ' A drill read: “Jog past the Rev. Stop.” Then rest.',
+                 ' Stop. Everyone stopped.', False),
+                (assignment + ' His badge read “the Rev. Stop.” Then he left.', ' Stop.', True),
+                ('They called her the Rev. Finch for the entire tour.', ' Finch.', False),
+                ('They called her the Rev. Finch as a child.', ' Finch.', False),
+                ('They called her the Rev. Bea ran.', ' March.', False),
+                ('They called her the Rev. Bea fondly recalls the ceremony.', ' March.', False),
+                ('They called her the Rev. Elise remembered the first ceremony.',
+                 ' March. They stepped forward.', False),
+                ('They called her the Rev. Finch. Elise remembered the first ceremony.',
+                 ' Finch.', False),
+                (assignment + ' On each lap they passed by the Rev. March. Then turn left.',
+                 ' March. They stepped forward.', False),
+                (assignment + ' Rev. March led the parade.', ' March.', True),
+                ('Rev. Moss never stood beside the door.', ' Moss.', True),
+                ('Rev. Moss never stood for a real person.', ' Moss.', False),
+                ('Rev. Moss never delivered the letters.', ' Moss.', True),
+                ('Rev. Moss never denoted a real person.', ' Moss.', False),
+                ('Rev. Moss signed the notes that she could read.', ' Moss.', True),
+                ('Rev. Moss could sign the notes that she could read.', ' Moss.', False),
+                ('Rev. Moss wrote down “Morning Star” as a name for the ferry.', ' Moss.', True),
+                ('Rev. Moss wrote down initials as a label for the mailbags.', ' Moss.', True),
+                ('Rev. Moss read out initials as a label for the mailbags.', ' Moss.', True),
+                ('Rev. Moss read aloud “Moonrise” twice as a proposed name for the ferry.', ' Moss.', True),
+                ('Rev. Moss might have spoken “Moonrise” as a proposed name for the ferry.', ' Moss.', False),
+                ('Rev. Moss read well as a name for the ferry.', ' Moss.', False),
+                ('The crew wrote down Rev. Moss as a name for the ferry.', ' Moss.', False),
+                ('Rev. Moss caught on a broken rail and hung there by his coat.', ' Moss.', True),
+                ('Rev. Moss caught on the gate and struggled to free his sleeve.', ' Moss.', True),
+                ('Rev. Moss caught on the branch and dangled until two sailors released him.', ' Moss.', True),
+                ('Rev. Moss caught the rail as the deck shifted.', ' Moss.', True),
+                ('Rev. Moss caught on as a nickname for the ferry.', ' Moss.', False),
+                ('Rev. Moss caught on the following year.', ' Moss.', False),
+                ('Her sign read “Rev. Moss.” Only in her dream could she see those words on the sign. '
+                 'In waking life the sign was blank.', ' Moss.', False),
+                ('Her sign read “Rev. Moss.” Only in her dream could she see those words on the sign. '
+                 'In waking life the sign was blank. The fire had destroyed the old inscription.', ' Moss.', True),
+                ('Her sign read “Rev. Moss.” In reality her sign bore no lettering. '
+                 'Only in her dream could she see those letters on it.', ' Moss.', False),
+                ('Her sign read “Rev. Moss.” In reality his sign bore no lettering. '
+                 'Only in her dream could she see those letters on it.', ' Moss.', True),
+                ('The bronze sign read “Rev. Moss.” Only in her dream could she see those letters on it. '
+                 'In reality it was blank. Those letters had been scraped off the bronze sign.', ' Moss.', True),
+                ('The bronze sign read “Rev. Moss.” Only in her dream could she see those letters on it. '
+                 'In reality it was blank. Those letters had been scraped off the wooden sign.', ' Moss.', False),
+                ('The bronze sign read “Rev. Moss.” Only in her dream could she see those letters on it. '
+                 'In reality it was blank. The clerk denied he had removed the inscription.', ' Moss.', False),
+                ('The bronze sign read “Rev. Moss.” In reality it was blank. Only in her dream could she '
+                 'see those letters on it. The sign had been stripped of its inscription.', ' Moss.', True),
+                ('The plate read “Rev. Moss.” In reality it was blank. Only in his dream could he read '
+                 'those letters on it. It had been stripped of its inscription reading “Rev. Moss.”', ' Moss.', True),
+                ('The plate read “Rev. Moss.” In reality it was blank. Only in his dream could he read '
+                 'those letters on it. It had been stripped of its inscription reading “Rev. Reed.”', ' Moss.', False),
+                ('Her sign read “Rev. Moss.” Only in her dream could she cross the lake. '
+                 'In waking life she stayed home.', ' Moss.', True),
+                ('Her sign read “Rev. Moss.” Only in her dream could she read those words on the sign. '
+                 'In waking life she needed glasses.', ' Moss.', True),
+                ('Her sign read “Rev. Moss.” In the photograph, that was all she saw.', ' Moss.', True),
+                ('Her sign read “Rev. Moss.” In the dream, that was all she saw.', ' Moss.', False),
+                ('Rev. Moss said “Go.” The recording proved it.', ' Moss.', True),
+                ('Rev. Moss said “Go.” So the forger insisted.', ' Moss.', False)):
+            for auto, preposition in itertools.product((True, False), ('past', 'to')):
+                source = setup + ' ' + self.PREFIX + f'hurried {preposition} the Rev.'
+                with self.subTest(setup=setup, following=following, auto=auto, preposition=preposition):
+                    harness, command = self._admit(source, following, auto=auto)
+                    calls = []
+                    result = harness.worker(command, _factory(
+                        _payloads(), calls=calls, fail=() if auto else ('segment',)))
+                    if cut:
+                        self.assertEqual([], calls)
+                    if auto and not cut:
+                        self.assertEqual(0, result)
+                        expected = split_outer_quote_regions(source)
+                        self.assertEqual(expected, self._checkpoint(harness)['segmented'][:len(expected)])
+                    else:
+                        self.assertEqual(1, result)
+                    if not auto:
+                        before = harness.snapshot()
+                        token = script.get_script_recovery_token(self._checkpoint(harness))
+                        response, rows = self._paste(harness, source)
+                        if cut:
+                            self.assertEqual(422, response.status_code, response.text)
+                            self.assertIn('unresolved_source_cut', [
+                                row['code'] for row in response.json()['detail']['findings']])
+                            self.assertEqual(before, harness.snapshot())
+                            self.assertEqual(token, script.get_script_recovery_token(
+                                self._checkpoint(harness)))
+                        else:
+                            self.assertEqual(200, response.status_code, response.text)
+                            self.assertEqual(rows, self._checkpoint(harness)['segmented'])
+                            self.assertNotEqual(token, script.get_script_recovery_token(
+                                self._checkpoint(harness)))
+                    self.doCleanups()
+
+    def test_known_failed_cut_reports_start_over_and_blocks_resume(self):
+        source = 'The badge read Dr. Rivera. ' + self.PREFIX + 'hurried past the Dr.'
+        harness, command = self._admit(source, ' Rivera.', auto=True)
+        calls = []
+        self.assertNotEqual(0, harness.worker(command, _factory(_payloads(), calls=calls)))
+        self.assertEqual([], calls)
+        checkpoint = self._checkpoint(harness)
+        self.assertEqual(['unresolved_source_cut'], checkpoint['failed']['failure_codes'])
+        token = script.get_script_recovery_token(checkpoint)
+        before = harness.snapshot()
+        scheduled = list(harness.scheduled)
+        self._assert_cut_reads(harness, checkpoint)
+        for route in ('/api/generate_script/retry', '/api/generate_script'):
+            denied = harness.api('post', route, {})
+            self.assertEqual(409, denied.status_code, denied.text)
+            self.assertIn('splits a destination', denied.text)
+        self.assertEqual(scheduled, harness.scheduled)
+        self._assert_worker_resume_refuses_cut(harness, source + ' Rivera.')
+        self.assertEqual(before, harness.snapshot())
+        self.assertEqual(token, script.get_script_recovery_token(self._checkpoint(harness)))
+
+    def test_saved_cut_refuses_api_and_worker_resume_without_writing(self):
+        source = 'The badge read Rev. Green. ' + self.PREFIX + 'dashed past the Rev.'
+        for failed_pass, chunks_done in (('segment', 1), ('attribute', 2)):
+            with self.subTest(failed_pass=failed_pass):
+                harness, command = self._admit(source, ' Green.', auto=True)
+                with patch.object(worker, 'get_admitted_segment_cut', return_value=None):
+                    self.assertEqual(1, harness.worker(
+                        command, _factory(_payloads(), fail=(failed_pass,)), policy='fail'))
+                checkpoint = self._checkpoint(harness)
+                self.assertEqual((failed_pass + '_failed', chunks_done),
+                                 (checkpoint['stage'], checkpoint['chunks_done']))
+                self._assert_saved_cut(harness, source + ' Green.', checkpoint)
+                self.doCleanups()
+
+    def test_cancelled_prefix_reads_and_admission_agree_on_saved_cut(self):
+        source = 'The badge read Dr. Rivera. ' + self.PREFIX + 'hurried past the Dr.'
+        harness, command = self._admit(source, ' Rivera.', auto=True)
+        save = worker._save_three_pass_checkpoint
+
+        class Interrupted(BaseException):
+            pass
+
+        def interrupt(*args, **kwargs):
+            result = save(*args, **kwargs)
+            if args[2] == 'segment' and args[4] == 1:
+                harness.states['script']['running'] = True
+                with patch.object(script, '_cancel_task', return_value={'status': 'cancelled'}):
+                    self.assertEqual(200, harness.api(
+                        'post', '/api/generate_script/cancel', {}).status_code)
+                raise Interrupted
+            return result
+
+        with self.assertRaises(Interrupted), patch.object(worker, 'get_admitted_segment_cut',
+                 return_value=None), patch.object(worker, '_save_three_pass_checkpoint', interrupt):
+            harness.worker(command, _factory(_payloads()))
+        checkpoint = self._checkpoint(harness)
+        self.assertEqual(('segment', 1), (checkpoint['stage'], checkpoint['chunks_done']))
+        self._assert_saved_cut(harness, source + ' Rivera.', checkpoint)
+
+    def _assert_cut_reads(self, harness, checkpoint):
+        for query in ('', '?include_detail=true', '/detail'):
+            status = harness.api('get', '/api/generate_script/recovery' + query)
+            self.assertEqual(200, status.status_code, status.text)
+            self.assertFalse(status.json()['recoverable'])
+            self.assertTrue(status.json()['start_over_required'])
+            self.assertEqual('safety.generation.recovery_source_cut', status.json()['message_key'])
+            if query == '/detail' and checkpoint.get('failed'):
+                self.assertEqual(checkpoint['failed']['pass'], status.json()['failed_pass'])
+                self.assertTrue(status.json()['source'])
+
+    def _assert_saved_cut(self, harness, book, checkpoint):
+        before = harness.snapshot()
+        token = script.get_script_recovery_token(checkpoint)
+        scheduled = list(harness.scheduled)
+        self._assert_cut_reads(harness, checkpoint)
+        for route in ('/api/generate_script/retry', '/api/generate_script'):
+            denied = harness.api('post', route, {})
+            self.assertEqual(409, denied.status_code, denied.text)
+            self.assertIn('splits a destination', denied.text)
+        failed = checkpoint.get('failed')
+        if failed:
+            entries = ([{'type': 'NARRATOR', 'text': failed['source']}] if failed['pass'] == 'segment'
+                       else [{'n': i, 'speaker': 'MIRA'} for i in range(len(failed['entries']))])
+            denied = harness.api('post', '/api/generate_script/inject',
+                                 {'chunk': failed.get('chunk', 1), 'entries': entries})
+            self.assertEqual(422, denied.status_code, denied.text)
+            self.assertIn('unresolved_source_cut', [
+                row['code'] for row in denied.json()['detail']['findings']])
+        self.assertEqual(scheduled, harness.scheduled)
+        self._assert_worker_resume_refuses_cut(harness, book)
+        self.assertEqual(before, harness.snapshot())
+        self.assertEqual(token, script.get_script_recovery_token(self._checkpoint(harness)))
+
+    def _assert_worker_resume_refuses_cut(self, harness, book):
+        calls = []
+        run = harness.worker_observed
+        receipt = run['run_spec_receipt']
+        manifest_digest, manifest_bytes = worker.get_three_pass_manifest_snapshot(run['output_path'])
+        resumed_receipt = script.run_spec_receipt.rebind_attempt(
+            receipt, receipt['run_id'], manifest_at_start=manifest_digest,
+            prior_manifest_sha256=(script.three_pass_run_spec.spec_digest(json.loads(manifest_bytes))
+                                   if manifest_bytes else None))
+        with self.assertRaisesRegex(RuntimeError, 'next chunk continues this destination'):
+            worker.run_three_pass(
+                _factory(_payloads(), calls=calls)(), run['model_name'], book,
+                run['params'], run['chunk_size'], output_path=run['output_path'],
+                run_spec_receipt=resumed_receipt, require_matching_checkpoint=True)
+        self.assertEqual([], calls)
+
+    def test_paste_refuses_conflicting_admitted_quote_controls(self):
+        source = 'The badge read Rev. Green. ' + self.PREFIX + 'dashed past the Rev.'
+        harness, command = self._admit(source, ' Green.')
+        self.assertNotEqual(0, harness.worker(command, _factory(_payloads(), fail=('segment',))))
+        checkpoint = self._checkpoint(harness)
+        checkpoint['failed']['quoted_must_be_spoken'] = False
+        checkpoint['failed']['unquoted_must_be_narrator'] = False
+        atomic_json_write(checkpoint, harness.artifact_paths()['checkpoint'])
+        before = harness.snapshot()
+        response, _ = self._paste(harness, source)
+        self.assertEqual(409, response.status_code, response.text)
+        self.assertEqual(before, harness.snapshot())
 
 
 if __name__ == '__main__':

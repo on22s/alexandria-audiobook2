@@ -75,9 +75,16 @@ def _apply_changes(previous, changes, *, copy_previous=True):
     return result
 
 
-def _load_checkpoint(path):
+def _read_json(path):
     with path.open(encoding="utf-8") as stream:
-        header = json.load(stream)
+        return json.load(stream)
+
+
+def _load_checkpoint(path):
+    return _replay_checkpoint(path, _read_json(path), _read_json)
+
+
+def _replay_checkpoint(path, header, read_json):
     if not isinstance(header, dict):
         raise ValueError("Checkpoint must be an object")
     if header.get("storage") != STORAGE:
@@ -89,8 +96,7 @@ def _load_checkpoint(path):
     versions = _get_shard_versions(directory)
     current, digest = base, header["sha256"]
     for index in range(len(versions)):
-        with (directory / f"{index:08d}.json").open(encoding="utf-8") as stream:
-            record = json.load(stream)
+        record = read_json(directory / f"{index:08d}.json")
         if (not isinstance(record, dict)
                 or set(record) != {"changes", "previous", "sha256"}
                 or record["previous"] != digest
@@ -121,6 +127,35 @@ def get_generation_delta_checkpoint_revision(path):
     if _get_version(path) != version:
         raise ValueError(f"{path.name}: checkpoint changed while reading its revision")
     return version, parts
+
+
+def get_generation_checkpoint_snapshot(path):
+    """Read a stable, confined batch checkpoint without acquiring a writer claim."""
+    from direct_path_admission import is_plain_path
+    from project_scope_files import MAX_SCRIPT_BYTES, capture_scope_file
+    from script_selection_binding import _unique_pairs
+
+    path = Path(path).absolute()
+    if not is_plain_path(path):
+        raise ValueError("Generation checkpoint must use a plain path.")
+    if not path.parent.exists():
+        return None, None
+    proof, raw = capture_scope_file(path.parent, path.name, limit=MAX_SCRIPT_BYTES, include_bytes=True)
+    if raw is None:
+        return None, None
+
+    def read_part(part):
+        _, raw_part = capture_scope_file(path.parent, part.relative_to(path.parent).as_posix(),
+                                         limit=MAX_SCRIPT_BYTES, include_bytes=True)
+        if raw_part is None:
+            raise ValueError("Generation checkpoint delta disappeared while reading.")
+        return json.loads(raw_part, object_pairs_hook=_unique_pairs)
+
+    header = json.loads(raw, object_pairs_hook=_unique_pairs)
+    current, _, _, digest = _replay_checkpoint(path, header, read_part)
+    if _get_version(path) != tuple(proof["file_version"]):
+        raise ValueError("Generation checkpoint changed while reading.")
+    return current, digest or proof["sha256"]
 
 
 def load_generation_delta_checkpoint(path, *, locked=False):

@@ -164,7 +164,7 @@ class BatchCastTest(unittest.TestCase):
             handle.write("text")
         self.list_path = get_cast_list_path(self.source, self.dir)
         self.commands = []
-        self.state = {"tasks": [{"status": "pending"}], "logs": [], "cancel": False}
+        self.state = {"workers": 1, "tasks": [{"status": "pending"}], "logs": [], "cancel": False}
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -177,10 +177,14 @@ class BatchCastTest(unittest.TestCase):
                     os.makedirs(os.path.dirname(self.list_path), exist_ok=True)
                     atomic_json_write({"cast": CAST}, self.list_path)
                 return cast_rc, []
+            frozen_cast = _cast_file_of(command)
+            if frozen_cast:
+                with open(frozen_cast, "rb") as frozen, open(self.list_path, "rb") as listed:
+                    self.assertEqual(listed.read(), frozen.read())
             return 1, []
         job = {"index": 0, "filename": "book.txt", "input_path": self.source,
                "output_path": os.path.join(self.dir, "out.json"), "safe_stem": "out",
-               "strip_front_matter": True, "build_cast_list": build}
+               "dispatch_context": 32768, "strip_front_matter": True, "build_cast_list": build}
         with patch.object(script_module, "DATA_DIR", self.dir), \
                 patch.object(script_module, "get_active_reasoning_effort", return_value=None), \
                 patch.object(script_module, "_stream_subprocess_to_logs", side_effect=stream):
@@ -190,7 +194,8 @@ class BatchCastTest(unittest.TestCase):
         self.run_job(build=True)
         self.assertEqual(2, len(self.commands))
         self.assertIn("cast_list.py", self.commands[0])
-        self.assertEqual(self.list_path, _cast_file_of(self.commands[1]))
+        self.assertIsNotNone(_cast_file_of(self.commands[1]))
+        self.assertFalse(os.path.exists(_cast_file_of(self.commands[1])))
 
     def test_not_asked_builds_nothing(self):
         self.run_job(build=False)

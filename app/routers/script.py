@@ -23,6 +23,7 @@ import math
 import os
 import posixpath
 import re
+import shutil
 import stat
 import sys
 import tempfile
@@ -56,7 +57,7 @@ from generation_checkpoint_deltas import load_generation_delta_checkpoint
 from generation_checkpoint_shards import (get_generation_checkpoint_artifacts,
                                            remove_generation_shard_checkpoint)
 from config_settings import load_app_config
-from generate_script import fix_mojibake
+from generate_script import fix_mojibake, validate_generation_output_path
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                 get_failover_llm_config, get_planned_request_context)
 from llm_provider import get_run_fingerprint_identity
@@ -67,7 +68,7 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   build_attribute_request,
                                   build_instruct_request,
                                  build_three_pass_request_preflight,
-                                  get_three_pass_preflight_capacity,
+                                  get_three_pass_preflight_capacity, get_quote_coverage_refusal,
                                   get_three_pass_unchecked_count,
                                   get_context_rescue_settings,
                                   get_context_rescue_windows,
@@ -79,7 +80,10 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   is_speaker_traits_prompt,
                                   get_receipt_checkpoint_fingerprint,
                                   get_named_from_answer,
+                                  get_source_cut_plan, get_interrupted_checkpoint_cut,
+                                  is_verified_split_plan, get_segment_chunk_digests,
                                   get_segment_chunk_records,
+                                  get_output_source_cut_plan, get_prepared_generation_text,
                                   get_prepared_source,
                                   is_checkpoint_bound_to_spec,
                                   is_three_pass_context_required,
@@ -92,6 +96,7 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   read_source_text,
                                   get_three_pass_run_params,
                                   resolve_three_pass_generation_settings,
+                                  resolve_three_pass_prompt,
                                   three_pass_checkpoint_path,
                                   three_pass_fingerprint,
                                   three_pass_manifest_path,
@@ -100,11 +105,14 @@ from merge_integrity import get_source_integrity, get_source_preparation
 from script_selection_binding import _read_selection_state, capture_generation_selection
 import run_spec_receipt
 import three_pass_run_spec
-from cast_list import get_cast_list_path, save_cast_list
+from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
-from pass_quality import (index_head_check, split_outer_quote_regions, validate_attribution,
-                           validate_instruct, validate_segment_quality)
+from pass_quality import (get_checkpoint_segment_cut, index_head_check,
+                          get_checkpoint_source_words as _source_words,
+                          is_completed_prefix_matching as _completed_prefix_matches,
+                          split_outer_quote_regions, validate_attribution,
+                          validate_instruct, validate_segment_quality)
 from speaker_identity import stabilize_speaker_identities
 from generate_script import LLMGenParams
 from utils import file_lock, is_nonverbal_text, is_path_inside
@@ -3292,7 +3300,7 @@ def build_generate_script_command(input_file: str, output_path: Optional[str] = 
     command = [sys.executable, "-u", os.path.join(BASE_DIR, "three_pass_generate.py"),
                input_file, "--pass2-on-exhaustion", "keep"]
     if output_path is not None:
-        command.extend(["--output", output_path])
+        command.extend(["--output", output_path, "--relocate-source-cuts"])
     if reasoning_effort:
         command.extend(["--reasoning-effort", reasoning_effort])
     if not strip_front_matter:
@@ -3518,6 +3526,11 @@ def _refuse_script_restart(error=None):
                    key='safety.generation.restart_selection_changed') from error
 
 
+def _require_script_sizing(refusal):
+    if refusal:
+        raise HTTPException(status_code=400, detail=refusal)
+
+
 def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                             request: Optional[GenerateScriptRequest],
                             require_recovery: bool = False, *, defer_start_over_cleanup=False):
@@ -3530,7 +3543,11 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             "first_person_narrator": get_valid_narrator_name(
                 request.first_person_narrator if request is not None else None),
         }
-    except ValueError as exc:
+        if not require_recovery:
+            config = load_app_config(CONFIG_PATH)
+            settings = get_script_sizing_settings(config)
+            capacity = get_three_pass_admission_context(config, settings)
+    except (OSError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if require_recovery and options["first_person_narrator"]:
         try:
@@ -3542,14 +3559,23 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
     if request is not None and getattr(request, "literal_source_preserving", False):
         options["literal_source_preserving"] = True
     if not require_recovery:
-        try:
-            refusal = three_pass_refusal([{
-                "filename": os.path.basename(input_file), "input_path": input_file,
-                "first_person_narrator": options["first_person_narrator"]}])
-        except (OSError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if refusal:
-            raise HTTPException(status_code=400, detail=refusal)
+        quotes_only = settings["segmentation"] == "quotes"
+        job = {"filename": os.path.basename(input_file), "input_path": input_file,
+               "first_person_narrator": options["first_person_narrator"]}
+        if quotes_only:
+            job.update(options)
+
+        def check_sizing(plan_settings):
+            try:
+                return three_pass_refusal([job], config=config, settings=plan_settings, admission=capacity)
+            except (OSError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        refusal = check_sizing(settings)
+        # A sealed quote-only run can own a layout with a different quote
+        # count. Resolve that receipt under the checkpoint lock before refusal.
+        if not quotes_only or (request and request.start_over) or not os.path.lexists(three_pass_checkpoint_path(SCRIPT_PATH)):
+            _require_script_sizing(refusal)
     claim_id = None
     start_over_admission = None
     start_over_worker = None
@@ -3618,13 +3644,21 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                 if require_recovery:
                     _refuse_recovery_identity()
                 saved_receipt = None
+            saved_checkpoint = (get_current_generation_checkpoint(locked=True)
+                                if resumes_checkpoint and saved_receipt is None else None)
+            if not require_recovery and quotes_only:
+                if resumes_checkpoint:
+                    plan = get_source_cut_plan(saved_receipt["spec"]) if saved_receipt else False
+                    if not is_verified_split_plan(plan):
+                        refusal = check_sizing({**settings, "relocate_source_cuts": plan})
+                _require_script_sizing(refusal)
+            if saved_receipt is None and reads_recovery:
+                _get_recovery_provenance(saved_checkpoint, saved_manifest, current_state, saved_receipt)
+                if saved_manifest is None and _get_interrupted_legacy_cut(saved_checkpoint, current_state):
+                    _refuse_source_cut()
             if require_recovery and saved_manifest is None and saved_receipt is None:
                 raise AppError(409, 'No failed or incomplete three-pass generation is available to resume.',
                                key='error.generation.no_recovery')
-            saved_checkpoint = (get_current_generation_checkpoint(locked=True)
-                                if resumes_checkpoint and saved_receipt is None else None)
-            if saved_receipt is None and reads_recovery:
-                _get_recovery_provenance(saved_checkpoint, saved_manifest, current_state, saved_receipt)
             from script_selection_binding import capture_generation_selection, require_unchanged_source
             try:
                 captured = capture_generation_selection(DATA_DIR, input_file)
@@ -3761,7 +3795,9 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                     state['script_generation_base_sha256'] = base['sha256']
                 try:
                     prepared_text, _ = get_prepared_source(
-                        input_file, options['strip_front_matter'], owning_root=DATA_DIR)
+                        input_file, options['strip_front_matter'], owning_root=DATA_DIR,
+                        expected_source_sha256=(captured['source_sha256']
+                                                if saved_receipt is not None else None))
                 except (OSError, ValueError, UnicodeError):
                     raise AppError(409, 'The source could not be prepared for this run; saved progress was preserved.',
                                    key='safety.generation.recovery_source_preparation_failed')
@@ -3781,8 +3817,10 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                     if saved_manifest is not None and provenance == 'pending':
                         prior_admission_manifest = Path(manifest_path).read_bytes()
                     if isinstance(saved_checkpoint.get('failed'), dict):
-                        ensure_recovery_identity_pair(
+                        _, _, _, _, source_cut = ensure_recovery_identity_pair(
                             saved_checkpoint, saved_manifest, current_state, allow_retry_only=True)
+                        if source_cut is not None:
+                            _refuse_source_cut()
                         pending_manifest_recovery = absent_manifest
                     elif absent_manifest and _can_retry_pending_checkpoint(
                             saved_checkpoint, current_state, saved_receipt):
@@ -3798,9 +3836,10 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                     if (saved_checkpoint.get('failed') is None
                             and isinstance(saved_checkpoint.get('fingerprint'), dict)):
                         try:
-                            _ensure_committed_segmentation(
-                                saved_checkpoint, _admitted_chunk_texts(
-                                    prepared_text, saved_receipt['spec']))
+                            spec = saved_receipt['spec']
+                            records = _get_admitted_chunk_records(prepared_text, spec)
+                            if _get_verified_checkpoint_cut(saved_checkpoint, records, spec):
+                                _refuse_source_cut()
                         except HTTPException:
                             raise
                         except (OSError, ValueError, TypeError, KeyError):
@@ -3815,7 +3854,10 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                 upgrade_legacy = saved_receipt is None and _can_upgrade_failed_legacy(
                     saved_checkpoint, saved_manifest, current_state)
                 if upgrade_legacy:
-                    ensure_recovery_identity_pair(saved_checkpoint, saved_manifest, current_state)
+                    _, _, _, _, source_cut = ensure_recovery_identity_pair(
+                        saved_checkpoint, saved_manifest, current_state)
+                    if source_cut is not None:
+                        _refuse_source_cut()
                     legacy_checkpoint_sha256 = three_pass_run_spec.spec_digest(saved_checkpoint)
                     prior_manifest_sha256 = three_pass_run_spec.spec_digest(saved_manifest)
                 legacy_resume = ((require_recovery or resumes_checkpoint) and saved_receipt is None
@@ -4039,7 +4081,7 @@ async def generate_script(background_tasks: BackgroundTasks,
     return await _start_script_generation_for_route(background_tasks, input_file, request)
 
 
-def ensure_script_recovery_response(include_detail=False):
+def ensure_script_recovery_response(include_detail=False, *, detail_only=False):
     """Read metadata and optional failed-unit detail under one book guard."""
     with ensure_book_state(DATA_DIR), file_lock(three_pass_checkpoint_path(SCRIPT_PATH)):
         # The shared decision fences first, even when a manifest holds failed
@@ -4053,16 +4095,28 @@ def ensure_script_recovery_response(include_detail=False):
                                or os.path.lexists(run_spec_receipt.receipt_path(DATA_DIR))
                                or 'run_spec_sha256' in (manifest or {}))
         failed = None
-        if include_detail or manifest is None or has_receipt_binding:
+        if (include_detail or detail_only or manifest is None or has_receipt_binding
+                or isinstance(manifest.get('fingerprint'), dict) or 'progress' in manifest):
             evidence = _read_failure_admission(manifest, locked=True, allow_retry_only=True)
             if evidence is not None:
-                checkpoint, retry_only = evidence
+                checkpoint, retry_only, source_cut = evidence
+                if source_cut is not None:
+                    diagnostic = (build_recovery_detail(checkpoint)
+                                  if detail_only and not retry_only else {})
+                    return {**diagnostic, "recoverable": False, "start_over_required": True,
+                            "detail": source_cut["message"],
+                            "message_key": "safety.generation.recovery_source_cut"}
+                if detail_only and retry_only and checkpoint.get('failed'):
+                    _refuse_recovery_identity()
                 # A missing manifest is a read-only Retry candidate. The
                 # worker still owns publication of the real failure evidence.
                 if manifest is None:
                     manifest = {'status': 'incomplete'}
                 if not retry_only:
                     failed = checkpoint
+        if detail_only:
+            return ({"recoverable": True, **build_recovery_detail(failed)}
+                    if failed is not None else {"recoverable": False})
         if manifest is None:
             return {"recoverable": False}
         failures = manifest.get("diagnostic_failures") or []
@@ -4152,7 +4206,7 @@ def _ensure_failed_unit_shape(checkpoint):
 
 
 def _read_failure_admission(manifest, *, locked=False, allow_retry_only=False):
-    """Return a validated failed checkpoint and whether only Retry is safe."""
+    """Return a validated failure, its Retry-only flag and any source cut."""
     if manifest is None:
         state = safe_load_json(os.path.join(DATA_DIR, 'state.json'), {})
         if (not isinstance(state, dict)
@@ -4161,8 +4215,7 @@ def _read_failure_admission(manifest, *, locked=False, allow_retry_only=False):
                 or '_source_scope' in state):
             return None
         if (run_spec_receipt.STATE_DIGEST not in state
-                and (os.path.lexists(three_pass_manifest_path(SCRIPT_PATH))
-                     or not os.path.lexists(run_spec_receipt.receipt_path(DATA_DIR)))):
+                and os.path.lexists(three_pass_manifest_path(SCRIPT_PATH))):
             return None
     checkpoint = get_current_generation_checkpoint(locked=locked)
     state = get_recovery_state()
@@ -4173,20 +4226,33 @@ def _read_failure_admission(manifest, *, locked=False, allow_retry_only=False):
     stage = checkpoint.get('stage')
     if not isinstance(stage, str) and stage is not None:
         _refuse_recovery_identity()
+    if manifest is None and receipt is None:
+        _get_recovery_provenance(checkpoint, None, state, None)
+        source_cut = _get_interrupted_legacy_cut(checkpoint, state)
+        if source_cut:
+            if not allow_retry_only:
+                _refuse_source_cut()
+            return checkpoint, True, source_cut
+        return None
     if stage not in _FAILED_STAGE_PASSES:
         provenance = _get_recovery_provenance(checkpoint, manifest, state, receipt)
-        if (allow_retry_only and provenance == 'pending' and manifest is None
-                and _can_retry_pending_checkpoint(checkpoint, state, receipt)):
-            return checkpoint, True
+        if (allow_retry_only and receipt and checkpoint['chunks_done'] > 0
+                and (manifest is not None or (provenance == 'pending'
+                     and _can_retry_pending_checkpoint(checkpoint, state, receipt)))):
+            prepared, verified = _get_verified_recovery_source(state, receipt)
+            _ensure_current_recovery_selection(state)
+            spec = verified['spec']
+            records = _get_admitted_chunk_records(prepared, spec)
+            return checkpoint, True, _get_verified_checkpoint_cut(checkpoint, records, spec)
         return None
     failed = checkpoint.get("failed")
     if not isinstance(failed, dict) or not (failed.get("source") or failed.get("entries")):
         _get_recovery_provenance(checkpoint, manifest, state, receipt)
         return None
     _ensure_failed_unit_shape(checkpoint)
-    _, _, retry_only = ensure_recovery_identity_pair(
+    _, _, retry_only, _, source_cut = ensure_recovery_identity_pair(
         checkpoint, manifest, state, allow_retry_only=allow_retry_only)
-    return checkpoint, retry_only
+    return checkpoint, retry_only, source_cut
 
 
 def _load_failed_checkpoint(*, locked=False):
@@ -4329,8 +4395,8 @@ def _strict_artifact(path):
         _refuse_recovery_identity()
 
 
-def _admitted_chunk_texts(prepared_text, spec=None):
-    """The worker's chunk texts under either the receipt spec or live settings."""
+def _get_admitted_chunk_records(prepared_text, spec=None):
+    """The worker's chunk records under either the receipt spec or live settings."""
     if spec is not None:
         params = LLMGenParams(**spec['params'])
         chunk_size = spec['chunk_size']
@@ -4342,31 +4408,40 @@ def _admitted_chunk_texts(prepared_text, spec=None):
         params = get_three_pass_run_params(
             config, {'context_length': llm.get('context_length')},
             get_active_reasoning_effort(), settings)
-    return [record['text'] for record in get_segment_chunk_records(
-        prepared_text, chunk_size, params)]
+    return get_segment_chunk_records(prepared_text, chunk_size, params,
+                                     relocate_source_cuts=get_source_cut_plan(spec))
 
 
-def _source_words(text):
-    return re.sub(r'["\u201c\u201d]', '', text).split()
+def _admitted_chunk_texts(prepared_text, spec=None):
+    return [record['text'] for record in _get_admitted_chunk_records(prepared_text, spec)]
 
 
-def _completed_prefix_matches(segmented, admitted_chunks, chunks_done):
-    """A valid saved prefix covers exactly the committed chunks, no more."""
-    if not isinstance(segmented, list) or type(chunks_done) is not int:
-        return False
-    saved = _source_words(' '.join(row.get('text', '') for row in segmented
-                                   if isinstance(row, dict)))
-    committed = _source_words(' '.join(admitted_chunks[:chunks_done]))
-    return saved == committed
-
-
-def _ensure_committed_segmentation(checkpoint, admitted_chunks):
+def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=False):
     chunks_done = checkpoint.get('chunks_done')
-    if (not is_valid_three_pass_segment_cursor(
-            checkpoint.get('stage'), chunks_done, len(admitted_chunks))
+    if (get_segment_chunk_digests(admitted_records) != spec['chunk_digests']
+            or not is_valid_three_pass_segment_cursor(
+                checkpoint.get('stage'), chunks_done, len(admitted_records))
             or not _completed_prefix_matches(
-                checkpoint.get('segmented'), admitted_chunks, chunks_done)):
+                checkpoint.get('segmented'), [record['text'] for record in admitted_records],
+                chunks_done)):
         _refuse_recovery_evidence()
+    params = spec['params']
+    # Older workers could save the failed unit's quote controls without a
+    # receipt. Preserve that unit's own gate while checking the accepted prefix.
+    failed_controls = None
+    if legacy and checkpoint.get('stage') == 'segment_failed':
+        failed_controls = {key: checkpoint['failed'].get(key, True)
+                           for key in ('quoted_must_be_spoken', 'unquoted_must_be_narrator')}
+    return get_checkpoint_segment_cut(
+        admitted_records, chunks_done, checkpoint.get('stage'), failed_quote_controls=failed_controls,
+        quoted_must_be_spoken=params['quoted_must_be_spoken'],
+        unquoted_must_be_narrator=params['unquoted_must_be_narrator'])
+
+
+def _refuse_source_cut():
+    raise AppError(409, 'A saved chunk boundary splits a destination. Use Start over with a '
+                   'chunk size that keeps the phrase together.',
+                   key='safety.generation.recovery_source_cut')
 
 
 def _ensure_checkpoint_admission_shape(checkpoint):
@@ -4451,7 +4526,7 @@ def get_authoritative_chunk_total(prepared_text):
 
 
 def resolve_authoritative_run_spec(prepared_text, input_file, options, captured, run_id, *,
-                                   legacy_runtime=False, saved_receipt=None, verify_runtime=False):
+                                   legacy_runtime=False, saved_receipt=None, verify_runtime=False, legacy_layout=False):
     """Rebuild the run identity from source + saved settings, not artifacts."""
     config = load_app_config(CONFIG_PATH)
     settings = resolve_three_pass_generation_settings(config)
@@ -4505,6 +4580,8 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
             **fingerprint_controls)
     secondary = get_failover_llm_config(config) or {}
     resolved = three_pass_run_spec.canonical_spec(
+        relocate_source_cuts=(get_source_cut_plan(saved_receipt['spec'])
+                              if saved_receipt else not (legacy_runtime or legacy_layout)),
         prepared_text=prepared_text, model_name=llm.get('model_name'),
         chunk_size=settings['chunk_size'], params=params, options=options,
         settings=settings, llm_profile=llm,
@@ -4630,6 +4707,37 @@ def _can_retry_pending_checkpoint(checkpoint, state, receipt):
                  or receipt.get('pending_manifest_recovery') is True))
 
 
+def _get_interrupted_legacy_cut(checkpoint, state):
+    """Identify a proved cut before a pre-receipt worker wrote its first manifest."""
+    if (not isinstance(checkpoint, dict) or checkpoint.get('stage') not in ('segment', 'attribute', 'instruct')
+            or not isinstance(checkpoint.get('fingerprint'), dict)
+            or os.path.lexists(three_pass_manifest_path(SCRIPT_PATH))
+            or not _get_recovery_attempt_id(state)
+            or not isinstance(state.get('script_generation_selection'), dict)
+            or not isinstance(state.get('script_generation_options'), dict)
+            or state.get('script_generation_input_file') != state.get('input_file_path')
+            or '_source_scope' in state):
+        return None
+    _strict_artifact(three_pass_checkpoint_path(SCRIPT_PATH))
+    _ensure_checkpoint_admission_shape(checkpoint)
+    _ensure_current_recovery_selection(state)
+    prepared, verified = _get_verified_recovery_source(state, None, legacy_runtime=True)
+    if get_run_fingerprint_identity(checkpoint['fingerprint']) != get_run_fingerprint_identity(
+            get_receipt_checkpoint_fingerprint(verified)):
+        # The worker owns resume with older settings that cannot be reconstructed.
+        return None
+    try:
+        validate_three_pass_checkpoint(checkpoint, verified['chunk_count'])
+    except ValueError:
+        _refuse_recovery_evidence()
+    spec = verified['spec']
+    records = _get_admitted_chunk_records(prepared, spec)
+    try:
+        return get_interrupted_checkpoint_cut(records, checkpoint, spec['params'])
+    except ValueError:
+        _refuse_recovery_evidence()
+
+
 def _can_upgrade_failed_legacy(checkpoint, manifest, state):
     """Only a native legacy failure with its original worker manifest can migrate."""
     run_id = _get_recovery_attempt_id(state)
@@ -4710,6 +4818,49 @@ _FAILED_STAGE_PASSES = {
 }
 
 
+def _ensure_current_recovery_selection(state):
+    try:
+        selection = capture_generation_selection(DATA_DIR, state['input_file_path'])
+    except (OSError, ValueError) as error:
+        _refuse_recovery_identity(error)
+    if selection != state.get('script_generation_selection'):
+        _refuse_recovery_identity()
+
+
+def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False):
+    legacy = receipt is None
+    source_path = state.get('input_file_path')
+    selection = state.get('script_generation_selection')
+    source_sha256 = selection.get('source_sha256') if isinstance(selection, dict) else None
+    book_token = selection.get('book_token') if isinstance(selection, dict) else None
+    if (not isinstance(source_path, str) or not _digest_is_sha256(source_sha256)
+            or not isinstance(book_token, str) or not book_token):
+        _refuse_recovery_identity()
+    options = state.get('script_generation_options')
+    if not isinstance(options, dict):
+        _refuse_recovery_identity()
+    try:
+        prepared_text, _ = get_prepared_source(
+            source_path, options.get('strip_front_matter'), owning_root=DATA_DIR,
+            expected_source_sha256=source_sha256 if receipt is not None else None)
+        recomputed = resolve_authoritative_run_spec(
+            prepared_text, source_path, options, captured={
+                'book_token': book_token, 'source_sha256': source_sha256},
+            run_id=_get_recovery_attempt_id(state, receipt), saved_receipt=receipt, legacy_layout=legacy,
+            legacy_runtime=(legacy_runtime if legacy
+                            else receipt['spec'].get('legacy_runtime', False)))
+    except (OSError, ValueError, TypeError):
+        _refuse_recovery_identity()
+    if not legacy and not run_spec_receipt.verify_receipt(
+            receipt, book_token=book_token, source_path=source_path,
+            source_sha256=source_sha256,
+            prepared_sha256=hashlib.sha256(prepared_text.encode('utf-8')).hexdigest(),
+            options=options, fingerprint=recomputed['fingerprint'],
+            chunk_count=recomputed['chunk_count'], spec=recomputed['spec']):
+        _refuse_recovery_identity()
+    return prepared_text, recomputed
+
+
 def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_only=False):
     """Validate failure evidence and distinguish a pending manifest from manual recovery."""
     if _has_nonfinite(checkpoint) or _has_nonfinite(manifest) or _has_nonfinite(state):
@@ -4735,34 +4886,8 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
     if legacy and not (_is_legacy_recovery_shape(checkpoint, manifest, state)
                        or isinstance(checkpoint.get('fingerprint'), dict)):
         _refuse_recovery_identity()
-    source_path = state.get('input_file_path')
-    selection = state.get('script_generation_selection')
-    source_sha256 = selection.get('source_sha256') if isinstance(selection, dict) else None
-    book_token = selection.get('book_token') if isinstance(selection, dict) else None
-    if (not isinstance(source_path, str) or not _digest_is_sha256(source_sha256)
-            or not isinstance(book_token, str) or not book_token):
-        _refuse_recovery_identity()
-    options = state.get('script_generation_options')
-    if not isinstance(options, dict):
-        _refuse_recovery_identity()
-    try:
-        prepared_text, _ = get_prepared_source(
-            source_path, options.get('strip_front_matter'), owning_root=DATA_DIR)
-        recomputed = resolve_authoritative_run_spec(
-            prepared_text, source_path, options, captured={
-                'book_token': book_token, 'source_sha256': source_sha256},
-            run_id=_get_recovery_attempt_id(state, receipt), saved_receipt=receipt,
-            legacy_runtime=(isinstance(checkpoint.get('fingerprint'), dict) if legacy
-                            else receipt['spec'].get('legacy_runtime', False)))
-    except (OSError, ValueError, TypeError):
-        _refuse_recovery_identity()
-    if not legacy and not run_spec_receipt.verify_receipt(
-            receipt, book_token=book_token, source_path=source_path,
-            source_sha256=source_sha256,
-            prepared_sha256=hashlib.sha256(prepared_text.encode('utf-8')).hexdigest(),
-            options=options, fingerprint=recomputed['fingerprint'],
-            chunk_count=recomputed['chunk_count'], spec=recomputed['spec']):
-        _refuse_recovery_identity()
+    prepared_text, recomputed = _get_verified_recovery_source(
+        state, receipt, legacy_runtime=isinstance(checkpoint.get('fingerprint'), dict))
     fingerprint = recomputed['fingerprint'] if legacy else receipt['fingerprint']
     chunk_count = recomputed['chunk_count'] if legacy else receipt['chunk_count']
     checkpoint_fingerprint = checkpoint.get("fingerprint")
@@ -4773,11 +4898,9 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
             _refuse_recovery_identity()
         try:
             validate_three_pass_checkpoint(checkpoint, chunk_count)
-            live_selection = capture_generation_selection(DATA_DIR, source_path)
         except (OSError, ValueError) as error:
             _refuse_recovery_identity(error)
-        if live_selection != selection:
-            _refuse_recovery_identity()
+        _ensure_current_recovery_selection(state)
     spec = recomputed['spec']
     if isinstance(checkpoint_fingerprint, str) and checkpoint_fingerprint:
         fingerprint = checkpoint_fingerprint
@@ -4848,6 +4971,8 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
                                  or any(not isinstance(row, dict) for row in failed["attempts"])):
         _refuse_recovery_evidence()
 
+    admitted_records = None
+    source_cut = None
     if isinstance(checkpoint.get("fingerprint"), dict):
         # The failed unit must be derived from the admitted source and cursor, not
         # from editable text in the checkpoint. The worker's own chunker is the
@@ -4856,14 +4981,19 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
         segmented = checkpoint.get('segmented')
         named = checkpoint.get('named') or []
         annotated = checkpoint.get('annotated') or []
-        admitted_chunks = _admitted_chunk_texts(prepared_text, spec)
-        _ensure_committed_segmentation(checkpoint, admitted_chunks)
+        admitted_records = _get_admitted_chunk_records(prepared_text, spec)
+        admitted_chunks = [record['text'] for record in admitted_records]
+        source_cut = _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, legacy=legacy)
         if expected_pass == 'segment':
             chunk = failed.get('chunk')
             if type(chunk) is not int or not 1 <= chunk <= chunk_count:
                 _refuse_recovery_evidence()
             if (chunk != checkpoint.get('chunks_done', 0) + 1
                     or failed.get('source') != admitted_chunks[chunk - 1]):
+                _refuse_recovery_evidence()
+            if not legacy and any(
+                    failed.get(key, True) is not spec['params'][key]
+                    for key in ('quoted_must_be_spoken', 'unquoted_must_be_narrator')):
                 _refuse_recovery_evidence()
         else:
             entries = failed.get('entries')
@@ -4932,7 +5062,7 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
                             and row.get('resolution') != 'pending')
                         for row, value in zip(chunks, resolutions)):
                     _refuse_recovery_identity()
-    return fingerprint, chunk_count, retry_only
+    return fingerprint, chunk_count, retry_only, admitted_records, source_cut
 
 
 def ensure_pass2_evidence_shape(frozen, entries):
@@ -5181,10 +5311,12 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
         if manifest is None:
             raise AppError(409, 'Recovery manifest changed; reload recovery.',
                            key='safety.generation.recovery_manifest_changed')
-        fingerprint, chunk_count, _ = ensure_recovery_identity_pair(
+        fingerprint, chunk_count, _, admitted_records, source_cut = ensure_recovery_identity_pair(
             checkpoint, manifest, get_recovery_state())
         ensure_recovery_selection_unchanged(admission_selection)
         failed = checkpoint["failed"]
+        if source_cut is not None and failed.get("pass") != "segment":
+            return {"accepted": False, "report": {"passed": False, "findings": [source_cut]}}
         if failed.get("pass") == "attribute":
             frozen = failed.get("entries") or []
             ensure_pass2_evidence_shape(frozen, entries)
@@ -5237,10 +5369,11 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
             checkpoint["stage"] = "instruct"
             unit = {"batch_indices": failed.get("indices") or []}
         else:
+            quoted = failed.get("quoted_must_be_spoken", True)
+            unquoted = failed.get("unquoted_must_be_narrator", True)
             report = validate_segment_quality(
-                failed["source"], entries,
-                quoted_must_be_spoken=failed.get("quoted_must_be_spoken", True),
-                unquoted_must_be_narrator=failed.get("unquoted_must_be_narrator", True))
+                failed["source"], entries, source_cut=source_cut,
+                quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted)
             # A dropped run of words (#1921) triggers retries during generation;
             # a pasted recovery reply with only that finding is accepted as before.
             if not report.get("passed") and {
@@ -5278,11 +5411,14 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                     if position <= len(chunks_now) and isinstance(chunks_now[position - 1], dict):
                         chunks_now[position - 1]["resolution"] = resolution_value
             try:
-                live_state = get_recovery_state()
-                source_path_now, strip_now = get_source_preparation(live_state)
-                prepared_now, _ = get_prepared_source(
-                    source_path_now, strip_now, owning_root=DATA_DIR)
-                admitted_chunks = _admitted_chunk_texts(prepared_now)
+                if admitted_records is not None:
+                    admitted_chunks = [record['text'] for record in admitted_records]
+                else:
+                    live_state = get_recovery_state()
+                    source_path_now, strip_now = get_source_preparation(live_state)
+                    prepared_now, _ = get_prepared_source(
+                        source_path_now, strip_now, owning_root=DATA_DIR)
+                    admitted_chunks = _admitted_chunk_texts(prepared_now)
                 progress['source_words_completed'] = sum(
                     len(_source_words(admitted_chunks[index]))
                     for index, resolution_value in enumerate(resolutions_now)
@@ -5364,12 +5500,7 @@ def _require_failed_unit(chunk):
 @router.get("/api/generate_script/recovery/detail")
 async def generate_script_recovery_detail():
     """The failed chunk in full: attempts, source, prompt, retry profile."""
-    fenced, checkpoint = await asyncio.to_thread(get_recovery_admission)
-    if fenced is not None:
-        return fenced
-    if checkpoint is None:
-        return {"recoverable": False}
-    return {"recoverable": True, **build_recovery_detail(checkpoint)}
+    return await asyncio.to_thread(ensure_script_recovery_response, detail_only=True)
 
 
 @router.post("/api/generate_script/inject")
@@ -6404,6 +6535,33 @@ def _resolve_batch_output_path(output_path, policy, reserved_outputs):
     return output_path, "backup"
 
 
+def get_batch_script_output(input_path, index, policy, reserved):
+    stem = secure_filename(Path(input_path).stem) or f"batch_{index + 1}"
+    base = os.path.join(SCRIPTS_DIR, stem + ".json")
+    output, action = _resolve_batch_output_path(base, policy, reserved)
+    if action != "skip":
+        validate_generation_output_path(input_path, output)
+    return {"output_path": output, "output_action": action, "safe_stem": Path(output).stem,
+            "collision_policy": "version" if base in reserved else policy}
+
+
+def get_batch_script_request_jobs(request, config):
+    """Preview the same ordered output reservations the dispatcher will recheck."""
+    cast_settings = resolve_cast_build_settings(request.cast_list_settings, config)
+    reserved = set()
+    jobs = []
+    for index, task in enumerate(request.tasks):
+        source = _resolve_batch_script_input(task.filename)
+        output = get_batch_script_output(source, index, request.collision_policy, reserved)
+        if output["output_action"] != "skip":
+            reserved.add(output["output_path"])
+        jobs.append({**output, "filename": task.filename, "input_path": source,
+                     "first_person_narrator": get_valid_narrator_name(task.first_person_narrator),
+                     "cast_list_settings": cast_settings, "strip_front_matter": request.strip_front_matter,
+                     "literal_source_preserving": request.literal_source_preserving})
+    return jobs
+
+
 def _resolve_batch_script_input(filename: str) -> str:
     safe_filename = secure_filename(filename)
     if not safe_filename or safe_filename != filename:
@@ -6477,8 +6635,12 @@ def _capture_and_validate_batch_script_source(job):
             f"characters ({', '.join(_unsafe_controls)}); canonical "
             "generation refuses them. Save the source as UTF-8 or CP1252 "
             "text without control characters and try again.")
-    text = fix_mojibake(get_normalized_source_newlines(decoded))
-    text, normalization_count = normalize_known_source_corruptions(text)
+    text = get_normalized_source_newlines(decoded)
+    if "strip_front_matter" in job:
+        text, _, preprocessing = get_prepared_generation_text(text, job["strip_front_matter"])
+        normalization_count = preprocessing["source_normalizations"]
+    else:
+        text, normalization_count = normalize_known_source_corruptions(fix_mojibake(text))
     narrator = job.get("first_person_narrator")
     if narrator and not is_narrator_attested(narrator, text):
         raise ValueError(
@@ -6515,15 +6677,20 @@ def get_batch_script_source_identity(path):
     return _batch_source_identity_from_proof(proof)
 
 
+def _get_validated_batch_source_capture(job):
+    """Keep the raw content identity paired with the text it validated."""
+    from docx_publication import get_docx_group_names
+    cached = job.get("prepared_source")
+    if (cached and get_docx_group_names(job['input_path']) is None
+            and get_batch_script_source_identity(job["input_path"]) == cached["identity"]):
+        return cached["text"], cached["normalizations"], cached["identity"]
+    return _capture_and_validate_batch_script_source(job)
+
+
 def get_validated_batch_script_source(job):
     """Reuse this request's validated source only while file identity matches."""
-    from docx_publication import get_docx_group_names
-    if get_docx_group_names(job['input_path']) is not None:
-        return _read_and_validate_batch_script_source(job)
-    cached = job.get("prepared_source")
-    if cached and get_batch_script_source_identity(job["input_path"]) == cached["identity"]:
-        return cached["text"], cached["normalizations"]
-    return _read_and_validate_batch_script_source(job)
+    text, normalizations, _ = _get_validated_batch_source_capture(job)
+    return text, normalizations
 
 
 def get_batch_script_sizing_identity(text, settings, context_windows, context_length=0):
@@ -6538,16 +6705,26 @@ def get_batch_script_sizing_identity(text, settings, context_windows, context_le
         inputs["compact_prompts"] = [COMPACT_SYSTEM, COMPACT_USER_TEMPLATE]
     if settings.get("delivery_direction", "off") != "off":
         inputs["delivery_prompts"] = load_instruct_prompts(settings["delivery_direction"])
-    if is_three_pass_context_required(
-            settings.get("chunk_size", 0), settings.get("attribute_context_chars", 0),
+    chunk_size = settings.get("chunk_size", 0)
+    if ((chunk_size and len(text) > chunk_size) or is_three_pass_context_required(
+            chunk_size, settings.get("attribute_context_chars", 0),
             settings.get("attribute_target_chars", 0), settings.get("instruct_target_chars", 0),
-            settings.get("instruct_context_chars", 0)):
+            settings.get("instruct_context_chars", 0))):
         inputs["context_length"] = context_length
     return hashlib.sha256(json.dumps(inputs, sort_keys=True, ensure_ascii=False,
                                     allow_nan=False).encode("utf-8")).hexdigest()
 
 
-def get_cast_sizing_settings(settings, input_path, cast_settings=None):
+def get_script_sizing_settings(config):
+    """Include the worker's selected Pass 1 prompt in request and cut budgets."""
+    settings = resolve_three_pass_generation_settings(config)
+    system, user = resolve_three_pass_prompt(config, 'pass1')
+    if system or user:
+        settings = {**settings, 'segment_system_prompt': system, 'segment_user_prompt_template': user}
+    return settings
+
+
+def get_cast_sizing_settings(settings, cast_path, cast_settings=None):
     """Bind discovery controls and known alias evidence to preflight identity."""
     if cast_settings is not None:
         settings = {key: value for key, value in settings.items() if key not in ("cast_aliases", "cast_discovery_settings")}
@@ -6555,42 +6732,55 @@ def get_cast_sizing_settings(settings, input_path, cast_settings=None):
             settings.update(cast_aliases=True, cast_discovery_settings=cast_settings)
     if not settings.get("cast_aliases"):
         return settings
-    if not input_path:
-        raise ValueError("Alias-aware sizing requires a source path")
-    path = get_existing_cast_list(input_path)
-    if not path:
+    if not cast_path:
+        raise ValueError("Alias-aware sizing requires a source-bound cast path")
+    if not os.path.isfile(cast_path):
         return settings  # Discovery has not happened yet; runtime sizes the actual roster.
     from three_pass_generate import load_cast
-    cast = load_cast(path)
+    cast = load_cast(cast_path)
     return {**settings, "cast": {key: cast[key] for key in ("names", "alias_groups", "sha256")}}
 
 
-def get_batch_script_source_preflight(job, text, settings, context, context_windows):
-    """Reuse this request's sizing summary only while its inputs still match."""
+def get_batch_script_sizing(job, text, settings, context, context_windows, cast_path):
+    """Return the report and the identity of the exact snapshot used to size it."""
     if job.get("literal_source_preserving"):
         settings = {**settings, "literal_source_preserving": True}
-    settings = get_cast_sizing_settings(settings, job.get("input_path"), job.get("cast_list_settings"))
+    settings = get_cast_sizing_settings(settings, cast_path, job.get("cast_list_settings"))
+    checkpoint = None
+    digest = None
+    if job.get("output_path"):
+        plan, checkpoint, digest = get_output_source_cut_plan(job["output_path"], text, True)
+        settings = {**settings, "relocate_source_cuts": plan}
+    identity = get_batch_script_sizing_identity(text, settings, context_windows, context)
+    if digest is not None:
+        identity = (identity, job["output_path"], digest)
     receipt = (job.get("prepared_source") or {}).get("preflight")
-    if receipt and receipt["identity"] == get_batch_script_sizing_identity(
-            text, settings, context_windows, context):
-        return get_three_pass_preflight_capacity(receipt["report"], context, 1)
-    return build_three_pass_request_preflight(
-        text, settings, context, 1, context_windows=context_windows)
+    if receipt and receipt["identity"] == identity:
+        return get_three_pass_preflight_capacity(receipt["report"], context, 1), identity
+    report = build_three_pass_request_preflight(
+        text, settings, context, 1, context_windows=context_windows,
+        **({"check_source_cuts": True, "interrupted_checkpoint": checkpoint} if job.get("output_path") else {}))
+    return report, identity
 
 
-def build_batch_script_preflight(jobs):
+def get_batch_script_source_preflight(job, text, settings, context, context_windows, cast_path):
+    report, _ = get_batch_script_sizing(job, text, settings, context, context_windows, cast_path)
+    return report
+
+
+def build_batch_script_preflight(jobs, *, config=None):
     """Build the shared read-only sizing report used by the UI and dispatcher."""
-    config = load_app_config(CONFIG_PATH)
+    config = load_app_config(CONFIG_PATH) if config is None else config
     planned = get_planned_request_context(config)
     parallel, context = planned["parallel"], planned["context"]
     generation = config.get("generation") or {}
-    settings = resolve_three_pass_generation_settings(config)
+    settings = get_script_sizing_settings(config)
     context_windows = generation.get("context_rescue_windows")
     books = []
     for job in jobs:
-        text, normalization_count = get_validated_batch_script_source(job)
+        text, normalization_count, identity = _get_validated_batch_source_capture(job)
         report = get_batch_script_source_preflight(
-            job, text, settings, context, context_windows)
+            job, text, settings, context, context_windows, get_cast_list_path_for_digest(identity[0], DATA_DIR))
         unicode_report = audit_unicode_text(text)
         books.append({
             "filename": job["filename"],
@@ -6624,12 +6814,6 @@ def build_batch_script_preflight(jobs):
             "chunk_size": settings["chunk_size"]}
 
 
-# Above this share of chunks with no quote mark at all, a book does not mark
-# its dialogue with quotes. The worst quote-marked PDNC novel (Mansfield Park)
-# is 0.15; a book with em-dash dialogue is 1.0.
-UNQUOTED_BOOK_THRESHOLD = 0.5
-
-
 def get_three_pass_admission_context(config, settings):
     """One guarded capacity probe for a preparation/admission snapshot."""
     if not is_three_pass_context_required(
@@ -6658,7 +6842,7 @@ def three_pass_refusal(jobs, *, config=None, settings=None, admission=None):
     read runtime context for larger requests, then check output ceilings
     and quote coverage against the configured settings and source text."""
     config = load_app_config(CONFIG_PATH) if config is None else config
-    settings = resolve_three_pass_generation_settings(config) if settings is None else settings
+    settings = get_script_sizing_settings(config) if settings is None else settings
     context_windows = (config.get("generation") or {}).get("context_rescue_windows")
     context, refusal = (get_three_pass_admission_context(config, settings)
                         if admission is None else admission)
@@ -6666,9 +6850,10 @@ def three_pass_refusal(jobs, *, config=None, settings=None, admission=None):
         return refusal
     reports = []
     for job in jobs:
-        text, _ = get_validated_batch_script_source(job)
-        reports.append((job["filename"], get_batch_script_source_preflight(
-            job, text, settings, context, context_windows)))
+        text, _, identity = _get_validated_batch_source_capture(job)
+        report = get_batch_script_source_preflight(
+            job, text, settings, context, context_windows, get_cast_list_path_for_digest(identity[0], DATA_DIR))
+        reports.append((job["filename"], report))
     return (output_ceiling_refusal(settings, reports)
             or unquoted_book_refusal(settings, reports))
 
@@ -6681,11 +6866,9 @@ def unquoted_book_refusal(settings, reports):
         return None
     for name, report in reports:
         seg = report["segmentation"]
-        if seg["chunks"] and seg["chunks_without_quote_marks"] / seg["chunks"] > UNQUOTED_BOOK_THRESHOLD:
-            return (f"Dialogue detection is set to \"Quote marks only\", but "
-                    f"{seg['chunks_without_quote_marks']} of {seg['chunks']} pieces of {name} "
-                    "contain no quote marks - this book does not seem to mark its dialogue "
-                    "with quotes. Switch Dialogue detection to Auto (or Model only) for it.")
+        refusal = get_quote_coverage_refusal(seg.get("quote_coverage", seg), name)
+        if refusal:
+            return refusal
     return None
 
 
@@ -6716,20 +6899,13 @@ def _get_batch_script_workers(jobs):
 async def generate_script_batch_preflight(request: BatchScriptRequest):
     if not request.tasks:
         raise HTTPException(status_code=400, detail="No files provided.")
+    def preflight():
+        config = load_app_config(CONFIG_PATH)
+        jobs = get_batch_script_request_jobs(request, config)
+        return build_batch_script_preflight(
+            [job for job in jobs if job["output_action"] != "skip"], config=config)
     try:
-        jobs = [{"filename": task.filename,
-                 "input_path": _resolve_batch_script_input(task.filename),
-                 "first_person_narrator": get_valid_narrator_name(
-                     task.first_person_narrator)}
-                for task in request.tasks]
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    # Same read-only domain boundary as batch/start: confined/group
-    # capture refusals (hardlink, missing companion, changed source)
-    # are 400, never 500. Cancellation and genuine programmer
-    # exceptions propagate unchanged.
-    try:
-        return await asyncio.to_thread(build_batch_script_preflight, jobs)
+        return await asyncio.to_thread(preflight)
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -6756,12 +6932,8 @@ def ensure_batch_script_output(job, state):
                 yield "skipped"
                 return
             if resolved == candidate:
-                if action == "backup":
-                    backup = backup_file_with_timestamp(candidate)
-                    state["logs"].append(
-                        f"[{job['index'] + 1}] Backed up existing script as "
-                        f"'{os.path.basename(backup)}'.")
-                yield {**job, "output_path": candidate,
+                validate_generation_output_path(job["input_path"], candidate)
+                yield {**job, "output_path": candidate, "backup_output": action == "backup",
                        "safe_stem": os.path.splitext(os.path.basename(candidate))[0]}
                 return
         # Acquire the new name's own lock before trusting its availability.
@@ -6806,6 +6978,45 @@ def _run_batch_script_job(job, state, log_path, total):
         raise
 
 
+def ensure_batch_dispatch_sizing(job, state, directory):
+    # The output claim can move to a new version after pool sizing. Reopen
+    # that output's checkpoint and the source before starting this worker.
+    config = load_app_config(CONFIG_PATH)
+    settings = get_script_sizing_settings(config)
+    text, _, identity = _get_validated_batch_source_capture(job)
+    # The library can replace a cast while its book is running. Size and
+    # launch with one private copy selected by the validated raw source digest.
+    library_cast = get_cast_list_path_for_digest(identity[0], DATA_DIR)
+    cast_snapshot = Path(directory, "cast.json")
+    if os.path.isfile(library_cast):
+        shutil.copyfile(library_cast, cast_snapshot)
+    context = job["dispatch_context"]
+    report = get_batch_script_source_preflight(
+        job, text, settings, context, (config.get("generation") or {}).get("context_rescue_windows"), cast_snapshot)
+    reports = [(job["filename"], report)]
+    refusal = output_ceiling_refusal(settings, reports) or unquoted_book_refusal(settings, reports)
+    if refusal:
+        raise ValueError(refusal)
+    if state["workers"] > 1 and report["worst_predicted_tokens"] * state["workers"] > context:
+        raise ValueError("The batch request no longer fits its selected context slot. Run preflight again.")
+    return identity[0], str(cast_snapshot) if cast_snapshot.is_file() else None
+
+
+@contextlib.contextmanager
+def ensure_batch_dispatch_source(job, state):
+    """Give the child a private copy of the very bytes sized for this output."""
+    from script_selection_binding import _read_source_snapshot
+    with tempfile.TemporaryDirectory(prefix="batch-source-") as directory:
+        expected, cast = ensure_batch_dispatch_sizing(job, state, directory)
+        digest, raw = _read_source_snapshot(job["input_path"], include_bytes=True)
+        if digest != expected:
+            raise ValueError("Batch source changed after sizing. Run preflight again.")
+        path = Path(directory, "source.txt")
+        path.write_bytes(raw)
+        del raw
+        yield str(path), digest, cast
+
+
 def _run_claimed_batch_script_job(job, state, log_path, total):
     index = job["index"]
     if state.get("cancel"):
@@ -6816,11 +7027,19 @@ def _run_claimed_batch_script_job(job, state, log_path, total):
     env = os.environ.copy()
     if state.get("run_id"):
         env["ALEXANDRIA_RUN_ID"] = state["run_id"]
-    if job.get("build_cast_list") and not get_existing_cast_list(job["input_path"]):
+    with ensure_batch_dispatch_source(job, state) as (source, digest, cast):
+        _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, cast)
+
+
+def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, cast):
+    from script_selection_binding import require_unchanged_source
+    index = job["index"]
+    if job.get("build_cast_list") and cast is None:
         cast_command = build_cast_list_command(
-            job["input_path"], get_cast_list_path(job["input_path"], DATA_DIR),
+            source, get_cast_list_path_for_digest(digest, DATA_DIR),
             job.get("cast_list_settings") or resolve_cast_build_settings(),
             job.get("strip_front_matter", True))
+        cast_command.extend(["--source-name", job["filename"]])
         cast_rc, _ = _stream_subprocess_to_logs(
             cast_command, BASE_DIR, state, log_prefix=f"[{index + 1}] ",
             log_file=log_path, env=env)
@@ -6832,15 +7051,27 @@ def _run_claimed_batch_script_job(job, state, log_path, total):
             state["logs"].append(f"[{index + 1}] Cast list failed (exit {cast_rc}); "
                                  f"not generating {job['filename']} without it.")
             return
+        # Discovery changed the roster. Recheck the selected checkpoint and
+        # reject a different upload before using this cast or backing up output.
+        current_digest, cast = ensure_batch_dispatch_sizing(job, state, Path(source).parent)
+        if current_digest != digest:
+            raise ValueError("Batch source changed during cast discovery. Run preflight again.")
+        if cast is None:
+            raise ValueError("Cast discovery completed without a saved cast list.")
+        require_unchanged_source(job["input_path"], digest)
+    if job.get("backup_output"):
+        backup = backup_file_with_timestamp(job["output_path"])
+        state["logs"].append(f"[{index + 1}] Backed up existing script as '{os.path.basename(backup)}'.")
     command = build_generate_script_command(
         job["input_path"], output_path=job["output_path"],
         strip_front_matter=job.get("strip_front_matter", True),
         first_person_narrator=job.get("first_person_narrator"),
         reasoning_effort=get_active_reasoning_effort(),
-        cast_file=get_existing_cast_list(job["input_path"]),
+        cast_file=cast,
         cast_aliases=(job.get("cast_list_settings") or {}).get("incremental"),
         **({"literal_source_preserving": True} if job.get("literal_source_preserving") else {}),
     )
+    command.extend(["--batch-source-snapshot", source, digest])
     rc, _ = _stream_subprocess_to_logs(
         command, BASE_DIR, state, log_prefix=f"[{index + 1}] ",
         log_file=log_path, env=env)
@@ -6859,18 +7090,9 @@ def get_prepared_batch_script_jobs(request):
     if not request.tasks:
         raise HTTPException(status_code=400, detail="No files provided.")
     try:
-        narrators = [get_valid_narrator_name(task.first_person_narrator)
-                     for task in request.tasks]
-        jobs = [{"filename": task.filename,
-                 "input_path": _resolve_batch_script_input(task.filename),
-                 "first_person_narrator": narrator}
-                for task, narrator in zip(request.tasks, narrators)]
-        if getattr(request, "literal_source_preserving", False):
-            jobs = [{**job, "literal_source_preserving": True} for job in jobs]
         config = load_app_config(CONFIG_PATH)
-        cast_settings = resolve_cast_build_settings(getattr(request, "cast_list_settings", None), config)
-        jobs = [{**job, "cast_list_settings": cast_settings} for job in jobs]
-        settings = resolve_three_pass_generation_settings(config)
+        jobs = get_batch_script_request_jobs(request, config)
+        settings = get_script_sizing_settings(config)
         if getattr(request, "literal_source_preserving", False):
             settings["literal_source_preserving"] = True
         context_windows = (config.get("generation") or {}).get("context_rescue_windows")
@@ -6880,6 +7102,9 @@ def get_prepared_batch_script_jobs(request):
             raise ValueError(refusal)
         prepared = []
         for job in jobs:
+            if job["output_action"] == "skip":
+                prepared.append(job)
+                continue
             # The cached text and its identity come from the one
             # captured record; the recheck below compares the CURRENT
             # digest-only identity against THAT captured identity, so
@@ -6888,16 +7113,17 @@ def get_prepared_batch_script_jobs(request):
             text, normalizations, identity = _capture_and_validate_batch_script_source(job)
             if get_batch_script_source_identity(job["input_path"]) != identity:
                 raise ValueError(f"Source changed while preparing: {job['filename']}")
-            book_settings = get_cast_sizing_settings(settings, job["input_path"], job.get("cast_list_settings"))
-            sizing_identity = get_batch_script_sizing_identity(text, book_settings, context_windows, context)
-            report = build_three_pass_request_preflight(
-                text, book_settings, context, 1, context_windows=context_windows)
-            prepared.append({**job, "prepared_source": {
-                "identity": identity, "text": text, "normalizations": normalizations,
-                "preflight": {
-                    "identity": sizing_identity,
-                    "report": {key: value for key, value in report.items() if key != "requests"}}}})
-        refusal = three_pass_refusal(prepared, config=config, settings=settings, admission=admission)
+            cached = {"identity": identity, "text": text, "normalizations": normalizations}
+            if not context and settings["chunk_size"] and len(text) > settings["chunk_size"]:
+                context = get_planned_request_context(config)["context"]
+            report, sizing_identity = get_batch_script_sizing(
+                job, text, settings, context, context_windows, get_cast_list_path_for_digest(identity[0], DATA_DIR))
+            cached["preflight"] = {
+                "identity": sizing_identity,
+                "report": {key: value for key, value in report.items() if key != "requests"}}
+            prepared.append({**job, "prepared_source": cached})
+        refusal = three_pass_refusal([job for job in prepared if job["output_action"] != "skip"],
+                                     config=config, settings=settings, admission=(context, None))
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if refusal:
@@ -6935,17 +7161,13 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
                 break
             try:
                 input_path = _resolve_batch_script_input(task.filename)
-            except ValueError as exc:
+                output = get_batch_script_output(input_path, i, request.collision_policy, reserved_outputs)
+            except (OSError, ValueError) as exc:
                 state["logs"].append(f"[{i+1}/{len(request.tasks)}] Skipping — {exc}")
                 state["tasks"][i]["status"] = "failed"
                 continue
 
-            stem = os.path.splitext(os.path.basename(input_path))[0]
-            safe_stem = secure_filename(stem) or f"batch_{i+1}"
-            output_path = os.path.join(SCRIPTS_DIR, f"{safe_stem}.json")
-            was_reserved = output_path in reserved_outputs
-            output_path, action = _resolve_batch_output_path(
-                output_path, request.collision_policy, reserved_outputs)
+            output_path, safe_stem, action = output["output_path"], output["safe_stem"], output["output_action"]
             if action == "skip":
                 state["logs"].append(
                     f"[{i+1}] Skipping — saved script '{safe_stem}' already exists. "
@@ -6956,13 +7178,10 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
                 # checkpoints that do not exist.
                 state["tasks"][i]["status"] = "skipped"
                 continue
-            if action == "version":
-                if was_reserved and request.collision_policy == "replace":
-                    state["logs"].append(
-                        f"[{i+1}] '{safe_stem}.json' collides with an output already "
-                        "produced by this batch — writing "
-                        f"'{os.path.basename(output_path)}' instead of replacing.")
-                safe_stem = os.path.splitext(os.path.basename(output_path))[0]
+            if action == "version" and request.collision_policy == "replace":
+                state["logs"].append(
+                    f"[{i+1}] '{task.filename}' shares an output with another book in this batch — "
+                    f"writing '{os.path.basename(output_path)}' instead of replacing.")
 
             reserved_outputs.add(output_path)
             jobs.append({"index": i, "filename": task.filename, "input_path": input_path,
@@ -6972,8 +7191,8 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
                          "cast_list_settings": prepared_jobs[i]["cast_list_settings"],
                          **({"literal_source_preserving": True} if getattr(request, "literal_source_preserving", False) else {}),
                          "first_person_narrator": prepared_jobs[i]["first_person_narrator"],
-                         "prepared_source": prepared_jobs[i]["prepared_source"],
-                         "collision_policy": "version" if was_reserved else request.collision_policy})
+                         "prepared_source": prepared_jobs[i].get("prepared_source"),
+                         "collision_policy": output["collision_policy"]})
 
         jobs = [{**job, "other_outputs": tuple(
                     path for path in reserved_outputs if path != job["output_path"])}
@@ -6991,7 +7210,7 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
             state["logs"].append(
                 f"Batch preflight: workers={workers}, worst_request={worst}, context={context}")
             with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = [executor.submit(_run_batch_script_job, job, state, log_path,
+                futures = [executor.submit(_run_batch_script_job, {**job, "dispatch_context": context}, state, log_path,
                                            len(request.tasks)) for job in jobs]
                 for future in futures:
                     future.result()

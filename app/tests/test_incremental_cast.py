@@ -242,7 +242,7 @@ class IncrementalCastTests(unittest.TestCase):
     def test_alias_sizing_requires_source_identity_when_enabled(self):
         from routers.script import get_cast_sizing_settings
         self.assertEqual({}, get_cast_sizing_settings({}, None))
-        with self.assertRaisesRegex(ValueError, 'source path'):
+        with self.assertRaisesRegex(ValueError, 'source-bound cast path'):
             get_cast_sizing_settings({'cast_aliases': True}, None)
 
     def test_invalid_reply_shapes_are_rejected(self):

@@ -132,7 +132,7 @@ class ReviewFindingFixTests(unittest.TestCase):
         probe=patch('lmstudio_settings.get_current_status',side_effect=error) if error else \
               patch('lmstudio_settings.get_current_status',return_value=status)
         with patch.object(script,'load_app_config',return_value=config), \
-             patch.object(script,'get_validated_batch_script_source',return_value=('Narration. "Hello."',0)), probe:
+             patch.object(script,'_get_validated_batch_source_capture',return_value=('Narration. "Hello."',0,('a'*64,))), probe:
             return script.three_pass_refusal([job])
 
     def test_admission_uses_planned_context_not_pre_heal_status(self):

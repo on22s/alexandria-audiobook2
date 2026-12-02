@@ -134,7 +134,8 @@ def is_aligner_language_supported(value):
 
 
 def split_sentences(text, *, accept_ambiguous_starts=False,
-                    accept_terminal_abbreviations=True):
+                    accept_terminal_abbreviations=True, additional_abbreviations=(),
+                    accept_terminal_ranks=False):
     """Return sentence ranges as (start, end) over ``text``.
 
     Ranges do not overlap but may not cover whitespace between sentences;
@@ -152,6 +153,11 @@ def split_sentences(text, *, accept_ambiguous_starts=False,
     ``_TTS_COMPANY_SUFFIXES`` (#2495). It has no effect unless
     ``accept_ambiguous_starts`` is on, and ``False`` reproduces the #2465
     policy for saved chunk layouts.
+
+    A versioned chunk planner can protect additional abbreviated titles
+    without changing earlier layouts or alignment. With ``accept_terminal_ranks``
+    it can end a sentence at one of those titles when the preceding clause
+    identifies a rank and a separate sentence starter follows.
     """
     length = len(text)
     if not text.strip():
@@ -174,7 +180,7 @@ def split_sentences(text, *, accept_ambiguous_starts=False,
             end += 1
         while end < length and text[end] in CLOSERS:
             end += 1
-        if char == "." and _is_abbreviation(text, index) \
+        if char == "." and _is_abbreviation(text, index, additional_abbreviations, accept_terminal_ranks) \
                 and not _is_terminal_acronym(text, index, end) \
                 and not (accept_ambiguous_starts
                          and _is_confident_tts_sentence_start(
@@ -229,6 +235,19 @@ _SENTENCE_STARTERS = frozenset((
     "No", "Yes", "Not"))
 
 
+_NEXT_WORD = re.compile(r"\s+([A-Za-z]+)\b")
+# A starter may itself be a surname ("reported to Cmdr. He"). Require
+# a rank complement on the left before allowing the title to end a sentence.
+_RANK_COMPLEMENT = re.compile(
+    r"\b(?:(?i:rank\s+(?:of|was|is)|as\s+a)|"
+    r"(?i:promoted)(?:\s+(?:[A-Z][^\W\d_]*|him|her|them|me|us)){0,3}\s+to)\s+\Z")
+
+
+def _get_sentence_starter(text, end):
+    match = _NEXT_WORD.match(text, end)
+    return match if match and match[1] in _SENTENCE_STARTERS else None
+
+
 def _is_confident_tts_sentence_start(text, dot_index, end,
                                      accept_terminal_abbreviations=True):
     """True when an ambiguous abbreviation reliably ends a TTS sentence (#2465).
@@ -257,8 +276,7 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
                 and _follows_clock_value(text, start)))
         if not terminal:
             return False
-    match = re.match(r"\s+([A-Za-z]+)\b", text[end:])
-    return bool(match) and match.group(1) in _SENTENCE_STARTERS
+    return _get_sentence_starter(text, end) is not None
 
 
 def _has_preceding_token(text, start):
@@ -294,11 +312,10 @@ def _is_terminal_acronym(text, dot_index, end):
         start -= 1
     if not re.fullmatch(r"(?:[A-Z]\.){2,}", text[start + 1:dot_index + 1]):
         return False
-    match = re.match(r"\s+([A-Za-z]+)\b", text[end:])
-    return bool(match) and match.group(1) in _SENTENCE_STARTERS
+    return _get_sentence_starter(text, end) is not None
 
 
-def _is_abbreviation(text, dot_index):
+def _is_abbreviation(text, dot_index, additional_abbreviations, accept_terminal_ranks):
     start = dot_index - 1
     while start >= 0 and (text[start].isalnum() or text[start] in ".-"):
         start -= 1
@@ -307,6 +324,17 @@ def _is_abbreviation(text, dot_index):
     if not word:
         return False
     if word in _ABBREVIATIONS:
+        return True
+    if word in additional_abbreviations:
+        if accept_terminal_ranks:
+            if dot_index + 1 < len(text) and text[dot_index + 1] in "!?":
+                return False
+            starter = _get_sentence_starter(text, dot_index + 1)
+            # A prefix of a compound surname such as He-Chen is insufficient.
+            if starter and (starter.end() == len(text) or text[starter.end()].isspace()):
+                clause_start = text.rfind(".", 0, start + 1) + 1
+                if _RANK_COMPLEMENT.search(text, clause_start, start + 1):
+                    return False
         return True
     if re.fullmatch(r"(?:[A-Za-z]\.)+[A-Za-z]", raw):
         return True

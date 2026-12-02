@@ -658,7 +658,39 @@ def _safe_cut_points(piece, convention=None, weak_dash=None):
     return cuts
 
 
-def split_into_chunk_records(text, max_size=3000):
+_RELOCATION_RANKS = ("cmdr",)
+_RELOCATION_TAIL = r"[a-z]{3,}[.!?]"
+_RELOCATION_END = re.compile(_RELOCATION_TAIL + "$")
+# Preserve the planner's existing sentence-tail filter except for an explicit
+# stop after a configured rank. The whole-source quote and sentence gates still apply.
+_RANK_RELOCATION_END = re.compile(
+    rf"(?:{_RELOCATION_TAIL}|\b(?i:{'|'.join(_RELOCATION_RANKS)})\.[!?]+)$")
+
+
+def _get_relocation_sentence_ends(text, additional_abbreviations, *, accept_terminal_ranks=False):
+    """Sentence ends outside paired speech, including pairs continued into another paragraph."""
+    from dialogue_spans import spoken_spans
+    from pass_quality import get_single_quoted_speech_spans
+    from qwen_align import split_sentences
+
+    spans = spoken_spans(text, "paired_quotes", strip_edges=False)
+    spans.extend((start, end) for start, _, _, end in get_single_quoted_speech_spans(text))
+    spans.sort()
+    index = 0
+    ends = set()
+    for _, end in split_sentences(text, additional_abbreviations=additional_abbreviations,
+                                  accept_terminal_ranks=accept_terminal_ranks):
+        while index < len(spans) and spans[index][1] <= end:
+            index += 1
+        if index == len(spans) or end <= spans[index][0]:
+            ends.add(end)
+    return ends
+
+
+def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False, fits_relocated_chunk=None,
+                             legacy_spelling=False, fits_relocated_pair=None,
+                             fits_relocated_group=None, allow_split=True, verify_relocated_seams=True,
+                             protect_abbreviated_ranks=True, accept_terminal_ranks=True):
     """Split text with explicit oversized-paragraph continuation metadata.
 
     A paragraph longer than `max_size` is cut only at a newline or a sentence
@@ -678,7 +710,7 @@ def split_into_chunk_records(text, max_size=3000):
     # (#2447 gate 4 nit 2).
     weak_dash = (convention == "dash_lines"
                  and _weak_dash_dialogue_established(text))
-    paragraphs = re.split(r'\n\s*\n', text)
+    paragraphs = re.split(r'\n\s*\n', text.strip())
     records = []
     current_chunk = ""
 
@@ -704,40 +736,161 @@ def split_into_chunk_records(text, max_size=3000):
             pieces.append(remaining)
         return pieces
 
-    def split_paragraph(para):
+    relocation_ends = None
+
+    def split_paragraph(para, last_paragraph, paragraph_start):
         """-> [(piece, cut_inside_quote)] for an oversized paragraph."""
+        nonlocal relocation_ends
         cuts = _safe_cut_points(para, convention, weak_dash)
-        units, last = [], 0
-        for cut in cuts:
-            units.append(para[last:cut]); last = cut
-        units.append(para[last:])
-        out: list[tuple[str, bool]] = []
-        for unit in units:
+        out: list[tuple[str, bool, int]] = []
+        start = 0
+        for end in [*cuts, len(para)]:
+            unit_start, start = start, end
+            unit = para[unit_start:end]
             if not unit.strip():
                 continue
             if len(unit.strip()) > max_size:
                 for piece in split_long_piece(unit):
-                    out.append((piece, True))
+                    out.append((piece, True, unit_start))
                 continue
             if out and len(out[-1][0]) + len(unit) <= max_size:
-                previous, flagged = out[-1]
-                out[-1] = (previous + unit, flagged)
+                previous, flagged, offset = out[-1]
+                out[-1] = (previous + unit, flagged, offset)
             else:
-                out.append((unit, False))
-        return [(piece.strip(), flagged) for piece, flagged in out if piece.strip()]
+                out.append((unit, False, unit_start))
+        if relocate_source_cuts:
+            from pass_quality import DOTTED_TITLE_PREFIXES, get_risky_destination_cut, is_attested_destination_cut
+            from qwen_align import split_sentences
+            # The two unflagged pieces still carry their original whitespace.
+            # Keep every chunk outside the relocated pair intact.
+            def prior_text(index):
+                if index < len(records):
+                    return records[index]["text"]
+                return out[index - len(records)][0].strip()
 
-    for para in paragraphs:
+            def fits_replacement(pieces, index, last_pair):
+                stripped = tuple(piece.strip() for piece in pieces)
+                if verify_relocated_seams:
+                    if previous and is_attested_destination_cut(previous, stripped[0]) != preceding_attested:
+                        return False
+                    if following and is_attested_destination_cut(stripped[-1], following) != following_attested:
+                        return False
+                    if get_risky_destination_cut(stripped[0], stripped[1]):
+                        return False
+                if fits_relocated_chunk is not None and not all(
+                        fits_relocated_chunk(piece) for piece in stripped):
+                    return False
+                if fits_relocated_group is not None:
+                    return fits_relocated_group(stripped, index, prior_text, last_pair)
+                if fits_relocated_pair is not None and len(stripped) == 2:
+                    return fits_relocated_pair(stripped[0], stripped[1], index, prior_text, last_pair)
+                return True
+
+            end_pattern = (_RANK_RELOCATION_END if verify_relocated_seams and protect_abbreviated_ranks
+                           and accept_terminal_ranks else _RELOCATION_END)
+            safe_offsets = None
+            i = 0
+            while i < len(out) - 1:
+                left, flagged, start = out[i]
+                right, next_flagged, right_start = out[i + 1]
+                cut = (None if flagged or next_flagged
+                       or para[start:right_start + len(right)] != left + right
+                       else get_risky_destination_cut(left, right.lstrip(), legacy_spelling=legacy_spelling))
+                if not cut:
+                    i += 1
+                    continue
+                if safe_offsets is None:
+                    if verify_relocated_seams:
+                        if relocation_ends is None:
+                            relocation_ends = _get_relocation_sentence_ends(
+                                text, _RELOCATION_RANKS if protect_abbreviated_ranks else (),
+                                accept_terminal_ranks=accept_terminal_ranks)
+                        safe_offsets = {offset for offset in cuts if paragraph_start + offset in relocation_ends}
+                    else:
+                        safe_offsets = set(cuts)
+                if verify_relocated_seams:
+                    # Replacing a neighbor can remove the badge or name that
+                    # made an unchanged seam refuse. Preserve both verdicts.
+                    previous = out[i - 1][0].strip() if i else None
+                    following = out[i + 2][0].strip() if i + 2 < len(out) else None
+                    preceding_attested = previous and is_attested_destination_cut(previous, left.strip())
+                    following_attested = following and is_attested_destination_cut(right.strip(), following)
+                opener = re.match(r"\s*[^\s.]+\.", right)
+                opener_end = opener.end() if opener else len(right)
+                last_pair = last_paragraph and i + 2 == len(out)
+                step = 1
+                for _, end in reversed(split_sentences(left)[:-1]):
+                    rest = left[end:]
+                    if not allow_split and len((rest + right).strip()) > max_size:
+                        break
+                    if allow_split and len((rest + right[:opener_end]).strip()) > max_size:
+                        break
+                    # Avoid quote closers (a reporting clause can follow), title
+                    # abbreviations, and cuts inside dialogue from the book convention.
+                    if not (start + end in safe_offsets and end_pattern.search(left, 0, end)
+                            and rest.lstrip()[:1].isupper()):
+                        continue
+                    if len((rest + right).strip()) <= max_size:
+                        if fits_replacement((left[:end], rest + right), len(records) + i, last_pair):
+                            out[i] = (left[:end], False, start)
+                            out[i + 1] = (rest + right, False, start + end)
+                            break
+                        continue
+                    if not allow_split:
+                        break
+                    # When moving the sentence into `right` exceeds max_size, split
+                    # `rest + right` at the latest safe sentence cut strictly past
+                    # the opening word so every resulting chunk stays <= max_size.
+                    right_cuts = sorted(
+                        (offset - right_start for offset in safe_offsets
+                         if right_start + opener_end <= offset < right_start + len(right)),
+                        reverse=True)
+                    moved = False
+                    for right_end in right_cuts:
+                        middle, tail = rest + right[:right_end], right[right_end:]
+                        middle_text, tail_text = middle.strip(), tail.strip()
+                        if (not middle_text or not tail_text
+                                or len(middle_text) > max_size or len(tail_text) > max_size):
+                            continue
+                        if right_end == opener_end:
+                            if cut[1].lower() in DOTTED_TITLE_PREFIXES | {"rev"}:
+                                continue
+                        elif not end_pattern.search(right, 0, right_end):
+                            continue
+                        if not (tail_text[:1].isupper() or tail_text.startswith(('“', '"', '‘', "'", '«'))):
+                            continue
+                        if get_risky_destination_cut(middle, tail_text, legacy_spelling=legacy_spelling):
+                            continue
+                        if not fits_replacement((left[:end], middle, tail), len(records) + i, last_pair):
+                            continue
+                        out[i:i + 2] = [
+                            (left[:end], False, start),
+                            (middle, False, start + end),
+                            (tail, False, right_start + right_end),
+                        ]
+                        step = 2
+                        moved = True
+                        break
+                    if moved:
+                        break
+                i += step
+        return [(piece.strip(), flagged) for piece, flagged, _ in out if piece.strip()]
+
+    paragraph_end = 0
+    for paragraph_index, para in enumerate(paragraphs):
         para = para.strip()
         if not para:
             continue
 
+        paragraph_start = text.index(para, paragraph_end)
+        paragraph_end = paragraph_start + len(para)
         if len(current_chunk) + len(para) + 2 > max_size:
             if current_chunk:
                 emit(current_chunk)
                 current_chunk = ""
 
             if len(para) > max_size:
-                paragraph_pieces = split_paragraph(para)
+                paragraph_pieces = split_paragraph(para, paragraph_index + 1 == len(paragraphs), paragraph_start)
                 for index, (piece, flagged) in enumerate(paragraph_pieces):
                     emit(piece, continues_from=index > 0,
                          continues_to=index + 1 < len(paragraph_pieces),

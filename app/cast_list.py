@@ -285,7 +285,11 @@ def get_cast_list_path(input_file, data_dir):
     with open(input_file, "rb") as handle:
         for block in iter(lambda: handle.read(1 << 20), b""):
             digest.update(block)
-    return os.path.join(data_dir, CAST_LISTS_DIRNAME, digest.hexdigest() + ".json")
+    return get_cast_list_path_for_digest(digest.hexdigest(), data_dir)
+
+
+def get_cast_list_path_for_digest(source_sha256, data_dir):
+    return os.path.join(data_dir, CAST_LISTS_DIRNAME, f"{source_sha256}.json")
 
 
 def save_cast_list(path, cast, provenance=None, *, lock=True, source_guard=None):
@@ -323,6 +327,7 @@ def main(argv=None):
                         help="Maximum source characters per paragraph-aligned window, including separators; "
                              "increase or supply blank-line breaks if a paragraph cannot fit. "
                              "Excludes roster/instructions")
+    parser.add_argument("--source-name", help="Original upload basename for discovery provenance")
     parser.add_argument("--source-sha256", help="Refuse if the selected source identity changed")
     parser.add_argument("--strip-front-matter", action=argparse.BooleanOptionalAction,
                         default=True)
@@ -419,7 +424,7 @@ def main(argv=None):
         **({"windows": windows, "complete": True, "window_boundary_policy": "paragraph-v1",
             "empty_window_policy": "skip-whitespace-v1"}
            if settings["incremental"] else {}),
-        "source": os.path.basename(args.source),
+        "source": os.path.basename(args.source_name or args.source),
         "prepared_source_sha256": hashlib.sha256(text.encode()).hexdigest(),
         "strip_front_matter": args.strip_front_matter,
         "finish_reason": response.choices[0].finish_reason if response else None,

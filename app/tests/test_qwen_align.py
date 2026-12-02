@@ -45,6 +45,45 @@ class SentenceSplitTests(unittest.TestCase):
         ranges = qa.split_sentences('Wait... He said "stop." Then left.')
         self.assertEqual([(0, 7), (7, 23), (23, 34)], ranges)
 
+    def test_configured_rank_needs_rank_context_and_a_sentence_starter(self):
+        for left, right, terminal in (
+                ("They greeted", "Rowan boarded.", False),
+                ("They reported to", "He before dawn.", False),
+                ("They promoted Ives to", "He-Chen’s former post.", False),
+                ("They promoted Ives to", "She boarded.", True),
+                ("Her rank was", "They boarded.", True),
+                ("They confirmed her rank of", "The crew boarded.", True),
+                ("She retired as a", "He boarded.", True)):
+            prefix = left + " Cmdr."
+            source = prefix + " " + right
+            with self.subTest(source=source):
+                ends = [end for _, end in qa.split_sentences(
+                    source, additional_abbreviations=("cmdr",), accept_terminal_ranks=True)]
+                self.assertEqual(terminal, len(prefix) in ends)
+                self.assertEqual([(0, len(source))], qa.split_sentences(
+                    source, additional_abbreviations=("cmdr",)))
+                self.assertIn((0, len(prefix)), qa.split_sentences(source))
+
+    def test_dotted_acronym_starters_bound_total_sliced_characters(self):
+        class CountedText(str):
+            sliced = 0
+
+            def __getitem__(self, key):
+                result = super().__getitem__(key)
+                if isinstance(key, slice):
+                    self.sliced += len(result)
+                return result
+
+        for count in (80, 320):
+            sentence = "They toured the U.S. Then the U.S. Navy left."
+            source = CountedText(" ".join([sentence] * count))
+            ranges = qa.split_sentences(source)
+            stride = len(sentence) + 1
+            self.assertEqual([i * stride + end for i in range(count)
+                              for end in (len("They toured the U.S."), len(sentence))],
+                             [end for _, end in ranges])
+            self.assertLess(source.sliced, 3 * len(source))
+
     def test_decimal_does_not_split(self):
         ranges = qa.split_sentences("Price was 3.50 euros. Cheap.")
         self.assertEqual([(0, 21), (21, 28)], ranges)

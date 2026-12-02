@@ -227,30 +227,36 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         command = script.build_generate_script_command(str(self.root / 'book.txt'), cast_file=str(self.cast_path), cast_aliases=True)
         self.assertIn('--cast-aliases', command)
         settings = {'cast_aliases': True}
-        first = script.get_cast_sizing_settings(settings, str(self.root / 'book.txt'))
+        first = script.get_cast_sizing_settings(settings, self.cast_path)
         self.assertEqual([['ALICE']], first['cast']['alias_groups'])
         save_cast_list(str(self.cast_path), [{'name': 'ALICE', 'aliases': ['THE PILOT']}])
-        second = script.get_cast_sizing_settings(settings, str(self.root / 'book.txt'))
+        second = script.get_cast_sizing_settings(settings, self.cast_path)
         self.assertNotEqual(first['cast']['sha256'], second['cast']['sha256'])
-        self.assertEqual({}, script.get_cast_sizing_settings({}, str(self.root / 'book.txt')))
+        self.assertEqual({}, script.get_cast_sizing_settings({}, self.cast_path))
 
     async def test_batch_runs_cast_before_generation_and_keeps_failure_cancel_fences(self):
         source = str(self.root / 'book.txt')
         output = str(self.root / 'script.json')
         settings = {'incremental': True, 'source_chars': 1234, 'max_tokens': 12000}
-        job = {'index': 0, 'filename': 'book.txt', 'input_path': source, 'output_path': output,
-               'safe_stem': 'script', 'build_cast_list': True, 'cast_list_settings': settings}
+        job = {'index': 0, 'filename': 'book.epub', 'input_path': source, 'output_path': output,
+               'dispatch_context': 32768, 'safe_stem': 'script', 'build_cast_list': True, 'cast_list_settings': settings}
         for cast_rc, cancel in ((0, False), (1, False), (0, True)):
             with self.subTest(cast_rc=cast_rc, cancel=cancel):
-                state = {'tasks': [{}], 'logs': [], 'cancel': False}
+                state = {'workers': 1, 'tasks': [{}], 'logs': [], 'cancel': False}
+                self.cast_path.unlink(missing_ok=True)
                 commands = []
                 def run(command, *args, **kwargs):
                     commands.append(command)
                     if len(commands) == 1:
                         state['cancel'] = cancel
+                        if not cast_rc and not cancel:
+                            save_cast_list(str(self.cast_path), CAST)
                         return cast_rc, None
+                    frozen = Path(command[command.index('--cast-file') + 1])
+                    self.assertNotEqual(self.cast_path, frozen)
+                    self.assertEqual(self.cast_path.read_bytes(), frozen.read_bytes())
                     return 0, None
-                with patch.object(script, 'get_existing_cast_list', side_effect=[None, str(self.cast_path)]), patch.object(script, '_stream_subprocess_to_logs', side_effect=run), patch.object(script, 'get_active_reasoning_effort', return_value=None):
+                with patch.object(script, '_stream_subprocess_to_logs', side_effect=run), patch.object(script, 'get_active_reasoning_effort', return_value=None):
                     script._run_claimed_batch_script_job(job, state, str(self.root / 'log'), 1)
                 self.assertIn('--incremental', commands[0])
                 self.assertIn('1234', commands[0])
@@ -261,5 +267,5 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     self.assertEqual(2, len(commands))
                     self.assertIn('--cast-aliases', commands[1])
-                    self.assertIn(str(self.cast_path), commands[1])
+                    self.assertEqual('book.epub', commands[0][commands[0].index('--source-name') + 1])
                     self.assertEqual('done', state['tasks'][0]['status'])
