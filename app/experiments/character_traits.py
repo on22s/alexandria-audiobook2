@@ -23,11 +23,21 @@ THE GATE, fixed before any run (2026-10-03). Choose B only if ALL hold:
      spread, capped at 0.5 points;
   3. B's pass-2 model tokens rise no more than 25% over the baseline runs.
 Otherwise A. Each arm runs at least twice.
+
+`run-line` writes Pass 2 usage to `<trial>.usage.json` beside the generated script.
+Use `--capture-usage` in `background_speakers_ab` for baseline runs.
+Point the scorer's log directories to these files. For older runs, supply
+verified `<trial>.log` files containing only Pass 2 `prompt=N completion=N` records.
+Historical counts carry no checkpoint digest. Verify that each log belongs to
+the supplied trial and includes every Pass 2 provider response, including rejected responses.
+The scorer checks these inputs for changes while it builds the report.
 """
 import argparse
 import ast
 import collections
 import csv
+from fractions import Fraction
+import glob
 import json
 import os
 import re
@@ -38,6 +48,9 @@ APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, APP)
 
 from experiments.provenance import provenance  # noqa: E402
+from experiments.trait_usage import CHECKPOINT_SUFFIX, get_legacy_usage_revision, get_log_tokens  # noqa: E402
+from generation_checkpoint_deltas import load_generation_delta_checkpoint  # noqa: E402
+from utils import atomic_json_write  # noqa: E402
 
 GENDERS = ("male", "female", "genderless", "unknown")
 AGE_GROUPS = ("child", "teen", "young_adult", "adult", "middle_aged", "elderly", "ageless",
@@ -186,12 +199,11 @@ def get_canonical(key, gold_aliases):
     return min(group) if group else key
 
 
-def score_line_traits(checkpoint_path, gold, gold_aliases, labels):
+def score_line_traits(checkpoint, gold, gold_aliases, labels):
     """-> per character: list of (gender, age) on correctly attributed lines,
     and the per-line gender rows."""
     from experiments.background_speakers import is_same_speaker
-    from generation_checkpoint_deltas import load_generation_delta_checkpoint
-    named = [e for e in load_generation_delta_checkpoint(checkpoint_path)["named"] if e]
+    named = [e for e in checkpoint["named"] if e]
     norm = lambda t: re.sub(r"\W+", "", t or "").lower()
     by_text = {}
     for entry in named:
@@ -211,19 +223,71 @@ def get_modal(values):
     return counts.most_common(1)[0][0] if counts else "unknown"
 
 
+def get_trial_paths(directory, book, arm, suffix):
+    prefix = f"{book}__{arm}"
+    pattern = os.path.join(glob.escape(directory), glob.escape(prefix) + "*" + suffix)
+    paths = {}
+    for path in glob.glob(pattern):
+        filename = os.path.basename(path)
+        trial = filename[len(prefix):-len(suffix)]
+        if not re.fullmatch(r"[0-9]+", trial) or int(trial) < 1:
+            raise ValueError(f"{book}: invalid {arm} trial filename {filename}")
+        run = int(trial)
+        if run in paths:
+            raise ValueError(f"{book}: duplicate {arm} trial ID {run}")
+        paths[run] = path
+    return paths
+
+
 def run_score(args):
-    import glob
-    from types import SimpleNamespace
-    from experiments.background_speakers import load_gold_index, run_ab
+    if len(args.books) != len(args.folders):
+        raise ValueError(f"--books and --folders must have equal counts "
+                         f"(got {len(args.books)} books and {len(args.folders)} folders)")
+
+    seen_books = set()
+    for book in args.books:
+        if book in seen_books:
+            raise ValueError(f"--books: duplicate book ID {book}")
+        seen_books.add(book)
+
+    from experiments.background_speakers import (
+        get_title_names, load_ab_book, load_gold_index, score_ab_checkpoint, summarize_ab,
+    )
     from routers.voices import _infer_character_traits
     gold_index = load_gold_index(args.fixtures)
     rows, pooled = [], collections.Counter()
     age_pairs = collections.Counter()
-    for book, folder in zip(args.books, args.folders):
+    title_names = get_title_names()
+    line_arms = set()
+    attribution_rows = []
+    tokens = {"line": Fraction(0), "base1": 0, "base2": 0}
+    legacy_revisions = {}
+
+    def load_trial(logs, path):
+        revision = get_legacy_usage_revision(logs, path)
+        if revision is not None:
+            legacy_revisions[logs, path] = revision
+        checkpoint = load_generation_delta_checkpoint(path)
+        return checkpoint, revision is not None
+
+    def require_stable_legacy_inputs():
+        for (logs, path), revision in legacy_revisions.items():
+            if get_legacy_usage_revision(logs, path) != revision:
+                raise ValueError(f"{os.path.basename(path)}: legacy evidence changed during scoring")
+
+    for book, folder in zip(args.books, args.folders, strict=True):
+        cast_paths = get_trial_paths(args.casts_a, book, "cast", ".json")
+        line_paths = get_trial_paths(args.line_runs, book, "line", CHECKPOINT_SUFFIX)
+        if cast_paths.keys() != line_paths.keys():
+            raise ValueError(f"{book}: unmatched trial IDs "
+                             f"(missing cast: {sorted(line_paths.keys() - cast_paths.keys())}, "
+                             f"missing line: {sorted(cast_paths.keys() - line_paths.keys())})")
+        if len(cast_paths) < 2:
+            raise ValueError(f"{book}: expected at least two paired cast and line trials")
+        book_line_tokens = 0
         pdnc = load_pdnc_genders(args.pdnc_dir, folder)
         aliases, labels = gold_index["aliases"][book], gold_index["labels"][book]
-        with open(os.path.join(args.fixtures, f"attribution_gold_{book}.json"), encoding="utf-8") as h:
-            gold = json.load(h)
+        gold, groups = load_ab_book(args.fixtures, args.cast_lists, book)
         truth = {}
         for label in labels:
             key = get_canonical(label, aliases)
@@ -231,11 +295,17 @@ def run_score(args):
                                               if pdnc.get(n)), None)
             if gender:
                 truth[key] = gender
-        arm_a = [score_cast_traits(json.load(open(path, encoding="utf-8"))["cast"], pdnc, aliases)
-                 for path in sorted(glob.glob(os.path.join(args.casts_a, f"{book}__cast*.json")))]
-        arm_b = [score_line_traits(path, gold, aliases, labels) for path in sorted(
-            glob.glob(os.path.join(args.line_runs, f"{book}__line*.json.threepass_checkpoint.json")))]
-        for run_index, (a, b) in enumerate(zip(arm_a, arm_b)):
+        for run in sorted(cast_paths):
+            with open(cast_paths[run], encoding="utf-8") as handle:
+                a = score_cast_traits(json.load(handle)["cast"], pdnc, aliases)
+            path = line_paths[run]
+            checkpoint, allow_legacy = load_trial(args.line_logs, path)
+            arm = f"line{run}"
+            line_arms.add(arm)
+            attribution_rows.append(score_ab_checkpoint(
+                book, arm, checkpoint, gold, groups, gold_index, title_names))
+            b = score_line_traits(checkpoint, gold, aliases, labels)
+            book_line_tokens += get_log_tokens(args.line_logs, path, checkpoint, allow_legacy)
             for character, gender in truth.items():
                 a_gender = a.get(character, ("unknown", "unknown"))[0]
                 b_values = b.get(character, [])
@@ -256,53 +326,59 @@ def run_score(args):
                 b_age = get_modal([age for _, age in b_values])
                 age_pairs["both_known"] += a_age != "unknown" and b_age != "unknown"
                 age_pairs["agree"] += a_age == b_age != "unknown"
-                rows.append({"book": book, "run": run_index + 1, "character": character,
+                rows.append({"book": book, "run": run, "character": character,
                              "gold_gender": gender, "a": a_gender, "b": b_gender, "c": c_gender,
                              "b_lines": len(b_values), "a_age": a_age, "b_age": b_age})
+        tokens["line"] += Fraction(book_line_tokens, len(line_paths))
+        for arm, runs, logs in zip(("base1", "base2"), args.baseline_runs, args.baseline_logs, strict=True):
+            path = os.path.join(runs, f"{book}__cast{CHECKPOINT_SUFFIX}")
+            checkpoint, allow_legacy = load_trial(logs, path)
+            attribution_rows.append(score_ab_checkpoint(
+                book, arm, checkpoint, gold, groups, gold_index, title_names))
+            tokens[arm] += get_log_tokens(logs, path, checkpoint, allow_legacy)
+    if not pooled["n"]:
+        raise ValueError("No comparable character traits in the admitted trials")
     accuracy = {arm: round(100 * pooled[f"{arm}_correct"] / pooled["n"], 1) for arm in "abc"}
-    who = {}
-    for name, (runs, suffix) in {"line1": (args.line_runs, "line1"), "line2": (args.line_runs, "line2"),
-                                 "base1": (args.baseline_runs[0], "cast"),
-                                 "base2": (args.baseline_runs[1], "cast")}.items():
-        summary = run_ab(SimpleNamespace(fixtures=args.fixtures, runs=runs, casts=args.cast_lists,
-                                         books=args.books, arms=[suffix]))["summary"][suffix]
-        who[name] = summary["named_cast_alias_pct"]
-    tokens = {}
-    for name, (logs, suffix) in {"line": (args.line_logs, "line"),
-                                 "base1": (args.baseline_logs[0], "cast"),
-                                 "base2": (args.baseline_logs[1], "cast")}.items():
-        total, files = 0, 0
-        for path in glob.glob(os.path.join(logs, f"*__{suffix}*.log")):
-            if not any(os.path.basename(path).startswith(b + "__") for b in args.books):
-                continue
-            files += 1
-            for m in re.finditer(r"prompt=(\d+) completion=(\d+)", open(path, errors="replace").read()):
-                total += int(m.group(1)) + int(m.group(2))
-        tokens[name] = round(total / max(1, files) * len(args.books))
-    base_named = (who["base1"] + who["base2"]) / 2
-    line_named = (who["line1"] + who["line2"]) / 2
-    spread = abs(who["base1"] - who["base2"])
-    # tokens[...] is already a per-run figure (total / files x books); dividing
-    # the line arm by 2 again reported -47.5% for a +5.0% rise on the interim.
-    token_rise = round(100 * (tokens["line"] - (tokens["base1"] + tokens["base2"]) / 2)
-                       / ((tokens["base1"] + tokens["base2"]) / 2), 1)
+    ordered_lines = sorted(line_arms, key=lambda arm: int(arm.removeprefix("line")))
+    summary = summarize_ab(attribution_rows, [*ordered_lines, "base1", "base2"])
+    who = {arm: summary[arm].get("named_cast_alias_pct") for arm in ordered_lines}
+    named_totals = collections.defaultdict(collections.Counter)
+    for attribution in attribution_rows:
+        arm = attribution["arm"]
+        named_totals["line" if arm in line_arms else arm].update(attribution.get("named", {}))
+    # Trial IDs identify checkpoints. They do not change the denominator.
+    if not named_totals["line"]["n"]:
+        raise ValueError("No located named lines in the admitted trials")
+    for arm in ("base1", "base2"):
+        who[arm] = summary[arm]["named_cast_alias_pct"]
+    # Compare the underlying scores before rounding the report's percentages.
+    line_named, base1_named, base2_named = (
+        Fraction(100 * counts["cast_alias"], counts["n"])
+        for counts in (named_totals[arm] for arm in ("line", "base1", "base2"))
+    )
+    base_named = (base1_named + base2_named) / 2
+    spread = abs(base1_named - base2_named)
+    # All three token counts represent one run across the requested books.
+    baseline_tokens = Fraction(tokens["base1"] + tokens["base2"], 2)
+    token_rise = 100 * (tokens["line"] - baseline_tokens) / baseline_tokens
     gate = {"per_character_n": pooled["n"], "not_in_both": pooled["not_in_both"],
             "gender_accuracy_pct": accuracy,
             "b_line_gender_accuracy_pct": round(100 * pooled["b_lines_correct"] / max(1, pooled["b_lines"]), 1),
             "b_line_consistency_pct": round(100 * pooled["b_lines_consistent"] / max(1, pooled["b_lines"]), 1),
             "c_unknown": pooled["c_unknown"],
             "age_agreement_a_vs_b": dict(age_pairs),
-            "who_speaks_named_pct": who, "named_delta_pts": round(line_named - base_named, 2),
-            "baseline_spread_pts": round(spread, 2), "tokens_per_run": tokens,
-            "token_rise_pct": token_rise}
-    gate["accuracy_pass"] = accuracy["b"] >= accuracy["a"]
+            "who_speaks_named_pct": who, "named_delta_pts": float(round(line_named - base_named, 2)),
+            "baseline_spread_pts": float(round(spread, 2)),
+            "tokens_per_run": {arm: round(total) for arm, total in tokens.items()},
+            "token_rise_pct": float(round(token_rise, 1))}
+    gate["accuracy_pass"] = pooled["b_correct"] >= pooled["a_correct"]
     gate["who_speaks_pass"] = line_named - base_named >= -min(spread, MAX_NAMED_DROP)
     gate["cost_pass"] = token_rise <= MAX_TOKEN_RISE_PCT
     gate["choose"] = "B (per line)" if (gate["accuracy_pass"] and gate["who_speaks_pass"]
                                          and gate["cost_pass"]) else "A (per character)"
     doc = {"gate": gate, "rows": rows, "provenance": provenance(__file__, args)}
-    with open(args.output, "w", encoding="utf-8") as handle:
-        json.dump(doc, handle, indent=1)
+    atomic_json_write(doc, args.output, allow_nonatomic_fallback=False,
+                      before_replace=require_stable_legacy_inputs)
     print(json.dumps(gate, indent=1))
 
 
@@ -323,9 +399,9 @@ def main(argv=None):
     p.add_argument("--folders", nargs="+", required=True)
     p.add_argument("--casts-a", required=True)
     p.add_argument("--line-runs", required=True)
-    p.add_argument("--line-logs", required=True)
+    p.add_argument("--line-logs", required=True, help="captured usage files or verified count-only logs for the line trials")
     p.add_argument("--baseline-runs", nargs=2, required=True)
-    p.add_argument("--baseline-logs", nargs=2, required=True)
+    p.add_argument("--baseline-logs", nargs=2, required=True, help="captured usage files or verified count-only logs for each baseline")
     p.add_argument("--cast-lists", required=True)
     p.add_argument("--output", required=True)
     args, rest = parser.parse_known_args(argv)
@@ -338,7 +414,7 @@ def main(argv=None):
     else:
         install_line_traits()
         from experiments import background_speakers_ab
-        background_speakers_ab.main(rest)
+        background_speakers_ab.main(rest, capture_usage=True)
 
 
 if __name__ == "__main__":

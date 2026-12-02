@@ -3097,7 +3097,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                    planned_calls=None, cast=None, keep_scope="line", speaker_traits=False,
                     attribute_target_chars=0, instruct_target_chars=0, instruct_context_chars=0,
                     defer_final_publication=False, require_matching_checkpoint=False,
-                    run_id=None, run_spec_receipt=None, source_normalizations=None):
+                    run_id=None, run_spec_receipt=None, source_normalizations=None,
+                    attribution_attempt_sink=None, on_completed_checkpoint=None):
     """Full flow. Returns the assembled [{speaker,text,instruct}] list, or raises
     RuntimeError if pass 1 exhausts a chunk. first_person_narrator optionally
     seeds that exact character into the pass-2 roster. When output_path is given, saves a
@@ -3201,6 +3202,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         if output_path else None)
     if require_matching_checkpoint and state is None:
         raise RuntimeError('The saved checkpoint does not match this source and settings; it was preserved.')
+    if attribution_attempt_sink is not None and state is not None and (
+            state["stage"] != "segment" or state["chunks_done"] != len(chunks)
+            or state["named"] or state["annotated"] or state.get("diagnostic_failures")):
+        raise RuntimeError("Usage capture requires a complete Pass 1 checkpoint with no later progress.")
     if state is not None:
         _refuse_checkpoint_replay_over_edited_publication(output_path)
         # A durable admission without accepted work still needs fresh-run
@@ -3327,6 +3332,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         # The shared helper completes this record after notifying observers.
         # Keep its reference so final outcomes reach diagnostics and manifests.
         attempts.append(attempt)
+        if pass_name == "attribute" and attribution_attempt_sink is not None:
+            attribution_attempt_sink.append(attempt)
         attempt_passes[id(attempt)] = pass_name
         last_attempts["latest"] = attempt
         observe_reasoning(attempt)
@@ -3939,6 +3946,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             input_sha256=getattr(params, "literal_input_sha256", None),
             strip_front_matter=getattr(params, "literal_strip_front_matter", None))
     save("done")
+    if on_completed_checkpoint is not None and checkpoint_writer is not None:
+        on_completed_checkpoint(checkpoint_writer.current)
     # #2158: a kept, quality-rejected attribution is flagged, not verified.
     # Keep it out of the published script while preserving the checkpoint,
     # manifest and diagnostic evidence for review/resume.
@@ -4477,7 +4486,7 @@ def get_prepared_source(path, strip_front_matter=True, report=lambda message: No
     return book, unicode_report
 
 
-def main(client_factory=None):
+def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_checkpoint=None):
     parser = argparse.ArgumentParser(description="Three-pass annotated script generation.")
     parser.add_argument("input_file")
     parser.add_argument("--output", default=None)
@@ -4866,6 +4875,10 @@ def main(client_factory=None):
                                     if args.require_matching_checkpoint else {}),
                                  **({'run_spec_receipt': admitted_receipt}
                                     if admitted_receipt is not None else {}),
+                                 **({'attribution_attempt_sink': attribution_attempt_sink}
+                                    if attribution_attempt_sink is not None else {}),
+                                 **({'on_completed_checkpoint': on_completed_checkpoint}
+                                    if on_completed_checkpoint is not None else {}),
                                  **run_options)
     except (RuntimeError, PassExhausted) as exc:
         print(f"Error: {exc}")
