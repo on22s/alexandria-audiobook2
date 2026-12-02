@@ -15,8 +15,6 @@ GENERIC = ("A ", "AN ", "THE ", "UNKNOWN")
 
 
 def select(entries, baseline_rows, margin=0.05):
-    from sklearn.feature_extraction.text import TfidfVectorizer
-    from sklearn.metrics.pairwise import cosine_similarity
     baseline = {}
     for row in baseline_rows:
         if row["arm"] != "baseline":
@@ -29,14 +27,21 @@ def select(entries, baseline_rows, margin=0.05):
         if (row and entry.get("quote_type") == "Explicit" and row.get("predicted")
                 and not str(row["predicted"]).upper().startswith(GENERIC)):
             profiles.setdefault(row["predicted"], []).append(entry["line"])
-    names, documents = zip(*[(name, "\n".join(lines)) for name, lines in profiles.items()])
-    vectorizer = TfidfVectorizer(analyzer="char", ngram_range=(3, 5), min_df=1)
-    matrix = vectorizer.fit_transform(documents)
+    matrix = None
+    if profiles:
+        from sklearn.feature_extraction.text import TfidfVectorizer
+        from sklearn.metrics.pairwise import cosine_similarity
+
+        names = list(profiles)
+        documents = ["\n".join(lines) for lines in profiles.values()]
+        vectorizer = TfidfVectorizer(analyzer="char", ngram_range=(3, 5), min_df=1)
+        if any(map(vectorizer.build_analyzer(), documents)):
+            matrix = vectorizer.fit_transform(documents)
     output = []
     for entry in entries:
         row = baseline[entry["id"]]
         prediction, reason = row["predicted"], "baseline_default"
-        if str(prediction or "UNKNOWN").upper().startswith(GENERIC):
+        if matrix is not None and str(prediction or "UNKNOWN").upper().startswith(GENERIC):
             scores = cosine_similarity(vectorizer.transform([entry["line"]]), matrix)[0]
             order = scores.argsort()[::-1]
             if len(order) and (len(order) == 1 or scores[order[0]] - scores[order[1]] >= margin):

@@ -109,6 +109,20 @@ def _load_checkpoint(path):
     return current, directory, versions, digest
 
 
+def get_generation_delta_checkpoint_revision(path):
+    """Identify the current header and the committed parts of its active epoch."""
+    path = Path(path)
+    version = _get_version(path)
+    with path.open(encoding="utf-8") as stream:
+        header = json.load(stream)
+    parts = None
+    if isinstance(header, dict) and header.get("storage") == STORAGE:
+        parts = _get_shard_versions(get_generation_shard_directory(path, header))
+    if _get_version(path) != version:
+        raise ValueError(f"{path.name}: checkpoint changed while reading its revision")
+    return version, parts
+
+
 def load_generation_delta_checkpoint(path, *, locked=False):
     """Replay committed changes; callers already holding the lock say so."""
     if locked:

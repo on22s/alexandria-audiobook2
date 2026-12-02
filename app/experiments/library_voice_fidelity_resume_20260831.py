@@ -43,6 +43,8 @@ if not REPO:
 APP = os.path.join(REPO, "app")
 sys.path.insert(0, APP)
 
+from experiments.library_voice_fidelity import find_zip
+
 DEFAULT_ZIPS = os.environ.get(
     "ALEXANDRIA_VOICE_ZIPS",
     os.path.join(os.path.expanduser("~"), "Desktop", "zips2",
@@ -118,27 +120,6 @@ def adapter_sources(models_dir):
         if dataset:
             out.append((name, dataset, meta))
     return out
-
-
-def find_zip(dataset, zip_dir, _cache={}):
-    """Match a dataset name to its source zip.
-
-    The zip names carry punctuation the dataset names have had stripped
-    (colons, brackets), so this compares on alphanumerics only rather than
-    trying to reverse the slugging.
-    """
-    if "index" not in _cache:
-        idx = {}
-        for f in os.listdir(zip_dir):
-            if f.endswith(".zip"):
-                key = "".join(c for c in f.lower() if c.isalnum())
-                idx[key] = os.path.join(zip_dir, f)
-        _cache["index"] = idx
-    key = "".join(c for c in dataset.lower() if c.isalnum())
-    for zkey, path in _cache["index"].items():
-        if zkey.startswith(key):
-            return path
-    return None
 
 
 def extract_val(zip_path, out_dir, limit):

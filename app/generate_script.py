@@ -1438,6 +1438,8 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
         # The budget this attempt was sent with, before any truncation bump.
         attempt_requested_max = requested_max
         attempt_record = None
+        provider_response_received = False
+        prompt_tokens = completion_tokens = None
         effective_max = None
         request_id = None
         attempt_prompt = None
@@ -1511,6 +1513,10 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                 max_tokens=effective_max,
                 extra_body=extra_body
             )
+            provider_response_received = True
+            usage = getattr(response, "usage", None)
+            prompt_tokens = get_usage_count(usage, "prompt_tokens")
+            completion_tokens = get_usage_count(usage, "completion_tokens")
             # Some OpenAI-compatible providers return a successful HTTP
             # response with no choices (or a JSON null response) during a
             # transient outage. Raise a clear provider error so the existing
@@ -1537,12 +1543,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                 response_fingerprints.get(response_fingerprint, 0) + 1)
             repeat_count = response_fingerprints[response_fingerprint]
             finish_reason = choice.finish_reason
-            usage = getattr(response, 'usage', None)
             suspect_prompt_tokens = get_suspect_prompt_tokens(messages, usage)
-            # Read dicts and SDK objects the same way, so the record and the
-            # log line can never contradict the warning above.
-            prompt_tokens = get_usage_count(usage, "prompt_tokens")
-            completion_tokens = get_usage_count(usage, "completion_tokens")
             # Reasoning models bill thinking tokens to completion_tokens but
             # return them in message.reasoning_content, so they are invisible
             # to any budget sized on the visible response.
@@ -1683,13 +1684,18 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                 jitter=params.retry_jitter)
                 if can_retry else None)
             if attempt_observer:
+                # A reply can report usage even when it has no usable choices.
+                # If it was already observed above, do not record its usage twice.
+                unrecorded_reply = provider_response_received and attempt_record is None
                 attempt_observer({"attempt": attempt_number,
                                   "request_id": request_id,
                                   "elapsed_seconds": round(time.time() - t0, 3),
                                   "finish_reason": None, "requested_max_tokens": requested_max,
-                                  "effective_max_tokens": None, "prompt_tokens": None,
+                                  "effective_max_tokens": None,
+                                  "prompt_tokens": prompt_tokens if unrecorded_reply else None,
                                   "effective_temperature": effective_temperature,
-                                  "completion_tokens": None,
+                                  "completion_tokens": completion_tokens if unrecorded_reply else None,
+                                  **({"provider_response_received": True} if unrecorded_reply else {}),
                                   **({"reasoning_reservation": dict(params.reasoning_reservation)}
                                      if getattr(params, "reasoning_reservation", None) is not None else {}),
                                   "error": f"{type(e).__name__}: {e}",
