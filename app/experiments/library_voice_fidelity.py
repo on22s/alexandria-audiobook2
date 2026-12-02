@@ -111,24 +111,30 @@ def adapter_sources(models_dir):
     return out
 
 
-def find_zip(dataset, zip_dir, _cache={}):
+_ZIP_INDEXES = {}
+
+
+def find_zip(dataset, zip_dir, _cache=None):
     """Match a dataset name to its source zip.
 
     The zip names carry punctuation the dataset names have had stripped
     (colons, brackets), so this compares on alphanumerics only rather than
     trying to reverse the slugging.
     """
-    if "index" not in _cache:
+    if _cache is None:
+        _cache = _ZIP_INDEXES
+    directory = os.path.realpath(zip_dir, strict=True)
+    if directory not in _cache:
         idx = {}
-        for f in os.listdir(zip_dir):
+        for f in os.listdir(directory):
             if f.endswith(".zip"):
                 key = "".join(c for c in f.lower() if c.isalnum())
-                idx[key] = os.path.join(zip_dir, f)
-        _cache["index"] = idx
+                idx[key] = f
+        _cache[directory] = idx
     key = "".join(c for c in dataset.lower() if c.isalnum())
-    for zkey, path in _cache["index"].items():
+    for zkey, filename in _cache[directory].items():
         if zkey.startswith(key):
-            return path
+            return os.path.join(zip_dir, filename)
     return None
 
 

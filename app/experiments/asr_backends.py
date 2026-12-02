@@ -225,13 +225,18 @@ def run_transformers_whisper(wav, model_id=None, language="en", _cache={}, *, de
     return r.get("text", ""), segs
 
 
-def run_sensevoice(wav, model_dir="iic/SenseVoiceSmall", language="auto", _cache={}):
-    if "m" not in _cache:
+_SENSEVOICE_MODELS = {}
+
+
+def run_sensevoice(wav, model_dir="iic/SenseVoiceSmall", language="auto", _cache=None):
+    if _cache is None:
+        _cache = _SENSEVOICE_MODELS
+    if model_dir not in _cache:
         from funasr import AutoModel
-        _cache["m"] = AutoModel(model=model_dir, vad_model="fsmn-vad",
-                                device="cuda", disable_update=True)
-    r = _cache["m"].generate(input=wav, language=language, use_itn=True,
-                             sentence_timestamp=True)
+        _cache[model_dir] = AutoModel(model=model_dir, vad_model="fsmn-vad",
+                                      device="cuda", disable_update=True)
+    r = _cache[model_dir].generate(input=wav, language=language, use_itn=True,
+                                   sentence_timestamp=True)
     if not r:
         return "", []
     doc = r[0]

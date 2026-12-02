@@ -32,6 +32,7 @@ is complete, and the original fingerprint is recorded beside the output. If
 any of that fails the run stops before its first request.
 """
 import argparse
+from contextlib import nullcontext
 import json
 import os
 import re
@@ -45,6 +46,8 @@ import three_pass_generate                                    # noqa: E402
 from experiments.background_speakers import (                # noqa: E402
     _NUMBERED, get_loose_form, is_descriptive_label)
 from experiments.provenance import provenance                 # noqa: E402
+from experiments.trait_usage import get_checkpoint_usage_digest, get_usage_path, save_usage_file  # noqa: E402
+from utils import file_lock                                    # noqa: E402
 
 ARMS = ("base", "admit_descriptive", "admit_described")
 _PRONOUNS = frozenset("i me my mine you your he him his she her it its we us our "
@@ -108,7 +111,7 @@ def install_restamp(record_path):
     """Re-stamp the copied pass-1 checkpoint once, or refuse to start."""
     original_load = three_pass_generate._load_three_pass_checkpoint
 
-    def load(output_path, fingerprint, chunk_count=None):
+    def load(output_path, fingerprint, chunk_count=None, **kwargs):
         path = three_pass_generate.three_pass_checkpoint_path(output_path)
         data = three_pass_generate.load_generation_delta_checkpoint(path)
         stored = data.get("fingerprint") or {}
@@ -124,7 +127,7 @@ def install_restamp(record_path):
             data["fingerprint"] = fingerprint
             with open(path, "w", encoding="utf-8") as handle:
                 json.dump(data, handle, ensure_ascii=False)
-        loaded = original_load(output_path, fingerprint, chunk_count)
+        loaded = original_load(output_path, fingerprint, chunk_count, **kwargs)
         if loaded is None:
             raise SystemExit(f"{path}: did not resume; refusing to re-segment")
         return loaded
@@ -132,33 +135,55 @@ def install_restamp(record_path):
     three_pass_generate._load_three_pass_checkpoint = load
 
 
-def main(argv=None):
+def main(argv=None, *, capture_usage=False):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--arm", choices=ARMS, required=True)
     parser.add_argument("--source", required=True)
     parser.add_argument("--pass1-checkpoint", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--capture-usage", action="store_true",
+                        help="Write Pass 2 provider usage beside a fresh experiment output")
     args, passthrough = parser.parse_known_args(argv)
 
+    capture_usage = capture_usage or args.capture_usage
     checkpoint = three_pass_generate.three_pass_checkpoint_path(args.output)
-    if not os.path.exists(checkpoint):
+    if capture_usage:
+        if not args.output.endswith(".json"):
+            parser.error("usage capture requires a .json output")
+        usage_path = get_usage_path(os.path.dirname(os.path.realpath(args.output)), checkpoint)
         os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-        # Through the loader, not copyfile: a checkpoint written by a current
-        # run is an indexed-delta header whose shards belong to ITS path, and
-        # a copied header fails "shard ownership" on load. The copy is written
-        # as a plain snapshot, which the loader accepts as legacy.
-        data = three_pass_generate.load_generation_delta_checkpoint(
-            args.pass1_checkpoint)
-        with open(checkpoint, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, ensure_ascii=False)
-    with open(args.output + ".ab_provenance.json", "w", encoding="utf-8") as handle:
-        json.dump(provenance(__file__, args, passthrough=passthrough), handle,
-                  indent=1)
-    install_arm(args.arm)
-    install_restamp(args.output + ".restamp.json")
-    sys.argv = ["three_pass_generate.py", args.source, "--output", args.output,
-                *passthrough]
-    three_pass_generate.main()
+    with file_lock(usage_path) if capture_usage else nullcontext():
+        if capture_usage and any(os.path.lexists(path) for path in (
+                args.output, checkpoint, usage_path, three_pass_generate.three_pass_manifest_path(args.output))):
+            raise SystemExit("Usage capture requires a fresh output. Start with an unused output name.")
+        if not os.path.exists(checkpoint):
+            os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+            # Resolve indexed deltas before copying. Their shards belong to the original path.
+            data = three_pass_generate.load_generation_delta_checkpoint(args.pass1_checkpoint)
+            with open(checkpoint, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, ensure_ascii=False)
+        with open(args.output + ".ab_provenance.json", "w", encoding="utf-8") as handle:
+            json.dump(provenance(__file__, args, passthrough=passthrough), handle, indent=1)
+        install_arm(args.arm)
+        install_restamp(args.output + ".restamp.json")
+        previous_argv = sys.argv
+        sys.argv = ["three_pass_generate.py", args.source, "--output", args.output, *passthrough]
+        try:
+            if capture_usage:
+                attempts = []
+                checkpoint_digest = None
+
+                def capture_checkpoint(document):
+                    nonlocal checkpoint_digest
+                    checkpoint_digest = get_checkpoint_usage_digest(checkpoint, document)
+
+                three_pass_generate.main(attribution_attempt_sink=attempts,
+                                         on_completed_checkpoint=capture_checkpoint)
+                save_usage_file(usage_path, checkpoint_digest, attempts)
+            else:
+                three_pass_generate.main()
+        finally:
+            sys.argv = previous_argv
 
 
 if __name__ == "__main__":
