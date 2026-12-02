@@ -145,6 +145,25 @@ class RealRendererTests(LocaleTestCase):
             self.assertEqual(expected, payload['texts'])
             self.assertEqual(cat['audio.export-quality.idle'], payload['status'])
 
+    def test_partial_export_rejection_still_shows_its_reason(self):
+        key = 'audio.export-quality.chapter-unavailable'
+        self.assertTranslated(key)
+        report = {'task': 'm4b_export', 'status': 'failed', 'reason': 'Encoder stopped.',
+                  'expected_frames': 24000, 'expected_format': 'm4b', 'sample_rate': 24000,
+                  'channels': 1, 'duration_delta_seconds': 0.1, 'unexpected_silence_count': 1,
+                  'diagnostics': [{'kind': 'chapter', 'chapter': 0, 'expected_start_seconds': 0,
+                                   'expected_end_seconds': 1, 'actual_start_seconds': None,
+                                   'actual_end_seconds': None}]}
+        result = self.run_node(
+            'const card=context.renderExportQualityReport(' + js(report) + ',true);\n'
+            'console.log(JSON.stringify(card.children.map(node=>node.textContent)));',
+            modules=(STATIC / 'js' / 'app-i18n.js', STATIC / 'js' / 'app-export-quality.js'),
+            setup=PREAMBLE)
+        texts = '\n'.join(json.loads(result.stdout.strip().splitlines()[-1]))
+        self.assertIn('Encoder stopped.', texts)
+        self.assertIn('24000', texts)
+        self.assertIn('Chapter 1: expected 0–1 seconds; observed range unavailable.', texts)
+
     def test_the_sentence_gap_report_translates(self):
         keys = ('editor.word-timing.gaps-heading', 'editor.word-timing.gaps-summary',
                 'editor.word-timing.reason.explicit-user-pause', 'editor.word-timing.gaps-footer')

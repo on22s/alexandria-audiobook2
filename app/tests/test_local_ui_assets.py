@@ -38,6 +38,7 @@ class LocalUiAssetTests(unittest.TestCase):
             '/static/js/app-help.js?v=__APP_BUILD__',
             '/static/js/app-i18n.js?v=__APP_BUILD__',
             '/static/js/app-reports.js?v=__APP_BUILD__',
+            '/static/js/app-script-recovery.js?v=__APP_BUILD__',
             '/static/js/app-scripts.js?v=__APP_BUILD__',
             '/static/js/app-speaker-review.js?v=__APP_BUILD__',
             '/static/js/app-training.js?v=__APP_BUILD__',
@@ -90,6 +91,8 @@ class LocalUiAssetTests(unittest.TestCase):
         self.assertEqual(len(urls), len(set(urls)))
         self.assertTrue(base_assets.issubset(urls))
         self.assertFalse(set(urls) - base_assets - feature_assets)
+        self.assertLess(urls.index('/static/js/app-script-recovery.js?v=__APP_BUILD__'),
+                        urls.index('/static/js/app-core.js?v=__APP_BUILD__'))
         self.assertIn(('/static/js/app-speaker-review.js?v=__APP_BUILD__', None), resources)
         self.assertIn(('/static/js/app-help.js?v=__APP_BUILD__', None), resources)
         self.assertIn(('/static/js/app-readalong.js?v=__APP_BUILD__', None), resources)

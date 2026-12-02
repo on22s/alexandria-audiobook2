@@ -60,6 +60,7 @@ const context = {
 context.window = context;
 vm.createContext(context);
 const run = code => vm.runInContext(code, context);
+run(fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]), 'app-script-recovery.js'), 'utf8'));
 function load(start, end) {
     const at = source.indexOf(start), stop = source.indexOf(end, at);
     assert(at >= 0 && stop > at, 'missing source slice ' + start);
@@ -235,6 +236,11 @@ assert(panel.innerHTML.includes('Start over'));
 assert(panel.innerHTML.includes('Cast changed for this run'));
 assert.strictEqual(toasts.length, 1);
 assert.strictEqual(toasts[0][1], 'warning');
+getReply = {...getReply, recoverable: true};
+await context.refreshScriptRecovery();
+assert.strictEqual(element('btn-retry-script').style.display, 'none');
+await context.retryScriptGeneration();
+assert.deepStrictEqual(retryPosts(), []);
 ''')
 
     def test_a_later_successful_read_clears_the_unknown_state(self):

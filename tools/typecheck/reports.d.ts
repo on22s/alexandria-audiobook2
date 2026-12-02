@@ -40,7 +40,7 @@ declare function renderUiSafety(target:Element, key:string, english:string, valu
 declare function getIntlUiLocale():string;
 declare function getActionErrorMessage(label:string,error:unknown,help:string):string;
 declare function getTaskOwnershipMessage(state:{logs?:string[]}):string;
-declare function showActionError(label:string,error:unknown,help:string):void;
+declare function showActionError(label:string,error:unknown,help:string,type?:string):void;
 declare function confirmIfRemote(label:string):Promise<boolean>;
 declare function showToast(text:string,kind:'warning'|'success'):void;
 declare function restoreTab():void;

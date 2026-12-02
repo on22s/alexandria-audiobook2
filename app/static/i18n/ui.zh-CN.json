@@ -140,6 +140,7 @@
   "audio.export-quality.audacity": "Audacity 归档：已检查 {tracks} 条音轨、{members} 个成员的结构和 PCM 帧。非活跃说话人的静音是有意保留的。",
   "audio.export-quality.card": "{kind}：{name} — {status}。",
   "audio.export-quality.chapter": "第 {chapter} 章：预期 {expected_start}–{expected_end} 秒；实际为 {actual_start}–{actual_end} 秒。",
+  "audio.export-quality.chapter-unavailable": "第 {chapter} 章：预期 {expected_start}–{expected_end} 秒；实际范围不可用。",
   "audio.export-quality.chapters": "已检查的章节标记：{count}。",
   "audio.export-quality.duration": "时长差：{difference} 秒；编解码器允许 {allowance} 秒。",
   "audio.export-quality.error.recovery": "刷新当前书的编辑器后重试。",
