@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from typing import BinaryIO, Literal, TextIO, overload
 import wave
 
 from subprocess_ownership import start_owned_subprocess
@@ -90,11 +91,21 @@ def write_pcm_wav(raw_path, output_path, settings):
             raise close_error
 
 
-def _open_encoder_file(path, mode, settings):
+@overload
+def _open_encoder_file(path, mode: Literal['rb', 'wb+'], settings) -> BinaryIO: ...
+
+
+@overload
+def _open_encoder_file(path, mode: Literal['w'], settings) -> TextIO: ...
+
+
+def _open_encoder_file(path, mode: Literal['rb', 'wb+', 'w'], settings) -> BinaryIO | TextIO:
     """Open a pre-created registered inode without following or truncating aliases."""
     identities = settings.get('registered_files')
     if identities is None:
-        return open(path, mode, **({'encoding': 'utf-8'} if 'b' not in mode else {}))
+        if mode == 'w':
+            return open(path, mode, encoding='utf-8')
+        return open(path, mode)
     format_name = settings.get('format')
     if (format_name not in ('mp3', 'wav') or type(identities) is not dict
             or set(identities) != {'input.pcm', 'output.' + format_name, 'encoder-error.json'}
@@ -112,7 +123,10 @@ def _open_encoder_file(path, mode, settings):
             raise ValueError('Registered encoder file identity changed')
         if mode != 'rb':
             os.ftruncate(descriptor, 0)
-        stream = os.fdopen(descriptor, mode, **({'encoding': 'utf-8'} if 'b' not in mode else {}))
+        if mode == 'w':
+            stream = os.fdopen(descriptor, mode, encoding='utf-8')
+        else:
+            stream = os.fdopen(descriptor, mode)
         descriptor = None
         return stream
     finally:
@@ -276,6 +290,20 @@ def export_audio_segment(segment, path, format_name, cancel_check, mastering=Non
         directory, owned_temp = workspace.export_layout(destination, format_name)
         info = workspace.check_member(destination.name)
         destination_identity = (info.st_dev, info.st_ino)
+
+        def create_registered(name):
+            try:
+                descriptor = workspace.create_file(name)
+            except OSError as error:
+                raise SynthesisWorkspaceUnavailable('Encoder member already exists or is unsafe') from error
+            try:
+                info = os.fstat(descriptor)
+                registered_files[name] = (info.st_dev, info.st_ino)
+                return os.fdopen(descriptor, 'wb')
+            except BaseException:
+                os.close(descriptor)
+                raise
+
         scope = nullcontext(directory)
     else:
         scope = create_export_staging(destination.parent, 'encode')
@@ -291,18 +319,6 @@ def export_audio_segment(segment, path, format_name, cancel_check, mastering=Non
         for name in ('TMPDIR', 'TEMP', 'TMP'):
             environment[name] = temporary_path
         data = memoryview(segment.raw_data)
-        def create_registered(name):
-            try:
-                descriptor = workspace.create_file(name)
-            except OSError as error:
-                raise SynthesisWorkspaceUnavailable('Encoder member already exists or is unsafe') from error
-            try:
-                info = os.fstat(descriptor)
-                registered_files[name] = (info.st_dev, info.st_ino)
-                return os.fdopen(descriptor, 'wb')
-            except BaseException:
-                os.close(descriptor)
-                raise
 
         with (create_registered('input.pcm') if workspace is not None
               else raw.open('wb')) as stream:

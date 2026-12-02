@@ -138,6 +138,8 @@ class PCMSourceStore:
                 or layout[2] not in (1, 2, 4)):
             raise ValueError('Invalid PCM source shape')
         self.cancel_check()
+        if self.stream is None:
+            raise ValueError('Source PCM snapshot is unavailable')
         offset = self.byte_count
         self.stream.seek(offset)
         frame_width = layout[0] * layout[2]
@@ -394,12 +396,17 @@ class PCMProducer:
         self.layout = target
         self.byte_count = self.stream.tell()
 
+    def _get_frame_width(self):
+        if self.layout is None:
+            raise ValueError('PCM producer has no source layout')
+        return self.layout[0] * self.layout[2]
+
     def get_frame_count(self):
-        return self.byte_count // (self.layout[0] * self.layout[2])
+        return self.byte_count // self._get_frame_width()
 
     def read(self):
         self.stream.seek(0)
-        frame = self.layout[0] * self.layout[2]
+        frame = self._get_frame_width()
         allowance = get_pcm_block_bytes(self.layout)
         block_bytes = allowance if allowance is not None else PCM_BLOCK_BYTES
         while True:
