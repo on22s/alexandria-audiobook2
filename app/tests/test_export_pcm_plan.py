@@ -22,6 +22,14 @@ def clip(rate, frames, channels=1):
 
 
 class ExportPCMPlanTests(unittest.TestCase):
+    def test_native_combiner_requires_one_speaker_per_clip(self):
+        segments = [clip(8000, 800), clip(8000, 800)]
+        for speakers in (['A'], ['A', 'B', 'C']):
+            with self.subTest(speakers=speakers):
+                with self.assertRaisesRegex(ValueError, 'Audio segments and speakers must have the same length'):
+                    combine_audio_with_pauses(segments, speakers, pause_ms=80)
+        self.assertEqual(280, len(combine_audio_with_pauses(segments, ['A', 'B'], pause_ms=80)))
+
     def test_mixed_promotion_frame_counts_and_authored_gap_envelopes_match_native_bytes(self):
         cases = [([8000, 16000, 44100, 48000], [1, 1, 2, 2]),
                  ([48000, 8000, 24000, 44100], [2, 1, 1, 2]),

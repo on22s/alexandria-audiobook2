@@ -1305,14 +1305,20 @@ def build_chapter_filename(template, number, title, ext, padding=2, book_name=""
 
 def build_chapter_filenames(groups, template, ext, padding=2, book_name="",
                             series_name="", volume_number="", numbers=None):
-    """Build one unique filename per chapter group or reject the template.
+    """Build one unique filename per chapter group with aligned chapter numbers.
 
     A custom template may omit ``{chapter_number}``, and chapter titles may
     repeat. Writing both groups to one path silently replaces the earlier
     chapter, so uniqueness is an export precondition rather than a best-effort
     cleanup after audio has already been rendered.
     """
-    numbers = list(numbers) if numbers is not None else range(1, len(groups) + 1)
+    if numbers is None:
+        numbers = range(1, len(groups) + 1)
+    else:
+        numbers = list(numbers)
+        groups = list(groups)
+        if len(numbers) != len(groups):
+            raise ValueError("Chapter groups and numbers must have the same length.")
     filenames = [build_chapter_filename(
         template, number, title, ext, padding=padding,
         book_name=book_name, series_name=series_name,

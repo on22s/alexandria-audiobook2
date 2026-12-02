@@ -143,6 +143,16 @@ class ChapterBookNumberingTests(unittest.TestCase):
                          build_chapter_filenames(groups, '{chapter_number} - {chapter_name}', 'wav',
                                                  numbers=[499, 500]))
 
+    def test_explicit_chapter_numbers_must_cover_every_group(self):
+        groups = [('Alpha', 0, 0), ('Beta', 1, 1)]
+        template = '{chapter_number} - {chapter_name}'
+        for numbers in ([], [7], [7, 12, 13]):
+            with self.subTest(numbers=numbers):
+                with self.assertRaisesRegex(ValueError, 'Chapter groups and numbers must have the same length'):
+                    build_chapter_filenames(groups, template, 'wav', numbers=numbers)
+        self.assertEqual(['07 - Alpha.wav', '12 - Beta.wav'],
+                         build_chapter_filenames(iter(groups), template, 'wav', numbers=iter([7, 12])))
+
 
 if __name__ == '__main__':
     unittest.main()
