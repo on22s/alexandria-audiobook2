@@ -16,6 +16,9 @@
   },
   "files": [
     "reports.d.ts",
-    "../../app/static/js/app-reports.js"
+    "recovery-export.d.ts",
+    "../../app/static/js/app-reports.js",
+    "../../app/static/js/app-script-recovery.js",
+    "../../app/static/js/app-export-quality.js"
   ]
 }

@@ -3,11 +3,20 @@ on:
   pull_request:
     paths:
       - 'app/static/js/app-reports.js'
+      - 'app/static/js/app-script-recovery.js'
+      - 'app/static/js/app-export-quality.js'
+      - 'app/routers/script.py'
+      - 'app/script_recovery_guard.py'
+      - 'app/routers/editor.py'
+      - 'app/export_quality.py'
+      - 'app/export_quality_session.py'
       - 'app/static/js/app-core.js'
       - 'app/static/index.html'
       - 'app/tests/test_report_explanation_js.py'
       - 'app/tests/test_benchmark_ui_js.py'
       - 'app/tests/test_benchmark_shared_polling_js.py'
+      - 'app/tests/test_script_recovery_read_feedback_js.py'
+      - 'app/tests/test_ui_i18n_panels_calibre.py'
       - 'tools/typecheck/**'
       - '.github/workflows/reports-checkjs.yml'
   merge_group:
@@ -35,6 +44,12 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Validate exact candidate and runtime fixtures
         run: npm --prefix tools/typecheck run check
-      - name: Existing report and polling runtime tests
+      - name: Report, recovery, and export runtime tests
         working-directory: app
-        run: python -m unittest tests.test_report_explanation_js tests.test_benchmark_ui_js tests.test_benchmark_shared_polling_js
+        run: >-
+          python -m unittest
+          tests.test_report_explanation_js
+          tests.test_benchmark_ui_js
+          tests.test_benchmark_shared_polling_js
+          tests.test_script_recovery_read_feedback_js
+          tests.test_ui_i18n_panels_calibre

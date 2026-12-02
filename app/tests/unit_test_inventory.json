@@ -12512,6 +12512,10 @@
     , "tests.test_property_dialogue_spans.WellFormedDialogueTests.test_inch_marks_are_text_in_speech_and_narration"
     , "tests.test_property_dialogue_spans.WellFormedDialogueTests.test_the_two_functions_agree_which_text_is_spoken"
   ]
+  , "test_property_recovery_boundaries": [
+    "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_quote_refusal_is_atomic_then_truthful_paste_can_recover"
+    , "tests.test_property_recovery_boundaries.RecoveryBoundaryProperties.test_segment_chunks_keep_exact_source_and_safe_continuation"
+  ]
   , "test_property_speaker_identity": [
     "tests.test_property_speaker_identity.CanonicalEquivalenceTests.test_canonical_re_encodings_share_one_key"
     , "tests.test_property_speaker_identity.CanonicalEquivalenceTests.test_case_variants_share_one_key"
@@ -20059,6 +20063,7 @@
     "tests.test_ui_i18n_panels_calibre.FallbackTests.test_a_missing_catalog_key_keeps_its_english"
     , "tests.test_ui_i18n_panels_calibre.KeyingTests.test_each_module_keys_its_user_facing_text"
     , "tests.test_ui_i18n_panels_calibre.KeyingTests.test_the_pass_titles_name_the_translated_step_not_the_pass_id"
+    , "tests.test_ui_i18n_panels_calibre.RealRendererTests.test_partial_export_rejection_still_shows_its_reason"
     , "tests.test_ui_i18n_panels_calibre.RealRendererTests.test_the_audio_channel_picker_translates"
     , "tests.test_ui_i18n_panels_calibre.RealRendererTests.test_the_calibre_provider_block_translates"
     , "tests.test_ui_i18n_panels_calibre.RealRendererTests.test_the_designer_saved_voice_table_translates"

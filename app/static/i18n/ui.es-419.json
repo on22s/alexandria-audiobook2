@@ -140,6 +140,7 @@
   "audio.export-quality.audacity": "Archivo de Audacity: pistas: {tracks}; miembros comprobados: {members}, tanto la estructura como los fotogramas PCM. El silencio de los hablantes inactivos es intencionado.",
   "audio.export-quality.card": "{kind}: {name} ({status}).",
   "audio.export-quality.chapter": "Capítulo {chapter}: se esperaban de {expected_start} a {expected_end} segundos; se encontraron de {actual_start} a {actual_end} segundos.",
+  "audio.export-quality.chapter-unavailable": "Capítulo {chapter}: se esperaban de {expected_start} a {expected_end} segundos; el intervalo observado no está disponible.",
   "audio.export-quality.chapters": "Marcadores de capítulo comprobados: {count}.",
   "audio.export-quality.duration": "Diferencia de duración: {difference} segundos; tolerancia del códec: {allowance} segundos.",
   "audio.export-quality.error.recovery": "Vuelve a actualizar el Editor para el libro actual y reinténtalo.",

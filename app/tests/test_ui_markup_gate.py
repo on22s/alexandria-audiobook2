@@ -229,7 +229,7 @@ JS_BASELINE = {
     'app-i18n.js': 25, 'app-mastering.js': 11, 'app-narration-markup.js': 14,
     'app-project-scope.js': 7, 'app-pronunciation.js': 74,
     'app-publication-validation.js': 2, 'app-publication.js': 17, 'app-readalong.js': 25,
-    'app-reports.js': 55, 'app-scripts.js': 215, 'app-settings.js': 51,
+    'app-reports.js': 55, 'app-script-recovery.js': 0, 'app-scripts.js': 215, 'app-settings.js': 51,
     'app-single-voice.js': 18, 'app-sound-assets.js': 18, 'app-sound-cues.js': 23,
     'app-sound-mix-cover.js': 4, 'app-sound-mixes.js': 34, 'app-sound-renditions.js': 50,
     'app-speaker-review.js': 37, 'app-speech-verification.js': 12,
