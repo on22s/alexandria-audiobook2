@@ -31,7 +31,8 @@ console.log(JSON.stringify(results));
         results = json.loads(self.run_node(script, modules=MODULES).stdout)
         for locale in ('en', *self.catalogs):
             catalog = self.english if locale == 'en' else self.catalogs[locale]
-            for tool, rendered in zip(TOOLS, results[locale]):
+            self.assertEqual(len(TOOLS), len(results[locale]), locale)
+            for tool, rendered in zip(TOOLS, results[locale], strict=True):
                 with self.subTest(locale=locale, tool=tool):
                     prefix = f'advanced.intro.{tool}.'
                     self.assertEqual(catalog[prefix + 'heading'], rendered['heading'])
@@ -40,7 +41,8 @@ console.log(JSON.stringify(results));
                     self.assertEqual('true', rendered['expanded'])
                     if locale != 'en':
                         self.assertNotEqual(self.english[prefix + 'body'], rendered['body'])
-        for tool, rendered in zip(TOOLS, results['qps-ploc']):
+        self.assertEqual(len(TOOLS), len(results['qps-ploc']), 'qps-ploc')
+        for tool, rendered in zip(TOOLS, results['qps-ploc'], strict=True):
             self.assertNotEqual(self.english[f'advanced.intro.{tool}.body'], rendered['body'])
 
     def test_persistence_and_storage_failure(self):
