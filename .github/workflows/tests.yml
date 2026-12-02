@@ -188,6 +188,11 @@ jobs:
           python -m pip install -r requirements-test.txt
           python -c "import torch, torchaudio, peft; from safetensors import safe_open; assert torch.version.cuda is None and torch.version.hip is None; assert torchaudio.__version__.endswith('+cpu')"
 
+      - name: Check Python types with ty
+        if: matrix.shard == '1/6'
+        working-directory: .
+        run: uvx --isolated ty@1.0.0 check --config-file tools/typecheck/ty-pilot.toml --python "$(command -v python)"
+
       - name: Snapshot maintenance hints
         if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && matrix.shard == '1/6'
         env:
