@@ -105,6 +105,16 @@ class ProducerProvenanceTest(unittest.TestCase):
                 self.assertIn("return {str(path): file_sha256(path) for path in files}", source)
                 self.assertIn("stored != {'inputs': current, 'outputs': outputs}", source)
                 continue
+            # The Pass 2 usage receipt is input to the separately stamped
+            # character-trait report. Scoring checks the receipt against the
+            # resolved checkpoint before using its counts.
+            if name == "trait_usage.py":
+                self.assertIn('"checkpoint_sha256": checkpoint_digest', source)
+                self.assertIn(
+                    'usage["checkpoint_sha256"] != get_checkpoint_usage_digest(checkpoint_path, checkpoint)',
+                    source,
+                )
+                continue
             if "atomic_json_write(" in source or "json.dump(" in source:
                 yield name, source
 
