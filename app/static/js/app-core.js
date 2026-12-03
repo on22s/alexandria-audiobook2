@@ -9756,6 +9756,18 @@
             }
         }
 
+        function isOnlyDeliveryNoteChange(previous, chunk) {
+            const fields = new Set([...Object.keys(previous), ...Object.keys(chunk)]);
+            fields.delete('clone_ignores_delivery');
+            for (const field of fields) {
+                if (previous[field] !== chunk[field]
+                        && JSON.stringify(previous[field]) !== JSON.stringify(chunk[field])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         function getChunkAudioIdentity(chunk) {
             const revision = chunk.audio_revision || null;
             return JSON.stringify([chunk.audio_path, revision,
@@ -9895,35 +9907,24 @@
                 return chunks;
             }
 
-            // Skip redraw if playing audio (unless forced)
-            if (!forceFullRedraw && (isPlayingSequence || isAudioPlaying())) {
-                // Only update status badges and progress indicators
-                chunks.forEach(chunk => {
-                    if (snapshot.full || snapshot.changed_ids.includes(chunk.id)) { updateChunkRow(chunk); }
-                });
-                cacheChunkSnapshot(chunks, refreshBook, snapshot);
-                window.renderEditorQualityInbox?.();
-
-                // Continue polling if generating
-                if (!isRenderingAll && chunks.some(c => c.status === 'generating')) {
-                    loadChunksTimer = setTimeout(() => loadChunks(false), 2000);
-                }
-                return chunks;
-            }
-
-            // Check if we can do incremental update
+            const playing = !forceFullRedraw && (isPlayingSequence || isAudioPlaying());
+            const mounted = Array.from(tbody.children);
             const canIncrement = !forceFullRedraw && !snapshot.full &&
                                 cachedChunks.length === chunks.length &&
-                                tbody.children.length === chunks.length &&
+                                mounted.length === chunks.length &&
                                 chunks.every((chunk, i) => cachedChunks[i].id === chunk.id
-                                    && tbody.children[i].dataset.id === String(chunk.id));
+                                    && mounted[i].dataset.id === String(chunk.id));
 
-            if (canIncrement) {
-                // Incremental update - only update changed rows
+            if (playing || canIncrement) {
+                const changed = new Set(snapshot.changed_ids);
                 chunks.forEach((chunk, i) => {
+                    if (!snapshot.full && !changed.has(chunk.id)) { return; }
                     const cached = cachedChunks[i];
-                    if (!cached || cached.status !== chunk.status || getChunkAudioIdentity(cached) !== getChunkAudioIdentity(chunk)
-                            || cached.clone_ignores_delivery !== chunk.clone_ignores_delivery
+                    const markerChanged = cached?.clone_ignores_delivery !== chunk.clone_ignores_delivery;
+                    if (canIncrement && markerChanged && isOnlyDeliveryNoteChange(cached, chunk)) {
+                        renderChunkDeliveryNote(mounted[i], chunk);
+                    } else if (playing || markerChanged || cached.status !== chunk.status
+                            || getChunkAudioIdentity(cached) !== getChunkAudioIdentity(chunk)
                             || _driftKey(cached.drift) !== _driftKey(chunk.drift)) {
                         updateChunkRow(chunk);
                     }
@@ -10739,16 +10740,14 @@
             const request = (async () => {
                 if (previous) { await previous.catch(() => {}); }
                 try {
+                    const rowsAtPost = cachedChunks;
                     const saved = await API.post(`/api/chunks/${id}?${query}`, captured);
                     if (!isCurrentChunkEditRow(id, uid, bookToken)) { return; }
-                    if (fields.includes('speaker')) {
-                        // An in-flight poll may already have read the previous speaker.
-                        chunkRefreshAgain = true;
-                    }
+                    const newerRows = rowsAtPost !== cachedChunks;
                     cachedChunks = cachedChunks.map(chunk => {
                         if (chunk.id !== id || chunk.uid !== uid) { return chunk; }
                         const next = {...chunk, ...captured};
-                        if (fields.includes('speaker')) {
+                        if (fields.includes('speaker') && !(newerRows && chunk.speaker === saved?.speaker)) {
                             next.clone_ignores_delivery = saved?.clone_ignores_delivery === true;
                         }
                         if (saved && typeof saved === 'object') {
@@ -10768,6 +10767,11 @@
                     syncChunkRowFailureMarker(activeRow, key);
                     const confirmed = cachedChunks.find(chunk => chunk.id === id && chunk.uid === uid);
                     if (confirmed && activeRow && typeof updateChunkRow === 'function') { updateChunkRow(confirmed); }
+                    if (fields.includes('speaker')) {
+                        // A concurrent cast refresh or earlier poll can finish on either side of this ACK.
+                        if (chunkRefreshPromise) { chunkRefreshAgain = true; }
+                        else if (newerRows) { window.refreshEditorForVoiceChange?.(); }
+                    }
                 } catch (error) {
                     // A refusal belongs to the saved UID even if it moved.
                     // A different book or a removed UID has no row to mark.

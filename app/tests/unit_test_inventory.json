@@ -5922,11 +5922,14 @@
   , "test_editor_poll_delta": [
     "tests.test_editor_poll_delta.EditorPollDeltaTests.test_atomic_journal_take_selection_resynchronizes_authored_controls"
     , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_book_content_uid_deletion_and_eviction_force_full_resynchronization"
+    , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_delivery_cache_preserves_nested_narrator_timeline_and_version_order"
+    , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_delivery_cache_tracks_anchors_row_context_and_book_selection"
     , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_delivery_marker_uses_the_rendered_root_at_the_line"
     , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_fixed_cast_poll_resolves_each_script_spelling_once"
     , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_invalid_persisted_ids_are_consistently_refused_without_losing_progress_or_audio"
     , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_native_journal_changes_invalidate_revision_without_snapshot_rewrite"
     , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_persona_preview_success_is_clone_and_failed_preview_remains_design"
+    , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_source_rebuilt_rows_use_the_current_speaker_and_narrator_context"
     , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_unchanged_poll_and_one_changed_row_do_not_transfer_book_text"
     , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_voice_only_delta_and_speaker_edits_preserve_saved_delivery"
   ]

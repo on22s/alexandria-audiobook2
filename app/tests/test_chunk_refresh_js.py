@@ -43,7 +43,8 @@ class ChunkRefreshJsTests(unittest.TestCase):
         self.run_js(r'''
 const start = source.indexOf('function updateChunkRow(chunk)');
 run(source.slice(start, source.indexOf('function ensureChunkRefresh(', start)));
-ctx.applyDriftFilter = () => {};
+let generalUpdates = 0;
+ctx.applyDriftFilter = () => { generalUpdates++; };
 const saved = {...chunk(0), instruct: 'A steady cadence.'};
 let snapshot = [{...saved, clone_ignores_delivery: true}, {...chunk(1), instruct: 'Gently.'}];
 ctx.API.get = async () => snapshot;
@@ -75,6 +76,11 @@ assert(note.innerHTML.includes(noteText));
 assert.equal(draft.getAttribute('aria-describedby'), 'help-popup chunk-delivery-note-0');
 assert.equal(draft.value, 'Unsaved delivery');
 assert.equal(draws, previousDraws);
+assert.equal(generalUpdates, 0, 'marker-only updates avoid whole-table drift and player work');
+snapshot = {...snapshot, revision: 'v4', chunks: [{...saved, status:'error', error:'Synthetic failure'}]};
+await ctx.loadChunks();
+assert.equal(note.innerHTML, '');
+assert.equal(generalUpdates, 1, 'mixed status and marker changes use the ordinary row updater');
 ''')
 
     def test_large_snapshot_yields_and_preserves_exact_all_row_scope(self):

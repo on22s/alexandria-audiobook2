@@ -102,6 +102,7 @@ assert(context.selectEditorReviewLineById(0, false));
 assert(!marker.hidden);
 
 context.URLSearchParams = URLSearchParams;
+context.chunkRefreshPromise = null;
 context.invalidateEditorIntegrity = () => {};
 context.refreshEditorIntegrity = async () => {};
 run(core.slice(core.indexOf('const pendingChunkEdits ='),core.indexOf('async function flushChunkEdits()')));
@@ -123,6 +124,24 @@ for (const speaker of ['Design', 'Alias']) {
     assert.equal(controls.instruct.value, 'New delivery <kept>');
     assert.equal(context.cachedChunks[0].instruct, 'softly');
 }
+let rereads = 0;
+context.currentTabName = 'editor';
+context.loadChunks = async () => { rereads++; };
+for (const authoritative of [false, true]) {
+    controls.speaker.value = 'Alias';
+    const save = context.applyChunkEdits(0, {speaker: 'Alias'});
+    // An actual snapshot replaces the cache while the successful ACK is held.
+    context.cachedChunks = context.cachedChunks.map(chunk => chunk.id === 0
+        ? {...chunk, speaker: 'Alias', clone_ignores_delivery: authoritative} : chunk);
+    context.updateChunkRow(context.cachedChunks[0]);
+    release();
+    await save;
+    context.renderEditorLineInspector();
+    assert.equal(marker.hidden, !authoritative);
+    assert.equal(context.cachedChunks[0].clone_ignores_delivery, authoritative);
+    assert.equal(controls.instruct.value, 'New delivery <kept>');
+}
+assert.equal(rereads, 2, 'an idle Editor rechecks the voice after an overlapping refresh');
 ''')
 
     def test_phone_review_stays_compact_only_when_no_actionable_findings(self):

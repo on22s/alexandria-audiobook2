@@ -811,13 +811,14 @@ assert.deepStrictEqual(plain(run('_deletedChunks.map(receipt => receipt.undo_tok
     def test_row_save_includes_speaker_select_and_waits_for_post(self):
         self.run_scenario(r'''
 run('let chunkSnapshotBookToken="book-token";');
+load('function renderChunkDeliveryNote(', 'function ensureChunkRefresh(');
 load('const pendingChunkEdits =', 'window.generateChunk =');
 function control(field, value) {
     return {value, getAttribute: () => `updateChunk(7, '${field}', this.value)`};
 }
 const inputs = [control('text','line'),control('pause_after','')];
 const speaker = control('speaker','NEW SPEAKER');
-context.document.querySelector = () => ({dataset:{uid:'row-7',bookToken:'book-token'},querySelectorAll(selector) {
+context.document.querySelector = () => ({dataset:{uid:'row-7',bookToken:'book-token'},querySelector: () => null, querySelectorAll(selector) {
     return selector.split(',').map(s => s.trim()).includes('select') ? [...inputs,speaker] : inputs;
 }});
 let release;

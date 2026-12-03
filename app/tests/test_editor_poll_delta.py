@@ -117,6 +117,73 @@ class EditorPollDeltaTests(unittest.TestCase):
             self.assertEqual(marked, list(range(0, 100, 2)))
             self.assertEqual(select.call_count, 2)
 
+    def test_delivery_cache_tracks_anchors_row_context_and_book_selection(self):
+        voices = {
+            'A': {'type': 'clone', 'versions': {'old': {'type': 'design'}},
+                  'version_timeline': [{'from_index': 0, 'from_uid': 'row-3', 'version_id': 'old'}]},
+            'NARRATOR': {'type': 'design', 'narrator_strategy': 'focus'},
+        }
+        with self.delivery_fixture(voices, ['A', 'NARRATOR', 'A', 'A', 'NARRATOR']) as (root, client), \
+                patch.object(editor, 'get_chunk_render_voice_selection',
+                             wraps=editor.get_chunk_render_voice_selection) as select:
+            rows_path = root / 'chunks.json'
+            rows = json.loads(rows_path.read_bytes())
+            rows[1]['focus_speaker'] = rows[4]['focus_speaker'] = 'A'
+            rows_path.write_text(json.dumps(rows))
+
+            def marked():
+                listing = client.get('/api/chunks/status')
+                self.assertEqual(200, listing.status_code, listing.text)
+                return [row['uid'] for row in listing.json()['chunks'] if row.get('clone_ignores_delivery')]
+
+            self.assertEqual(marked(), ['row-0', 'row-1', 'row-2'])
+            self.assertEqual(select.call_count, 4)
+            quality = client.get('/api/chunks/quality', params={
+                'expected_book_token': client.get('/api/chunks/status').json()['book_token']})
+            self.assertEqual(200, quality.status_code, quality.text)
+            self.assertEqual(select.call_count, 4)
+            rows[1]['focus_speaker'] = 'Absent'
+            rows_path.write_text(json.dumps(rows))
+            self.assertEqual(marked(), ['row-0', 'row-2'])
+            self.assertEqual(select.call_count, 5)
+            rows[0], rows[3] = rows[3], rows[0]
+            for pos, row in enumerate(rows):
+                row['id'] = pos
+            rows_path.write_text(json.dumps(rows))
+            self.assertEqual(marked(), [])
+            before = select.call_count
+            (root / 'state.json').write_text(json.dumps({'book_generation': 'next'}))
+            self.assertEqual(marked(), [])
+            self.assertGreater(select.call_count, before)
+
+    def test_delivery_cache_preserves_nested_narrator_timeline_and_version_order(self):
+        # Demographic narrator selection uses the first matching saved version.
+        clone = {'type': 'clone', 'versions': {'late': {'type': 'design'}},
+                 'version_timeline': [{'from_index': 1, 'version_id': 'late'}]}
+        plain = {'type': 'design'}
+        narrator = {'type': 'design', 'narrator_strategy': 'gender',
+                    'versions': {'one': clone, 'two': plain}}
+        with self.delivery_fixture({'NARRATOR': narrator}, ['NARRATOR'] * 2) as (root, client):
+            self.assertEqual([True, False], [bool(row.get('clone_ignores_delivery'))
+                                             for row in client.get('/api/chunks').json()])
+            narrator['versions'] = {'two': plain, 'one': clone}
+            (root / 'voice_config.json').write_text(json.dumps({'NARRATOR': narrator}))
+            self.assertFalse(any(row.get('clone_ignores_delivery') for row in client.get('/api/chunks').json()))
+
+    def test_source_rebuilt_rows_use_the_current_speaker_and_narrator_context(self):
+        cast = {'A': {'type': 'clone'}, 'B': {'type': 'design'},
+                'NARRATOR': {'type': 'design', 'narrator_strategy': 'focus'}}
+        with self.delivery_fixture(cast, ['NARRATOR']) as (root, client):
+            self.assertFalse(client.get('/api/chunks').json()[0].get('clone_ignores_delivery'))
+            script = [{'type': 'NARRATOR', 'text': 'Some time later.', 'focus_speaker': 'A'},
+                      {'speaker': 'B', 'text': 'The water is calm.'}]
+            (root / 'annotated_script.json').write_text(json.dumps(script))
+            (root / 'chunks.json').unlink()
+            rows = client.get('/api/chunks/status').json()['chunks']
+            self.assertEqual([(row['speaker'], bool(row.get('clone_ignores_delivery'))) for row in rows],
+                             [('NARRATOR', True), ('B', False)])
+            self.assertEqual(json.loads((root / 'annotated_script.json').read_bytes()), script)
+
     def test_invalid_persisted_ids_are_consistently_refused_without_losing_progress_or_audio(self):
         import wave
         invalid = [None, True, '0', -1, 'missing', 'duplicate']

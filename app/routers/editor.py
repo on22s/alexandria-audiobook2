@@ -21,6 +21,7 @@ import threading
 import time
 import uuid
 import zipfile
+from bisect import bisect_right
 from contextlib import contextmanager, ExitStack
 from typing import Annotated, Any, List, NamedTuple, Optional
 
@@ -74,15 +75,15 @@ from editor_poll_snapshot import EditorPollSnapshots, get_snapshot_digest
 from editor_review_facts import get_editor_review_facts
 from speech_verification_receipt import get_speech_verification_chunk_view
 from utils import safe_load_json, is_path_inside, is_windows_reserved_device_name
-from project import (CHAPTER_EXPORT_DIR, CHAPTER_TEMPLATE_FIELDS,
+from project import (CHAPTER_EXPORT_DIR, CHAPTER_TEMPLATE_FIELDS, NARRATOR_GENERATION_FIELDS,
                      DEFAULT_CHAPTER_TEMPLATE, get_chapter_export_rows, get_chapter_selection, get_index_selection,
                      get_chunk_generation_requests, get_playback_pause_plan,
                      get_playback_trim_plan, get_speaker)
 from runtime_estimate import get_book_runtime_estimate
 from routers.voices import get_script_speaker
-from tts import (voice_category, get_chunk_render_voice_selection, get_ensemble_member_names,
+from tts import (get_configured_narrator_spelling, voice_category, get_chunk_render_voice_selection, get_ensemble_member_names,
                  ExportCancelled, ensure_audio_export_active, get_pause_duration_ms)
-from timeline_anchors import TIMELINE_KEYS, resolve_timeline_anchors
+from timeline_anchors import TIMELINE_KEYS, get_style_timeline_index, resolve_timeline_anchors
 import voice_drift
 
 
@@ -573,13 +574,50 @@ def _is_clone_delivery(voices, chunk, index):
         return False
 
 
+def _get_delivery_boundaries(voices, narrator):
+    # A chapter / demographic narrator strategy can select a version as a
+    # whole entry, including its own timeline. All saved cast entries can also
+    # be reached by aliases, focus selection or an ensemble.
+    entries = list(voices.values())
+    versions = narrator.get('versions')
+    if isinstance(versions, dict):
+        entries.extend(versions.values())
+    boundaries = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        for key in TIMELINE_KEYS:
+            points = entry.get(key)
+            if not isinstance(points, list):
+                continue
+            for point in points:
+                if isinstance(point, dict):
+                    try:
+                        boundaries.add(get_style_timeline_index(point))
+                    except ValueError:
+                        # The dispatcher rejects a reached invalid index at every position.
+                        continue
+    return sorted(boundaries)
+
+
+# Keep only the last admitted view's answers. Do not retain drafts or chunk objects.
+_editor_delivery_snapshot = (None, {})
+
+
 def _get_editor_chunk_views(chunks, book_token):
+    global _editor_delivery_snapshot
     voices = _get_editor_delivery_voices(chunks)
-    # A poll can contain thousands of lines with the same few speakers.
-    fixed_cast = not any(entry.get('narrator_strategy') not in (None, 'global')
-                         or any(entry.get(key) for key in TIMELINE_KEYS)
-                         for entry in voices.values() if isinstance(entry, dict))
-    by_speaker = {}
+    # Preserve JSON object order: narrator selection can use the first matching version.
+    cast_digest = hashlib.sha256(json.dumps(voices, separators=(',', ':')).encode()).digest()
+    identity = (book_token, cast_digest)
+    prior_identity, prior_answers = _editor_delivery_snapshot
+    if prior_identity != identity:
+        prior_answers = {}
+    narrator = voices.get(get_configured_narrator_spelling(voices))
+    narrator = narrator if isinstance(narrator, dict) else {}
+    boundaries = _get_delivery_boundaries(voices, narrator)
+    dynamic_narrator = narrator.get('narrator_strategy') not in (None, 'global')
+    answers = {}
     views = []
     for index, chunk in enumerate(chunks):
         view = get_speech_verification_chunk_view(chunk, book_token, project_manager.get_chunk_audio_path)
@@ -587,11 +625,20 @@ def _get_editor_chunk_views(chunks, book_token):
         view.pop('clone_ignores_delivery', None)
         speaker = chunk.get('speaker')
         if isinstance(speaker, str):
-            if not fixed_cast or speaker not in by_speaker:
-                by_speaker[speaker] = _is_clone_delivery(voices, chunk, index)
-            if by_speaker[speaker]:
+            key = (speaker, bisect_right(boundaries, index))
+            if dynamic_narrator:
+                context = tuple(map(chunk.get, NARRATOR_GENERATION_FIELDS))
+                # Retained malformed fields can be JSON arrays or objects.
+                if any(value is not None and not isinstance(value, str) for value in context):
+                    context = json.dumps(context, separators=(',', ':'))
+                key += (context,)
+            if key not in answers:
+                answers[key] = (prior_answers[key] if key in prior_answers
+                                else _is_clone_delivery(voices, chunk, index))
+            if answers[key]:
                 view['clone_ignores_delivery'] = True
         views.append(view)
+    _editor_delivery_snapshot = identity, answers
     return views
 
 
