@@ -3871,13 +3871,13 @@ _PLAYBACK_RELATIVE_RE = re.compile(
     rf"|{_STRICT_PLAYBACK_PARTICIPLE_PAT}\s+(?:by|from|on|over|through)\b)",
     re.IGNORECASE,
 )
+_FINITE_CUT_IN_PAT = (
+    r"(?:(?:cuts?|breaks?|broke|chimes?|chimed|jumps?|jumped|steps?|stepped)\s+in|"
+    r"(?:pipes?|piped)\s+up|interrupt(?:s|ed)?|interject(?:s|ed)?)"
+)
 _CUT_IN_DELIVERY_VERB_PAT = (
-    r"(?:cuts?|cut|cutting|breaks?|broke|breaking|"
-    r"chimes?|chimed|chiming|jumps?|jumped|jumping|"
-    r"steps?|stepped|stepping|pipes?|piped|piping|"
-    r"interrupts?|interrupted|interrupting|"
-    r"interjects?|interjected|interjecting)"
-    r"(?:\s+(?:in|up))?\s+with"
+    rf"(?:{_FINITE_CUT_IN_PAT}|(?:cutting|breaking|chiming|jumping|stepping)\s+in|"
+    r"piping\s+up|interrupting|interjecting)\s+with"
 )
 _INANIMATE_DELIVERY_VERB_PAT = (
     r"(?:shows?|showed|showing|presents?|presented|presenting|"
@@ -3889,14 +3889,15 @@ _INANIMATE_DELIVERY_VERB_PAT = (
     r"starts?|started|starting|begins?|began|beginning|"
     rf"{_CUT_IN_DELIVERY_VERB_PAT})"
 )
+_ACTIVE_DELIVERY_PREDICATE = rf"(?:\b(?:did|does|do)\s+|{_PLAYBACK_MODAL_PAT})\b{_INANIMATE_DELIVERY_VERB_PAT}"
 _INANIMATE_DELIVERY_ACTIVE_RE = re.compile(
-    rf"(?P<verb_phrase>{_PLAYBACK_MODAL_PAT}\b{_INANIMATE_DELIVERY_VERB_PAT})\s+"
+    rf"(?P<verb_phrase>{_ACTIVE_DELIVERY_PREDICATE})\s+"
     rf"(?:{_PLAYBACK_QUOTE_NP}|(?P<recipient>{_SOURCE_ARGUMENT})\s+{_PLAYBACK_QUOTE_NP})"
     r"(?=$|[,;]|\s+(?:for|to|into|over|on|from|at|in|by|while|as|so|before|beside|near|until|with|out|through|live|herself|himself|themselves|personally|aloud|directly|instead|again|now|then|first|and\s+also)\b)",
     re.IGNORECASE,
 )
 _ELLIPTIC_INANIMATE_DELIVERY_ACTIVE_RE = re.compile(
-    rf"(?P<verb_phrase>{_PLAYBACK_MODAL_PAT}\b{_INANIMATE_DELIVERY_VERB_PAT})\s+"
+    rf"(?P<verb_phrase>{_ACTIVE_DELIVERY_PREDICATE})\s+"
     rf"(?:{_ELLIPTIC_ORDINAL_NP}|(?P<recipient>{_SOURCE_ARGUMENT})\s+{_ELLIPTIC_ORDINAL_NP})"
     r"(?=$|[,;]|\s+(?:for|to|into|over|on|from|at|in|by|while|as|so|before|beside|near|until|with|out|through|live|herself|himself|themselves|personally|aloud|directly|instead|again|now|then|first|and\s+also)\b)",
     re.IGNORECASE,
@@ -4481,8 +4482,8 @@ _DEVICE_STOPPED = re.compile(
     rf"(?P<target>.+?)\s+(?:(?:has|had)\s+)?{_SHUTDOWN_MANNER}(?:stopped|stops)(?:\s+playing)?", re.I,
 )
 _SPEAKING_STEP = re.compile(r"(?P<actor>.+?)\s+(?:stepped|steps?)\s+forward\s+to\s+speak", re.I)
-# A more specific location can distinguish an indefinite second device.
-_DEVICE_ROOMS = frozenset({"attic", "cellar", "corridor", "foyer", "kitchen", "lobby"})
+# A room modifier can distinguish devices with the same head noun.
+_DEVICE_ROOMS = frozenset({"attic", "cellar", "corridor", "foyer", "gallery", "kitchen", "library", "lobby"})
 # The same device starting again restores its binding after a shutdown.
 _DEVICE_RESUMED = re.compile(
     rf"(?P<target>.+?)\s+(?:(?P<negative>never|did not|didn['’]t|does not|doesn['’]t)\s+|"
@@ -4540,11 +4541,14 @@ _HANDOFF_BEFORE_DELIVERY_RE = re.compile(
     rf"(?:has|have|had)\s+{_SHUTDOWN_MANNER}(?:taken\s+over|interrupted))"
     rf"(?:\s+(?:from\s+)?{_SOURCE_ARGUMENT})?", re.I,
 )
+_COMPLETED_DELIVERY_LEAD_RE = re.compile(
+    rf"(?:(?:has|have|had)\s+)?{_SHUTDOWN_MANNER}(?:managed|manages?|proceeded|proceeds?|went on|goes on)", re.I,
+)
 _LIVE_TAKEOVER_RE = re.compile(
     rf"\b(?:(?:has|have|had|did|does|do)\s+)?{_SHUTDOWN_MANNER}(?:"
     r"(?:interrupt(?:s|ed)?|(?:takes?|took)\s+over)(?:\s+(?:it|the (?:playback|broadcast|recording)))?"
     r"(?=$|,?\s+(?:and|but)\b|\s+to\s+(?:ask|speak|pose|say)\b)|"
-    rf"cuts?\s+in\s+with\s+{_OWN_UTTERANCE_PAT}\b|"
+    rf"{_FINITE_CUT_IN_PAT}\s+with\s+{_OWN_UTTERANCE_PAT}\b|"
     r"(?:(?:steps?|stepped|cuts?|breaks?|broke|chimes?|chimed)\s+in\s+to\s+)?"
     r"(?:asks?|asked|poses?|posed|voices?|voiced|delivers?|delivered|reads?)\s+"
     rf"(?:(?:me|him|her|them|us)\s+)?(?:{_OWN_UTTERANCE_PAT}|"
@@ -4606,13 +4610,16 @@ def _clause_negates_upcoming_source(clause, *, allow_elliptic=False):
 
 def _clause_cancels_playback(clause, *, allow_elliptic=False):
     """True when `clause` cancels or negates device playback without being negated itself."""
-    # Refusing or failing to take over denies the replacement, not the playback.
+    # A denied human delivery leaves its competing playback source intact.
     handoff = _HANDOFF_VERB_RE.search(clause)
-    if handoff:
+    if handoff or _PLAYBACK_NEGATION_RE.search(clause):
         delivery = _INANIMATE_DELIVERY_ACTIVE_RE.search(clause) or (
             allow_elliptic and _ELLIPTIC_INANIMATE_DELIVERY_ACTIVE_RE.search(clause))
-        if delivery and handoff.end() <= delivery.start():
-            return False
+        if delivery:
+            lead = clause[:delivery.start()]
+            if ((handoff and handoff.end() <= delivery.start())
+                    or (_PLAYBACK_NEGATION_RE.search(lead) and not _is_inanimate_clause_subject(lead, clause))):
+                return False
     return (_clause_negates_upcoming_source(clause, allow_elliptic=allow_elliptic)
             or _has_asserted_cancel_action(clause))
 
@@ -4643,7 +4650,7 @@ def _get_playback_transition(clause, context):
     denied = bool(resumed_device and resumed_device["negative"])
     location = None
     if resumed_device:
-        located = re.fullmatch(r"(an? .+?) in the (\w+)", target, re.I)
+        located = re.fullmatch(r"((?:an?|the) .+?) in the (\w+)", target, re.I)
         if located:
             target, location = located[1], located[2].casefold()
     if target.casefold() in {"it", "playback", "the playback", "the recording"}:
@@ -4690,14 +4697,16 @@ def _apply_playback_transition(previous, event, context, *, adjacent=True):
     wanted = "media" if event["kind"] == "shutdown" else "cancelled"
     if previous["kind"] == wanted and previous.get("np"):
         target = event["np"]
-        if target and target.get("det") in {"a", "an"}:
+        location = event.get("location")
+        if target and (location or target.get("det") in {"a", "an"}):
             source = [word.casefold() for word in previous["np"]["tokens"]]
             if target["tokens"][-1].casefold() != source[-1]:
                 return previous
-            if (event.get("location") in _DEVICE_ROOMS and _DEVICE_ROOMS.intersection(source[:-1])
-                    and event["location"] not in source[:-1]):
+            if location in _DEVICE_ROOMS and _DEVICE_ROOMS.intersection(source[:-1]) and location not in source[:-1]:
                 return previous
-            return {"kind": "unresolved"}
+            if target["det"] != "the" or location not in source[:-1]:
+                return {"kind": "unresolved"}
+            target = dict(target, tokens=(location, *target["tokens"]))
         if target is None:
             matches = adjacent
         else:
@@ -4769,7 +4778,7 @@ _TRAILING_CONCESSION_RE = re.compile(
     re.IGNORECASE,
 )
 _TRAILING_COORD_RE = re.compile(
-    r",?\s+\b(?P<conj>while|as|and)\b\s+(?P<tail>.+)$",
+    r"(?:,?\s+\b(?P<conj>while|as|and)\b|,\s*then)\s+(?P<tail>.+)$",
     re.IGNORECASE,
 )
 _SUBJECT_MODAL_RE = re.compile(
@@ -5017,6 +5026,7 @@ _MODAL_FUTURE_PAT = (
     r"(?:will|shall|would|may|might|can|could|must|should|(?:'ll|’ll)|"
     r"(?:am|is|are|was|were)\s+(?:going|about|set|meant|supposed|scheduled|expected|due)\s+to)"
 )
+_SCHEDULED_DELIVERY_RE = re.compile(rf"(?:{_MODAL_FUTURE_PAT}|to)\b", re.I)
 _NAMING_CLAUSE_BREAK_RE = re.compile(
     r"(?:[,;]|\b(?:but|yet|though|although|while|whereas)\b)",
     re.IGNORECASE,
@@ -5902,9 +5912,9 @@ def _has_epistemic_uncertainty(lead_in, predicate_span=""):
     return bool(_EPISTEMIC_POSSIBILITY_MODAL_RE.search(predicate_span))
 
 
-def _get_handoff_delivery_source(clause, delivery_start, full_context):
+def _get_handoff_delivery_source(governor, full_context):
     """Resolve the handoff that governs a dependent delivery before dropping its predicate."""
-    actor = _get_live_override_actor(clause, full_context, delivery_start=delivery_start)
+    actor = _get_live_override_actor(governor, full_context, before_delivery=True)
     return {"kind": "live", "np": actor} if actor else None
 
 
@@ -5975,7 +5985,10 @@ def _evaluate_single_clause_quote_source(work, full_context, *, allow_elliptic_o
                     if rel_word == "that" else after_rel
                 )
                 if rel_word == "that" and _has_explicit_clause_subject(after_rel_clean):
-                    if _PLAYBACK_NEGATION_RE.search(rel_subj.group("before")):
+                    if re.search(r"\b(?:denies|denied|deny|dreamed|dreamt|imagined|pretended)\s*$",
+                                 rel_subj["before"], re.I):
+                        return None
+                    if _PLAYBACK_NEGATION_RE.search(rel_subj["before"]):
                         return {"kind": "unresolved"}
                     if _PLAYBACK_NEGATION_RE.search(after_rel_clean):
                         return None
@@ -5992,7 +6005,7 @@ def _evaluate_single_clause_quote_source(work, full_context, *, allow_elliptic_o
                     medium = _extract_governing_np(work[match.end() + origin.end():], full_context)
                     if _is_inanimate_governing_np(medium, full_context):
                         return {"kind": "media", "np": medium}
-            is_infinitival = match["verb_phrase"].casefold().startswith("to ")
+            is_infinitival = match["verb_phrase"].split(maxsplit=1)[0].casefold() == "to"
             # In an infinitival complement with explicit `for <subject>`, use that subject.
             has_for_subj = False
             if is_infinitival and re.search(r"\bfor\s+", prefix, re.I):
@@ -6041,21 +6054,25 @@ def _evaluate_single_clause_quote_source(work, full_context, *, allow_elliptic_o
             if _is_inanimate_governing_np(subj_np, full_context):
                 return {"kind": "media", "np": subj_np}
             if not is_playback_pattern and subj_text:
-                if is_infinitival and _HANDOFF_VERB_RE.search(work, 0, match.start()):
-                    return _get_handoff_delivery_source(work, match.start(), full_context)
+                if is_infinitival:
+                    # A for-subject belongs to the purpose, even when the
+                    # matrix subject has actually interrupted the playback.
+                    if has_for_subj:
+                        return None
+                    return _get_handoff_delivery_source(prefix, full_context)
                 classified = _classify_explicit_quote_source_arg(subj_text, full_context)
-                if classified["kind"] in {"media", "live"}:
-                    return classified
                 # Preserve open-class definite/bare role subjects (e.g. `the watchmaker asked
                 # me the following question`) for downstream role-report & tag-match checks,
                 # while keeping explicit unresolved/eponym subjects unresolved.
-                if (subj_np and subj_np["tokens"]
+                if (classified["kind"] == "unresolved" and subj_np and subj_np["tokens"]
                         and all(_is_evidence_lower_word(w) for w in subj_np["tokens"])
                         and not _is_non_human_role_word(subj_np["tokens"][-1], full_context)
                         and not any(_matches_noun_set(m, _NON_LIVE_MODIFIERS)
                                     or m.casefold() in _UNRESOLVED_SOURCE_MODS
                                     for m in subj_np["tokens"][:-1])):
-                    return {"kind": "live", "np": subj_np}
+                    classified = {"kind": "live", "np": subj_np}
+                if classified["kind"] == "live" and _SCHEDULED_DELIVERY_RE.match(match["verb_phrase"]):
+                    return dict(classified, scheduled=True)
                 return classified
             return None
     if _PICTURED_QUOTE.search(work):
@@ -6138,9 +6155,10 @@ def _evaluate_clause_quote_source(clause, full_context, *, allow_elliptic_ordina
 
     sub = _TRAILING_COORD_RE.search(work)
     if sub:
+        conjunction = (sub.group("conj") or "then").casefold()
         head_part = work[:sub.start()].strip()
         tail_part = sub.group("tail").strip()
-        if sub.group("conj").casefold() == "and" and _is_bare_coordinated_source_np(head_part, tail_part):
+        if conjunction == "and" and _is_bare_coordinated_source_np(head_part, tail_part):
             return _evaluate_single_clause_quote_source(
                 work, full_context, allow_elliptic_ordinal=allow_elliptic_ordinal,
             )
@@ -6199,11 +6217,14 @@ def _evaluate_clause_quote_source(clause, full_context, *, allow_elliptic_ordina
             return None
         if _clause_cancels_playback(tail_core, allow_elliptic=tail_elliptic):
             return None
-        if sub.group("conj").casefold() == "and" and _HANDOFF_VERB_RE.search(head_part):
-            if (_INANIMATE_DELIVERY_ACTIVE_RE.match(tail_core)
-                    or (tail_elliptic and _ELLIPTIC_INANIMATE_DELIVERY_ACTIVE_RE.match(tail_core))):
-                return _get_handoff_delivery_source(work, sub.start(), full_context)
-        if sub.group("conj").casefold() == "and" and not _SUBJECT_NEGATION_RE.search(head_part):
+        if conjunction in {"and", "then"} and _HANDOFF_VERB_RE.search(head_part):
+            delivery = _INANIMATE_DELIVERY_ACTIVE_RE.match(tail_core) or (
+                tail_elliptic and _ELLIPTIC_INANIMATE_DELIVERY_ACTIVE_RE.match(tail_core))
+            if delivery:
+                if _SCHEDULED_DELIVERY_RE.match(delivery["verb_phrase"]):
+                    return None
+                return _get_handoff_delivery_source(head_part, full_context)
+        if conjunction == "and" and not _SUBJECT_NEGATION_RE.search(head_part):
             subj_prefix = _extract_subject_and_modal(head_part, full_context)
             if subj_prefix:
                 recon = _evaluate_clause_quote_source(
@@ -6591,41 +6612,74 @@ def _quote_source_matches_tag(source_np, tag_words, nfc):
     return False
 
 
-def _get_live_override_actor(sentence, full_context, *, delivery_start=None):
+def _get_live_override_actor(sentence, full_context, *, before_delivery=False):
     """Return the human subject NP of the last live-override clause in `sentence`, if explicit."""
-    if delivery_start is None and not _LIVE_TAKEOVER_RE.search(sentence):
+    if not before_delivery and not _LIVE_TAKEOVER_RE.search(sentence):
         return None
     if re.search(r"\b(?:if|unless|whether)\b", sentence, re.I):
         return None
     # For an infinitive or shared-subject conjunct, only its governor can bind the actor.
-    sentence = sentence[:delivery_start]
     actor = last_override = None
+    handoff_only = False
     for part in re.split(r",?\s*\b(?:but|however|whereas|yet|while|although|though|and)\b\s*|,\s+so\s+",
                          sentence, flags=re.I):
         clause = re.sub(r"^(?:instead|then|now|meanwhile|actually|finally)\s*,?\s+", "", part.strip(), flags=re.I)
         clause = _LEADING_CONJUNCT_ADVERB_RE.sub("", clause)
         predicate = clause
+        if before_delivery:
+            last_override = None
+        if handoff_only and (_INANIMATE_DELIVERY_ACTIVE_RE.search(clause) or _LIVE_TAKEOVER_RE.search(clause)):
+            # The later delivery must speak for itself, even after a bare
+            # "interrupted" that would suffice at the end of a sentence.
+            last_override = None
+            handoff_only = False
         if _has_explicit_clause_subject(clause):
             actor = _extract_clause_subject_np(clause, full_context)
             if not actor:
                 continue
             words = ([actor["det"]] if actor["det"] else []) + list(actor["tokens"])
-            prefix = " ".join(words)
-            if (not clause.casefold().startswith(prefix.casefold() + " ")
+            prefix = re.match(r"\s+".join(map(re.escape, words)) + r"\s+", clause, re.I)
+            if (not prefix
                     or not _is_positive_mixed_sibling_speaker(
                         words, full_context, is_physical_vocal_verb=False, has_human_voice_manner=False)):
                 actor = None
                 continue
-            predicate = clause[len(prefix):].strip()
-        if actor and (_LIVE_TAKEOVER_RE.match(predicate)
-                      or (delivery_start is not None and _HANDOFF_BEFORE_DELIVERY_RE.fullmatch(predicate))):
+            predicate = clause[prefix.end():].strip()
+        if before_delivery:
+            last_override = actor if (_HANDOFF_BEFORE_DELIVERY_RE.fullmatch(predicate)
+                                      or _COMPLETED_DELIVERY_LEAD_RE.fullmatch(predicate)) else None
+        elif actor and _LIVE_TAKEOVER_RE.match(predicate):
             last_override = actor
+            handoff_only = bool(_HANDOFF_BEFORE_DELIVERY_RE.fullmatch(predicate))
         # A bare conjunct may share an intention or modal as well as its subject.
         if (_SUBJECT_MODAL_RE.match(predicate) or _LOCAL_NEG_IN_CLAUSE_RE.search(predicate)
                 or re.search(rf"\b{_MODAL_FUTURE_PAT}\b", predicate, re.I)
                 or (re.search(r"\b(?:to|that)\b", predicate) and not _SPEAKING_STEP.fullmatch(clause))):
             actor = None
     return last_override
+
+
+_SOURCE_CONTRAST_RE = re.compile(r",?\s*\b(?:but|however|whereas|yet)\b\s*|,\s+\bso\b\s+", re.I)
+_DREAM_SETTING_RE = re.compile(r"\bin\s+(?:a|the|my|your|his|her|our|their)\s+(?:dreams?|nightmares?)\b", re.I)
+
+
+def _is_dream_framed_delivery(clause):
+    """A dream can frame the clause or modify the delivery directly."""
+    clause = clause.strip()
+    frame = _DREAM_SETTING_RE.search(clause)
+    if not frame:
+        return False
+    if frame.start() == 0:
+        rest = clause[frame.end():].lstrip()
+        return rest.startswith(",") or _has_explicit_clause_subject(rest)
+    if frame.end() != len(clause):
+        return False
+    before = clause[:frame.start()].rstrip(" ,")
+    for pattern in (_INANIMATE_DELIVERY_ACTIVE_RE, _ELLIPTIC_INANIMATE_DELIVERY_ACTIVE_RE, _LIVE_TAKEOVER_RE):
+        for delivery in pattern.finditer(before):
+            if re.fullmatch(r"(?:\s+(?:aloud|live|personally|in person))*", before[delivery.end():], re.I):
+                return True
+    return False
 
 
 def _evaluate_sentence_quote_source(sentence, full_context, *, is_question=False, prev_sentence=""):
@@ -6635,7 +6689,7 @@ def _evaluate_sentence_quote_source(sentence, full_context, *, is_question=False
                   sentence, flags=re.I)
     contrast_parts = [
         p.strip()
-        for p in re.split(r",?\s*\b(?:but|however|whereas|yet)\b\s*|,\s+\bso\b\s+", work, flags=re.I)
+        for p in _SOURCE_CONTRAST_RE.split(work)
         if p.strip()
     ]
     if not contrast_parts:
@@ -6831,6 +6885,11 @@ def _mask_nested_quote_spans(text, *, keep_names=False):
     return "".join(out)
 
 
+_EVENT_RETRACTION_RE = re.compile(
+    r"(?:none of (?:it|that|this) (?:really |actually )?happened|"
+    r"(?:it|that|this) (?:never (?:really |actually )?happened|did(?: not|n['’]t) (?:really |actually )?happen)|"
+    r"(?:it|that|this) was (?:all |only |just )*(?:a dream|imagined))", re.I,
+)
 _DEVICE_LABEL_DESCRIPTION = re.compile(
     rf"its {_DEVICE_LABEL_NOUN_PAT} (?:reads|is|was) {_QUOTED_NAME_REFERENCE.pattern}", re.I,
 )
@@ -6862,11 +6921,25 @@ def _get_sibling_source_kind(context, tail):
     # inanimate referent has been introduced since that binding.
     adjacent = False
     for idx, (sent, is_q) in enumerate(sentences):
+        # An explicit retraction of the preceding scene denies its events.
+        # Ignore the retracted sentence before it can replace the bound source.
+        if res and idx + 1 < len(sentences):
+            following, question = sentences[idx + 1]
+            if not question and _EVENT_RETRACTION_RE.fullmatch(following):
+                continue
+        if _DREAM_SETTING_RE.search(sent):
+            # Preserve an independently asserted contrast outside the dream.
+            parts = _SOURCE_CONTRAST_RE.split(sent)
+            sent = " but ".join(part for part in parts if not _is_dream_framed_delivery(part))
+            if not sent:
+                continue
         prev_sent = sentences[idx - 1][0] if idx > 0 else ""
         allow_elliptic = bool(prev_sent and _UPCOMING_QUOTE_HEAD_RE.search(prev_sent))
         if res and res.get("prospective") and not is_q and _is_speech_withdrawn(sent, res["np"], nfc):
             res = {"kind": "unresolved"}
         event = _evaluate_sentence_quote_source(sent, nfc, is_question=is_q, prev_sentence=prev_sent)
+        if event and event.get("scheduled") and res and res["kind"] == "media":
+            continue
         if event and event.get("prospective"):
             step = re.search(r"\bforward\s+to\s+speak\b", sent, re.I)
             if _is_speech_withdrawn(sent[step.end():] if step else sent, event["np"], nfc):

@@ -2482,6 +2482,44 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
             self._check_device_and_role_readings(cases, outer, close, sibling, end)
 
+    def test_playback_handoff_requires_asserted_delivery_by_the_tagged_actor(self):
+        cases = []
+        for binding in ("The next question was replayed.", "The next question comes from the gallery loudspeaker."):
+            for delivery, speaker in (
+                ("Tess interrupted the usher for Bram to ask the next question live.", None),
+                ("Tess took over from the usher for Bram to ask the next question live.", None),
+                ("Tess interrupted the usher to ask the next question live.", "Tess"),
+                ("Tess interrupted the usher, and Bram asked the next question live.", "Bram"),
+                ("Tess interrupted the usher, then asked the next question live.", "Tess"),
+                ("Tess interrupted and will ask the next question live.", None),
+                ("Tess interrupted and Bram will ask the next question live.", None),
+                ("Tess meant to ask the next question live.", None),
+                ("Tess managed to ask the next question live.", "Tess"),
+                ("Bram reported that Tess intended to interject with the next question.", None),
+                ("Bram reported that Tess interjected with the next question.", "Tess"),
+                ("Tess interrupted to ask the next question in a dream. None of it happened.", None),
+                ("Tess chimed in with her own question in a dream. She woke without speaking.", None),
+                ("In his dream, Bram interrupted the usher, but Tess asked the next question live.", "Tess"),
+                ("Tess abruptly chimed in with her own question.", "Tess"),
+                ("Tess considered chiming in with her own question.", None),
+            ):
+                for tag in ("Tess", "Bram"):
+                    cases.append((binding, delivery, f"{tag} asked.", tag == speaker))
+        binding = "The next question comes from the gallery loudspeaker."
+        delivery = "Tess interrupted the usher, and Aldo did ask the next question live."
+        cases.extend(((binding, delivery, "Aldo asked.", True), (binding, delivery, "Al asked.", False)))
+        delivery = "Tess interrupted the usher, and Aldo asked the next question live."
+        cases.extend(((binding, delivery, "Aldo asked.", True), (binding, delivery, "Al asked.", False)))
+        shutdown = "Tess failed to ask the next question. The gallery loudspeaker was muted."
+        for restart, allowed in (
+            ("", True),
+            (" The loudspeaker in the gallery resumed playing.", False),
+            (" The loudspeaker in the lobby resumed playing.", True),
+        ):
+            cases.append((binding, shutdown + restart, "Tess asked.", allowed))
+        for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            self._check_device_and_role_readings(cases, outer, close, sibling, end)
+
     def test_naming_predicate_scope_device_owners_slots_adjuncts_and_team_membership(self):
         actor = "The porter Vera waited. "
         media = "The next question comes from the radio."
