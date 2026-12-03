@@ -127,6 +127,22 @@ class SentenceSplitTests(unittest.TestCase):
                     source, additional_abbreviations=("cmdr",), rank_boundary_policy="grounded")]
                 self.assertEqual(terminal, len(left) in ends)
 
+    def test_conferred_rank_needs_a_complete_clause_after_the_rank_value(self):
+        role = "They granted the pilot the rank of Cmdr."
+        for left, right, terminal in (
+                (role, "He's checking manifests and filed both of the annual reports.", True),
+                (role, "He's checking manifests and filed several.", True),
+                (role, "He's checking manifests and checked the recently restored shed.", True),
+                (role, "He's visiting pilots and the injured arrived before dawn.", False),
+                (role, "He's visiting pilots and retired sailors fly before dawn.", False),
+                (role, "He's visiting colleagues near the assistant returned before dusk.", False),
+                (role, "He's briefing pilots briefly before departure.", True),
+                ("They gave a description of the rank of Cmdr.", "He's visiting cousins.", False),
+                ("They verified the rank of Cmdr.", "He's visiting cousins before dusk.", True)):
+            with self.subTest(left=left, right=right):
+                text = left + " " + right
+                self.assertEqual(terminal, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",)))
+
     def test_first_clause_rank_receipts_replay_their_original_rule(self):
         # clause_rank_bounded_splits receipts were sealed with this rule. The
         # current one differs on exactly these sentences.

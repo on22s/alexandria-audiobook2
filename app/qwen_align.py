@@ -309,7 +309,8 @@ _RANK_PLURAL_OBJECT_V1 = re.compile(r"\s+[a-z]+s(?=\s*(?:[.!?)]|$))")
 # In "She's briefing delegates at the gate", a bare plural takes the object
 # position. In "He’s visiting relatives at the gate arrived", the verb after
 # the adjunct belongs to the relatives. Keep the possessive reading available.
-_RANK_PLURAL_OBJECT = re.compile(r"\s+(?:[a-z]+(?<!s)s|children|people|men|women|feet|teeth|mice|geese|oxen)\b")
+_RANK_PLURAL_HEAD = r"(?:[a-z]+(?<!s)s|children|people|men|women|feet|teeth|mice|geese|oxen)\b"
+_RANK_PLURAL_OBJECT = re.compile(rf"\s+{_RANK_PLURAL_HEAD}")
 _RANK_ADJUNCT = re.compile(
     rf"\s+(?:{_RANK_ADVERB}|(?:before|after|at|by|during|for|from|in|inside|near|on|outside|"
     r"over|past|through|under|until|with|without)\s+(?:(?:a|an|the|his|her|their)\s+)?"
@@ -346,21 +347,77 @@ _RANK_CLAUSE_STOP = re.compile(r"\s*(?:[.!?;:)]|$)")
 _RANK_FINAL_SUBCLAUSE = re.compile(r",\s*(?:when|while|because|although)\s+[^,;:.!?\n]+(?=[.!?)]|$)")
 
 
-def _has_grounded_rank_progressive(text, end, rank_start):
+_RANK_QUANTIFIED_PRONOUN = r"(?:all|both|each|either|neither|some|any|many|(?:a\s+)?(?:few|little)|several|most|two|three)"
+_RANK_QUANTIFIER = rf"(?:{_RANK_QUANTIFIED_PRONOUN}|every|no)"
+_RANK_SPECIFIER = rf"(?:{_RANK_QUANTIFIER}(?:\s+(?:of\s+)?{_RANK_DETERMINER})?|{_RANK_DETERMINER})"
+# Productive adjective forms and compounds can modify a head even without
+# an article. Keep coordinators and finite auxiliaries for the clause parser.
+_RANK_ATTRIBUTE = (rf"(?:{_RANK_MODIFIER}|[a-z]+(?:al|ary|ent|ant|ive|able|ible|ish|iar)"
+                   r"|[a-z]+(?:[-‐‑][a-z]+)+)")
+_RANK_HEAD = (rf"(?!(?:{_RANK_QUANTIFIER}|of|because|while|when|although|then|"
+              rf"should|may|might|must|shall|do|does|am|be|been)\b){_RANK_NOUN_HEAD}")
+# A regular past needs a stem with a vowel. In "the new shed", "sh" is
+# not such a stem. Irregular forms have their own evidence.
+_RANK_FINITE_PAST = rf"(?:[a-z]*[aeiouy][a-z]*ed|{_RANK_IRREGULAR_PAST})\b"
+# An adjective or participle can also be the last noun in a subject. A
+# following finite verb cannot establish another noun head.
+_RANK_NOMINAL = rf"(?:{_RANK_ATTRIBUTE}\s+(?!{_RANK_FINITE_PAST})){{0,2}}{_RANK_HEAD}"
+_RANK_SPECIFIED_NOUN = rf"{_RANK_SPECIFIER}\s+{_RANK_NOMINAL}"
+_RANK_PLURAL_NOUN = rf"(?={_RANK_HEAD}){_RANK_PLURAL_HEAD}"
+_RANK_MEMBER = re.compile(
+    rf"\s+(?:{_RANK_SPECIFIED_NOUN}|(?:{_RANK_ATTRIBUTE}\s+){{0,2}}{_RANK_PLURAL_NOUN})")
+# An overt determiner after a coordinated verb licenses an unmarked modifier
+# ("reviewing the blue chart"). Without that verb, an extra word can instead
+# be the finite predicate of the possessed subject. Leave it for the caller.
+_RANK_OBJECT_MODIFIER = (rf"(?:(?:[a-z]+ly\s+)?{_RANK_ATTRIBUTE}\s+|(?!{_RANK_PLURAL_HEAD})"
+                         rf"{_RANK_HEAD}\s+(?!{_RANK_FINITE_PAST}))")
+# A plural or a derived noun also supplies head evidence for an unmarked
+# compound object ("railway equipment") after a coordinated verb.
+_RANK_DERIVED_HEAD = rf"(?:{_RANK_PLURAL_NOUN}|[a-z]+(?:ment|ness|tion|ship|ity)\b)"
+_RANK_VERB_OBJECT = re.compile(
+    rf"\s+(?:{_RANK_SPECIFIER}\s+{_RANK_OBJECT_MODIFIER}{{0,2}}{_RANK_HEAD}"
+    rf"|{_RANK_HEAD}\s+{_RANK_DERIVED_HEAD}|{_RANK_NOMINAL}|{_RANK_QUANTIFIED_PRONOUN}\b)(?:\s+\d+\b)?")
+# A suffix alone also matches primary verbs. In subject position these can
+# supply the finite predicate ("the crews rely on ...").
+_RANK_CLAUSE_ADVERB = (rf"(?!(?:[a-z]ly|rely|apply|comply|imply|multiply|reply|supply|"
+                       rf"bully|dally|rally|tally)\b){_RANK_ADVERB}")
+_RANK_PHRASE_ADJUNCT = re.compile(
+    rf"\s+(?:{_RANK_CLAUSE_ADVERB}|{_RANK_PREPOSITION}\s+(?:{_RANK_SPECIFIER}\s+)?{_RANK_NOMINAL}"
+    rf"|(?:each|every|this|last|next)\s+{_RANK_NOMINAL})\b")
+
+
+# Only the recipient may intervene between a conferring verb and the rank.
+# In "gave a description of the rank of", the intervening phrase is an object.
+_RANK_RECIPIENT = (rf"(?:\s+(?:him|her|them|me|us|you|[A-Z][^\W\d_]*"
+                   rf"(?:\s+[A-Z][^\W\d_]*){{0,2}}|{_RANK_SPECIFIED_NOUN}))?")
+_CONFERRED_RANK_OF = re.compile(
+    rf"\b(?:(?i:rose|risen|advanced)\s+to|(?i:promoted|elevated|raised){_RANK_RECIPIENT}\s+to"
+    rf"|(?i:gave|given|granted|awarded|assigned){_RANK_RECIPIENT}"
+    r"|(?i:attained|achieved|earned|reached|received|held|gained|conferred))"
+    r"\s+(?i:the\s+rank\s+of)\s+\Z")
+
+
+def _has_grounded_rank_progressive(text, end, rank_start, policy):
     """Consume the object and its dependents before deciding who owns a predicate."""
     clause_start = text.rfind(".", 0, rank_start) + 1
-    if _RANK_OF.search(text, clause_start, rank_start):
+    use_phrase_grammar = policy == "conferred"
+    if (_RANK_OF.search(text, clause_start, rank_start)
+            and not (use_phrase_grammar and _CONFERRED_RANK_OF.search(text, clause_start, rank_start))):
+        use_phrase_grammar = False
         # "Confirmed the rank of" supports the older bare-object reading, but
         # can also introduce a name. Never expand that reading in this frame.
         if (not _VERIFIED_RANK_OF.search(text, clause_start, rank_start)
                 or not _has_sealed_rank_plural_object(text, end)):
             return False
-    noun = _RANK_MODIFIED_PLURAL.match(text, end)
+    member = _RANK_MEMBER if use_phrase_grammar else _RANK_MODIFIED_PLURAL
+    phrase_adjunct = _RANK_PHRASE_ADJUNCT if use_phrase_grammar else _RANK_CLAUSE_ADJUNCT
+    verb_object = _RANK_VERB_OBJECT if use_phrase_grammar else _RANK_COORDINATE_OBJECT
+    noun = member.match(text, end)
     if not noun:
         return False
     end = noun.end()
     while True:
-        while adjunct := _RANK_CLAUSE_ADJUNCT.match(text, end):
+        while adjunct := phrase_adjunct.match(text, end):
             end = adjunct.end()
         coord = _RANK_COORDINATOR.match(text, end)
         if not coord:
@@ -368,14 +425,14 @@ def _has_grounded_rank_progressive(text, end, rank_start):
 
         # Try noun coordination first. In "and retired officers had arrived",
         # the officers are part of the subject and "had" remains unconsumed.
-        noun = _RANK_MODIFIED_PLURAL.match(text, coord.end())
+        noun = member.match(text, coord.end())
         if noun:
             end = noun.end()
             continue
         verb = _RANK_COORDINATE_VERB.match(text, coord.end())
         if not verb:
             return False
-        obj = _RANK_COORDINATE_OBJECT.match(text, verb.end())
+        obj = verb_object.match(text, verb.end())
         end = obj.end() if obj else verb.end()
 
 
@@ -396,7 +453,7 @@ def _has_rank_progressive_complement(text, end, policy, rank_start):
         return _RANK_PLURAL_OBJECT_V1.match(text, end) is not None
     if policy == "progressive":
         return _has_sealed_rank_plural_object(text, end)
-    return _has_grounded_rank_progressive(text, end, rank_start)
+    return _has_grounded_rank_progressive(text, end, rank_start, policy)
 
 
 def _get_sentence_starter(text, end):
@@ -471,10 +528,10 @@ def _is_terminal_acronym(text, dot_index, end):
     return _get_sentence_starter(text, end) is not None
 
 
-RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded")
+RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred")
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="grounded"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="conferred"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 
