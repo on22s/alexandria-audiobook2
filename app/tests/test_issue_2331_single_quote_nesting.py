@@ -2294,6 +2294,12 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         people = ("The guard Ira waited in the hall. He was there to listen. "
                   "The porter Vera stood at the door. She watched the sign saying “west”.")
         cases = [
+            ("The guard Ira stood by the door. She watched the sign saying “west”. Vera raised her hand.",
+             live, "she asked.", True),
+            ("Vera waited by the door. He watched the sign saying “west”.", live, "she asked.", False),
+            ("The sign reads “west”.", "The question comes from him.", "she asked.", False),
+            ("The porter is also the curator. " + media,
+             "The next question comes from the porter.", "The curator asked.", True),
             (people, live, "she asked.", True),
             (people, live, "he asked.", False),
             (people, "The next question comes from the guard Ira.", "he asked.", True),
@@ -2302,6 +2308,17 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             (alias + "The porter Vera was formerly known as Finch.", live, "Finch asked.", False),
         ]
         for action, allowed in (
+            ("Vera stepped forward to speak.", True),
+            ("Vera stepped forward to listen.", False),
+            ("The guard Ira stepped forward to speak.", False),
+            ("Vera silenced the console.", False),
+            ("If Vera silences the radio, a light will blink.", False),
+            ("If a light blinks, Vera silences the radio.", False),
+            ("The radio’s been silenced.", True),
+            ("The radio stopped.", True),
+            ("The console stopped.", False),
+            ("Vera quietly silenced the radio.", True),
+            ("The radio could have been silenced.", False),
             ("Vera gestured for silence so the radio could be heard.", False),
             ("Vera silenced the visitors.", False),
             ("Vera intended to silence the radio.", False),
@@ -2823,6 +2840,23 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             second = {"type": "SPOKEN", "text": "Put it down!"}
             tag = {"type": "NARRATOR", "text": "the juror said."}
             titles = title + " " + catalogue
+            for subject, correction, allowed in (
+                ("juror", "", True), ("loudspeaker", "", False),
+                ("juror", "The juror is not named “Wren”. ", False),
+                ("juror", "The juror is now named “Finch”. ", False),
+                ("juror", "The clerk is now named “Finch”. ", True),
+            ):
+                interlude = f"The {subject} was named “Wren”. {correction}The next question comes from the {subject}."
+                ending = f"{outer}Put it down!{close} Wren asked."
+                source = f"{opening}{titles} {interlude} {ending}"
+                merged = [{"type": "NARRATOR", "text": f"{report} {titles} {interlude}"}]
+                split = [narrator, {"type": "NARRATOR", "text": titles},
+                         {"type": "NARRATOR", "text": interlude}]
+                for layout in (merged, split):
+                    rows = [yes, *layout, second, {"type": "NARRATOR", "text": "Wren asked."}]
+                    self.assertEqual(allowed, validate_segment_quality(source, rows)["passed"])
+                if not allowed:
+                    self.assertTrue(analyze_outer_quote_regions(source)["unresolved_single_boundary"])
             for tail, rows, allowed in (
                 (titles, [yes, narrator, {"type": "NARRATOR", "text": titles}], True),
                 (titles + " " + reply, [yes, narrator, {"type": "NARRATOR", "text": title},

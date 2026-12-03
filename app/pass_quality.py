@@ -971,13 +971,16 @@ def _get_mixed_sibling_evidence(text, spans):
                     end_char = second_text[-2]
                 ends_sentence = end_char in _SENTENCE_END
                 prior_context = text[start:end]
-                if _has_explicit_media_source(prior_context, tail=tail):
+                source_kind = _get_sibling_source_kind(prior_context, tail)
+                if source_kind == "conflict":
                     return True, []
                 if (not second_has_paired and _SIBLING_TAG_VERB_RE.search(tail)
                         and not _is_standalone_sibling_tag(tail, prior_context)):
                     return True, []
                 if ((ends_sentence or end_char in {",", "，"})
                         and _is_mixed_sibling_reporting_tag(tail, prior_context)):
+                    if source_kind == "live" and not first_has_paired:
+                        confirmed.append(spans[number])
                     confirmed.append(spans[number + 1])
                     continue
                 if (ends_sentence and _is_evidence_upper_initial(tail)
@@ -1415,14 +1418,15 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
     if exact_siblings:
         result["exact_sibling_regions"] = True
     if not initial_depth:
-        displayed = get_displayed_object_regions(text)
-        if displayed:
+        display = _match_displayed_object(text)
+        if display and display["regions"]:
+            displayed = display["regions"]
             end = len(displayed[0]["text"]) + 1
             result.update(regions=displayed, exact_displayed_object=True,
                           uncertain_single_quoted_speech=True,
                           adopted_single_quote_spans=[(0, 1, end, end)],
                           unadopted_single_quote_spans=[])
-        elif (unresolved_sibling or _has_unclosed_nested_prefix(text, _failed_single_ranges)
+        elif (display or unresolved_sibling or _has_unclosed_nested_prefix(text, _failed_single_ranges)
               or _has_clipped_single_continuation(text, _failed_single_ranges)):
             result.update(unresolved_single_boundary=True,
                           uncertain_single_quoted_speech=True)
@@ -4259,6 +4263,9 @@ def _classify_role_tokens(role_toks, full_context, *, det=None):
 def _context_labels_noun_as_object(context, noun_cf):
     """True when `context` explicitly labels/marks `noun_cf` as an object."""
     for match in _LOCAL_LABELED_OBJECT_RE.finditer(context):
+        if (match["naming"].casefold() == "named"
+                and _matches_noun_set(match["kind"], _HUMAN_ROLE_NOUNS)):
+            continue
         if _canonical_role_stem(match.group("kind"), {noun_cf}) is not None:
             return True
     return False
@@ -4448,19 +4455,25 @@ _SUBJECT_NEGATION_RE = re.compile(
     re.IGNORECASE,
 )
 _DEVICE_CANCEL_ACTION_RE = re.compile(
-    r"\b(?:switches?\s+off|switched\s+off|switches?\s+(?:it|the\s+\w+)\s+off|switched\s+(?:it|the\s+\w+)\s+off|"
-    r"turns?\s+off|turned\s+off|turns?\s+(?:it|the\s+\w+)\s+off|turned\s+(?:it|the\s+\w+)\s+off|"
-    r"shuts?\s+off|shut\s+off|shuts?\s+(?:it|the\s+\w+)\s+off|shut\s+(?:it|the\s+\w+)\s+off|"
-    r"powers?\s+off|powered\s+off|mutes?|muted|"
-    r"unplugs?|unplugged|disconnects?|disconnected|"
-    r"cancels?|cancelled|canceled|overrides?|overrode|replaces?|replaced|ignores?|ignored|"
+    r"\b(?:cancels?|cancelled|canceled|overrides?|overrode|replaces?|replaced|ignores?|ignored|"
     r"fails?\s+to|failed\s+to|refuses?\s+to|refused\s+to|ceases?\s+to|ceased\s+to)\b",
     re.IGNORECASE,
 )
-_PLAYBACK_STOP_OR_SILENCE_RE = re.compile(
-    r"\b(?:(?P<stop>stops?|stopped)(?!\s+to\s+(?:listen|hear|watch|read)\b)|silences?|silenced)\b",
-    re.IGNORECASE,
+_SHUTDOWN_VERB = r"(?:silence[sd]?|mute[sd]?|unplug(?:s|ged)?|disconnect(?:s|ed)?|stop(?:s|ped)?)"
+_POWER_VERB = r"(?:switch(?:es|ed)?|turn(?:s|ed)?|shut[s]?|power(?:s|ed)?)"
+_SHUTDOWN_MANNER = r"(?:(?:quietly|quickly|slowly|carefully|deliberately|completely)\s+)?"
+_SHUTDOWN_PASSIVE = re.compile(
+    rf"(?P<target>.+?)(?:\s+(?:is|was|got|(?:has|had)\s+been)|['’]s(?:\s+been)?)\s+"
+    rf"{_SHUTDOWN_MANNER}(?:silenced|muted|unplugged|disconnected|stopped|(?:switched|turned|shut|powered)\s+off)", re.I,
 )
+_SHUTDOWN_ACTIVE = re.compile(
+    rf"(?P<actor>.+?)\s+(?:(?:has|had)\s+)?{_SHUTDOWN_MANNER}(?:{_SHUTDOWN_VERB}\s+(?P<object>.+)"
+    rf"|{_POWER_VERB}\s+(?:off\s+(?P<after>.+)|(?P<before>.+)\s+off))", re.I,
+)
+_DEVICE_STOPPED = re.compile(
+    rf"(?P<target>.+?)\s+(?:(?:has|had)\s+)?{_SHUTDOWN_MANNER}(?:stopped|stops)(?:\s+playing)?", re.I,
+)
+_SPEAKING_STEP = re.compile(r"(?P<actor>.+?)\s+(?:stepped|steps?)\s+forward\s+to\s+speak", re.I)
 _GENUINE_LIVE_OVERRIDE_RE = re.compile(
     r"\b(?:"
     r"interrupts?|interrupted|interrupting|"
@@ -4526,41 +4539,74 @@ def _clause_negates_upcoming_source(clause, *, allow_elliptic=False):
     return has_target and bool(_PLAYBACK_NEGATION_RE.search(clause))
 
 
-def _clause_cancels_playback(clause, full_context, *, allow_elliptic=False):
+def _clause_cancels_playback(clause, *, allow_elliptic=False):
     """True when `clause` cancels or negates device playback without being negated itself."""
-    if _clause_negates_upcoming_source(clause, allow_elliptic=allow_elliptic):
-        return True
-    if _has_unnegated_pattern(clause, _DEVICE_CANCEL_ACTION_RE):
-        return True
-    for match in _PLAYBACK_STOP_OR_SILENCE_RE.finditer(clause):
-        local_before = _LOCAL_CLAUSE_NEG_SPLIT_RE.split(clause[:match.start()])[-1]
-        if _LOCAL_NEG_IN_CLAUSE_RE.search(local_before):
-            continue
-        if match["stop"]:
-            if _is_inanimate_clause_subject(clause, full_context):
-                return True
-        elif local_before.strip():
-            # A noun or a purpose infinitive cannot cancel playback. Consume
-            # the clause subject and auxiliaries before reading the verb's object.
-            subject = _extract_clause_subject_np(local_before, full_context)
-            if not subject:
-                continue
-            words = ([subject["det"]] if subject["det"] else []) + list(subject["tokens"])
-            rest = local_before.strip().split()[len(words):]
-            if any(w.casefold() not in {"has", "had", "have", "was", "is", "been", "got"}
-                   and not _NAMING_ADVERB_RE.fullmatch(w.casefold()) for w in rest):
-                continue
-            if (match[0].casefold() == "silenced" and rest and rest[-1].casefold() in {"is", "was", "been", "got"}
-                    and _is_inanimate_governing_np(subject, full_context)):
-                return True
-        after = clause[match.end():].lstrip()
-        if re.match(r"^(?:it|playback|the\s+recording|the\s+playback)\b", after, re.I):
-            return True
-        obj_np = (_extract_governing_np(after, full_context) if match["stop"]
-                  else _extract_clause_subject_np(after, full_context))
-        if _is_inanimate_governing_np(obj_np, full_context):
-            return True
-    return False
+    return (_clause_negates_upcoming_source(clause, allow_elliptic=allow_elliptic)
+            or _has_unnegated_pattern(clause, _DEVICE_CANCEL_ACTION_RE))
+
+
+def _get_playback_transition(clause, context):
+    """Read a complete asserted predicate, keeping its actor or affected device."""
+    stopped_device = _SHUTDOWN_PASSIVE.fullmatch(clause) or _DEVICE_STOPPED.fullmatch(clause)
+    if stopped_device:
+        target = stopped_device["target"]
+    else:
+        step = _SPEAKING_STEP.fullmatch(clause)
+        action = step or _SHUTDOWN_ACTIVE.fullmatch(clause)
+        if not action:
+            return None
+        actor = action["actor"]
+        if not _is_positive_mixed_sibling_speaker(
+                actor.split(), context, is_physical_vocal_verb=False, has_human_voice_manner=False):
+            return None
+        if step:
+            return {"kind": "live", "np": _extract_governing_np(actor, context)}
+        target = action["object"] or action["before"] or action["after"]
+    if target.casefold() in {"it", "playback", "the playback", "the recording"}:
+        return {"kind": "shutdown", "np": None}
+    np = _extract_clause_subject_np(target, context)
+    if not np or not _is_inanimate_governing_np(np, context):
+        return None
+    words = ([np["det"]] if np["det"] else []) + list(np["tokens"])
+    if (np["det"] not in {"the", "this", "that"}
+            or target.casefold().split() != [word.casefold() for word in words]):
+        return None
+    return {"kind": "shutdown", "np": np}
+
+
+def _is_same_playback_device(source, target, context):
+    source_words = tuple(w.casefold() for w in source["tokens"])
+    target_words = tuple(w.casefold() for w in target["tokens"])
+    head = source_words[-1]
+    if target_words[-1] != head:
+        return False
+    # A shortened definite description can refer back to the hall console,
+    # provided there is only one compatible console in the asserted context.
+    if head not in _MEDIA_DEVICE_ANCHORS:
+        return source_words == target_words
+    owners = []
+    for mention in re.finditer(rf"(?<![\w-]){re.escape(head)}(?![\w-])", context, re.I):
+        owner = _get_device_owner(context, mention.start(), head, 0, owners, (None, True))
+        if owner not in owners:
+            owners.append(owner)
+    sources = [owner for owner in owners if not source_words[:-1] or owner[1] == source_words[:-1]]
+    targets = [owner for owner in owners if not target_words[:-1] or owner[1] == target_words[:-1]]
+    return len(sources) == 1 and sources == targets
+
+
+def _apply_playback_transition(previous, event, context, *, adjacent=True):
+    """A shutdown discharges only its governing device; other bindings persist."""
+    if not previous or event["kind"] != "shutdown":
+        return event
+    if previous["kind"] == "media" and previous.get("np"):
+        target = event["np"]
+        if target is None:
+            matches = adjacent
+        else:
+            matches = _is_same_playback_device(previous["np"], target, context)
+        if matches:
+            return {"kind": "cancelled"}
+    return previous
 
 
 def _clause_has_live_override(clause, full_context):
@@ -5624,12 +5670,12 @@ def _classify_explicit_quote_source_arg(source_phrase, full_context):
         appos_np = _extract_postposed_appositive_np(comma_rest, full_context)
         if appos_np is not None:
             if _is_inanimate_governing_np(appos_np, full_context):
-                return {"kind": "media"}
+                return {"kind": "media", "np": np_info}
             appos_kind = _classify_role_tokens(
                 appos_np["tokens"], full_context, det=appos_np.get("det"),
             )
             if appos_kind == "media":
-                return {"kind": "media"}
+                return {"kind": "media", "np": np_info}
             if appos_kind == "live":
                 return {
                     "kind": "live",
@@ -5638,7 +5684,7 @@ def _classify_explicit_quote_source_arg(source_phrase, full_context):
             return {"kind": "unresolved"}
 
     if _is_inanimate_governing_np(np_info, full_context):
-        return {"kind": "media"}
+        return {"kind": "media", "np": np_info}
 
     head_cf = toks[-1].casefold()
     mods = tuple(t.casefold() for t in toks[:-1])
@@ -5648,7 +5694,7 @@ def _classify_explicit_quote_source_arg(source_phrase, full_context):
     if role_toks is not None:
         role_kind = _classify_role_tokens(role_toks, full_context, det=np_info.get("det"))
         if role_kind == "media":
-            return {"kind": "media"}
+            return {"kind": "media", "np": np_info}
         if role_kind == "live":
             return {"kind": "live", "np": np_info}
         return {"kind": "unresolved"}
@@ -5657,7 +5703,7 @@ def _classify_explicit_quote_source_arg(source_phrase, full_context):
     if all(_is_evidence_lower_word(w) for w in toks):
         role_kind = _classify_role_tokens(toks, full_context, det=np_info.get("det"))
         if role_kind == "media":
-            return {"kind": "media"}
+            return {"kind": "media", "np": np_info}
         if role_kind == "live":
             return {"kind": "live", "np": np_info}
         return {"kind": "unresolved"}
@@ -5723,6 +5769,9 @@ def _evaluate_single_clause_quote_source(work, full_context, *, allow_elliptic_o
     work = work.strip()
     if not work:
         return None
+    transition = _get_playback_transition(work, full_context)
+    if transition:
+        return transition
     rel_pp = _RELATIVE_SOURCE_CLAUSE_RE.search(work)
     if rel_pp:
         body = rel_pp.group("body").strip()
@@ -5798,7 +5847,7 @@ def _evaluate_single_clause_quote_source(work, full_context, *, allow_elliptic_o
                 if origin:
                     medium = _extract_governing_np(work[match.end() + origin.end():], full_context)
                     if _is_inanimate_governing_np(medium, full_context):
-                        return {"kind": "media"}
+                        return {"kind": "media", "np": medium}
             # In an infinitival complement with explicit `for <subject>`, use that subject.
             is_infinitival = match["verb_phrase"].casefold().startswith("to ")
             has_for_subj = False
@@ -5846,7 +5895,7 @@ def _evaluate_single_clause_quote_source(work, full_context, *, allow_elliptic_o
             else:
                 subj_np = _extract_governing_np(subj_text, full_context)
             if _is_inanimate_governing_np(subj_np, full_context):
-                return {"kind": "media"}
+                return {"kind": "media", "np": subj_np}
             if not is_playback_pattern and subj_text:
                 classified = _classify_explicit_quote_source_arg(subj_text, full_context)
                 if classified["kind"] in {"media", "live"}:
@@ -5902,6 +5951,8 @@ def _evaluate_clause_quote_source(clause, full_context, *, allow_elliptic_ordina
             main, full_context, allow_elliptic_ordinal=main_elliptic,
         )
         if main_res is not None:
+            if conj_cf in {"if", "unless", "even if"}:
+                return {"kind": "unresolved"}
             return main_res
         if conj_cf in _FACTUAL_SUBORDINATE_CONJS and _is_pure_listener_clause(main, full_context):
             return _evaluate_clause_quote_source(
@@ -5930,11 +5981,11 @@ def _evaluate_clause_quote_source(clause, full_context, *, allow_elliptic_ordina
         if _has_explicit_clause_subject(tail_core):
             if (not _is_inanimate_clause_subject(tail_core, full_context)
                     and not _is_pure_listener_clause(tail_core, full_context)
-                    and (_clause_cancels_playback(tail_core, full_context)
+                    and (_clause_cancels_playback(tail_core)
                          or _clause_has_live_override(tail_core, full_context))):
                 return None
         elif not _is_inanimate_clause_subject(head_part, full_context):
-            if (_clause_cancels_playback(tail_core, full_context)
+            if (_clause_cancels_playback(tail_core)
                     or _clause_has_live_override(tail_core, full_context)):
                 return None
         work = head_part
@@ -5957,12 +6008,16 @@ def _evaluate_clause_quote_source(clause, full_context, *, allow_elliptic_ordina
             tail_core, full_context, allow_elliptic_ordinal=tail_elliptic,
         )
         if tail_res is not None:
+            if tail_res["kind"] == "shutdown":
+                head = _evaluate_clause_quote_source(
+                    head_part, full_context, allow_elliptic_ordinal=allow_elliptic_ordinal)
+                return _apply_playback_transition(head, tail_res, full_context)
             return tail_res
         if _has_explicit_clause_subject(tail_core):
             if _QUOTE_CONTENT_NP_START_RE.match(tail_core):
                 return None
             if _is_inanimate_clause_subject(tail_core, full_context):
-                if _clause_cancels_playback(tail_core, full_context, allow_elliptic=tail_elliptic):
+                if _clause_cancels_playback(tail_core, allow_elliptic=tail_elliptic):
                     return None
                 return _evaluate_single_clause_quote_source(
                     head_part, full_context, allow_elliptic_ordinal=allow_elliptic_ordinal,
@@ -5971,7 +6026,7 @@ def _evaluate_clause_quote_source(clause, full_context, *, allow_elliptic_ordina
                 return _evaluate_single_clause_quote_source(
                     head_part, full_context, allow_elliptic_ordinal=allow_elliptic_ordinal,
                 )
-            if (_clause_cancels_playback(tail_core, full_context, allow_elliptic=tail_elliptic)
+            if (_clause_cancels_playback(tail_core, allow_elliptic=tail_elliptic)
                     or _clause_has_live_override(tail_core, full_context)):
                 return None
             return _evaluate_single_clause_quote_source(
@@ -5979,7 +6034,7 @@ def _evaluate_clause_quote_source(clause, full_context, *, allow_elliptic_ordina
             )
         # Subjectless VP conjunct shares `head_part`'s grammatical subject.
         if _is_inanimate_clause_subject(head_part, full_context):
-            if _clause_cancels_playback(tail_core, full_context, allow_elliptic=tail_elliptic):
+            if _clause_cancels_playback(tail_core, allow_elliptic=tail_elliptic):
                 return None
             head_res = _evaluate_single_clause_quote_source(
                 head_part, full_context, allow_elliptic_ordinal=allow_elliptic_ordinal,
@@ -5994,7 +6049,7 @@ def _evaluate_clause_quote_source(clause, full_context, *, allow_elliptic_ordina
                         allow_elliptic_ordinal=tail_elliptic,
                     )
             return None
-        if (_clause_cancels_playback(tail_core, full_context, allow_elliptic=tail_elliptic)
+        if (_clause_cancels_playback(tail_core, allow_elliptic=tail_elliptic)
                 or _clause_has_live_override(tail_core, full_context)):
             return None
         if sub.group("conj").casefold() == "and" and not _SUBJECT_NEGATION_RE.search(head_part):
@@ -6076,33 +6131,56 @@ def _role_phrases_compatible(role_a_cf, role_b_cf):
 # action. An object or coordinated subject would introduce another candidate.
 _PRONOUN_ANTECEDENT_RE = re.compile(
     rf"^(?P<subject>(?:{_EVIDENCE_WORD_PAT}\s+){{0,5}}{_EVIDENCE_WORD_PAT})\s+"
-    rf"(?:{_POSTURE_VERBS_PAT}|listened|spoke|(?:is|was) (?:here|there))"
+    rf"(?:{_POSTURE_VERBS_PAT}|[a-z]+ed|spoke|(?:is|was) (?:here|there))"
+    r"(?: (?:away|back|forward|aside|up|down))?"
     rf"(?: (?:at|in|on|by) the (?P<place>{_EVIDENCE_WORD_PAT}))?(?: to (?:speak|listen))?$",
     re.I,
 )
 
 
-def _get_pronoun_antecedents(context, pronoun):
-    """Read only named subjects directly continued by this third-person pronoun."""
-    owners = []
-    sentences = _split_evidence_sentences_with_flags(context)
-    for (previous, question), (following, next_question) in zip(sentences, sentences[1:]):
-        if question or next_question or following.partition(" ")[0].casefold() != pronoun:
+_PERSONAL_GESTURE_RE = re.compile(
+    rf"^(?P<subject>(?:{_EVIDENCE_WORD_PAT}\s+){{0,5}}{_EVIDENCE_WORD_PAT})\s+"
+    r"(?:raised|lifted|lowered|nodded|shook|bowed|tipped)\s+"
+    r"(?P<possessive>her|his|their)\s+(?:hands?|arms?|head|cap|hat)$", re.I,
+)
+
+
+def _get_source_pronouns(context, source_np):
+    """Collect pronoun evidence attached to this source's own asserted actions."""
+    evidence = set()
+    sentences = _split_evidence_sentences_with_spans(context)
+    for i, (start, sent, question) in enumerate(sentences):
+        if question:
             continue
-        subject = _PRONOUN_ANTECEDENT_RE.fullmatch(previous)
-        if not subject:
-            continue
-        place = subject["place"]
-        if place and (not _is_evidence_lower_word(place) or _matches_noun_set(place, _HUMAN_ROLE_NOUNS)):
-            continue
-        words = subject["subject"].split()
+        gesture = _PERSONAL_GESTURE_RE.fullmatch(sent)
+        if gesture:
+            subject = gesture["subject"]
+            pronoun = {"her": "she", "his": "he", "their": "they"}[gesture["possessive"].casefold()]
+        else:
+            action = _PRONOUN_ANTECEDENT_RE.fullmatch(sent)
+            if not action or i + 1 == len(sentences):
+                continue
+            next_start, following, next_question = sentences[i + 1]
+            boundary = context[start + len(sent):next_start]
+            if any(mark in boundary for mark in ("\n", "\r", "\u2028", "\u2029")):
+                continue
+            pronoun = following.split()[0].casefold()
+            if next_question or pronoun not in {"he", "she", "they"}:
+                continue
+            place = action["place"]
+            if place and (not _is_evidence_lower_word(place) or _matches_noun_set(place, _HUMAN_ROLE_NOUNS)):
+                continue
+            subject = action["subject"]
+        words = subject.split()
         core = words[1:] if words[0].casefold() in _DISPLAYED_DETERMINERS else words
         role, name = _split_appositive_role_name(core)
-        if (_is_valid_proper_name_words(core)
-                or (name and words[0].casefold() in _DISPLAYED_DETERMINERS
-                    and _classify_role_tokens(role, context) == "live")):
-            owners.append(words)
-    return owners
+        if ((_is_valid_proper_name_words(core)
+             or (name and words[0].casefold() in _DISPLAYED_DETERMINERS
+                 and _classify_role_tokens(role, context) == "live"))
+                and core[0].casefold() not in _SUBJECT_PRONOUNS
+                and _quote_source_matches_tag(source_np, words, context)):
+            evidence.add(pronoun)
+    return evidence
 
 
 def _quote_source_matches_tag(source_np, tag_words, nfc):
@@ -6120,11 +6198,16 @@ def _quote_source_matches_tag(source_np, tag_words, nfc):
     if not tag_core:
         return True
     if len(src_toks) == 1 and src_toks[0].casefold() in (_PERSONAL_PRONOUNS | _TAG_OBJECT_PRONOUNS | {"they"}):
+        if len(tag_core) == 1 and tag_core[0].casefold() in (_PERSONAL_PRONOUNS | {"they"}):
+            subject = src_toks[0].casefold()
+            forms = {"him": "he", "himself": "he", "her": "she", "herself": "she",
+                     "them": "they", "me": "i", "us": "we"}
+            return forms.get(subject, subject) == tag_core[0].casefold()
         return True
     if len(tag_core) == 1 and tag_core[0].casefold() in (_PERSONAL_PRONOUNS | {"they"}):
         pronoun = tag_core[0].casefold()
-        owners = _get_pronoun_antecedents(nfc, pronoun) if pronoun in {"he", "she", "they"} else []
-        return not owners or any(_quote_source_matches_tag(source_np, owner, nfc) for owner in owners)
+        evidence = _get_source_pronouns(nfc, source_np) if pronoun in {"he", "she", "they"} else set()
+        return not evidence or evidence == {pronoun}
     src_cf = tuple(w.casefold() for w in src_toks)
     tag_cf = tuple(w.casefold() for w in tag_core)
     if src_cf == tag_cf:
@@ -6345,8 +6428,13 @@ def _evaluate_sentence_quote_source(sentence, full_context, *, is_question=False
                     f"{subj_prefix} {active_core}", full_context,
                     allow_elliptic_ordinal=allow_elliptic,
                 )
+    while res and res["kind"] == "shutdown" and c_idx > 0:
+        c_idx -= 1
+        head = _evaluate_clause_quote_source(
+            contrast_parts[c_idx], full_context, allow_elliptic_ordinal=_elliptic_allowed(c_idx))
+        res = _apply_playback_transition(head, res, full_context)
     while (res is None and c_idx > 0
-           and not _clause_cancels_playback(active, full_context, allow_elliptic=allow_elliptic)
+           and not _clause_cancels_playback(active, allow_elliptic=allow_elliptic)
            and not _clause_has_live_override(active, full_context)):
         c_idx -= 1
         active = contrast_parts[c_idx]
@@ -6504,7 +6592,13 @@ def _mask_nested_quote_spans(text, *, keep_names=False):
     return "".join(out)
 
 
-def _has_explicit_media_source(context, *, tail=""):
+_DEVICE_LABEL_DESCRIPTION = re.compile(
+    rf"its {_DEVICE_LABEL_NOUN_PAT} (?:reads|is|was) {_QUOTED_NAME_REFERENCE.pattern}", re.I,
+)
+
+
+def _get_sibling_source_kind(context, tail):
+    """Resolve the governing utterance and its compatibility with the following tag."""
     # Preserve terminal interrogative punctuation (`?`/`？`) before splitting sentences.
     nfc = _normalize_evidence_text(context).rstrip(".!:; \t\r\n")
     # This context is a single quoted span. An ornament separates its scenes
@@ -6519,32 +6613,38 @@ def _has_explicit_media_source(context, *, tail=""):
     clauses = _QUOTED_NAME_OPERAND.sub(lambda m: f"“#{m.start()}”", nfc)
     sentences = _split_evidence_sentences_with_flags(clauses)
     if not sentences:
-        return False
+        return None
     # Within the adopted span, the governing upcoming-utterance source or
     # unresolved interrogative persists across unrelated listener, guest, or
     # ambient actions until explicit reassignment, playback cancellation, or
     # a genuine live speech override.
     res = None
-    for idx in range(len(sentences) - 1, -1, -1):
-        sent, is_q = sentences[idx]
+    adjacent = False
+    for idx, (sent, is_q) in enumerate(sentences):
         prev_sent = sentences[idx - 1][0] if idx > 0 else ""
         allow_elliptic = bool(prev_sent and _UPCOMING_QUOTE_HEAD_RE.search(prev_sent))
-        res = _evaluate_sentence_quote_source(sent, nfc, is_question=is_q, prev_sentence=prev_sent)
-        if res is not None:
-            break
-        if not is_q and _clause_has_live_override(sent, nfc):
-            return _live_override_conflicts_with_tag(sent, tail, nfc)
-        if not is_q and _clause_cancels_playback(sent, nfc, allow_elliptic=allow_elliptic):
-            return False
+        event = _evaluate_sentence_quote_source(sent, nfc, is_question=is_q, prev_sentence=prev_sent)
+        if event:
+            res = _apply_playback_transition(res, event, nfc, adjacent=adjacent)
+            adjacent = event["kind"] == "media"
+        elif not is_q and _clause_has_live_override(sent, nfc):
+            res = {"kind": "unresolved"} if _live_override_conflicts_with_tag(sent, tail, nfc) else None
+            adjacent = False
+        elif not is_q and _clause_cancels_playback(sent, allow_elliptic=allow_elliptic):
+            res = None
+            adjacent = False
+        elif not _DEVICE_LABEL_DESCRIPTION.fullmatch(sent):
+            adjacent = False
     if res is None:
-        return False
+        return None
     if res["kind"] in {"media", "unresolved"}:
-        return True
+        return "conflict"
     if res["kind"] == "live" and tail:
         tag_words = _extract_mixed_sibling_tag_subject(tail)
         if tag_words and not _quote_source_matches_tag(res["np"], tag_words, nfc):
-            return True
-    return False
+            return "conflict"
+        return "live"
+    return None
 
 
 def _resolve_named_term_evidence(context, term_tokens):
@@ -7416,6 +7516,7 @@ def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None):
     neg_pairs = [(a.casefold(), b.casefold()) for a, b in (denial_pairs or positive_pairs)]
     equated = False
     just_equated = False
+    named_owner = None
     current_team = next((m["team"].casefold() for sent in reversed(statements)
                          if (m := _ROLE_CURRENT_TEAM_RE.fullmatch(sent))), None)
     active_pair = set()
@@ -7449,6 +7550,11 @@ def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None):
         denial_stmt = denial_body.casefold().removesuffix(" after all")
         denial_stmt = re.sub(r",\s*however,\s*", " ", denial_stmt).removesuffix(" too")
 
+        naming = re.fullmatch(r"(?P<owner>.+?) (?:was|is) (?:now )?named (?P<name>.+)", assertion)
+        if naming and named_owner == naming["owner"] and not foreign:
+            # The same owner's new name supersedes the prior naming assertion.
+            equated = just_equated = False
+            named_owner = None
         matched_positive = False
         for first, second in pos_pairs:
             for left, right in ((first, second), (second, first)):
@@ -7456,10 +7562,12 @@ def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None):
                 if (re.fullmatch(rf"{qa} (?:was|is) (?:(?:also|again|once (?:more|again)) )?{qb}", assertion)
                         or re.fullmatch(rf"{qa} (?:was|is) (?:(?:also|otherwise|now|again) )?known as {qb}", assertion)
                         or re.fullmatch(rf"{qa} (?:was|is) also called {qb}", assertion)
+                        or (naming and naming["owner"] == left and re.fullmatch(qb, naming["name"]))
                         or re.fullmatch(rf"{qa} and {qb} (?:are|were) one and the same person", assertion)
                         or re.match(rf"^{qa},\s*(?:also )?known as {qb},\s*\w", assertion)
                         or re.match(rf"^{qa}\s*\(\s*(?:also )?known as {qb}\s*\)\s*\w", assertion)):
                     equated = not foreign
+                    named_owner = left if naming else None
                     just_equated = equated
                     active_pair = {first, second}
                     focus = active_pair
@@ -7480,7 +7588,7 @@ def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None):
                 )
                 if ((relation and _matches_noun_set(relation["role"].split()[-1], _HUMAN_ROLE_NOUNS))
                         or re.fullmatch(
-                            rf"{qa} (?:was|is)(?: by (?:then|now))?{_ROLE_NEGATION}(?:(?:also )?(?:known as|called) )?{qb}",
+                            rf"{qa} (?:was|is)(?: by (?:then|now))?{_ROLE_NEGATION}(?:(?:also )?(?:known as|called|named) )?{qb}",
                             denial_stmt)
                         or re.fullmatch(
                             rf"{qa} (?:is|was) (?:a (?:different|distinct|separate) person (?:from|to)|distinct from) {qb}",
@@ -7949,10 +8057,14 @@ def _get_display_continuation(match):
         if (trailing[opener] != match["open"] or (prefix and prefix[-1] not in _SENTENCE_END)
                 or not tag or tag[-1] not in _SENTENCE_END
                 or not _has_balanced_inner_quotes(trailing, start, end)
-                or not _is_quote_free_trailing_narration(tag) or not _is_standalone_sibling_tag(tag)):
+                or not _is_quote_free_trailing_narration(tag)):
             return None
         report_end = len(prefix)
-        dialogue = [{"type": "SPOKEN", "text": trailing[start:end]}, {"type": "NARRATOR", "text": tag}]
+        if (_is_standalone_sibling_tag(tag, prefix)
+                and _get_sibling_source_kind(prefix, tag) != "conflict"):
+            dialogue = [{"type": "SPOKEN", "text": trailing[start:end]}, {"type": "NARRATOR", "text": tag}]
+        else:
+            dialogue = None
 
     report = trailing[:report_end]
     titles = list(_DISPLAY_TITLE.finditer(report))
@@ -8009,6 +8121,10 @@ def _match_displayed_object(text):
             or (target_kind == "attentive"
                 and (subject_kind == "strict"
                      or (subject_kind == "polysemous_role" and has_holding_up)))):
+        if dialogue is None:
+            # The display is established, but its reply has no verified speaker.
+            # Falling back to ordinary double quotes would turn the titles into speech.
+            return {"regions": [], "protected": []}
         report_start = match.start("report")
         protected = [(match.start("object_open") - report_start,
                       match.end("object_close") - report_start)]
@@ -8067,7 +8183,7 @@ def _matches_displayed_object_entries(source_text, entries):
 def is_displayed_object_narrator_row(source_text, entry_text):
     """True when `entry_text` is a valid narrator slice containing the displayed object."""
     info = _match_displayed_object(source_text)
-    if not info or not entry_text:
+    if not info or not info["regions"] or not entry_text:
         return False
     report = info["regions"][1]["text"]
     pos = report.find(entry_text)
@@ -8122,7 +8238,7 @@ def _is_valid_tag_post_verb(after_verb):
                 and word_cf.endswith(("ly", "ing"))))
 
 
-def _is_standalone_sibling_tag(tail, context=""):
+def _is_standalone_sibling_tag(tail, context):
     """An independently asserted subject and speech verb ending the sentence."""
     verb = _SIBLING_TAG_VERB_RE.search(tail)
     if not verb or tail[verb.end():].strip() not in _SENTENCE_END:
