@@ -10030,11 +10030,8 @@
                             `<div class="tp tp-dither tp-sm tp-indeterminate" style="width: 100px;"><span class="tp-label" role="status" aria-label="${escapeHtml(t('core.editor.generating-aria', 'Generating audio'))}">${escapeHtml(t('core.editor.generating', 'Generating…'))}</span></div>` :
                             `<button class="btn btn-sm ${chunk.status === 'error' ? 'btn-outline-danger' : 'btn-primary'}" onclick="generateChunk(${chunk.id})"><i class="fas fa-play"></i> ${chunk.status === 'error' ? uiMessageMarkup('core.editor.retry-line', 'Retry') : uiMessageMarkup('core.editor.generate-short', 'Gen')}</button>`;
 
-                        const failedMarkup = (typeof getFailedChunkEntries === 'function' && typeof chunkEditKey === 'function'
-                            && getFailedChunkEntries(chunkEditKey(chunk.uid, snapshot.book_token)).length > 0) ? ' text-danger' : '';
-
                         return `
-                            <tr data-id="${chunk.id}" data-uid="${escapeHtml(chunk.uid)}" data-book-token="${escapeHtml(snapshot.book_token)}" data-render-state="${window.getChunkRowState?.(chunk) || 'pending'}" class="chunk-row${failedMarkup}">
+                            <tr data-id="${chunk.id}" data-uid="${escapeHtml(chunk.uid)}" data-book-token="${escapeHtml(snapshot.book_token)}" data-render-state="${window.getChunkRowState?.(chunk) || 'pending'}" class="chunk-row">
                                 <td class="text-center align-middle" style="white-space:nowrap;">
                                     <button type="button" class="chunk-action-btn" onclick="selectEditorReviewLineById(${chunk.id})" title="${escapeHtml(t('core.editor.inspect-line', 'Inspect line {line}', {line: chunk.id + 1}))}" aria-label="${escapeHtml(t('core.editor.inspect-line', 'Inspect line {line}', {line: chunk.id + 1}))}"><i class="fas fa-magnifying-glass"></i></button><button class="chunk-action-btn chunk-toggle-btn" onclick="toggleChunkExpand(this)" title="${escapeHtml(t('core.editor.expand', 'Expand/collapse'))}"><i class="fas fa-chevron-down"></i></button><button class="chunk-action-btn" onclick="insertChunkAfter(${chunk.id})" title="${escapeHtml(t('core.editor.insert-line', 'Insert line below'))}"><i class="fas fa-plus"></i></button><button class="chunk-action-btn" onclick="deleteChunk(${chunk.id})" title="${escapeHtml(t('core.editor.delete-line', 'Delete line'))}"><i class="fas fa-trash" style="color:#dc3545;"></i></button><button class="chunk-action-btn" onclick="voiceChangesHere(${chunk.id})" title="${escapeHtml(t('core.editor.voice-change', 'Voice changes here: from this line on, this character sounds different (time skip, older)'))}"><i class="fas fa-user-clock"></i></button>${document.getElementById('reproducible-takes')?.checked === true ? `<button class="chunk-action-btn" onclick="differentTake(${chunk.id})" title="${escapeHtml(t('core.editor.different-take', 'Different take: render this line again with a new seed'))}"><i class="fas fa-dice"></i></button>` : ''}
                                 </td>
@@ -10067,19 +10064,35 @@
                     const stageReplacement = mounted.some(row => row.dataset?.uid) && chunks.length > renderBatchSize;
                     const fragment = stageReplacement ? document.createDocumentFragment() : null;
                     const range = stageReplacement ? document.createRange() : null;
+                    // A save can fail while the detached rows yield. Paint newly
+                    // published rows from the failures that still belong to them.
+                    const syncPublishedFailures = (start, end) => {
+                        if (typeof failedChunkEdits === 'undefined' || !failedChunkEdits.size) { return; }
+                        for (let i = start; i < end; i++) {
+                            const row = tbody.children[i];
+                            const key = chunkEditKey(row.dataset.uid, row.dataset.bookToken);
+                            if (failedChunkEdits.has(key)) { syncChunkRowFailureMarker(row, key); }
+                        }
+                    };
                     if (range) { range.selectNodeContents(tbody); }
                     else { tbody.innerHTML = ''; }
                     for (let offset = 0; offset < chunks.length; offset += renderBatchSize) {
                         const html = chunks.slice(offset, offset + renderBatchSize).map(renderChunk).join('');
                         if (fragment) { fragment.append(range.createContextualFragment(html)); }
-                        else { tbody.insertAdjacentHTML('beforeend', html); }
+                        else {
+                            tbody.insertAdjacentHTML('beforeend', html);
+                            syncPublishedFailures(offset, Math.min(offset + renderBatchSize, chunks.length));
+                        }
                         if (offset + renderBatchSize < chunks.length) {
                             await yieldRender();
                             if (!isCurrentBook(snapshot.book_token)) { return cachedChunks; }
                             if (!isCurrentRead()) { return null; }
                         }
                     }
-                    if (fragment) { tbody.replaceChildren(fragment); }
+                    if (fragment) {
+                        tbody.replaceChildren(fragment);
+                        syncPublishedFailures(0, chunks.length);
+                    }
                     cacheChunkSnapshot(chunks, refreshBook, snapshot);
                     tbody.inert = false;
                     for (const chunk of chunks) {

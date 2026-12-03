@@ -526,14 +526,52 @@ for(const change of ['none','uid','book']){
 
     def test_outstanding_field_failure_marks_the_row_through_full_redraw(self):
         self.run_js(r'''
-run('var failedChunkEdits=new Map();');
-run(source.slice(source.indexOf('function chunkEditKey('),source.indexOf('window.getEditorFailedEditsSummary =')));
-run("failedChunkEdits.set(chunkEditKey('row-1','fixture-token'),{failures:new Map([['text',{error:new Error('bad'),fields:['text'],order:1}]]),error:new Error('bad'),field:'text',id:0});");
-ctx.API.get=async()=>[chunk(1,'pending')];
+run(source.slice(source.indexOf('const pendingChunkEdits ='), source.indexOf('async function flushChunkEdits()')));
+const rows = Array.from({length: 45}, (_, i) => chunk(i));
+function parseRows(html) {
+    body.innerHTML = html;
+    const tags = [...html.matchAll(/<tr [^>]+class="([^"]*)">/g)];
+    for (const [i, row] of body.children.entries()) {
+        const names = new Set(tags[i][1].split(' '));
+        row.classList = {contains: name => names.has(name), add: name => names.add(name), remove: name => names.delete(name)};
+    }
+}
+body.insertAdjacentHTML = (_, html) => {
+    const existing = body.children.filter(row => row.dataset);
+    parseRows(body.innerHTML + html);
+    body.children.splice(0, existing.length, ...existing);
+};
+ctx.document.createDocumentFragment = () => ({parts: [], append(value) { this.parts.push(value); }});
+ctx.document.createRange = () => ({selectNodeContents() {}, createContextualFragment: html => html});
+body.replaceChildren = fragment => parseRows(fragment.parts.join(''));
+const fail = (uid, token) => ctx.setFailedChunkEdits(ctx.chunkEditKey(uid, token), 0, uid, token, ['text'], Error('refused'), 1);
+const marked = i => body.children[i].classList.contains('text-danger');
+fail('row-0', 'fixture-token');
+fail('row-42', 'fixture-token');
+ctx.API.get = async () => rows;
+ctx.scheduler = {yield: turn};
 await ctx.loadChunks(true);
-assert.match(body.innerHTML,/class="chunk-row text-danger"/,body.innerHTML);
-assert.match(body.innerHTML,/data-uid="row-1"/);
-assert.strictEqual(run('failedChunkEdits.size'),1);
+assert(marked(0), 'initial live batch reflects its outstanding failure');
+assert(marked(42), 'later live batch reflects its outstanding failure');
+const previous = body.children[0];
+const held = deferred(), resume = deferred();
+ctx.scheduler.yield = async () => { held.resolve(); await resume.promise; };
+const refresh = ctx.loadChunks(true);
+await held.promise;
+assert.strictEqual(body.children[0], previous);
+ctx.clearFailedChunkEdits(ctx.chunkEditKey('row-0', 'fixture-token'), ['text'], 2);
+fail('row-0', 'other-book');
+fail('row-1', 'fixture-token');
+resume.resolve();
+await refresh;
+assert.notStrictEqual(body.children[0], previous);
+assert(!marked(0), 'cleared failure and foreign book with same UID');
+assert(marked(1), 'new same-book failure in the already parsed batch');
+assert(!marked(2), 'unrelated row');
+assert(marked(42), 'an outstanding failure survives the full redraw');
+assert.strictEqual(ctx.getFailedChunkEntries(ctx.chunkEditKey('row-42', 'fixture-token')).length, 1);
+await ctx.loadChunks();
+assert(!marked(0) && marked(1), 'idle delta retains the published markers');
 ''')
 
     def test_deleted_uid_no_longer_blocks_the_book_render_barrier(self):
