@@ -2568,6 +2568,58 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         for convention in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
             self._check_device_and_role_readings(cases, *convention)
 
+    def test_moved_rivals_and_immediate_demonstratives(self):
+        source = "The next question comes from the red gallery loudspeaker."
+        stopped = "The red gallery loudspeaker was muted. "
+        moved = "The crew carried that same red loudspeaker from the gallery into the vestibule. "
+        rival = "A second blue loudspeaker stayed in the gallery. "
+        rival_moved = "The crew carried the blue loudspeaker from the gallery into the vestibule. "
+        rival_here = "A second blue loudspeaker stayed in the vestibule. "
+        unattributed = "The crew carried the loudspeaker from the gallery into the vestibule. "
+        cases = []
+        for prefix, action, allowed in (
+            # A rival moved by its own description shares the new room in either order.
+            (moved + rival + rival_moved, "The loudspeaker in the vestibule was muted.", False),
+            (rival + rival_moved + moved, "The loudspeaker in the vestibule was muted.", False),
+            (moved + rival + rival_moved, "The red loudspeaker in the vestibule was muted.", True),
+            (moved + rival + rival_moved, "The blue loudspeaker in the vestibule was muted.", False),
+            (moved + rival, "The loudspeaker in the vestibule was muted.", True),
+            (rival + rival_moved, "The loudspeaker in the gallery was muted.", True),
+            (rival + rival_moved, "The loudspeaker in the vestibule was muted.", False),
+            # Moving back returns that device, and only that device, to its room.
+            (moved + rival + rival_moved
+             + "The crew carried the blue loudspeaker from the vestibule back into the gallery. ",
+             "The loudspeaker in the vestibule was muted.", True),
+            (moved + rival + rival_moved
+             + "The crew carried the red loudspeaker from the vestibule back into the gallery. ",
+             "The loudspeaker in the vestibule was muted.", False),
+            # "A second" designates the rival; the bound device is the first.
+            (moved + "A second red loudspeaker stayed in the vestibule. "
+             + "The first loudspeaker was carried into the attic. ", "The loudspeaker in the attic was muted.", True),
+            (moved + "A second red loudspeaker stayed in the vestibule. "
+             + "The second loudspeaker was carried into the attic. ", "The loudspeaker in the attic was muted.", False),
+            # A move that does not say which device moved leaves both rooms unknown.
+            (rival + unattributed, "The loudspeaker in the gallery was muted.", False),
+            (rival + unattributed, "The loudspeaker in the vestibule was muted.", False),
+            (rival + unattributed, "The red loudspeaker was muted.", True),
+            # "That loudspeaker" right after a mention takes the antecedent "it" would.
+            (stopped + moved + rival_here,
+             "The blue loudspeaker in the vestibule crackled. That loudspeaker resumed playing.", True),
+            (stopped + moved + rival_here,
+             "The red loudspeaker in the vestibule crackled. That loudspeaker resumed playing.", False),
+            (stopped + moved + rival_here,
+             "The blue loudspeaker in the vestibule crackled. That red loudspeaker resumed playing.", False),
+            (stopped + moved + rival_here, "Iona waited. That loudspeaker resumed playing.", False),
+            (stopped + moved + rival_here,
+             "The vestibule television flickered. That loudspeaker resumed playing.", False),
+            (stopped + moved, "The vestibule television flickered. That television resumed playing.", True),
+            (stopped + moved + rival + rival_moved, "The loudspeaker in the vestibule started playing again.", False),
+            (stopped + rival + rival_moved, "The loudspeaker in the vestibule started playing again.", True),
+        ):
+            cases.append((source, prefix + action, "Iona asked.", allowed))
+        for convention in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            self._check_device_and_role_readings(cases, *convention)
+
     def test_delivery_with_an_independent_or_shared_auxiliary(self):
         cases = []
         for predicate, allowed in (

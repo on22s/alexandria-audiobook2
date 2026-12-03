@@ -8792,6 +8792,7 @@
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_mixed_sibling_and_clipped_paragraph_admission"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_mixed_sibling_depicted_origin_fronted_while_and_live_adverb"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_moved_device_origin_and_pronoun_ownership"
+    , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_moved_rivals_and_immediate_demonstratives"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_named_source_arguments_and_role_identity"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_naming_predicate_scope_device_owners_slots_adjuncts_and_team_membership"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_narration_quotation_in_a_double_quoted_book_is_unchanged"
