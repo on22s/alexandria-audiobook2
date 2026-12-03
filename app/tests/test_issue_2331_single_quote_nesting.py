@@ -2373,6 +2373,53 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
             self._check_device_and_role_readings(cases, outer, close, sibling, end)
 
+    def test_withdrawn_intent_competing_pronouns_and_device_antecedents(self):
+        # #2620: an intention to speak can be withdrawn; a nearby pronoun cannot
+        # rebind against an explicit antecedent; a human-only action keeps a
+        # device antecedent while another device breaks it; a restart restores.
+        actor = "The radio repeats “wait”. The porter Vera waited. "
+        media = "The next question comes from the radio."
+        cases = []
+        for action, allowed in (
+            ("Vera stepped forward to speak.", True),
+            ("Vera stepped forward to speak. The crowd fell silent.", True),
+            ("Vera stayed silent at first. Vera stepped forward to speak.", True),
+            ("Vera stepped forward to speak. Vera asked her own question.", True),
+            ("Vera stepped forward to speak and asked her own question.", True),
+            ("Vera stepped forward to speak. Vera changed her mind and remained silent.", False),
+            ("Vera stepped forward to speak but then decided to stay silent.", False),
+            ("Vera stepped forward to speak. She said nothing.", False),
+            ("Vera stepped forward to speak, then held her tongue.", False),
+            ("Vera looked away. The porter muted it.", True),
+            ("Vera nodded. Ira coughed. Vera switched it off.", True),
+            ("The television flickered. Vera muted it.", False),
+            ("The television flickered and Vera muted it.", False),
+            ("Vera muted the radio. The radio resumed playing.", False),
+            ("Vera muted the radio. A moment later it came back on.", False),
+            ("Vera muted the radio. Ira switched it back on.", False),
+            ("The radio’s finally been silenced.", True),
+            ("The radio had quietly been switched off.", True),
+            ("The radio was nearly silenced.", False),
+            ("The radio hasn’t been silenced.", False),
+        ):
+            cases.append((actor, media + " " + action, "Vera asked.", allowed))
+        live = "The next question comes from Vera."
+        for first, second, tail, allowed in (
+            ("Ira stood by the door. He was the only man in the room.",
+             "Vera entered. He greeted her at the door. " + live, "she asked.", True),
+            ("Ira stood by the door. He was the only man in the room.",
+             "Vera entered. He greeted her at the door. " + live, "he asked.", False),
+            ("Ira stood by the door. He was the only man in the room.",
+             "Vera entered. She greeted him at the door. " + live, "he asked.", False),
+            ("Ira stood by the door. He stamped his feet.",
+             "Vera was the only woman in the room. " + live, "he asked.", False),
+            ("Ira stood by the door. He stamped his feet.",
+             "Vera was the only woman in the room. " + live, "she asked.", True),
+        ):
+            cases.append((first, second, tail, allowed))
+        for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            self._check_device_and_role_readings(cases, outer, close, sibling, end)
+
     def test_naming_predicate_scope_device_owners_slots_adjuncts_and_team_membership(self):
         actor = "The porter Vera waited. "
         media = "The next question comes from the radio."
@@ -2840,20 +2887,26 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             second = {"type": "SPOKEN", "text": "Put it down!"}
             tag = {"type": "NARRATOR", "text": "the juror said."}
             titles = title + " " + catalogue
-            for subject, correction, allowed in (
+            for subject, correction, allowed, *speaker in (
                 ("juror", "", True), ("loudspeaker", "", False),
                 ("juror", "The juror is not named “Wren”. ", False),
                 ("juror", "The juror is now named “Finch”. ", False),
                 ("juror", "The clerk is now named “Finch”. ", True),
+                ("juror", "The juror was then named “Finch” instead. ", False),
+                ("juror", "The juror was then named “Finch” instead. ", True, "Finch"),
+                ("juror", "The juror was later renamed “Finch”. ", True, "Finch"),
+                ("juror", "The bailiff was then named “Finch” instead. ", True),
+                ("juror", "She was then named “Finch”. ", False),
             ):
+                name = speaker[0] if speaker else "Wren"
                 interlude = f"The {subject} was named “Wren”. {correction}The next question comes from the {subject}."
-                ending = f"{outer}Put it down!{close} Wren asked."
+                ending = f"{outer}Put it down!{close} {name} asked."
                 source = f"{opening}{titles} {interlude} {ending}"
                 merged = [{"type": "NARRATOR", "text": f"{report} {titles} {interlude}"}]
                 split = [narrator, {"type": "NARRATOR", "text": titles},
                          {"type": "NARRATOR", "text": interlude}]
                 for layout in (merged, split):
-                    rows = [yes, *layout, second, {"type": "NARRATOR", "text": "Wren asked."}]
+                    rows = [yes, *layout, second, {"type": "NARRATOR", "text": f"{name} asked."}]
                     self.assertEqual(allowed, validate_segment_quality(source, rows)["passed"])
                 if not allowed:
                     self.assertTrue(analyze_outer_quote_regions(source)["unresolved_single_boundary"])

@@ -8820,6 +8820,7 @@
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_unanadopted_span_does_not_whitelist_a_double_quoted_chunk"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_unresolved_mixed_sibling_refuses_its_own_split"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_unresolved_nested_single_quote_abstains_from_adoption"
+    , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_withdrawn_intent_competing_pronouns_and_device_antecedents"
   ]
   , "test_issue_2397_mark_entries_none_text": [
     "tests.test_issue_2397_mark_entries_none_text.MarkEntriesNoneTextTest.test_apply_dialogue_map_does_not_locate_none_text_as_narration"
