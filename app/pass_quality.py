@@ -4826,7 +4826,7 @@ _NAMING_CONTRAST_BREAK_RE = re.compile(
 )
 _NONCOMPLETION_VERB_PAT = rf"(?:{_INTENTION_VERB_PAT}|fail(?:ed|s|ing)?)"
 _DIRECT_NONASSERTED_CAUSATIVE_RE = re.compile(
-    rf"(?:\b{_NONCOMPLETION_VERB_PAT}\s+to|\b{_MODAL_FUTURE_PAT}|\b(?:not|never)|n['’]t)"
+    rf"(?:\b{_NONCOMPLETION_VERB_PAT}\s+(?:not\s+)?to|\b{_MODAL_FUTURE_PAT}|\b(?:not|never)|n['’]t)"
     rf"(?:\s+(?:not|never|already|soon|later|eventually|probably|likely|still|also|now|then|"
     rf"officially|formally|have|had))*\s+{_CAUSATIVE_VERB_PAT}\s*$", re.I,
 )
