@@ -6566,6 +6566,7 @@
 
                                 <!-- Clone Options -->
                                 <div class="clone-opts" style="display: ${voiceType === 'clone' ? 'block' : 'none'}">
+                                    <div class="form-text">${uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.')}</div>
                                     <div class="row g-2 mb-2 align-items-center">
                                         <div class="col">
                                             <select class="form-select designed-voice-select" aria-label="${escapeHtml(t('voice.card.clone-reference-aria', 'Reference voice for {name}', {name: label}))}" onchange="onDesignedVoiceSelect(this)">
@@ -6781,6 +6782,9 @@
                 throw obsoleteVoiceLoadError(t('safety.voice.load_superseded', 'A newer voice load superseded this refresh; existing edits were preserved.'));
             }
             _voiceSaveSnapshot = snapshot;
+            if (snapshotAtReadStart && snapshot.revision !== revisionAtReadStart) {
+                window.refreshEditorForVoiceChange?.();
+            }
             const voices = snapshot.voices;
             // Cache simple names for alias dropdowns
             window._voicesNames = voices.map(v => v.name);
@@ -7307,6 +7311,7 @@
                 // point at this NEW revision, defeating the
                 // loader's stale-row detection.
                 _voiceSaveSnapshot = { ..._voiceSaveSnapshot, revision: result.revision };
+                window.refreshEditorForVoiceChange?.();
                 if (isLatest()) { showToast(t('voice.narrator.saved', 'Narrator strategy saved.'), 'success'); }
             })();
             window._narratorStrategySave = saving;
@@ -9063,6 +9068,7 @@
                     throw new Error(t('safety.voice.save_unconfirmed', 'The voice save could not be confirmed. Your edits were retained.'));
                 }
                 _voiceSaveSnapshot = { ..._voiceSaveSnapshot, revision: result.revision };
+                window.refreshEditorForVoiceChange?.();
                 if (draft.recovered) { removeVoiceDraftRecord(draft.recovered); }
                 if (_voiceDraftRecord?.generation === draft.draft_generation) {
                     removeVoiceDraftRecord(_voiceDraftRecord);
@@ -9467,6 +9473,7 @@
         function updateChunkRow(chunk) {
             const tr = document.querySelector(`tr[data-id="${chunk.id}"]`);
             if (!tr) { return false; }
+            renderChunkDeliveryNote(tr, chunk);
 
             const statusColor = chunk.status === 'done' ? 'success' :
                               chunk.status === 'generating' ? 'warning' :
@@ -9571,6 +9578,23 @@
                 }
             }
             return true;
+        }
+
+        function renderChunkDeliveryNote(row, chunk) {
+            const note = row.querySelector('.chunk-delivery-note');
+            if (!note) { return; }
+            const show = chunk?.clone_ignores_delivery === true && row.dataset.uid === chunk.uid
+                && row.dataset.bookToken === chunkSnapshotBookToken
+                && row.querySelector('select').value === (chunk.speaker || '').trim();
+            if (show !== note.hasChildNodes()) {
+                note.innerHTML = show ? uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.') : '';
+                const field = row.querySelector('.chunk-instruct');
+                const descriptions = new Set((field.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
+                if (show) { descriptions.add(note.id); }
+                else { descriptions.delete(note.id); }
+                if (descriptions.size) { field.setAttribute('aria-describedby', [...descriptions].join(' ')); }
+                else { field.removeAttribute('aria-describedby'); }
+            }
         }
 
         function ensureChunkRefresh(forceFullRedraw = false) {
@@ -9899,6 +9923,7 @@
                 chunks.forEach((chunk, i) => {
                     const cached = cachedChunks[i];
                     if (!cached || cached.status !== chunk.status || getChunkAudioIdentity(cached) !== getChunkAudioIdentity(chunk)
+                            || cached.clone_ignores_delivery !== chunk.clone_ignores_delivery
                             || _driftKey(cached.drift) !== _driftKey(chunk.drift)) {
                         updateChunkRow(chunk);
                     }
@@ -9971,7 +9996,8 @@
                                 <td>${buildSpeakerSelect(chunk)}</td>
                                 <td><label class="visually-hidden" for="chunk-text-${chunk.id}">${escapeHtml(t('core.editor.text-line', 'Text for line {line}', {line: chunk.id + 1}))}</label><textarea id="chunk-text-${chunk.id}" class="form-control form-control-sm chunk-text" rows="2" onchange="updateChunk(${chunk.id}, 'text', this.value)">${escapeHtml(chunk.text)}</textarea></td>
                                 <td>
-                                    <label class="visually-hidden" for="chunk-instruct-${chunk.id}">${escapeHtml(t('core.editor.delivery-line', 'Delivery instruction for line {line}', {line: chunk.id + 1}))}</label><textarea id="chunk-instruct-${chunk.id}" class="form-control form-control-sm chunk-instruct" rows="2" onchange="updateChunk(${chunk.id}, 'instruct', this.value)" title="${escapeHtml(t('core.editor.delivery-title', 'Delivery instruction (3-8 words)'))}">${escapeHtml(chunk.instruct || '')}</textarea>
+                                    <label class="visually-hidden" for="chunk-instruct-${chunk.id}">${escapeHtml(t('core.editor.delivery-line', 'Delivery instruction for line {line}', {line: chunk.id + 1}))}</label><textarea id="chunk-instruct-${chunk.id}" class="form-control form-control-sm chunk-instruct" rows="2"${chunk.clone_ignores_delivery === true ? ` aria-describedby="chunk-delivery-note-${chunk.id}"` : ''} onchange="updateChunk(${chunk.id}, 'instruct', this.value)" title="${escapeHtml(t('core.editor.delivery-title', 'Delivery instruction (3-8 words)'))}">${escapeHtml(chunk.instruct || '')}</textarea>
+                                    <small class="chunk-delivery-note text-muted" id="chunk-delivery-note-${chunk.id}">${chunk.clone_ignores_delivery === true ? uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.') : ''}</small>
                                     <div class="chunk-pause-row d-none mt-1 align-items-center gap-1">
                                         <small class="text-muted text-nowrap">${escapeHtml(t('core.editor.pause-after', 'Pause after (ms):'))}</small>
                                         <label class="visually-hidden" for="chunk-pause-after-${chunk.id}">${escapeHtml(t('core.editor.pause-line', 'Pause after line {line} (milliseconds)', {line: chunk.id + 1}))}</label>
@@ -10022,6 +10048,7 @@
                                     field.appendChild(option);
                                 }
                                 field.value = saved.value;
+                                if (saved.selector === 'select') { renderChunkDeliveryNote(row, chunk); }
                             }
                             if (saved.focused) {
                                 field.focus({preventScroll: true});
@@ -10699,6 +10726,9 @@
             const previous = pendingChunkEdits.get(key);
             const captured = JSON.parse(JSON.stringify(data));
             const fields = Object.keys(captured);
+            if (fields.includes('speaker')) {
+                renderChunkDeliveryNote(row, cachedChunks.find(chunk => chunk.uid === uid));
+            }
             chunkEditsRevision++;
             const order = ++chunkEditOrder;
             let intents = queuedChunkEdits.get(key);
@@ -10711,9 +10741,16 @@
                 try {
                     const saved = await API.post(`/api/chunks/${id}?${query}`, captured);
                     if (!isCurrentChunkEditRow(id, uid, bookToken)) { return; }
+                    if (fields.includes('speaker')) {
+                        // An in-flight poll may already have read the previous speaker.
+                        chunkRefreshAgain = true;
+                    }
                     cachedChunks = cachedChunks.map(chunk => {
                         if (chunk.id !== id || chunk.uid !== uid) { return chunk; }
                         const next = {...chunk, ...captured};
+                        if (fields.includes('speaker')) {
+                            next.clone_ignores_delivery = saved?.clone_ignores_delivery === true;
+                        }
                         if (saved && typeof saved === 'object') {
                             // Only the confirmed reply may change cached state.
                             // Queued field drafts stay in the DOM until their own

@@ -3712,6 +3712,7 @@
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_batch_completion_uses_starting_book_and_row_uids"
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_book_switch_during_yield_stops_old_row_publication"
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_cancel_reconciles_optimistic_rows_without_forcing_redraw_or_losing_controls"
+    , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_clone_delivery_marker_full_delta_and_playing_rows"
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_compact_deltas_keep_existing_rows_and_forced_refresh_gets_full_snapshot"
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_deleted_uid_no_longer_blocks_the_book_render_barrier"
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_duplicate_delta_ids_refuse_before_replacing_cached_rows_and_recover_full"
@@ -3730,6 +3731,7 @@
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_reused_id_with_changed_uid_refuses_delta_and_preserves_old_identity"
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_same_length_replacements_reorders_and_playback_restore_correct_rows"
     , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_saved_local_edit_refetches_server_normalization_when_revision_is_unchanged"
+    , "tests.test_chunk_refresh_js.ChunkRefreshJsTests.test_speaker_save_during_poll_rechecks_the_new_voice"
   ]
   , "test_chunk_sentence_boundaries": [
     "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_a_single_overlong_sentence_still_uses_the_bounded_fallback"
@@ -5920,9 +5922,13 @@
   , "test_editor_poll_delta": [
     "tests.test_editor_poll_delta.EditorPollDeltaTests.test_atomic_journal_take_selection_resynchronizes_authored_controls"
     , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_book_content_uid_deletion_and_eviction_force_full_resynchronization"
+    , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_delivery_marker_uses_the_rendered_root_at_the_line"
+    , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_fixed_cast_poll_resolves_each_script_spelling_once"
     , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_invalid_persisted_ids_are_consistently_refused_without_losing_progress_or_audio"
     , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_native_journal_changes_invalidate_revision_without_snapshot_rewrite"
+    , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_persona_preview_success_is_clone_and_failed_preview_remains_design"
     , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_unchanged_poll_and_one_changed_row_do_not_transfer_book_text"
+    , "tests.test_editor_poll_delta.EditorPollDeltaTests.test_voice_only_delta_and_speaker_edits_preserve_saved_delivery"
   ]
   , "test_editor_render_barrier": [
     "tests.test_editor_render_barrier.EditorRenderBarrierTests.test_batch_and_single_render_refuse_book_change_during_pending_edits_or_refresh"
@@ -5967,6 +5973,8 @@
   ]
   , "test_editor_review_js": [
     "tests.test_editor_review_js.EditorReviewJsTests.test_all_lines_view_exposes_unrendered_and_no_candidate_without_fabricated_findings"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_clone_note_follows_selected_row_and_confirmed_speaker_without_replacing_delivery"
+    , "tests.test_editor_review_js.EditorReviewJsTests.test_editor_reloads_when_a_voice_write_finishes_after_navigation"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_editor_shortcuts_leave_focused_controls_and_plain_keys_alone"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_filters_counts_text_injection_and_inspector_use_saved_facts"
     , "tests.test_editor_review_js.EditorReviewJsTests.test_first_recheck_without_current_digest_installs_evidence_and_refreshes"

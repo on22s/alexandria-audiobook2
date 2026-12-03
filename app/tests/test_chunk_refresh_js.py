@@ -39,6 +39,44 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
 
 
 class ChunkRefreshJsTests(unittest.TestCase):
+    def test_clone_delivery_marker_full_delta_and_playing_rows(self):
+        self.run_js(r'''
+const start = source.indexOf('function updateChunkRow(chunk)');
+run(source.slice(start, source.indexOf('function ensureChunkRefresh(', start)));
+ctx.applyDriftFilter = () => {};
+const saved = {...chunk(0), instruct: 'A steady cadence.'};
+let snapshot = [{...saved, clone_ignores_delivery: true}, {...chunk(1), instruct: 'Gently.'}];
+ctx.API.get = async () => snapshot;
+await ctx.loadChunks(true);
+const rows = body.innerHTML.match(/<tr data-id="[\s\S]*?<\/tr>/g);
+const noteMarkup = row => row.match(/<small class="chunk-delivery-note[^>]*>([\s\S]*?)<\/small>/)[1];
+const noteText = 'Clone voices ignore per-line delivery instructions.';
+assert(noteMarkup(rows[0]).includes(noteText));
+assert.equal(noteMarkup(rows[1]), '');
+assert(!rows[1].includes('aria-describedby="chunk-delivery-note-1"'));
+assert.match(rows[0], /<textarea id="chunk-instruct-0"[^>]*aria-describedby="chunk-delivery-note-0"[^>]*>A steady cadence\.<\/textarea>/);
+assert(!rows[0].match(/<textarea id="chunk-instruct-0"[^>]*(?:disabled|readonly)/));
+
+const row = body.children[0], draft = element('chunk-instruct-0'), speaker = {value: saved.speaker};
+draft.value = 'Unsaved delivery';
+draft.setAttribute('aria-describedby', 'chunk-delivery-note-0 help-popup');
+const note = {id: 'chunk-delivery-note-0', innerHTML: noteMarkup(rows[0]), hasChildNodes() { return !!this.innerHTML; }};
+row.querySelector = selector => ({'.chunk-delivery-note': note, '.chunk-instruct': draft, 'select': speaker}[selector] || null);
+ctx.document.querySelector = selector => selector.includes('data-id="0"') ? row : null;
+const previousDraws = draws;
+snapshot = {full: false, revision: 'v2', total: 2, changed_ids: [0], chunks: [saved]};
+await ctx.loadChunks();
+assert.equal(note.innerHTML, '');
+assert.equal(draft.getAttribute('aria-describedby'), 'help-popup');
+playing = true;
+snapshot = {...snapshot, revision: 'v3', chunks: [{...saved, clone_ignores_delivery: true}]};
+await ctx.loadChunks();
+assert(note.innerHTML.includes(noteText));
+assert.equal(draft.getAttribute('aria-describedby'), 'help-popup chunk-delivery-note-0');
+assert.equal(draft.value, 'Unsaved delivery');
+assert.equal(draws, previousDraws);
+''')
+
     def test_large_snapshot_yields_and_preserves_exact_all_row_scope(self):
         self.run_js(r'''
 const batches=[];ctx.scheduler={yield:async()=>{assert.strictEqual(body.inert,true);assert.strictEqual(body.getAttribute('aria-busy'),'true');batches.push(ids().length);await turn();}};
@@ -91,6 +129,34 @@ ctx.API.get=async()=>snapshot;await ctx.loadChunks(true);assert.equal(progress.a
 snapshot=[chunk(0,'done'),chunk(1,'done'),chunk(2)];await ctx.loadChunks();assert.equal(progress.ariaValueNow,'67');
 playing=true;snapshot=snapshot.map(row=>({...row,status:'done'}));await ctx.loadChunks();assert.equal(progress.ariaValueNow,'100');
 playing=false;snapshot=[];await ctx.loadChunks();assert.equal(progress.ariaValueNow,'0');assert.equal(progress.style.width,'0%');assert.equal(progress.innerText,'Rendered 0 of 0 lines');
+''')
+
+    def test_speaker_save_during_poll_rechecks_the_new_voice(self):
+        self.run_js(r'''
+const helper = source.indexOf('function renderChunkDeliveryNote(');
+run(source.slice(helper, source.indexOf('function ensureChunkRefresh(', helper)));
+run(source.slice(source.indexOf('const pendingChunkEdits ='), source.indexOf('async function flushChunkEdits()')));
+const before = {...chunk(0), speaker: 'Ana', instruct: 'Softly.', clone_ignores_delivery: true};
+const after = {...chunk(0), speaker: 'Ben', instruct: 'Softly.'};
+ctx.API.get = async () => [before];
+await ctx.ensureChunkRefresh();
+const row = body.children[0];
+row.querySelector = () => null;
+row.classList = {add(){}, remove(){}};
+ctx.document.querySelector = () => row;
+const held = deferred(); let reads = 0;
+ctx.API.get = async () => ++reads === 1 ? held.promise
+    : {revision:'after-save', full:true, total:1, changed_ids:[0], chunks:[after]};
+ctx.API.post = async () => ({...after, clone_ignores_delivery: false});
+const polling = ctx.ensureChunkRefresh(true);
+await turn();
+await ctx.applyChunkEdits(0, {speaker: 'Ben'});
+held.resolve([before]);
+await polling;
+assert.equal(reads, 2);
+assert.equal(run('cachedChunks[0].speaker'), 'Ben');
+assert(!body.innerHTML.includes('Clone voices ignore per-line delivery instructions.'));
+assert(body.innerHTML.includes('Softly.'));
 ''')
 
     def test_cancel_reconciles_optimistic_rows_without_forcing_redraw_or_losing_controls(self):
@@ -267,6 +333,7 @@ for(const m of value.matchAll(/<tr data-id="(\d+)"[\s\S]*?<\/tr>/g)){
 }}});
 const c={URLSearchParams,window:null,document,currentBookFilename:'book-A',API:{get:async()=>data,post:async url=>{const q=new URL(url,'http://fixture').searchParams;assert.strictEqual(q.get('expected_uid'),'first');assert.strictEqual(q.get('expected_book_token'),'book-token');return{};}},invalidateEditorIntegrity(){},refreshEditorIntegrity:async()=>{},refreshRuntimeEstimate:async()=>{},Date,escapeHtml:String,buildSpeakerSelect:()=>'<select></select>',_driftBadge:()=>'',_driftKey:()=>'',isAudioPlaying:()=>false,updateChunkRow(){},setTimeout:()=>1,clearTimeout(){},applyDriftFilter(){},generateChunk(){}};c.window=c;vm.createContext(c),vm.runInContext(fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-i18n.js'),'utf8'),c);Object.assign(c,{t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),formatUiSafetyText:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),tSafety:(k,e,v={})=>({primary:'',secondary:null}),renderUiSafety:(target,k,e,v={})=>{target.textContent=String(e);},getIntlUiLocale:()=> 'en'});
 function run(code){return vm.runInContext(code,c);}let a=source.indexOf('let isPlayingSequence =');run(source.slice(a,source.indexOf('function buildSpeakerSelect(',a)));
+run(source.slice(source.indexOf('function renderChunkDeliveryNote('),source.indexOf('function ensureChunkRefresh(')));
 run(source.slice(source.indexOf('function getEditorFieldValue('),source.indexOf('window.updateChunk =')));
 run(source.slice(source.indexOf('function chunkStatusLabel('),source.indexOf('async function refreshChunkSnapshot(')));
 a=source.indexOf('async function refreshChunkSnapshot(');run(source.slice(a,source.indexOf('window.insertChunkAfter =',a)));

@@ -82,7 +82,7 @@ from runtime_estimate import get_book_runtime_estimate
 from routers.voices import get_script_speaker
 from tts import (voice_category, get_chunk_render_voice_selection, get_ensemble_member_names,
                  ExportCancelled, ensure_audio_export_active, get_pause_duration_ms)
-from timeline_anchors import resolve_timeline_anchors
+from timeline_anchors import TIMELINE_KEYS, resolve_timeline_anchors
 import voice_drift
 
 
@@ -554,11 +554,44 @@ def _ensure_chunk_listing():
     return chunks
 
 
+def _get_editor_delivery_voices(chunks):
+    try:
+        return resolve_timeline_anchors(project_manager.get_voice_config_for_update(), chunks)
+    except (ValueError, OSError, RecursionError):
+        # Voice data is optional for editing a line.
+        return {}
+
+
+def _is_clone_delivery(voices, chunk, index):
+    if not voices:
+        return False
+    try:
+        name, effective, _ = get_chunk_render_voice_selection(voices, chunk.get('speaker'), chunk, index)
+        return voice_category(effective.get(name)) == 'clone'
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        # An unusable saved alias or timeline cannot identify a clone.
+        return False
+
+
 def _get_editor_chunk_views(chunks, book_token):
-    views = [get_speech_verification_chunk_view(chunk,book_token,project_manager.get_chunk_audio_path)
-             for chunk in chunks]
-    for view in views:
+    voices = _get_editor_delivery_voices(chunks)
+    # A poll can contain thousands of lines with the same few speakers.
+    fixed_cast = not any(entry.get('narrator_strategy') not in (None, 'global')
+                         or any(entry.get(key) for key in TIMELINE_KEYS)
+                         for entry in voices.values() if isinstance(entry, dict))
+    by_speaker = {}
+    views = []
+    for index, chunk in enumerate(chunks):
+        view = get_speech_verification_chunk_view(chunk, book_token, project_manager.get_chunk_audio_path)
         view.pop('_retained_take', None)
+        view.pop('clone_ignores_delivery', None)
+        speaker = chunk.get('speaker')
+        if isinstance(speaker, str):
+            if not fixed_cast or speaker not in by_speaker:
+                by_speaker[speaker] = _is_clone_delivery(voices, chunk, index)
+            if by_speaker[speaker]:
+                view['clone_ignores_delivery'] = True
+        views.append(view)
     return views
 
 
@@ -829,6 +862,7 @@ def check_chunk_identity(index, expected_book_token=None, expected_uid=None):
         chunks = project_manager.load_chunks()
         if not (0 <= index < len(chunks)) or chunks[index].get("uid") != expected_uid:
             raise HTTPException(status_code=409, detail="Editor row changed; reload before saving")
+        return chunks
 
 
 @contextmanager
@@ -869,8 +903,12 @@ def ensure_audio_generation_requests(indices, expected_book_token=None, expected
 
 def apply_chunk_update(index, updates, expected_book_token, expected_uid):
     with reuse_book_state(os.path.dirname(SCRIPT_PATH), timeout=0.25):
-        check_chunk_identity(index, expected_book_token, expected_uid)
-        return project_manager.update_chunk(index, updates)
+        chunks = check_chunk_identity(index, expected_book_token, expected_uid)
+        saved = project_manager.update_chunk(index, updates)
+        if saved and 'speaker' in updates:
+            voices = _get_editor_delivery_voices(chunks)
+            return {**saved, 'clone_ignores_delivery': _is_clone_delivery(voices, saved, index)}
+        return saved
 
 
 def apply_editor_gap(index, expected_book_token, expected_uid, expected_revision):

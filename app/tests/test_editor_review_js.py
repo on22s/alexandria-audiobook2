@@ -51,6 +51,80 @@ let completed=false;process.on('beforeExit',()=>assert(completed,'scenario must 
 
 
 class EditorReviewJsTests(unittest.TestCase):
+    def test_editor_reloads_when_a_voice_write_finishes_after_navigation(self):
+        self.run_js(r'''
+let reloads = 0, release;
+const token = 'b'.repeat(64), revision = 'c'.repeat(64);
+context.currentTabName = 'voices';
+context.loadChunks = async () => { reloads++; };
+context.setTimeout = setTimeout;
+context.clearTimeout = clearTimeout;
+run(core.slice(core.indexOf('function createSerializedSaveQueue('), core.indexOf('// --- API Helpers ---')));
+run(core.slice(core.indexOf('let _voiceStatusClearTimer ='), core.indexOf('// Auto-save on any change inside the voices list')));
+run('_voiceSaveSnapshot = {book_token: "' + token + '", revision: "' + revision + '"}');
+context.API.post = async () => {
+    await new Promise(resolve => { release = resolve; });
+    return {book_token: token, revision: 'd'.repeat(64)};
+};
+run('voiceSaveQueue.enqueue({book_token: _voiceSaveSnapshot.book_token, voices: {Ana: {type: "clone"}}})');
+const saving = context.flushVoiceSaves();
+await tick(); assert.equal(reloads, 0);
+context.currentTabName = 'editor';
+release(); await saving;
+assert.equal(reloads, 1);
+context.currentTabName = 'voices';
+context.window.refreshEditorForVoiceChange();
+assert.equal(reloads, 1);
+''')
+
+    def test_clone_note_follows_selected_row_and_confirmed_speaker_without_replacing_delivery(self):
+        self.run_js(r'''
+const row = rows.get('u0'), controls = fields.get('u0');
+const note = row.appendChild(new Element('small', {class:'chunk-delivery-note', id:'chunk-delivery-note-0'}));
+note.hasChildNodes = () => !!note.textContent;
+Object.defineProperty(note, 'innerHTML', {set(value) { this.textContent = value.replace(/<[^>]+>/g, ''); }});
+const start = core.indexOf('function updateChunkRow(chunk)');
+run(core.slice(start,core.indexOf('function ensureChunkRefresh(', start)));
+context.applyDriftFilter = () => {};
+const selected = context.cachedChunks[0];
+selected.clone_ignores_delivery = true;
+context.updateChunkRow(selected);
+assert(context.selectEditorReviewLineById(0, false));
+const marker = document.getElementById('editor-line-clone-delivery');
+assert(!marker.hidden);
+controls.instruct.value = 'New delivery <kept>';
+controls.instruct.fire('input');
+assert.equal(document.getElementById('editor-line-instruct').textContent, 'New delivery <kept>');
+assert(!controls.instruct.disabled);
+assert(context.selectEditorReviewLineById(1, false));
+assert(marker.hidden);
+assert(context.selectEditorReviewLineById(0, false));
+assert(!marker.hidden);
+
+context.URLSearchParams = URLSearchParams;
+context.invalidateEditorIntegrity = () => {};
+context.refreshEditorIntegrity = async () => {};
+run(core.slice(core.indexOf('const pendingChunkEdits ='),core.indexOf('async function flushChunkEdits()')));
+let release;
+context.API.post = async (url, data) => {
+    await new Promise(resolve => { release = resolve; });
+    assert.deepEqual(Object.keys(data), ['speaker']);
+    return {...data, clone_ignores_delivery: data.speaker === 'Alias'};
+};
+for (const speaker of ['Design', 'Alias']) {
+    controls.speaker.value = speaker;
+    const save = context.applyChunkEdits(0, {speaker});
+    context.renderEditorLineInspector();
+    assert(marker.hidden, 'the old speaker cannot supply a note for a pending change');
+    release();
+    await save;
+    context.renderEditorLineInspector();
+    assert.equal(marker.hidden, speaker !== 'Alias');
+    assert.equal(controls.instruct.value, 'New delivery <kept>');
+    assert.equal(context.cachedChunks[0].instruct, 'softly');
+}
+''')
+
     def test_phone_review_stays_compact_only_when_no_actionable_findings(self):
         self.run_js(r'''
 const details=el('editor-review-details','details');details.open=false;

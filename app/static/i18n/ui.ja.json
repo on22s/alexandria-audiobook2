@@ -5255,6 +5255,7 @@
   "voice.card.builtin-style-aria": "{name} の内蔵 LoRA の声のスタイル",
   "voice.card.clone-delete-aria": "{name} のアップロード済み参照音声を削除",
   "voice.card.clone-delete-title": "アップロードした声を削除",
+  "voice.card.clone-delivery-note": "クローン音声では、行ごとの演技指示は無視されます。",
   "voice.card.clone-designed-group": "デザイン済みの声",
   "voice.card.clone-empty": "-- 声を選択するかパスを手入力 --",
   "voice.card.clone-manual": "カスタムパス…",

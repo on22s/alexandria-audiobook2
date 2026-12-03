@@ -7,7 +7,8 @@ SOURCE=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
 HARNESS=r'''
 const assert=require('assert'),fs=require('fs'),vm=require('vm');const source=fs.readFileSync(process.argv[1],'utf8'),artifact=process.argv[2];
 const marker=source.includes('const pendingChunkEdits =')?'const pendingChunkEdits =':'window.updateChunk =';
-const edits=source.slice(source.indexOf(marker),source.indexOf('window.generateChunk ='));
+const edits=source.slice(source.indexOf('function renderChunkDeliveryNote('),source.indexOf('function ensureChunkRefresh('))
+    +source.slice(source.indexOf(marker),source.indexOf('window.generateChunk ='));
 const render=source.slice(source.indexOf('async function _runBatchRender('),source.indexOf("document.getElementById('btn-merge').addEventListener"));
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function client(){
