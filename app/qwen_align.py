@@ -259,6 +259,14 @@ _RANK_COMPLEMENTS = {
 _RANK_PRONOUNS = frozenset(("I", "He", "She", "It", "We", "They", "You"))
 _RANK_PRONOUN_CONTRACTION = re.compile(r"['’](?:d|ll|m|re|ve)(?=\s)", re.IGNORECASE)
 
+# A personal pronoun can also be the officer's surname. Require a predicate
+# after it, looking past a comma-delimited aside but never across a sentence.
+_RANK_PREDICATE = re.compile(
+    r"(?:,[^,;.!?\n]+,)?\s+(?:[a-z]+ly\s+)?"
+    r"(?:[a-z]+ed|(?!(?:across|towards|besides|versus)\b)[a-z]+s|"
+    r"am|are|was|were|have|had|do|did|will|would|can|could|shall|should|may|might|must|"
+    r"went|came|left|ran|saw|said|took|stood|sat|wrote|spoke|slept|felt|kept|read|knew)\b")
+
 
 def _get_sentence_starter(text, end):
     match = _NEXT_WORD.match(text, end)
@@ -353,8 +361,11 @@ def _is_abbreviation(text, dot_index, additional_abbreviations, rank_boundary_po
                 separate = adjacent == len(text) or text[adjacent].isspace()
                 contraction = (rank_boundary_policy != "legacy" and starter[1] in _RANK_PRONOUNS
                                and _RANK_PRONOUN_CONTRACTION.match(text, adjacent))
+                if rank_boundary_policy == "clause" and starter[1] in _RANK_PRONOUNS:
+                    separate = _RANK_PREDICATE.match(text, adjacent) is not None
                 if separate or contraction:
-                    complement = _RANK_COMPLEMENTS[rank_boundary_policy]
+                    complement = _RANK_COMPLEMENTS["appointment" if rank_boundary_policy == "clause"
+                                                   else rank_boundary_policy]
                     clause_start = text.rfind(".", 0, start + 1) + 1
                     if complement.search(text, clause_start, start + 1):
                         return False

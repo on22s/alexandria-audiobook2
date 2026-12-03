@@ -1,4 +1,6 @@
 import argparse
+from bisect import bisect_left
+from functools import partial
 import hashlib
 import uuid
 from chunk_status_journal import is_active_script_output, remove_chunk_snapshot
@@ -690,7 +692,7 @@ def _get_relocation_sentence_ends(text, additional_abbreviations, *, rank_bounda
 def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False, fits_relocated_chunk=None,
                              legacy_spelling=False, fits_relocated_pair=None,
                              fits_relocated_group=None, allow_split=True, verify_relocated_seams=True,
-                             protect_abbreviated_ranks=True, rank_boundary_policy="appointment"):
+                             protect_abbreviated_ranks=True, rank_boundary_policy="clause"):
     """Split text with explicit oversized-paragraph continuation metadata.
 
     A paragraph longer than `max_size` is cut only at a newline or a sentence
@@ -761,6 +763,10 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
         if relocate_source_cuts:
             from pass_quality import DOTTED_TITLE_PREFIXES, get_risky_destination_cut, is_attested_destination_cut
             from qwen_align import split_sentences
+            # Replay the original period-only seam decisions for sealed plans.
+            attached = rank_boundary_policy == "clause" and not legacy_spelling
+            risky_cut = partial(get_risky_destination_cut, attached_punctuation=attached)
+            attested_cut = partial(is_attested_destination_cut, attached_punctuation=attached)
             # The two unflagged pieces still carry their original whitespace.
             # Keep every chunk outside the relocated pair intact.
             def prior_text(index):
@@ -771,11 +777,11 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
             def fits_replacement(pieces, index, last_pair):
                 stripped = tuple(piece.strip() for piece in pieces)
                 if verify_relocated_seams:
-                    if previous and is_attested_destination_cut(previous, stripped[0]) != preceding_attested:
+                    if previous and attested_cut(previous, stripped[0]) != preceding_attested:
                         return False
-                    if following and is_attested_destination_cut(stripped[-1], following) != following_attested:
+                    if following and attested_cut(stripped[-1], following) != following_attested:
                         return False
-                    if get_risky_destination_cut(stripped[0], stripped[1]):
+                    if risky_cut(stripped[0], stripped[1]):
                         return False
                 if fits_relocated_chunk is not None and not all(
                         fits_relocated_chunk(piece) for piece in stripped):
@@ -795,7 +801,7 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
                 right, next_flagged, right_start = out[i + 1]
                 cut = (None if flagged or next_flagged
                        or para[start:right_start + len(right)] != left + right
-                       else get_risky_destination_cut(left, right.lstrip(), legacy_spelling=legacy_spelling))
+                       else risky_cut(left, right.lstrip(), legacy_spelling=legacy_spelling))
                 if not cut:
                     i += 1
                     continue
@@ -805,17 +811,18 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
                             relocation_ends = _get_relocation_sentence_ends(
                                 text, _RELOCATION_RANKS if protect_abbreviated_ranks else (),
                                 rank_boundary_policy=rank_boundary_policy)
-                        safe_offsets = {offset for offset in cuts if paragraph_start + offset in relocation_ends}
+                        ordered_offsets = [offset for offset in cuts if paragraph_start + offset in relocation_ends]
                     else:
-                        safe_offsets = set(cuts)
+                        ordered_offsets = cuts
+                    safe_offsets = set(ordered_offsets)
                 if verify_relocated_seams:
                     # Replacing a neighbor can remove the badge or name that
                     # made an unchanged seam refuse. Preserve both verdicts.
                     previous = out[i - 1][0].strip() if i else None
                     following = out[i + 2][0].strip() if i + 2 < len(out) else None
-                    preceding_attested = previous and is_attested_destination_cut(previous, left.strip())
-                    following_attested = following and is_attested_destination_cut(right.strip(), following)
-                opener = re.match(r"\s*[^\s.]+\.", right)
+                    preceding_attested = previous and attested_cut(previous, left.strip())
+                    following_attested = following and attested_cut(right.strip(), following)
+                opener = re.match(r"\s*\S+", right)
                 opener_end = opener.end() if opener else len(right)
                 last_pair = last_paragraph and i + 2 == len(out)
                 step = 1
@@ -841,12 +848,11 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
                     # When moving the sentence into `right` exceeds max_size, split
                     # `rest + right` at the latest safe sentence cut strictly past
                     # the opening word so every resulting chunk stays <= max_size.
-                    right_cuts = sorted(
-                        (offset - right_start for offset in safe_offsets
-                         if right_start + opener_end <= offset < right_start + len(right)),
-                        reverse=True)
+                    first = bisect_left(ordered_offsets, right_start + opener_end)
+                    stop = bisect_left(ordered_offsets, right_start + len(right), lo=first)
                     moved = False
-                    for right_end in right_cuts:
+                    for pos in range(stop - 1, first - 1, -1):
+                        right_end = ordered_offsets[pos] - right_start
                         middle, tail = rest + right[:right_end], right[right_end:]
                         middle_text, tail_text = middle.strip(), tail.strip()
                         if (not middle_text or not tail_text
@@ -859,7 +865,7 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
                             continue
                         if not (tail_text[:1].isupper() or tail_text.startswith(('“', '"', '‘', "'", '«'))):
                             continue
-                        if get_risky_destination_cut(middle, tail_text, legacy_spelling=legacy_spelling):
+                        if risky_cut(middle, tail_text, legacy_spelling=legacy_spelling):
                             continue
                         if not fits_replacement((left[:end], middle, tail), len(records) + i, last_pair):
                             continue

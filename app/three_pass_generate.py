@@ -69,7 +69,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
 from review_script import normalize_text
 from config_settings import load_app_config, get_generation_config
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
-                               get_effective_max_tokens, TokenBudgetError)
+                               get_effective_max_tokens, get_failover_llm_config, TokenBudgetError)
 from utils import (get_runtime_data_dir, get_app_config_path,
                    atomic_json_write, safe_load_json, is_nonverbal_text, file_lock)
 
@@ -151,6 +151,16 @@ def resolve_hard_max_tokens(configured_max_tokens):
     still clamps every call to the server's real context when one is known.
     """
     return max(LLMGenParams.hard_max_tokens, int(configured_max_tokens))
+
+
+def get_batch_config_digest(config):
+    """Bind the generation inputs without copying provider credentials to disk."""
+    from three_pass_run_spec import spec_digest
+    return spec_digest({
+        "profile": get_active_llm_config(config), "failover": get_failover_llm_config(config),
+        **{key: config.get(key) for key in
+           ("llm_mode", "llm_remote_ssh", "generation", "prompts", "prompt_presets")},
+    })
 
 
 def resolve_three_pass_generation_settings(config, chunk_size_override=None,
@@ -2116,10 +2126,12 @@ TITLE_AWARE_CUT_PLAN = 'title_aware_bounded_splits'
 TERMINAL_RANK_CUT_PLAN = 'terminal_rank_bounded_splits'
 CONTEXTUAL_RANK_CUT_PLAN = 'contextual_rank_bounded_splits'
 APPOINTMENT_RANK_CUT_PLAN = 'appointment_rank_bounded_splits'
+CLAUSE_RANK_CUT_PLAN = 'clause_rank_bounded_splits'
 _RANK_BOUNDARY_POLICIES = {
     TERMINAL_RANK_CUT_PLAN: 'legacy',
     CONTEXTUAL_RANK_CUT_PLAN: 'contextual',
     APPOINTMENT_RANK_CUT_PLAN: 'appointment',
+    CLAUSE_RANK_CUT_PLAN: 'clause',
 }
 _SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PLAN,
                     VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_RANK_BOUNDARY_POLICIES)
@@ -2139,7 +2151,7 @@ def is_verified_split_plan(plan):
 def get_saved_cut_plan(plan):
     if plan == LEGACY_CUT_PLAN:
         return True
-    return APPOINTMENT_RANK_CUT_PLAN if plan is True else plan
+    return CLAUSE_RANK_CUT_PLAN if plan is True else plan
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):
@@ -2346,7 +2358,7 @@ def get_three_pass_planning_entries(source_text, settings, params, *, interrupte
     return chunks, predicted_entries, unresolved_chunks, chunks_without_quote_marks
 
 
-def get_three_pass_planned_calls(source_text, settings, params):
+def get_three_pass_planned_calls(source_text, settings, params, *, check_source_cuts=False):
     """Count predicted calls without formatting request prompts or token reports."""
     validate_attribution_vote_settings(settings.get("attribution_votes", 1),
                                        settings.get("vote_temperature", 0.3))
@@ -2354,8 +2366,9 @@ def get_three_pass_planned_calls(source_text, settings, params):
             or is_three_pass_context_required(settings["chunk_size"], settings.get("attribute_context_chars", 0))
             or settings.get("instruct_context_chars", 0)):
         return planned_calls_from_preflight(build_three_pass_request_preflight(
-            source_text, settings, params.context_length or 0, 1, params=params))
-    _, predicted, unresolved, _ = get_three_pass_planning_entries(source_text, settings, params)
+            source_text, settings, params.context_length or 0, 1, params=params, check_source_cuts=check_source_cuts))
+    _, predicted, unresolved, _ = get_three_pass_planning_entries(
+        source_text, settings, params, check_source_cuts=check_source_cuts)
     batch_size = int(settings.get("attribute_batch_size") or BATCH_SIZE)
     attribute_calls = sum(
         any(entry.get("type") == "SPOKEN" for _, entry in batch)
@@ -4711,6 +4724,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     parser.add_argument("--output", default=None)
     parser.add_argument("--relocate-source-cuts", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--batch-source-snapshot", nargs=2, metavar=("PATH", "SHA256"), help=argparse.SUPPRESS)
+    parser.add_argument("--batch-config-sha256", help=argparse.SUPPRESS)
     parser.add_argument("--active-book-token", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--active-source-sha256", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--active-run-id", default=None, help=argparse.SUPPRESS)
@@ -4811,6 +4825,8 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
             or (args.active_book_token is not None and (args.output is not None or args.preflight))
             or (args.require_matching_checkpoint and args.active_book_token is None)):
         parser.error('Active generation identity requires both digests and the active output')
+    if args.batch_config_sha256 is not None and not args.batch_source_snapshot:
+        parser.error("A batch configuration digest requires a batch source snapshot")
     if args.batch_source_snapshot and (not args.output or args.active_book_token or args.preflight):
         parser.error('A batch source snapshot requires a saved generation output')
     if args.output and not args.batch_source_snapshot and admitted_receipt is None:
@@ -4867,12 +4883,16 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
             "in the prepared source")
 
     try:
-        config = get_generation_config(
-            load_app_config(get_app_config_path(data_dir, root, app_dir)), args.model)
-    except ValueError as exc:
+        config = load_app_config(get_app_config_path(data_dir, root, app_dir))
+        if args.batch_config_sha256 is not None and get_batch_config_digest(config) != args.batch_config_sha256:
+            raise ValueError("Batch generation settings changed after sizing. Run preflight again.")
+        config = get_generation_config(config, args.model)
+    except (OSError, ValueError) as exc:
         parser.error(str(exc))
     llm = get_active_llm_config(config)
     gen = config.get("generation") or {}
+    if args.batch_config_sha256 and args.reasoning_effort is None:
+        args.reasoning_effort = llm.get("reasoning_effort") or None
     model_name = llm.get("model_name")
     if admitted_receipt is not None:
         admitted_spec = admitted_receipt['spec']
@@ -4885,7 +4905,6 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                 'start a new generation so credentials and limits match the endpoint.')
         if admitted_spec.get('model_name') and model_name != admitted_spec['model_name']:
             raise SystemExit('The active LLM model changed after this run was admitted')
-        from lmstudio_settings import get_failover_llm_config
         failover_profile = get_failover_llm_config(config) or {}
         configured_secondary = failover_profile.get('model_name')
         if configured_secondary != admitted_spec.get('secondary_model'):
@@ -5073,23 +5092,29 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         'relocate_source_cuts': relocate,
     })
 
-    def get_planned_calls(source):
-        return get_three_pass_planned_calls(source, planning_settings, params)
-
     # Preflight samples can contain only narration even when the book qualifies.
     # Apply the fresh planner's admission once to the whole prepared source.
     if params.segmentation == 'quotes' and is_verified_split_plan(relocate):
         refusal = get_quote_coverage_refusal(get_source_quote_coverage(book, chunk_size), 'the source')
         if refusal:
             raise SystemExit(refusal)
-    planned_calls = get_planned_calls(book)
+    try:
+        planned_calls = get_three_pass_planned_calls(book, planning_settings, params,
+                                                     check_source_cuts=args.preflight)
+    except ValueError as error:
+        if not args.preflight:
+            raise
+        atomic_json_write({"status": "failed", "samples": [], "error": str(error)},
+                          output_path + ".preflight_manifest.json", allow_nonatomic_fallback=False)
+        print(f"Preflight failed: {error}")
+        sys.exit(1)
     print(plan_line(planned_calls), flush=True)
     if args.preflight:
         summary = {"status": "complete", "model_name": model_name,
                    "planned_calls": dict(planned_calls), "samples": []}
         for label, index, sample in select_preflight_chunks(book, chunk_size):
             sample_out = f"{output_path}.preflight_{label}.json"
-            sample_plan = get_planned_calls(sample)
+            sample_plan = get_three_pass_planned_calls(sample, planning_settings, params)
             try:
                 sample_entries = run_three_pass(
                     client, model_name, sample, params, chunk_size,

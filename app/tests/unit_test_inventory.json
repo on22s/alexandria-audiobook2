@@ -13535,6 +13535,7 @@
     , "tests.test_recovery_validation_matrix.AdmittedSegmentCutTests.test_batch_sizes_captured_source_cast_before_dispatching_two_workers"
     , "tests.test_recovery_validation_matrix.AdmittedSegmentCutTests.test_batch_sizing_binds_worker_bytes_and_preserves_upload_publication_guard"
     , "tests.test_recovery_validation_matrix.AdmittedSegmentCutTests.test_batch_skips_invalid_source_and_dispatches_its_valid_neighbor"
+    , "tests.test_recovery_validation_matrix.AdmittedSegmentCutTests.test_batch_worker_uses_the_configuration_that_sized_its_slot"
     , "tests.test_recovery_validation_matrix.AdmittedSegmentCutTests.test_cancelled_prefix_reads_and_admission_agree_on_saved_cut"
     , "tests.test_recovery_validation_matrix.AdmittedSegmentCutTests.test_completed_and_unrelated_controls_accept_exact_rows_and_resume"
     , "tests.test_recovery_validation_matrix.AdmittedSegmentCutTests.test_established_standalone_title_allows_one_word_sentences"

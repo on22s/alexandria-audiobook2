@@ -73,7 +73,7 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_context_rescue_settings,
                                   get_context_rescue_windows,
                                   get_deterministic_named_entry,
-                                  get_initial_three_pass_artifacts,
+                                  get_batch_config_digest, get_initial_three_pass_artifacts,
                                   get_three_pass_manifest_snapshot,
                                   get_attribution_prompt_params,
                                   get_native_three_pass_fingerprint,
@@ -3109,6 +3109,9 @@ def get_book_preflight_result(job_id):
 def get_completed_book_preflight_summary(output_path):
     """Refuse missing or malformed native sample receipts rather than report success."""
     summary = safe_load_json(output_path + ".preflight_manifest.json", None)
+    if (isinstance(summary, dict) and summary.get("status") == "failed"
+            and summary.get("samples") == [] and isinstance(summary.get("error"), str)):
+        raise ValueError(summary["error"])
     if (not isinstance(summary, dict) or summary.get("status") not in {"complete", "failed"}
             or not isinstance(summary.get("samples"), list) or not summary["samples"]
             or not isinstance(summary.get("planned_calls"), dict)):
@@ -6890,8 +6893,8 @@ def output_ceiling_refusal(settings, reports):
             f"Set it to {suggested} or below, or raise the profile Output ceiling / Baseline Response Tokens.")
 
 
-def _get_batch_script_workers(jobs):
-    report = build_batch_script_preflight(jobs)
+def _get_batch_script_workers(jobs, *, config=None):
+    report = build_batch_script_preflight(jobs, config=config)
     return report["workers"], report["worst_request_tokens"], report["context_length"]
 
 
@@ -6982,6 +6985,9 @@ def ensure_batch_dispatch_sizing(job, state, directory):
     # The output claim can move to a new version after pool sizing. Reopen
     # that output's checkpoint and the source before starting this worker.
     config = load_app_config(CONFIG_PATH)
+    config_digest = get_batch_config_digest(config)
+    if config_digest != job.get("dispatch_config_sha256", config_digest):
+        raise ValueError("Batch generation settings changed after pool sizing. Run preflight again.")
     settings = get_script_sizing_settings(config)
     text, _, identity = _get_validated_batch_source_capture(job)
     # The library can replace a cast while its book is running. Size and
@@ -6999,7 +7005,7 @@ def ensure_batch_dispatch_sizing(job, state, directory):
         raise ValueError(refusal)
     if state["workers"] > 1 and report["worst_predicted_tokens"] * state["workers"] > context:
         raise ValueError("The batch request no longer fits its selected context slot. Run preflight again.")
-    return identity[0], str(cast_snapshot) if cast_snapshot.is_file() else None
+    return identity[0], str(cast_snapshot) if cast_snapshot.is_file() else None, config_digest
 
 
 @contextlib.contextmanager
@@ -7007,14 +7013,14 @@ def ensure_batch_dispatch_source(job, state):
     """Give the child a private copy of the very bytes sized for this output."""
     from script_selection_binding import _read_source_snapshot
     with tempfile.TemporaryDirectory(prefix="batch-source-") as directory:
-        expected, cast = ensure_batch_dispatch_sizing(job, state, directory)
+        expected, cast, config_digest = ensure_batch_dispatch_sizing(job, state, directory)
         digest, raw = _read_source_snapshot(job["input_path"], include_bytes=True)
         if digest != expected:
             raise ValueError("Batch source changed after sizing. Run preflight again.")
         path = Path(directory, "source.txt")
         path.write_bytes(raw)
         del raw
-        yield str(path), digest, cast
+        yield str(path), digest, cast, config_digest
 
 
 def _run_claimed_batch_script_job(job, state, log_path, total):
@@ -7027,11 +7033,11 @@ def _run_claimed_batch_script_job(job, state, log_path, total):
     env = os.environ.copy()
     if state.get("run_id"):
         env["ALEXANDRIA_RUN_ID"] = state["run_id"]
-    with ensure_batch_dispatch_source(job, state) as (source, digest, cast):
-        _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, cast)
+    with ensure_batch_dispatch_source(job, state) as (source, digest, cast, config_digest):
+        _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, cast, config_digest)
 
 
-def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, cast):
+def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, cast, config_digest):
     from script_selection_binding import require_unchanged_source
     index = job["index"]
     if job.get("build_cast_list") and cast is None:
@@ -7053,7 +7059,7 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
             return
         # Discovery changed the roster. Recheck the selected checkpoint and
         # reject a different upload before using this cast or backing up output.
-        current_digest, cast = ensure_batch_dispatch_sizing(job, state, Path(source).parent)
+        current_digest, cast, config_digest = ensure_batch_dispatch_sizing(job, state, Path(source).parent)
         if current_digest != digest:
             raise ValueError("Batch source changed during cast discovery. Run preflight again.")
         if cast is None:
@@ -7066,12 +7072,12 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
         job["input_path"], output_path=job["output_path"],
         strip_front_matter=job.get("strip_front_matter", True),
         first_person_narrator=job.get("first_person_narrator"),
-        reasoning_effort=get_active_reasoning_effort(),
         cast_file=cast,
         cast_aliases=(job.get("cast_list_settings") or {}).get("incremental"),
         **({"literal_source_preserving": True} if job.get("literal_source_preserving") else {}),
     )
-    command.extend(["--batch-source-snapshot", source, digest])
+    command.extend(["--batch-source-snapshot", source, digest,
+                    "--batch-config-sha256", config_digest])
     rc, _ = _stream_subprocess_to_logs(
         command, BASE_DIR, state, log_prefix=f"[{index + 1}] ",
         log_file=log_path, env=env)
@@ -7205,12 +7211,14 @@ async def generate_script_batch_start(request: BatchScriptRequest, background_ta
                 llm.get("model_name", ""), config.get("llm_remote_ssh"), api_key=llm.get("api_key"),
                 authorization=get_effective_authorization(llm), llm_config=llm)
             state["logs"].append(f"Batch LM Studio preflight: {settings_message}")
-            workers, worst, context = _get_batch_script_workers(jobs)
+            workers, worst, context = _get_batch_script_workers(jobs, config=config)
+            config_digest = get_batch_config_digest(config)
             state["workers"] = workers
             state["logs"].append(
                 f"Batch preflight: workers={workers}, worst_request={worst}, context={context}")
             with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = [executor.submit(_run_batch_script_job, {**job, "dispatch_context": context}, state, log_path,
+                dispatch = {"dispatch_context": context, "dispatch_config_sha256": config_digest}
+                futures = [executor.submit(_run_batch_script_job, {**job, **dispatch}, state, log_path,
                                            len(request.tasks)) for job in jobs]
                 for future in futures:
                     future.result()

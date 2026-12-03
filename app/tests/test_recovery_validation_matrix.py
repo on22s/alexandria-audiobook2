@@ -1085,9 +1085,13 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         + 'MIRA yelled “Run!” (her sole warning) and '
     )
     CUTS = (('stopped. The badge read the Rev. Green. They dashed past the Rev.', ' Green.'),
+            ('stopped. The badge read the Rev. Green. They dashed past the Rev.', ' Green, who had stayed.'),
+            ('stopped. The badge read the Rev. Green. They dashed past the Rev.', ' Green; she had stayed.'),
             ('ran across the flooded.', ' road.'),
             ('ran through the blocked.', ' tunnel.'))
     CLEAN_BOUNDARIES = (
+        ('stopped. Rev. Green-Cruz walked home. They dashed past the Rev.', ' Green, who stayed.'),
+        ('stopped. Rev. Green-Cruz walked home. They dashed past the Rev.', ' Green; she stayed.'),
         ('dashed past the Rev.', ' Nora waited by the gate.'),
         ('walked up to the Rev.', ' Omar turned.'),
         ('ran across the landing.', ' damn.'),
@@ -1426,8 +1430,8 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                                    source_text=source)
                 self.addCleanup(harness.close)
                 output = harness.root / 'book.json'
+                command = script.build_generate_script_command(str(harness.source), output_path=str(output))
                 if legacy:
-                    command = script.build_generate_script_command(str(harness.source), output_path=str(output))
                     with patch.object(worker, 'get_admitted_segment_cut', return_value=None):
                         calls = []
                         rc = harness.worker([v for v in command if v != '--relocate-source-cuts'],
@@ -1437,6 +1441,12 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                     ck = worker.load_generation_delta_checkpoint(three_pass_checkpoint_path(str(output)))
                     self.assertEqual(('segment_failed', 0), (ck['stage'], ck['chunks_done']))
                     self.assertNotIn('relocate_source_cuts', ck['fingerprint'])
+                calls = []
+                self.assertEqual(1, harness.worker(command + ['--preflight'], _factory(_payloads(), calls=calls)))
+                with self.assertRaisesRegex(ValueError, 'continues this destination'):
+                    script.get_completed_book_preflight_summary(str(output))
+                self.assertEqual([], calls)
+                self.assertFalse(list(harness.root.glob('book.json.preflight_first*')))
                 request = {'tasks': [{'filename': 'book.txt'}]}
                 with patch.object(script, 'UPLOADS_DIR', str(harness.root)), \
                         patch.object(script, 'SCRIPTS_DIR', str(harness.root)), \
@@ -1518,6 +1528,46 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                         self.assertFalse(paths[0].exists())
                 self.doCleanups()
 
+    def test_batch_worker_uses_the_configuration_that_sized_its_slot(self):
+        for change in ('unchanged', 'chunk size', 'disable failover', 'TTS'):
+            with self.subTest(change=change):
+                harness = _Harness({}, config=_config(failover=True))
+                self.addCleanup(harness.close)
+                output = harness.root / 'out.json'
+                job = {'index': 0, 'filename': 'book.txt', 'input_path': str(harness.source),
+                       'output_path': str(output), 'safe_stem': 'out', 'dispatch_context': 32768}
+                state = {'workers': 1, 'tasks': [{}], 'logs': []}
+                directories, calls = [], []
+
+                def launch(command, *args, **kwargs):
+                    source = Path(command[command.index('--batch-source-snapshot') + 1])
+                    directories.append(source.parent)
+                    changed = copy.deepcopy(harness.config)
+                    if change == 'chunk size':
+                        changed['generation']['three_pass_chunk_size'] = 850
+                    elif change == 'disable failover':
+                        changed['llm_failover'] = False
+                    elif change == 'TTS':
+                        changed['tts'] = {'mode': 'external', 'url': 'http://example.invalid/'}
+                    atomic_json_write(changed, harness.root / 'config.json')
+                    return harness.worker(command, _factory(_payloads(), calls=calls)), []
+
+                with patch.object(script, '_stream_subprocess_to_logs', side_effect=launch):
+                    script._run_batch_script_job(job, state, None, 1)
+                self.assertEqual(1, len(directories))
+                self.assertFalse(directories[0].exists())
+                if change in ('chunk size', 'disable failover'):
+                    self.assertEqual('failed', state['tasks'][0]['status'])
+                    self.assertEqual([], calls)
+                    for path in (output, three_pass_checkpoint_path(str(output)), three_pass_manifest_path(str(output))):
+                        self.assertFalse(Path(path).exists())
+                else:
+                    self.assertEqual('done', state['tasks'][0]['status'])
+                    self.assertEqual(['attribute', 'instruct'], calls)
+                    self.assertEqual([row['text'] for row in split_outer_quote_regions(SOURCE)],
+                                     [row['text'] for row in json.loads(output.read_bytes())])
+                self.doCleanups()
+
     def test_batch_sizes_captured_source_cast_before_dispatching_two_workers(self):
         original = 'Anne left before noon. “Stay!” Mira said. The doorman waited.'
         edited = 'Anne left after lunch. “Leave!” Dana said. The porter watched.'
@@ -1538,8 +1588,8 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         preflight = script.get_batch_script_source_preflight
         estimates, launches, calls = [], [], []
 
-        def select_workers(jobs):
-            selected = pool_size(jobs)
+        def select_workers(jobs, *, config):
+            selected = pool_size(jobs, config=config)
             harness.source.write_text(original)
             return selected
 
@@ -1809,11 +1859,11 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual((True, False), (split_records[2]['continues_paragraph_from_previous'],
                                          split_records[2]['continues_paragraph_to_next']))
 
-        # Fresh admission seals appointment_rank_bounded_splits with the 3-chunk layout.
+        # Fresh admission seals clause_rank_bounded_splits with the 3-chunk layout.
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual('appointment_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('clause_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1842,7 +1892,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual(0, saved_harness.worker(saved_harness.scheduled[-1][4], _factory(_payloads())))
         self.assertEqual(2, self._checkpoint(saved_harness)['chunks_done'])
 
-        # Start Over on a saved receipt cleanly adopts the 3-chunk appointment_rank_bounded_splits layout.
+        # Start Over on a saved receipt cleanly adopts the 3-chunk clause_rank_bounded_splits layout.
         threads = []
         start_thread = core.start_claimed_task_thread
 
@@ -1862,7 +1912,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual('appointment_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('clause_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 

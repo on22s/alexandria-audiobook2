@@ -2048,13 +2048,14 @@ def _get_title_action_tail(text, start, quote_ranges):
     return "".join(parts)
 
 
-def get_risky_destination_cut(left, right, *, legacy_spelling=False):
+def get_risky_destination_cut(left, right, *, legacy_spelling=False, attached_punctuation=True):
     """Return the phrase at a cut worth avoiding when the layout is still free."""
     tail = _DESTINATION_TAIL.search(left)
     if not tail:
         return None
     pattern = r"([^\W\d_]+)" if legacy_spelling else r"([^\s.]+)"
-    opener = re.match(pattern + r"\.(?:\s|$)", right)
+    ending = r"([.,;])" if attached_punctuation else r"(\.)"
+    opener = re.match(pattern + ending + r"(?=\s|$)", right)
     if not opener:
         return None
     word = opener[1]
@@ -2068,7 +2069,7 @@ def get_risky_destination_cut(left, right, *, legacy_spelling=False):
     if (destination[0].isupper() and destination.lower() in DOTTED_TITLE_PREFIXES | {"rev"}
             and word[0].isupper() and word not in _SENTENCE_STARTERS):
         return destination, word
-    if article and destination in _PATH_CONDITIONS and word in _PATH_NOUNS:
+    if opener[2] == "." and article and destination in _PATH_CONDITIONS and word in _PATH_NOUNS:
         return destination, word
     return None
 
@@ -2148,8 +2149,8 @@ def _has_attested_title(text, title, surname):
     return False
 
 
-def is_attested_destination_cut(left, right):
-    cut = get_risky_destination_cut(left, right)
+def is_attested_destination_cut(left, right, *, attached_punctuation=True):
+    cut = get_risky_destination_cut(left, right, attached_punctuation=attached_punctuation)
     return bool(cut and (cut[0] in _PATH_CONDITIONS or _has_attested_title(left, *cut)))
 
 
