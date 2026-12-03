@@ -667,8 +667,7 @@ _RANK_RELOCATION_END = re.compile(
     rf"(?:{_RELOCATION_TAIL}|\b(?i:{'|'.join(_RELOCATION_RANKS)})\.[!?]+)$")
 
 
-def _get_relocation_sentence_ends(text, additional_abbreviations, *, accept_terminal_ranks=False,
-                                  legacy_terminal_ranks=False):
+def _get_relocation_sentence_ends(text, additional_abbreviations, *, rank_boundary_policy=None):
     """Sentence ends outside paired speech, including pairs continued into another paragraph."""
     from dialogue_spans import spoken_spans
     from pass_quality import get_single_quoted_speech_spans
@@ -680,8 +679,7 @@ def _get_relocation_sentence_ends(text, additional_abbreviations, *, accept_term
     index = 0
     ends = set()
     for _, end in split_sentences(text, additional_abbreviations=additional_abbreviations,
-                                  accept_terminal_ranks=accept_terminal_ranks,
-                                  legacy_terminal_ranks=legacy_terminal_ranks):
+                                  rank_boundary_policy=rank_boundary_policy):
         while index < len(spans) and spans[index][1] <= end:
             index += 1
         if index == len(spans) or end <= spans[index][0]:
@@ -692,8 +690,7 @@ def _get_relocation_sentence_ends(text, additional_abbreviations, *, accept_term
 def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False, fits_relocated_chunk=None,
                              legacy_spelling=False, fits_relocated_pair=None,
                              fits_relocated_group=None, allow_split=True, verify_relocated_seams=True,
-                             protect_abbreviated_ranks=True, accept_terminal_ranks=True,
-                             legacy_terminal_ranks=False):
+                             protect_abbreviated_ranks=True, rank_boundary_policy="appointment"):
     """Split text with explicit oversized-paragraph continuation metadata.
 
     A paragraph longer than `max_size` is cut only at a newline or a sentence
@@ -790,7 +787,7 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
                 return True
 
             end_pattern = (_RANK_RELOCATION_END if verify_relocated_seams and protect_abbreviated_ranks
-                           and accept_terminal_ranks else _RELOCATION_END)
+                           and rank_boundary_policy is not None else _RELOCATION_END)
             safe_offsets = None
             i = 0
             while i < len(out) - 1:
@@ -807,8 +804,7 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
                         if relocation_ends is None:
                             relocation_ends = _get_relocation_sentence_ends(
                                 text, _RELOCATION_RANKS if protect_abbreviated_ranks else (),
-                                accept_terminal_ranks=accept_terminal_ranks,
-                                legacy_terminal_ranks=legacy_terminal_ranks)
+                                rank_boundary_policy=rank_boundary_policy)
                         safe_offsets = {offset for offset in cuts if paragraph_start + offset in relocation_ends}
                     else:
                         safe_offsets = set(cuts)

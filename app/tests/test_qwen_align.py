@@ -57,12 +57,14 @@ class SentenceSplitTests(unittest.TestCase):
                 ("She retired as a", "He boarded.", True),
                 ("She identified herself as a", "He from the harbor district.", False),
                 ("They promoted Ives to", "She’d boarded.", True),
-                ("They promoted the deputy to", "She boarded.", True)):
+                ("They promoted the deputy to", "She boarded.", True),
+                ("They commissioned Ives as a", "She boarded.", True),
+                ("Ives was appointed as a", "She boarded.", True)):
             prefix = left + " Cmdr."
             source = prefix + " " + right
             with self.subTest(source=source):
                 ends = [end for _, end in qa.split_sentences(
-                    source, additional_abbreviations=("cmdr",), accept_terminal_ranks=True)]
+                    source, additional_abbreviations=("cmdr",), rank_boundary_policy="appointment")]
                 self.assertEqual(terminal, len(prefix) in ends)
                 self.assertEqual([(0, len(source))], qa.split_sentences(
                     source, additional_abbreviations=("cmdr",)))

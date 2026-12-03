@@ -1809,11 +1809,11 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual((True, False), (split_records[2]['continues_paragraph_from_previous'],
                                          split_records[2]['continues_paragraph_to_next']))
 
-        # Fresh admission seals contextual_rank_bounded_splits with the 3-chunk layout.
+        # Fresh admission seals appointment_rank_bounded_splits with the 3-chunk layout.
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual('contextual_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('appointment_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1842,7 +1842,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual(0, saved_harness.worker(saved_harness.scheduled[-1][4], _factory(_payloads())))
         self.assertEqual(2, self._checkpoint(saved_harness)['chunks_done'])
 
-        # Start Over on a saved receipt cleanly adopts the 3-chunk contextual_rank_bounded_splits layout.
+        # Start Over on a saved receipt cleanly adopts the 3-chunk appointment_rank_bounded_splits layout.
         threads = []
         start_thread = core.start_claimed_task_thread
 
@@ -1862,7 +1862,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual('contextual_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('appointment_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 
@@ -1875,6 +1875,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         canonical = script.three_pass_run_spec.canonical_spec
         contraction = book.replace('She checked', 'She’d checked')
         common_noun = book.replace('promoted Ives', 'promoted the deputy')
+        commissioned = book.replace('promoted Ives to Cmdr.', 'commissioned Ives as a Cmdr.')
         named_officer = book.replace(
             'The board promoted Ives to Cmdr. She checked',
             'The caller identified herself as a Cmdr. He from the harbor district and checked',
@@ -1886,6 +1887,8 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                 ('pronoun', book, True, (637, 704)),
                 ('contraction', contraction, True, (637, 704)),
                 ('common noun', common_noun, True, (637, 710)),
+                ('saved policy before appointments', commissioned, worker.CONTEXTUAL_RANK_CUT_PLAN, (663,)),
+                ('commissioned rank', commissioned, True, (637, 710)),
                 ('named officer', named_officer, True, (663,))):
             with self.subTest(label=label):
                 bounds = (0, *cuts, len(source))
