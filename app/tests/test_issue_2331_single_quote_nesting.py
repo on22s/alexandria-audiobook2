@@ -2520,6 +2520,53 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
             self._check_device_and_role_readings(cases, outer, close, sibling, end)
 
+    def test_playback_follows_the_device_across_asserted_moves(self):
+        binding = "The next question comes from the gallery radio."
+        cases = []
+        for scene, allowed in (
+            ("The crew carried that same radio into the lobby. The radio in the lobby resumed playing.", False),
+            ("The crew carried that same radio into the lobby. The radio in the lobby never resumed playing.", True),
+            ("The crew carried that same radio into the lobby. The gallery radio resumed playing.", True),
+            ("The crew moved another radio to the lobby. The radio in the lobby resumed playing.", True),
+            ("The crew did not move the gallery radio to the lobby. The radio in the lobby resumed playing.", True),
+            ("The gallery radio remained in the gallery. The radio in the gallery resumed playing.", False),
+            ("They carried that very device to the lobby. The lobby radio resumed playing.", False),
+            ("The crew carries that same radio into the lobby. The lobby radio resumes playing.", False),
+            ("They moved another device into the lobby. The lobby radio resumed playing.", True),
+            ("The crew moved it to the machine shop. The machine shop radio resumed playing.", False),
+            ("That same radio was carried to the cellar, and the cellar radio resumed playing.", False),
+            ("The crew moved it to the foyer. They carried it to the library. The library radio resumed playing.", False),
+            ("They moved it to the foyer. The foyer radio resumed playing. It was muted.", True),
+            ("They moved it to the foyer. The foyer radio resumed playing. The gallery radio was muted.", False),
+        ):
+            cases.append((binding, "The gallery radio was muted. " + scene, "Tess asked.", allowed))
+        for convention in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            self._check_device_and_role_readings(cases, *convention)
+
+    def test_shared_subject_delivery_scopes_its_own_auxiliary(self):
+        cases = []
+        for binding in ("The next question was replayed.", "The next question comes from the gallery radio."):
+            for clause, speaker in (
+                ("Iona did not shut the door and asked the next question aloud.", "Iona"),
+                ("Iona did not shut the door and ask the next question aloud.", None),
+                ("Iona shut the door and did not ask the next question aloud.", None),
+                ("Iona did not ask the next question aloud and shut the door.", None),
+                ("Iona did not interrupt the usher and did ask the next question aloud.", "Iona"),
+                ("Iona planned to unlock the door and ask the next question aloud.", None),
+                ("Iona planned to unlock the door and asked the next question aloud.", "Iona"),
+                ("Iona might have shut the door and asked the next question aloud.", None),
+                ("Iona could not shut the door and voiced the next question aloud.", "Iona"),
+                ("Iona did not leave the room and asked her own question.", "Iona"),
+                ("Iona did not leave the room and ask her own question.", None),
+                ("Iona might have left the room and asked her own question.", None),
+                ("Iona did not call Bram and voiced the next question aloud.", "Iona"),
+                ("Iona denied that Bram shut the door and asked the next question aloud.", None),
+            ):
+                for tag in ("Iona", "Bram"):
+                    cases.append((binding, "Bram interrupted the usher. " + clause, tag + " asked.", tag == speaker))
+        for convention in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            self._check_device_and_role_readings(cases, *convention)
+
     def test_naming_predicate_scope_device_owners_slots_adjuncts_and_team_membership(self):
         actor = "The porter Vera waited. "
         media = "The next question comes from the radio."

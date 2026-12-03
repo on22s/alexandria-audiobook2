@@ -4484,12 +4484,23 @@ _DEVICE_STOPPED = re.compile(
 _SPEAKING_STEP = re.compile(r"(?P<actor>.+?)\s+(?:stepped|steps?)\s+forward\s+to\s+speak", re.I)
 # A room modifier can distinguish devices with the same head noun.
 _DEVICE_ROOMS = frozenset({"attic", "cellar", "corridor", "foyer", "gallery", "kitchen", "library", "lobby"})
+_DEVICE_PLACE = rf"{_EVIDENCE_WORD_PAT}(?:\s+{_EVIDENCE_WORD_PAT}){{0,2}}"
+_DEVICE_IN_PLACE = re.compile(rf"(?P<device>.+?)\s+in\s+the\s+(?P<place>{_DEVICE_PLACE})", re.I)
+_DEVICE_TRANSPORT = r"(?:moved|carried|wheeled|rolled|transported|transferred|relocated|brought)"
+_DEVICE_MOVE = re.compile(
+    rf"(?:(?P<subject>.+?)\s+(?:is|was|has\s+been|had\s+been)\s+(?:{_DEVICE_TRANSPORT}|taken)|"
+    rf"(?P<agent>.+?)\s+(?:{_DEVICE_TRANSPORT}|moves?|carr(?:y|ies)|wheels?|rolls?|transports?|"
+    rf"transfers?|relocates?|brings?|takes?|took)\s+(?P<object>.+?))"
+    rf"\s+(?:from\s+the\s+(?P<origin>{_DEVICE_PLACE})\s+)?(?:back\s+)?(?:into|to)\s+the\s+(?P<place>{_DEVICE_PLACE})",
+    re.I,
+)
 # The same device starting again restores its binding after a shutdown.
 _DEVICE_RESUMED = re.compile(
     rf"(?P<target>.+?)\s+(?:(?P<negative>never|did not|didn['’]t|does not|doesn['’]t)\s+|"
     rf"(?:may|might|could)\s+(?:have\s+)?)?{_SHUTDOWN_MANNER}"
     r"(?:(?:resume[sd]?|start(?:s|ed)?|began|begins?|begun)\s+"
-    r"(?:playing|again|to\s+play)|(?:came|comes?)\s+back\s+on|(?:was|is)\s+(?:unmuted|restarted|switched\s+back\s+on|"
+    r"(?:playing|again|to\s+play)|(?:came|comes?)\s+back\s+on|(?:was|is)\s+(?:(?P<passive_negative>not|never)\s+)?"
+    r"(?:unmuted|restarted|(?:switched|turned)\s+on\s+again|switched\s+back\s+on|"
     r"turned\s+back\s+on))", re.I,
 )
 _DEVICE_RESTART_ACTIVE = re.compile(
@@ -4628,6 +4639,16 @@ def _get_playback_transition(clause, context):
     """Read a complete asserted predicate, keeping its actor or affected device."""
     kind = "shutdown"
     clause = _FRONTED_TIME_RE.sub("", clause)
+    move = _DEVICE_MOVE.fullmatch(clause) if re.search(r"\b(?:into|to)\s+the\b", clause, re.I) else None
+    if move:
+        agent = move["agent"]
+        if agent and not (_is_positive_mixed_sibling_speaker(
+                agent.split(), context, is_physical_vocal_verb=False, has_human_voice_manner=False)
+                or agent.casefold().removeprefix("the ") in _HUMAN_AGENT_SUBJECT_WORDS):
+            return None
+        return _get_device_event_target("moved", move["object"] or move["subject"], clause, context,
+                                        location=move["origin"] and move["origin"].casefold(),
+                                        destination=" ".join(move["place"].casefold().split()))
     stopped_device = _SHUTDOWN_PASSIVE.fullmatch(clause) or _DEVICE_STOPPED.fullmatch(clause)
     resumed_device = _DEVICE_RESUMED.fullmatch(clause)
     if stopped_device or resumed_device:
@@ -4647,23 +4668,30 @@ def _get_playback_transition(clause, context):
             return {"kind": "live", "np": _extract_governing_np(actor, context), "prospective": True}
         kind = "resumed" if restart else "shutdown"
         target = action["object"] or action["before"] or action["after"]
-    denied = bool(resumed_device and resumed_device["negative"])
-    location = None
-    if resumed_device:
-        located = re.fullmatch(r"((?:an?|the) .+?) in the (\w+)", target, re.I)
-        if located:
-            target, location = located[1], located[2].casefold()
+    denied = bool(resumed_device and (resumed_device["negative"] or resumed_device["passive_negative"]))
+    return _get_device_event_target(kind, target, clause, context, denied=denied)
+
+
+def _get_device_event_target(kind, target, clause, context, **details):
+    located = _DEVICE_IN_PLACE.fullmatch(target)
+    if located:
+        target = located["device"]
+        details["location"] = " ".join(located["place"].casefold().split())
     if target.casefold() in {"it", "playback", "the playback", "the recording"}:
-        return {"kind": kind, "np": None, "denied": denied}
-    np = _extract_clause_subject_np(target, context)
-    if not np or not _is_inanimate_governing_np(np, context):
+        return {"kind": kind, "np": None, "clause": clause, **details}
+    np = _extract_governing_np(target, context)
+    if not np or not (_is_inanimate_governing_np(np, context) or
+                      (details.get("denied") and np["tokens"][-1].casefold() in _POLYSEMOUS_SOURCE_NOUNS)):
         return None
     words = ([np["det"]] if np["det"] else []) + list(np["tokens"])
-    determiners = {"the", "this", "that", "a", "an"} if kind == "resumed" else {"the", "this", "that"}
-    if (np["det"] not in determiners
-            or target.casefold().split() != [word.casefold() for word in words]):
+    if words[0].casefold() == "another":
+        return {"kind": kind, "np": np, "distinct": True, **details}
+    definite = np["det"] in {"the", "this", "that"} or _strip_possessive(words[0])
+    if not definite and not (kind == "resumed" and np["det"] in {"a", "an"}):
         return None
-    return {"kind": kind, "np": np, "location": location, "denied": denied}
+    if target.casefold().split() != [word.casefold() for word in words]:
+        return None
+    return {"kind": kind, "np": np, **details}
 
 
 def _is_same_playback_device(source, target, context):
@@ -4686,36 +4714,72 @@ def _is_same_playback_device(source, target, context):
     return len(sources) == 1 and sources == targets
 
 
+def _get_playback_target_match(previous, event, context, adjacent):
+    """Return True for the bound device, False for another and None for an ambiguous target."""
+    target = event["np"]
+    if target is None:
+        return True if adjacent else None
+    source = previous["np"]
+    src = tuple(word.casefold() for word in source["tokens"])
+    dst = tuple(word.casefold() for word in target["tokens"])
+    if event.get("distinct"):
+        return False
+    if src[-1] != dst[-1]:
+        if dst[-1] not in {"device", "unit"} or not all(w in _DEVICE_IDENTITY_INTENSIFIERS for w in dst[:-1]):
+            return False
+        if not adjacent:
+            return False if event["kind"] == "moved" else None
+    src_mods, dst_mods = src[:-1], dst[:-1]
+    src_room = previous.get("location") or next((w for w in reversed(src_mods) if w in _DEVICE_ROOMS), None)
+    dst_room = event.get("location")
+    if not dst_room and src_room:
+        # A destination introduced in the text can later modify the device
+        # noun directly ("into the machine shop" -> "the machine shop radio").
+        place = tuple(src_room.split())
+        if dst_mods[-len(place):] == place:
+            dst_room = src_room
+            dst_mods = dst_mods[:-len(place)]
+    if not dst_room and dst_mods and dst_mods[-1] in _DEVICE_ROOMS:
+        dst_room = dst_mods[-1]
+        dst_mods = dst_mods[:-1]
+    if dst_room and src_room and dst_room != src_room:
+        if previous.get("location") or dst_room in _DEVICE_ROOMS:
+            return False
+        return None
+    if target["det"] in {"a", "an"}:
+        return None
+    if dst_room:
+        if not src_room:
+            return None
+        # Other qualifiers can still distinguish two devices in the same room.
+        src_mods = tuple(w for w in src_mods if w not in _DEVICE_ROOMS)
+        return not dst_mods or dst_mods == src_mods
+    if adjacent and all(w in _DEVICE_IDENTITY_INTENSIFIERS for w in dst[:-1]):
+        return True
+    if _strip_possessive(src[0]) and _strip_possessive(dst[0]):
+        return src == dst
+    return _is_same_playback_device(source, target, context)
+
+
+_PLAYBACK_TRANSITIONS = frozenset({"shutdown", "resumed", "moved"})
+
+
 def _apply_playback_transition(previous, event, context, *, adjacent=True):
-    """A shutdown discharges only its governing device; a restart of that device restores it."""
-    if event["kind"] not in {"shutdown", "resumed"}:
+    """Apply a move or playback change to the device already bound to the utterance."""
+    kind = event["kind"]
+    if kind not in _PLAYBACK_TRANSITIONS or not previous:
         return event
-    if not previous:
-        return event
-    if event.get("denied"):
+    if event.get("denied") or previous["kind"] not in {"media", "cancelled"} or not previous.get("np"):
         return previous
-    wanted = "media" if event["kind"] == "shutdown" else "cancelled"
-    if previous["kind"] == wanted and previous.get("np"):
-        target = event["np"]
-        location = event.get("location")
-        if target and (location or target.get("det") in {"a", "an"}):
-            source = [word.casefold() for word in previous["np"]["tokens"]]
-            if target["tokens"][-1].casefold() != source[-1]:
-                return previous
-            if location in _DEVICE_ROOMS and _DEVICE_ROOMS.intersection(source[:-1]) and location not in source[:-1]:
-                return previous
-            if target["det"] != "the" or location not in source[:-1]:
-                return {"kind": "unresolved"}
-            target = dict(target, tokens=(location, *target["tokens"]))
-        if target is None:
-            matches = adjacent
-        else:
-            matches = _is_same_playback_device(previous["np"], target, context)
-        if matches:
-            return {"kind": "cancelled" if wanted == "media" else "media", "np": previous["np"]}
-        if event["kind"] == "resumed" and target is None:
-            # An unresolved restart might be the cancelled device.
-            return {"kind": "unresolved"}
+    if (kind == "shutdown" and previous["kind"] == "cancelled") or (kind == "resumed" and previous["kind"] == "media"):
+        return previous
+    matches = _get_playback_target_match(previous, event, context, adjacent)
+    if matches:
+        if kind == "moved":
+            return dict(previous, location=event["destination"])
+        return dict(previous, kind="cancelled" if kind == "shutdown" else "media")
+    if matches is None and kind == "resumed":
+        return {"kind": "unresolved"}
     return previous
 
 
@@ -5832,6 +5896,9 @@ def _classify_explicit_quote_source_arg(source_phrase, full_context):
             return {"kind": "unresolved"}
 
     if _is_inanimate_governing_np(np_info, full_context):
+        located = _DEVICE_IN_PLACE.fullmatch(head_clause)
+        if located:
+            return {"kind": "media", "np": np_info, "location": " ".join(located["place"].casefold().split())}
         return {"kind": "media", "np": np_info}
 
     head_cf = toks[-1].casefold()
@@ -6099,6 +6166,45 @@ def _is_bare_coordinated_source_np(head_part, tail_part):
     return _extract_governing_np(lead) is not None
 
 
+def _get_coordinated_delivery_subject(head_clause, delivery, context):
+    """Carry the matrix subject only when the delivery is asserted in its own right."""
+    subject = _extract_clause_subject_np(head_clause, context)
+    if not subject:
+        return None
+    words = ([subject["det"]] if subject["det"] else []) + list(subject["tokens"])
+    start = re.match(r"\s+".join(map(re.escape, words)) + r"\s+", head_clause, re.I)
+    if not start:
+        return None
+    predicate = head_clause[start.end():]
+    # A complement or adjunct with another finite subject cannot supply the
+    # matrix actor to an elliptical delivery. Neither can a joint denial.
+    if re.search(r"\b(?:who|which|when|if|whether|unless|neither|nor)\b", predicate, re.I):
+        return None
+    report = re.search(
+        rf"\b(?:{_REPORTING_VERBS}|report(?:ed|s)?|thought|thinks?|suspect(?:ed|s)?|"
+        r"believ(?:ed?|es)|dream(?:ed|s|t)?|imagin(?:ed?|es)|den(?:y|ies|ied)|kn(?:ew|ows?))\s+"
+        r"(?:that\s+)?", predicate, re.I)
+    if report and _has_explicit_clause_subject(predicate[report.end():]):
+        return None
+    if _EPISTEMIC_UNCERTAINTY_ADVERB_RE.search(head_clause):
+        return None
+    first = delivery.casefold().split()[0]
+    if _SCHEDULED_DELIVERY_RE.match(delivery) or first.endswith("ing"):
+        return None
+    scoped = (_SUBJECT_NEGATION_RE.search(predicate) or _SUBJECT_MODAL_RE.match(predicate)
+              or re.search(rf"\b(?:{_INTENTION_VERB_PAT}|to)\b", predicate, re.I))
+    if scoped:
+        # 'did not leave and asked' has two finite predicates. Bare 'ask'
+        # can share the denial. A participle can share 'would have' as well.
+        finite = first.endswith(("ed", "s")) or first in {"did", "spoke", "broke", "began"}
+        if not finite or (first.endswith("ed") and re.search(
+                r"\b(?:have|has|had|been)\s+(?!(?:the|an?|this|that|my|your|his|her|our|their)\b)", predicate, re.I)):
+            return None
+    elif _HANDOFF_VERB_RE.search(predicate) and not _get_handoff_delivery_source(head_clause, context):
+        return None
+    return " ".join(words)
+
+
 def _evaluate_clause_quote_source(clause, full_context, *, allow_elliptic_ordinal=False):
     """Return structured explicit quote-source evidence for `clause`, or None."""
     work = clause.strip()
@@ -6172,7 +6278,7 @@ def _evaluate_clause_quote_source(clause, full_context, *, allow_elliptic_ordina
             tail_core, full_context, allow_elliptic_ordinal=tail_elliptic,
         )
         if tail_res is not None:
-            if tail_res["kind"] in {"shutdown", "resumed"}:
+            if tail_res["kind"] in _PLAYBACK_TRANSITIONS:
                 head = _evaluate_clause_quote_source(
                     head_part, full_context, allow_elliptic_ordinal=allow_elliptic_ordinal)
                 return _apply_playback_transition(head, tail_res, full_context)
@@ -6213,17 +6319,28 @@ def _evaluate_clause_quote_source(clause, full_context, *, allow_elliptic_ordina
                         allow_elliptic_ordinal=tail_elliptic,
                     )
             return None
-        if _LIVE_TAKEOVER_RE.match(tail_core) and _clause_has_live_override(work, full_context):
+        takeover = _LIVE_TAKEOVER_RE.match(tail_core)
+        if conjunction in {"and", "then"}:
+            delivery = _INANIMATE_DELIVERY_ACTIVE_RE.match(tail_core) or (
+                tail_elliptic and _ELLIPTIC_INANIMATE_DELIVERY_ACTIVE_RE.match(tail_core))
+            own_delivery = takeover and re.search(_OWN_UTTERANCE_PAT, takeover[0], re.I)
+            if delivery or own_delivery:
+                verb = delivery["verb_phrase"] if delivery else takeover[0]
+                subject = _get_coordinated_delivery_subject(head_part, verb, full_context)
+                if subject:
+                    clause = f"{subject} {tail_core}"
+                    if delivery:
+                        return _evaluate_single_clause_quote_source(
+                            clause, full_context, allow_elliptic_ordinal=tail_elliptic)
+                    actor = _get_live_override_actor(clause, full_context)
+                    if actor:
+                        return {"kind": "live", "np": actor}
+                return _evaluate_single_clause_quote_source(
+                    head_part, full_context, allow_elliptic_ordinal=allow_elliptic_ordinal)
+        if takeover and _clause_has_live_override(work, full_context):
             return None
         if _clause_cancels_playback(tail_core, allow_elliptic=tail_elliptic):
             return None
-        if conjunction in {"and", "then"} and _HANDOFF_VERB_RE.search(head_part):
-            delivery = _INANIMATE_DELIVERY_ACTIVE_RE.match(tail_core) or (
-                tail_elliptic and _ELLIPTIC_INANIMATE_DELIVERY_ACTIVE_RE.match(tail_core))
-            if delivery:
-                if _SCHEDULED_DELIVERY_RE.match(delivery["verb_phrase"]):
-                    return None
-                return _get_handoff_delivery_source(head_part, full_context)
         if conjunction == "and" and not _SUBJECT_NEGATION_RE.search(head_part):
             subj_prefix = _extract_subject_and_modal(head_part, full_context)
             if subj_prefix:
@@ -6721,7 +6838,7 @@ def _evaluate_sentence_quote_source(sentence, full_context, *, is_question=False
                     f"{subj_prefix} {active_core}", full_context,
                     allow_elliptic_ordinal=allow_elliptic,
                 )
-    while res and res["kind"] in {"shutdown", "resumed"} and c_idx > 0:
+    while res and res["kind"] in _PLAYBACK_TRANSITIONS and c_idx > 0:
         c_idx -= 1
         head = _evaluate_clause_quote_source(
             contrast_parts[c_idx], full_context, allow_elliptic_ordinal=_elliptic_allowed(c_idx))
@@ -6895,6 +7012,27 @@ _DEVICE_LABEL_DESCRIPTION = re.compile(
 )
 
 
+def _split_coordinated_device_moves(sentences, context):
+    """Fold a move and its coordinated action in source order, including after a shutdown."""
+    clauses = []
+    for idx, (sent, question) in enumerate(sentences):
+        coord = _TRAILING_COORD_RE.search(sent)
+        if not question and coord and (coord["conj"] or "then").casefold() in {"and", "then"}:
+            left = sent[:coord.start()].strip()
+            right = _LEADING_CONJUNCT_ADVERB_RE.sub("", coord["tail"].strip())
+            # Keep a retracted scene together for the sentence-level retraction.
+            following = sentences[idx + 1] if idx + 1 < len(sentences) else ("", False)
+            if (_has_explicit_clause_subject(right) and not _EVENT_RETRACTION_RE.fullmatch(following[0])
+                    and (_DEVICE_MOVE.fullmatch(left) or _DEVICE_MOVE.fullmatch(right))):
+                first = _get_playback_transition(left, context)
+                second = _get_playback_transition(right, context)
+                if first and second and "moved" in {first["kind"], second["kind"]}:
+                    clauses.extend(((left, False), (right, False)))
+                    continue
+        clauses.append((sent, question))
+    return clauses
+
+
 def _get_sibling_source_kind(context, tail):
     """Resolve the governing utterance and its compatibility with the following tag."""
     # Preserve terminal interrogative punctuation (`?`/`？`) before splitting sentences.
@@ -6909,7 +7047,7 @@ def _get_sibling_source_kind(context, tail):
     # a reference to each nominal operand so its words are available at the
     # NP boundary, even when a name or a printed title looks like a verb.
     clauses = _QUOTED_NAME_OPERAND.sub(lambda m: f"“#{m.start()}”", nfc)
-    sentences = _split_evidence_sentences_with_flags(clauses)
+    sentences = _split_coordinated_device_moves(_split_evidence_sentences_with_flags(clauses), nfc)
     if not sentences:
         return None
     # Within the adopted span, the governing upcoming-utterance source or
@@ -6944,20 +7082,31 @@ def _get_sibling_source_kind(context, tail):
             step = re.search(r"\bforward\s+to\s+speak\b", sent, re.I)
             if _is_speech_withdrawn(sent[step.end():] if step else sent, event["np"], nfc):
                 event = {"kind": "unresolved"}
-        if event and event["kind"] not in {"shutdown", "resumed"}:
+        if event and event["kind"] not in _PLAYBACK_TRANSITIONS:
             res = event
             adjacent = bool(event["kind"] in {"media", "cancelled"} and event.get("np")
                             and not _mentions_competing_device(sent, event["np"], nfc))
             continue
         # A transition acts on the existing source. An ambiguous or unrelated
         # action cannot make a previously competing device disappear.
+        if event:
+            # A pronoun in the transition may follow a second device in the
+            # same sentence ("the television flickered and Vera muted it").
+            if adjacent and event["np"] is None:
+                lead, found, _ = sent.rpartition(event["clause"])
+                if _mentions_competing_device(lead if found else sent, res["np"], nfc):
+                    adjacent = False
+            before = res
+            res = _apply_playback_transition(res, event, nfc, adjacent=adjacent)
+            if res is not before:
+                adjacent = res["kind"] in {"media", "cancelled"} and bool(res.get("np"))
+            elif adjacent and _mentions_competing_device(sent, res["np"], nfc):
+                adjacent = False
+            continue
         if (adjacent and not _DEVICE_LABEL_DESCRIPTION.fullmatch(sent)
                 and _mentions_competing_device(sent, res["np"], nfc)):
             adjacent = False
-        if event:
-            res = _apply_playback_transition(res, event, nfc, adjacent=adjacent)
-            adjacent = adjacent and res["kind"] in {"media", "cancelled"}
-        elif not is_q and (actor := _get_live_override_actor(sent, nfc)):
+        if not is_q and (actor := _get_live_override_actor(sent, nfc)):
             # A completed live takeover binds its named actor; the tag is checked
             # against that actor below. A bare pronoun actor stays unbound.
             res = None
