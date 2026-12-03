@@ -285,6 +285,22 @@ class SentenceSplitTests(unittest.TestCase):
                                                rank_boundary_policy=policy)
                     self.assertEqual(expected, len(left) in [end for _, end in spans])
 
+        for front, cut in (("the captain of the shore‐based unit’s astonishment", False),
+                           ("Ada from the deep‑water station's disappointment", False),
+                           ("the pilot from the units’ relief station", True),
+                           ("the clerk from the unit’s center for relief", True),
+                           ("the pilot from the unit’s infirmary and Ada", True),
+                           ("the captain who shared the unit’s astonishment", True),
+                           ("the pilot from the unit that shared Ada’s dismay", True),
+                           ("the pilot despite the unit’s dismay", True)):
+            left = f"To {front}, the trustees awarded the rank of Cmdr."
+            source = left + " He’s visiting officers to a cadet."
+            for policy, expected in (("possessive_dative", cut), ("compound_dative", True)):
+                with self.subTest(front=front, policy=policy):
+                    spans = qa.split_sentences(source, additional_abbreviations=("cmdr",),
+                                               rank_boundary_policy=policy)
+                    self.assertEqual(expected, len(left) in [end for _, end in spans])
+
     def test_first_clause_rank_receipts_replay_their_original_rule(self):
         # clause_rank_bounded_splits receipts were sealed with this rule. The
         # current one differs on exactly these sentences.

@@ -461,9 +461,10 @@ _RANK_KIN = (r"(?:(?:great[- ]|grand|step|half[- ]){0,2}(?:mother|father|parent|
              r"(?:-in-law)?|cousin|aunt|uncle|husband|wife|spouse|grandchild)")
 _RANK_DATIVE_HEAD = rf"(?:{_RANK_FRONTED_HOLDER}|{_RANK_KIN}s?|corporals?|[a-z]+ists?)"
 _RANK_DATIVE_WORD = rf"(?!(?:of|who|that)\b){_RANK_HEAD}(?:[-‐‑][a-z]+)*"
+_RANK_AFFILIATION = r"(?:from|in|at|of)"
 _RANK_DATIVE_NOUN = (
     rf"{_RANK_SPECIFIER}\s+(?:{_RANK_DATIVE_WORD}\s+){{0,3}}"
-    rf"(?:{_RANK_DATIVE_HEAD}(?:\s+(?:from|in|at|of)\s+{_RANK_SPECIFIED_NOUN})?"
+    rf"(?:{_RANK_DATIVE_HEAD}(?:\s+{_RANK_AFFILIATION}\s+{_RANK_SPECIFIED_NOUN})?"
     rf"|{_RANK_DATIVE_WORD}\s+who\s+(?:[\w’'-]+\s+){{0,6}}[\w’'-]+)")
 _RANK_DATIVE = rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{_RANK_DATIVE_NOUN})"
 _RANK_FRONTED_DATIVE = re.compile(
@@ -481,12 +482,12 @@ _RANK_HEADED_WORD = rf"(?!(?:{_RANK_DATIVE_LINK}|whom|whose|which)\b){_RANK_DATI
 
 
 def _compile_headed_dative(complement_word):
-    complement = rf"(?:\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})(?:\s+{complement_word}){{1,6}})?"
-    noun = (
-        rf"{_RANK_SPECIFIER}\s+(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
-        rf"(?:{_RANK_DATIVE_HEAD}{complement}"
-        rf"|{_RANK_HEADED_WORD}\s+who\s+(?:[\w’'-]+\s+){{0,6}}[\w’'-]+)")
-    headed = rf"(?:(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}){complement}|{noun})"
+    modifiers = rf"{_RANK_SPECIFIER}\s+(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
+    head = rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{modifiers}{_RANK_DATIVE_HEAD})"
+    # One capture per coordinated recipient, containing only its PP qualifier.
+    qualifier = rf"(\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})(?:\s+{complement_word}){{1,6}})"
+    relative = rf"{modifiers}{_RANK_HEADED_WORD}\s+who\s+(?:[\w’'-]+\s+){{0,6}}[\w’'-]+"
+    headed = rf"(?:{head}{qualifier}?|{relative})"
     return re.compile(
         rf"(?:^|,)\s*(?i:to)\s+{headed}(?:\s+and\s+{headed})?,?\s+"
         + _RANK_AWARD_SUBJECT + _RANK_AWARD_ADVERBS)
@@ -498,13 +499,28 @@ _RANK_DATIVE_BY_POLICY = {
     "directional": _RANK_FRONTED_DATIVE,
     "headed_dative": _RANK_HEADED_DATIVE,
     "compound_dative": _RANK_COMPOUND_DATIVE,
+    "possessive_dative": _RANK_COMPOUND_DATIVE,
 }
-# Reaction vocabulary of the sealed attachment plan.
-_RANK_REACTION = re.compile(
-    r"(?:my|your|his|her|its|our|their)\s+(?:[a-z]+\s+){0,2}"
-    r"(?:relief|joy|delight|surprise|dismay|horror|sorrow|regret|chagrin|disbelief|"
+# Keep the attachment plan's original reaction heads for saved receipts.
+_RANK_REACTION_HEAD = (
+    r"relief|joy|delight|surprise|dismay|horror|sorrow|regret|chagrin|disbelief|"
     r"disgust|distress|amazement|astonishment|bewilderment|embarrassment|consternation|"
-    r"disappointment|satisfaction|amusement)")
+    r"disappointment|satisfaction|amusement")
+_RANK_REACTION = re.compile(
+    rf"(?:my|your|his|her|its|our|their)\s+(?:[a-z]+\s+){{0,2}}(?:{_RANK_REACTION_HEAD})")
+# In "the captain of the unit’s dismay", the whole qualified person can own
+# the reaction. In "the pilot from the unit’s relief station", the possessed
+# head is "station". An apostrophe alone cannot decide the attachment.
+# Trace the possessor through nominal qualifiers. A relative clause or a
+# separate adjunct ("despite the crew’s dismay") owns its own object.
+_RANK_POSSESSOR_LINK = rf"(?:{_RANK_AFFILIATION}|as|with|by|near|beside|behind|among|between|under)"
+_RANK_POSSESSOR_WORD = (
+    rf"(?!(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION}|who|whom|whose|which|that|and|or)\b)[\w’'‐‑-]+")
+_RANK_POSSESSED_REACTION = re.compile(
+    rf"\s+{_RANK_POSSESSOR_LINK}(?:\s+(?:{_RANK_POSSESSOR_WORD}|{_RANK_POSSESSOR_LINK})){{0,4}}"
+    rf"\s+{_RANK_POSSESSOR_WORD}(?:['’]s|(?<=s)['’])\s+(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
+    rf"(?:{_RANK_REACTION_HEAD}|shock|credit|shame|annoyance)"
+    rf"(?=\Z|\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b)")
 _RANK_TO_EXTENT = re.compile(r"\s+to the (?:north|south|east|west|end)\b")
 # Compass points compose ("southwest", "north-northeast"). A bearing
 # may have a reference point ("to her left", "to the west of the clinic").
@@ -545,7 +561,9 @@ def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start
     if policy in _ATTACHMENT_POLICIES:
         prefix = text[clause_start:conferral.start()]
         dative = _RANK_DATIVE_BY_POLICY.get(policy)
-        if dative is not None and dative.search(prefix):
+        fronted = dative.search(prefix) if dative is not None else None
+        if fronted and (policy != "possessive_dative" or not any(
+                _RANK_POSSESSED_REACTION.match(qualifier) for qualifier in fronted.groups() if qualifier)):
             return None
         if role:
             target = _RANK_TO_NOMINAL
@@ -738,7 +756,7 @@ def _is_terminal_acronym(text, dot_index, end):
 RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="compound_dative"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="possessive_dative"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 
