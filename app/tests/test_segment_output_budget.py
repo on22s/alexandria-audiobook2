@@ -412,13 +412,27 @@ class SegmentOutputBudgetTests(unittest.TestCase):
              patch.object(pass_quality, 'get_single_quoted_speech_spans',
                           wraps=pass_quality.get_single_quoted_speech_spans) as scan:
             records = tp.get_segment_chunk_records(prepared, len(left), self.params, relocate_source_cuts=True)
-        scan.assert_called_once_with(prepared)
+        scan.assert_called_once_with(prepared, mixed_siblings=True)
         self.assertGreater(comparisons, 0)
         self.assertLess(comparisons, len(prepared))
         self.assertEqual(2, sum('past the Rev. Ashby.' in r['text'] for r in records))
         expected = [(start, start + 1, start + 14, start + 14) for start in
                     (len(risk) + 2 + i * (len(paragraph) + 2) for i in range(320))]
         self.assertEqual(expected, pass_quality.get_single_quoted_speech_spans(prepared))
+
+    def test_scene_continuation_preserves_the_issued_relocation(self):
+        pad = ''.join(f'The sentry counted lantern {i} beside the wall. ' for i in range(12))
+        left = pad + '‘The bell sounded. Mara hurried past the Rev.'
+        book = left + " Vale. Rain fell.\n\n* * *\n\nThe hall emptied.’ 'Who called?' Ada asked."
+        prepared = tp.get_prepared_generation_text(book, True)[0]
+        self.assertEqual(book, prepared)
+        for plan, first in ((tp.ATTACHMENT_RANK_CUT_PLAN, pad + '‘The bell sounded.'),
+                            (True, pad[:pad.index('The sentry counted lantern 11')].rstrip())):
+            with self.subTest(plan=plan):
+                records = tp.get_segment_chunk_records(prepared, len(left), self.params,
+                                                       relocate_source_cuts=plan)
+                second = book[len(first):book.index('\n')].strip()
+                self.assertEqual([first, second, book[book.index('*'):]], [r['text'] for r in records])
 
     def test_compact_label_schema_keeps_words_only_cap(self):
         seen = []

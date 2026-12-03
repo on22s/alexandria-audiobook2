@@ -57,6 +57,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           get_checkpoint_segment_cut, is_completed_prefix_matching,
                           ParagraphCutEvidence, get_admitted_segment_cut,
                           get_name_attestation_verdict,
+                          is_displayed_object_narrator_row,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions,
                           validate_segment_quality, validate_attribution,
@@ -1634,6 +1635,11 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
             text = str(entry.get("text") or "").strip()
             if entry.get("type") != "SPOKEN" and params.quoted_must_be_spoken:
                 if any(char in text for char in ('"', '“', '”')):
+                    # A source-attested displayed object belongs to this exact
+                    # narrator row (merged or split at a legitimate boundary).
+                    if is_displayed_object_narrator_row(chunk, text):
+                        quote_split.append(entry)
+                        continue
                     parts, current, quoted, opener = [], [], False, None
                     for char_index, char in enumerate(text):
                         if is_inch_mark(text, char_index, char, quoted,
@@ -1784,7 +1790,7 @@ def _report_quote_gate_not_met(quality):
 
 
 def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
-                           unquoted_must_be_narrator=True):
+                           unquoted_must_be_narrator=True, *, title_context=True):
     """-> (entries, resolution) when the chunk's quote marks settle pass 1
     without the model, else (None, None).
 
@@ -1837,7 +1843,7 @@ def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
                 _report_quote_gate_not_met(quality)
             return regions, "quote_forced"
     if mode == "lexical":
-        analysis = classify_lexical_quote_regions(chunk, analysis)
+        analysis = classify_lexical_quote_regions(chunk, analysis, title_context=title_context)
     regions = analysis["regions"]
     if (not analysis.get("unverified_dash")
             and (len(regions) > 1 or analysis.get("initial_depth") or analysis.get("final_depth"))):
@@ -2151,6 +2157,7 @@ CONFERRED_RANK_CUT_PLAN = 'conferred_rank_bounded_splits'
 RECIPIENT_RANK_CUT_PLAN = 'recipient_rank_bounded_splits'
 GOAL_RANK_CUT_PLAN = 'goal_rank_bounded_splits'
 ATTACHMENT_RANK_CUT_PLAN = 'attachment_rank_bounded_splits'
+FRONTED_PERSON_CUT_PLAN = 'fronted_person_bounded_splits'
 _RANK_BOUNDARY_POLICIES = {
     TERMINAL_RANK_CUT_PLAN: 'legacy',
     CONTEXTUAL_RANK_CUT_PLAN: 'contextual',
@@ -2164,6 +2171,7 @@ _RANK_BOUNDARY_POLICIES = {
     RECIPIENT_RANK_CUT_PLAN: 'recipient',
     GOAL_RANK_CUT_PLAN: 'goal',
     ATTACHMENT_RANK_CUT_PLAN: 'attachment',
+    FRONTED_PERSON_CUT_PLAN: 'fronted_person',
 }
 _SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PLAN,
                     VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_RANK_BOUNDARY_POLICIES)
@@ -2183,7 +2191,7 @@ def is_verified_split_plan(plan):
 def get_saved_cut_plan(plan):
     if plan == LEGACY_CUT_PLAN:
         return True
-    return ATTACHMENT_RANK_CUT_PLAN if plan is True else plan
+    return FRONTED_PERSON_CUT_PLAN if plan is True else plan
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):
@@ -2238,9 +2246,13 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         return does_request_fit_context(system_prompt, user_template.format(chunk=text), params, output_tokens,
                                         allow_retry_growth=fresh)
 
+    # Sealed layouts used the quote grammar of their issuing planner.
+    mixed_siblings = get_saved_cut_plan(relocate_source_cuts) == FRONTED_PERSON_CUT_PLAN
+
     def fits_pass_one(text, analysis):
         regions, _ = quote_regions_decision(params.segmentation, text, analysis,
-                                             params.quoted_must_be_spoken, params.unquoted_must_be_narrator)
+                                             params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
+                                             title_context=mixed_siblings)
         return regions is not None or fits_context(text)
 
     def fits_pieces(pieces, index, prior_text, last):
@@ -2255,13 +2267,13 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         # be tried again at another sentence without changing quote depth.
         while cursor < index:
             depth = analyze_outer_quote_regions(prior_text(cursor), initial_depth=depth,
-                                                allow_open_end=True)['final_depth']
+                                                allow_open_end=True, mixed_siblings=mixed_siblings)['final_depth']
             cursor += 1
         piece_depth = depth
         for offset, piece in enumerate(pieces):
             is_last = last and offset + 1 == len(pieces)
             analysis = analyze_outer_quote_regions(piece, initial_depth=piece_depth,
-                                                   allow_open_end=not is_last)
+                                                   allow_open_end=not is_last, mixed_siblings=mixed_siblings)
             if not fits_pass_one(piece, analysis):
                 return False
             piece_depth = analysis['final_depth']
@@ -2275,7 +2287,8 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         depth = 0
         for index, record in enumerate(records):
             text = record['text']
-            analysis = analyze_outer_quote_regions(text, initial_depth=depth, allow_open_end=index + 1 < len(records))
+            analysis = analyze_outer_quote_regions(text, initial_depth=depth, allow_open_end=index + 1 < len(records),
+                                                   mixed_siblings=mixed_siblings)
             if not fits_pass_one(text, analysis):
                 return False
             depth = analysis['final_depth']

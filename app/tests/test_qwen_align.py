@@ -217,6 +217,21 @@ class SentenceSplitTests(unittest.TestCase):
                     spans = qa.split_sentences(text, additional_abbreviations=("cmdr",), rank_boundary_policy=policy)
                     self.assertEqual(expected, len(left) in [end for _, end in spans])
 
+    def test_fronted_award_recipient_requires_positive_person_evidence(self):
+        for front, modifier, cut in (("their credit", "almost immediately", False),
+                                     ("our shame", "very reluctantly", False),
+                                     ("my annoyance", "quite unexpectedly", False),
+                                     ("our appointed superintendent", "very reluctantly", True),
+                                     ("their young apprentice", "quite unexpectedly", True),
+                                     ("Lina Webb", "almost immediately", True)):
+            left = f"At sunset, to {front}, the panel {modifier} awarded the rank of Cmdr."
+            for tail, expected in (("He's visiting officers to their deputies.", cut),
+                                   ("He's visiting the officers to inspect the harbor.", True),
+                                   ("He's visiting officers had returned.", False)):
+                with self.subTest(front=front, tail=tail):
+                    text = left + " " + tail
+                    self.assertEqual(expected, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",)))
+
     def test_first_clause_rank_receipts_replay_their_original_rule(self):
         # clause_rank_bounded_splits receipts were sealed with this rule. The
         # current one differs on exactly these sentences.

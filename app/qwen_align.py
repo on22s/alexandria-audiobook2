@@ -435,18 +435,25 @@ _RANK_ROLE_PARTICIPLE = re.compile(
 # open award, provided the intervening bare noun can itself hold a rank.
 _RANK_INSTRUCTION = frozenset(("advising", "coaching", "commanding", "educating", "instructing",
                               "mentoring", "teaching", "training", "tutoring"))
-_RANK_PERSON_HEAD = (
-    r"(?:(?:officer|commander|captain|cadet|recruit|pilot|soldier|sailor|troop|guard|chief|"
+_RANK_OFFICE = (
+    r"(?:officer|commander|captain|cadet|recruit|pilot|soldier|sailor|troop|guard|chief|"
     r"clerk|aide|judge|pupil|student|apprentice|hire|successor|replacement|applicant|delegate|"
-    r"member|colleague|admiral|general|lieutenant|sergeant|major|colonel|[a-z]+(?:ee|eer|ist|ician))s?"
-    r"|deput(?:y|ies)|children|people)")
+    r"member|colleague|admiral|general|lieutenant|sergeant|major|colonel)s?|deput(?:y|ies)|children|people")
+_RANK_PERSON_HEAD = rf"(?:{_RANK_OFFICE}|[a-z]+(?:ee|eer|ist|ician)s?)"
 _RANK_PERSON = (rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|(?:{_RANK_SPECIFIER}\s+)?"
                 rf"(?:{_RANK_ATTRIBUTE}\s+){{0,2}}{_RANK_PERSON_HEAD})")
 _RANK_TO_PERSON = re.compile(rf"\s+to\s+{_RANK_PERSON}")
 _RANK_FRONTED_TO = re.compile(
     _RANK_FRONTED_TO_SUBJECT + rf"(?:\s+(?:almost|quite|very|{_RANK_ADVERB})){{0,4}}\s+\Z")
-# Experiencer + reaction is an evaluative adjunct. Preserve the ordinary
-# dative reading of other possessives, including unfamiliar role nouns.
+# A fronted dative must name someone who can receive the rank. A possessive
+# determiner alone ("to their credit") supplies no evidence for that role.
+_RANK_FRONTED_HOLDER = (
+    rf"(?:{_RANK_OFFICE}|(?:superintendent|supervisor|candidate|trainee|trustee|appointee|"
+    r"nominee|employee|nephew|niece|sibling|[a-z]+(?:eer|ician))s?)")
+_RANK_FRONTED_PERSON = re.compile(
+    rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{_RANK_SPECIFIER}\s+"
+    rf"(?:{_RANK_ATTRIBUTE}\s+){{0,2}}{_RANK_FRONTED_HOLDER})")
+# Reaction vocabulary of the sealed attachment plan.
 _RANK_REACTION = re.compile(
     r"(?:my|your|his|her|its|our|their)\s+(?:[a-z]+\s+){0,2}"
     r"(?:relief|joy|delight|surprise|dismay|horror|sorrow|regret|chagrin|disbelief|"
@@ -461,36 +468,49 @@ _RANK_ATTACHED_ADJUNCT = re.compile(
     rf"\s+to\s+{_RANK_HEAD}\s+{_RANK_SPECIFIED_NOUN}|{_RANK_TO_NOMINAL.pattern}|{_RANK_PHRASE_ADJUNCT.pattern}")
 
 
+_ATTACHMENT_POLICIES = ("attachment", "fronted_person")
+
+
 def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start):
     """Which postposed nominal, if any, could complete the left-hand award?"""
-    if (policy not in ("recipient", "goal", "attachment") or not conferral or not conferral["transfer"]
+    if (policy not in ("recipient", "goal", *_ATTACHMENT_POLICIES) or not conferral or not conferral["transfer"]
             or conferral["recipient"] or _RANK_SPECIFIED_OBJECT.match(text, end)
             or _RANK_PASSIVE.search(text, clause_start, conferral.start())):
         return None
-    if policy == "attachment":
+    participle = text[max(0, end - 64):end].split()[-1].casefold()
+    role = _RANK_ROLE_PARTICIPLE.fullmatch(participle)
+    if policy in _ATTACHMENT_POLICIES:
+        if role:
+            target = _RANK_TO_NOMINAL
+        elif participle in _RANK_INSTRUCTION and re.fullmatch(_RANK_PERSON, noun[0].strip()):
+            target = _RANK_TO_PERSON
+        else:
+            # "Returning aides to Ada" has two possible recipients. Keep
+            # the issued attachment reading where neither predicate decides.
+            target = _RANK_TO_NAME
+            policy = "attachment"
         front = _RANK_FRONTED_TO.search(text[clause_start:conferral.start()])
-        if front and not _RANK_REACTION.fullmatch(front["recipient"]):
-            return None
-    elif _RANK_FRONTED_RECIPIENT.match(text, clause_start, conferral.start()):
+        if front:
+            recipient = front["recipient"]
+            if policy == "fronted_person":
+                if _RANK_FRONTED_PERSON.fullmatch(recipient):
+                    return None
+            elif not _RANK_REACTION.fullmatch(recipient):
+                return None
+        return target
+    if _RANK_FRONTED_RECIPIENT.match(text, clause_start, conferral.start()):
         return None
     if policy == "recipient":
         return _RANK_TO_RECIPIENT
-    participle = text[max(0, end - 64):end].split()[-1].casefold()
-    if policy == "goal" and _RANK_FRONTED_RECIPIENT_AFTER_ADJUNCT.search(text[clause_start:conferral.start()]):
+    if _RANK_FRONTED_RECIPIENT_AFTER_ADJUNCT.search(text[clause_start:conferral.start()]):
         return None
-    if _RANK_ROLE_PARTICIPLE.fullmatch(participle):
-        return _RANK_TO_NOMINAL if policy == "attachment" else _RANK_TO_RECIPIENT
-    if policy == "attachment" and participle in _RANK_INSTRUCTION and re.fullmatch(_RANK_PERSON, noun[0].strip()):
-        return _RANK_TO_PERSON
-    # The saved goal grammar left "returning aides to Ada" unresolved.
-    # An open award and a bare object still permit that named recipient.
-    return _RANK_TO_NAME if policy == "attachment" else None
+    return _RANK_TO_RECIPIENT if role else None
 
 
 def _has_grounded_rank_progressive(text, end, rank_start, policy):
     """Consume the object and its dependents before deciding who owns a predicate."""
     clause_start = text.rfind(".", 0, rank_start) + 1
-    use_phrase_grammar = policy in ("conferred", "recipient", "goal", "attachment")
+    use_phrase_grammar = policy in ("conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
     conferral = None
     if _RANK_OF.search(text, clause_start, rank_start):
         if use_phrase_grammar:
@@ -512,14 +532,14 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
     # ("He’s visiting aides"). An overt object ("He’s visiting both aides")
     # or a second progressive predicate supports the separate sentence.
     recipient = _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start)
-    if policy == "attachment" and use_phrase_grammar:
+    if policy in _ATTACHMENT_POLICIES and use_phrase_grammar:
         phrase_adjunct = _RANK_ATTACHED_ADJUNCT
     has_transfer_recipient = False
     end = noun.end()
     while True:
         while adjunct := phrase_adjunct.match(text, end):
             if recipient and recipient.fullmatch(text, end, adjunct.end()):
-                if policy != "attachment" or not _RANK_TO_EXTENT.fullmatch(text, end, adjunct.end()):
+                if policy not in _ATTACHMENT_POLICIES or not _RANK_TO_EXTENT.fullmatch(text, end, adjunct.end()):
                     has_transfer_recipient = True
             end = adjunct.end()
         coord = _RANK_COORDINATOR.match(text, end)
@@ -638,10 +658,10 @@ def _is_terminal_acronym(text, dot_index, end):
     return _get_sentence_starter(text, end) is not None
 
 
-RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", "attachment")
+RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="attachment"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="fronted_person"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 
