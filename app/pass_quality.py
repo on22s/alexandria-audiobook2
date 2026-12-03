@@ -2050,7 +2050,7 @@ def _get_title_action_tail(text, start, quote_ranges):
 
 # Clause punctuation that can follow a clipped surname. Sealed plans pass the
 # narrower set their planner used, so their layouts replay unchanged.
-SEAM_PUNCTUATION = ".,;:!?—…"
+SEAM_PUNCTUATION = (*".,;:!?—…", "...")
 
 
 def get_risky_destination_cut(left, right, *, legacy_spelling=False, punctuation=SEAM_PUNCTUATION):
@@ -2059,12 +2059,14 @@ def get_risky_destination_cut(left, right, *, legacy_spelling=False, punctuation
     if not tail:
         return None
     pattern = r"([^\W\d_]+)" if legacy_spelling else r"([^\s.]+)"
-    ending = rf"([{re.escape(punctuation)}])(?=\s|$)"
+    marks = re.escape("".join(punctuation))
+    ending = rf"([{marks}])(?=\s|$)"
     attached = "".join(mark for mark in "—…" if mark in punctuation)
     if attached and not legacy_spelling:
         # A dash or ellipsis can touch the following word.
         pattern = rf"([^\s.{attached}]+)"
-        ending = rf"([{attached}]|[{re.escape(punctuation)}](?=\s|$))"
+        ellipsis = r"\.{3}(?!\.)|" if "..." in punctuation else ""
+        ending = rf"({ellipsis}[{attached}]|[{marks}](?=\s|$))"
     opener = re.match(pattern + ending, right)
     if not opener:
         return None

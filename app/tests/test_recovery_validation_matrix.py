@@ -1861,11 +1861,11 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual((True, False), (split_records[2]['continues_paragraph_from_previous'],
                                          split_records[2]['continues_paragraph_to_next']))
 
-        # Fresh admission seals rank_name_bounded_splits with the 3-chunk layout.
+        # Fresh admission seals progressive_rank_bounded_splits with the 3-chunk layout.
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual('rank_name_bounded_splits', receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('progressive_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1894,7 +1894,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual(0, saved_harness.worker(saved_harness.scheduled[-1][4], _factory(_payloads())))
         self.assertEqual(2, self._checkpoint(saved_harness)['chunks_done'])
 
-        # Start Over on a saved receipt cleanly adopts the 3-chunk rank_name_bounded_splits layout.
+        # Start Over on a saved receipt cleanly adopts the 3-chunk progressive_rank_bounded_splits layout.
         threads = []
         start_thread = core.start_claimed_task_thread
 
@@ -1914,7 +1914,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual('rank_name_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('progressive_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 
@@ -2454,6 +2454,10 @@ class ReviewRegressionTests(unittest.TestCase):
                  ', who had brought the records.', False),
                 ('The imaginary plaque showed Rev. Cade in fine lettering.', ' ',
                  ', who had brought the records.', False),
+                (self.PLAQUE.format('Cade'), ' ', '... The witness left.', True),
+                (self.PLAQUE.format('Cade-Fox'), ' ', '... The witness left.', False),
+                (self.PLAQUE.format('Rook'), ' ', '... The witness left.', False),
+                (self.PLAQUE.format('Cade'), '\n\n', '... The witness left.', False),
                 # A different paragraph is outside the same-paragraph rule.
                 (self.PLAQUE.format('Cade'), '\n\n', ', who had brought the records.', False)):
             with self.subTest(evidence=evidence, joiner=joiner, ending=ending):
@@ -2471,6 +2475,9 @@ class ReviewRegressionTests(unittest.TestCase):
                                       ('Cade', ', who had stayed.', True),
                                       ('Cade', '—the only witness.', True),
                                       ('Cade', '… The witness left.', True),
+                                      ('Cade', '...then the witness left.', True),
+                                      ('Cade', '.. The witness left.', False),
+                                      ('Cade', '.... The witness left.', False),
                                       ('Cade-Fox', '—the only witness.', False),
                                       ('Cade-Fox', '… The witness left.', False),
                                       ('Cade-Fox', ': the only witness.', False),
@@ -2560,6 +2567,34 @@ class ReviewRegressionTests(unittest.TestCase):
                 self.assertEqual(chunks, [row['text'] for row in h.rows()])
                 self.doCleanups()
 
+    def test_progressive_rank_plan_replays_prior_initial_and_relocated_cuts(self):
+        padding = ''.join(f'The sentry counted lantern {i} beside the wall. ' for i in range(12))
+        rank = 'The keeper served as a Cmdr.'
+        clause = 'He’s checking manifests before dawn'
+        initial = padding + rank
+        left = 'The register read Rev. Vale. ' + padding + 'Ida hurried past the Rev.'
+        # Moving the last sentence of the left chunk overflows the right one.
+        # Its replacement needs a second cut at the terminal rank.
+        relocated = left + ' Vale. ' + rank + ' ' + clause
+        relocated += ''.join(f' and counted lamp {i}' for i in range(27)) + '.'
+        for book, cap, old_ends, new_ends in (
+                (initial + ' ' + clause + '.', len(initial), [553], [582]),
+                (relocated, len(left), [582, 614], [582, 643])):
+            h = _Harness({}, config=_config(custom_chunk=cap, force_segment_llm=True), source_text=book)
+            self.addCleanup(h.close)
+            params = worker.get_three_pass_run_params(h.config, {'context_length': 32768})
+            for policy, ends in ((worker.RANK_NAME_CUT_PLAN, old_ends), (True, new_ends)):
+                with self.subTest(cap=cap, policy=policy):
+                    chunks = [book[start:end].strip() for start, end in zip([0] + ends, ends + [len(book)])]
+                    records = worker.get_segment_chunk_records(book, cap, params, relocate_source_cuts=policy)
+                    self.assertEqual(chunks, [r['text'] for r in records])
+            command, _, _, receipt = h.admit()
+            self.assertEqual(worker.get_segment_chunk_digests(records), receipt['spec']['chunk_digests'])
+            replies = {text: [{'type': 'NARRATOR', 'text': text}] for text in chunks}
+            self.assertEqual(0, h.worker(command, _factory(dict(_payloads(), segment_by_source=replies))))
+            self.assertEqual(chunks, [row['text'] for row in h.rows()])
+            self.doCleanups()
+
     def test_fresh_rank_plan_needs_an_independent_clause_and_replays_sealed_plans(self):
         left = ('The slate bore the name Rev. Sloane. '
                 + ''.join(f'The dockhands tallied sealed parcel {i} before the bell. ' for i in range(10))
@@ -2585,7 +2620,7 @@ class ReviewRegressionTests(unittest.TestCase):
                         cursor = book.index(record['text'], cursor) + len(record['text'])
                         ends.append(cursor)
                     self.assertEqual(expected, ends[:-1], plan)
-        self.assertEqual(worker.RANK_NAME_CUT_PLAN, worker.get_saved_cut_plan(True))
+        self.assertEqual(worker.PROGRESSIVE_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
         self.assertEqual(worker.CLAUSE_RANK_CUT_PLAN,
                          worker.get_source_cut_plan({'relocate_source_cuts': worker.CLAUSE_RANK_CUT_PLAN}))
 

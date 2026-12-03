@@ -694,7 +694,7 @@ def _get_relocation_sentence_ends(text, additional_abbreviations, *, rank_bounda
 def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False, fits_relocated_chunk=None,
                              legacy_spelling=False, fits_relocated_pair=None,
                              fits_relocated_group=None, allow_split=True, verify_relocated_seams=True,
-                             protect_abbreviated_ranks=True, rank_boundary_policy="rank_name"):
+                             protect_abbreviated_ranks=True, rank_boundary_policy="progressive"):
     """Split text with explicit oversized-paragraph continuation metadata.
 
     A paragraph longer than `max_size` is cut only at a newline or a sentence
@@ -706,6 +706,7 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
     says so (`cut_inside_quote`)."""
     from dialogue_spans import (detect_convention,
                                 _weak_dash_dialogue_established)
+    from qwen_align import RANK_NAME_POLICIES, is_rank_name_join
     max_size = get_valid_chunk_size(max_size)
     convention = detect_convention(text)
     # Asked once on the whole book: a paragraph cannot tell `--` dialogue from
@@ -768,10 +769,9 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
         # Preserve a rejected rank/name seam through sentence packing and
         # through the bounded whitespace fallback for an overlong sentence.
         protected = []
-        if relocate_source_cuts and verify_relocated_seams and rank_boundary_policy == "rank_name":
-            from qwen_align import is_rank_name_join
+        if relocate_source_cuts and verify_relocated_seams and rank_boundary_policy in RANK_NAME_POLICIES:
             for match in _RANK_AND_NAME.finditer(para):
-                if is_rank_name_join(para, match.end() - 1, _RELOCATION_RANKS):
+                if is_rank_name_join(para, match.end() - 1, _RELOCATION_RANKS, rank_boundary_policy):
                     start = match.start()
                     if protected and protected[-1][1] > start:
                         start = protected.pop()[0]
@@ -800,7 +800,8 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
             from qwen_align import split_sentences
             # Replay each sealed plan's own seam punctuation; older plans used periods only.
             punctuation = "." if legacy_spelling else {
-                "clause_v1": ".,;", "clause": ".,;:!?", "rank_name": SEAM_PUNCTUATION}.get(rank_boundary_policy, ".")
+                "clause_v1": ".,;", "clause": ".,;:!?", "rank_name": ".,;:!?—…",
+                "progressive": SEAM_PUNCTUATION}.get(rank_boundary_policy, ".")
             risky_cut = partial(get_risky_destination_cut, punctuation=punctuation)
             attested_cut = partial(is_attested_destination_cut, punctuation=punctuation)
             # The two unflagged pieces still carry their original whitespace.
@@ -838,7 +839,7 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
                 cut = (None if flagged or next_flagged
                        or para[start:right_start + len(right)] != left + right
                        else risky_cut(left, right.lstrip(), legacy_spelling=legacy_spelling))
-                if (cut and rank_boundary_policy == "rank_name"
+                if (cut and rank_boundary_policy in RANK_NAME_POLICIES
                         and not get_risky_destination_cut(left, right.lstrip(), punctuation=".,;:!?")
                         and not attested_cut(left, right.lstrip(), evidence=lambda: para[:right_start])):
                     cut = None

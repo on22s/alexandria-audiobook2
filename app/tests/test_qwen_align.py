@@ -67,6 +67,15 @@ class SentenceSplitTests(unittest.TestCase):
                 ("They appointed a local officer as a", "He’s missing his adjutant.", True),
                 ("They commissioned the deputy as a", "He’s visiting relatives.", True),
                 ("They commissioned the deputy as a", "He’s visiting relatives arrived early.", False),
+                ("The keeper served as a", "He’s checking manifests before dawn.", True),
+                ("The keeper served as a", "He’s checking the manifests before dawn.", True),
+                ("The keeper conferred with", "He’s missing lookouts before dawn.", False),
+                ("They promoted Ives to", "She's briefing delegates inside the hall.", True),
+                ("They promoted Ives to", "She's visiting relatives inside the hall returned late.", False),
+                ("They promoted Ives to", "She's helping children at the gate.", True),
+                ("They confirmed the rank of", "He's missing witness before dawn.", False),
+                ("They confirmed the rank of", "He's missing witness.", False),
+                ("They confirmed her rank was", "He's briefing witnesses before dawn.", True),
                 ("They appointed reserve officers as a", "They set the course.", True),
                 ("They appointed a local officer as a", "He as their delegate.", False),
                 ("They appointed a local officer as a", "He, the new clerk, from the port.", False),
@@ -88,7 +97,7 @@ class SentenceSplitTests(unittest.TestCase):
             source = prefix + " " + right
             with self.subTest(source=source):
                 ends = [end for _, end in qa.split_sentences(
-                    source, additional_abbreviations=("cmdr",), rank_boundary_policy="rank_name")]
+                    source, additional_abbreviations=("cmdr",), rank_boundary_policy="progressive")]
                 self.assertEqual(terminal, len(prefix) in ends)
                 self.assertEqual([(0, len(source))], qa.split_sentences(
                     source, additional_abbreviations=("cmdr",)))

@@ -301,8 +301,35 @@ _RANK_IS_CONTRACTION = re.compile(
 # the clause supports a progressive reading without guessing from -ing alone.
 _RANK_PROGRESSIVE_COMPLEMENT = re.compile(
     r"(?=\s*(?:[.,;:!?)]|$)|\s+(?:a|an|the|my|your|his|her|its|our|their|this|that|"
-    r"these|those|me|him|us|them|at|in|on|by|to|for|from|with|through|over|under|before|after)\b"
-    r"|\s+[a-z]+s(?=\s*(?:[.!?)]|$)))")
+    r"these|those|me|him|us|them|at|in|on|by|to|for|from|with|through|over|under|before|after)\b)")
+# rank_name_bounded_splits recognized any s-final word immediately before a stop.
+_RANK_PLURAL_OBJECT_V1 = re.compile(r"\s+[a-z]+s(?=\s*(?:[.!?)]|$))")
+
+
+# In "She's briefing delegates at the gate", a bare plural takes the object
+# position. In "He’s visiting relatives at the gate arrived", the verb after
+# the adjunct belongs to the relatives. Keep the possessive reading available.
+_RANK_PLURAL_OBJECT = re.compile(r"\s+(?:[a-z]+(?<!s)s|children|people|men|women|feet|teeth|mice|geese|oxen)\b")
+_RANK_ADJUNCT = re.compile(
+    rf"\s+(?:{_RANK_ADVERB}|(?:before|after|at|by|during|for|from|in|inside|near|on|outside|"
+    r"over|past|through|under|until|with|without)\s+(?:(?:a|an|the|his|her|their)\s+)?"
+    r"(?:(?:first|last|next)\s+)?[a-z]+|(?:each|every|this|last|next)\s+[a-z]+)\b")
+_RANK_OBJECT_END = re.compile(
+    rf"\s*(?:[.!?)]|$)|\s+and\s+(?:[a-z]+(?:ed|ing)|{_RANK_IRREGULAR_PAST})\b")
+
+
+def _has_rank_progressive_complement(text, end, policy):
+    if _RANK_PROGRESSIVE_COMPLEMENT.match(text, end):
+        return True
+    if policy == "rank_name":
+        return _RANK_PLURAL_OBJECT_V1.match(text, end) is not None
+    plural = _RANK_PLURAL_OBJECT.match(text, end)
+    if not plural:
+        return False
+    end = plural.end()
+    while adjunct := _RANK_ADJUNCT.match(text, end):
+        end = adjunct.end()
+    return _RANK_OBJECT_END.match(text, end) is not None
 
 
 def _get_sentence_starter(text, end):
@@ -377,8 +404,11 @@ def _is_terminal_acronym(text, dot_index, end):
     return _get_sentence_starter(text, end) is not None
 
 
-def is_rank_name_join(text, dot_index, ranks):
-    return _is_abbreviation(text, dot_index, ranks, "rank_name")
+RANK_NAME_POLICIES = ("rank_name", "progressive")
+
+
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="progressive"):
+    return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 
 def _is_abbreviation(text, dot_index, additional_abbreviations, rank_boundary_policy):
@@ -402,7 +432,8 @@ def _is_abbreviation(text, dot_index, additional_abbreviations, rank_boundary_po
                 separate = adjacent == len(text) or text[adjacent].isspace()
                 contraction = (rank_boundary_policy != "legacy" and starter[1] in _RANK_PRONOUNS
                                and _RANK_PRONOUN_CONTRACTION.match(text, adjacent))
-                clause_rule = rank_boundary_policy in ("clause", "clause_v1", "rank_name")
+                name_rule = rank_boundary_policy in RANK_NAME_POLICIES
+                clause_rule = name_rule or rank_boundary_policy in ("clause", "clause_v1")
                 if clause_rule and starter[1] in _RANK_PRONOUNS:
                     if rank_boundary_policy == "clause_v1":
                         separate = _RANK_PREDICATE_V1.match(text, adjacent) is not None
@@ -410,18 +441,19 @@ def _is_abbreviation(text, dot_index, additional_abbreviations, rank_boundary_po
                         predicate = _RANK_PREDICATE.match(text, adjacent)
                         separate = predicate is not None
                         is_clause = _RANK_IS_CONTRACTION.match(text, adjacent)
-                        if rank_boundary_policy == "rank_name":
+                        if name_rule:
                             if separate and predicate[0].split()[-1] == "as":
                                 separate = False
                             if is_clause and is_clause[0].endswith("ing"):
-                                is_clause = _RANK_PROGRESSIVE_COMPLEMENT.match(text, is_clause.end())
+                                is_clause = _has_rank_progressive_complement(
+                                    text, is_clause.end(), rank_boundary_policy)
                         contraction = contraction or is_clause
                 if separate or contraction:
                     complement = _RANK_COMPLEMENTS["appointment" if clause_rule
                                                    else rank_boundary_policy]
                     clause_start = text.rfind(".", 0, start + 1) + 1
                     if (complement.search(text, clause_start, start + 1)
-                            or (rank_boundary_policy == "rank_name"
+                            or (name_rule
                                 and _PLURAL_RANK_APPOINTMENT.search(text, clause_start, start + 1))):
                         return False
         return True
