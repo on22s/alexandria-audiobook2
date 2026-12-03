@@ -98,12 +98,13 @@ class EditorPollDeltaTests(unittest.TestCase):
             delivery = ' Calmer.\r\nThen <pause>. '
             saved = client.post('/api/chunks/0', params=params, json={'instruct': delivery})
             self.assertEqual(200, saved.status_code, saved.text)
-            for name in ('B', 'A'):
+            for name in ('B', 'A', '', 'A', 'Unassigned'):
                 response = client.post('/api/chunks/0', params=params, json={'speaker': name})
                 self.assertEqual(200, response.status_code, response.text)
-                self.assertIs(response.json()['clone_ignores_delivery'], name == 'A')
                 row = json.loads(rows_path.read_bytes())[0]
                 self.assertNotIn('clone_ignores_delivery', row)
+                self.assertEqual({**row, 'clone_ignores_delivery': True} if name == 'A' else row,
+                                 response.json())
                 self.assertEqual((name, delivery), (row['speaker'], row['instruct']))
 
     def test_fixed_cast_poll_resolves_each_script_spelling_once(self):

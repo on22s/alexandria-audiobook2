@@ -110,7 +110,7 @@ let release;
 context.API.post = async (url, data) => {
     await new Promise(resolve => { release = resolve; });
     assert.deepEqual(Object.keys(data), ['speaker']);
-    return {...data, clone_ignores_delivery: data.speaker === 'Alias'};
+    return data.speaker === 'Alias' ? {...data, clone_ignores_delivery: true} : {...data};
 };
 for (const speaker of ['Design', 'Alias']) {
     controls.speaker.value = speaker;
@@ -127,12 +127,12 @@ for (const speaker of ['Design', 'Alias']) {
 let rereads = 0;
 context.currentTabName = 'editor';
 context.loadChunks = async () => { rereads++; };
-for (const authoritative of [false, true]) {
-    controls.speaker.value = 'Alias';
-    const save = context.applyChunkEdits(0, {speaker: 'Alias'});
+for (const [speaker, authoritative] of [['Alias', false], ['Design', true]]) {
+    controls.speaker.value = speaker;
+    const save = context.applyChunkEdits(0, {speaker});
     // An actual snapshot replaces the cache while the successful ACK is held.
     context.cachedChunks = context.cachedChunks.map(chunk => chunk.id === 0
-        ? {...chunk, speaker: 'Alias', clone_ignores_delivery: authoritative} : chunk);
+        ? {...chunk, speaker, clone_ignores_delivery: authoritative} : chunk);
     context.updateChunkRow(context.cachedChunks[0]);
     release();
     await save;

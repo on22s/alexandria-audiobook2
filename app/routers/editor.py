@@ -1007,7 +1007,12 @@ def apply_chunk_update(index, updates, expected_book_token, expected_uid):
         saved = project_manager.update_chunk(index, updates)
         if saved and 'speaker' in updates:
             voices = _get_editor_delivery_voices(chunks)
-            return {**saved, 'clone_ignores_delivery': _is_clone_delivery(voices, saved, index)}
+            view = saved.copy()
+            if _is_clone_delivery(voices, saved, index):
+                view['clone_ignores_delivery'] = True
+            else:
+                view.pop('clone_ignores_delivery', None)
+            return view
         return saved
 
 
