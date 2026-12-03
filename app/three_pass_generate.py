@@ -2150,6 +2150,7 @@ GROUNDED_RANK_CUT_PLAN = 'grounded_rank_bounded_splits'
 CONFERRED_RANK_CUT_PLAN = 'conferred_rank_bounded_splits'
 RECIPIENT_RANK_CUT_PLAN = 'recipient_rank_bounded_splits'
 GOAL_RANK_CUT_PLAN = 'goal_rank_bounded_splits'
+ATTACHMENT_RANK_CUT_PLAN = 'attachment_rank_bounded_splits'
 _RANK_BOUNDARY_POLICIES = {
     TERMINAL_RANK_CUT_PLAN: 'legacy',
     CONTEXTUAL_RANK_CUT_PLAN: 'contextual',
@@ -2162,6 +2163,7 @@ _RANK_BOUNDARY_POLICIES = {
     CONFERRED_RANK_CUT_PLAN: 'conferred',
     RECIPIENT_RANK_CUT_PLAN: 'recipient',
     GOAL_RANK_CUT_PLAN: 'goal',
+    ATTACHMENT_RANK_CUT_PLAN: 'attachment',
 }
 _SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PLAN,
                     VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_RANK_BOUNDARY_POLICIES)
@@ -2181,7 +2183,7 @@ def is_verified_split_plan(plan):
 def get_saved_cut_plan(plan):
     if plan == LEGACY_CUT_PLAN:
         return True
-    return GOAL_RANK_CUT_PLAN if plan is True else plan
+    return ATTACHMENT_RANK_CUT_PLAN if plan is True else plan
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):

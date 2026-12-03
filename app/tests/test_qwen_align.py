@@ -194,6 +194,29 @@ class SentenceSplitTests(unittest.TestCase):
                     text, additional_abbreviations=("cmdr",), rank_boundary_policy="goal")]
                 self.assertEqual(split, len(left) in ends)
 
+    def test_rank_transfer_attaches_the_recipient_to_its_clause(self):
+        open_award = "The board awarded the rank of Cmdr."
+        role = "She's coaching officers to their trainees."
+        for left, right, cut, goal_cut in (
+                (open_award, role, False, True),
+                ("At dawn, to our relief, the board awarded the rank of Cmdr.",
+                 "He's visiting officers to their deputies.", False, True),
+                ("To our relief, the board awarded the rank of Cmdr.", role, False, True),
+                ("The doors opened. To our superintendent, the board quietly awarded the rank of Cmdr.", role, True, True),
+                (open_award, "She's commanding officers to notify the recruits.", True, False),
+                (open_award, "She's commanding troops to the border.", True, True),
+                (open_award, "She's visiting galleries to the west.", True, False),
+                (open_award, "She's leading officers to their replacements.", True, True),
+                (open_award, "She's returning aides to Ada Webb.", False, False),
+                (open_award, "She's returning both aides to Ada Webb.", True, False),
+                (open_award, "She's coaching officers near the quay had held.", False, False)):
+            for policy, expected in (("attachment", cut), ("goal", goal_cut)):
+                with self.subTest(left=left, right=right, policy=policy):
+                    text = left + " " + right
+                    self.assertEqual(expected, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",), policy))
+                    spans = qa.split_sentences(text, additional_abbreviations=("cmdr",), rank_boundary_policy=policy)
+                    self.assertEqual(expected, len(left) in [end for _, end in spans])
+
     def test_first_clause_rank_receipts_replay_their_original_rule(self):
         # clause_rank_bounded_splits receipts were sealed with this rule. The
         # current one differs on exactly these sentences.

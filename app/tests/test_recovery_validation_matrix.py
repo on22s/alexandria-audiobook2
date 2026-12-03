@@ -1861,11 +1861,11 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual((True, False), (split_records[2]['continues_paragraph_from_previous'],
                                          split_records[2]['continues_paragraph_to_next']))
 
-        # Fresh admission seals goal_rank_bounded_splits with the 3-chunk layout.
+        # Fresh admission seals attachment_rank_bounded_splits with the 3-chunk layout.
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual('goal_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('attachment_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1894,7 +1894,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual(0, saved_harness.worker(saved_harness.scheduled[-1][4], _factory(_payloads())))
         self.assertEqual(2, self._checkpoint(saved_harness)['chunks_done'])
 
-        # Start Over on a saved receipt cleanly adopts the 3-chunk goal_rank_bounded_splits layout.
+        # Start Over on a saved receipt cleanly adopts the 3-chunk attachment_rank_bounded_splits layout.
         threads = []
         start_thread = core.start_claimed_task_thread
 
@@ -1914,7 +1914,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual('goal_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('attachment_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 
@@ -2656,7 +2656,6 @@ class ReviewRegressionTests(unittest.TestCase):
         # plans cut it again because steering takes the harbor as destination.
         prefix = ''.join(f'The sentry counted lantern {i} beside the wall. ' for i in range(12))
         rank = 'The panel finally awarded the rank of Cmdr.'
-        tail = ' He’s steering barges to the harbor.'
         moving = 'Ida crossed' + ' the yard and' * 19 + ' hurried past the Rev.'
         stable = 'The register read Rev. Vale. ' + prefix
         ledger = ' Vale. The night clerk recorded inventory lots'
@@ -2667,15 +2666,19 @@ class ReviewRegressionTests(unittest.TestCase):
         params = worker.LLMGenParams(context_length=32768, hard_max_tokens=4096, segmentation='llm')
         for lead, limit, first in ((prefix, len(prefix + rank), []),
                                    (overflow, cap, [len(stable.rstrip())])):
-            book = lead + rank + tail + ' Another bell rang before the gate closed.'
-            for plan, end in ((worker.RECIPIENT_RANK_CUT_PLAN, len(lead.rstrip())),
-                              (worker.CONFERRED_RANK_CUT_PLAN, len(lead + rank)),
-                              (True, len(lead + rank))):
-                with self.subTest(limit=limit, plan=plan):
-                    ends = first + [end, len(book)]
-                    chunks = [book[a:b].strip() for a, b in zip([0] + ends, ends)]
-                    records = worker.get_segment_chunk_records(book, limit, params, relocate_source_cuts=plan)
-                    self.assertEqual(chunks, [record['text'] for record in records])
+            for tail, fresh_cut, goal_cut in (
+                    (' He’s steering barges to the harbor.', True, True),
+                    (' He’s commanding officers to their trainees.', False, True)):
+                book = lead + rank + tail + ' Another bell rang before the gate closed.'
+                for plan, cut in ((worker.RECIPIENT_RANK_CUT_PLAN, False),
+                                  (worker.CONFERRED_RANK_CUT_PLAN, True),
+                                  (worker.GOAL_RANK_CUT_PLAN, goal_cut), (True, fresh_cut)):
+                    with self.subTest(tail=tail, limit=limit, plan=plan):
+                        end = len(lead + rank) if cut else len(lead.rstrip())
+                        ends = first + [end, len(book)]
+                        chunks = [book[a:b].strip() for a, b in zip([0] + ends, ends)]
+                        records = worker.get_segment_chunk_records(book, limit, params, relocate_source_cuts=plan)
+                        self.assertEqual(chunks, [record['text'] for record in records])
 
     def test_fresh_rank_plan_needs_an_independent_clause_and_replays_sealed_plans(self):
         left = ('The slate bore the name Rev. Sloane. '
@@ -2702,7 +2705,7 @@ class ReviewRegressionTests(unittest.TestCase):
                         cursor = book.index(record['text'], cursor) + len(record['text'])
                         ends.append(cursor)
                     self.assertEqual(expected, ends[:-1], plan)
-        self.assertEqual(worker.GOAL_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
+        self.assertEqual(worker.ATTACHMENT_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
         self.assertEqual(worker.CLAUSE_RANK_CUT_PLAN,
                          worker.get_source_cut_plan({'relocate_source_cuts': worker.CLAUSE_RANK_CUT_PLAN}))
 
