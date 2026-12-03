@@ -9438,9 +9438,12 @@
             const only = document.getElementById('chk-drift-only');
             const flaggedOnly = !!(only && only.checked);
             document.querySelectorAll('#chunks-table-body tr[data-id]').forEach(tr => {
-                const flagged = !!tr.querySelector('.drift-badge');
-                tr.style.display = (flaggedOnly && !flagged) ? 'none' : '';
+                applyRowDriftFilter(tr, flaggedOnly);
             });
+        }
+
+        function applyRowDriftFilter(tr, flaggedOnly = document.getElementById('chk-drift-only')?.checked) {
+            tr.style.display = flaggedOnly && !tr.querySelector('.drift-badge') ? 'none' : '';
         }
 
         async function runDriftCheck(indices) {
@@ -9470,8 +9473,8 @@
             }
         }
 
-        function updateChunkRow(chunk) {
-            const tr = document.querySelector(`tr[data-id="${chunk.id}"]`);
+        function updateChunkRow(chunk, row) {
+            const tr = row || document.querySelector(`tr[data-id="${chunk.id}"]`);
             if (!tr) { return false; }
             renderChunkDeliveryNote(tr, chunk);
 
@@ -9494,7 +9497,7 @@
                 badge.insertAdjacentHTML('afterend', _driftBadge(chunk));
                 tr.classList.toggle('drift-flagged', !!_driftBadge(chunk));
             }
-            applyDriftFilter();
+            applyRowDriftFilter(tr);
 
             // Update action area (button/progress)
             const actionContainer = tr.querySelector('.chunk-actions');
@@ -9909,24 +9912,31 @@
 
             const playing = !forceFullRedraw && (isPlayingSequence || isAudioPlaying());
             const mounted = Array.from(tbody.children);
-            const canIncrement = !forceFullRedraw && !snapshot.full &&
+            const sameRows = !forceFullRedraw &&
                                 cachedChunks.length === chunks.length &&
                                 mounted.length === chunks.length &&
                                 chunks.every((chunk, i) => cachedChunks[i].id === chunk.id
-                                    && mounted[i].dataset.id === String(chunk.id));
+                                    && cachedChunks[i].uid === chunk.uid
+                                    && mounted[i].dataset.id === String(chunk.id)
+                                    && mounted[i].dataset.uid === chunk.uid
+                                    && mounted[i].dataset.bookToken === snapshot.book_token);
+            const canIncrement = sameRows && !snapshot.full;
 
             if (playing || canIncrement) {
                 const changed = new Set(snapshot.changed_ids);
+                const byId = sameRows ? null : new Map(mounted.map(row => [row.dataset.id, row]));
                 chunks.forEach((chunk, i) => {
                     if (!snapshot.full && !changed.has(chunk.id)) { return; }
+                    const row = byId ? byId.get(String(chunk.id)) : mounted[i];
+                    if (!row || row.dataset.uid !== chunk.uid || row.dataset.bookToken !== snapshot.book_token) { return; }
                     const cached = cachedChunks[i];
                     const markerChanged = cached?.clone_ignores_delivery !== chunk.clone_ignores_delivery;
-                    if (canIncrement && markerChanged && isOnlyDeliveryNoteChange(cached, chunk)) {
-                        renderChunkDeliveryNote(mounted[i], chunk);
+                    if (sameRows && markerChanged && isOnlyDeliveryNoteChange(cached, chunk)) {
+                        renderChunkDeliveryNote(row, chunk);
                     } else if (playing || markerChanged || cached.status !== chunk.status
                             || getChunkAudioIdentity(cached) !== getChunkAudioIdentity(chunk)
                             || _driftKey(cached.drift) !== _driftKey(chunk.drift)) {
-                        updateChunkRow(chunk);
+                        updateChunkRow(chunk, row);
                     }
                 });
             } else {

@@ -232,7 +232,7 @@ assert.strictEqual(posts.at(-1).data.age_group, 'teen');
 
     def test_drift_toast_does_not_treat_ten_or_hundred_flags_as_zero(self):
         self.run_scenario(r"""
-load('async function runDriftCheck(indices)', 'function updateChunkRow(chunk)');
+load('async function runDriftCheck(indices)', 'function updateChunkRow(');
 context.API.post = async () => ({measured:true});
 let poll, reloads = 0;
 context._startPolling = (key, getter, options) => { poll = options; };
@@ -421,7 +421,7 @@ assert.strictEqual(elements['script-cancellation-status'].hidden,true);
 
     def test_drift_start_is_disabled_before_post_and_recovers_on_every_terminal_path(self):
         self.run_scenario(r"""
-load('async function runDriftCheck(indices)', 'function updateChunkRow(chunk)');
+load('async function runDriftCheck(indices)', 'function updateChunkRow(');
 const btn = elements['btn-drift-check'] = {disabled:false};
 let resolvePost, rejectPost, poll, calls = 0, reloads = 0;
 context.API.post = (url, payload) => {

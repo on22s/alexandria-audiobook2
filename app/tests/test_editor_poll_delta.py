@@ -156,6 +156,77 @@ class EditorPollDeltaTests(unittest.TestCase):
             self.assertEqual(marked(), [])
             self.assertGreater(select.call_count, before)
 
+    def test_delivery_windows_follow_only_reached_voices_until_their_next_transition(self):
+        readers = [f'Reader {i}' for i in range(11)]
+        voices = {name: {'type': 'design'} for name in readers}
+        voices.update({
+            'NARRATOR': {'type': 'design', 'narrator_strategy': 'focus'},
+            'Lead': {'type': 'clone', 'versions': {'relay': {'alias_of': 'NARRATOR'}},
+                     'version_timeline': [{'from_index': 121, 'version_id': 'relay'}]},
+            'Relay': {'alias_of': 'Lead'},
+        })
+        speakers = [*readers, 'Lead', 'Relay'] * 21
+        with self.delivery_fixture(voices, speakers) as (root, client):
+            path = root / 'chunks.json'
+            rows = json.loads(path.read_bytes())
+            for i, row in enumerate(rows):
+                row['focus_speaker'] = readers[i % len(readers)]
+            path.write_text(json.dumps(rows))
+            with patch.object(editor, 'get_chunk_render_voice_selection',
+                              wraps=editor.get_chunk_render_voice_selection) as select:
+                snapshot = client.get('/api/chunks/status').json()
+                marked = [row['id'] for row in snapshot['chunks'] if row.get('clone_ignores_delivery')]
+                self.assertEqual(marked, [i for i, name in enumerate(speakers)
+                                          if name in ('Lead', 'Relay') and i < 121])
+                for name in readers:
+                    self.assertEqual(sum(call.args[1] == name for call in select.call_args_list), 1)
+                select.reset_mock()
+                self.assertEqual(client.get('/api/chunks/status', params={
+                    'revision': snapshot['revision']}).json()['chunks'], [])
+                select.assert_not_called()
+
+    def test_detached_poll_cannot_block_a_save_or_replace_the_next_books_history(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from book_state_transaction import ensure_book_state
+
+        with self.delivery_fixture({'A': {'type': 'design'}}, ['A']) as (root, client):
+            token = client.get('/api/chunks/status').json()['book_token']
+            cast_path = root / 'voice_config.json'
+            cast_path.write_text(json.dumps({'A': {'type': 'clone'}}))
+            entered, release = threading.Event(), threading.Event()
+            classify = editor._is_clone_delivery
+
+            def held(voices, chunk, index):
+                if voices['A']['type'] == 'clone':
+                    entered.set()
+                    self.assertTrue(release.wait(5))
+                return classify(voices, chunk, index)
+
+            with patch.object(editor, '_is_clone_delivery', held), ThreadPoolExecutor(1) as pool:
+                older = pool.submit(client.get, '/api/chunks/status')
+                try:
+                    self.assertTrue(entered.wait(5))
+                    edit = client.post('/api/chunks/0', params={'expected_uid': 'row-0',
+                        'expected_book_token': token}, json={'instruct': 'Save during the poll.'})
+                    self.assertEqual(edit.status_code, 200, edit.text)
+                    with ensure_book_state(str(root)):
+                        (root / 'state.json').write_text(json.dumps({'book_generation': 'new'}))
+                        cast_path.write_text(json.dumps({'A': {'type': 'custom'}}))
+                    current = client.get('/api/chunks/status').json()
+                finally:
+                    release.set()
+                previous = older.result().json()
+            self.assertEqual(previous['book_token'], token)
+            self.assertTrue(previous['chunks'][0]['clone_ignores_delivery'])
+            self.assertEqual(previous['chunks'][0]['instruct'], 'Slowly, then pause.')
+            self.assertNotEqual(current['book_token'], token)
+            self.assertNotIn('clone_ignores_delivery', current['chunks'][0])
+            self.assertEqual(current['chunks'][0]['instruct'], 'Save during the poll.')
+            delta = client.get('/api/chunks/status', params={'revision': current['revision']}).json()
+            self.assertFalse(delta['full'])
+            self.assertEqual(delta['chunks'], [])
+
     def test_delivery_cache_preserves_nested_narrator_timeline_and_version_order(self):
         # Demographic narrator selection uses the first matching saved version.
         clone = {'type': 'clone', 'versions': {'late': {'type': 'design'}},

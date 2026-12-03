@@ -41,10 +41,12 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
 class ChunkRefreshJsTests(unittest.TestCase):
     def test_clone_delivery_marker_full_delta_and_playing_rows(self):
         self.run_js(r'''
-const start = source.indexOf('function updateChunkRow(chunk)');
+const start = source.indexOf('function updateChunkRow(');
 run(source.slice(start, source.indexOf('function ensureChunkRefresh(', start)));
 let generalUpdates = 0;
-ctx.applyDriftFilter = () => { generalUpdates++; };
+const update = ctx.updateChunkRow;
+ctx.updateChunkRow = (...args) => { generalUpdates++; return update(...args); };
+ctx.applyRowDriftFilter = () => {};
 const saved = {...chunk(0), instruct: 'A steady cadence.'};
 let snapshot = [{...saved, clone_ignores_delivery: true}, {...chunk(1), instruct: 'Gently.'}];
 ctx.API.get = async () => snapshot;
@@ -81,6 +83,51 @@ snapshot = {...snapshot, revision: 'v4', chunks: [{...saved, status:'error', err
 await ctx.loadChunks();
 assert.equal(note.innerHTML, '');
 assert.equal(generalUpdates, 1, 'mixed status and marker changes use the ordinary row updater');
+''')
+
+    def test_full_playback_refresh_uses_mounted_rows_and_filters_only_changed_drift(self):
+        self.run_js(r'''
+const start = source.indexOf('function updateChunkRow(');
+run(source.slice(start, source.indexOf('function ensureChunkRefresh(', start)));
+run(source.slice(source.indexOf('function applyDriftFilter('), source.indexOf('async function runDriftCheck(')));
+const initial=[chunk(0),chunk(1)];
+let snapshot=initial;
+ctx.API.get=async()=>snapshot;
+await ctx.loadChunks(true);
+const mounted=body.children.slice();
+const badge={classList:{remove(){}},insertAdjacentHTML(){}};
+const driftBadges=[null,null], notes=[], fields=[];
+for(const [i,row] of mounted.entries()){
+    const note={id:'chunk-delivery-note-'+i,innerHTML:'',hasChildNodes(){return !!this.innerHTML;}};
+    const field=element('chunk-instruct-'+i);
+    notes.push(note); fields.push(field);
+    row.style={display:'none'}; row.classList={toggle(){}};
+    row.querySelector=s=>({'.chunk-delivery-note':note,'.chunk-instruct':field,select:{value:'Narrator'},
+        '.badge':badge,'.drift-badge':driftBadges[i]}[s]||null);
+}
+ctx.document.querySelector=()=>{throw Error('mounted rows must be used directly');};
+let globalFilters=0, general=0;
+ctx.applyDriftFilter=()=>{globalFilters++;};
+const update=ctx.updateChunkRow;
+ctx.updateChunkRow=(...args)=>{general++;return update(...args);};
+element('chk-drift-only').checked=true;
+playing=true;
+run('chunkSnapshotRevision=null');
+snapshot={full:true,revision:'voice',total:2,changed_ids:[0,1],
+    chunks:initial.map(row=>({...row,clone_ignores_delivery:true}))};
+await ctx.loadChunks();
+assert.equal(general,0);assert.equal(globalFilters,0);
+assert(notes.every(note=>note.hasChildNodes()));
+assert(fields.every((field,i)=>field.getAttribute('aria-describedby')===notes[i].id));
+// Removing the warning coincides with two normal status changes. One gains a drift badge.
+badge.insertAdjacentHTML=(where,html)=>{if(html){driftBadges[1]={};}};
+ctx._driftBadge=chunk=>chunk.drift?.flagged?'drift':'';
+snapshot={...snapshot,revision:'mixed',chunks:[{...initial[0],status:'error'},
+    {...initial[1],status:'done',audio_path:'wave.wav',drift:{flagged:true}}]};
+await ctx.loadChunks();
+assert.equal(general,2);assert.equal(globalFilters,0);assert(notes.every(note=>!note.hasChildNodes()));
+assert.equal(mounted[0].style.display,'none');assert.equal(mounted[1].style.display,'');
+assert(mounted.every((row,i)=>row===body.children[i]));
 ''')
 
     def test_large_snapshot_yields_and_preserves_exact_all_row_scope(self):
@@ -167,12 +214,12 @@ assert(body.innerHTML.includes('Softly.'));
 
     def test_cancel_reconciles_optimistic_rows_without_forcing_redraw_or_losing_controls(self):
         self.run_js(r'''
-const updateStart=source.indexOf('function updateChunkRow(chunk)');run(source.slice(updateStart,source.indexOf('function ensureChunkRefresh(',updateStart)));
+const updateStart=source.indexOf('function updateChunkRow(');run(source.slice(updateStart,source.indexOf('function ensureChunkRefresh(',updateStart)));
 const cancelStart=source.indexOf('window.cancelRender =');run(source.slice(cancelStart,source.indexOf('window.startRender =',cancelStart)));
 const batchStart=source.indexOf('async function _runBatchRender(');run(source.slice(batchStart,source.indexOf('window.renderAll =',batchStart)));
 const server=[{...chunk(1),uid:'one'},{...chunk(2),uid:'two'}];ctx.API.get=async url=>({revision:'v1',full:!url.includes('?revision='),total:2,running_count:0,changed_ids:[],chunks:url.includes('?revision=')?[]:server});await ctx.loadChunks(true);
 const rows=body.children;for(const row of rows){const set=new Set();row.classList={add:k=>set.add(k),remove:k=>set.delete(k),contains:k=>set.has(k),toggle(k,on){if(on){set.add(k);}else{set.delete(k);}}};row.badge={innerText:'pending',insertAdjacentHTML(){}};row.draft={value:'Unsubmitted draft'};const action={querySelector:selector=>selector==='button'?{}:null};row.querySelector=selector=>selector==='.badge'?row.badge:selector==='.chunk-actions'?action:null;}
-ctx.applyDriftFilter=()=>{};ctx.document.querySelector=selector=>rows.find(row=>selector.includes('data-id="'+row.dataset.id+'"'))||null;
+ctx.applyRowDriftFilter=()=>{};ctx.document.querySelector=selector=>rows.find(row=>selector.includes('data-id="'+row.dataset.id+'"'))||null;
 ctx.document.querySelectorAll=selector=>selector==='#chunks-table-body tr.table-info'?rows.filter(row=>row.classList.contains('table-info')):[];
 ctx.ensureEditorRenderSnapshot=async()=>run('cachedChunks');ctx.API.post=async()=>({});ctx.showToast=()=>{};let poll;ctx._startPolling=(key,fetch,options)=>poll=options;
 ctx.cancelTask=async(path,options)=>{assert.equal(path,'/api/cancel_audio');await options.onSuccess();};
@@ -203,9 +250,9 @@ else{assert.deepStrictEqual(drifts,[[1,2,3,4,5,6]]);assert.equal(toasts[0].text,
 
     def test_expanded_completion_updates_generated_action_container_without_replacing_pause_label(self):
         self.run_js(r'''
-const updateStart=source.indexOf('function updateChunkRow(chunk)');run(source.slice(updateStart,source.indexOf('function ensureChunkRefresh(',updateStart)));
+const updateStart=source.indexOf('function updateChunkRow(');run(source.slice(updateStart,source.indexOf('function ensureChunkRefresh(',updateStart)));
 const expandStart=source.indexOf('window.toggleChunkExpand =');run(source.slice(expandStart,source.indexOf('window.insertChunkAfter =',expandStart)));
-ctx.applyDriftFilter=()=>{};ctx.generateChunk=()=>{};ctx.document.createElement=()=>({style:{}});
+ctx.applyRowDriftFilter=()=>{};ctx.generateChunk=()=>{};ctx.document.createElement=()=>({style:{}});
 function classes(text){const set=new Set(text.split(/\s+/));return{contains:k=>set.has(k),add:k=>set.add(k),remove:k=>set.delete(k),toggle(k,force){const on=force===undefined?!set.has(k):force;if(on){set.add(k);}else{set.delete(k);}return on;}};}
 for(const expanded of [false,true]){
 ctx.API.get=async()=>({revision:'generating',full:true,total:1,changed_ids:[1],chunks:[{...chunk(1,'generating'),uid:'one',pause_after:500}]});await ctx.loadChunks(true);
@@ -337,7 +384,7 @@ for(const m of value.matchAll(/<tr data-id="(\d+)"[\s\S]*?<\/tr>/g)){
  const pause={classList:classes()},btn={innerHTML:'',closest:()=>row};
  const row={dataset:{id:m[1],uid:html.match(/data-uid="([^"]*)"/)[1],bookToken:html.match(/data-book-token="([^"]*)"/)[1]},classList:classes(),fields,querySelector:selector=>selector==='.chunk-toggle-btn'?btn:fields[selector],querySelectorAll:selector=>selector==='.chunk-text, .chunk-instruct'?[fields['.chunk-text'],fields['.chunk-instruct']]:selector==='.chunk-pause-row'?[pause]:[],pause,btn};rows.push(row);
 }}});
-const c={URLSearchParams,window:null,document,currentBookFilename:'book-A',API:{get:async()=>data,post:async url=>{const q=new URL(url,'http://fixture').searchParams;assert.strictEqual(q.get('expected_uid'),'first');assert.strictEqual(q.get('expected_book_token'),'book-token');return{};}},invalidateEditorIntegrity(){},refreshEditorIntegrity:async()=>{},refreshRuntimeEstimate:async()=>{},Date,escapeHtml:String,buildSpeakerSelect:()=>'<select></select>',_driftBadge:()=>'',_driftKey:()=>'',isAudioPlaying:()=>false,updateChunkRow(){},setTimeout:()=>1,clearTimeout(){},applyDriftFilter(){},generateChunk(){}};c.window=c;vm.createContext(c),vm.runInContext(fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-i18n.js'),'utf8'),c);Object.assign(c,{t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),formatUiSafetyText:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),tSafety:(k,e,v={})=>({primary:'',secondary:null}),renderUiSafety:(target,k,e,v={})=>{target.textContent=String(e);},getIntlUiLocale:()=> 'en'});
+const c={URLSearchParams,window:null,document,currentBookFilename:'book-A',API:{get:async()=>data,post:async url=>{const q=new URL(url,'http://fixture').searchParams;assert.strictEqual(q.get('expected_uid'),'first');assert.strictEqual(q.get('expected_book_token'),'book-token');return{};}},invalidateEditorIntegrity(){},refreshEditorIntegrity:async()=>{},refreshRuntimeEstimate:async()=>{},Date,escapeHtml:String,buildSpeakerSelect:()=>'<select></select>',_driftBadge:()=>'',_driftKey:()=>'',isAudioPlaying:()=>false,updateChunkRow(){},setTimeout:()=>1,clearTimeout(){},applyRowDriftFilter(){},generateChunk(){}};c.window=c;vm.createContext(c),vm.runInContext(fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-i18n.js'),'utf8'),c);Object.assign(c,{t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),formatUiSafetyText:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),tSafety:(k,e,v={})=>({primary:'',secondary:null}),renderUiSafety:(target,k,e,v={})=>{target.textContent=String(e);},getIntlUiLocale:()=> 'en'});
 function run(code){return vm.runInContext(code,c);}let a=source.indexOf('let isPlayingSequence =');run(source.slice(a,source.indexOf('function buildSpeakerSelect(',a)));
 run(source.slice(source.indexOf('function renderChunkDeliveryNote('),source.indexOf('function ensureChunkRefresh(')));
 run(source.slice(source.indexOf('function getEditorFieldValue('),source.indexOf('window.updateChunk =')));
