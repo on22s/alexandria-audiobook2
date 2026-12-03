@@ -481,11 +481,16 @@ _RANK_DATIVE_LINK = (r"(?:as|of|among|amongst|amid|amidst|like|unlike|than|about
 _RANK_HEADED_WORD = rf"(?!(?:{_RANK_DATIVE_LINK}|whom|whose|which)\b){_RANK_DATIVE_WORD}"
 
 
-def _compile_headed_dative(complement_word):
+def _compile_headed_dative(complement_word, relief_phrase=None):
     modifiers = rf"{_RANK_SPECIFIER}\s+(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
     head = rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{modifiers}{_RANK_DATIVE_HEAD})"
     # One capture per coordinated recipient, containing only its PP qualifier.
-    qualifier = rf"(\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})(?:\s+{complement_word}){{1,6}})"
+    words = rf"(?:\s+{complement_word}){{1,6}}"
+    if relief_phrase:
+        # Give the direct complement of "relief" its own noun phrase budget.
+        # A coordinated second recipient still has its own qualifier capture.
+        words = rf"(?:(?:\s+{complement_word}){{0,5}}\s+relief{relief_phrase}|{words})"
+    qualifier = rf"(\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION}){words})"
     relative = rf"{modifiers}{_RANK_HEADED_WORD}\s+who\s+(?:[\w’'-]+\s+){{0,6}}[\w’'-]+"
     headed = rf"(?:{head}{qualifier}?|{relative})"
     return re.compile(
@@ -495,12 +500,17 @@ def _compile_headed_dative(complement_word):
 
 _RANK_HEADED_DATIVE = _compile_headed_dative(r"[\w’'-]+")
 _RANK_COMPOUND_DATIVE = _compile_headed_dative(r"[\w’'‐‑-]+")
+_RANK_RELIEF_PHRASE = (
+    rf"\s+(?:in|of)\s+(?:{_RANK_DETERMINER}\s+)?(?:{_RANK_HEADED_WORD}\s+){{0,3}}{_RANK_HEADED_WORD}")
+_RANK_DIRECT_RELIEF_OBJECT = re.compile(
+    _RANK_RELIEF_PHRASE + rf"(?=\Z|\s+(?:and|{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b)")
 _RANK_DATIVE_BY_POLICY = {
     "directional": _RANK_FRONTED_DATIVE,
     "headed_dative": _RANK_HEADED_DATIVE,
     "compound_dative": _RANK_COMPOUND_DATIVE,
     "possessive_dative": _RANK_COMPOUND_DATIVE,
     "sculptural_relief": _RANK_COMPOUND_DATIVE,
+    "relief_complement": _compile_headed_dative(r"[\w’'‐‑-]+", _RANK_RELIEF_PHRASE),
 }
 # Keep the attachment plan's original reaction heads for saved receipts.
 _RANK_REACTION_HEAD = (
@@ -519,7 +529,8 @@ _RANK_POSSESSOR_WORD = (
     rf"(?!(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION}|who|whom|whose|which|that|and|or)\b)[\w’'‐‑-]+")
 _RANK_POSSESSED_REACTION = re.compile(
     rf"\s+{_RANK_POSSESSOR_LINK}(?:\s+(?:{_RANK_POSSESSOR_WORD}|{_RANK_POSSESSOR_LINK})){{0,4}}"
-    rf"\s+{_RANK_POSSESSOR_WORD}(?:['’]s|(?<=s)['’])\s+(?P<modifiers>(?:{_RANK_HEADED_WORD}\s+){{0,3}})"
+    rf"\s+(?P<owner>{_RANK_POSSESSOR_WORD})(?:['’]s|(?<=s)['’])\s+"
+    rf"(?P<modifiers>(?:{_RANK_HEADED_WORD}\s+){{0,3}})"
     rf"(?P<head>{_RANK_REACTION_HEAD}|shock|credit|shame|annoyance)"
     rf"(?=\Z|\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b)")
 _RANK_RELIEF_MATERIAL = frozenset(
@@ -527,6 +538,10 @@ _RANK_RELIEF_MATERIAL = frozenset(
     "porcelain sandstone slate silver stone terracotta terra-cotta wax wood wooden".split())
 _RANK_RELIEF_TECHNIQUE = re.compile(
     r"(?:[a-z]+[-‐‑])?(?:carved|cast|chiseled|chiselled|embossed|engraved|etched|gilded|molded|moulded|sculpted|sculptured)|bas")
+# A collection can own a depiction of an animal. A shelter can instead
+# provide relief to one. Require both the collection and the pictured subject.
+_RANK_COLLECTION = frozenset("archive collection gallery museum studio".split())
+_RANK_PICTURED_FIGURE = frozenset("bird dove dragon eagle falcon griffin hawk horse lion stag".split())
 _RANK_TO_EXTENT = re.compile(r"\s+to the (?:north|south|east|west|end)\b")
 # Compass points compose ("southwest", "north-northeast"). A bearing
 # may have a reference point ("to her left", "to the west of the clinic").
@@ -567,8 +582,26 @@ def _has_possessed_rank_reaction(qualifier, policy):
     if any(word in _RANK_RELIEF_MATERIAL or _RANK_RELIEF_TECHNIQUE.fullmatch(word)
            for word in reaction["modifiers"].split()):
         return False
-    medium = qualifier[reaction.end():].split()
-    return not (len(medium) == 2 and medium[0] in ("in", "of") and medium[1] in _RANK_RELIEF_MATERIAL)
+    suffix = qualifier[reaction.end():]
+    if policy == "sculptural_relief":
+        medium = suffix.split()
+        return not (len(medium) == 2 and medium[0] in ("in", "of") and medium[1] in _RANK_RELIEF_MATERIAL)
+    phrase = _RANK_DIRECT_RELIEF_OBJECT.match(suffix)
+    if not phrase:
+        return True
+    link, *modifiers, head = phrase[0].split()
+    if head in _RANK_RELIEF_MATERIAL:
+        # "In finding gold" describes an action. Gold is its object.
+        appearance = ("gleaming", "glinting", "glittering", "shimmering", "sparkling")
+        return any(word.endswith("ing") and word not in appearance for word in modifiers)
+    if link != "of":
+        return True
+    if head in ("motif", "emblem", "scene", "portrait") or "stylized" in modifiers or "stylised" in modifiers:
+        return False
+    # A heraldic figure supplies depiction evidence even without a collection.
+    return not (head in _RANK_PICTURED_FIGURE
+                and (reaction["owner"] in _RANK_COLLECTION or "heraldic" in modifiers)
+                and all(word in ("a", "an", "the", "heraldic", "winged", "rampant") for word in modifiers))
 
 
 def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start):
@@ -583,7 +616,7 @@ def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start
         prefix = text[clause_start:conferral.start()]
         dative = _RANK_DATIVE_BY_POLICY.get(policy)
         fronted = dative.search(prefix) if dative is not None else None
-        if fronted and (policy not in ("possessive_dative", "sculptural_relief") or not any(
+        if fronted and (policy not in ("possessive_dative", "sculptural_relief", "relief_complement") or not any(
                 _has_possessed_rank_reaction(qualifier, policy) for qualifier in fronted.groups() if qualifier)):
             return None
         if role:
@@ -777,7 +810,7 @@ def _is_terminal_acronym(text, dot_index, end):
 RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="sculptural_relief"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="relief_complement"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 
