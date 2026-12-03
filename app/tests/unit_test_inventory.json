@@ -8801,6 +8801,7 @@
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_playback_follows_the_device_across_asserted_moves"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_playback_governed_role_head_uncertainty_and_device_delivery"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_playback_handoff_requires_asserted_delivery_by_the_tagged_actor"
+    , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_playback_references_keep_qualifiers_locations_and_restart_scope"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_playback_source_appositives_interrogatives_delivery_and_negation"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_playback_source_persistence_across_listener_continuations"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_playback_source_persistence_adjuncts_greetings_cutin_and_scene_reset"

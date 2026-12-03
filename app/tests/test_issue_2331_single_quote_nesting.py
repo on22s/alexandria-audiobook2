@@ -2620,6 +2620,63 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         for convention in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
             self._check_device_and_role_readings(cases, *convention)
 
+    def test_playback_references_keep_qualifiers_locations_and_restart_scope(self):
+        source = "The next question comes from the copper gallery radio."
+        moved = "The crew moved the copper radio from the gallery into the foyer. "
+        stopped = "The copper gallery radio was muted. "
+        rival = "A second ivory radio stayed in the gallery. "
+        activity = "The ivory radio in the gallery hummed. "
+        shared = "The crew carried the ivory radio from the gallery into the foyer. "
+        cases = []
+
+        def check(prefix, action, allowed):
+            cases.append((source, prefix + action, "Mira asked.", allowed))
+
+        for target, allowed in (
+            ("That radio", True), ("That radio in the gallery", True), ("That foyer radio", False),
+            ("That radio in the foyer", False), ("That copper radio in the gallery", False),
+            ("That second radio in the foyer", False),
+        ):
+            check(stopped + moved + rival + activity, target + " resumed playing.", allowed)
+
+        into_back = "The crew moved the copper radio into the upstairs back room. "
+        for move in ("The radio was wheeled from the upstairs back room back into the foyer. ",
+                     "The crew carried the copper radio from the upstairs back room into the foyer. "):
+            check(into_back + move, "The radio in the foyer was muted.", True)
+            check(into_back + move, "The radio in the upstairs back room was muted.", False)
+
+        for action, allowed in (
+            ("It might resume playing.", True), ("It did resume playing.", False),
+            ("Mira could switch it back on.", True), ("Mira did switch it back on.", False),
+            ("It might not have resumed playing.", False), ("It never resumed playing.", True),
+            ("It might have resumed playing. It was muted.", True),
+            ("It resumed playing. It might resume playing.", False),
+            ("It might resume playing. It resumed playing.", False),
+        ):
+            check(stopped + moved + rival, "The copper radio hummed. " + action, allowed)
+
+        # A shortened reference retains the same stable descriptor even
+        # before a move or the introduction of another device.
+        for action, allowed in (("The copper radio began to play again.", False),
+                                ("The copper radio might start playing again.", True),
+                                ("The copper radio might have started playing again.", False)):
+            check(stopped, action, allowed)
+
+        for intervening in ("The television flickered. ", "A second copper radio stayed in the library. "):
+            check(stopped + intervening, "That copper radio resumed playing.", False)
+            check(stopped + intervening, "That ivory radio resumed playing.", True)
+
+        for order in (moved + rival + shared, rival + shared + moved):
+            for subject, allowed in (("ivory", True), ("copper", False), ("foyer", False)):
+                check(order, f"The {subject} radio hummed. The crew took it into the library. "
+                      "The radio in the foyer was muted.", allowed)
+        for subject, allowed in (("ivory", True), ("green", False)):
+            check(moved + rival + shared + "Another green radio stayed in the library. ",
+                  f"The {subject} radio buzzed. It was moved into the cellar. "
+                  "The radio in the foyer was muted.", allowed)
+        for convention in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            self._check_device_and_role_readings(cases, *convention)
+
     def test_delivery_with_an_independent_or_shared_auxiliary(self):
         cases = []
         for predicate, allowed in (

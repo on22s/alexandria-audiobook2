@@ -8,6 +8,7 @@ import json
 import math
 import re
 import unicodedata
+from typing import NamedTuple
 
 from recall_core import tokens, ngrams, counter_recall
 from qwen_align import DOTTED_TITLE_PREFIXES
@@ -4488,8 +4489,9 @@ _SPEAKING_STEP = re.compile(r"(?P<actor>.+?)\s+(?:stepped|steps?)\s+forward\s+to
 _DEVICE_ROOMS = frozenset({"attic", "cellar", "corridor", "foyer", "gallery", "kitchen", "library", "lobby"})
 _DEVICE_PLACE = rf"{_EVIDENCE_WORD_PAT}(?:\s+{_EVIDENCE_WORD_PAT}){{0,2}}"
 _DEVICE_IN_PLACE = re.compile(rf"(?P<device>.+?)\s+in\s+the\s+(?P<place>{_DEVICE_PLACE})", re.I)
-# "from the lobby back into the gallery": the origin stops before "back".
-_DEVICE_ORIGIN = rf"{_EVIDENCE_WORD_PAT}(?:\s+(?!back\b){_EVIDENCE_WORD_PAT}){{0,2}}"
+# Prefer the shortest complete origin before the directional phrase.
+# "back into" starts the direction, whereas "back room into" finishes the room.
+_DEVICE_ORIGIN = _DEVICE_PLACE + "?"
 _DEVICE_TRANSPORT = r"(?:moved|carried|wheeled|rolled|transported|transferred|relocated|brought)"
 _DEVICE_MOVE = re.compile(
     rf"(?:(?P<subject>.+?)\s+(?:is|was|has\s+been|had\s+been)\s+(?:{_DEVICE_TRANSPORT}|taken)|"
@@ -4499,18 +4501,23 @@ _DEVICE_MOVE = re.compile(
     re.I,
 )
 # The same device starting again restores its binding after a shutdown.
+_RESTART_AUXILIARY = (
+    r"(?:(?P<modal>may|might|could|would|will|can|should)\s+"
+    r"(?:(?P<modal_negative>not|never)\s+)?(?:(?P<perfect>have)\s+)?|"
+    r"(?P<negative>never|(?:did|does|has|had)\s+not|(?:did|does|has|had|could|would|should)n['’]t|"
+    r"cannot|can['’]t|won['’]t)\s+(?:have\s+)?|(?P<asserted_aux>does|did|has|had)\s+)?"
+)
 _DEVICE_RESUMED = re.compile(
-    rf"(?P<target>.+?)\s+(?:(?P<negative>never|did not|didn['’]t|does not|doesn['’]t)\s+|"
-    rf"(?:may|might|could)\s+(?:have\s+)?)?{_SHUTDOWN_MANNER}"
+    rf"(?P<target>.+?)\s+{_RESTART_AUXILIARY}{_SHUTDOWN_MANNER}"
     r"(?:(?:resume[sd]?|start(?:s|ed)?|began|begins?|begun)\s+"
-    r"(?:(?:playing|to\s+play)(?:\s+again)?|again)|(?:came|comes?)\s+back\s+on|(?:was|is)\s+(?:(?P<passive_negative>not|never)\s+)?"
+    r"(?:(?:playing|to\s+play)(?:\s+again)?|again)|(?:came|comes?)\s+back\s+on|"
+    r"(?:was|is|(?P<nonfinite>be|been))\s+(?:(?P<passive_negative>not|never)\s+)?"
     r"(?:unmuted|restarted|brought\s+back\s+online(?:\s+when\s+it\s+was\s+(?:switched|turned)\s+back\s+on)?|"
-    r"(?:switched|turned)\s+on\s+again|switched\s+back\s+on|"
-    r"turned\s+back\s+on))", re.I,
+    r"(?:switched|turned)\s+on\s+again|switched\s+back\s+on|turned\s+back\s+on))", re.I,
 )
 _DEVICE_RESTART_ACTIVE = re.compile(
-    rf"(?P<actor>.+?)\s+{_SHUTDOWN_MANNER}(?:(?:unmuted|unmutes|restarted|restarts)\s+(?P<object>.+)"
-    r"|(?:switched|switches|turned|turns)\s+(?:(?P<before>.+?)\s+back\s+on|back\s+on\s+(?P<after>.+)))", re.I,
+    rf"(?P<actor>.+?)\s+{_RESTART_AUXILIARY}{_SHUTDOWN_MANNER}(?:(?:unmute[sd]?|restart(?:ed|s)?)\s+(?P<object>.+)"
+    r"|(?:switch(?:ed|es)?|turn(?:ed|s)?)\s+(?:(?P<before>.+?)\s+back\s+on|back\s+on\s+(?P<after>.+)))", re.I,
 )
 # A stated intention to speak is only prospective. Its actor can still
 # withdraw it: silence, a negated speech act or a change of mind.
@@ -4652,10 +4659,13 @@ def _get_playback_transition(clause, context):
                 or agent.casefold().removeprefix("the ") in _HUMAN_AGENT_SUBJECT_WORDS):
             return None
         return _get_device_event_target("moved", move["object"] or move["subject"], clause, context,
-                                        location=" ".join(move["origin"].casefold().split()) if move["origin"] else None,
+                                        origin=" ".join(move["origin"].casefold().split()) if move["origin"] else None,
                                         destination=" ".join(move["place"].casefold().split()))
     stopped_device = _SHUTDOWN_PASSIVE.fullmatch(clause) or _DEVICE_STOPPED.fullmatch(clause)
     resumed_device = _DEVICE_RESUMED.fullmatch(clause)
+    if resumed_device and resumed_device["nonfinite"] and not (
+            resumed_device["modal"] or resumed_device["negative"] or resumed_device["asserted_aux"] in {"has", "had"}):
+        return None
     if stopped_device or resumed_device:
         target = (stopped_device or resumed_device)["target"]
         kind = "shutdown" if stopped_device else "resumed"
@@ -4673,8 +4683,17 @@ def _get_playback_transition(clause, context):
             return {"kind": "live", "np": _extract_governing_np(actor, context), "prospective": True}
         kind = "resumed" if restart else "shutdown"
         target = action["object"] or action["before"] or action["after"]
-    denied = bool(resumed_device and (resumed_device["negative"] or resumed_device["passive_negative"]))
-    return _get_device_event_target(kind, target, clause, context, denied=denied)
+    scope = {}
+    if kind == "resumed":
+        predicate = resumed_device or restart
+        if predicate["modal"] and predicate["perfect"]:
+            scope["possible_completion"] = True
+        elif (predicate["negative"] or predicate["modal_negative"]
+              or (resumed_device and resumed_device["passive_negative"])):
+            scope["denied"] = True
+        elif predicate["modal"]:
+            scope["prospective_restart"] = True
+    return _get_device_event_target(kind, target, clause, context, **scope)
 
 
 def _get_device_event_target(kind, target, clause, context, **details):
@@ -4752,137 +4771,141 @@ def _get_descriptor_match(src_mods, dst_mods, rivals):
     return None if any(not mods or mods == dst_mods for _, mods, _ in rivals) else True
 
 
-def _get_playback_target_match(previous, event, context, adjacent):
-    """Return True for the bound device, False for another and None for an ambiguous target."""
+class _DeviceReferent(NamedTuple):
+    bound: bool | None
+    rivals: tuple[int, ...] = ()  # Indices in other_devices, stable across moves.
+
+
+def _get_device_referent(previous, event, context, adjacent):
+    """Resolve a reference against the bound source and each known rival."""
     source = previous["np"]
     src = tuple(word.casefold() for word in source["tokens"])
-    target = event["np"]
-    dst_room = event.get("location")
+    move_origin = event.get("origin")
+    room = event.get("location") or move_origin
     origin = previous.get("origin")
-    src_mods, source_modifier = _split_device_room(src[:-1], origin, dst_room)
-    # After a move that did not say which device moved, no room identifies the bound one.
+    src_mods, source_modifier = _split_device_room(src[:-1], origin, room)
     src_room = None if previous.get("unlocated") else previous.get("location") or source_modifier
-    # "That radio" right after a mention takes the same antecedent as "it".
-    if target is None or (event.get("demonstrative") and adjacent is not None):
-        if dst_room and src_room and dst_room != src_room:
-            return False
-        return adjacent
-    dst = tuple(word.casefold() for word in target["tokens"])
-    if event.get("distinct"):
-        return False
-    generic = dst[-1] in {"device", "unit"} and not set(dst[:-1]) - _DEVICE_IDENTITY_INTENSIFIERS
-    if src[-1] != dst[-1] and not (generic and adjacent):
-        return None if generic and event["kind"] != "moved" else False
-    # Identity markers and room names are independent evidence. Keep stable
-    # descriptors such as colour when testing a room-qualified reference.
-    dst_mods, named_room, ordinal = _get_device_description(target, src_room, origin, dst_room)
-    if dst_room and named_room and named_room != dst_room:
-        return False
-    dst_room = dst_room or named_room
     rivals = previous.get("other_devices", ())
+    target = event["np"]
+    if target is None or event.get("demonstrative"):
+        candidates = adjacent.rivals if adjacent.bound is not None or adjacent.rivals else range(len(rivals))
+        located = tuple(i for i in candidates if not room or rivals[i][0] in {None, room})
+        if (adjacent.bound and room and src_room and room != src_room) or (
+                adjacent.bound is False and adjacent.rivals and not located):
+            return _DeviceReferent(None, adjacent.rivals)
+        return _DeviceReferent(adjacent.bound, located)
+    if event.get("distinct"):
+        return _DeviceReferent(False)
+    dst = tuple(word.casefold() for word in target["tokens"])
+    generic = dst[-1] in {"device", "unit"} and not set(dst[:-1]) - _DEVICE_IDENTITY_INTENSIFIERS
+    if src[-1] != dst[-1] and not (generic and adjacent.bound):
+        return _DeviceReferent(None if generic and event["kind"] != "moved" else False)
+
+    mods, named_room, ordinal = _get_device_description(target, src_room, origin, room, *(r[0] for r in rivals))
+    identities = tuple(i for i, (_, known, rank) in enumerate(rivals)
+                       if (not ordinal or ordinal == rank) and (not mods or not known or mods == known))
+    if (room and named_room and named_room != room) or (move_origin and move_origin != room):
+        return _DeviceReferent(None, identities)
+    room = room or named_room
+    candidates = tuple(i for i in identities if not room or rivals[i][0] in {None, room})
+    designated = any(rank for _, _, rank in rivals)
+    bound_identity = (not ordinal or (ordinal == "first" and designated)) and (not mods or mods == src_mods)
+    if (ordinal or mods) and rivals:
+        # Keep an explicit contradiction unresolved, including for a restart.
+        if room and (bound_identity or identities) and not candidates and not (
+                bound_identity and src_room in {None, room}):
+            return _DeviceReferent(None, identities)
+        if ordinal and mods and not (bound_identity or identities):
+            return _DeviceReferent(None)
     if ordinal:
-        if any(rank == ordinal for *_, rank in rivals):
-            return False
-        if ordinal != "first" or not any(rank for *_, rank in rivals):
-            return None
-        return not ((dst_mods and dst_mods != src_mods) or (dst_room and src_room and dst_room != src_room))
-    if dst_room and previous.get("unlocated"):
-        return _get_descriptor_match(src_mods, dst_mods, rivals)
-    if dst_room:
-        shared = any(place == dst_room for place, *_ in rivals)
-        if src_room and dst_room != src_room:
-            if event["kind"] == "mention" and dst_room not in {origin, source_modifier} and not shared:
-                return None
-            if previous.get("location") or dst_room in _DEVICE_ROOMS or shared:
-                return False
-            return None
-        if not src_room and not (adjacent and (generic or "same" in dst[:-1])):
-            return None
-        if dst_mods and dst_mods != src_mods:
-            return False
-        if any(place in {None, dst_room} and (not dst_mods or not mods or dst_mods == mods)
-               for place, mods, _ in rivals):
-            return None
+        if identities:
+            return _DeviceReferent(False, candidates)
+        return _DeviceReferent(True if bound_identity and ordinal == "first" else None)
+    if room and previous.get("unlocated"):
+        return _DeviceReferent(_get_descriptor_match(src_mods, mods, rivals), candidates)
+    if room:
+        shared = any(place == room for place, *_ in rivals)
+        if src_room and room != src_room:
+            if event["kind"] == "mention" and room not in {origin, source_modifier} and not shared:
+                return _DeviceReferent(None, candidates)
+            if previous.get("location") or room in _DEVICE_ROOMS or shared:
+                return _DeviceReferent(False, candidates)
+            return _DeviceReferent(None, candidates)
+        if not src_room and not (adjacent.bound and (generic or "same" in dst[:-1])):
+            return _DeviceReferent(None, candidates)
+        if mods and mods != src_mods:
+            return _DeviceReferent(False, candidates)
+        if candidates or target["det"] in {"a", "an"}:
+            return _DeviceReferent(None, candidates)
+        return _DeviceReferent(True)
     if target["det"] in {"a", "an"}:
-        return None
-    if dst_room:
-        return True
-    if not dst_mods:
-        if adjacent:
-            return True
+        return _DeviceReferent(None, candidates)
+    if not mods:
+        if adjacent.bound:
+            return _DeviceReferent(True)
         if rivals:
-            return None
-    elif rivals and (decided := _get_descriptor_match(src_mods, dst_mods, rivals)) is not None:
-        return decided
+            return _DeviceReferent(None, candidates)
+    elif src_mods and (rivals or source_modifier):
+        # A stable descriptor survives a change of subject. If a rival
+        # shares it, the shortened reference alone cannot select either one.
+        return _DeviceReferent(_get_descriptor_match(src_mods, mods, rivals), candidates)
     if _strip_possessive(src[0]) and _strip_possessive(dst[0]):
-        return src == dst
-    return _is_same_playback_device(source, target, context)
+        return _DeviceReferent(src == dst, candidates)
+    return _DeviceReferent(_is_same_playback_device(source, target, context), candidates)
 
 
 _PLAYBACK_TRANSITIONS = frozenset({"shutdown", "resumed", "moved"})
 
 
-def _apply_playback_transition(previous, event, context, *, adjacent=True):
+def _apply_playback_transition(previous, event, context, *, referent=None):
     """Apply a move or playback change to the device already bound to the utterance."""
     kind = event["kind"]
     if kind not in _PLAYBACK_TRANSITIONS or not previous:
         return event
-    if event.get("denied") or previous["kind"] not in {"media", "cancelled"} or not previous.get("np"):
+    if (event.get("denied") or event.get("prospective_restart")
+            or previous["kind"] not in {"media", "cancelled"} or not previous.get("np")):
         return previous
-    if (kind == "shutdown" and previous["kind"] == "cancelled") or (kind == "resumed" and previous["kind"] == "media"):
+    if ((kind == "shutdown" and previous["kind"] == "cancelled" and not previous.get("possible_completion"))
+            or (kind == "resumed" and previous["kind"] == "media")):
         return previous
-    same_kind = bool(event["np"]) and (
-        event["np"]["tokens"][-1].casefold() == previous["np"]["tokens"][-1].casefold())
-    if kind == "moved" and event.get("distinct") and same_kind:
-        words = tuple(word.casefold() for word in event["np"]["tokens"][:-1])
-        mods = tuple(word for word in words if word not in _DISTINCT_DEVICE_WORDS)
-        rival = (event["destination"], mods, "second" if "second" in words else None)
-        return dict(previous, other_devices=previous.get("other_devices", ()) + (rival,))
-    matches = _get_playback_target_match(previous, event, context, adjacent)
-    if kind == "moved" and not matches:
-        return _get_moved_rival_state(previous, event, matches, same_kind)
-    if matches:
+    if referent is None:
+        referent = _get_device_referent(previous, event, context, _DeviceReferent(True))
+    if kind == "moved" and referent.bound is not True:
+        return _get_moved_rival_state(previous, event, referent)
+    if event.get("possible_completion") and referent.bound is not False:
+        return dict(previous, possible_completion=True)
+    if referent.bound:
         if kind == "moved":
             moved = {key: value for key, value in previous.items() if key != "unlocated"}
             return dict(moved, location=event["destination"],
-                        origin=previous.get("origin", previous.get("location") or event.get("location")))
-        return dict(previous, kind="cancelled" if kind == "shutdown" else "media")
-    if matches is None and kind == "resumed":
+                        origin=previous.get("origin", previous.get("location") or event.get("origin") or event.get("location")))
+        return dict(previous, kind="cancelled" if kind == "shutdown" else "media", possible_completion=False)
+    if referent.bound is None and kind == "resumed":
         return {"kind": "unresolved"}
     return previous
 
 
-def _get_moved_rival_state(previous, event, bound, same_kind):
-    """Track a move that is not the bound device's: a known rival, a newly named one, or unknown."""
-    # Each known device is kept separately, even when two descriptions coincide.
-    rivals = previous.get("other_devices", ())
-    if event["np"] is None:
-        # A pronoun that does not plainly mean the bound device may mean any known rival.
-        candidates, moved = rivals, ()
-    elif not same_kind:
+def _get_moved_rival_state(previous, event, referent):
+    """Keep known rivals at stable indices even when their rooms become uncertain."""
+    rivals = list(previous.get("other_devices", ()))
+    target = event["np"]
+    if target and target["tokens"][-1].casefold() != previous["np"]["tokens"][-1].casefold():
         return previous
+    if target and referent.bound is False and not referent.rivals:
+        if event.get("distinct"):
+            words = tuple(word.casefold() for word in target["tokens"][:-1])
+            mods = tuple(word for word in words if word not in _DISTINCT_DEVICE_WORDS)
+            rank = "second" if "second" in words else None
+        else:
+            mods, _, rank = _get_device_description(target, event.get("location"), event.get("origin"))
+        rivals.append((event["destination"], mods, rank))
     else:
-        mods, named_room, ordinal = _get_device_description(event["np"], event.get("location"))
-        room = event.get("location") or named_room
-        candidates = tuple(
-            rival for rival in rivals
-            if (not ordinal or rival[2] == ordinal) and (not mods or not rival[1] or rival[1] == mods)
-            and (not room or not rival[0] or rival[0] == room))
-        moved = ()
-        if bound is False and len(candidates) == 1:
-            (_, known, rank), = candidates
-            moved = ((event["destination"], known, rank),)
-        elif bound is False and not candidates:
-            # A definite description of a same-kind device grounds it at its destination.
-            moved = ((event["destination"], mods, ordinal),)
-    kept = list(rivals)
-    for rival in candidates:
-        kept.remove(rival)
-    if not moved:
-        # Every device the move might describe now has an unknown room.
-        moved = tuple((None, mods, rank) for _, mods, rank in candidates)
-    state = dict(previous, other_devices=tuple(kept) + moved)
-    if bound is None:
+        destination = event["destination"] if referent.bound is False and len(referent.rivals) == 1 else None
+        for index in referent.rivals:
+            _, mods, rank = rivals[index]
+            rivals[index] = (destination, mods, rank)
+    state = dict(previous, other_devices=tuple(rivals))
+    if referent.bound is None:
         state.update(location=None, unlocated=True)
     return state
 
@@ -4961,28 +4984,23 @@ def _is_bare_demonstrative(np):
         word.casefold() in _DEVICE_IDENTITY_INTENSIFIERS for word in np["tokens"][:-1])
 
 
-def _names_device_kind(clause, np, context):
-    """True when `clause` is a lone activity of a device with the same head noun as `np`."""
-    clause = re.sub(r",?\s+(?:and|then)$", "", clause.strip(), flags=re.I).strip(" ,.")
+def _get_activity_device(clause, context):
+    """Read the device subject of an activity immediately before a transition."""
+    clause = re.sub(r"(?:,?\s+(?:and|then))+$", "", clause.strip(), flags=re.I).strip(" ,.")
     activity = _DEVICE_ACTIVITY.fullmatch(clause)
-    mention = activity and _get_device_event_target("mention", activity["target"], clause, context)
-    return bool(mention and mention["np"]
-                and mention["np"]["tokens"][-1].casefold() == np["tokens"][-1].casefold())
+    return activity and _get_device_event_target("mention", activity["target"], clause, context)
 
 
 def _get_device_adjacency(clause, previous, context, adjacent):
-    """Return True for a bound antecedent, False for a distinct device and None if unclear."""
+    """Keep the identity of the device mentioned by a lone activity."""
     if not previous or not previous.get("np"):
-        return None
-    clause = re.sub(r",?\s+(?:and|then)$", "", clause.strip(), flags=re.I).strip(" ,")
-    # A located device or a known rival lets a lone activity name the antecedent.
-    if ((previous.get("location") or previous.get("other_devices"))
-            and (activity := _DEVICE_ACTIVITY.fullmatch(clause))):
-        target = _get_device_event_target("mention", activity["target"], clause, context)
+        return _DeviceReferent(None)
+    if previous.get("location") or previous.get("other_devices"):
+        target = _get_activity_device(clause, context)
         if target and target["np"]:
-            return _get_playback_target_match(previous, target, context, adjacent)
+            return _get_device_referent(previous, target, context, adjacent)
     if clause and _mentions_competing_device(clause, previous["np"], context):
-        return None
+        return _DeviceReferent(None)
     return adjacent
 
 
@@ -7231,7 +7249,7 @@ def _get_sibling_source_kind(context, tail):
     res = None
     # The antecedent of the next pronoun can be the bound device, an
     # explicitly separate device, or unresolved among several objects.
-    adjacent = None
+    adjacent = _DeviceReferent(None)
     for idx, (sent, is_q) in enumerate(sentences):
         # An explicit retraction of the preceding scene denies its events.
         # Ignore the retracted sentence before it can replace the bound source.
@@ -7258,10 +7276,10 @@ def _get_sibling_source_kind(context, tail):
                 event = {"kind": "unresolved"}
         if event and event["kind"] not in _PLAYBACK_TRANSITIONS:
             res = event
-            adjacent = None
+            adjacent = _DeviceReferent(None)
             if (event["kind"] in {"media", "cancelled"} and event.get("np")
                     and not _mentions_competing_device(sent, event["np"], nfc)):
-                adjacent = True
+                adjacent = _DeviceReferent(True)
             continue
         # A transition acts on the existing source. An ambiguous or unrelated
         # action cannot make a previously competing device disappear.
@@ -7271,35 +7289,37 @@ def _get_sibling_source_kind(context, tail):
             if event["np"] is None:
                 lead, found, _ = sent.rpartition(event["clause"])
                 adjacent = _get_device_adjacency(lead if found else sent, res, nfc, adjacent)
-            elif res and res.get("np") and _is_bare_demonstrative(event["np"]):
+            elif res and res.get("np") and not event.get("location") and _is_bare_demonstrative(event["np"]):
                 # "That radio" takes the same antecedent as "it" when the
                 # clause just before it names a device of that kind.
                 lead, found, _ = sent.rpartition(event["clause"])
-                antecedent = lead if found and lead.strip() else prev_sent
-                if _names_device_kind(antecedent, event["np"], nfc):
-                    if found and lead.strip():
-                        adjacent = _get_device_adjacency(lead, res, nfc, adjacent)
+                has_lead = found and lead.strip() and not _FRONTED_TIME_RE.fullmatch(lead.lstrip())
+                activity = _get_activity_device(lead if has_lead else prev_sent, nfc)
+                if activity and activity["np"] and (
+                        activity["np"]["tokens"][-1].casefold() == event["np"]["tokens"][-1].casefold()):
+                    if has_lead:
+                        adjacent = _get_device_referent(res, activity, nfc, adjacent)
                     event = dict(event, demonstrative=True)
             before = res
-            res = _apply_playback_transition(res, event, nfc, adjacent=adjacent)
+            referent = None
+            if res and res["kind"] in {"media", "cancelled"} and res.get("np"):
+                referent = _get_device_referent(res, event, nfc, adjacent)
+            res = _apply_playback_transition(res, event, nfc, referent=referent)
             if res is not before:
-                prior_adjacent = adjacent
-                adjacent = None
-                if res["kind"] in {"media", "cancelled"} and res.get("np"):
-                    adjacent = not event.get("distinct")
-                    if event["kind"] == "moved" and adjacent:
-                        # A rival's move, or an unidentified one, leaves that
-                        # device rather than the bound one as the antecedent.
-                        adjacent = _get_playback_target_match(before, event, nfc, prior_adjacent)
-            elif adjacent and _mentions_competing_device(sent, res["np"], nfc):
-                adjacent = None
+                adjacent = _DeviceReferent(None)
+                if referent and res["kind"] in {"media", "cancelled"}:
+                    adjacent = referent
+                    if len(res.get("other_devices", ())) > len(before.get("other_devices", ())):
+                        adjacent = _DeviceReferent(False, (len(res["other_devices"]) - 1,))
+            elif referent and _mentions_competing_device(sent, res["np"], nfc):
+                adjacent = referent
             continue
         if (res and res["kind"] in {"media", "cancelled"} and res.get("np")
                 and not _DEVICE_LABEL_DESCRIPTION.fullmatch(sent)):
             rival = _get_other_device_description(sent, res) if not is_q else None
             if rival:
                 res = dict(res, other_devices=res.get("other_devices", ()) + (rival,))
-            adjacent = _get_device_adjacency(sent, res, nfc, adjacent) if not is_q else None
+            adjacent = _get_device_adjacency(sent, res, nfc, adjacent) if not is_q else _DeviceReferent(None)
         if not is_q and (actor := _get_live_override_actor(sent, nfc)):
             # A completed live takeover binds its named actor; the tag is checked
             # against that actor below. A bare pronoun actor stays unbound.
@@ -7309,23 +7329,23 @@ def _get_sibling_source_kind(context, tail):
             elif tail and (tag_words := _extract_mixed_sibling_tag_subject(tail)):
                 if not _quote_source_matches_tag(actor, tag_words, nfc):
                     res = {"kind": "unresolved"}
-            adjacent = None
+            adjacent = _DeviceReferent(None)
         elif not is_q and _clause_cancels_playback(sent, allow_elliptic=allow_elliptic):
             res = None
-            adjacent = None
+            adjacent = _DeviceReferent(None)
         elif res and res["kind"] == "cancelled" and _RESTART_WORDING_RE.search(sent):
             activity = _RESUMED_PERSONAL_ACTIVITY_RE.fullmatch(_FRONTED_TIME_RE.sub("", sent))
             if not (activity and _is_positive_mixed_sibling_speaker(
                     activity["actor"].split(), nfc, is_physical_vocal_verb=False, has_human_voice_manner=False)):
                 res = {"kind": "unresolved"}
-                adjacent = None
+                adjacent = _DeviceReferent(None)
     if res is None:
         return None
     if res["kind"] in {"media", "unresolved"}:
         return "conflict"
     if res["kind"] == "cancelled":
         # A verified shutdown leaves no competing source for the next tag.
-        return "cleared"
+        return "conflict" if res.get("possible_completion") else "cleared"
     if res["kind"] == "live" and tail:
         tag_words = _extract_mixed_sibling_tag_subject(tail)
         if tag_words and not _quote_source_matches_tag(res["np"], tag_words, nfc):
