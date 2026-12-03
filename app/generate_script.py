@@ -675,10 +675,10 @@ def _get_relocation_sentence_ends(text, additional_abbreviations, *, rank_bounda
     """Sentence ends outside paired speech, including pairs continued into another paragraph."""
     from dialogue_spans import spoken_spans
     from pass_quality import get_single_quoted_speech_spans
-    from qwen_align import split_sentences
+    from qwen_align import split_sentences, is_scene_quote_policy
 
     spans = spoken_spans(text, "paired_quotes", strip_edges=False)
-    single = get_single_quoted_speech_spans(text, mixed_siblings=rank_boundary_policy == "fronted_person")
+    single = get_single_quoted_speech_spans(text, mixed_siblings=is_scene_quote_policy(rank_boundary_policy))
     spans.extend((start, end) for start, _, _, end in single)
     spans.sort()
     index = 0
@@ -695,7 +695,7 @@ def _get_relocation_sentence_ends(text, additional_abbreviations, *, rank_bounda
 def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False, fits_relocated_chunk=None,
                              legacy_spelling=False, fits_relocated_pair=None,
                              fits_relocated_group=None, allow_split=True, verify_relocated_seams=True,
-                             protect_abbreviated_ranks=True, rank_boundary_policy="fronted_person"):
+                             protect_abbreviated_ranks=True, rank_boundary_policy="directional"):
     """Split text with explicit oversized-paragraph continuation metadata.
 
     A paragraph longer than `max_size` is cut only at a newline or a sentence
@@ -707,7 +707,7 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
     says so (`cut_inside_quote`)."""
     from dialogue_spans import (detect_convention,
                                 _weak_dash_dialogue_established)
-    from qwen_align import RANK_NAME_POLICIES, is_rank_name_join
+    from qwen_align import RANK_NAME_POLICIES, is_rank_name_join, is_scene_quote_policy
     max_size = get_valid_chunk_size(max_size)
     convention = detect_convention(text)
     # Asked once on the whole book: a paragraph cannot tell `--` dialogue from
@@ -805,10 +805,10 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
                 "progressive": SEAM_PUNCTUATION, "grounded": SEAM_PUNCTUATION,
                 "conferred": SEAM_PUNCTUATION, "recipient": SEAM_PUNCTUATION,
                 "goal": SEAM_PUNCTUATION, "attachment": SEAM_PUNCTUATION,
-                "fronted_person": SEAM_PUNCTUATION}.get(rank_boundary_policy, ".")
+                "fronted_person": SEAM_PUNCTUATION, "directional": SEAM_PUNCTUATION}.get(rank_boundary_policy, ".")
             risky_cut = partial(get_risky_destination_cut, punctuation=punctuation)
             attested_cut = partial(is_attested_destination_cut, punctuation=punctuation,
-                                   mixed_siblings=rank_boundary_policy == "fronted_person")
+                                   mixed_siblings=is_scene_quote_policy(rank_boundary_policy))
             # The two unflagged pieces still carry their original whitespace.
             # Keep every chunk outside the relocated pair intact.
             def prior_text(index):

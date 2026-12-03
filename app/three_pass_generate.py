@@ -28,6 +28,7 @@ from llm_provider import (make_llm_client, make_run_client, get_effective_author
                           get_run_fingerprint_identity, get_provider_extra_body)
 from llm_request_budget import get_prompt_token_estimate
 
+from qwen_align import is_scene_quote_policy
 from judge_reason_log import record_judge_run
 from generate_script import (call_llm_for_entries, split_into_chunks,
                              split_into_chunk_records,
@@ -2158,6 +2159,7 @@ RECIPIENT_RANK_CUT_PLAN = 'recipient_rank_bounded_splits'
 GOAL_RANK_CUT_PLAN = 'goal_rank_bounded_splits'
 ATTACHMENT_RANK_CUT_PLAN = 'attachment_rank_bounded_splits'
 FRONTED_PERSON_CUT_PLAN = 'fronted_person_bounded_splits'
+DIRECTIONAL_RANK_CUT_PLAN = 'directional_rank_bounded_splits'
 _RANK_BOUNDARY_POLICIES = {
     TERMINAL_RANK_CUT_PLAN: 'legacy',
     CONTEXTUAL_RANK_CUT_PLAN: 'contextual',
@@ -2172,6 +2174,7 @@ _RANK_BOUNDARY_POLICIES = {
     GOAL_RANK_CUT_PLAN: 'goal',
     ATTACHMENT_RANK_CUT_PLAN: 'attachment',
     FRONTED_PERSON_CUT_PLAN: 'fronted_person',
+    DIRECTIONAL_RANK_CUT_PLAN: 'directional',
 }
 _SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PLAN,
                     VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_RANK_BOUNDARY_POLICIES)
@@ -2191,7 +2194,7 @@ def is_verified_split_plan(plan):
 def get_saved_cut_plan(plan):
     if plan == LEGACY_CUT_PLAN:
         return True
-    return FRONTED_PERSON_CUT_PLAN if plan is True else plan
+    return DIRECTIONAL_RANK_CUT_PLAN if plan is True else plan
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):
@@ -2247,7 +2250,8 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
                                         allow_retry_growth=fresh)
 
     # Sealed layouts used the quote grammar of their issuing planner.
-    mixed_siblings = get_saved_cut_plan(relocate_source_cuts) == FRONTED_PERSON_CUT_PLAN
+    rank_policy = _RANK_BOUNDARY_POLICIES.get(get_saved_cut_plan(relocate_source_cuts))
+    mixed_siblings = is_scene_quote_policy(rank_policy)
 
     def fits_pass_one(text, analysis):
         regions, _ = quote_regions_decision(params.segmentation, text, analysis,
@@ -2303,7 +2307,7 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
             allow_split=allow_split,
             verify_relocated_seams=is_verified_split_plan(relocate_source_cuts),
             protect_abbreviated_ranks=relocate_source_cuts != VERIFIED_SPLIT_CUT_PLAN,
-            rank_boundary_policy=_RANK_BOUNDARY_POLICIES.get(get_saved_cut_plan(relocate_source_cuts)))
+            rank_boundary_policy=rank_policy)
         if not size_to_context or fits_layout(records):
             return records
         if legacy:

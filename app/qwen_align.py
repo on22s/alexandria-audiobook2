@@ -414,9 +414,9 @@ _RANK_SPECIFIED_OBJECT = re.compile(rf"\s+{_RANK_SPECIFIER}\b")
 # adjunct ("At dawn, to the cadet, they ..."), and adverbs can precede the
 # verb ("the board unanimously awarded"). A "to" inside another phrase
 # ("on the way to the capital,") is not fronted.
-_RANK_FRONTED_TO_SUBJECT = (
-    rf"(?:^|,)\s*(?i:to)\s+(?P<recipient>{_RANK_RECIPIENT}),?\s+"
+_RANK_AWARD_SUBJECT = (
     rf"(?:I|[Hh]e|[Ss]he|[Ww]e|[Tt]hey|[Yy]ou|{_RANK_RECIPIENT})(?:\s+(?:had|have|has))?")
+_RANK_FRONTED_TO_SUBJECT = rf"(?:^|,)\s*(?i:to)\s+(?P<recipient>{_RANK_RECIPIENT}),?\s+{_RANK_AWARD_SUBJECT}"
 _RANK_FRONTED_RECIPIENT_AFTER_ADJUNCT = re.compile(
     _RANK_FRONTED_TO_SUBJECT + rf"(?:\s+{_RANK_ADVERB}){{0,2}}\s+\Z")
 # Most verbs that take an object and a "to" phrase use it as a destination
@@ -443,8 +443,8 @@ _RANK_PERSON_HEAD = rf"(?:{_RANK_OFFICE}|[a-z]+(?:ee|eer|ist|ician)s?)"
 _RANK_PERSON = (rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|(?:{_RANK_SPECIFIER}\s+)?"
                 rf"(?:{_RANK_ATTRIBUTE}\s+){{0,2}}{_RANK_PERSON_HEAD})")
 _RANK_TO_PERSON = re.compile(rf"\s+to\s+{_RANK_PERSON}")
-_RANK_FRONTED_TO = re.compile(
-    _RANK_FRONTED_TO_SUBJECT + rf"(?:\s+(?:almost|quite|very|{_RANK_ADVERB})){{0,4}}\s+\Z")
+_RANK_AWARD_ADVERBS = rf"(?:\s+(?:almost|quite|very|{_RANK_ADVERB})){{0,4}}\s+\Z"
+_RANK_FRONTED_TO = re.compile(_RANK_FRONTED_TO_SUBJECT + _RANK_AWARD_ADVERBS)
 # A fronted dative must name someone who can receive the rank. A possessive
 # determiner alone ("to their credit") supplies no evidence for that role.
 _RANK_FRONTED_HOLDER = (
@@ -453,6 +453,22 @@ _RANK_FRONTED_HOLDER = (
 _RANK_FRONTED_PERSON = re.compile(
     rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{_RANK_SPECIFIER}\s+"
     rf"(?:{_RANK_ATTRIBUTE}\s+){{0,2}}{_RANK_FRONTED_HOLDER})")
+# In a fronted dative, modifiers belong to the head before its first
+# preposition. "The relief of the specialist" names a reaction. "The senior
+# specialist from the clinic" names a person. A personal relative ("who")
+# supplies independent evidence even for an unfamiliar occupation.
+_RANK_KIN = (r"(?:(?:great[- ]|grand|step|half[- ]){0,2}(?:mother|father|parent|son|daughter|sister|brother)"
+             r"(?:-in-law)?|cousin|aunt|uncle|husband|wife|spouse|grandchild)")
+_RANK_DATIVE_HEAD = rf"(?:{_RANK_FRONTED_HOLDER}|{_RANK_KIN}s?|corporals?|[a-z]+ists?)"
+_RANK_DATIVE_WORD = rf"(?!(?:of|who|that)\b){_RANK_HEAD}(?:[-‐‑][a-z]+)*"
+_RANK_DATIVE_NOUN = (
+    rf"{_RANK_SPECIFIER}\s+(?:{_RANK_DATIVE_WORD}\s+){{0,3}}"
+    rf"(?:{_RANK_DATIVE_HEAD}(?:\s+(?:from|in|at|of)\s+{_RANK_SPECIFIED_NOUN})?"
+    rf"|{_RANK_DATIVE_WORD}\s+who\s+(?:[\w’'-]+\s+){{0,6}}[\w’'-]+)")
+_RANK_DATIVE = rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{_RANK_DATIVE_NOUN})"
+_RANK_FRONTED_DATIVE = re.compile(
+    rf"(?:^|,)\s*(?i:to)\s+{_RANK_DATIVE}(?:\s+and\s+{_RANK_DATIVE})?,?\s+"
+    + _RANK_AWARD_SUBJECT + _RANK_AWARD_ADVERBS)
 # Reaction vocabulary of the sealed attachment plan.
 _RANK_REACTION = re.compile(
     r"(?:my|your|his|her|its|our|their)\s+(?:[a-z]+\s+){0,2}"
@@ -460,6 +476,17 @@ _RANK_REACTION = re.compile(
     r"disgust|distress|amazement|astonishment|bewilderment|embarrassment|consternation|"
     r"disappointment|satisfaction|amusement)")
 _RANK_TO_EXTENT = re.compile(r"\s+to the (?:north|south|east|west|end)\b")
+# Compass points compose ("southwest", "north-northeast"). A bearing
+# may have a reference point ("to her left", "to the west of the clinic").
+_RANK_COMPASS = r"(?:(?:north|south)(?:[-‐‑ ]?(?:east|west))?|east|west)"
+_RANK_BEARING = rf"(?:{_RANK_COMPASS}(?:[-‐‑](?:north|south)(?:east|west))?|left|right)"
+_RANK_BEARING_MODIFIER = (rf"(?!(?:{_RANK_DATIVE_HEAD})\b)(?:{_RANK_ATTRIBUTE}|[a-z]+(?:er|est)"
+                          r"|far|immediate|extreme|due)")
+_RANK_DIRECTION = re.compile(
+    rf"\s+to\s+(?:the|my|your|his|her|its|our|their)\s+"
+    rf"(?:(?:very|quite|more|most|{_RANK_CLAUSE_ADVERB})\s+)?(?:{_RANK_BEARING_MODIFIER}\s+)?"
+    rf"(?:{_RANK_BEARING}(?:\s+and\s+(?:the\s+)?{_RANK_BEARING})?|end)\b"
+    rf"(?:\s+of\s+(?:{_RANK_SPECIFIED_NOUN}|{_RANK_PERSON_NAME}|{_RANK_PERSONAL_OBJECT}\b|{_RANK_NOMINAL}))?")
 _RANK_TO_NAME = re.compile(rf"\s+to\s+{_RANK_PERSON_NAME}")
 _RANK_TO_NOMINAL = re.compile(rf"{_RANK_TO_RECIPIENT.pattern}|{_RANK_TO_NAME.pattern}")
 # Consume a purpose or directive as a unit ("to brief the recruits"). The
@@ -468,7 +495,12 @@ _RANK_ATTACHED_ADJUNCT = re.compile(
     rf"\s+to\s+{_RANK_HEAD}\s+{_RANK_SPECIFIED_NOUN}|{_RANK_TO_NOMINAL.pattern}|{_RANK_PHRASE_ADJUNCT.pattern}")
 
 
-_ATTACHMENT_POLICIES = ("attachment", "fronted_person")
+_ATTACHMENT_POLICIES = ("attachment", "fronted_person", "directional")
+
+
+def is_scene_quote_policy(rank_boundary_policy):
+    """Select the quote grammar used when this rank policy issued its layout."""
+    return rank_boundary_policy in ("fronted_person", "directional")
 
 
 def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start):
@@ -480,6 +512,9 @@ def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start
     participle = text[max(0, end - 64):end].split()[-1].casefold()
     role = _RANK_ROLE_PARTICIPLE.fullmatch(participle)
     if policy in _ATTACHMENT_POLICIES:
+        prefix = text[clause_start:conferral.start()]
+        if policy == "directional" and _RANK_FRONTED_DATIVE.search(prefix):
+            return None
         if role:
             target = _RANK_TO_NOMINAL
         elif participle in _RANK_INSTRUCTION and re.fullmatch(_RANK_PERSON, noun[0].strip()):
@@ -489,10 +524,10 @@ def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start
             # the issued attachment reading where neither predicate decides.
             target = _RANK_TO_NAME
             policy = "attachment"
-        front = _RANK_FRONTED_TO.search(text[clause_start:conferral.start()])
+        front = _RANK_FRONTED_TO.search(prefix)
         if front:
             recipient = front["recipient"]
-            if policy == "fronted_person":
+            if policy in ("fronted_person", "directional"):
                 if _RANK_FRONTED_PERSON.fullmatch(recipient):
                     return None
             elif not _RANK_REACTION.fullmatch(recipient):
@@ -537,7 +572,17 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
     has_transfer_recipient = False
     end = noun.end()
     while True:
-        while adjunct := phrase_adjunct.match(text, end):
+        while True:
+            adjunct = phrase_adjunct.match(text, end)
+            if policy == "directional" and use_phrase_grammar:
+                direction = _RANK_DIRECTION.match(text, end)
+                # A bearing cannot consume just the modifier of a longer
+                # nominal ("the north wing" or "the west coast recruits").
+                if direction and (not adjunct or direction.end() >= adjunct.end()):
+                    end = direction.end()
+                    continue
+            if not adjunct:
+                break
             if recipient and recipient.fullmatch(text, end, adjunct.end()):
                 if policy not in _ATTACHMENT_POLICIES or not _RANK_TO_EXTENT.fullmatch(text, end, adjunct.end()):
                     has_transfer_recipient = True
@@ -661,7 +706,7 @@ def _is_terminal_acronym(text, dot_index, end):
 RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="fronted_person"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="directional"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 

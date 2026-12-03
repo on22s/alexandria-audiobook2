@@ -223,10 +223,21 @@ class SentenceSplitTests(unittest.TestCase):
                                      ("my annoyance", "quite unexpectedly", False),
                                      ("our appointed superintendent", "very reluctantly", True),
                                      ("their young apprentice", "quite unexpectedly", True),
+                                     ("her much younger brother", "very reluctantly", True),
+                                     ("her corporal", "very reluctantly", True),
+                                     ("the senior specialist from the clinic", "quite unexpectedly", True),
+                                     ("the stranger who carried the flag", "almost immediately", True),
+                                     ("the relief of the specialist", "very reluctantly", False),
                                      ("Lina Webb", "almost immediately", True)):
             left = f"At sunset, to {front}, the panel {modifier} awarded the rank of Cmdr."
             for tail, expected in (("He's visiting officers to their deputies.", cut),
                                    ("He's visiting the officers to inspect the harbor.", True),
+                                   ("He's attending patients to the far north-east.", True),
+                                   ("He's attending patients to her upper right.", True),
+                                   ("He's attending patients to the distant south and west.", True),
+                                   ("He's attending patients to the very far southeast.", True),
+                                   ("He's attending patients to the west of the clinic.", True),
+                                   ("He's visiting officers to the southwest had returned.", False),
                                    ("He's visiting officers had returned.", False)):
                 with self.subTest(front=front, tail=tail):
                     text = left + " " + tail
