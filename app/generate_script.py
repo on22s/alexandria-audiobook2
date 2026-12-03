@@ -695,7 +695,7 @@ def _get_relocation_sentence_ends(text, additional_abbreviations, *, rank_bounda
 def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False, fits_relocated_chunk=None,
                              legacy_spelling=False, fits_relocated_pair=None,
                              fits_relocated_group=None, allow_split=True, verify_relocated_seams=True,
-                             protect_abbreviated_ranks=True, rank_boundary_policy="directional"):
+                             protect_abbreviated_ranks=True, rank_boundary_policy="headed_dative"):
     """Split text with explicit oversized-paragraph continuation metadata.
 
     A paragraph longer than `max_size` is cut only at a newline or a sentence
@@ -805,7 +805,8 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
                 "progressive": SEAM_PUNCTUATION, "grounded": SEAM_PUNCTUATION,
                 "conferred": SEAM_PUNCTUATION, "recipient": SEAM_PUNCTUATION,
                 "goal": SEAM_PUNCTUATION, "attachment": SEAM_PUNCTUATION,
-                "fronted_person": SEAM_PUNCTUATION, "directional": SEAM_PUNCTUATION}.get(rank_boundary_policy, ".")
+                "fronted_person": SEAM_PUNCTUATION, "directional": SEAM_PUNCTUATION,
+                "headed_dative": SEAM_PUNCTUATION}.get(rank_boundary_policy, ".")
             risky_cut = partial(get_risky_destination_cut, punctuation=punctuation)
             attested_cut = partial(is_attested_destination_cut, punctuation=punctuation,
                                    mixed_siblings=is_scene_quote_policy(rank_boundary_policy))

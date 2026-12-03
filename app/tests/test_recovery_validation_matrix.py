@@ -1861,11 +1861,11 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual((True, False), (split_records[2]['continues_paragraph_from_previous'],
                                          split_records[2]['continues_paragraph_to_next']))
 
-        # Fresh admission seals directional_rank_bounded_splits with the 3-chunk layout.
+        # Fresh admission seals headed_dative_rank_bounded_splits with the 3-chunk layout.
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual('directional_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('headed_dative_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1894,7 +1894,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual(0, saved_harness.worker(saved_harness.scheduled[-1][4], _factory(_payloads())))
         self.assertEqual(2, self._checkpoint(saved_harness)['chunks_done'])
 
-        # Start Over on a saved receipt cleanly adopts the 3-chunk directional_rank_bounded_splits layout.
+        # Start Over on a saved receipt cleanly adopts the 3-chunk headed_dative_rank_bounded_splits layout.
         threads = []
         start_thread = core.start_claimed_task_thread
 
@@ -1914,7 +1914,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual('directional_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('headed_dative_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 
@@ -2682,6 +2682,37 @@ class ReviewRegressionTests(unittest.TestCase):
                         records = worker.get_segment_chunk_records(book, limit, params, relocate_source_cuts=plan)
                         self.assertEqual(chunks, [record['text'] for record in records])
 
+    def test_evaluative_front_keeps_its_rank_join_in_both_packers(self):
+        # directional_rank_bounded_splits read "chief" in "to his credit as
+        # chief" as a fronted recipient and cut after the rank. Its receipts
+        # replay that cut. Fresh plans find the head "credit" first.
+        prefix = ''.join(f'The sentry counted lantern {i} beside the wall. ' for i in range(12))
+        moving = 'Ida crossed' + ' the yard and' * 19 + ' hurried past the Rev.'
+        stable = 'The register read Rev. Vale. ' + prefix
+        cap = len(stable + moving)
+        tail = ' He’s visiting officers to a cadet.'
+        params = worker.LLMGenParams(context_length=32768, hard_max_tokens=4096, segmentation='llm')
+        for front, fresh_cut, directional_cut in (('to his credit as chief', False, True),
+                                                  ('to their shame as officers', False, True),
+                                                  ('to their chief as acting deputy', True, True),
+                                                  ('to her pilot with the broken wrist', True, False)):
+            rank = f'At the handover, {front}, the trustees reluctantly awarded the rank of Cmdr.'
+            ledger = ' Vale. The night clerk recorded inventory lots'
+            while len(moving + ledger + ' and more lots. ' + rank) <= cap:
+                ledger += ' and more lots'
+            overflow = stable + moving + ledger + '. '
+            for lead, limit, first in ((prefix, len(prefix + rank), []),
+                                       (overflow, cap, [len(stable.rstrip())])):
+                book = lead + rank + tail + ' Another bell rang before the gate closed.'
+                for plan, cut in ((worker.FRONTED_PERSON_CUT_PLAN, False),
+                                  (worker.DIRECTIONAL_RANK_CUT_PLAN, directional_cut), (True, fresh_cut)):
+                    with self.subTest(front=front, limit=limit, plan=plan):
+                        end = len(lead + rank) if cut else len(lead.rstrip())
+                        ends = first + [end, len(book)]
+                        chunks = [book[a:b].strip() for a, b in zip([0] + ends, ends)]
+                        records = worker.get_segment_chunk_records(book, limit, params, relocate_source_cuts=plan)
+                        self.assertEqual(chunks, [record['text'] for record in records])
+
     def test_fresh_rank_plan_needs_an_independent_clause_and_replays_sealed_plans(self):
         left = ('The slate bore the name Rev. Sloane. '
                 + ''.join(f'The dockhands tallied sealed parcel {i} before the bell. ' for i in range(10))
@@ -2707,7 +2738,7 @@ class ReviewRegressionTests(unittest.TestCase):
                         cursor = book.index(record['text'], cursor) + len(record['text'])
                         ends.append(cursor)
                     self.assertEqual(expected, ends[:-1], plan)
-        self.assertEqual(worker.DIRECTIONAL_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
+        self.assertEqual(worker.HEADED_DATIVE_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
         self.assertEqual(worker.CLAUSE_RANK_CUT_PLAN,
                          worker.get_source_cut_plan({'relocate_source_cuts': worker.CLAUSE_RANK_CUT_PLAN}))
 

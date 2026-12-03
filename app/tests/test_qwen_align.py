@@ -243,6 +243,37 @@ class SentenceSplitTests(unittest.TestCase):
                     text = left + " " + tail
                     self.assertEqual(expected, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",)))
 
+    def test_fronted_dative_head_precedes_its_complement(self):
+        # "As" and other prepositions end the modifiers, so an evaluative head
+        # cannot borrow a person from its complement. A personal head keeps
+        # its complement. directional receipts replay their sealed reading.
+        for front, cut, directional_cut in (("his credit as chief", False, True),
+                                            ("their shame as officers", False, True),
+                                            ("our embarrassment as deputy", False, True),
+                                            ("his credit among officers", False, True),
+                                            ("their eternal shame as officers", False, True),
+                                            ("her great credit as the chief", False, False),
+                                            ("the dismay of the pilot", False, False),
+                                            ("their chief as acting deputy", True, True),
+                                            ("their chief in the clinical team", True, True),
+                                            ("her wife who also led the deployment", True, True),
+                                            ("her pilot with the broken wrist", True, False),
+                                            ("the pilot as a newly appointed deputy", True, False),
+                                            ("him as chief", True, False)):
+            left = f"At the handover, to {front}, the trustees reluctantly awarded the rank of Cmdr."
+            for tail, open_award in (("He’s visiting officers to a cadet.", True),
+                                     ("He’s attending patients to the northeast.", False),
+                                     ("He’s visiting officers to the southwest had returned.", False)):
+                text = left + " " + tail
+                for policy, expected in (("headed_dative", cut), ("directional", directional_cut)):
+                    if not open_award:
+                        expected = "northeast" in tail
+                    with self.subTest(front=front, tail=tail, policy=policy):
+                        self.assertEqual(expected, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",), policy))
+                        spans = qa.split_sentences(text, additional_abbreviations=("cmdr",),
+                                                   rank_boundary_policy=policy)
+                        self.assertEqual(expected, len(left) in [end for _, end in spans])
+
     def test_first_clause_rank_receipts_replay_their_original_rule(self):
         # clause_rank_bounded_splits receipts were sealed with this rule. The
         # current one differs on exactly these sentences.

@@ -469,6 +469,25 @@ _RANK_DATIVE = rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{_RANK_DATIVE_N
 _RANK_FRONTED_DATIVE = re.compile(
     rf"(?:^|,)\s*(?i:to)\s+{_RANK_DATIVE}(?:\s+and\s+{_RANK_DATIVE})?,?\s+"
     + _RANK_AWARD_SUBJECT + _RANK_AWARD_ADVERBS)
+# headed_dative_rank_bounded_splits: find the head before reading any
+# complement. "As" and the remaining prepositions end the modifiers, so "to
+# his credit as chief" is headed by "credit" and names no recipient. After a
+# personal head, a complement of up to six words stays with that person ("to
+# their chief as acting deputy", "to her pilot with the broken wrist").
+_RANK_DATIVE_LINK = (r"(?:as|of|among|amongst|amid|amidst|like|unlike|than|about|against|toward|towards|upon|"
+                     r"into|onto|within|between|behind|below|above|around|despite|beneath|besides|except|"
+                     r"via|per|since|throughout|underneath|alongside|opposite|regarding|concerning)")
+_RANK_HEADED_WORD = rf"(?!(?:{_RANK_DATIVE_LINK}|whom|whose|which)\b){_RANK_DATIVE_WORD}"
+_RANK_HEADED_COMPLEMENT = rf"(?:\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})(?:\s+[\w’'-]+){{1,6}})?"
+_RANK_HEADED_NOUN = (
+    rf"{_RANK_SPECIFIER}\s+(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
+    rf"(?:{_RANK_DATIVE_HEAD}{_RANK_HEADED_COMPLEMENT}"
+    rf"|{_RANK_HEADED_WORD}\s+who\s+(?:[\w’'-]+\s+){{0,6}}[\w’'-]+)")
+_RANK_HEADED = (rf"(?:(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}){_RANK_HEADED_COMPLEMENT}"
+                rf"|{_RANK_HEADED_NOUN})")
+_RANK_HEADED_DATIVE = re.compile(
+    rf"(?:^|,)\s*(?i:to)\s+{_RANK_HEADED}(?:\s+and\s+{_RANK_HEADED})?,?\s+"
+    + _RANK_AWARD_SUBJECT + _RANK_AWARD_ADVERBS)
 # Reaction vocabulary of the sealed attachment plan.
 _RANK_REACTION = re.compile(
     r"(?:my|your|his|her|its|our|their)\s+(?:[a-z]+\s+){0,2}"
@@ -495,12 +514,13 @@ _RANK_ATTACHED_ADJUNCT = re.compile(
     rf"\s+to\s+{_RANK_HEAD}\s+{_RANK_SPECIFIED_NOUN}|{_RANK_TO_NOMINAL.pattern}|{_RANK_PHRASE_ADJUNCT.pattern}")
 
 
-_ATTACHMENT_POLICIES = ("attachment", "fronted_person", "directional")
+_DIRECTIONAL_POLICIES = ("directional", "headed_dative")
+_ATTACHMENT_POLICIES = ("attachment", "fronted_person", *_DIRECTIONAL_POLICIES)
 
 
 def is_scene_quote_policy(rank_boundary_policy):
     """Select the quote grammar used when this rank policy issued its layout."""
-    return rank_boundary_policy in ("fronted_person", "directional")
+    return rank_boundary_policy in ("fronted_person", *_DIRECTIONAL_POLICIES)
 
 
 def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start):
@@ -513,7 +533,8 @@ def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start
     role = _RANK_ROLE_PARTICIPLE.fullmatch(participle)
     if policy in _ATTACHMENT_POLICIES:
         prefix = text[clause_start:conferral.start()]
-        if policy == "directional" and _RANK_FRONTED_DATIVE.search(prefix):
+        dative = _RANK_HEADED_DATIVE if policy == "headed_dative" else _RANK_FRONTED_DATIVE
+        if policy in _DIRECTIONAL_POLICIES and dative.search(prefix):
             return None
         if role:
             target = _RANK_TO_NOMINAL
@@ -527,7 +548,7 @@ def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start
         front = _RANK_FRONTED_TO.search(prefix)
         if front:
             recipient = front["recipient"]
-            if policy in ("fronted_person", "directional"):
+            if policy in ("fronted_person", *_DIRECTIONAL_POLICIES):
                 if _RANK_FRONTED_PERSON.fullmatch(recipient):
                     return None
             elif not _RANK_REACTION.fullmatch(recipient):
@@ -574,7 +595,7 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
     while True:
         while True:
             adjunct = phrase_adjunct.match(text, end)
-            if policy == "directional" and use_phrase_grammar:
+            if policy in _DIRECTIONAL_POLICIES and use_phrase_grammar:
                 direction = _RANK_DIRECTION.match(text, end)
                 # A bearing cannot consume just the modifier of a longer
                 # nominal ("the north wing" or "the west coast recruits").
@@ -706,7 +727,7 @@ def _is_terminal_acronym(text, dot_index, end):
 RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="directional"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="headed_dative"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 
