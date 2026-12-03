@@ -4806,6 +4806,11 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         parser.error('Active generation identity requires both digests and the active output')
     if args.batch_source_snapshot and (not args.output or args.active_book_token or args.preflight):
         parser.error('A batch source snapshot requires a saved generation output')
+    if args.output and not args.batch_source_snapshot and admitted_receipt is None:
+        # Direct CLI outputs allow a directory alias. Use the same parent for
+        # checkpoint lookup and writes, while keeping the output leaf spelling.
+        parent, filename = os.path.split(output_path)
+        output_path = os.path.join(os.path.realpath(parent or os.curdir), filename)
     if args.active_book_token is not None:
         from script_selection_binding import _digest
         try:
