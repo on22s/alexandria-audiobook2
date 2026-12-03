@@ -410,12 +410,28 @@ _RANK_FRONTED_RECIPIENT = re.compile(
 # ("to sea"). Require a nominal complement before attaching it to the award.
 _RANK_TO_RECIPIENT = re.compile(rf"\s+to(?:{_RANK_MEMBER.pattern}|\s+{_RANK_PERSONAL_OBJECT}\b)")
 _RANK_SPECIFIED_OBJECT = re.compile(rf"\s+{_RANK_SPECIFIER}\b")
+# goal_rank_bounded_splits: a fronted recipient can follow an introductory
+# adjunct ("At dawn, to the cadet, they ..."), and adverbs can precede the
+# verb ("the board unanimously awarded"). A "to" inside another phrase
+# ("on the way to the capital,") is not fronted.
+_RANK_FRONTED_RECIPIENT_AFTER_ADJUNCT = re.compile(
+    rf"(?:^|,)\s*(?i:to)\s+{_RANK_RECIPIENT},?\s+(?:I|[Hh]e|[Ss]he|[Ww]e|[Tt]hey|[Yy]ou|"
+    rf"{_RANK_RECIPIENT})(?:\s+(?:had|have|has))?(?:\s+{_RANK_ADVERB}){{0,2}}\s+\Z")
+# Most verbs that take an object and a "to" phrase use it as a destination
+# or a recipient of their own ("steering barges to the harbor", "returning
+# aides to them"). A "to" phrase fills the award's recipient only after a
+# role participle that takes no such phrase: in "He’s visiting officers to a
+# new hire", "visiting officers" can only be the possessed role.
+_RANK_ROLE_PARTICIPLE = re.compile(
+    r"(?:visiting|acting|presiding|attending|consulting|supervising|examining|investigating|"
+    r"arresting|ranking|reigning|ruling|sitting|officiating|governing|outgoing|incoming|"
+    r"remaining|surviving)")
 
 
 def _has_grounded_rank_progressive(text, end, rank_start, policy):
     """Consume the object and its dependents before deciding who owns a predicate."""
     clause_start = text.rfind(".", 0, rank_start) + 1
-    use_phrase_grammar = policy in ("conferred", "recipient")
+    use_phrase_grammar = policy in ("conferred", "recipient", "goal")
     conferral = None
     if _RANK_OF.search(text, clause_start, rank_start):
         if use_phrase_grammar:
@@ -437,10 +453,15 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
     # ("He’s visiting aides"). An overt object ("He’s visiting both aides")
     # or a second progressive predicate supports the separate sentence.
     allow_transfer_recipient = (
-        policy == "recipient" and conferral and conferral["transfer"] and not conferral["recipient"]
+        policy in ("recipient", "goal") and conferral and conferral["transfer"] and not conferral["recipient"]
         and not _RANK_SPECIFIED_OBJECT.match(text, end)
         and not _RANK_PASSIVE.search(text, clause_start, conferral.start())
         and not _RANK_FRONTED_RECIPIENT.match(text, clause_start, conferral.start()))
+    if allow_transfer_recipient and policy == "goal":
+        participle = text[max(0, end - 64):end].split()[-1].casefold()
+        allow_transfer_recipient = bool(
+            _RANK_ROLE_PARTICIPLE.fullmatch(participle)
+            and not _RANK_FRONTED_RECIPIENT_AFTER_ADJUNCT.search(text[clause_start:conferral.start()]))
     has_transfer_recipient = False
     end = noun.end()
     while True:
@@ -564,10 +585,10 @@ def _is_terminal_acronym(text, dot_index, end):
     return _get_sentence_starter(text, end) is not None
 
 
-RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient")
+RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal")
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="recipient"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="goal"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 

@@ -163,6 +163,37 @@ class SentenceSplitTests(unittest.TestCase):
                 text = left + " " + right
                 self.assertEqual(split, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",)))
 
+    def test_award_recipient_comes_from_the_left_or_a_role_participle(self):
+        # Each row: left, right, fresh cut, recipient_rank_bounded_splits cut.
+        # The sealed rule joined every open award before a nominal "to"
+        # phrase and missed fronted recipients after an adjunct or adverb.
+        open_award = "The panel finally awarded the rank of Cmdr."
+        for left, right, split, sealed in (
+                (open_award, "He's steering barges to the harbor.", True, False),
+                (open_award, "He's returning binders to their shelves.", True, False),
+                ("They assigned the rank of Cmdr.", "He's carrying crates to the depot.", True, False),
+                ("They awarded the rank of Cmdr.", "He's leading recruits from the yard to their bunks.", True, False),
+                ("At dawn, to the new cadet, they assigned the rank of Cmdr.",
+                 "He's escorting visitors to the gate.", True, False),
+                ("To Ella Moss, the board unanimously awarded the rank of Cmdr.",
+                 "She's escorting visitors to the gate.", True, False),
+                ("After the vote, to them, the council had quietly given the rank of Cmdr.",
+                 "He's visiting officers to the new recruits.", True, False),
+                ("They awarded the rank of Cmdr.", "He’s visiting aides to their replacements.", False, False),
+                ("They assigned the rank of Cmdr.", "He's visiting officers to a new hire.", False, False),
+                (open_award, "He's acting deputies to their successors.", False, False),
+                ("On the way to the capital, the board granted the rank of Cmdr.",
+                 "He's visiting aides to the new recruits.", False, False),
+                ("The rank of Cmdr.", "He's visiting officers was given to the recruits.", False, False),
+                ("They awarded her the rank of Cmdr.", "He's carrying crates to the depot.", True, True)):
+            with self.subTest(left=left, right=right):
+                text = left + " " + right
+                self.assertEqual(split, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",)))
+                self.assertEqual(sealed, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",), "recipient"))
+                ends = [end for _, end in qa.split_sentences(
+                    text, additional_abbreviations=("cmdr",), rank_boundary_policy="goal")]
+                self.assertEqual(split, len(left) in ends)
+
     def test_first_clause_rank_receipts_replay_their_original_rule(self):
         # clause_rank_bounded_splits receipts were sealed with this rule. The
         # current one differs on exactly these sentences.
