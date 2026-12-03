@@ -388,26 +388,43 @@ _RANK_PHRASE_ADJUNCT = re.compile(
 
 # Only the recipient may intervene between a conferring verb and the rank.
 # In "gave a description of the rank of", the intervening phrase is an object.
-_RANK_RECIPIENT = (rf"(?:\s+(?:him|her|them|me|us|you|[A-Z][^\W\d_]*"
-                   rf"(?:\s+[A-Z][^\W\d_]*){{0,2}}|{_RANK_SPECIFIED_NOUN}))?")
+_RANK_PERSONAL_OBJECT = r"(?:him|her|them|me|us|you)"
+_RANK_RECIPIENT = (rf"(?:{_RANK_PERSONAL_OBJECT}|[A-Z][^\W\d_]*"
+                   rf"(?:\s+[A-Z][^\W\d_]*){{0,2}}|{_RANK_SPECIFIED_NOUN})")
 _CONFERRED_RANK_OF = re.compile(
-    rf"\b(?:(?i:rose|risen|advanced)\s+to|(?i:promoted|elevated|raised){_RANK_RECIPIENT}\s+to"
-    rf"|(?i:gave|given|granted|awarded|assigned){_RANK_RECIPIENT}"
+    r"\b(?:(?i:rose|risen|advanced)\s+to"
+    rf"|(?i:promoted|elevated|raised)(?:\s+{_RANK_RECIPIENT})?\s+to"
+    rf"|(?P<transfer>(?i:gave|given|granted|awarded|assigned))(?:\s+(?P<recipient>{_RANK_RECIPIENT}))?"
     r"|(?i:attained|achieved|earned|reached|received|held|gained|conferred))"
     r"\s+(?i:the\s+rank\s+of)\s+\Z")
+
+
+# The subject of a passive award already receives the rank. A fronted
+# recipient can also precede the subject of an active transfer.
+_RANK_PASSIVE = re.compile(
+    rf"\b(?:am|is|are|was|were|be|been|being)(?:\s+{_RANK_ADVERB}){{0,2}}\s+\Z", re.I)
+_RANK_FRONTED_RECIPIENT = re.compile(
+    rf"\s*(?i:to)\s+{_RANK_RECIPIENT},?\s+(?:I|[Hh]e|[Ss]he|[Ww]e|[Tt]hey|[Yy]ou|"
+    rf"{_RANK_RECIPIENT})(?:\s+(?:had|have|has))?\s+\Z")
+# A bare "to" can introduce an infinitive ("to prepare") or a destination
+# ("to sea"). Require a nominal complement before attaching it to the award.
+_RANK_TO_RECIPIENT = re.compile(rf"\s+to(?:{_RANK_MEMBER.pattern}|\s+{_RANK_PERSONAL_OBJECT}\b)")
+_RANK_SPECIFIED_OBJECT = re.compile(rf"\s+{_RANK_SPECIFIER}\b")
 
 
 def _has_grounded_rank_progressive(text, end, rank_start, policy):
     """Consume the object and its dependents before deciding who owns a predicate."""
     clause_start = text.rfind(".", 0, rank_start) + 1
-    use_phrase_grammar = policy == "conferred"
-    if (_RANK_OF.search(text, clause_start, rank_start)
-            and not (use_phrase_grammar and _CONFERRED_RANK_OF.search(text, clause_start, rank_start))):
-        use_phrase_grammar = False
+    use_phrase_grammar = policy in ("conferred", "recipient")
+    conferral = None
+    if _RANK_OF.search(text, clause_start, rank_start):
+        if use_phrase_grammar:
+            conferral = _CONFERRED_RANK_OF.search(text, clause_start, rank_start)
+        use_phrase_grammar = conferral is not None
         # "Confirmed the rank of" supports the older bare-object reading, but
         # can also introduce a name. Never expand that reading in this frame.
-        if (not _VERIFIED_RANK_OF.search(text, clause_start, rank_start)
-                or not _has_sealed_rank_plural_object(text, end)):
+        if not conferral and (not _VERIFIED_RANK_OF.search(text, clause_start, rank_start)
+                              or not _has_sealed_rank_plural_object(text, end)):
             return False
     member = _RANK_MEMBER if use_phrase_grammar else _RANK_MODIFIED_PLURAL
     phrase_adjunct = _RANK_PHRASE_ADJUNCT if use_phrase_grammar else _RANK_CLAUSE_ADJUNCT
@@ -415,23 +432,42 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
     noun = member.match(text, end)
     if not noun:
         return False
+    # In an active transfer without a recipient, a following "to" phrase
+    # can complete the award. This reading requires a possessed nominal
+    # ("He’s visiting aides"). An overt object ("He’s visiting both aides")
+    # or a second progressive predicate supports the separate sentence.
+    allow_transfer_recipient = (
+        policy == "recipient" and conferral and conferral["transfer"] and not conferral["recipient"]
+        and not _RANK_SPECIFIED_OBJECT.match(text, end)
+        and not _RANK_PASSIVE.search(text, clause_start, conferral.start())
+        and not _RANK_FRONTED_RECIPIENT.match(text, clause_start, conferral.start()))
+    has_transfer_recipient = False
     end = noun.end()
     while True:
         while adjunct := phrase_adjunct.match(text, end):
+            if allow_transfer_recipient and _RANK_TO_RECIPIENT.fullmatch(text, end, adjunct.end()):
+                has_transfer_recipient = True
             end = adjunct.end()
         coord = _RANK_COORDINATOR.match(text, end)
         if not coord:
-            return bool(_RANK_CLAUSE_STOP.match(text, end) or _RANK_FINAL_SUBCLAUSE.match(text, end))
+            return not has_transfer_recipient and bool(
+                _RANK_CLAUSE_STOP.match(text, end) or _RANK_FINAL_SUBCLAUSE.match(text, end))
 
         # Try noun coordination first. In "and retired officers had arrived",
         # the officers are part of the subject and "had" remains unconsumed.
+        verb = _RANK_COORDINATE_VERB.match(text, coord.end())
         noun = member.match(text, coord.end())
+        if allow_transfer_recipient and verb and verb[0].endswith("ing") and not (has_transfer_recipient and noun):
+            # A second progressive can own a destination. After an already
+            # attached recipient, a coordinated nominal can still name another.
+            allow_transfer_recipient = False
+            has_transfer_recipient = False
         if noun:
             end = noun.end()
             continue
-        verb = _RANK_COORDINATE_VERB.match(text, coord.end())
         if not verb:
             return False
+        allow_transfer_recipient = False
         obj = verb_object.match(text, verb.end())
         end = obj.end() if obj else verb.end()
 
@@ -528,10 +564,10 @@ def _is_terminal_acronym(text, dot_index, end):
     return _get_sentence_starter(text, end) is not None
 
 
-RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred")
+RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient")
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="conferred"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="recipient"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 

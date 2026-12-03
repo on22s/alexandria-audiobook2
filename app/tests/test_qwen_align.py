@@ -143,6 +143,26 @@ class SentenceSplitTests(unittest.TestCase):
                 text = left + " " + right
                 self.assertEqual(terminal, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",)))
 
+    def test_rank_transfer_can_take_its_recipient_after_a_possessed_name(self):
+        open_award = "They awarded the rank of Cmdr."
+        destination = "He's leading sailors to their stations."
+        for left, right, split in (
+                (open_award, "He’s visiting aides to their replacements.", False),
+                ("They assigned the rank of Cmdr.", "He's visiting officers to a new hire.", False),
+                (open_award, "He's visiting aides from the coast to them.", False),
+                (open_award, "He's visiting aides to the clerk and returning officers.", False),
+                (open_award, "He's visiting aides near the dock had arrived.", False),
+                (open_award, "He's escorting both sailors to their stations.", True),
+                (open_award, "He's sorting lists and sending the copies to them.", True),
+                (open_award, "He's interviewing aides to prepare.", True),
+                ("They awarded her the rank of Cmdr.", destination, True),
+                ("To Vale, they granted the rank of Cmdr.", destination, True),
+                ("She had been assigned the rank of Cmdr.", destination, True),
+                ("She attained the rank of Cmdr.", destination, True)):
+            with self.subTest(left=left, right=right):
+                text = left + " " + right
+                self.assertEqual(split, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",)))
+
     def test_first_clause_rank_receipts_replay_their_original_rule(self):
         # clause_rank_bounded_splits receipts were sealed with this rule. The
         # current one differs on exactly these sentences.
