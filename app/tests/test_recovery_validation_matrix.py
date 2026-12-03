@@ -1861,11 +1861,11 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual((True, False), (split_records[2]['continues_paragraph_from_previous'],
                                          split_records[2]['continues_paragraph_to_next']))
 
-        # Fresh admission seals progressive_rank_bounded_splits with the 3-chunk layout.
+        # Fresh admission seals grounded_rank_bounded_splits with the 3-chunk layout.
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual('progressive_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('grounded_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1894,7 +1894,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual(0, saved_harness.worker(saved_harness.scheduled[-1][4], _factory(_payloads())))
         self.assertEqual(2, self._checkpoint(saved_harness)['chunks_done'])
 
-        # Start Over on a saved receipt cleanly adopts the 3-chunk progressive_rank_bounded_splits layout.
+        # Start Over on a saved receipt cleanly adopts the 3-chunk grounded_rank_bounded_splits layout.
         threads = []
         start_thread = core.start_claimed_task_thread
 
@@ -1914,7 +1914,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual('progressive_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('grounded_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 
@@ -2595,6 +2595,33 @@ class ReviewRegressionTests(unittest.TestCase):
             self.assertEqual(chunks, [row['text'] for row in h.rows()])
             self.doCleanups()
 
+    def test_grounded_rank_replays_issued_progressive_offsets_in_both_packers(self):
+        padding = ''.join(f'The sentry counted lantern {i} beside the wall. ' for i in range(12))
+        lead = 'The register read Rev. Vale. ' + padding + 'Ida hurried past the Rev.'
+        params = worker.LLMGenParams(context_length=32768, hard_max_tokens=4096, segmentation='llm')
+        for rank, tail, sealed_cut, fresh_cut in (
+                ('The rank of Cmdr.', 'He’s visiting cousins and retired officers had already been recorded',
+                 True, False),
+                ('They logged the rank of Cmdr.', 'He’s visiting cousins near the quay before dawn', True, False),
+                ('The keeper served as a Cmdr.', 'He’s checking damaged manifests before dawn', False, True)):
+            for overflow in (False, True):
+                prefix = lead + ' Vale. ' + rank if overflow else padding + rank
+                cap = len(lead) if overflow else len(prefix)
+                book = prefix + ' ' + tail
+                if overflow:
+                    for i in range(100):
+                        clause = f' and counted lamp {i}'
+                        if len(book) - len(lead) + len(clause) + 1 > cap:
+                            break
+                        book += clause
+                book += '.'
+                for plan, cut in ((worker.PROGRESSIVE_RANK_CUT_PLAN, sealed_cut), (True, fresh_cut)):
+                    with self.subTest(rank=rank, overflow=overflow, plan=plan):
+                        ends = ([582] if overflow else []) + [len(prefix) if cut else (614 if overflow else 553)]
+                        chunks = [book[start:end].strip() for start, end in zip([0] + ends, ends + [len(book)])]
+                        records = worker.get_segment_chunk_records(book, cap, params, relocate_source_cuts=plan)
+                        self.assertEqual(chunks, [record['text'] for record in records])
+
     def test_fresh_rank_plan_needs_an_independent_clause_and_replays_sealed_plans(self):
         left = ('The slate bore the name Rev. Sloane. '
                 + ''.join(f'The dockhands tallied sealed parcel {i} before the bell. ' for i in range(10))
@@ -2620,7 +2647,7 @@ class ReviewRegressionTests(unittest.TestCase):
                         cursor = book.index(record['text'], cursor) + len(record['text'])
                         ends.append(cursor)
                     self.assertEqual(expected, ends[:-1], plan)
-        self.assertEqual(worker.PROGRESSIVE_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
+        self.assertEqual(worker.GROUNDED_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
         self.assertEqual(worker.CLAUSE_RANK_CUT_PLAN,
                          worker.get_source_cut_plan({'relocate_source_cuts': worker.CLAUSE_RANK_CUT_PLAN}))
 

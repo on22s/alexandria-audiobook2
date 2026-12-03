@@ -2146,6 +2146,7 @@ CLAUSE_RANK_CUT_PLAN = 'clause_rank_bounded_splits'
 PREDICATE_RANK_CUT_PLAN = 'predicate_rank_bounded_splits'
 RANK_NAME_CUT_PLAN = 'rank_name_bounded_splits'
 PROGRESSIVE_RANK_CUT_PLAN = 'progressive_rank_bounded_splits'
+GROUNDED_RANK_CUT_PLAN = 'grounded_rank_bounded_splits'
 _RANK_BOUNDARY_POLICIES = {
     TERMINAL_RANK_CUT_PLAN: 'legacy',
     CONTEXTUAL_RANK_CUT_PLAN: 'contextual',
@@ -2154,6 +2155,7 @@ _RANK_BOUNDARY_POLICIES = {
     PREDICATE_RANK_CUT_PLAN: 'clause',
     RANK_NAME_CUT_PLAN: 'rank_name',
     PROGRESSIVE_RANK_CUT_PLAN: 'progressive',
+    GROUNDED_RANK_CUT_PLAN: 'grounded',
 }
 _SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PLAN,
                     VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_RANK_BOUNDARY_POLICIES)
@@ -2173,7 +2175,7 @@ def is_verified_split_plan(plan):
 def get_saved_cut_plan(plan):
     if plan == LEGACY_CUT_PLAN:
         return True
-    return PROGRESSIVE_RANK_CUT_PLAN if plan is True else plan
+    return GROUNDED_RANK_CUT_PLAN if plan is True else plan
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):

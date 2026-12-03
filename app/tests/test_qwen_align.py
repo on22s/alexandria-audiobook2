@@ -103,6 +103,30 @@ class SentenceSplitTests(unittest.TestCase):
                     source, additional_abbreviations=("cmdr",)))
                 self.assertIn((0, len(prefix)), qa.split_sentences(source))
 
+    def test_grounded_rank_progressives_require_a_complete_object_and_predicate(self):
+        role = "She served as a Cmdr."
+        nominal = "The rank of Cmdr."
+        for left, tail, terminal in (
+                (role, "He's visiting cousins and retired officers before dawn.", True),
+                (role, "He's visiting cousins and retired officers had arrived.", False),
+                (nominal, "He's visiting cousins and retired officers had arrived.", False),
+                ("They logged the rank of Cmdr.", "He's visiting cousins near the quay before dawn.", False),
+                (role, "He's visiting cousins near the quay before dawn.", True),
+                ("They confirmed the rank of Cmdr.", "He's visiting injured cousins at the old gate.", False),
+                ("They confirmed her rank was Cmdr.", "He's visiting injured cousins at the old gate.", True),
+                ("They confirmed the rank of Cmdr.", "He's briefing witnesses before dawn.", True),
+                (role, "He's checking damaged manifests at the old gate.", True),
+                (role, "He's checking manifests and invoices before dawn, when the gate is quiet.", True),
+                (role, "He's checking manifests and retired before dawn.", True),
+                (role, "He's checking manifests and counted the invoices before dawn.", True),
+                (role, "He's visiting cousins after lunch, before the vote, had arrived.", False)):
+            with self.subTest(left=left, tail=tail):
+                source = left + " " + tail
+                self.assertEqual(terminal, not qa.is_rank_name_join(source, len(left) - 1, ("cmdr",)))
+                ends = [end for _, end in qa.split_sentences(
+                    source, additional_abbreviations=("cmdr",), rank_boundary_policy="grounded")]
+                self.assertEqual(terminal, len(left) in ends)
+
     def test_first_clause_rank_receipts_replay_their_original_rule(self):
         # clause_rank_bounded_splits receipts were sealed with this rule. The
         # current one differs on exactly these sentences.

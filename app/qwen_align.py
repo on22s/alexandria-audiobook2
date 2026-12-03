@@ -318,11 +318,68 @@ _RANK_OBJECT_END = re.compile(
     rf"\s*(?:[.!?)]|$)|\s+and\s+(?:[a-z]+(?:ed|ing)|{_RANK_IRREGULAR_PAST})\b")
 
 
-def _has_rank_progressive_complement(text, end, policy):
-    if _RANK_PROGRESSIVE_COMPLEMENT.match(text, end):
-        return True
-    if policy == "rank_name":
-        return _RANK_PLURAL_OBJECT_V1.match(text, end) is not None
+# A statement verifying a rank can use "the rank of" to introduce its value.
+# Otherwise "rank of" also takes an officer's name or a possessed noun phrase.
+_RANK_OF = re.compile(r"\brank\s+of\s+\Z", re.I)
+_VERIFIED_RANK_OF = re.compile(
+    r"\b(?:confirmed|verified|established)\s+(?:the|his|her|their)\s+rank\s+of\s+\Z", re.I)
+_RANK_DETERMINER = r"(?:a|an|the|my|your|his|her|its|our|their|this|that|these|those)"
+_RANK_MODIFIER = (r"(?:[a-z]+(?:ed|en|ing|ern|ous|ful|less|ical)|torn|worn|old|new|young|"
+                  r"small|large|empty|first|last|next|north|south|east|west)")
+_RANK_PREPOSITION = (r"(?:at|by|on|in|to|near|beside|beyond|across|along|during|for|from|inside|outside|over|past|"
+                     r"through|under|until|with|without|before|after)")
+_RANK_MODIFIED_PLURAL = re.compile(
+    rf"(?:\s+{_RANK_MODIFIER}){{0,2}}" + _RANK_PLURAL_OBJECT.pattern)
+# A modifier can itself be the head ("the shed"). A coordinator,
+# preposition or auxiliary after it starts a new constituent.
+_RANK_NOUN_HEAD = (rf"(?!(?:and|or|{_RANK_PREPOSITION}|{_RANK_DETERMINER}|"
+                   r"had|have|has|was|were|is|are|did|will|would|can|could)\b)[a-z]+\b")
+_RANK_NOUN = rf"(?:{_RANK_MODIFIER}\s+){{0,2}}{_RANK_NOUN_HEAD}"
+_RANK_CLAUSE_ADJUNCT = re.compile(
+    rf"\s+(?:{_RANK_ADVERB}|{_RANK_PREPOSITION}\s+(?:{_RANK_DETERMINER}\s+)?{_RANK_NOUN}"
+    rf"|(?:each|every|this|last|next)\s+{_RANK_NOUN})\b")
+_RANK_COORDINATOR = re.compile(r",?\s+(?:and|or)\b")
+_RANK_COORDINATE_VERB = re.compile(rf"\s+(?:[a-z]+(?:ed|ing)|{_RANK_IRREGULAR_PAST})\b")
+_RANK_COORDINATE_OBJECT = re.compile(
+    rf"\s+(?:{_RANK_DETERMINER}\s+)?{_RANK_NOUN}(?:\s+\d+\b)?")
+_RANK_CLAUSE_STOP = re.compile(r"\s*(?:[.!?;:)]|$)")
+_RANK_FINAL_SUBCLAUSE = re.compile(r",\s*(?:when|while|because|although)\s+[^,;:.!?\n]+(?=[.!?)]|$)")
+
+
+def _has_grounded_rank_progressive(text, end, rank_start):
+    """Consume the object and its dependents before deciding who owns a predicate."""
+    clause_start = text.rfind(".", 0, rank_start) + 1
+    if _RANK_OF.search(text, clause_start, rank_start):
+        # "Confirmed the rank of" supports the older bare-object reading, but
+        # can also introduce a name. Never expand that reading in this frame.
+        if (not _VERIFIED_RANK_OF.search(text, clause_start, rank_start)
+                or not _has_sealed_rank_plural_object(text, end)):
+            return False
+    noun = _RANK_MODIFIED_PLURAL.match(text, end)
+    if not noun:
+        return False
+    end = noun.end()
+    while True:
+        while adjunct := _RANK_CLAUSE_ADJUNCT.match(text, end):
+            end = adjunct.end()
+        coord = _RANK_COORDINATOR.match(text, end)
+        if not coord:
+            return bool(_RANK_CLAUSE_STOP.match(text, end) or _RANK_FINAL_SUBCLAUSE.match(text, end))
+
+        # Try noun coordination first. In "and retired officers had arrived",
+        # the officers are part of the subject and "had" remains unconsumed.
+        noun = _RANK_MODIFIED_PLURAL.match(text, coord.end())
+        if noun:
+            end = noun.end()
+            continue
+        verb = _RANK_COORDINATE_VERB.match(text, coord.end())
+        if not verb:
+            return False
+        obj = _RANK_COORDINATE_OBJECT.match(text, verb.end())
+        end = obj.end() if obj else verb.end()
+
+
+def _has_sealed_rank_plural_object(text, end):
     plural = _RANK_PLURAL_OBJECT.match(text, end)
     if not plural:
         return False
@@ -330,6 +387,16 @@ def _has_rank_progressive_complement(text, end, policy):
     while adjunct := _RANK_ADJUNCT.match(text, end):
         end = adjunct.end()
     return _RANK_OBJECT_END.match(text, end) is not None
+
+
+def _has_rank_progressive_complement(text, end, policy, rank_start):
+    if _RANK_PROGRESSIVE_COMPLEMENT.match(text, end):
+        return True
+    if policy == "rank_name":
+        return _RANK_PLURAL_OBJECT_V1.match(text, end) is not None
+    if policy == "progressive":
+        return _has_sealed_rank_plural_object(text, end)
+    return _has_grounded_rank_progressive(text, end, rank_start)
 
 
 def _get_sentence_starter(text, end):
@@ -404,10 +471,10 @@ def _is_terminal_acronym(text, dot_index, end):
     return _get_sentence_starter(text, end) is not None
 
 
-RANK_NAME_POLICIES = ("rank_name", "progressive")
+RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded")
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="progressive"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="grounded"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 
@@ -446,7 +513,7 @@ def _is_abbreviation(text, dot_index, additional_abbreviations, rank_boundary_po
                                 separate = False
                             if is_clause and is_clause[0].endswith("ing"):
                                 is_clause = _has_rank_progressive_complement(
-                                    text, is_clause.end(), rank_boundary_policy)
+                                    text, is_clause.end(), rank_boundary_policy, start + 1)
                         contraction = contraction or is_clause
                 if separate or contraction:
                     complement = _RANK_COMPLEMENTS["appointment" if clause_rule
