@@ -1865,7 +1865,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual(worker.POSSESSIVE_DATIVE_RANK_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.SCULPTURAL_RELIEF_RANK_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1914,7 +1914,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual(worker.POSSESSIVE_DATIVE_RANK_CUT_PLAN, new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.SCULPTURAL_RELIEF_RANK_CUT_PLAN, new_receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 
@@ -2692,10 +2692,17 @@ class ReviewRegressionTests(unittest.TestCase):
         cap = len(stable + moving)
         tail = ' He’s visiting officers to a cadet.'
         params = worker.LLMGenParams(context_length=32768, hard_max_tokens=4096, segmentation='llm')
-        for front, fresh_cut, directional_cut in (('to his credit as chief', False, True),
-                                                  ('to their shame as officers', False, True),
-                                                  ('to their chief as acting deputy', True, True),
-                                                  ('to her pilot with the broken wrist', True, False)):
+        for front, fresh_cut, possessive_cut, directional_cut in (
+                ('to his credit as chief', False, False, True),
+                ('to their shame as officers', False, False, True),
+                ('to their chief as acting deputy', True, True, True),
+                ('to her pilot with the broken wrist', True, True, False),
+                ('to the specialist with the gallery’s bronze relief', True, False, False),
+                ('to Ada and the specialist with the gallery’s bronze relief', True, False, False),
+                ("to Inez with the chapel's hand-carved relief", True, False, False),
+                ("to Inez with the chapel's relief in marble", True, False, False),
+                ("to the captain of the bronze foundry's profound relief", False, False, False),
+                ("to the specialist with the gallery's great astonishment", False, False, False)):
             rank = f'At the handover, {front}, the trustees reluctantly awarded the rank of Cmdr.'
             ledger = ' Vale. The night clerk recorded inventory lots'
             while len(moving + ledger + ' and more lots. ' + rank) <= cap:
@@ -2705,7 +2712,8 @@ class ReviewRegressionTests(unittest.TestCase):
                                        (overflow, cap, [len(stable.rstrip())])):
                 book = lead + rank + tail + ' Another bell rang before the gate closed.'
                 for plan, cut in ((worker.FRONTED_PERSON_CUT_PLAN, False),
-                                  (worker.DIRECTIONAL_RANK_CUT_PLAN, directional_cut), (True, fresh_cut)):
+                                  (worker.DIRECTIONAL_RANK_CUT_PLAN, directional_cut),
+                                  (worker.POSSESSIVE_DATIVE_RANK_CUT_PLAN, possessive_cut), (True, fresh_cut)):
                     with self.subTest(front=front, limit=limit, plan=plan):
                         end = len(lead + rank) if cut else len(lead.rstrip())
                         ends = first + [end, len(book)]
@@ -2738,7 +2746,7 @@ class ReviewRegressionTests(unittest.TestCase):
                         cursor = book.index(record['text'], cursor) + len(record['text'])
                         ends.append(cursor)
                     self.assertEqual(expected, ends[:-1], plan)
-        self.assertEqual(worker.POSSESSIVE_DATIVE_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
+        self.assertEqual(worker.SCULPTURAL_RELIEF_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
         self.assertEqual(worker.CLAUSE_RANK_CUT_PLAN,
                          worker.get_source_cut_plan({'relocate_source_cuts': worker.CLAUSE_RANK_CUT_PLAN}))
 

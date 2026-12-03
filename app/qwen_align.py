@@ -500,6 +500,7 @@ _RANK_DATIVE_BY_POLICY = {
     "headed_dative": _RANK_HEADED_DATIVE,
     "compound_dative": _RANK_COMPOUND_DATIVE,
     "possessive_dative": _RANK_COMPOUND_DATIVE,
+    "sculptural_relief": _RANK_COMPOUND_DATIVE,
 }
 # Keep the attachment plan's original reaction heads for saved receipts.
 _RANK_REACTION_HEAD = (
@@ -518,9 +519,14 @@ _RANK_POSSESSOR_WORD = (
     rf"(?!(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION}|who|whom|whose|which|that|and|or)\b)[\w’'‐‑-]+")
 _RANK_POSSESSED_REACTION = re.compile(
     rf"\s+{_RANK_POSSESSOR_LINK}(?:\s+(?:{_RANK_POSSESSOR_WORD}|{_RANK_POSSESSOR_LINK})){{0,4}}"
-    rf"\s+{_RANK_POSSESSOR_WORD}(?:['’]s|(?<=s)['’])\s+(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
-    rf"(?:{_RANK_REACTION_HEAD}|shock|credit|shame|annoyance)"
+    rf"\s+{_RANK_POSSESSOR_WORD}(?:['’]s|(?<=s)['’])\s+(?P<modifiers>(?:{_RANK_HEADED_WORD}\s+){{0,3}})"
+    rf"(?P<head>{_RANK_REACTION_HEAD}|shock|credit|shame|annoyance)"
     rf"(?=\Z|\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b)")
+_RANK_RELIEF_MATERIAL = frozenset(
+    "alabaster basalt brass bronze ceramic clay copper gold granite gypsum iron ivory jade limestone marble pewter plaster "
+    "porcelain sandstone slate silver stone terracotta terra-cotta wax wood wooden".split())
+_RANK_RELIEF_TECHNIQUE = re.compile(
+    r"(?:[a-z]+[-‐‑])?(?:carved|cast|chiseled|chiselled|embossed|engraved|etched|gilded|molded|moulded|sculpted|sculptured)|bas")
 _RANK_TO_EXTENT = re.compile(r"\s+to the (?:north|south|east|west|end)\b")
 # Compass points compose ("southwest", "north-northeast"). A bearing
 # may have a reference point ("to her left", "to the west of the clinic").
@@ -550,6 +556,21 @@ def is_scene_quote_policy(rank_boundary_policy):
     return rank_boundary_policy in ("fronted_person", *_DIRECTIONAL_POLICIES)
 
 
+def _has_possessed_rank_reaction(qualifier, policy):
+    reaction = _RANK_POSSESSED_REACTION.match(qualifier)
+    if not reaction:
+        return False
+    if policy == "possessive_dative" or reaction["head"] != "relief":
+        return True
+    # Read the possessed noun, excluding the possessor ("the bronze foundry’s
+    # profound relief"). A medium can also follow the head ("relief in clay").
+    if any(word in _RANK_RELIEF_MATERIAL or _RANK_RELIEF_TECHNIQUE.fullmatch(word)
+           for word in reaction["modifiers"].split()):
+        return False
+    medium = qualifier[reaction.end():].split()
+    return not (len(medium) == 2 and medium[0] in ("in", "of") and medium[1] in _RANK_RELIEF_MATERIAL)
+
+
 def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start):
     """Which postposed nominal, if any, could complete the left-hand award?"""
     if (policy not in ("recipient", "goal", *_ATTACHMENT_POLICIES) or not conferral or not conferral["transfer"]
@@ -562,8 +583,8 @@ def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start
         prefix = text[clause_start:conferral.start()]
         dative = _RANK_DATIVE_BY_POLICY.get(policy)
         fronted = dative.search(prefix) if dative is not None else None
-        if fronted and (policy != "possessive_dative" or not any(
-                _RANK_POSSESSED_REACTION.match(qualifier) for qualifier in fronted.groups() if qualifier)):
+        if fronted and (policy not in ("possessive_dative", "sculptural_relief") or not any(
+                _has_possessed_rank_reaction(qualifier, policy) for qualifier in fronted.groups() if qualifier)):
             return None
         if role:
             target = _RANK_TO_NOMINAL
@@ -756,7 +777,7 @@ def _is_terminal_acronym(text, dot_index, end):
 RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="possessive_dative"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="sculptural_relief"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 
