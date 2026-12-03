@@ -1861,11 +1861,11 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual((True, False), (split_records[2]['continues_paragraph_from_previous'],
                                          split_records[2]['continues_paragraph_to_next']))
 
-        # Fresh admission seals headed_dative_rank_bounded_splits with the 3-chunk layout.
+        # Fresh admission seals the current policy with the 3-chunk layout.
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual('headed_dative_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.COMPOUND_DATIVE_RANK_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1894,7 +1894,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual(0, saved_harness.worker(saved_harness.scheduled[-1][4], _factory(_payloads())))
         self.assertEqual(2, self._checkpoint(saved_harness)['chunks_done'])
 
-        # Start Over on a saved receipt cleanly adopts the 3-chunk headed_dative_rank_bounded_splits layout.
+        # Start Over adopts the current policy and its 3-chunk layout.
         threads = []
         start_thread = core.start_claimed_task_thread
 
@@ -1914,7 +1914,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual('headed_dative_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.COMPOUND_DATIVE_RANK_CUT_PLAN, new_receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 
@@ -2738,7 +2738,7 @@ class ReviewRegressionTests(unittest.TestCase):
                         cursor = book.index(record['text'], cursor) + len(record['text'])
                         ends.append(cursor)
                     self.assertEqual(expected, ends[:-1], plan)
-        self.assertEqual(worker.HEADED_DATIVE_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
+        self.assertEqual(worker.COMPOUND_DATIVE_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
         self.assertEqual(worker.CLAUSE_RANK_CUT_PLAN,
                          worker.get_source_cut_plan({'relocate_source_cuts': worker.CLAUSE_RANK_CUT_PLAN}))
 

@@ -2161,6 +2161,7 @@ ATTACHMENT_RANK_CUT_PLAN = 'attachment_rank_bounded_splits'
 FRONTED_PERSON_CUT_PLAN = 'fronted_person_bounded_splits'
 DIRECTIONAL_RANK_CUT_PLAN = 'directional_rank_bounded_splits'
 HEADED_DATIVE_RANK_CUT_PLAN = 'headed_dative_rank_bounded_splits'
+COMPOUND_DATIVE_RANK_CUT_PLAN = 'compound_dative_rank_bounded_splits'
 _RANK_BOUNDARY_POLICIES = {
     TERMINAL_RANK_CUT_PLAN: 'legacy',
     CONTEXTUAL_RANK_CUT_PLAN: 'contextual',
@@ -2177,6 +2178,7 @@ _RANK_BOUNDARY_POLICIES = {
     FRONTED_PERSON_CUT_PLAN: 'fronted_person',
     DIRECTIONAL_RANK_CUT_PLAN: 'directional',
     HEADED_DATIVE_RANK_CUT_PLAN: 'headed_dative',
+    COMPOUND_DATIVE_RANK_CUT_PLAN: 'compound_dative',
 }
 _SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PLAN,
                     VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_RANK_BOUNDARY_POLICIES)
@@ -2196,7 +2198,7 @@ def is_verified_split_plan(plan):
 def get_saved_cut_plan(plan):
     if plan == LEGACY_CUT_PLAN:
         return True
-    return HEADED_DATIVE_RANK_CUT_PLAN if plan is True else plan
+    return COMPOUND_DATIVE_RANK_CUT_PLAN if plan is True else plan
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):

@@ -478,16 +478,27 @@ _RANK_DATIVE_LINK = (r"(?:as|of|among|amongst|amid|amidst|like|unlike|than|about
                      r"into|onto|within|between|behind|below|above|around|despite|beneath|besides|except|"
                      r"via|per|since|throughout|underneath|alongside|opposite|regarding|concerning)")
 _RANK_HEADED_WORD = rf"(?!(?:{_RANK_DATIVE_LINK}|whom|whose|which)\b){_RANK_DATIVE_WORD}"
-_RANK_HEADED_COMPLEMENT = rf"(?:\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})(?:\s+[\w’'-]+){{1,6}})?"
-_RANK_HEADED_NOUN = (
-    rf"{_RANK_SPECIFIER}\s+(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
-    rf"(?:{_RANK_DATIVE_HEAD}{_RANK_HEADED_COMPLEMENT}"
-    rf"|{_RANK_HEADED_WORD}\s+who\s+(?:[\w’'-]+\s+){{0,6}}[\w’'-]+)")
-_RANK_HEADED = (rf"(?:(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}){_RANK_HEADED_COMPLEMENT}"
-                rf"|{_RANK_HEADED_NOUN})")
-_RANK_HEADED_DATIVE = re.compile(
-    rf"(?:^|,)\s*(?i:to)\s+{_RANK_HEADED}(?:\s+and\s+{_RANK_HEADED})?,?\s+"
-    + _RANK_AWARD_SUBJECT + _RANK_AWARD_ADVERBS)
+
+
+def _compile_headed_dative(complement_word):
+    complement = rf"(?:\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})(?:\s+{complement_word}){{1,6}})?"
+    noun = (
+        rf"{_RANK_SPECIFIER}\s+(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
+        rf"(?:{_RANK_DATIVE_HEAD}{complement}"
+        rf"|{_RANK_HEADED_WORD}\s+who\s+(?:[\w’'-]+\s+){{0,6}}[\w’'-]+)")
+    headed = rf"(?:(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}){complement}|{noun})"
+    return re.compile(
+        rf"(?:^|,)\s*(?i:to)\s+{headed}(?:\s+and\s+{headed})?,?\s+"
+        + _RANK_AWARD_SUBJECT + _RANK_AWARD_ADVERBS)
+
+
+_RANK_HEADED_DATIVE = _compile_headed_dative(r"[\w’'-]+")
+_RANK_COMPOUND_DATIVE = _compile_headed_dative(r"[\w’'‐‑-]+")
+_RANK_DATIVE_BY_POLICY = {
+    "directional": _RANK_FRONTED_DATIVE,
+    "headed_dative": _RANK_HEADED_DATIVE,
+    "compound_dative": _RANK_COMPOUND_DATIVE,
+}
 # Reaction vocabulary of the sealed attachment plan.
 _RANK_REACTION = re.compile(
     r"(?:my|your|his|her|its|our|their)\s+(?:[a-z]+\s+){0,2}"
@@ -514,7 +525,7 @@ _RANK_ATTACHED_ADJUNCT = re.compile(
     rf"\s+to\s+{_RANK_HEAD}\s+{_RANK_SPECIFIED_NOUN}|{_RANK_TO_NOMINAL.pattern}|{_RANK_PHRASE_ADJUNCT.pattern}")
 
 
-_DIRECTIONAL_POLICIES = ("directional", "headed_dative")
+_DIRECTIONAL_POLICIES = tuple(_RANK_DATIVE_BY_POLICY)
 _ATTACHMENT_POLICIES = ("attachment", "fronted_person", *_DIRECTIONAL_POLICIES)
 
 
@@ -533,8 +544,8 @@ def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start
     role = _RANK_ROLE_PARTICIPLE.fullmatch(participle)
     if policy in _ATTACHMENT_POLICIES:
         prefix = text[clause_start:conferral.start()]
-        dative = _RANK_HEADED_DATIVE if policy == "headed_dative" else _RANK_FRONTED_DATIVE
-        if policy in _DIRECTIONAL_POLICIES and dative.search(prefix):
+        dative = _RANK_DATIVE_BY_POLICY.get(policy)
+        if dative is not None and dative.search(prefix):
             return None
         if role:
             target = _RANK_TO_NOMINAL
@@ -727,7 +738,7 @@ def _is_terminal_acronym(text, dot_index, end):
 RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="headed_dative"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="compound_dative"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 

@@ -265,7 +265,8 @@ class SentenceSplitTests(unittest.TestCase):
                                      ("He’s attending patients to the northeast.", False),
                                      ("He’s visiting officers to the southwest had returned.", False)):
                 text = left + " " + tail
-                for policy, expected in (("headed_dative", cut), ("directional", directional_cut)):
+                for policy, expected in (("compound_dative", cut), ("headed_dative", cut),
+                                         ("directional", directional_cut)):
                     if not open_award:
                         expected = "northeast" in tail
                     with self.subTest(front=front, tail=tail, policy=policy):
@@ -273,6 +274,16 @@ class SentenceSplitTests(unittest.TestCase):
                         spans = qa.split_sentences(text, additional_abbreviations=("cmdr",),
                                                    rank_boundary_policy=policy)
                         self.assertEqual(expected, len(left) in [end for _, end in spans])
+
+        for hyphen in ("-", "\u2010", "\u2011"):
+            left = (f"At the exchange, to their pilot from the shore{hyphen}based unit, "
+                    "the trustees reluctantly awarded the rank of Cmdr.")
+            text = left + " He’s visiting officers to their applause."
+            for policy, expected in (("compound_dative", True), ("headed_dative", hyphen == "-")):
+                with self.subTest(hyphen=hyphen, policy=policy):
+                    spans = qa.split_sentences(text, additional_abbreviations=("cmdr",),
+                                               rank_boundary_policy=policy)
+                    self.assertEqual(expected, len(left) in [end for _, end in spans])
 
     def test_first_clause_rank_receipts_replay_their_original_rule(self):
         # clause_rank_bounded_splits receipts were sealed with this rule. The
