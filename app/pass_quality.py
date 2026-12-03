@@ -1460,7 +1460,7 @@ _DIALOGUE_QUOTE_SUFFIX = re.compile(
 _LEXICAL_RELATION_CONTEXT = re.compile(
     r"(?:\b(?:known|classified)\s+as|\breferred\s+to\s+as|"
     r"\b(?:rated|ranked)(?:\s+as)?|"
-    r"\b(?:called|named)|\bmeans)"
+    r"\b(?:called|named)|\b(?:is|was)\s+titled|\bmeans)"
     r"(?:\s+(?:a|an|the))?\s*$", re.IGNORECASE)
 _LEXICAL_LABEL_CONTEXT = re.compile(
     rf"\b(?:the\s+)?{_LEXICAL_LABEL}(?:\s+(?:is|was|of))?\s*$",
@@ -3649,7 +3649,7 @@ _USAGE_DEVICE_HEAD_PAT = "(?:" + "|".join(sorted(_MEDIA_DEVICE_ANCHORS)) + r")(?
 _LOCAL_ACTIVE_USAGE_RE = re.compile(
     rf"(?:(?P<caller>(?:(?:the|our|their|his|her|my|this|that|another|an?)\s+(?:(?:very\s+)?same\s+)?"
     rf"(?:{_EVIDENCE_WORD_PAT}\s+){{0,2}})?{_EVIDENCE_WORD_PAT})\s+"
-    r"(?P<use>still|now|no longer)|(?P<universal>nobody|no one))\s+calls?\s+"
+    r"(?P<use>(?:still|now|no longer)\s+calls?|stopped\s+calling)|(?P<universal>nobody|no one)\s+calls?)\s+"
     rf"(?:(?:the|an?|another|this|that)\s+(?:{_EVIDENCE_WORD_PAT}\s+){{0,2}})?"
     rf"(?P<kind>it|{_USAGE_DEVICE_HEAD_PAT})\s+[“\"«「『'‘]?(?P<term>{_LABEL_TERM_START_PAT})",
     re.I,
@@ -3722,7 +3722,8 @@ _ORIGIN_VERB_CLAUSE_PAT = (
     r"\s+(?:from|over|through)\s+(?P<source>.+)$"
 )
 _MEDIA_ORIGIN_RE = re.compile(
-    rf"\b{_QUOTE_CONTENT_NP}\s+{_ORIGIN_VERB_CLAUSE_PAT}",
+    rf"(?:\b{_QUOTE_CONTENT_NP}|^(?:the|this)\s+{_UPCOMING_QUOTE_HEAD}(?=\s+comes?\s+from\b))"
+    rf"\s+{_ORIGIN_VERB_CLAUSE_PAT}",
     re.IGNORECASE,
 )
 _ELLIPTIC_MEDIA_ORIGIN_RE = re.compile(
@@ -4450,14 +4451,14 @@ _DEVICE_CANCEL_ACTION_RE = re.compile(
     r"\b(?:switches?\s+off|switched\s+off|switches?\s+(?:it|the\s+\w+)\s+off|switched\s+(?:it|the\s+\w+)\s+off|"
     r"turns?\s+off|turned\s+off|turns?\s+(?:it|the\s+\w+)\s+off|turned\s+(?:it|the\s+\w+)\s+off|"
     r"shuts?\s+off|shut\s+off|shuts?\s+(?:it|the\s+\w+)\s+off|shut\s+(?:it|the\s+\w+)\s+off|"
-    r"powers?\s+off|powered\s+off|mutes?|muted|silences?|silenced|"
+    r"powers?\s+off|powered\s+off|mutes?|muted|"
     r"unplugs?|unplugged|disconnects?|disconnected|"
     r"cancels?|cancelled|canceled|overrides?|overrode|replaces?|replaced|ignores?|ignored|"
     r"fails?\s+to|failed\s+to|refuses?\s+to|refused\s+to|ceases?\s+to|ceased\s+to)\b",
     re.IGNORECASE,
 )
-_STOP_VERB_RE = re.compile(
-    r"\b(?:stops?|stopped)(?!\s+to\s+(?:listen|hear|watch|read)\b)\b",
+_PLAYBACK_STOP_OR_SILENCE_RE = re.compile(
+    r"\b(?:(?P<stop>stops?|stopped)(?!\s+to\s+(?:listen|hear|watch|read)\b)|silences?|silenced)\b",
     re.IGNORECASE,
 )
 _GENUINE_LIVE_OVERRIDE_RE = re.compile(
@@ -4531,16 +4532,32 @@ def _clause_cancels_playback(clause, full_context, *, allow_elliptic=False):
         return True
     if _has_unnegated_pattern(clause, _DEVICE_CANCEL_ACTION_RE):
         return True
-    for match in _STOP_VERB_RE.finditer(clause):
+    for match in _PLAYBACK_STOP_OR_SILENCE_RE.finditer(clause):
         local_before = _LOCAL_CLAUSE_NEG_SPLIT_RE.split(clause[:match.start()])[-1]
         if _LOCAL_NEG_IN_CLAUSE_RE.search(local_before):
             continue
-        if _is_inanimate_clause_subject(clause, full_context):
-            return True
+        if match["stop"]:
+            if _is_inanimate_clause_subject(clause, full_context):
+                return True
+        elif local_before.strip():
+            # A noun or a purpose infinitive cannot cancel playback. Consume
+            # the clause subject and auxiliaries before reading the verb's object.
+            subject = _extract_clause_subject_np(local_before, full_context)
+            if not subject:
+                continue
+            words = ([subject["det"]] if subject["det"] else []) + list(subject["tokens"])
+            rest = local_before.strip().split()[len(words):]
+            if any(w.casefold() not in {"has", "had", "have", "was", "is", "been", "got"}
+                   and not _NAMING_ADVERB_RE.fullmatch(w.casefold()) for w in rest):
+                continue
+            if (match[0].casefold() == "silenced" and rest and rest[-1].casefold() in {"is", "was", "been", "got"}
+                    and _is_inanimate_governing_np(subject, full_context)):
+                return True
         after = clause[match.end():].lstrip()
         if re.match(r"^(?:it|playback|the\s+recording|the\s+playback)\b", after, re.I):
             return True
-        obj_np = _extract_governing_np(after, full_context)
+        obj_np = (_extract_governing_np(after, full_context) if match["stop"]
+                  else _extract_clause_subject_np(after, full_context))
         if _is_inanimate_governing_np(obj_np, full_context):
             return True
     return False
@@ -4825,19 +4842,20 @@ _NAMING_CONTRAST_BREAK_RE = re.compile(
     re.IGNORECASE,
 )
 _NONCOMPLETION_VERB_PAT = rf"(?:{_INTENTION_VERB_PAT}|fail(?:ed|s|ing)?)"
+_INTENT_INFINITIVE_PAT = rf"(?:\s+(?:not|never|{_NAMING_ADVERB_RE.pattern})){{0,3}}\s+to"
 _DIRECT_NONASSERTED_CAUSATIVE_RE = re.compile(
-    rf"(?:\b{_NONCOMPLETION_VERB_PAT}\s+(?:not\s+)?to|\b{_MODAL_FUTURE_PAT}|\b(?:not|never)|n['’]t)"
+    rf"(?:\b{_NONCOMPLETION_VERB_PAT}{_INTENT_INFINITIVE_PAT}|\b{_MODAL_FUTURE_PAT}|\b(?:not|never)|n['’]t)"
     rf"(?:\s+(?:not|never|already|soon|later|eventually|probably|likely|still|also|now|then|"
     rf"officially|formally|have|had))*\s+{_CAUSATIVE_VERB_PAT}\s*$", re.I,
 )
 _COORD_NONASSERTED_CAUSATIVE_RE = re.compile(
-    rf"(?:\b{_INTENTION_VERB_PAT}\s+to\b.*\b(?:and|or)\s+(?:(?:also|still|then|soon|later)\s+)?(?:to\s+)?(?:have|get)"
+    rf"(?:\b{_INTENTION_VERB_PAT}{_INTENT_INFINITIVE_PAT}\b.*\b(?:and|or)\s+(?:(?:also|still|then|soon|later)\s+)?(?:to\s+)?(?:have|get)"
     rf"|\b{_MODAL_FUTURE_PAT}\b.*\b(?:and|or)\s+(?:(?:also|still|then|soon|later)\s+)?(?:have|get))"
     r"\s+(?:(?:the|a|an|this|that)\s+)?$",
     re.IGNORECASE,
 )
 _COMMA_COORD_INFINITIVE_CAUSATIVE_RE = re.compile(
-    rf"\b{_INTENTION_VERB_PAT}\s+to\b[^;]*,\s*(?:and|or)\s+(?:(?:also|still|then|soon|later)\s+)?to\s+(?:have|get)"
+    rf"\b{_INTENTION_VERB_PAT}{_INTENT_INFINITIVE_PAT}\b[^;]*,\s*(?:and|or)\s+(?:(?:also|still|then|soon|later)\s+)?to\s+(?:have|get)"
     r"\s+(?:(?:the|a|an|this|that)\s+)?$",
     re.IGNORECASE,
 )
@@ -4848,7 +4866,7 @@ _NAMING_INTENT_ASIDE_RE = re.compile(
     rf"(?:{_EVIDENCE_WORD_PAT} ){{0,4}}{_EVIDENCE_WORD_PAT}),\s*(?=to\b)", re.I,
 )
 _INTENDED_WAIT_RE = re.compile(
-    rf"(?:\b{_NONCOMPLETION_VERB_PAT}\s+to|\b{_MODAL_FUTURE_PAT}|\bnever|\bnot|n['’]t)\s+wait\s+until\s+"
+    rf"(?:\b{_NONCOMPLETION_VERB_PAT}{_INTENT_INFINITIVE_PAT}|\b{_MODAL_FUTURE_PAT}|\bnever|\bnot|n['’]t)\s+wait\s+until\s+"
     rf"(?:(?!(?:and|or|but|after|before|then)\b){_EVIDENCE_WORD_PAT}\s+)+{_CAUSATIVE_VERB_PAT}\s*$",
     re.I,
 )
@@ -5304,7 +5322,7 @@ def _get_device_namings(sent, start, in_quotes, preceding, owners, surfaces, sce
                         surface = last_naming[0][2]
                     elif re.match(r"^(?:a|an|another) ", surface):
                         surface = (surface, start + pred)
-                replaces = (groups["use"] or "").casefold() == "now"
+                replaces = (groups["use"] or "").casefold().startswith("now ")
             elif groups.get("surf"):
                 surf_words = groups["surf"].split()
                 surface = _resolve_mark_surface(
@@ -5332,7 +5350,7 @@ def _get_device_namings(sent, start, in_quotes, preceding, owners, surfaces, sce
                 owner_phrase = _DEVICE_OWNER_MODIFIERS_RE.search(prefix)
                 lead = prefix[:owner_phrase.start()] if owner_phrase else prefix
                 lead = lead.strip().rstrip(",")
-            cessation = usage and (not caller or groups["use"].casefold() == "no longer")
+            cessation = usage and (not caller or groups["use"].casefold().startswith(("no longer", "stopped")))
             if cessation and _SAFE_RETRACTION_TAIL_RE.fullmatch(tail):
                 tail = ""
             scope = _get_device_naming_scope(
@@ -6054,6 +6072,39 @@ def _role_phrases_compatible(role_a_cf, role_b_cf):
     return head_a == head_b and _role_modifiers_match(role_a_cf[:-1], role_b_cf[:-1])
 
 
+# An adjacent subject pronoun can continue a named person's intransitive
+# action. An object or coordinated subject would introduce another candidate.
+_PRONOUN_ANTECEDENT_RE = re.compile(
+    rf"^(?P<subject>(?:{_EVIDENCE_WORD_PAT}\s+){{0,5}}{_EVIDENCE_WORD_PAT})\s+"
+    rf"(?:{_POSTURE_VERBS_PAT}|listened|spoke|(?:is|was) (?:here|there))"
+    rf"(?: (?:at|in|on|by) the (?P<place>{_EVIDENCE_WORD_PAT}))?(?: to (?:speak|listen))?$",
+    re.I,
+)
+
+
+def _get_pronoun_antecedents(context, pronoun):
+    """Read only named subjects directly continued by this third-person pronoun."""
+    owners = []
+    sentences = _split_evidence_sentences_with_flags(context)
+    for (previous, question), (following, next_question) in zip(sentences, sentences[1:]):
+        if question or next_question or following.partition(" ")[0].casefold() != pronoun:
+            continue
+        subject = _PRONOUN_ANTECEDENT_RE.fullmatch(previous)
+        if not subject:
+            continue
+        place = subject["place"]
+        if place and (not _is_evidence_lower_word(place) or _matches_noun_set(place, _HUMAN_ROLE_NOUNS)):
+            continue
+        words = subject["subject"].split()
+        core = words[1:] if words[0].casefold() in _DISPLAYED_DETERMINERS else words
+        role, name = _split_appositive_role_name(core)
+        if (_is_valid_proper_name_words(core)
+                or (name and words[0].casefold() in _DISPLAYED_DETERMINERS
+                    and _classify_role_tokens(role, context) == "live")):
+            owners.append(words)
+    return owners
+
+
 def _quote_source_matches_tag(source_np, tag_words, nfc):
     """True when an explicit live human quote-source NP is compatible with `tag_words`."""
     if not source_np or not source_np["tokens"] or not tag_words:
@@ -6068,10 +6119,12 @@ def _quote_source_matches_tag(source_np, tag_words, nfc):
         tag_core = tag_toks
     if not tag_core:
         return True
-    if len(tag_core) == 1 and tag_core[0].casefold() in (_PERSONAL_PRONOUNS | {"they"}):
-        return True
     if len(src_toks) == 1 and src_toks[0].casefold() in (_PERSONAL_PRONOUNS | _TAG_OBJECT_PRONOUNS | {"they"}):
         return True
+    if len(tag_core) == 1 and tag_core[0].casefold() in (_PERSONAL_PRONOUNS | {"they"}):
+        pronoun = tag_core[0].casefold()
+        owners = _get_pronoun_antecedents(nfc, pronoun) if pronoun in {"he", "she", "they"} else []
+        return not owners or any(_quote_source_matches_tag(source_np, owner, nfc) for owner in owners)
     src_cf = tuple(w.casefold() for w in src_toks)
     tag_cf = tuple(w.casefold() for w in tag_core)
     if src_cf == tag_cf:
@@ -7401,7 +7454,7 @@ def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None):
             for left, right in ((first, second), (second, first)):
                 qa, qb = _qb(left), _qb(right)
                 if (re.fullmatch(rf"{qa} (?:was|is) (?:(?:also|again|once (?:more|again)) )?{qb}", assertion)
-                        or re.fullmatch(rf"{qa} (?:was|is) (?:(?:also|otherwise|now|formerly) )?known as {qb}", assertion)
+                        or re.fullmatch(rf"{qa} (?:was|is) (?:(?:also|otherwise|now|again) )?known as {qb}", assertion)
                         or re.fullmatch(rf"{qa} (?:was|is) also called {qb}", assertion)
                         or re.fullmatch(rf"{qa} and {qb} (?:are|were) one and the same person", assertion)
                         or re.match(rf"^{qa},\s*(?:also )?known as {qb},\s*\w", assertion)
@@ -7432,6 +7485,7 @@ def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None):
                         or re.fullmatch(
                             rf"{qa} (?:is|was) (?:a (?:different|distinct|separate) person (?:from|to)|distinct from) {qb}",
                             denial_stmt)
+                        or re.fullmatch(rf"{qa} (?:no longer (?:goes|went) by|(?:was|is) formerly known as) {qb}", denial_stmt)
                         or re.fullmatch(rf"{qa} (?:never used|did(?:n['’]t| not) use) the name {qb}", denial_stmt)
                         or re.fullmatch(rf"{qa} and {qb} {_ROLE_PAIR_CORRECTION_RE.pattern}", denial_stmt)):
                     equated = False
@@ -7879,36 +7933,48 @@ _DISPLAY_TITLE = re.compile(r'(?P<open>["“])(?P<body>[^"“”\r\n]{1,120})(?P
 
 
 def _get_display_continuation(match):
-    """Return the narrator extent, protected title and any subsequent dialogue."""
+    """Keep lexical titles in the report and a separately tagged speech in its own region."""
     trailing = match["trailing"] or ""
     if _is_quote_free_trailing_narration(trailing):
-        return trailing, None, []
-    # A title in a naming construction remains part of the narration. Its
-    # contents cannot supply evidence about the reporter or the listener.
-    title = _DISPLAY_TITLE.search(trailing)
-    if title:
-        before, after = trailing[:title.start()], trailing[title.end():]
-        if (title["close"] == ('”' if title["open"] == '“' else '"')
-                and _is_quote_free_trailing_narration(before + after)
-                and _is_quote_free_trailing_narration(title["body"])
-                and _get_quote_role(before, title["body"], after) == "LEXICAL_QUOTE"):
-            return before + " " + after, title.span(), []
-    # A separately closed speech uses the same outer mark as the first
-    # speech. Its own following tag must establish a live reporting subject.
-    tail = trailing.strip()
-    if tail.startswith(match["open"]):
-        spans, failed, ambiguous = _scan_single_quoted_speech_spans(tail)
-        if len(spans) == 1 and not failed and not ambiguous:
-            opener, start, end, closer = spans[0]
-            tag = tail[closer + 1:].strip()
-            body = tail[start:end]
-            if (opener == 0 and tag and tag[-1] in _SENTENCE_END
-                    and _has_balanced_inner_quotes(tail, start, end)
-                    and _is_quote_free_trailing_narration(tag)
-                    and _is_standalone_sibling_tag(tag)):
-                return "", None, [{"type": "SPOKEN", "text": body},
-                                  {"type": "NARRATOR", "text": tag}]
-    return None
+        return trailing, [], len(trailing), []
+    spans, failed, ambiguous = _scan_single_quoted_speech_spans(trailing)
+    if failed or ambiguous or len(spans) > 1:
+        return None
+    report_end = len(trailing)
+    dialogue = []
+    if spans:
+        opener, start, end, closer = spans[0]
+        tag = trailing[closer + 1:].strip()
+        prefix = trailing[:opener].rstrip()
+        if (trailing[opener] != match["open"] or (prefix and prefix[-1] not in _SENTENCE_END)
+                or not tag or tag[-1] not in _SENTENCE_END
+                or not _has_balanced_inner_quotes(trailing, start, end)
+                or not _is_quote_free_trailing_narration(tag) or not _is_standalone_sibling_tag(tag)):
+            return None
+        report_end = len(prefix)
+        dialogue = [{"type": "SPOKEN", "text": trailing[start:end]}, {"type": "NARRATOR", "text": tag}]
+
+    report = trailing[:report_end]
+    titles = list(_DISPLAY_TITLE.finditer(report))
+    protected = []
+    evidence = []
+    cursor = 0
+    for index, title in enumerate(titles):
+        before = report[cursor:title.start()]
+        next_start = titles[index + 1].start() if index + 1 < len(titles) else report_end
+        after = report[title.end():next_start]
+        if (title["close"] != ('”' if title["open"] == '“' else '"')
+                or not _is_quote_free_trailing_narration(before)
+                or not _is_quote_free_trailing_narration(title["body"])
+                or _get_quote_role(before, title["body"], after) != "LEXICAL_QUOTE"):
+            return None
+        protected.append(title.span())
+        evidence.append(before)
+        cursor = title.end()
+    if not _is_quote_free_trailing_narration(report[cursor:]):
+        return None
+    evidence.append(report[cursor:])
+    return " ".join(evidence), protected, report_end, dialogue
 
 
 def _match_displayed_object(text):
@@ -7929,7 +7995,7 @@ def _match_displayed_object(text):
     continuation = _get_display_continuation(match)
     if continuation is None:
         return None
-    trailing, title, dialogue = continuation
+    trailing, titles, report_end, dialogue = continuation
     head_words = _normalize_evidence_text(match["head"]).split()
     if (len(head_words) >= 2 and _is_evidence_lower_word(head_words[-1])
             and head_words[-1].endswith("ly")):
@@ -7946,10 +8012,9 @@ def _match_displayed_object(text):
         report_start = match.start("report")
         protected = [(match.start("object_open") - report_start,
                       match.end("object_close") - report_start)]
-        if title:
-            offset = match.start("trailing") - report_start
-            protected.append((offset + title[0], offset + title[1]))
-        report = text[report_start:match.start("trailing")] if dialogue else match["report"]
+        offset = match.start("trailing") - report_start
+        protected.extend((offset + start, offset + end) for start, end in titles)
+        report = text[report_start:match.start("trailing") + report_end]
         return {
             "regions": [{"type": "SPOKEN", "text": match["speech"]},
                         {"type": "NARRATOR", "text": report}, *dialogue],

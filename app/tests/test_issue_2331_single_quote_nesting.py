@@ -2290,7 +2290,25 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         named = "The next question comes from “Vera”."
         role = "The porter Vera is the curator Vera. "
         alias = "The porter Vera is also known as Finch. "
-        cases = []
+        crew_name = "The dock crew still calls the radio “Vera”. "
+        people = ("The guard Ira waited in the hall. He was there to listen. "
+                  "The porter Vera stood at the door. She watched the sign saying “west”.")
+        cases = [
+            (people, live, "she asked.", True),
+            (people, live, "he asked.", False),
+            (people, "The next question comes from the guard Ira.", "he asked.", True),
+            (alias + "The porter Vera no longer goes by Finch.", live, "Finch asked.", False),
+            (alias + "The porter Del no longer goes by Finch.", live, "Finch asked.", True),
+            (alias + "The porter Vera was formerly known as Finch.", live, "Finch asked.", False),
+        ]
+        for action, allowed in (
+            ("Vera gestured for silence so the radio could be heard.", False),
+            ("Vera silenced the visitors.", False),
+            ("Vera intended to silence the radio.", False),
+            ("Vera silenced the radio.", True),
+            ("Vera did not silence the radio.", False),
+        ):
+            cases.append(("The radio repeats “wait”. " + actor, media + " " + action, "Vera asked.", allowed))
         for separation, allowed in (("from Finch", False), ("from Wren", True)):
             first = alias + "The porter Vera is a different person " + separation + ". " + media
             cases.append((first, live, "Finch asked.", allowed))
@@ -2307,6 +2325,12 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             first = "We are on the visiting team. " + role + scope + " " + media
             cases.append((first, live, "The curator Vera asked.", allowed))
         for naming, allowed in (
+            ("They hoped never to get the radio named “Vera”.", True),
+            ("They hoped quietly to get the radio named “Vera”.", True),
+            ("They hoped never to polish it or get the radio named “Vera”.", True),
+            ("They hoped never to polish it but got the radio named “Vera”.", False),
+            (crew_name + "The dock crew stopped calling the radio “Vera”.", True),
+            (crew_name + "The night crew stopped calling the radio “Vera”.", False),
             ("They planned to have the radio nicknamed “Vera”.", True),
             ("They had the radio nicknamed “Vera”.", False),
             ("They did not have the radio nicknamed “Vera”.", True),
@@ -2795,7 +2819,17 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             reply = f"{outer}Put it down!{close} the juror said."
             yes = {"type": "SPOKEN", "text": "Yes"}
             narrator = {"type": "NARRATOR", "text": report}
+            catalogue = "The catalogue was titled “Copper Wings”."
+            second = {"type": "SPOKEN", "text": "Put it down!"}
+            tag = {"type": "NARRATOR", "text": "the juror said."}
+            titles = title + " " + catalogue
             for tail, rows, allowed in (
+                (titles, [yes, narrator, {"type": "NARRATOR", "text": titles}], True),
+                (titles + " " + reply, [yes, narrator, {"type": "NARRATOR", "text": title},
+                                        {"type": "NARRATOR", "text": catalogue}, second, tag], True),
+                (titles + " " + reply, [yes, narrator, {"type": "NARRATOR", "text": title},
+                                        {"type": "NARRATOR", "text": 'The catalogue was titled “Copper'},
+                                        {"type": "NARRATOR", "text": 'Wings”.'}, second, tag], False),
                 (title, [yes, narrator, {"type": "NARRATOR", "text": title}], True),
                 (title, [yes, {"type": "NARRATOR", "text": report + " " + title}], True),
                 (title, [yes, narrator, {"type": "NARRATOR", "text": title.replace("Été", "Ete")}], False),
