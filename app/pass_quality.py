@@ -4464,8 +4464,9 @@ _POWER_VERB = r"(?:switch(?:es|ed)?|turn(?:s|ed)?|shut[s]?|power(?:s|ed)?)"
 # Asserting adverbs only: a hedge ("apparently") or an approximation
 # ("nearly", "hardly") does not complete the shutdown.
 _SHUTDOWN_MANNER = (
-    r"(?:(?!(?:hardly|barely|scarcely|nearly|almost|partly|partially|supposedly|allegedly|apparently|"
-    r"seemingly|reportedly|only)\b)(?:[a-z]+ly|already|just|now|since|then|also|again)\s+)*"
+    r"(?:(?:actually|already|also|again|accidentally|abruptly|completely|deliberately|"
+    r"eventually|finally|firmly|fully|immediately|intentionally|just|manually|now|"
+    r"permanently|promptly|quickly|quietly|since|slowly|successfully|suddenly|temporarily|then)\s+)*"
 )
 _SHUTDOWN_PASSIVE = re.compile(
     rf"(?P<target>.+?)(?:\s+(?:is|was|got|(?:has|had)\s+{_SHUTDOWN_MANNER}been)|['’]s\s+(?:{_SHUTDOWN_MANNER}been)?)\s*"
@@ -4495,7 +4496,8 @@ _SPEECH_WITHDRAWAL_RE = re.compile(
     r"\b(?:(?:decided|decides|chose|chooses|resolved|preferred|opted|elected)\s+(?:to\s+)?)?(?:"
     r"(?:stay(?:ed|s)?|remain(?:ed|s)?|kept|keeps?|fell|falls?|went|goes|sat|sits?|stood|stands?|was|is)\s+"
     r"(?:silent|quiet|mute|wordless|speechless)|"
-    r"(?:said|says|asked|asks)\s+nothing|(?:held|holds?)\s+(?:her|his|their)\s+tongue|"
+    r"(?:chose|chooses|preferred|prefers)\s+silence|(?:said|says|asked|asks)\s+nothing|"
+    r"(?:held|holds?)\s+(?:her|his|their)\s+tongue|"
     r"(?:changed|changes)\s+(?:her|his|their)\s+mind|(?:thought|thinks)\s+better\s+of\s+it|"
     r"withdrew|withdraws|stepped\s+back|steps\s+back|sat\s+(?:back\s+)?down|"
     r"(?:did\s+not|didn['’]t|does\s+not|doesn['’]t|never|would\s+not|wouldn['’]t)\s+(?:speak|ask|say|talk|pose)|"
@@ -4507,6 +4509,9 @@ _RESTART_WORDING_RE = re.compile(
     r"\b(?:resum(?:ed|es)|restart(?:ed|s)|unmut(?:ed|es)|(?:came|comes)\s+back\s+on|"
     r"(?:switched|switches|turned|turns|put|puts)\s+(?:[\w'’-]+\s+){0,3}back\s+on\b|"
     r"(?:started|starts|began|begins)\s+(?:playing|again|to\s+play))", re.I,
+)
+_RESUMED_PERSONAL_ACTIVITY_RE = re.compile(
+    r"(?P<actor>.+?) (?:resumed|resumes) (?:his|her|their) (?:shift|work|duties|rounds|break|meal)", re.I,
 )
 # A fronted time adverbial does not change the clause's subject.
 _FRONTED_TIME_RE = re.compile(
@@ -4614,7 +4619,8 @@ def _get_playback_transition(clause, context):
     if not np or not _is_inanimate_governing_np(np, context):
         return None
     words = ([np["det"]] if np["det"] else []) + list(np["tokens"])
-    if (np["det"] not in {"the", "this", "that"}
+    determiners = {"the", "this", "that", "a", "an"} if kind == "resumed" else {"the", "this", "that"}
+    if (np["det"] not in determiners
             or target.casefold().split() != [word.casefold() for word in words]):
         return None
     return {"kind": kind, "np": np}
@@ -4649,6 +4655,10 @@ def _apply_playback_transition(previous, event, context, *, adjacent=True):
     wanted = "media" if event["kind"] == "shutdown" else "cancelled"
     if previous["kind"] == wanted and previous.get("np"):
         target = event["np"]
+        if target and target.get("det") in {"a", "an"}:
+            if target["tokens"][-1].casefold() == previous["np"]["tokens"][-1].casefold():
+                return {"kind": "unresolved"}
+            return previous
         if target is None:
             matches = adjacent
         else:
@@ -6242,10 +6252,18 @@ _GENDER_PREDICATE_RE = re.compile(
 _GENDER_NOUN_PRONOUNS = {"woman": "she", "girl": "she", "lady": "she", "man": "he", "boy": "he", "gentleman": "he"}
 
 
+_PERSONAL_ACTION_OBJECT_RE = re.compile(
+    rf"(?:he|she|they) (?:greeted|thanked|addressed|met|called|"
+    rf"(?:nodded|waved|gestured|pointed|smiled|spoke|bowed) (?:to|at)) "
+    rf"(?P<object>{_EVIDENCE_WORD_PAT}(?: {_EVIDENCE_WORD_PAT}){{0,4}}?)"
+    rf"(?: (?:at|by|near|in) the {_EVIDENCE_WORD_PAT})?", re.I,
+)
+
+
 def _get_pronoun_links(context):
     """Named people tied to a third-person pronoun, in source order.
 
-    Each link is (subject words, pronoun, is_adjacent_continuation). A gesture
+    Each link carries the subject, pronoun and optional following clause. A gesture
     or gendered predicate is direct; an adjacent continuation is only salience.
     """
     links = []
@@ -6255,7 +6273,7 @@ def _get_pronoun_links(context):
             continue
         gesture = _PERSONAL_GESTURE_RE.fullmatch(sent)
         gender = _GENDER_PREDICATE_RE.fullmatch(sent)
-        adjacent = False
+        continuation = None
         if gesture:
             subject = gesture["subject"]
             pronoun = {"her": "she", "his": "he", "their": "they"}[gesture["possessive"].casefold()]
@@ -6277,7 +6295,7 @@ def _get_pronoun_links(context):
             if place and (not _is_evidence_lower_word(place) or _matches_noun_set(place, _HUMAN_ROLE_NOUNS)):
                 continue
             subject = action["subject"]
-            adjacent = True
+            continuation = following
         words = subject.split()
         core = words[1:] if words[0].casefold() in _DISPLAYED_DETERMINERS else words
         role, name = _split_appositive_role_name(core)
@@ -6285,27 +6303,41 @@ def _get_pronoun_links(context):
              or (name and words[0].casefold() in _DISPLAYED_DETERMINERS
                  and _classify_role_tokens(role, context) == "live"))
                 and core[0].casefold() not in _SUBJECT_PRONOUNS):
-            links.append((words, pronoun, adjacent))
+            links.append((words, pronoun, continuation))
     return links
 
 
 def _is_pronoun_for_source(source_np, pronoun, context):
-    """Check a third-person tag pronoun against the source and every competing antecedent."""
+    """Check the source's own pronoun evidence and competing antecedents."""
     own, others = set(), set()
-    links = _get_pronoun_links(context)
-    for index, (words, linked, adjacent) in enumerate(links):
+    previous_subjects = {}
+    contested = False
+    for words, linked, continuation in _get_pronoun_links(context):
+        subject = " ".join(words).casefold()
+        rivals = previous_subjects.setdefault(linked, set()) - {subject}
         if not _quote_source_matches_tag(source_np, words, context):
             others.add(linked)
-            continue
-        # "Dara entered. He greeted her." cannot make Dara `he` when that
-        # pronoun already belongs to another named person in this passage.
-        if adjacent and any(previous == linked and not _quote_source_matches_tag(source_np, other, context)
-                            for other, previous, _ in links[:index]):
-            continue
-        own.add(linked)
+        elif continuation and rivals:
+            # In "He nodded to Nils", Nils is the object and cannot also
+            # be this clause's subject. A bare "He nodded" cannot decide.
+            action = _PERSONAL_ACTION_OBJECT_RE.fullmatch(continuation)
+            recipient = action["object"].casefold() if action else ""
+            if rivals == {recipient}:
+                own.add(linked)
+            elif len(rivals) == 1 and recipient in {"him", "her", "them"}:
+                object_pronoun = {"him": "he", "her": "she", "them": "they"}[recipient]
+                if object_pronoun != linked:
+                    own.add(object_pronoun)
+                else:
+                    contested = True
+            else:
+                contested = True
+        else:
+            own.add(linked)
+        previous_subjects[linked].add(subject)
     if own:
         return own == {pronoun}
-    return pronoun not in others
+    return not contested and pronoun not in others
 
 
 def _quote_source_matches_tag(source_np, tag_words, nfc):
@@ -6751,16 +6783,19 @@ def _get_sibling_source_kind(context, tail):
             step = re.search(r"\bforward\s+to\s+speak\b", sent, re.I)
             if _is_speech_withdrawn(sent[step.end():] if step else sent, event["np"], nfc):
                 event = {"kind": "unresolved"}
-        bound = res["np"] if res and res["kind"] in {"media", "cancelled"} else None
-        competing = _mentions_competing_device(sent, bound, nfc) and not _DEVICE_LABEL_DESCRIPTION.fullmatch(sent)
+        if event and event["kind"] not in {"shutdown", "resumed"}:
+            res = event
+            adjacent = bool(event["kind"] in {"media", "cancelled"} and event.get("np")
+                            and not _mentions_competing_device(sent, event["np"], nfc))
+            continue
+        # A transition acts on the existing source. An ambiguous or unrelated
+        # action cannot make a previously competing device disappear.
+        if (adjacent and not _DEVICE_LABEL_DESCRIPTION.fullmatch(sent)
+                and _mentions_competing_device(sent, res["np"], nfc)):
+            adjacent = False
         if event:
-            if event["kind"] in {"shutdown", "resumed"} and event["np"] is None and competing:
-                # `it` after a second device mentioned in this sentence is ambiguous.
-                res = _apply_playback_transition(res, event, nfc, adjacent=False)
-            else:
-                res = _apply_playback_transition(res, event, nfc, adjacent=adjacent)
-            adjacent = bool(res and res["kind"] in {"media", "cancelled"}
-                            and not _mentions_competing_device(sent, res.get("np"), nfc))
+            res = _apply_playback_transition(res, event, nfc, adjacent=adjacent)
+            adjacent = adjacent and res["kind"] in {"media", "cancelled"}
         elif not is_q and _clause_has_live_override(sent, nfc):
             # A completed live takeover binds its named actor; the tag is checked
             # against that actor below. A bare pronoun actor stays unbound.
@@ -6776,11 +6811,11 @@ def _get_sibling_source_kind(context, tail):
             res = None
             adjacent = False
         elif res and res["kind"] == "cancelled" and _RESTART_WORDING_RE.search(sent):
-            # Something restarted, and it may be the cancelled device.
-            res = {"kind": "unresolved"}
-            adjacent = False
-        elif competing:
-            adjacent = False
+            activity = _RESUMED_PERSONAL_ACTIVITY_RE.fullmatch(_FRONTED_TIME_RE.sub("", sent))
+            if not (activity and _is_positive_mixed_sibling_speaker(
+                    activity["actor"].split(), nfc, is_physical_vocal_verb=False, has_human_voice_manner=False)):
+                res = {"kind": "unresolved"}
+                adjacent = False
     if res is None:
         return None
     if res["kind"] in {"media", "unresolved"}:
@@ -7660,12 +7695,37 @@ def _has_new_plural_object(clause, active_pair=()):
             and _is_plural_human_form(core[-1]))
 
 
-def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None):
+_UNIQUE_PERSON_RE = re.compile(
+    rf"(?P<subject>(?:the )?{_EVIDENCE_WORD_PAT}(?: {_EVIDENCE_WORD_PAT}){{0,4}}?) (?:is|was) the only "
+    rf"(?P<noun>{'|'.join(_GENDER_NOUN_PRONOUNS)})(?: (?:here|there|present|in the room))?", re.I,
+)
+
+
+def _get_role_naming_subject(owner, previous):
+    """Ground a pronoun naming subject only after a unique local person was identified."""
+    if owner in {"he", "she", "they"}:
+        unique = _UNIQUE_PERSON_RE.fullmatch(previous)
+        if not unique or _GENDER_NOUN_PRONOUNS[unique["noun"].casefold()] != owner:
+            return None
+        words = unique["subject"].split()
+        if words[0].casefold() in _SUBJECT_PRONOUNS:
+            return None
+        if not (_is_valid_proper_name_words(words) or (
+                words[0].casefold() == "the" and _matches_noun_set(words[-1], _HUMAN_ROLE_NOUNS)
+                and not _NP_BOUNDARY_WORDS.intersection(w.casefold() for w in words[1:]))):
+            return None
+        owner = unique["subject"].casefold()
+    return owner.removeprefix("“").removesuffix("”")
+
+
+def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None, *, resolved_namings=None):
     pos_pairs = [(a.casefold(), b.casefold()) for a, b in positive_pairs]
     neg_pairs = [(a.casefold(), b.casefold()) for a, b in (denial_pairs or positive_pairs)]
     equated = False
     just_equated = False
     named_owner = None
+    name_candidates = {}
+    namings = {} if resolved_namings is None else resolved_namings
     current_team = next((m["team"].casefold() for sent in reversed(statements)
                          if (m := _ROLE_CURRENT_TEAM_RE.fullmatch(sent))), None)
     active_pair = set()
@@ -7675,7 +7735,7 @@ def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None):
         esc = re.escape(text)
         return rf"(?:{esc}|“{esc}”)"
 
-    for statement in statements:
+    for index, statement in enumerate(statements):
         original = _ROLE_CORRECTION_LEAD_RE.sub("", statement)
         # A location or attributed account can qualify a denial. Only an
         # asserted matrix clause can establish (or restore) an equation.
@@ -7701,14 +7761,27 @@ def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None):
 
         naming = re.fullmatch(
             r"(?P<owner>.+?) (?:was|is|got|became) (?:(?:now|then|later|afterwards|subsequently|eventually|"
-            r"thereafter|by then|by now) )*(?:re)?named (?P<name>.+?)"
+            r"thereafter|by then|by now) )*(?:(?P<additional>also named)|(?:re)?named) (?P<name>.+?)"
             r"(?: instead| thereafter| afterwards| from then on| from now on)?", assertion)
-        if (naming and named_owner and not foreign
-                and naming["owner"] in {named_owner, "he", "she", "they"}):
-            # The same owner's new name supersedes the prior naming assertion.
-            # A pronoun could be that owner, so it retires the old name too.
-            equated = just_equated = False
-            named_owner = None
+        owners = set()
+        if naming:
+            if resolved_namings is None:
+                # Check an alias against the same denial and scope rules as a
+                # reporting tag. Prefix checks reuse already resolved events.
+                subject = _get_role_naming_subject(naming["owner"], statements[index - 1] if index else "")
+                owners = {person for person in name_candidates.get(subject, ())
+                          if _has_role_identity_pairs(statements[:index], [(person, subject)], resolved_namings=namings)}
+                if not owners:
+                    owners = {subject} if subject else None
+                namings[index] = owners
+                if not foreign and owners and len(owners) == 1:
+                    name = naming["name"].removeprefix("“").removesuffix("”")
+                    name_candidates.setdefault(name, set()).update(owners)
+            else:
+                owners = namings.get(index)
+            if not foreign and named_owner and not naming["additional"] and (owners is None or named_owner in owners):
+                equated = just_equated = False
+                named_owner = None
         matched_positive = False
         for first, second in pos_pairs:
             for left, right in ((first, second), (second, first)):
@@ -7716,7 +7789,7 @@ def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None):
                 if (re.fullmatch(rf"{qa} (?:was|is) (?:(?:also|again|once (?:more|again)) )?{qb}", assertion)
                         or re.fullmatch(rf"{qa} (?:was|is) (?:(?:also|otherwise|now|again) )?known as {qb}", assertion)
                         or re.fullmatch(rf"{qa} (?:was|is) also called {qb}", assertion)
-                        or (naming and naming["owner"] == left and re.fullmatch(qb, naming["name"]))
+                        or (naming and owners == {left} and re.fullmatch(qb, naming["name"]))
                         or re.fullmatch(rf"{qa} and {qb} (?:are|were) one and the same person", assertion)
                         or re.match(rf"^{qa},\s*(?:also )?known as {qb},\s*\w", assertion)
                         or re.match(rf"^{qa}\s*\(\s*(?:also )?known as {qb}\s*\)\s*\w", assertion)):

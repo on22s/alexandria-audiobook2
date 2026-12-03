@@ -8799,6 +8799,7 @@
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_playback_source_appositives_interrogatives_delivery_and_negation"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_playback_source_persistence_across_listener_continuations"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_playback_source_persistence_adjuncts_greetings_cutin_and_scene_reset"
+    , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_playback_transitions_keep_their_source_and_pronoun_evidence"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_possessive_after_the_nested_quote_does_not_close_the_span"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_possessive_and_elision_before_the_real_closer"
     , "tests.test_issue_2331_single_quote_nesting.SingleQuotedSpeechTests.test_quotes_forced_keeps_the_gate_log_line"

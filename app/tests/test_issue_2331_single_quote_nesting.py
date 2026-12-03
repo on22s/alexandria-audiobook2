@@ -2420,6 +2420,28 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
             self._check_device_and_role_readings(cases, outer, close, sibling, end)
 
+    def test_playback_transitions_keep_their_source_and_pronoun_evidence(self):
+        media = "The porter Vera waited. The next question comes from the intercom."
+        cases = [
+            (media, "The intercom was presumably muted.", "Vera asked.", False),
+            (media, "The intercom was deliberately muted.", "Vera asked.", True),
+            (media, "The radio crackled. Vera muted it. Vera unplugged it.", "Vera asked.", False),
+            (media, "The radio crackled. Vera muted it. Vera unplugged the intercom.", "Vera asked.", True),
+            (media, "Vera muted the intercom. A radio started playing.", "Vera asked.", True),
+            (media, "Vera muted the intercom. The intercom started playing.", "Vera asked.", False),
+            (media, "Vera muted the intercom. Vera resumed her shift.", "Vera asked.", True),
+            (media, "Vera stepped forward to speak. Vera chose silence.", "Vera asked.", False),
+            (media, "Vera stepped forward to speak. Ira chose silence.", "Vera asked.", True),
+            ("The next question was broadcast.", "Vera waited.", "Vera asked.", False),
+            ("The next question was broadcast.", "Vera asked her own question.", "Vera asked.", True),
+        ]
+        for action, agrees in (("He nodded to Nils.", True), ("He nodded.", False)):
+            prior = "Nils stood. He waved. Soren sat. " + action
+            source = "The next question comes from Soren."
+            cases.extend(((prior, source, "he asked.", agrees), (prior, source, "she asked.", False)))
+        for outer, close, sibling, end in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            self._check_device_and_role_readings(cases, outer, close, sibling, end)
+
     def test_naming_predicate_scope_device_owners_slots_adjuncts_and_team_membership(self):
         actor = "The porter Vera waited. "
         media = "The next question comes from the radio."
@@ -2896,6 +2918,14 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                 ("juror", "The juror was then named “Finch” instead. ", True, "Finch"),
                 ("juror", "The juror was later renamed “Finch”. ", True, "Finch"),
                 ("juror", "The bailiff was then named “Finch” instead. ", True),
+                ("juror", "We play for the home team. The juror was named “Wren” only on the visiting team. ", False),
+                ("juror", "We play for the home team. The juror was named “Wren” only on the home team. ", True),
+                ("juror", "Wren was then renamed “Finch”. ", False),
+                ("juror", "Wren was then renamed “Finch”. ", True, "Finch"),
+                ("juror", "The bailiff was also named “Wren”. Wren was renamed “Finch”. ", False, "Finch"),
+                ("juror", "The juror is not named “Wren”. Wren was renamed “Finch”. ", False, "Finch"),
+                ("juror", "The bailiff was the only woman present. She was renamed “Finch”. ", True),
+                ("juror", "The juror was the only woman present. She was renamed “Finch”. ", True, "Finch"),
                 ("juror", "She was then named “Finch”. ", False),
             ):
                 name = speaker[0] if speaker else "Wren"
