@@ -1865,7 +1865,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual(worker.RELIEF_COMPLEMENT_RANK_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.ATTACHED_ARTWORK_RANK_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1914,7 +1914,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual(worker.RELIEF_COMPLEMENT_RANK_CUT_PLAN, new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.ATTACHED_ARTWORK_RANK_CUT_PLAN, new_receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 
@@ -2733,6 +2733,47 @@ class ReviewRegressionTests(unittest.TestCase):
                         records = worker.get_segment_chunk_records(book, limit, params, relocate_source_cuts=plan)
                         self.assertEqual(chunks, [record['text'] for record in records])
 
+    def test_nested_artwork_qualifies_its_own_head_in_both_rank_packers(self):
+        pad = ''.join(f'The sentry counted lantern {i} beside the wall. ' for i in range(12))
+        stable = 'The register read Rev. Vale. ' + pad
+        moving = 'Ida crossed' + ' the yard and' * 19 + ' hurried past the Rev.'
+        limit = len(stable + moving)
+        params = worker.LLMGenParams(context_length=32768, hard_max_tokens=4096, segmentation='llm')
+        witness = 'The ballot awarded Imani the rank held by the remaining deputies of Commander He. '
+        for front, cut in (
+                ('the chief of the archive’s excitement at the relief in veined slate', False),
+                ('the chief of the archive’s pride at the relief in veined slate', False),
+                ('the chief of the archive’s curiosity about the relief in red wax', False),
+                ('the chief of the archive’s fury at Delft’s relief in red wax', False),
+                ('Ada and the chief of the archive’s wonder at the relief of a falcon', False),
+                ('the chief of the archive’s excitement at the mural', False),
+                ('the chief of the archive’s aide at the relief in veined slate', True),
+                ('the aide with the archive’s pedestal beside the relief in red wax', True),
+                ('the aide with the archive’s drawing of the relief in red wax', True),
+                ('the aide with the archive’s watchmen at the relief in red wax', True),
+                ('the aide despite the archivist’s excitement at the mural', True),
+                ('the chief of the archive beside the mounted relief in red wax', True),
+                ('Ada and the aide with the archive’s relief of a falcon', True)):
+            rank = ('' if cut else witness) + f'At noon, to {front}, the panel awarded the rank of Cmdr.'
+            tail = ' He’s returning aides to Imani.' if cut else ' He’s remaining deputies to Imani.'
+            ledger = ' Vale. The clerk counted crates'
+            while len(moving + ledger + ' and more crates. ' + rank) <= limit:
+                ledger += ' and more crates'
+            overflow = stable + moving + ledger + '. '
+            for lead, cap, first, joined_at in (
+                    (pad, len(pad + rank), [], len((pad + witness).rstrip())),
+                    (overflow, limit, [len(stable.rstrip())], len(overflow.rstrip()))):
+                book = lead + rank + tail + ' Another bell rang before the gate closed.'
+                for plan, split in ((worker.RELIEF_COMPLEMENT_RANK_CUT_PLAN, True), (True, cut)):
+                    with self.subTest(front=front, cap=cap, plan=plan):
+                        # A join keeps the complete possessive title in one chunk.
+                        # In overflow, relocating Rev. Vale creates a prior chunk.
+                        end = len(lead + rank) if split else joined_at
+                        ends = first + [end, len(book)]
+                        expected = [book[a:b].strip() for a, b in zip([0] + ends, ends)]
+                        records = worker.get_segment_chunk_records(book, cap, params, relocate_source_cuts=plan)
+                        self.assertEqual(expected, [r['text'] for r in records])
+
     def test_fresh_rank_plan_needs_an_independent_clause_and_replays_sealed_plans(self):
         left = ('The slate bore the name Rev. Sloane. '
                 + ''.join(f'The dockhands tallied sealed parcel {i} before the bell. ' for i in range(10))
@@ -2758,7 +2799,7 @@ class ReviewRegressionTests(unittest.TestCase):
                         cursor = book.index(record['text'], cursor) + len(record['text'])
                         ends.append(cursor)
                     self.assertEqual(expected, ends[:-1], plan)
-        self.assertEqual(worker.RELIEF_COMPLEMENT_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
+        self.assertEqual(worker.ATTACHED_ARTWORK_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
         self.assertEqual(worker.CLAUSE_RANK_CUT_PLAN,
                          worker.get_source_cut_plan({'relocate_source_cuts': worker.CLAUSE_RANK_CUT_PLAN}))
 

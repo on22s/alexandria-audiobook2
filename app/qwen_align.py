@@ -32,6 +32,7 @@ import re
 import unicodedata
 from fractions import Fraction
 
+from english_noun_heads import DEPICTION_OBJECT_NOUNS, HUMAN_ROLE_NOUNS, get_canonical_noun_head
 from silent_word_characters import remove_silent_word_characters
 
 MAX_ALIGN_SECONDS = 180.0
@@ -478,6 +479,7 @@ _RANK_FRONTED_DATIVE = re.compile(
 _RANK_DATIVE_LINK = (r"(?:as|of|among|amongst|amid|amidst|like|unlike|than|about|against|toward|towards|upon|"
                      r"into|onto|within|between|behind|below|above|around|despite|beneath|besides|except|"
                      r"via|per|since|throughout|underneath|alongside|opposite|regarding|concerning)")
+_RANK_QUALIFIER_WORD_LIMIT = 6
 _RANK_HEADED_WORD = rf"(?!(?:{_RANK_DATIVE_LINK}|whom|whose|which)\b){_RANK_DATIVE_WORD}"
 
 
@@ -485,7 +487,7 @@ def _compile_headed_dative(complement_word, relief_phrase=None):
     modifiers = rf"{_RANK_SPECIFIER}\s+(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
     head = rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{modifiers}{_RANK_DATIVE_HEAD})"
     # One capture per coordinated recipient, containing only its PP qualifier.
-    words = rf"(?:\s+{complement_word}){{1,6}}"
+    words = rf"(?:\s+{complement_word}){{1,{_RANK_QUALIFIER_WORD_LIMIT}}}"
     if relief_phrase:
         # Give the direct complement of "relief" its own noun phrase budget.
         # A coordinated second recipient still has its own qualifier capture.
@@ -504,13 +506,15 @@ _RANK_RELIEF_PHRASE = (
     rf"\s+(?:in|of)\s+(?:{_RANK_DETERMINER}\s+)?(?:{_RANK_HEADED_WORD}\s+){{0,3}}{_RANK_HEADED_WORD}")
 _RANK_DIRECT_RELIEF_OBJECT = re.compile(
     _RANK_RELIEF_PHRASE + rf"(?=\Z|\s+(?:and|{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b)")
+_RANK_RELIEF_DATIVE = _compile_headed_dative(r"[\w’'‐‑-]+", _RANK_RELIEF_PHRASE)
 _RANK_DATIVE_BY_POLICY = {
     "directional": _RANK_FRONTED_DATIVE,
     "headed_dative": _RANK_HEADED_DATIVE,
     "compound_dative": _RANK_COMPOUND_DATIVE,
     "possessive_dative": _RANK_COMPOUND_DATIVE,
     "sculptural_relief": _RANK_COMPOUND_DATIVE,
-    "relief_complement": _compile_headed_dative(r"[\w’'‐‑-]+", _RANK_RELIEF_PHRASE),
+    "relief_complement": _RANK_RELIEF_DATIVE,
+    "attached_artwork": _RANK_RELIEF_DATIVE,
 }
 # Keep the attachment plan's original reaction heads for saved receipts.
 _RANK_REACTION_HEAD = (
@@ -527,12 +531,22 @@ _RANK_REACTION = re.compile(
 _RANK_POSSESSOR_LINK = rf"(?:{_RANK_AFFILIATION}|as|with|by|near|beside|behind|among|between|under)"
 _RANK_POSSESSOR_WORD = (
     rf"(?!(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION}|who|whom|whose|which|that|and|or)\b)[\w’'‐‑-]+")
-_RANK_POSSESSED_REACTION = re.compile(
-    rf"\s+{_RANK_POSSESSOR_LINK}(?:\s+(?:{_RANK_POSSESSOR_WORD}|{_RANK_POSSESSOR_LINK})){{0,4}}"
+_RANK_OWNER_TERM = rf"(?:{_RANK_POSSESSOR_WORD}|{_RANK_POSSESSOR_LINK})"
+_RANK_OWNED_MODIFIERS = (
     rf"\s+(?P<owner>{_RANK_POSSESSOR_WORD})(?:['’]s|(?<=s)['’])\s+"
-    rf"(?P<modifiers>(?:{_RANK_HEADED_WORD}\s+){{0,3}})"
+    rf"(?P<modifiers>(?:{_RANK_HEADED_WORD}\s+){{0,3}})")
+_RANK_POSSESSED_REACTION = re.compile(
+    rf"\s+{_RANK_POSSESSOR_LINK}(?:\s+{_RANK_OWNER_TERM}){{0,4}}{_RANK_OWNED_MODIFIERS}"
     rf"(?P<head>{_RANK_REACTION_HEAD}|shock|credit|shame|annoyance)"
     rf"(?=\Z|\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b)")
+# Read the first possessed head with a complement. In "the archive’s pride
+# at Delft’s relief", the later possessor belongs to the object of "at".
+_RANK_POSSESSED_COMPLEMENT = re.compile(
+    rf"\s+{_RANK_POSSESSOR_LINK}(?:\s+{_RANK_OWNER_TERM}){{0,4}}?{_RANK_OWNED_MODIFIERS}"
+    rf"(?P<head>{_RANK_HEADED_WORD})"
+    rf"(?:\s+(?P<link>{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b|\Z)")
+_RANK_ARTWORK_QUALIFIER_HEADS = HUMAN_ROLE_NOUNS | DEPICTION_OBJECT_NOUNS | frozenset(
+    ("staff", "guide", "display", "exhibit", "copy", "model", "replica", "photograph", "photo", "rubbing"))
 _RANK_RELIEF_MATERIAL = frozenset(
     "alabaster basalt brass bronze ceramic clay copper gold granite gypsum iron ivory jade limestone marble pewter plaster "
     "porcelain sandstone slate silver stone terracotta terra-cotta wax wood wooden".split())
@@ -604,6 +618,28 @@ def _has_possessed_rank_reaction(qualifier, policy):
                 and all(word in ("a", "an", "the", "heraldic", "winged", "rampant") for word in modifiers))
 
 
+def _is_supported_rank_qualifier(qualifier, policy):
+    if policy not in ("possessive_dative", "sculptural_relief", "relief_complement", "attached_artwork"):
+        return True
+    if policy == "attached_artwork":
+        owned = _RANK_POSSESSED_COMPLEMENT.match(qualifier)
+        if owned:
+            head = owned["head"]
+            if head in ("pride", "excitement", "enthusiasm", "unease", "interest"):
+                return False
+            # The expanded matcher grants extra words only for "relief in/of …".
+            # Charge them to the possessed head. A work mentioned inside a
+            # different noun's complement cannot by itself establish a recipient.
+            # A separate location or a personal/exhibit head licenses that
+            # nested qualifier independently ("the archive’s aide at the relief").
+            if (len(qualifier.split()) > 1 + _RANK_QUALIFIER_WORD_LIMIT and head != "relief"
+                    and owned["link"] not in ("beside", "near", "behind", "under", "alongside", "opposite")
+                    and not re.fullmatch(_RANK_DATIVE_HEAD, head)
+                    and get_canonical_noun_head(head, _RANK_ARTWORK_QUALIFIER_HEADS) is None):
+                return False
+    return not _has_possessed_rank_reaction(qualifier, policy)
+
+
 def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start):
     """Which postposed nominal, if any, could complete the left-hand award?"""
     if (policy not in ("recipient", "goal", *_ATTACHMENT_POLICIES) or not conferral or not conferral["transfer"]
@@ -616,8 +652,7 @@ def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start
         prefix = text[clause_start:conferral.start()]
         dative = _RANK_DATIVE_BY_POLICY.get(policy)
         fronted = dative.search(prefix) if dative is not None else None
-        if fronted and (policy not in ("possessive_dative", "sculptural_relief", "relief_complement") or not any(
-                _has_possessed_rank_reaction(qualifier, policy) for qualifier in fronted.groups() if qualifier)):
+        if fronted and all(_is_supported_rank_qualifier(qualifier, policy) for qualifier in fronted.groups() if qualifier):
             return None
         if role:
             target = _RANK_TO_NOMINAL
@@ -810,7 +845,7 @@ def _is_terminal_acronym(text, dot_index, end):
 RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="relief_complement"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="attached_artwork"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 

@@ -13616,6 +13616,7 @@
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_cli_execution_refuses_a_later_sealed_cut_before_provider_calls"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_evaluative_front_keeps_its_rank_join_in_both_packers"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_fresh_rank_plan_needs_an_independent_clause_and_replays_sealed_plans"
+    , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_nested_artwork_qualifies_its_own_head_in_both_rank_packers"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_progressive_rank_plan_replays_prior_initial_and_relocated_cuts"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_rank_name_and_finite_clause_publish_at_the_sealed_offsets"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_rank_plans_replay_issued_offsets_in_both_packers"
