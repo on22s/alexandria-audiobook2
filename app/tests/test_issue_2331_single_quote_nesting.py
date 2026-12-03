@@ -2435,6 +2435,33 @@ class SingleQuotedSpeechTests(unittest.TestCase):
             ("The next question was broadcast.", "Vera waited.", "Vera asked.", False),
             ("The next question was broadcast.", "Vera asked her own question.", "Vera asked.", True),
         ]
+        for binding in ("The next question was broadcast.", media):
+            for event, allowed in (
+                ("Vera might ask her own question instead.", False),
+                ("Vera had asked her own question instead.", True),
+                ("Vera considered her own question.", False),
+                ("Vera hoped to interrupt.", False),
+                ("Vera interrupted her knitting.", False),
+                ("Vera interrupted the playback.", True),
+            ):
+                cases.append((binding, event, "Vera asked.", allowed))
+        for event, allowed in (
+            ("The intercom was conclusively silenced.", True),
+            ("The intercom was ostensibly silenced.", False),
+            ("The intercom was not definitively muted.", False),
+            ("Vera muted the intercom. The radio might have resumed playing.", True),
+            ("Vera muted the intercom. The intercom might have resumed playing.", False),
+            ("Vera muted the intercom. The intercom never resumed playing.", True),
+        ):
+            cases.append((media, event, "Vera asked.", allowed))
+        for history, allowed in (
+            ("Ira waited. He waved. Nils raised her hand. Vera sat. He greeted her.", False),
+            ("Ira waited. He waved. Vera raised her hand. Vera sat. He greeted her.", True),
+            ("Vera was the only woman present. Vera sat. He greeted her.", True),
+            ("Nils was the only woman present. Vera sat. He greeted her.", False),
+            ("Ira was the only man present. Nils entered. Vera sat. He greeted her.", False),
+        ):
+            cases.append((history, "The next question comes from Vera.", "she asked.", allowed))
         for action, agrees in (("He nodded to Nils.", True), ("He nodded.", False)):
             prior = "Nils stood. He waved. Soren sat. " + action
             source = "The next question comes from Soren."
@@ -2923,6 +2950,12 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                 ("juror", "Wren was then renamed “Finch”. ", False),
                 ("juror", "Wren was then renamed “Finch”. ", True, "Finch"),
                 ("juror", "The bailiff was also named “Wren”. Wren was renamed “Finch”. ", False, "Finch"),
+                ("juror", "The bailiff was also called “Wren”. Wren was renamed “Finch”. ", False, "Finch"),
+                ("juror", "The bailiff was also known as “Wren”. Wren was renamed “Finch”. ", False, "Finch"),
+                ("juror", "The bailiff was also called “Lark”. Wren was renamed “Finch”. ", True, "Finch"),
+                ("juror", "Wren was also called “Lark”. Lark was renamed “Finch”. ", True, "Finch"),
+                ("juror", "Wren was also called “Lark”. The bailiff was known as “Lark”. "
+                 "Lark was renamed “Finch”. ", False, "Finch"),
                 ("juror", "The juror is not named “Wren”. Wren was renamed “Finch”. ", False, "Finch"),
                 ("juror", "The bailiff was the only woman present. She was renamed “Finch”. ", True),
                 ("juror", "The juror was the only woman present. She was renamed “Finch”. ", True, "Finch"),

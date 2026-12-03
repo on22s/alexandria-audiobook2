@@ -4263,7 +4263,7 @@ def _classify_role_tokens(role_toks, full_context, *, det=None):
 def _context_labels_noun_as_object(context, noun_cf):
     """True when `context` explicitly labels/marks `noun_cf` as an object."""
     for match in _LOCAL_LABELED_OBJECT_RE.finditer(context):
-        if (match["naming"].casefold() == "named"
+        if (match["naming"].casefold() in {"named", "called", "known as"}
                 and _matches_noun_set(match["kind"], _HUMAN_ROLE_NOUNS)):
             continue
         if _canonical_role_stem(match.group("kind"), {noun_cf}) is not None:
@@ -4464,9 +4464,10 @@ _POWER_VERB = r"(?:switch(?:es|ed)?|turn(?:s|ed)?|shut[s]?|power(?:s|ed)?)"
 # Asserting adverbs only: a hedge ("apparently") or an approximation
 # ("nearly", "hardly") does not complete the shutdown.
 _SHUTDOWN_MANNER = (
-    r"(?:(?:actually|already|also|again|accidentally|abruptly|completely|deliberately|"
-    r"eventually|finally|firmly|fully|immediately|intentionally|just|manually|now|"
-    r"permanently|promptly|quickly|quietly|since|slowly|successfully|suddenly|temporarily|then)\s+)*"
+    r"(?:(?:actually|already|also|again|accidentally|abruptly|certainly|clearly|completely|conclusively|"
+    r"definitely|definitively|deliberately|eventually|finally|firmly|fully|immediately|intentionally|just|manually|now|"
+    r"permanently|positively|promptly|quickly|quietly|since|slowly|successfully|suddenly|temporarily|then|"
+    r"unambiguously|undoubtedly|unequivocally)\s+)*"
 )
 _SHUTDOWN_PASSIVE = re.compile(
     rf"(?P<target>.+?)(?:\s+(?:is|was|got|(?:has|had)\s+{_SHUTDOWN_MANNER}been)|['’]s\s+(?:{_SHUTDOWN_MANNER}been)?)\s*"
@@ -4480,10 +4481,14 @@ _DEVICE_STOPPED = re.compile(
     rf"(?P<target>.+?)\s+(?:(?:has|had)\s+)?{_SHUTDOWN_MANNER}(?:stopped|stops)(?:\s+playing)?", re.I,
 )
 _SPEAKING_STEP = re.compile(r"(?P<actor>.+?)\s+(?:stepped|steps?)\s+forward\s+to\s+speak", re.I)
+# A more specific location can distinguish an indefinite second device.
+_DEVICE_ROOMS = frozenset({"attic", "cellar", "corridor", "foyer", "kitchen", "lobby"})
 # The same device starting again restores its binding after a shutdown.
 _DEVICE_RESUMED = re.compile(
-    rf"(?P<target>.+?)\s+{_SHUTDOWN_MANNER}(?:(?:resumed|resumes|started|starts|began|begins)\s+"
-    r"(?:playing|again|to\s+play)|(?:came|comes)\s+back\s+on|(?:was|is)\s+(?:unmuted|restarted|switched\s+back\s+on|"
+    rf"(?P<target>.+?)\s+(?:(?P<negative>never|did not|didn['’]t|does not|doesn['’]t)\s+|"
+    rf"(?:may|might|could)\s+(?:have\s+)?)?{_SHUTDOWN_MANNER}"
+    r"(?:(?:resume[sd]?|start(?:s|ed)?|began|begins?|begun)\s+"
+    r"(?:playing|again|to\s+play)|(?:came|comes?)\s+back\s+on|(?:was|is)\s+(?:unmuted|restarted|switched\s+back\s+on|"
     r"turned\s+back\s+on))", re.I,
 )
 _DEVICE_RESTART_ACTIVE = re.compile(
@@ -4511,7 +4516,7 @@ _RESTART_WORDING_RE = re.compile(
     r"(?:started|starts|began|begins)\s+(?:playing|again|to\s+play))", re.I,
 )
 _RESUMED_PERSONAL_ACTIVITY_RE = re.compile(
-    r"(?P<actor>.+?) (?:resumed|resumes) (?:his|her|their) (?:shift|work|duties|rounds|break|meal)", re.I,
+    r"(?P<actor>.+?) (?:resumed|resumes) (?:his|her|their) (?:shift|work|duties|rounds|break|meal|knitting|sewing)", re.I,
 )
 # A fronted time adverbial does not change the clause's subject.
 _FRONTED_TIME_RE = re.compile(
@@ -4519,24 +4524,22 @@ _FRONTED_TIME_RE = re.compile(
     r"later|then|soon|afterwards?|suddenly|finally|again|at\s+once|immediately|eventually)\s*,?\s+", re.I,
 )
 _WITHDRAWAL_SUBJECT_SPLIT_RE = re.compile(r"[,;]|\b(?:and|but|then|yet|so|however)\b", re.I)
-_GENUINE_LIVE_OVERRIDE_RE = re.compile(
-    r"\b(?:"
-    r"interrupts?|interrupted|interrupting|"
-    r"takes?\s+over|took\s+over|taking\s+over|"
+# A finite speech predicate must govern the replacement, including in an
+# elliptical conjunct. Merely planning or mentioning one's own question
+# does not interrupt the current source.
+_LIVE_TAKEOVER_RE = re.compile(
+    rf"\b(?:(?:has|have|had|did|does|do)\s+)?{_SHUTDOWN_MANNER}(?:"
+    r"(?:interrupt(?:s|ed)?|(?:takes?|took)\s+over)(?:\s+(?:it|the (?:playback|broadcast|recording)))?"
+    r"(?=$|,?\s+(?:and|but)\b|\s+to\s+(?:ask|speak|pose|say)\b)|"
+    r"(?:(?:steps?|stepped|cuts?|breaks?|broke|chimes?|chimed)\s+in\s+to\s+)?"
+    r"(?:asks?|asked|poses?|posed|voices?|voiced|delivers?|delivered|reads?)\s+"
+    r"(?:(?:me|him|her|them|us)\s+)?(?:"
     r"(?:his|her|their|my|our)\s+own\s+(?:question|words?|line|remark|prompt)|"
-    r"(?:question|words?|line|remark|prompt)\s+of\s+(?:his|her|their|my|our)\s+own|"
-    r"(?:a\s+)?(?:different|another)\s+(?:question|prompt|line|remark)|"
-    r"(?:ask|asks|asked|asking|pose|poses|posed|posing|voice|voices|voiced|voicing|"
-    r"deliver|delivers|delivered|delivering|read|reads|reading)\s+"
-    r"(?:it|this)\s+(?:live|herself|himself|themselves|personally|in\s+person|aloud|instead|first)|"
-    r"(?:speaks?|spoke|speaking|asks?|asked|asking|talks?|talked|"
-    r"steps?\s+in|stepped\s+in|cuts?\s+in|cut\s+in|breaks?\s+in|broke\s+in|"
-    r"chimes?\s+in|chimed\s+in|voices?|voiced|reads?|read|delivers?|delivered)"
-    r"\b[^.;!?]{0,40}\b(?:instead|first)|"
-    r"instead,\s+[^.;!?]{0,50}\b(?:speaks?|spoke|asks?|asked|steps?\s+in|stepped\s+in|"
-    r"voices?|voiced|reads?|read|delivers?|delivered|interrupts?|interrupted)"
-    r")\b",
-    re.IGNORECASE,
+    r"(?:a\s+)?(?:question|words?|line|remark|prompt)\s+of\s+(?:his|her|their|my|our)\s+own|"
+    r"(?:a\s+different|another)\s+(?:question|prompt|line|remark)|"
+    r"(?:it|this)\s+(?:live|herself|himself|themselves|personally|in\s+person|aloud|instead|first))\b|"
+    r"(?:speaks?|spoke|asks?|asked|talks?|talked|(?:steps?|stepped|cuts?|breaks?|broke|chimes?|chimed)\s+in|"
+    r"voices?|voiced|reads?|delivers?|delivered)(?:\s+up)?\s+(?:instead|first)\b)", re.I,
 )
 _NO_UPCOMING_QUOTE_RE = re.compile(rf"\bno\s+{_UPCOMING_QUOTE_HEAD}\b", re.IGNORECASE)
 _PLAYBACK_QUOTE_NP_RE = re.compile(rf"\b{_PLAYBACK_QUOTE_NP}\b", re.IGNORECASE)
@@ -4551,10 +4554,6 @@ _SUBJECT_PRONOUNS = frozenset({
 })
 
 
-_LOCAL_CLAUSE_NEG_SPLIT_RE = re.compile(
-    r"[,;]|\b(?:and|but|however|whereas|yet|while|although|though)\b",
-    re.IGNORECASE,
-)
 _LOCAL_NEG_IN_CLAUSE_RE = re.compile(
     r"\b(?:not|never|without|no\s+longer|neither|nor|"
     r"won['’]t|wouldn['’]t|can['’]t|cannot|couldn['’]t|"
@@ -4565,13 +4564,23 @@ _LOCAL_NEG_IN_CLAUSE_RE = re.compile(
 )
 
 
-def _has_unnegated_pattern(text, pattern):
-    """True when `pattern` matches in `text` without negation in the same local clause before it."""
-    for match in pattern.finditer(text):
-        local_before = _LOCAL_CLAUSE_NEG_SPLIT_RE.split(text[:match.start()])[-1]
-        if not _LOCAL_NEG_IN_CLAUSE_RE.search(local_before):
-            return True
-    return False
+def _has_asserted_cancel_action(clause):
+    match = _DEVICE_CANCEL_ACTION_RE.search(clause)
+    if not match or re.search(r"\b(?:if|unless|whether)\b", clause, re.I):
+        return False
+    lead = clause[:match.start()].strip()
+    if not lead:
+        return True
+    actor = _extract_clause_subject_np(clause, clause)
+    if not actor:
+        return False
+    words = ([actor["det"]] if actor["det"] else []) + list(actor["tokens"])
+    subject = " ".join(words).casefold()
+    lead = lead.casefold()
+    if lead == subject:
+        return True
+    return lead.startswith(subject + " ") and bool(re.fullmatch(
+        rf"(?:(?:has|had|did) )?{_SHUTDOWN_MANNER}", lead[len(subject) + 1:] + " "))
 
 
 def _clause_negates_upcoming_source(clause, *, allow_elliptic=False):
@@ -4587,7 +4596,7 @@ def _clause_negates_upcoming_source(clause, *, allow_elliptic=False):
 def _clause_cancels_playback(clause, *, allow_elliptic=False):
     """True when `clause` cancels or negates device playback without being negated itself."""
     return (_clause_negates_upcoming_source(clause, allow_elliptic=allow_elliptic)
-            or _has_unnegated_pattern(clause, _DEVICE_CANCEL_ACTION_RE))
+            or _has_asserted_cancel_action(clause))
 
 
 def _get_playback_transition(clause, context):
@@ -4613,8 +4622,14 @@ def _get_playback_transition(clause, context):
             return {"kind": "live", "np": _extract_governing_np(actor, context), "prospective": True}
         kind = "resumed" if restart else "shutdown"
         target = action["object"] or action["before"] or action["after"]
+    denied = bool(resumed_device and resumed_device["negative"])
+    location = None
+    if resumed_device:
+        located = re.fullmatch(r"(an? .+?) in the (\w+)", target, re.I)
+        if located:
+            target, location = located[1], located[2].casefold()
     if target.casefold() in {"it", "playback", "the playback", "the recording"}:
-        return {"kind": kind, "np": None}
+        return {"kind": kind, "np": None, "denied": denied}
     np = _extract_clause_subject_np(target, context)
     if not np or not _is_inanimate_governing_np(np, context):
         return None
@@ -4623,7 +4638,7 @@ def _get_playback_transition(clause, context):
     if (np["det"] not in determiners
             or target.casefold().split() != [word.casefold() for word in words]):
         return None
-    return {"kind": kind, "np": np}
+    return {"kind": kind, "np": np, "location": location, "denied": denied}
 
 
 def _is_same_playback_device(source, target, context):
@@ -4652,13 +4667,19 @@ def _apply_playback_transition(previous, event, context, *, adjacent=True):
         return event
     if not previous:
         return event
+    if event.get("denied"):
+        return previous
     wanted = "media" if event["kind"] == "shutdown" else "cancelled"
     if previous["kind"] == wanted and previous.get("np"):
         target = event["np"]
         if target and target.get("det") in {"a", "an"}:
-            if target["tokens"][-1].casefold() == previous["np"]["tokens"][-1].casefold():
-                return {"kind": "unresolved"}
-            return previous
+            source = [word.casefold() for word in previous["np"]["tokens"]]
+            if target["tokens"][-1].casefold() != source[-1]:
+                return previous
+            if (event.get("location") in _DEVICE_ROOMS and _DEVICE_ROOMS.intersection(source[:-1])
+                    and event["location"] not in source[:-1]):
+                return previous
+            return {"kind": "unresolved"}
         if target is None:
             matches = adjacent
         else:
@@ -4710,9 +4731,9 @@ def _mentions_competing_device(sentence, source_np, context):
 
 def _clause_has_live_override(clause, full_context):
     """True when a human-subject clause explicitly interrupts or overrides playback with live speech."""
-    if _is_inanimate_clause_subject(clause, full_context):
-        return False
-    return _has_unnegated_pattern(clause, _GENUINE_LIVE_OVERRIDE_RE)
+    return _get_live_override_actor(clause, full_context) is not None
+
+
 _CONJUNCT_ADVERB = (
     r"(?:also|then|still|even|soon|later|now|again|just|only|"
     r"immediately|quickly|quietly|softly|loudly|repeatedly)"
@@ -6148,8 +6169,9 @@ def _evaluate_clause_quote_source(clause, full_context, *, allow_elliptic_ordina
                         allow_elliptic_ordinal=tail_elliptic,
                     )
             return None
-        if (_clause_cancels_playback(tail_core, allow_elliptic=tail_elliptic)
-                or _clause_has_live_override(tail_core, full_context)):
+        if _LIVE_TAKEOVER_RE.match(tail_core) and _clause_has_live_override(work, full_context):
+            return None
+        if _clause_cancels_playback(tail_core, allow_elliptic=tail_elliptic):
             return None
         if sub.group("conj").casefold() == "and" and not _SUBJECT_NEGATION_RE.search(head_part):
             subj_prefix = _extract_subject_and_modal(head_part, full_context)
@@ -6260,6 +6282,32 @@ _PERSONAL_ACTION_OBJECT_RE = re.compile(
 )
 
 
+def _is_only_other_participant(prior, subject, subject_form):
+    """Resolve an implicit recipient only inside a bounded two-person introduction."""
+    people = set()
+    unique_actor = None
+    last = None
+    for _, sentence, question in prior:
+        unique = _UNIQUE_PERSON_RE.fullmatch(sentence)
+        action = unique or _PRONOUN_ANTECEDENT_RE.fullmatch(sentence)
+        if not action or question:
+            return False
+        if not unique and action["place"] and _matches_noun_set(action["place"], _HUMAN_ROLE_NOUNS):
+            return False
+        person = action["subject"].casefold()
+        if person in _SUBJECT_PRONOUNS:
+            if not last or len(people) != 1 or (unique and person != subject_form):
+                return False
+            person = last
+        elif not _is_valid_proper_name_words(action["subject"].split()):
+            return False
+        people.add(person)
+        if unique and _GENDER_NOUN_PRONOUNS[unique["noun"].casefold()] == subject_form:
+            unique_actor = person
+        last = person
+    return unique_actor is not None and people == {unique_actor} and subject.casefold() != unique_actor
+
+
 def _get_pronoun_links(context):
     """Named people tied to a third-person pronoun, in source order.
 
@@ -6296,6 +6344,19 @@ def _get_pronoun_links(context):
                 continue
             subject = action["subject"]
             continuation = following
+            directed = _PERSONAL_ACTION_OBJECT_RE.fullmatch(following)
+            recipient = directed["object"].casefold() if directed else ""
+            object_form = {"her": "she", "him": "he", "them": "they"}.get(recipient)
+            if object_form and object_form != pronoun:
+                # In a two-person introduction the unique subject leaves the
+                # other participant as the recipient. Extra participants break
+                # that inference. Direct object-referent evidence takes priority.
+                previous = {tuple(word.casefold() for word in words)
+                            for words, form, _ in links if form == object_form}
+                if tuple(subject.casefold().split()) in previous:
+                    continue
+                if not previous and _is_only_other_participant(sentences[:i], subject, pronoun):
+                    pronoun, continuation = object_form, None
         words = subject.split()
         core = words[1:] if words[0].casefold() in _DISPLAYED_DETERMINERS else words
         role, name = _split_appositive_role_name(core)
@@ -6324,12 +6385,6 @@ def _is_pronoun_for_source(source_np, pronoun, context):
             recipient = action["object"].casefold() if action else ""
             if rivals == {recipient}:
                 own.add(linked)
-            elif len(rivals) == 1 and recipient in {"him", "her", "them"}:
-                object_pronoun = {"him": "he", "her": "she", "them": "they"}[recipient]
-                if object_pronoun != linked:
-                    own.add(object_pronoun)
-                else:
-                    contested = True
             else:
                 contested = True
         else:
@@ -6508,36 +6563,36 @@ def _quote_source_matches_tag(source_np, tag_words, nfc):
 
 def _get_live_override_actor(sentence, full_context):
     """Return the human subject NP of the last live-override clause in `sentence`, if explicit."""
-    clauses = [
-        p.strip()
-        for p in re.split(
-            r",?\s*\b(?:but|however|whereas|yet|while|although|though|even\s+though|and)\b\s*|,\s+\bso\b\s+",
-            sentence, flags=re.I,
-        )
-        if p.strip()
-    ]
-    override_idx = None
-    for i in range(len(clauses) - 1, -1, -1):
-        if _clause_has_live_override(clauses[i], full_context):
-            override_idx = i
-            break
-    if override_idx is None:
+    if not _LIVE_TAKEOVER_RE.search(sentence):
         return None
-    clause = _LEADING_CONJUNCT_ADVERB_RE.sub("", clauses[override_idx])
-    clause = re.sub(r"^(?:instead|then|now|meanwhile|actually|finally)\s*,?\s*", "", clause, flags=re.I).strip()
-    subj_np = None
-    if _has_explicit_clause_subject(clause):
-        subj_np = _extract_clause_subject_np(clause, full_context)
-    elif override_idx > 0:
-        prev_clause = re.sub(
-            r"^(?:instead|then|now|meanwhile|actually|finally)\s*,?\s*",
-            "", _LEADING_CONJUNCT_ADVERB_RE.sub("", clauses[override_idx - 1]), flags=re.I,
-        ).strip()
-        if _has_explicit_clause_subject(prev_clause):
-            subj_np = _extract_clause_subject_np(prev_clause, full_context)
-    if not subj_np or not subj_np["tokens"]:
+    if re.search(r"\b(?:if|unless|whether)\b", sentence, re.I):
         return None
-    return subj_np
+    actor = last_override = None
+    for part in re.split(r",?\s*\b(?:but|however|whereas|yet|while|although|though|and)\b\s*|,\s+so\s+",
+                         sentence, flags=re.I):
+        clause = re.sub(r"^(?:instead|then|now|meanwhile|actually|finally)\s*,?\s+", "", part.strip(), flags=re.I)
+        clause = _LEADING_CONJUNCT_ADVERB_RE.sub("", clause)
+        predicate = clause
+        if _has_explicit_clause_subject(clause):
+            actor = _extract_clause_subject_np(clause, full_context)
+            if not actor:
+                continue
+            words = ([actor["det"]] if actor["det"] else []) + list(actor["tokens"])
+            prefix = " ".join(words)
+            if (not clause.casefold().startswith(prefix.casefold() + " ")
+                    or not _is_positive_mixed_sibling_speaker(
+                        words, full_context, is_physical_vocal_verb=False, has_human_voice_manner=False)):
+                actor = None
+                continue
+            predicate = clause[len(prefix):].strip()
+        if actor and _LIVE_TAKEOVER_RE.match(predicate):
+            last_override = actor
+        # A bare conjunct may share an intention or modal as well as its subject.
+        if (_SUBJECT_MODAL_RE.match(predicate) or _LOCAL_NEG_IN_CLAUSE_RE.search(predicate)
+                or re.search(rf"\b{_MODAL_FUTURE_PAT}\b", predicate, re.I)
+                or (re.search(r"\b(?:to|that)\b", predicate) and not _SPEAKING_STEP.fullmatch(clause))):
+            actor = None
+    return last_override
 
 
 def _evaluate_sentence_quote_source(sentence, full_context, *, is_question=False, prev_sentence=""):
@@ -6796,14 +6851,13 @@ def _get_sibling_source_kind(context, tail):
         if event:
             res = _apply_playback_transition(res, event, nfc, adjacent=adjacent)
             adjacent = adjacent and res["kind"] in {"media", "cancelled"}
-        elif not is_q and _clause_has_live_override(sent, nfc):
+        elif not is_q and (actor := _get_live_override_actor(sent, nfc)):
             # A completed live takeover binds its named actor; the tag is checked
             # against that actor below. A bare pronoun actor stays unbound.
-            actor = _get_live_override_actor(sent, nfc)
             res = None
-            if actor and actor["tokens"][-1].casefold() not in _SUBJECT_PRONOUNS | _TAG_OBJECT_PRONOUNS:
+            if actor["tokens"][-1].casefold() not in _SUBJECT_PRONOUNS | _TAG_OBJECT_PRONOUNS:
                 res = {"kind": "live", "np": actor}
-            elif actor and tail and (tag_words := _extract_mixed_sibling_tag_subject(tail)):
+            elif tail and (tag_words := _extract_mixed_sibling_tag_subject(tail)):
                 if not _quote_source_matches_tag(actor, tag_words, nfc):
                     res = {"kind": "unresolved"}
             adjacent = False
@@ -7697,7 +7751,7 @@ def _has_new_plural_object(clause, active_pair=()):
 
 _UNIQUE_PERSON_RE = re.compile(
     rf"(?P<subject>(?:the )?{_EVIDENCE_WORD_PAT}(?: {_EVIDENCE_WORD_PAT}){{0,4}}?) (?:is|was) the only "
-    rf"(?P<noun>{'|'.join(_GENDER_NOUN_PRONOUNS)})(?: (?:here|there|present|in the room))?", re.I,
+    rf"(?P<noun>{'|'.join(_GENDER_NOUN_PRONOUNS)})(?: (?:here|there|present|awake|in the room))?", re.I,
 )
 
 
@@ -7718,7 +7772,24 @@ def _get_role_naming_subject(owner, previous):
     return owner.removeprefix("“").removesuffix("”")
 
 
-def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None, *, resolved_namings=None):
+def _get_asserted_role_equation(assertion):
+    """Read the two operands of a supported affirmative identity statement."""
+    for pattern in (
+        r"(.+?) (?:was|is) (?:also )?called (.+)",
+        r"(.+?) and (.+?) (?:are|were) one and the same person",
+        r"(.+?),\s*(?:also )?known as (.+?),\s*\w.*",
+        r"(.+?)\s*\(\s*(?:also )?known as (.+?)\s*\)\s*\w.*",
+        r"(.+?) (?:was|is) (?:(?:also|otherwise|now|again) )?known as (.+)",
+        r"(.+?) (?:was|is) (?:(?:also|again|once (?:more|again)) )?(.+)",
+    ):
+        match = re.fullmatch(pattern, assertion)
+        if match:
+            return tuple(term.removeprefix("“").removesuffix("”") for term in match.groups())
+    return ()
+
+
+def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None, *, resolved_namings=None,
+                             possible_owner=False):
     pos_pairs = [(a.casefold(), b.casefold()) for a, b in positive_pairs]
     neg_pairs = [(a.casefold(), b.casefold()) for a, b in (denial_pairs or positive_pairs)]
     equated = False
@@ -7763,38 +7834,42 @@ def _has_role_identity_pairs(statements, positive_pairs, denial_pairs=None, *, r
             r"(?P<owner>.+?) (?:was|is|got|became) (?:(?:now|then|later|afterwards|subsequently|eventually|"
             r"thereafter|by then|by now) )*(?:(?P<additional>also named)|(?:re)?named) (?P<name>.+?)"
             r"(?: instead| thereafter| afterwards| from then on| from now on)?", assertion)
+        equation = () if naming else _get_asserted_role_equation(assertion)
         owners = set()
-        if naming:
+        name = None
+        if naming or equation:
+            if naming:
+                owner, name = naming["owner"], naming["name"]
+            else:
+                owner, name = equation
+                if name.startswith("the ") and not owner.startswith("the "):
+                    owner, name = name, owner
+            subject = _get_role_naming_subject(owner, statements[index - 1] if index else "")
+            name = name.removeprefix("“").removesuffix("”")
             if resolved_namings is None:
-                # Check an alias against the same denial and scope rules as a
-                # reporting tag. Prefix checks reuse already resolved events.
-                subject = _get_role_naming_subject(naming["owner"], statements[index - 1] if index else "")
-                owners = {person for person in name_candidates.get(subject, ())
-                          if _has_role_identity_pairs(statements[:index], [(person, subject)], resolved_namings=namings)}
+                # Only a name needs alias resolution. The explicit role in
+                # "the juror was renamed" already identifies its owner.
+                candidates = name_candidates.get(subject, ()) if subject and not subject.startswith("the ") else ()
+                owners = {person for person in candidates if _has_role_identity_pairs(
+                    statements[:index], [(person, subject)], resolved_namings=namings, possible_owner=True)}
                 if not owners:
                     owners = {subject} if subject else None
                 namings[index] = owners
-                if not foreign and owners and len(owners) == 1:
-                    name = naming["name"].removeprefix("“").removesuffix("”")
+                if not foreign and owners:
                     name_candidates.setdefault(name, set()).update(owners)
             else:
                 owners = namings.get(index)
-            if not foreign and named_owner and not naming["additional"] and (owners is None or named_owner in owners):
+            if naming and not foreign and named_owner and not naming["additional"] and (
+                    owners is None or named_owner in owners and subject in active_pair):
                 equated = just_equated = False
                 named_owner = None
         matched_positive = False
         for first, second in pos_pairs:
             for left, right in ((first, second), (second, first)):
-                qa, qb = _qb(left), _qb(right)
-                if (re.fullmatch(rf"{qa} (?:was|is) (?:(?:also|again|once (?:more|again)) )?{qb}", assertion)
-                        or re.fullmatch(rf"{qa} (?:was|is) (?:(?:also|otherwise|now|again) )?known as {qb}", assertion)
-                        or re.fullmatch(rf"{qa} (?:was|is) also called {qb}", assertion)
-                        or (naming and owners == {left} and re.fullmatch(qb, naming["name"]))
-                        or re.fullmatch(rf"{qa} and {qb} (?:are|were) one and the same person", assertion)
-                        or re.match(rf"^{qa},\s*(?:also )?known as {qb},\s*\w", assertion)
-                        or re.match(rf"^{qa}\s*\(\s*(?:also )?known as {qb}\s*\)\s*\w", assertion)):
+                if (equation == (left, right) or (
+                        owners and left in owners and (possible_owner or len(owners) == 1) and name == right)):
                     equated = not foreign
-                    named_owner = left if naming else None
+                    named_owner = left
                     just_equated = equated
                     active_pair = {first, second}
                     focus = active_pair
