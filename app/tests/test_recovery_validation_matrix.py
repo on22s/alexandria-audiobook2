@@ -1809,11 +1809,11 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual((True, False), (split_records[2]['continues_paragraph_from_previous'],
                                          split_records[2]['continues_paragraph_to_next']))
 
-        # Fresh admission seals terminal_rank_bounded_splits with the 3-chunk layout.
+        # Fresh admission seals contextual_rank_bounded_splits with the 3-chunk layout.
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual('terminal_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('contextual_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1842,7 +1842,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual(0, saved_harness.worker(saved_harness.scheduled[-1][4], _factory(_payloads())))
         self.assertEqual(2, self._checkpoint(saved_harness)['chunks_done'])
 
-        # Start Over on a saved receipt cleanly adopts the 3-chunk terminal_rank_bounded_splits layout.
+        # Start Over on a saved receipt cleanly adopts the 3-chunk contextual_rank_bounded_splits layout.
         threads = []
         start_thread = core.start_claimed_task_thread
 
@@ -1862,7 +1862,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual('terminal_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('contextual_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 
@@ -1873,14 +1873,26 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                 + 'inspected the lanterns by the quay ' * 16 + 'inspected the went home.)')
         api = '/api/generate_script'
         canonical = script.three_pass_run_spec.canonical_spec
-        for plan, cuts in ((worker.TITLE_AWARE_CUT_PLAN, (663,)),
-                           (True, (637, 704))):
-            with self.subTest(plan=plan):
-                bounds = (0, *cuts, len(book))
-                chunks = [book[start:end].strip() for start, end in zip(bounds, bounds[1:])]
+        contraction = book.replace('She checked', 'She’d checked')
+        common_noun = book.replace('promoted Ives', 'promoted the deputy')
+        named_officer = book.replace(
+            'The board promoted Ives to Cmdr. She checked',
+            'The caller identified herself as a Cmdr. He from the harbor district and checked',
+        ).replace('inspected the lanterns by the quay ', '', 1)
+        for label, source, plan, cuts in (
+                ('earlier policy', book, worker.TITLE_AWARE_CUT_PLAN, (663,)),
+                ('saved terminal-rank policy', book, worker.TERMINAL_RANK_CUT_PLAN, (637, 704)),
+                ('saved policy before contraction handling', contraction, worker.TERMINAL_RANK_CUT_PLAN, (663,)),
+                ('pronoun', book, True, (637, 704)),
+                ('contraction', contraction, True, (637, 704)),
+                ('common noun', common_noun, True, (637, 710)),
+                ('named officer', named_officer, True, (663,))):
+            with self.subTest(label=label):
+                bounds = (0, *cuts, len(source))
+                chunks = [source[start:end].strip() for start, end in zip(bounds, bounds[1:])]
                 rows = {text: [{'type': 'NARRATOR', 'text': text}] for text in chunks}
                 h = _Harness({}, config=_config(custom_chunk=len(left), force_segment_llm=True),
-                             source_text=book)
+                             source_text=source)
                 self.addCleanup(h.close)
                 with patch.object(script.three_pass_run_spec, 'canonical_spec',
                                   side_effect=lambda **kw: canonical(**dict(kw, relocate_source_cuts=plan))):
@@ -1893,7 +1905,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                 token = script.get_script_recovery_token(self._checkpoint(h))
                 before = h.snapshot()
                 paste = h.api('post', api + '/inject', {'chunk': 1, 'entries': rows[chunks[0]]})
-                if plan == worker.TITLE_AWARE_CUT_PLAN:
+                if len(cuts) == 1:
                     self.assertEqual([], calls)
                     self.assertEqual(['unresolved_source_cut'], self._checkpoint(h)['failed']['failure_codes'])
                     self.assertEqual(422, paste.status_code)
@@ -1908,7 +1920,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                     self.assertEqual(200, h.api('post', api + '/retry', {}).status_code)
                     self.assertEqual(0, h.worker(h.scheduled[-1][4], _factory(
                         dict(_payloads(), segment_by_source=rows))))
-                    self.assertEqual(book, ' '.join(row['text'] for row in h.rows()))
+                    self.assertEqual(source, ' '.join(row['text'] for row in h.rows()))
                 self.doCleanups()
 
     def test_quote_coverage_uses_source_pieces_before_optional_relocation(self):

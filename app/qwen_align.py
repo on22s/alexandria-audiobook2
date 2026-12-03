@@ -135,7 +135,7 @@ def is_aligner_language_supported(value):
 
 def split_sentences(text, *, accept_ambiguous_starts=False,
                     accept_terminal_abbreviations=True, additional_abbreviations=(),
-                    accept_terminal_ranks=False):
+                    accept_terminal_ranks=False, legacy_terminal_ranks=False):
     """Return sentence ranges as (start, end) over ``text``.
 
     Ranges do not overlap but may not cover whitespace between sentences;
@@ -180,7 +180,8 @@ def split_sentences(text, *, accept_ambiguous_starts=False,
             end += 1
         while end < length and text[end] in CLOSERS:
             end += 1
-        if char == "." and _is_abbreviation(text, index, additional_abbreviations, accept_terminal_ranks) \
+        if char == "." and _is_abbreviation(text, index, additional_abbreviations,
+                                            accept_terminal_ranks, legacy_terminal_ranks) \
                 and not _is_terminal_acronym(text, index, end) \
                 and not (accept_ambiguous_starts
                          and _is_confident_tts_sentence_start(
@@ -236,11 +237,18 @@ _SENTENCE_STARTERS = frozenset((
 
 
 _NEXT_WORD = re.compile(r"\s+([A-Za-z]+)\b")
-# A starter may itself be a surname ("reported to Cmdr. He"). Require
-# a rank complement on the left before allowing the title to end a sentence.
-_RANK_COMPLEMENT = re.compile(
+# Replay the rank rule used by the first terminal-rank receipts.
+_LEGACY_RANK_COMPLEMENT = re.compile(
     r"\b(?:(?i:rank\s+(?:of|was|is)|as\s+a)|"
     r"(?i:promoted)(?:\s+(?:[A-Z][^\W\d_]*|him|her|them|me|us)){0,3}\s+to)\s+\Z")
+# "Identified herself as a Cmdr. He" can name an officer. Use rank
+# statements, service in a rank, or promotion to it as left-side evidence.
+_RANK_COMPLEMENT = re.compile(
+    r"\b(?:(?i:rank\s+(?:of|was|is)|(?:retired|served)\s+as\s+a)|"
+    r"(?i:promoted)(?:(?:\s+(?:[A-Z][^\W\d_]*|him|her|them|me|us)){0,3}"
+    r"|(?i:\s+(?:the|a|an)(?:\s+[^\W\d_]+){1,3}))\s+(?i:to))\s+\Z")
+_RANK_PRONOUNS = frozenset(("I", "He", "She", "It", "We", "They", "You"))
+_RANK_PRONOUN_CONTRACTION = re.compile(r"['’](?:d|ll|m|re|ve)(?=\s)", re.IGNORECASE)
 
 
 def _get_sentence_starter(text, end):
@@ -315,7 +323,8 @@ def _is_terminal_acronym(text, dot_index, end):
     return _get_sentence_starter(text, end) is not None
 
 
-def _is_abbreviation(text, dot_index, additional_abbreviations, accept_terminal_ranks):
+def _is_abbreviation(text, dot_index, additional_abbreviations,
+                     accept_terminal_ranks, legacy_terminal_ranks):
     start = dot_index - 1
     while start >= 0 and (text[start].isalnum() or text[start] in ".-"):
         start -= 1
@@ -330,11 +339,17 @@ def _is_abbreviation(text, dot_index, additional_abbreviations, accept_terminal_
             if dot_index + 1 < len(text) and text[dot_index + 1] in "!?":
                 return False
             starter = _get_sentence_starter(text, dot_index + 1)
-            # A prefix of a compound surname such as He-Chen is insufficient.
-            if starter and (starter.end() == len(text) or text[starter.end()].isspace()):
-                clause_start = text.rfind(".", 0, start + 1) + 1
-                if _RANK_COMPLEMENT.search(text, clause_start, start + 1):
-                    return False
+            if starter:
+                # A compound surname such as He-Chen is not a starter.
+                adjacent = starter.end()
+                separate = adjacent == len(text) or text[adjacent].isspace()
+                contraction = (not legacy_terminal_ranks and starter[1] in _RANK_PRONOUNS
+                               and _RANK_PRONOUN_CONTRACTION.match(text, adjacent))
+                if separate or contraction:
+                    complement = _LEGACY_RANK_COMPLEMENT if legacy_terminal_ranks else _RANK_COMPLEMENT
+                    clause_start = text.rfind(".", 0, start + 1) + 1
+                    if complement.search(text, clause_start, start + 1):
+                        return False
         return True
     if re.fullmatch(r"(?:[A-Za-z]\.)+[A-Za-z]", raw):
         return True

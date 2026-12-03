@@ -50,10 +50,14 @@ class SentenceSplitTests(unittest.TestCase):
                 ("They greeted", "Rowan boarded.", False),
                 ("They reported to", "He before dawn.", False),
                 ("They promoted Ives to", "He-Chen’s former post.", False),
+                ("They promoted Ives to", "He’s former post.", False),
                 ("They promoted Ives to", "She boarded.", True),
                 ("Her rank was", "They boarded.", True),
                 ("They confirmed her rank of", "The crew boarded.", True),
-                ("She retired as a", "He boarded.", True)):
+                ("She retired as a", "He boarded.", True),
+                ("She identified herself as a", "He from the harbor district.", False),
+                ("They promoted Ives to", "She’d boarded.", True),
+                ("They promoted the deputy to", "She boarded.", True)):
             prefix = left + " Cmdr."
             source = prefix + " " + right
             with self.subTest(source=source):

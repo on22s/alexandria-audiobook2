@@ -2114,8 +2114,10 @@ EXECUTION_SPLIT_CUT_PLAN = 'execution_bounded_splits'
 VERIFIED_SPLIT_CUT_PLAN = 'verified_bounded_splits'
 TITLE_AWARE_CUT_PLAN = 'title_aware_bounded_splits'
 TERMINAL_RANK_CUT_PLAN = 'terminal_rank_bounded_splits'
-_SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN,
-                    EXECUTION_SPLIT_CUT_PLAN, VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, TERMINAL_RANK_CUT_PLAN)
+CONTEXTUAL_RANK_CUT_PLAN = 'contextual_rank_bounded_splits'
+_TERMINAL_RANK_CUT_PLANS = (TERMINAL_RANK_CUT_PLAN, CONTEXTUAL_RANK_CUT_PLAN)
+_SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PLAN,
+                    VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_TERMINAL_RANK_CUT_PLANS)
 
 
 def get_source_cut_plan(spec):
@@ -2126,13 +2128,13 @@ def get_source_cut_plan(spec):
 
 
 def is_verified_split_plan(plan):
-    return plan is True or plan in (VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, TERMINAL_RANK_CUT_PLAN)
+    return plan is True or plan in (VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_TERMINAL_RANK_CUT_PLANS)
 
 
 def get_saved_cut_plan(plan):
     if plan == LEGACY_CUT_PLAN:
         return True
-    return TERMINAL_RANK_CUT_PLAN if plan is True else plan
+    return CONTEXTUAL_RANK_CUT_PLAN if plan is True else plan
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):
@@ -2239,7 +2241,8 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
             allow_split=allow_split,
             verify_relocated_seams=is_verified_split_plan(relocate_source_cuts),
             protect_abbreviated_ranks=relocate_source_cuts != VERIFIED_SPLIT_CUT_PLAN,
-            accept_terminal_ranks=get_saved_cut_plan(relocate_source_cuts) == TERMINAL_RANK_CUT_PLAN)
+            accept_terminal_ranks=get_saved_cut_plan(relocate_source_cuts) in _TERMINAL_RANK_CUT_PLANS,
+            legacy_terminal_ranks=relocate_source_cuts == TERMINAL_RANK_CUT_PLAN)
         if not size_to_context or fits_layout(records):
             return records
         if legacy:
