@@ -2543,6 +2543,49 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         for convention in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
             self._check_device_and_role_readings(cases, *convention)
 
+    def test_moved_device_origin_and_pronoun_ownership(self):
+        source = "The next question comes from the gallery loudspeaker."
+        moved = "The crew carried that same loudspeaker from the gallery into the vestibule. "
+        rival = "A second loudspeaker stayed in the gallery. "
+        stopped = "The gallery loudspeaker was muted. "
+        cases = []
+        for prefix, action, allowed in (
+            (moved + rival, "The loudspeaker in the gallery was muted.", False),
+            (moved + rival, "The loudspeaker in the vestibule was muted.", True),
+            (moved + rival, "The loudspeaker in the vestibule crackled, and Iona muted it.", True),
+            (moved + rival, "The loudspeaker in the gallery crackled, and Iona muted it.", False),
+            (stopped + moved + rival, "The loudspeaker in the gallery resumed playing.", True),
+            (stopped + moved + rival, "The loudspeaker in the vestibule resumed playing.", False),
+            (moved + "A second loudspeaker arrived. ", "Iona muted it.", False),
+            (moved + "A second loudspeaker stayed in the vestibule. ",
+             "The loudspeaker in the vestibule hummed, and Iona muted it.", False),
+            (stopped + moved + "A second loudspeaker stayed in the vestibule. ",
+             "The loudspeaker crackled, and Iona restarted it.", False),
+            ("The crew carried that same loudspeaker from the attic into the vestibule. ",
+             "The loudspeaker in the vestibule was muted.", False),
+        ):
+            cases.append((source, prefix + action, "Iona asked.", allowed))
+        for convention in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            self._check_device_and_role_readings(cases, *convention)
+
+    def test_delivery_with_an_independent_or_shared_auxiliary(self):
+        cases = []
+        for predicate, allowed in (
+            ("could turn the latch but did ask", True),
+            ("could turn the latch but did not ask", False),
+            ("had not turned the latch and had asked", True),
+            ("had not turned the latch and asked", False),
+            ("could turn the latch but have asked", False),
+            ("had not turned the latch and Rhea had asked", True),
+            ("could turn the latch or ask", False),
+            ("will have asked", False),
+        ):
+            scene = f"Mara interrupted the usher. Rhea {predicate} the next question aloud."
+            for actor in ("Rhea", "Mara"):
+                cases.append(("The next question was replayed.", scene, actor + " asked.", allowed and actor == "Rhea"))
+        for convention in (("‘", "’", "'", "'"), ("'", "'", "‘", "’")):
+            self._check_device_and_role_readings(cases, *convention)
+
     def test_shared_subject_delivery_scopes_its_own_auxiliary(self):
         cases = []
         for binding in ("The next question was replayed.", "The next question comes from the gallery radio."):
