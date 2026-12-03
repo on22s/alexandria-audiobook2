@@ -2048,13 +2048,18 @@ def _get_title_action_tail(text, start, quote_ranges):
     return "".join(parts)
 
 
-def get_risky_destination_cut(left, right, *, legacy_spelling=False, attached_punctuation=True):
+# Clause punctuation that can follow a clipped surname. Sealed plans pass the
+# narrower set their planner used, so their layouts replay unchanged.
+SEAM_PUNCTUATION = ".,;:!?"
+
+
+def get_risky_destination_cut(left, right, *, legacy_spelling=False, punctuation=SEAM_PUNCTUATION):
     """Return the phrase at a cut worth avoiding when the layout is still free."""
     tail = _DESTINATION_TAIL.search(left)
     if not tail:
         return None
     pattern = r"([^\W\d_]+)" if legacy_spelling else r"([^\s.]+)"
-    ending = r"([.,;])" if attached_punctuation else r"(\.)"
+    ending = "([" + re.escape(punctuation) + "])"
     opener = re.match(pattern + ending + r"(?=\s|$)", right)
     if not opener:
         return None
@@ -2149,20 +2154,36 @@ def _has_attested_title(text, title, surname):
     return False
 
 
-def is_attested_destination_cut(left, right, *, attached_punctuation=True):
-    cut = get_risky_destination_cut(left, right, attached_punctuation=attached_punctuation)
-    return bool(cut and (cut[0] in _PATH_CONDITIONS or _has_attested_title(left, *cut)))
+def is_attested_destination_cut(left, right, *, punctuation=SEAM_PUNCTUATION, evidence=None):
+    """`evidence` returns the earlier text to search when it extends past `left`."""
+    cut = get_risky_destination_cut(left, right, punctuation=punctuation)
+    return bool(cut and (cut[0] in _PATH_CONDITIONS
+                         or _has_attested_title(evidence() if evidence else left, *cut)))
+
+
+def _get_paragraph_text(records, index):
+    """Join the chunks of this record's paragraph up to and including it."""
+    start = index
+    while (start and records[start].get('continues_paragraph_from_previous') is True
+           and records[start - 1].get('continues_paragraph_to_next') is True):
+        start -= 1
+    return " ".join(record['text'] for record in records[start:index + 1])
 
 
 def get_admitted_segment_cut(records, index, *, quoted_must_be_spoken,
                              unquoted_must_be_narrator):
-    """Refuse a strongly evidenced clipped destination in the same paragraph."""
+    """Refuse a strongly evidenced clipped destination in the same paragraph.
+
+    The name can be attested anywhere earlier in that paragraph, so the
+    verdict does not depend on which chunk the planner put the evidence in.
+    """
     if not (quoted_must_be_spoken or unquoted_must_be_narrator) or index + 1 >= len(records):
         return None
     current, following = records[index:index + 2]
     if (current.get('continues_paragraph_to_next') is True
             and following.get('continues_paragraph_from_previous') is True):
-        if is_attested_destination_cut(current['text'], following['text']):
+        if is_attested_destination_cut(current['text'], following['text'],
+                                       evidence=lambda: _get_paragraph_text(records, index)):
             return {"code": "unresolved_source_cut",
                     "message": "The next chunk continues this destination. "
                                "Start a new run with a chunk size that keeps the phrase together."}

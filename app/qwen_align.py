@@ -261,11 +261,35 @@ _RANK_PRONOUN_CONTRACTION = re.compile(r"['’](?:d|ll|m|re|ve)(?=\s)", re.IGNOR
 
 # A personal pronoun can also be the officer's surname. Require a predicate
 # after it, looking past a comma-delimited aside but never across a sentence.
-_RANK_PREDICATE = re.compile(
+# Replays the first clause-rank receipts (clause_rank_bounded_splits).
+_RANK_PREDICATE_V1 = re.compile(
     r"(?:,[^,;.!?\n]+,)?\s+(?:[a-z]+ly\s+)?"
     r"(?:[a-z]+ed|(?!(?:across|towards|besides|versus)\b)[a-z]+s|"
     r"am|are|was|were|have|had|do|did|will|would|can|could|shall|should|may|might|must|"
     r"went|came|left|ran|saw|said|took|stood|sat|wrote|spoke|slept|felt|kept|read|knew)\b")
+# The current rule also needs the clause to be independent: "thanks to" and
+# words like "towards" are not verbs, common irregular past forms are, and
+# "He’s" is a clause only when "is" or "has" can be read ("He’s now checking"),
+# never as a possessive ("He’s deputy").
+_RANK_ADVERB = (r"(?:[a-z]+ly|now|then|still|also|always|never|just|soon|often|already|once|"
+                r"later|again|even|only|not)")
+_RANK_IRREGULAR_PAST = (
+    "went|came|left|ran|saw|said|took|stood|sat|wrote|spoke|slept|felt|kept|read|knew|"
+    "set|put|cut|let|hit|shut|bet|cast|cost|hurt|quit|spread|began|became|bent|bit|bled|blew|"
+    "bore|broke|brought|built|burnt|bought|caught|chose|clung|crept|dealt|dug|drew|drank|drove|"
+    "ate|fell|fed|fought|found|fled|flung|flew|forgot|forgave|froze|got|gave|grew|hung|heard|hid|"
+    "held|knelt|laid|led|leapt|lent|lay|lit|lost|made|meant|met|paid|rode|rang|rose|sought|sold|"
+    "sent|shook|shone|shot|sang|sank|slid|spent|spun|sprang|stole|stuck|struck|strode|swore|"
+    "swept|swam|swung|taught|tore|told|thought|threw|understood|woke|wore|wept|won|wound")
+_RANK_NON_VERB_S = (r"(?:across|towards|besides|versus|afterwards|upwards|downwards|backwards|"
+                    r"forwards|onwards|sideways|always|perhaps|whereas|unless|alongside|regardless)\b")
+_RANK_PREDICATE = re.compile(
+    rf"(?:,[^,;.!?\n]+,)?\s+(?:{_RANK_ADVERB}\s+)?"
+    rf"(?:[a-z]+ed|(?!thanks\s+to\b|{_RANK_NON_VERB_S})[a-z]+s|"
+    r"am|are|was|were|have|had|do|did|will|would|can|could|shall|should|may|might|must|"
+    rf"{_RANK_IRREGULAR_PAST})\b")
+_RANK_IS_CONTRACTION = re.compile(
+    rf"['’]s\s+(?:{_RANK_ADVERB}\s+)?(?:[a-z]+ing|been|got|gone|a|an|the|not|never)\b")
 
 
 def _get_sentence_starter(text, end):
@@ -361,10 +385,15 @@ def _is_abbreviation(text, dot_index, additional_abbreviations, rank_boundary_po
                 separate = adjacent == len(text) or text[adjacent].isspace()
                 contraction = (rank_boundary_policy != "legacy" and starter[1] in _RANK_PRONOUNS
                                and _RANK_PRONOUN_CONTRACTION.match(text, adjacent))
-                if rank_boundary_policy == "clause" and starter[1] in _RANK_PRONOUNS:
-                    separate = _RANK_PREDICATE.match(text, adjacent) is not None
+                clause_rule = rank_boundary_policy in ("clause", "clause_v1")
+                if clause_rule and starter[1] in _RANK_PRONOUNS:
+                    if rank_boundary_policy == "clause_v1":
+                        separate = _RANK_PREDICATE_V1.match(text, adjacent) is not None
+                    else:
+                        separate = _RANK_PREDICATE.match(text, adjacent) is not None
+                        contraction = contraction or _RANK_IS_CONTRACTION.match(text, adjacent)
                 if separate or contraction:
-                    complement = _RANK_COMPLEMENTS["appointment" if rank_boundary_policy == "clause"
+                    complement = _RANK_COMPLEMENTS["appointment" if clause_rule
                                                    else rank_boundary_policy]
                     clause_start = text.rfind(".", 0, start + 1) + 1
                     if complement.search(text, clause_start, start + 1):

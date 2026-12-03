@@ -1087,11 +1087,13 @@ class AdmittedSegmentCutTests(unittest.TestCase):
     CUTS = (('stopped. The badge read the Rev. Green. They dashed past the Rev.', ' Green.'),
             ('stopped. The badge read the Rev. Green. They dashed past the Rev.', ' Green, who had stayed.'),
             ('stopped. The badge read the Rev. Green. They dashed past the Rev.', ' Green; she had stayed.'),
+            ('stopped. The badge read the Rev. Green. They dashed past the Rev.', ' Green: she had stayed.'),
             ('ran across the flooded.', ' road.'),
             ('ran through the blocked.', ' tunnel.'))
     CLEAN_BOUNDARIES = (
         ('stopped. Rev. Green-Cruz walked home. They dashed past the Rev.', ' Green, who stayed.'),
         ('stopped. Rev. Green-Cruz walked home. They dashed past the Rev.', ' Green; she stayed.'),
+        ('stopped. Rev. Green-Cruz walked home. They dashed past the Rev.', ' Green: she stayed.'),
         ('dashed past the Rev.', ' Nora waited by the gate.'),
         ('walked up to the Rev.', ' Omar turned.'),
         ('ran across the landing.', ' damn.'),
@@ -1859,11 +1861,11 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual((True, False), (split_records[2]['continues_paragraph_from_previous'],
                                          split_records[2]['continues_paragraph_to_next']))
 
-        # Fresh admission seals clause_rank_bounded_splits with the 3-chunk layout.
+        # Fresh admission seals predicate_rank_bounded_splits with the 3-chunk layout.
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual('clause_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('predicate_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1892,7 +1894,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual(0, saved_harness.worker(saved_harness.scheduled[-1][4], _factory(_payloads())))
         self.assertEqual(2, self._checkpoint(saved_harness)['chunks_done'])
 
-        # Start Over on a saved receipt cleanly adopts the 3-chunk clause_rank_bounded_splits layout.
+        # Start Over on a saved receipt cleanly adopts the 3-chunk predicate_rank_bounded_splits layout.
         threads = []
         start_thread = core.start_claimed_task_thread
 
@@ -1912,7 +1914,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual('clause_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('predicate_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 
@@ -2424,6 +2426,347 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         response, _ = self._paste(harness, source)
         self.assertEqual(409, response.status_code, response.text)
         self.assertEqual(before, harness.snapshot())
+
+
+class ReviewRegressionTests(unittest.TestCase):
+    """Paired controls for the #2621 review: seams, rank clauses and batch binding."""
+
+    PLAQUE = 'The copper plate read Rev. {}.'
+    LEAD = ('Nell passed ' + ' and '.join(f'the old railing at beam {i}' for i in range(19))
+            + ' and hurried past the Rev.')
+
+    def _records(self, book, size):
+        return split_into_chunk_records(book, size)
+
+    def _cut(self, records, index):
+        from pass_quality import get_admitted_segment_cut
+        return get_admitted_segment_cut(records, index, quoted_must_be_spoken=True,
+                                        unquoted_must_be_narrator=True)
+
+    def test_title_evidence_anywhere_earlier_in_the_paragraph_protects_the_seam(self):
+        for evidence, joiner, ending, refused in (
+                (self.PLAQUE.format('Cade'), ' ', ', who had brought the records.', True),
+                (self.PLAQUE.format('Cade'), ' ', ': the only witness.', True),
+                (self.PLAQUE.format('Cade-Fox'), ' ', ', who had brought the records.', False),
+                ('The copper plate read Rev. Cade-Fox. The brass plate read Rev. Cade.', ' ',
+                 ', who had brought the records.', True),
+                ('The copper plate read Rev. Cade-Fox. The brass plate read Rev. Cadell.', ' ',
+                 ', who had brought the records.', False),
+                ('The imaginary plaque showed Rev. Cade in fine lettering.', ' ',
+                 ', who had brought the records.', False),
+                # A different paragraph is outside the same-paragraph rule.
+                (self.PLAQUE.format('Cade'), '\n\n', ', who had brought the records.', False)):
+            with self.subTest(evidence=evidence, joiner=joiner, ending=ending):
+                book = evidence + joiner + self.LEAD + ' Cade' + ending
+                records = self._records(book, len(self.LEAD))
+                self.assertEqual([evidence, self.LEAD], [r['text'] for r in records[:2]])
+                self.assertIsNone(self._cut(records, 0))
+                self.assertEqual(refused, bool(self._cut(records, 1)))
+
+    def test_clause_punctuation_after_an_attested_surname_is_a_cut(self):
+        left = self.PLAQUE.format('Cade') + ' ' + self.LEAD
+        for name, ending, refused in (('Cade', ': the only witness.', True),
+                                      ('Cade', '! The records were gone.', True),
+                                      ('Cade', '? Nobody had seen them.', True),
+                                      ('Cade', ', who had stayed.', True),
+                                      ('Cade-Fox', ': the only witness.', False),
+                                      ('Cadell', '! The records were gone.', False)):
+            with self.subTest(name=name, ending=ending):
+                records = self._records(left + ' ' + name + ending, len(left))
+                self.assertEqual(left, records[0]['text'])
+                self.assertEqual(refused, bool(self._cut(records, 0)))
+
+    def test_saved_recovery_refuses_a_seam_attested_by_an_earlier_chunk(self):
+        for name, refused in (('Cade', True), ('Cade-Fox', False)):
+            with self.subTest(name=name):
+                book = self.PLAQUE.format(name) + ' ' + self.LEAD + ' Cade, who had brought the records.'
+                harness = _Harness({}, config=_config(custom_chunk=len(self.LEAD), force_segment_llm=True),
+                                   source_text=book)
+                self.addCleanup(harness.close)
+                records = self._records(book, len(self.LEAD))
+                chunks = [record['text'] for record in records]
+                self.assertEqual(3, len(chunks))
+                canonical = script.three_pass_run_spec.canonical_spec
+                with patch.object(script.three_pass_run_spec, 'canonical_spec',
+                                  side_effect=lambda **kw: canonical(**dict(kw, relocate_source_cuts=False))):
+                    command, _, _, receipt = harness.admit()
+                self.assertEqual(worker.get_segment_chunk_digests(records), receipt['spec']['chunk_digests'])
+                # Issue the failure an older worker saved at the second chunk.
+                segment = worker.segment_chunk_adaptively
+                with (patch.object(worker, 'get_admitted_segment_cut', return_value=None),
+                      patch.object(worker, 'segment_chunk_adaptively', side_effect=lambda *a, **k: (
+                          [] if a[2] == self.LEAD else segment(*a, **k)))):
+                    self.assertEqual(1, harness.worker(command, _factory(_payloads())))
+                checkpoint = worker.load_generation_delta_checkpoint(harness.artifact_paths()['checkpoint'])
+                self.assertEqual(('segment_failed', 1), (checkpoint['stage'], checkpoint['chunks_done']))
+                token = script.get_script_recovery_token(checkpoint)
+                before = harness.snapshot()
+                paste = harness.api('post', '/api/generate_script/inject',
+                                    {'chunk': 2, 'entries': [{'type': 'NARRATOR', 'text': self.LEAD}]})
+                if refused:
+                    self.assertEqual(422, paste.status_code, paste.text)
+                    for route in ('/api/generate_script/retry', '/api/generate_script'):
+                        self.assertEqual(409, harness.api('post', route, {}).status_code)
+                    self.assertEqual(1, len(harness.scheduled))
+                    self.assertEqual(before, harness.snapshot())
+                    self.assertEqual(token, script.get_script_recovery_token(
+                        worker.load_generation_delta_checkpoint(harness.artifact_paths()['checkpoint'])))
+                else:
+                    self.assertEqual(200, paste.status_code, paste.text)
+                    self.assertEqual(200, harness.api('post', '/api/generate_script/retry', {}).status_code)
+                    rows = {text: [{'type': 'NARRATOR', 'text': text}] for text in chunks}
+                    self.assertEqual(0, harness.worker(harness.scheduled[-1][4], _factory(
+                        dict(_payloads(), segment_by_source=rows))))
+                    self.assertEqual(book, ' '.join(row['text'] for row in harness.rows()))
+                self.doCleanups()
+
+    def test_fresh_rank_plan_needs_an_independent_clause_and_replays_sealed_plans(self):
+        left = ('The slate bore the name Rev. Sloane. '
+                + ''.join(f'The dockhands tallied sealed parcel {i} before the bell. ' for i in range(10))
+                + 'Nell hurried past the Rev.')
+        padding = ''.join(f' and tallied crate {i} under the loading awning' for i in range(11))
+        params = worker.LLMGenParams(context_length=32768, hard_max_tokens=4096, segmentation='llm')
+        rank_split, kept = [586, 671], [613]
+        for clause, extra, clause_v1, current in (
+                ('He thanks to his naval record, and checked', '', rank_split, kept),
+                ('He aboard the cutter and checked', '', kept, kept),
+                ('He’s deputy checked', '', kept, kept),
+                ('He closed', ' before dawn', rank_split, rank_split),
+                ('He set', ' before dawn', kept, rank_split),
+                ('He’s now checking', ' before dawn', kept, rank_split)):
+            book = (left + ' Sloane. (The panel appointed a reserve officer as a Cmdr. ' + clause
+                    + ' the register' + padding + extra + '.)')
+            with self.subTest(clause=clause):
+                for plan, expected in ((worker.CLAUSE_RANK_CUT_PLAN, clause_v1), (True, current)):
+                    records = worker.get_segment_chunk_records(book, len(left), params,
+                                                               relocate_source_cuts=plan)
+                    ends, cursor = [], 0
+                    for record in records:
+                        cursor = book.index(record['text'], cursor) + len(record['text'])
+                        ends.append(cursor)
+                    self.assertEqual(expected, ends[:-1], plan)
+        self.assertEqual(worker.PREDICATE_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
+        self.assertEqual(worker.CLAUSE_RANK_CUT_PLAN,
+                         worker.get_source_cut_plan({'relocate_source_cuts': worker.CLAUSE_RANK_CUT_PLAN}))
+
+    def test_batch_config_digest_binds_generation_inputs_but_not_review_or_credentials(self):
+        config = _config(failover=True)
+        config['llm']['api_key'] = 'SYNTHETIC-PRIMARY-KEY'
+        config['llm_remote']['api_key'] = 'SYNTHETIC-FAILOVER-KEY'
+        base = worker.get_batch_config_digest(config)
+
+        def changed(edit):
+            updated = copy.deepcopy(config)
+            edit(updated)
+            return worker.get_batch_config_digest(updated)
+
+        for label, edit in (
+                ('review batch size', lambda c: c['generation'].update(review_batch_size=35)),
+                ('review prompt', lambda c: c.setdefault('prompts', {}).update(review_system_prompt='Check.')),
+                ('persona prompt', lambda c: c.setdefault('prompts', {}).update(persona_system_prompt='Voice.')),
+                ('primary key', lambda c: c['llm'].update(api_key='SYNTHETIC-ROTATED')),
+                ('failover key', lambda c: c['llm_remote'].update(api_key='SYNTHETIC-ROTATED')),
+                ('tts', lambda c: c.update(tts={'url': 'http://example.invalid/'}))):
+            with self.subTest(unchanged=label):
+                self.assertEqual(base, changed(edit))
+        for label, edit in (
+                ('chunk size', lambda c: c['generation'].update(three_pass_chunk_size=850)),
+                ('pass 3 prompt', lambda c: c.setdefault('prompts', {}).update(
+                    pass3_preset='custom', pass3_prompt_presets=[
+                        {'name': 'custom', 'system_prompt': 'Other.', 'user_prompt': '{batch}'}])),
+                ('cast prompt', lambda c: c.setdefault('prompts', {}).update(cast_preset='other')),
+                ('cast tokens', lambda c: c['generation'].update(cast_list_max_tokens=512)),
+                ('output limit', lambda c: c['llm'].update(max_output_tokens=1024)),
+                ('model', lambda c: c['llm'].update(model_name='other-model')),
+                ('endpoint', lambda c: c['llm'].update(base_url='http://localhost:9/v1')),
+                ('provider header', lambda c: c['llm'].update(provider_headers={'X-Route': 'b'})),
+                ('failover off', lambda c: c.update(llm_failover=False)),
+                ('failover model', lambda c: c['llm_remote'].update(model_name='other-failover'))):
+            with self.subTest(changed=label):
+                self.assertNotEqual(base, changed(edit))
+
+    def _dispatch(self, case):
+        """Run one batch job; `case` edits the config inside the child launch."""
+        config = _config(failover=True)
+        config['llm']['api_key'] = 'SYNTHETIC-PRIMARY-KEY'
+        config['generation']['cast_list_max_tokens'] = 256
+        harness = _Harness({}, config=config)
+        self.addCleanup(harness.close)
+        output = harness.root / 'replacement.json'
+        prior = b'[{"speaker":"NARRATOR","text":"Prior publication"}]'
+        if case.get('replace'):
+            output.write_bytes(prior)
+        loaded = script.load_app_config(str(harness.root / 'config.json'))
+        job = dict(index=0, filename='book.txt', input_path=str(harness.source), output_path=str(output),
+                   safe_stem=output.stem, strip_front_matter=True, dispatch_context=32768,
+                   dispatch_config_sha256=worker.get_batch_config_digest(loaded),
+                   collision_policy='replace' if case.get('replace') else 'cancel',
+                   build_cast_list=bool(case.get('cast')))
+        state = dict(workers=1, tasks=[{}], logs=[])
+        seen = {'generation': [], 'cast_models': [], 'directories': []}
+        updated = copy.deepcopy(loaded)
+        case.get('edit', lambda c: None)(updated)
+
+        def cast_run(command):
+            def create(**kwargs):
+                seen['cast_models'].append(kwargs['model'])
+                return SimpleNamespace(choices=[SimpleNamespace(finish_reason='stop', message=SimpleNamespace(
+                    content='[{"name":"Nell","aliases":[]}]'))], usage=None)
+            transport = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+            import cast_list
+            import llm_provider
+            import utils
+            with (patch.object(utils, 'get_runtime_data_dir', return_value=str(harness.root)),
+                  patch.object(llm_provider, 'make_run_client', return_value=transport)):
+                return cast_list.main(command[3:])
+
+        def launch(command, *args, **kwargs):
+            atomic_json_write(updated, harness.root / 'config.json')
+            if command[2].endswith('cast_list.py'):
+                seen['directories'].append(Path(command[3]).parent)
+                return cast_run(command), None
+            seen['directories'].append(Path(command[command.index('--batch-source-snapshot') + 1]).parent)
+            return harness.worker(command, _factory(_payloads(), calls=seen['generation'])), None
+
+        temp_root = harness.root / 'temp-root'
+        temp_root.mkdir()
+        if case.get('alias'):
+            alias = harness.root / 'temp-alias'
+            alias.symlink_to(temp_root, target_is_directory=True)
+            temp_root = alias
+        with (patch.object(script, '_stream_subprocess_to_logs', side_effect=launch),
+              patch.object(tempfile, 'tempdir', str(temp_root))):
+            try:
+                script._run_batch_script_job(job, state, None, 1)
+            except ValueError:
+                pass
+        self.assertTrue(seen['directories'])
+        self.assertFalse(any(directory.exists() for directory in seen['directories']))
+        casts = [json.loads(path.read_bytes()) for path in (harness.root / 'cast_lists').glob('*.json')] \
+            if (harness.root / 'cast_lists').is_dir() else []
+        return dict(status=state['tasks'][0]['status'], output=output, prior=prior, seen=seen,
+                    backups=sorted(harness.root.glob('replacement.json.bak-*')), casts=casts, logs=state['logs'])
+
+    def test_batch_cast_discovery_runs_only_with_the_admitted_settings(self):
+        stable = self._dispatch({'cast': True})
+        self.assertEqual('done', stable['status'])
+        self.assertEqual(['matrix-primary'], stable['seen']['cast_models'])
+        self.assertEqual(['matrix-primary'], [cast['provenance']['model'] for cast in stable['casts']])
+        self.assertEqual(['attribute', 'instruct'], stable['seen']['generation'])
+        unrelated = self._dispatch({'cast': True, 'edit': lambda c: c['generation'].update(review_batch_size=35)})
+        self.assertEqual('done', unrelated['status'])
+        for label, edit in (('model', lambda c: c['llm'].update(model_name='unadmitted-cast-model')),
+                            ('cast prompt budget', lambda c: c['generation'].update(cast_list_max_tokens=512))):
+            with self.subTest(changed=label):
+                drift = self._dispatch({'cast': True, 'edit': edit})
+                self.assertEqual('failed', drift['status'])
+                self.assertEqual([], drift['seen']['cast_models'])
+                self.assertEqual([], drift['casts'])
+                self.assertEqual([], drift['seen']['generation'])
+                self.assertFalse(drift['output'].exists())
+
+    def test_batch_private_source_works_under_an_aliased_temp_root(self):
+        for alias in (False, True):
+            with self.subTest(alias=alias):
+                result = self._dispatch({'alias': alias})
+                self.assertEqual('done', result['status'])
+                self.assertEqual(['attribute', 'instruct'], result['seen']['generation'])
+
+    def test_batch_replace_backs_up_only_an_admitted_replacement(self):
+        replaced = self._dispatch({'replace': True})
+        self.assertEqual('done', replaced['status'])
+        self.assertEqual(1, len(replaced['backups']))
+        self.assertEqual(replaced['prior'], replaced['backups'][0].read_bytes())
+        self.assertNotEqual(replaced['prior'], replaced['output'].read_bytes())
+        refused = self._dispatch({'replace': True, 'edit': lambda c: c['llm'].update(max_output_tokens=1024)})
+        self.assertEqual('failed', refused['status'])
+        self.assertEqual([], refused['seen']['generation'])
+        self.assertEqual([], refused['backups'])
+        self.assertEqual(refused['prior'], refused['output'].read_bytes())
+
+    def test_batch_sizing_uses_the_selected_pass_two_and_three_prompts(self):
+        presets = {
+            'default': {},
+            'small pass 3': {'prompts': {'pass3_preset': 'p3', 'pass3_prompt_presets': [
+                {'name': 'p3', 'system_prompt': 'Choose the delivery. ' * 400, 'user_prompt': 'JSON. {batch}'}]}},
+            'large pass 3': {'prompts': {'pass3_preset': 'p3', 'pass3_prompt_presets': [
+                {'name': 'p3', 'system_prompt': 'Choose the delivery. ' * 1000, 'user_prompt': 'JSON. {batch}'}]}},
+            'large inactive pass 3': {'prompts': {'pass3_preset': 'default', 'pass3_prompt_presets': [
+                {'name': 'p3', 'system_prompt': 'Choose the delivery. ' * 1000, 'user_prompt': 'JSON. {batch}'}]}},
+            'large pass 2': {'prompts': {'attribution_preset': 'p2'}, 'prompt_presets': [
+                {'name': 'p2', 'variant': 'default', 'system_prompt': 'Name each speaker. ' * 1000,
+                 'user_prompt': 'Roster: {roster}\nLines: {batch}'}]},
+        }
+        worst = {}
+        for label, extra in presets.items():
+            with self.subTest(preset=label):
+                config = _config(context=32768)
+                config['llm']['max_input_tokens'] = 5000
+                config.update(copy.deepcopy(extra))
+                harness = _Harness({}, config=config)
+                self.addCleanup(harness.close)
+                harness.states['batch_script'] = {'running': False, 'logs': [], 'cancel': False}
+                calls = []
+                request = {'tasks': [{'filename': 'book.txt'}]}
+                with (patch.object(script, 'UPLOADS_DIR', str(harness.root)),
+                      patch.object(script, 'SCRIPTS_DIR', str(harness.root)),
+                      patch.object(core, 'RUN_HISTORY_DIR', str(harness.root / 'runs')),
+                      patch.object(script, '_init_task_log', return_value=str(harness.root / 'batch.log')),
+                      patch.object(script, 'ensure_ideal_settings', return_value=(False, {}, 'fixture')),
+                      patch.object(script, 'get_planned_request_context',
+                                   return_value={'known': True, 'context': 32768, 'parallel': 1}),
+                      patch.object(script, 'schedule_claimed_background_task') as schedule,
+                      patch.object(script, '_stream_subprocess_to_logs', side_effect=lambda command, *a, **k: (
+                          harness.worker(command, _factory(_payloads(), calls=calls)), []))):
+                    preview = harness.api('post', '/api/generate_script/batch/preflight', request)
+                    start = harness.api('post', '/api/generate_script/batch/start', request)
+                    if label.startswith('large') and 'inactive' not in label:
+                        self.assertEqual((400, 400), (preview.status_code, start.status_code), preview.text)
+                        self.assertFalse(schedule.called)
+                    else:
+                        self.assertEqual((200, 200), (preview.status_code, start.status_code), preview.text)
+                        worst[label] = preview.json()['books'][0]['worst_predicted_tokens']
+                        _, _, callback, *args = schedule.call_args.args
+                        callback(*args)
+                        self.assertEqual('done', harness.states['batch_script']['tasks'][0]['status'])
+                self.assertEqual([] if label.startswith('large') and 'inactive' not in label
+                                 else ['attribute', 'instruct'], calls)
+                self.doCleanups()
+        self.assertGreater(worst['small pass 3'], worst['default'])
+        self.assertEqual(worst['large inactive pass 3'], worst['default'])
+
+    def test_cli_execution_refuses_a_later_sealed_cut_before_provider_calls(self):
+        left = self.PLAQUE.format('Cade') + ' ' + self.LEAD.replace('Nell passed', 'Nell then passed')
+        prefix = 'The blacksmith counted the closing bells before locking the door.\n\n'
+        for surname, refused in (('Cade', True), ('Cade-Fox', False)):
+            with self.subTest(surname=surname):
+                piece = left.replace('Rev. Cade.', f'Rev. {surname}.')
+                book = prefix + piece + ' Cade, who had brought the records.'
+                harness = _Harness({}, config=_config(custom_chunk=len(piece), force_segment_llm=True),
+                                   source_text=book)
+                self.addCleanup(harness.close)
+                output = harness.root / 'cli-output.json'
+                command = script.build_generate_script_command(str(harness.source), output_path=str(output))
+                params = worker.get_three_pass_run_params(
+                    harness.config, {'context_length': 32768},
+                    generation_settings=script.get_script_sizing_settings(harness.config))
+                records = worker.get_segment_chunk_records(book, len(piece), params, relocate_source_cuts=True)
+                chunks = [record['text'] for record in records]
+                self.assertEqual(3, len(chunks))
+                rows = {text: [{'type': 'NARRATOR', 'text': text}] for text in chunks}
+                for argv in (command + ['--preflight'], command):
+                    calls = []
+                    code = harness.worker(argv, _factory(dict(_payloads(), segment_by_source=rows), calls=calls))
+                    if refused:
+                        self.assertEqual((1, []), (code, calls))
+                        self.assertFalse(Path(three_pass_checkpoint_path(str(output))).exists())
+                    else:
+                        self.assertEqual(0, code)
+                if refused:
+                    self.assertFalse(output.exists())
+                else:
+                    self.assertEqual(chunks, [row['text'] for row in json.loads(output.read_bytes())])
+                self.doCleanups()
 
 
 if __name__ == '__main__':

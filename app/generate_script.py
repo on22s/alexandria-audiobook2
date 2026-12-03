@@ -761,12 +761,14 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
             else:
                 out.append((unit, False, unit_start))
         if relocate_source_cuts:
-            from pass_quality import DOTTED_TITLE_PREFIXES, get_risky_destination_cut, is_attested_destination_cut
+            from pass_quality import (DOTTED_TITLE_PREFIXES, SEAM_PUNCTUATION,
+                                      get_risky_destination_cut, is_attested_destination_cut)
             from qwen_align import split_sentences
-            # Replay the original period-only seam decisions for sealed plans.
-            attached = rank_boundary_policy == "clause" and not legacy_spelling
-            risky_cut = partial(get_risky_destination_cut, attached_punctuation=attached)
-            attested_cut = partial(is_attested_destination_cut, attached_punctuation=attached)
+            # Replay each sealed plan's own seam punctuation; older plans used periods only.
+            punctuation = "." if legacy_spelling else {
+                "clause_v1": ".,;", "clause": SEAM_PUNCTUATION}.get(rank_boundary_policy, ".")
+            risky_cut = partial(get_risky_destination_cut, punctuation=punctuation)
+            attested_cut = partial(is_attested_destination_cut, punctuation=punctuation)
             # The two unflagged pieces still carry their original whitespace.
             # Keep every chunk outside the relocated pair intact.
             def prior_text(index):

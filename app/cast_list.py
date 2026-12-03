@@ -329,6 +329,7 @@ def main(argv=None):
                              "Excludes roster/instructions")
     parser.add_argument("--source-name", help="Original upload basename for discovery provenance")
     parser.add_argument("--source-sha256", help="Refuse if the selected source identity changed")
+    parser.add_argument("--batch-config-sha256", help=argparse.SUPPRESS)
     parser.add_argument("--strip-front-matter", action=argparse.BooleanOptionalAction,
                         default=True)
     args = parser.parse_args(argv)
@@ -354,6 +355,13 @@ def main(argv=None):
     app_dir = os.path.dirname(os.path.abspath(__file__))
     root = os.path.dirname(app_dir)
     config = load_app_config(get_app_config_path(get_runtime_data_dir(root), root, app_dir))
+    if args.batch_config_sha256 is not None:
+        from three_pass_generate import get_batch_config_digest
+        # Batch discovery runs with the settings that sized the book, or not at all.
+        if get_batch_config_digest(config) != args.batch_config_sha256:
+            print("Error: Batch generation settings changed after sizing. Run preflight again. "
+                  "Nothing was saved.")
+            return 1
     llm = get_active_llm_config(config)
     manual = llm.get("transport") == "manual"
     try:

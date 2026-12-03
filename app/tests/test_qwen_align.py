@@ -65,7 +65,19 @@ class SentenceSplitTests(unittest.TestCase):
                 ("They appointed a local officer as a", "He’s former post.", False),
                 ("They appointed a local officer as a", "He, the new clerk, from the port.", False),
                 ("They commissioned the deputy as a", "She, by then tired, checked the hoist.", True),
-                ("They commissioned the deputy as a", "He leaves at dawn.", True)):
+                ("They commissioned the deputy as a", "He leaves at dawn.", True),
+                # An independent clause, not just a word ending in s (#2621 review).
+                ("They appointed a local officer as a", "He thanks to his record, and checked.", False),
+                ("They appointed a local officer as a", "He thanks the harbor master.", True),
+                ("They appointed a local officer as a", "He, thanks to his record, checked.", True),
+                ("They appointed a local officer as a", "He towards the cutter and checked.", False),
+                ("They appointed a local officer as a", "He afterwards checked.", False),
+                ("They appointed a local officer as a", "He set the course.", True),
+                ("They appointed a local officer as a", "He always checked the hoist.", True),
+                ("They appointed a local officer as a", "He’s now checking the hoist.", True),
+                ("They appointed a local officer as a", "He’s been checking the hoist.", True),
+                ("They appointed a local officer as a", "He’s a sworn officer.", True),
+                ("They appointed a local officer as a", "He’s deputy checked the hoist.", False)):
             prefix = left + " Cmdr."
             source = prefix + " " + right
             with self.subTest(source=source):
@@ -75,6 +87,21 @@ class SentenceSplitTests(unittest.TestCase):
                 self.assertEqual([(0, len(source))], qa.split_sentences(
                     source, additional_abbreviations=("cmdr",)))
                 self.assertIn((0, len(prefix)), qa.split_sentences(source))
+
+    def test_first_clause_rank_receipts_replay_their_original_rule(self):
+        # clause_rank_bounded_splits receipts were sealed with this rule. The
+        # current one differs on exactly these sentences.
+        for right, terminal in (("He thanks to his record, and checked.", True),
+                                ("He set the course.", False),
+                                ("He’s now checking the hoist.", False),
+                                ("He leaves at dawn.", True),
+                                ("He from the port.", False)):
+            prefix = "They appointed a local officer as a Cmdr."
+            source = prefix + " " + right
+            with self.subTest(source=source):
+                ends = [end for _, end in qa.split_sentences(
+                    source, additional_abbreviations=("cmdr",), rank_boundary_policy="clause_v1")]
+                self.assertEqual(terminal, len(prefix) in ends)
 
     def test_dotted_acronym_starters_bound_total_sliced_characters(self):
         class CountedText(str):

@@ -42,6 +42,14 @@ def safe_endpoint(url):
                                                  if fingerprint else '')).geturl()
 
 
+def get_safe_llm_profile(profile):
+    """The profile fields a receipt binds; credentials stay out."""
+    safe = {key: value for key, value in (profile or {}).items() if key in _SAFE_LLM_KEYS}
+    if 'base_url' in safe:
+        safe['base_url'] = safe_endpoint(safe['base_url'])
+    return safe
+
+
 def get_provider_request_digest(primary, secondary):
     """Bind the SDK's request policy without persisting header or body values."""
     from llm_provider import get_provider_extra_body, get_provider_headers
@@ -100,10 +108,7 @@ def canonical_spec(*, prepared_text, model_name, chunk_size, params, options,
     param_fields = {key: value for key, value in vars(resolved_params).items()
                     if isinstance(value, (str, int, float, bool, type(None), list, dict))
                     and not _is_secret_key(key)}
-    safe_profile = {key: value for key, value in (llm_profile or {}).items()
-                    if key in _SAFE_LLM_KEYS}
-    if 'base_url' in safe_profile:
-        safe_profile['base_url'] = safe_endpoint(safe_profile['base_url'])
+    safe_profile = get_safe_llm_profile(llm_profile)
     spec = redact_secrets({
         'model_name': model_name or '', 'chunk_size': chunk_size,
         'params': param_fields, 'options': dict(options or {}),

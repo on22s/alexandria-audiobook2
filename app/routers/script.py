@@ -96,7 +96,6 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   read_source_text,
                                   get_three_pass_run_params,
                                   resolve_three_pass_generation_settings,
-                                  resolve_three_pass_prompt,
                                   three_pass_checkpoint_path,
                                   three_pass_fingerprint,
                                   three_pass_manifest_path,
@@ -207,7 +206,7 @@ from core import (
 from review_script import (get_review_batching, get_review_entry_windows,
                            get_validated_context_setting, CONTEXT_MODE_CHARS, CONTEXT_MODE_ENTRIES,
                            DEFAULT_CONTEXT_ENTRIES)
-from utils import atomic_json_write, backup_file_with_timestamp, safe_load_json, secure_filename
+from utils import atomic_json_write, safe_load_json, secure_filename
 
 
 logger = logging.getLogger("AlexandriaUI")
@@ -6719,12 +6718,19 @@ def get_batch_script_sizing_identity(text, settings, context_windows, context_le
 
 
 def get_script_sizing_settings(config):
-    """Include the worker's selected Pass 1 prompt in request and cut budgets."""
+    """Size every pass with the prompts the worker selects from this config."""
+    from three_pass_generate import resolve_attribute_prompt
     settings = resolve_three_pass_generation_settings(config)
-    system, user = resolve_three_pass_prompt(config, 'pass1')
-    if system or user:
-        settings = {**settings, 'segment_system_prompt': system, 'segment_user_prompt_template': user}
-    return settings
+    # The worker's own resolver picks Pass 1 and Pass 3 (preset or delivery prompt).
+    params = get_three_pass_run_params(config, {}, generation_settings=settings)
+    prompts = {field: getattr(params, field) for field in (
+        'segment_system_prompt', 'segment_user_prompt_template',
+        'instruct_system_prompt', 'instruct_user_prompt_template')}
+    variant, texts = resolve_attribute_prompt(config)
+    return {**settings, **{field: value for field, value in prompts.items() if value},
+            'attribute_prompt_variant': variant,
+            **({'attribute_prompt_texts': texts} if texts else {}),
+            **({'speaker_traits': True} if is_speaker_traits_prompt(texts) else {})}
 
 
 def get_cast_sizing_settings(settings, cast_path, cast_settings=None):
@@ -7012,7 +7018,10 @@ def ensure_batch_dispatch_sizing(job, state, directory):
 def ensure_batch_dispatch_source(job, state):
     """Give the child a private copy of the very bytes sized for this output."""
     from script_selection_binding import _read_source_snapshot
-    with tempfile.TemporaryDirectory(prefix="batch-source-") as directory:
+    with tempfile.TemporaryDirectory(prefix="batch-source-") as created:
+        # The temp root can be a user's alias. Hand the child the real path of
+        # the directory created here, which its plain-path checks accept.
+        directory = os.path.realpath(created)
         expected, cast, config_digest = ensure_batch_dispatch_sizing(job, state, directory)
         digest, raw = _read_source_snapshot(job["input_path"], include_bytes=True)
         if digest != expected:
@@ -7045,7 +7054,7 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
             source, get_cast_list_path_for_digest(digest, DATA_DIR),
             job.get("cast_list_settings") or resolve_cast_build_settings(),
             job.get("strip_front_matter", True))
-        cast_command.extend(["--source-name", job["filename"]])
+        cast_command.extend(["--source-name", job["filename"], "--batch-config-sha256", config_digest])
         cast_rc, _ = _stream_subprocess_to_logs(
             cast_command, BASE_DIR, state, log_prefix=f"[{index + 1}] ",
             log_file=log_path, env=env)
@@ -7065,9 +7074,6 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
         if cast is None:
             raise ValueError("Cast discovery completed without a saved cast list.")
         require_unchanged_source(job["input_path"], digest)
-    if job.get("backup_output"):
-        backup = backup_file_with_timestamp(job["output_path"])
-        state["logs"].append(f"[{index + 1}] Backed up existing script as '{os.path.basename(backup)}'.")
     command = build_generate_script_command(
         job["input_path"], output_path=job["output_path"],
         strip_front_matter=job.get("strip_front_matter", True),
@@ -7078,6 +7084,10 @@ def _run_batch_script_from_snapshot(job, state, log_path, env, source, digest, c
     )
     command.extend(["--batch-source-snapshot", source, digest,
                     "--batch-config-sha256", config_digest])
+    if job.get("backup_output"):
+        # The child backs up the saved script only when it publishes the
+        # replacement, so a refused or failed run leaves no extra copy.
+        command.append("--batch-backup-output")
     rc, _ = _stream_subprocess_to_logs(
         command, BASE_DIR, state, log_prefix=f"[{index + 1}] ",
         log_file=log_path, env=env)

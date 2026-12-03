@@ -70,7 +70,7 @@ from review_script import normalize_text
 from config_settings import load_app_config, get_generation_config
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_effective_max_tokens, get_failover_llm_config, TokenBudgetError)
-from utils import (get_runtime_data_dir, get_app_config_path,
+from utils import (backup_file_with_timestamp, get_runtime_data_dir, get_app_config_path,
                    atomic_json_write, safe_load_json, is_nonverbal_text, file_lock)
 
 BATCH_SIZE = 25
@@ -153,13 +153,29 @@ def resolve_hard_max_tokens(configured_max_tokens):
     return max(LLMGenParams.hard_max_tokens, int(configured_max_tokens))
 
 
+# Saved settings that only Review and Personas read; they cannot change a script.
+_NON_GENERATION_SETTING_PREFIXES = ("review_", "persona_")
+
+
 def get_batch_config_digest(config):
-    """Bind the generation inputs without copying provider credentials to disk."""
-    from three_pass_run_spec import spec_digest
+    """Bind generation and cast inputs the way a run receipt binds its provider.
+
+    Credentials stay out, as in a receipt: a rotated key reaches the same
+    endpoint and model. Review and persona settings stay out as well.
+    """
+    from three_pass_run_spec import get_provider_request_digest, get_safe_llm_profile, spec_digest
+
+    def generation_only(section):
+        return {key: value for key, value in (section or {}).items()
+                if not str(key).startswith(_NON_GENERATION_SETTING_PREFIXES)}
+
+    profile, failover = get_active_llm_config(config), get_failover_llm_config(config)
     return spec_digest({
-        "profile": get_active_llm_config(config), "failover": get_failover_llm_config(config),
-        **{key: config.get(key) for key in
-           ("llm_mode", "llm_remote_ssh", "generation", "prompts", "prompt_presets")},
+        "profile": get_safe_llm_profile(profile), "failover": get_safe_llm_profile(failover),
+        "provider_request": get_provider_request_digest(profile, failover),
+        "generation": generation_only(config.get("generation")),
+        "prompts": generation_only(config.get("prompts")),
+        **{key: config.get(key) for key in ("llm_mode", "llm_remote_ssh", "prompt_presets")},
     })
 
 
@@ -2127,11 +2143,13 @@ TERMINAL_RANK_CUT_PLAN = 'terminal_rank_bounded_splits'
 CONTEXTUAL_RANK_CUT_PLAN = 'contextual_rank_bounded_splits'
 APPOINTMENT_RANK_CUT_PLAN = 'appointment_rank_bounded_splits'
 CLAUSE_RANK_CUT_PLAN = 'clause_rank_bounded_splits'
+PREDICATE_RANK_CUT_PLAN = 'predicate_rank_bounded_splits'
 _RANK_BOUNDARY_POLICIES = {
     TERMINAL_RANK_CUT_PLAN: 'legacy',
     CONTEXTUAL_RANK_CUT_PLAN: 'contextual',
     APPOINTMENT_RANK_CUT_PLAN: 'appointment',
-    CLAUSE_RANK_CUT_PLAN: 'clause',
+    CLAUSE_RANK_CUT_PLAN: 'clause_v1',
+    PREDICATE_RANK_CUT_PLAN: 'clause',
 }
 _SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PLAN,
                     VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_RANK_BOUNDARY_POLICIES)
@@ -2151,7 +2169,7 @@ def is_verified_split_plan(plan):
 def get_saved_cut_plan(plan):
     if plan == LEGACY_CUT_PLAN:
         return True
-    return CLAUSE_RANK_CUT_PLAN if plan is True else plan
+    return PREDICATE_RANK_CUT_PLAN if plan is True else plan
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):
@@ -2317,6 +2335,10 @@ def get_quote_coverage_refusal(coverage, name):
     return None
 
 
+class SourceCutError(ValueError):
+    """A sealed chunk boundary splits an attested name; the run must start over."""
+
+
 def get_three_pass_planning_entries(source_text, settings, params, *, interrupted_checkpoint=None,
                                     check_source_cuts=False):
     """Predict entries once using the execution quote-boundary policy."""
@@ -2326,7 +2348,7 @@ def get_three_pass_planning_entries(source_text, settings, params, *, interrupte
     if interrupted_checkpoint is not None:
         cut = get_interrupted_checkpoint_cut(records, interrupted_checkpoint, vars(params))
         if cut:
-            raise ValueError(cut['message'])
+            raise SourceCutError(cut['message'])
     chunks = [record["text"] for record in records]
     predicted_entries = []
     unresolved_chunks = []
@@ -2338,7 +2360,7 @@ def get_three_pass_planning_entries(source_text, settings, params, *, interrupte
                 records, index, quoted_must_be_spoken=params.quoted_must_be_spoken,
                 unquoted_must_be_narrator=params.unquoted_must_be_narrator)
             if cut:
-                raise ValueError(cut['message'])
+                raise SourceCutError(cut['message'])
         analysis = analyze_outer_quote_regions(
             chunk, initial_depth=quote_depth,
             allow_open_end=index < len(chunks) - 1)
@@ -4725,6 +4747,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     parser.add_argument("--relocate-source-cuts", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--batch-source-snapshot", nargs=2, metavar=("PATH", "SHA256"), help=argparse.SUPPRESS)
     parser.add_argument("--batch-config-sha256", help=argparse.SUPPRESS)
+    parser.add_argument("--batch-backup-output", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--active-book-token", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--active-source-sha256", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--active-run-id", default=None, help=argparse.SUPPRESS)
@@ -4827,6 +4850,8 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         parser.error('Active generation identity requires both digests and the active output')
     if args.batch_config_sha256 is not None and not args.batch_source_snapshot:
         parser.error("A batch configuration digest requires a batch source snapshot")
+    if args.batch_backup_output and not args.batch_source_snapshot:
+        parser.error("A batch output backup requires a batch source snapshot")
     if args.batch_source_snapshot and (not args.output or args.active_book_token or args.preflight):
         parser.error('A batch source snapshot requires a saved generation output')
     if args.output and not args.batch_source_snapshot and admitted_receipt is None:
@@ -5099,10 +5124,18 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         if refusal:
             raise SystemExit(refusal)
     try:
-        planned_calls = get_three_pass_planned_calls(book, planning_settings, params,
-                                                     check_source_cuts=args.preflight)
+        # An explicit output (CLI or batch) refuses a sealed bad cut anywhere
+        # in the source before any provider call, as its preview does. App runs
+        # keep the in-loop refusal, which saves the checkpoint recovery reads.
+        planned_calls = get_three_pass_planned_calls(
+            book, planning_settings, params,
+            check_source_cuts=args.preflight or (admitted_receipt is None
+                                                 and args.active_book_token is None))
     except ValueError as error:
         if not args.preflight:
+            if isinstance(error, SourceCutError):
+                print(f"Error: {error}")
+                sys.exit(1)
             raise
         atomic_json_write({"status": "failed", "samples": [], "error": str(error)},
                           output_path + ".preflight_manifest.json", allow_nonatomic_fallback=False)
@@ -5204,6 +5237,9 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                                  complete_manifest=True,
                                  before_replace=require_source_unchanged)
     else:
+        if args.batch_backup_output and os.path.exists(output_path):
+            backup = backup_file_with_timestamp(output_path)
+            print(f"Backed up existing script as '{os.path.basename(backup)}'.")
         # script_bytes above is the exact byte sequence the manifest is bound
         # to. Pin the text writer's newline so a native-CRLF platform cannot
         # emit different bytes than the digest that was validated.

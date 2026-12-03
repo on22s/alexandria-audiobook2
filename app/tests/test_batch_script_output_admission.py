@@ -35,7 +35,12 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
 
     @staticmethod
     def generate(command,*args,**kwargs):
-        Path(command[command.index('--output')+1]).write_text('[{"text":"generated"}]')
+        output=Path(command[command.index('--output')+1])
+        # The child backs up a replaced script right before it publishes.
+        if '--batch-backup-output' in command and output.exists():
+            from utils import backup_file_with_timestamp
+            backup_file_with_timestamp(str(output))
+        output.write_text('[{"text":"generated"}]')
         return 0,[]
 
     def test_cancel_rechecks_save_between_planning_and_worker_start(self):
