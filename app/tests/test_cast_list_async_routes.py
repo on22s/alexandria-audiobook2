@@ -232,7 +232,10 @@ class CastListAsyncRoutesTests(unittest.IsolatedAsyncioTestCase):
         save_cast_list(str(self.cast_path), [{'name': 'ALICE', 'aliases': ['THE PILOT']}])
         second = script.get_cast_sizing_settings(settings, self.cast_path)
         self.assertNotEqual(first['cast']['sha256'], second['cast']['sha256'])
-        self.assertEqual({}, script.get_cast_sizing_settings({}, self.cast_path))
+        ordinary = script.get_cast_sizing_settings({}, self.cast_path)
+        self.assertNotIn('cast_aliases', ordinary)
+        self.assertEqual(['ALICE'], ordinary['cast']['names'])
+        self.assertEqual(second['cast']['sha256'], ordinary['cast']['sha256'])
 
     async def test_batch_runs_cast_before_generation_and_keeps_failure_cancel_fences(self):
         source = str(self.root / 'book.txt')

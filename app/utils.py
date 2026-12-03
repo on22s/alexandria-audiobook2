@@ -682,7 +682,15 @@ def get_timestamped_backup_path(path):
 def backup_file_with_timestamp(path):
     """Copy ``path`` to a collision-resistant timestamped sibling backup."""
     backup = get_timestamped_backup_path(path)
-    shutil.copy2(path, backup)
+    # A short write must never expose a timestamped backup with partial bytes.
+    with tempfile.TemporaryDirectory(prefix=".backup-", dir=os.path.dirname(backup) or ".") as stage:
+        staged = os.path.join(stage, "copy")
+        with open(path, "rb") as source, open(staged, "wb") as target:
+            shutil.copyfileobj(source, target)
+            target.flush()
+            os.fsync(target.fileno())
+        shutil.copystat(path, staged)
+        os.replace(staged, backup)
     return backup
 
 

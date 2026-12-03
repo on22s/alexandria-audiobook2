@@ -256,6 +256,10 @@ _RANK_COMPLEMENTS = {
         _RANK_COMPLEMENT_PREFIX
         + rf"|(?i:commissioned|appointed){_RANK_APPOINTEE}\s+(?i:as\s+a))\s+\Z"),
 }
+# An appointment can also name a bare plural group ("appointed reserve
+# officers as a Cmdr."). Retain the narrower complement for sealed plans.
+_PLURAL_RANK_APPOINTMENT = re.compile(
+    r"\b(?i:appointed|commissioned)\s+(?:[a-z]+\s+){0,2}[a-z]+s\s+(?i:as\s+a)\s+\Z")
 _RANK_PRONOUNS = frozenset(("I", "He", "She", "It", "We", "They", "You"))
 _RANK_PRONOUN_CONTRACTION = re.compile(r"['’](?:d|ll|m|re|ve)(?=\s)", re.IGNORECASE)
 
@@ -290,6 +294,15 @@ _RANK_PREDICATE = re.compile(
     rf"{_RANK_IRREGULAR_PAST})\b")
 _RANK_IS_CONTRACTION = re.compile(
     rf"['’]s\s+(?:{_RANK_ADVERB}\s+)?(?:[a-z]+ing|been|got|gone|a|an|the|not|never)\b")
+
+
+# A participle can modify a possessed noun ("He’s missing adjutant").
+# A determiner introducing its object, an oblique complement, or the end of
+# the clause supports a progressive reading without guessing from -ing alone.
+_RANK_PROGRESSIVE_COMPLEMENT = re.compile(
+    r"(?=\s*(?:[.,;:!?)]|$)|\s+(?:a|an|the|my|your|his|her|its|our|their|this|that|"
+    r"these|those|me|him|us|them|at|in|on|by|to|for|from|with|through|over|under|before|after)\b"
+    r"|\s+[a-z]+s(?=\s*(?:[.!?)]|$)))")
 
 
 def _get_sentence_starter(text, end):
@@ -364,6 +377,10 @@ def _is_terminal_acronym(text, dot_index, end):
     return _get_sentence_starter(text, end) is not None
 
 
+def is_rank_name_join(text, dot_index, ranks):
+    return _is_abbreviation(text, dot_index, ranks, "rank_name")
+
+
 def _is_abbreviation(text, dot_index, additional_abbreviations, rank_boundary_policy):
     start = dot_index - 1
     while start >= 0 and (text[start].isalnum() or text[start] in ".-"):
@@ -385,18 +402,27 @@ def _is_abbreviation(text, dot_index, additional_abbreviations, rank_boundary_po
                 separate = adjacent == len(text) or text[adjacent].isspace()
                 contraction = (rank_boundary_policy != "legacy" and starter[1] in _RANK_PRONOUNS
                                and _RANK_PRONOUN_CONTRACTION.match(text, adjacent))
-                clause_rule = rank_boundary_policy in ("clause", "clause_v1")
+                clause_rule = rank_boundary_policy in ("clause", "clause_v1", "rank_name")
                 if clause_rule and starter[1] in _RANK_PRONOUNS:
                     if rank_boundary_policy == "clause_v1":
                         separate = _RANK_PREDICATE_V1.match(text, adjacent) is not None
                     else:
-                        separate = _RANK_PREDICATE.match(text, adjacent) is not None
-                        contraction = contraction or _RANK_IS_CONTRACTION.match(text, adjacent)
+                        predicate = _RANK_PREDICATE.match(text, adjacent)
+                        separate = predicate is not None
+                        is_clause = _RANK_IS_CONTRACTION.match(text, adjacent)
+                        if rank_boundary_policy == "rank_name":
+                            if separate and predicate[0].split()[-1] == "as":
+                                separate = False
+                            if is_clause and is_clause[0].endswith("ing"):
+                                is_clause = _RANK_PROGRESSIVE_COMPLEMENT.match(text, is_clause.end())
+                        contraction = contraction or is_clause
                 if separate or contraction:
                     complement = _RANK_COMPLEMENTS["appointment" if clause_rule
                                                    else rank_boundary_policy]
                     clause_start = text.rfind(".", 0, start + 1) + 1
-                    if complement.search(text, clause_start, start + 1):
+                    if (complement.search(text, clause_start, start + 1)
+                            or (rank_boundary_policy == "rank_name"
+                                and _PLURAL_RANK_APPOINTMENT.search(text, clause_start, start + 1))):
                         return False
         return True
     if re.fullmatch(r"(?:[A-Za-z]\.)+[A-Za-z]", raw):

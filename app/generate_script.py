@@ -661,6 +661,8 @@ def _safe_cut_points(piece, convention=None, weak_dash=None):
 
 
 _RELOCATION_RANKS = ("cmdr",)
+_RANK_AND_NAME = re.compile(
+    rf"\b(?:{'|'.join(_RELOCATION_RANKS)})\.(?=\s+([^\W\d_][\w'’‐‑-]*))", re.I)
 _RELOCATION_TAIL = r"[a-z]{3,}[.!?]"
 _RELOCATION_END = re.compile(_RELOCATION_TAIL + "$")
 # Preserve the planner's existing sentence-tail filter except for an explicit
@@ -692,7 +694,7 @@ def _get_relocation_sentence_ends(text, additional_abbreviations, *, rank_bounda
 def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False, fits_relocated_chunk=None,
                              legacy_spelling=False, fits_relocated_pair=None,
                              fits_relocated_group=None, allow_split=True, verify_relocated_seams=True,
-                             protect_abbreviated_ranks=True, rank_boundary_policy="clause"):
+                             protect_abbreviated_ranks=True, rank_boundary_policy="rank_name"):
     """Split text with explicit oversized-paragraph continuation metadata.
 
     A paragraph longer than `max_size` is cut only at a newline or a sentence
@@ -725,15 +727,34 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
                 record["cut_inside_quote"] = True
             records.append(record)
 
-    def split_long_piece(piece):
+    def get_rank_start(spans, offset):
+        previous = bisect_left(spans, (offset,)) - 1
+        if previous >= 0 and offset < spans[previous][1]:
+            return spans[previous][0]
+        return None
+
+    def split_long_piece(piece, protected, offset):
         pieces = []
-        remaining = piece.strip()
+        remaining = piece.lstrip()
+        offset += len(piece) - len(remaining)
+        remaining = remaining.rstrip()
         while len(remaining) > max_size:
             cut = remaining.rfind(" ", 0, max_size + 1)
             if cut <= 0:
                 cut = max_size
+            rank_start = get_rank_start(protected, offset + cut)
+            if rank_start is not None:
+                # Retreat to a word boundary before the title. If it starts
+                # this piece, the configured size cannot hold the name.
+                cut = rank_start - offset
+                while cut and not remaining[cut - 1].isspace():
+                    cut -= 1
+                if not cut:
+                    raise ValueError("The chunk size is too small to keep an abbreviated rank and name together.")
             pieces.append(remaining[:cut].strip())
-            remaining = remaining[cut:].strip()
+            tail = remaining[cut:].lstrip()
+            offset += len(remaining) - len(tail)
+            remaining = tail
         if remaining:
             pieces.append(remaining)
         return pieces
@@ -744,6 +765,19 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
         """-> [(piece, cut_inside_quote)] for an oversized paragraph."""
         nonlocal relocation_ends
         cuts = _safe_cut_points(para, convention, weak_dash)
+        # Preserve a rejected rank/name seam through sentence packing and
+        # through the bounded whitespace fallback for an overlong sentence.
+        protected = []
+        if relocate_source_cuts and verify_relocated_seams and rank_boundary_policy == "rank_name":
+            from qwen_align import is_rank_name_join
+            for match in _RANK_AND_NAME.finditer(para):
+                if is_rank_name_join(para, match.end() - 1, _RELOCATION_RANKS):
+                    start = match.start()
+                    if protected and protected[-1][1] > start:
+                        start = protected.pop()[0]
+                    protected.append((start, match.end(1)))
+            if protected:
+                cuts = [offset for offset in cuts if get_rank_start(protected, offset) is None]
         out: list[tuple[str, bool, int]] = []
         start = 0
         for end in [*cuts, len(para)]:
@@ -752,7 +786,7 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
             if not unit.strip():
                 continue
             if len(unit.strip()) > max_size:
-                for piece in split_long_piece(unit):
+                for piece in split_long_piece(unit, protected, unit_start):
                     out.append((piece, True, unit_start))
                 continue
             if out and len(out[-1][0]) + len(unit) <= max_size:
@@ -766,7 +800,7 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
             from qwen_align import split_sentences
             # Replay each sealed plan's own seam punctuation; older plans used periods only.
             punctuation = "." if legacy_spelling else {
-                "clause_v1": ".,;", "clause": SEAM_PUNCTUATION}.get(rank_boundary_policy, ".")
+                "clause_v1": ".,;", "clause": ".,;:!?", "rank_name": SEAM_PUNCTUATION}.get(rank_boundary_policy, ".")
             risky_cut = partial(get_risky_destination_cut, punctuation=punctuation)
             attested_cut = partial(is_attested_destination_cut, punctuation=punctuation)
             # The two unflagged pieces still carry their original whitespace.
@@ -804,6 +838,10 @@ def split_into_chunk_records(text, max_size=3000, *, relocate_source_cuts=False,
                 cut = (None if flagged or next_flagged
                        or para[start:right_start + len(right)] != left + right
                        else risky_cut(left, right.lstrip(), legacy_spelling=legacy_spelling))
+                if (cut and rank_boundary_policy == "rank_name"
+                        and not get_risky_destination_cut(left, right.lstrip(), punctuation=".,;:!?")
+                        and not attested_cut(left, right.lstrip(), evidence=lambda: para[:right_start])):
+                    cut = None
                 if not cut:
                     i += 1
                     continue

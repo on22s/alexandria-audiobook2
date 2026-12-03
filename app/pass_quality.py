@@ -2050,7 +2050,7 @@ def _get_title_action_tail(text, start, quote_ranges):
 
 # Clause punctuation that can follow a clipped surname. Sealed plans pass the
 # narrower set their planner used, so their layouts replay unchanged.
-SEAM_PUNCTUATION = ".,;:!?"
+SEAM_PUNCTUATION = ".,;:!?—…"
 
 
 def get_risky_destination_cut(left, right, *, legacy_spelling=False, punctuation=SEAM_PUNCTUATION):
@@ -2059,8 +2059,13 @@ def get_risky_destination_cut(left, right, *, legacy_spelling=False, punctuation
     if not tail:
         return None
     pattern = r"([^\W\d_]+)" if legacy_spelling else r"([^\s.]+)"
-    ending = "([" + re.escape(punctuation) + "])"
-    opener = re.match(pattern + ending + r"(?=\s|$)", right)
+    ending = rf"([{re.escape(punctuation)}])(?=\s|$)"
+    attached = "".join(mark for mark in "—…" if mark in punctuation)
+    if attached and not legacy_spelling:
+        # A dash or ellipsis can touch the following word.
+        pattern = rf"([^\s.{attached}]+)"
+        ending = rf"([{attached}]|[{re.escape(punctuation)}](?=\s|$))"
+    opener = re.match(pattern + ending, right)
     if not opener:
         return None
     word = opener[1]
@@ -2161,17 +2166,51 @@ def is_attested_destination_cut(left, right, *, punctuation=SEAM_PUNCTUATION, ev
                          or _has_attested_title(evidence() if evidence else left, *cut)))
 
 
-def _get_paragraph_text(records, index):
-    """Join the chunks of this record's paragraph up to and including it."""
-    start = index
-    while (start and records[start].get('continues_paragraph_from_previous') is True
-           and records[start - 1].get('continues_paragraph_to_next') is True):
-        start -= 1
-    return " ".join(record['text'] for record in records[start:index + 1])
+# Every affirmative title reading needs a narrative marking/assignment or a
+# sentence-initial title. Removing the terminal anchors also finds frames
+# completed partway through a paragraph. A hit only requests the exact check.
+_TITLE_FRAME_STARTS = tuple(re.compile(frame.pattern.removesuffix("$"), frame.flags)
+                           for frame in (_EXPLICIT_NAME, _PRINTED_LABEL, _PRINTED_POST, _QUOTED_ASSIGNMENT))
+_TITLE_AT_STATEMENT_START = re.compile(
+    _STATEMENT_START + r"(?:" + "|".join(sorted(DOTTED_TITLE_PREFIXES | {"rev"})) + r")\.", re.I)
+
+
+class ParagraphCutEvidence:
+    """Reuse the current paragraph across sequential saved-cut checks."""
+    def __init__(self, records):
+        self.records = records
+        self.start = 0
+        self.ends = []
+        self.text = ""
+
+    def read_through(self, index):
+        if not self.start <= index < self.start + len(self.ends):
+            start = end = index
+            while start and self._continues(start - 1):
+                start -= 1
+            while self._continues(end):
+                end += 1
+            parts = [record["text"] for record in self.records[start:end + 1]]
+            text = " ".join(parts)
+            paragraph = unicodedata.normalize("NFC", text)
+            self.start = start
+            self.ends = []
+            size = -1
+            for part in parts:
+                size += len(part) + 1
+                self.ends.append(size)
+            self.text = (text if _TITLE_AT_STATEMENT_START.search(paragraph)
+                         or any(frame.search(paragraph) for frame in _TITLE_FRAME_STARTS) else "")
+        return self.text[:self.ends[index - self.start]]
+
+    def _continues(self, index):
+        return (index + 1 < len(self.records)
+                and self.records[index].get('continues_paragraph_to_next') is True
+                and self.records[index + 1].get('continues_paragraph_from_previous') is True)
 
 
 def get_admitted_segment_cut(records, index, *, quoted_must_be_spoken,
-                             unquoted_must_be_narrator):
+                             unquoted_must_be_narrator, paragraph_evidence=None):
     """Refuse a strongly evidenced clipped destination in the same paragraph.
 
     The name can be attested anywhere earlier in that paragraph, so the
@@ -2182,8 +2221,8 @@ def get_admitted_segment_cut(records, index, *, quoted_must_be_spoken,
     current, following = records[index:index + 2]
     if (current.get('continues_paragraph_to_next') is True
             and following.get('continues_paragraph_from_previous') is True):
-        if is_attested_destination_cut(current['text'], following['text'],
-                                       evidence=lambda: _get_paragraph_text(records, index)):
+        reader = paragraph_evidence or ParagraphCutEvidence(records)
+        if is_attested_destination_cut(current['text'], following['text'], evidence=lambda: reader.read_through(index)):
             return {"code": "unresolved_source_cut",
                     "message": "The next chunk continues this destination. "
                                "Start a new run with a chunk size that keeps the phrase together."}
@@ -2211,12 +2250,14 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done):
 
 def get_checkpoint_segment_cut(records, chunks_done, stage, *, failed_quote_controls=None, **quote_controls):
     """Check accepted boundaries and the active unit of a failed segmentation."""
+    evidence = ParagraphCutEvidence(records)
     for index in range(min(chunks_done, len(records) - 1)):
-        cut = get_admitted_segment_cut(records, index, **quote_controls)
+        cut = get_admitted_segment_cut(records, index, paragraph_evidence=evidence, **quote_controls)
         if cut is not None:
             return cut
     if stage == 'segment_failed':
-        return get_admitted_segment_cut(records, chunks_done, **(failed_quote_controls or quote_controls))
+        return get_admitted_segment_cut(records, chunks_done, paragraph_evidence=evidence,
+                                        **(failed_quote_controls or quote_controls))
     return None
 
 

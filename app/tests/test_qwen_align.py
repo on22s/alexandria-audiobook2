@@ -63,6 +63,12 @@ class SentenceSplitTests(unittest.TestCase):
                 ("They appointed a local officer as a", "He from the port.", False),
                 ("They appointed a local officer as a", "He near the port.", False),
                 ("They appointed a local officer as a", "He’s former post.", False),
+                ("They appointed a local officer as a", "He’s missing adjutant finally arrived.", False),
+                ("They appointed a local officer as a", "He’s missing his adjutant.", True),
+                ("They commissioned the deputy as a", "He’s visiting relatives.", True),
+                ("They commissioned the deputy as a", "He’s visiting relatives arrived early.", False),
+                ("They appointed reserve officers as a", "They set the course.", True),
+                ("They appointed a local officer as a", "He as their delegate.", False),
                 ("They appointed a local officer as a", "He, the new clerk, from the port.", False),
                 ("They commissioned the deputy as a", "She, by then tired, checked the hoist.", True),
                 ("They commissioned the deputy as a", "He leaves at dawn.", True),
@@ -82,7 +88,7 @@ class SentenceSplitTests(unittest.TestCase):
             source = prefix + " " + right
             with self.subTest(source=source):
                 ends = [end for _, end in qa.split_sentences(
-                    source, additional_abbreviations=("cmdr",), rank_boundary_policy="clause")]
+                    source, additional_abbreviations=("cmdr",), rank_boundary_policy="rank_name")]
                 self.assertEqual(terminal, len(prefix) in ends)
                 self.assertEqual([(0, len(source))], qa.split_sentences(
                     source, additional_abbreviations=("cmdr",)))

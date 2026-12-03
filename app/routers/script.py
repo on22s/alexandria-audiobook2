@@ -6739,21 +6739,23 @@ def get_cast_sizing_settings(settings, cast_path, cast_settings=None):
         settings = {key: value for key, value in settings.items() if key not in ("cast_aliases", "cast_discovery_settings")}
         if cast_settings["incremental"]:
             settings.update(cast_aliases=True, cast_discovery_settings=cast_settings)
-    if not settings.get("cast_aliases"):
-        return settings
     if not cast_path:
-        raise ValueError("Alias-aware sizing requires a source-bound cast path")
+        if settings.get("cast_aliases"):
+            raise ValueError("Alias-aware sizing requires a source-bound cast path")
+        return settings
     if not os.path.isfile(cast_path):
         return settings  # Discovery has not happened yet; runtime sizes the actual roster.
     from three_pass_generate import load_cast
     cast = load_cast(cast_path)
-    return {**settings, "cast": {key: cast[key] for key in ("names", "alias_groups", "sha256")}}
+    return {**settings, "cast": {key: cast[key] for key in ("names", "alias_groups", "alias_to_name", "sha256")}}
 
 
 def get_batch_script_sizing(job, text, settings, context, context_windows, cast_path):
     """Return the report and the identity of the exact snapshot used to size it."""
     if job.get("literal_source_preserving"):
         settings = {**settings, "literal_source_preserving": True}
+    if job.get("first_person_narrator"):
+        settings = {**settings, "first_person_narrator": job["first_person_narrator"]}
     settings = get_cast_sizing_settings(settings, cast_path, job.get("cast_list_settings"))
     checkpoint = None
     digest = None

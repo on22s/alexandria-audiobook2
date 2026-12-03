@@ -55,7 +55,7 @@ from narrator_prompt import (add_narrator_prior, get_valid_narrator_name,
                              is_narrator_attested, normalize_narrator_name)
 from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           get_checkpoint_segment_cut, is_completed_prefix_matching,
-                          get_admitted_segment_cut,
+                          ParagraphCutEvidence, get_admitted_segment_cut,
                           get_name_attestation_verdict,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions,
@@ -2144,12 +2144,14 @@ CONTEXTUAL_RANK_CUT_PLAN = 'contextual_rank_bounded_splits'
 APPOINTMENT_RANK_CUT_PLAN = 'appointment_rank_bounded_splits'
 CLAUSE_RANK_CUT_PLAN = 'clause_rank_bounded_splits'
 PREDICATE_RANK_CUT_PLAN = 'predicate_rank_bounded_splits'
+RANK_NAME_CUT_PLAN = 'rank_name_bounded_splits'
 _RANK_BOUNDARY_POLICIES = {
     TERMINAL_RANK_CUT_PLAN: 'legacy',
     CONTEXTUAL_RANK_CUT_PLAN: 'contextual',
     APPOINTMENT_RANK_CUT_PLAN: 'appointment',
     CLAUSE_RANK_CUT_PLAN: 'clause_v1',
     PREDICATE_RANK_CUT_PLAN: 'clause',
+    RANK_NAME_CUT_PLAN: 'rank_name',
 }
 _SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PLAN,
                     VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_RANK_BOUNDARY_POLICIES)
@@ -2169,7 +2171,7 @@ def is_verified_split_plan(plan):
 def get_saved_cut_plan(plan):
     if plan == LEGACY_CUT_PLAN:
         return True
-    return PREDICATE_RANK_CUT_PLAN if plan is True else plan
+    return RANK_NAME_CUT_PLAN if plan is True else plan
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):
@@ -2354,10 +2356,11 @@ def get_three_pass_planning_entries(source_text, settings, params, *, interrupte
     unresolved_chunks = []
     quote_depth = 0
     chunks_without_quote_marks = 0
+    evidence = ParagraphCutEvidence(records) if check_source_cuts else None
     for index, chunk in enumerate(chunks):
         if check_source_cuts:
             cut = get_admitted_segment_cut(
-                records, index, quoted_must_be_spoken=params.quoted_must_be_spoken,
+                records, index, paragraph_evidence=evidence, quoted_must_be_spoken=params.quoted_must_be_spoken,
                 unquoted_must_be_narrator=params.unquoted_must_be_narrator)
             if cut:
                 raise SourceCutError(cut['message'])
@@ -2369,13 +2372,14 @@ def get_three_pass_planning_entries(source_text, settings, params, *, interrupte
         regions, _ = quote_regions_decision(
             settings["segmentation"], chunk, analysis,
             params.quoted_must_be_spoken, params.unquoted_must_be_narrator)
-        if regions is not None:
-            predicted_entries.extend(regions)
-        else:
-            # Unknown pass-1 output: SPOKEN exercises both later LLM passes and
-            # is more conservative than assuming deterministic narration.
-            predicted_entries.append({"type": "SPOKEN", "text": chunk})
+        if regions is None:
             unresolved_chunks.append(chunk)
+            # Model-only mode still sends Pass 1. Where both gates enforce
+            # the quote boundaries, size later passes with those source rows.
+            if settings["segmentation"] == "llm":
+                regions, _ = quote_regions_decision(
+                    "auto", chunk, analysis, params.quoted_must_be_spoken, params.unquoted_must_be_narrator)
+        predicted_entries.extend(regions if regions is not None else [{"type": "SPOKEN", "text": chunk}])
 
     return chunks, predicted_entries, unresolved_chunks, chunks_without_quote_marks
 
@@ -2393,7 +2397,7 @@ def get_three_pass_planned_calls(source_text, settings, params, *, check_source_
         source_text, settings, params, check_source_cuts=check_source_cuts)
     batch_size = int(settings.get("attribute_batch_size") or BATCH_SIZE)
     attribute_calls = sum(
-        any(entry.get("type") == "SPOKEN" for _, entry in batch)
+        any(get_deterministic_named_entry(entry, settings.get("cast")) is None for _, entry in batch)
         for batch in iter_unique_entry_batches(predicted, batch_size, settings.get("attribute_target_chars", 0)))
     named = [{"speaker": ("UNKNOWN" if entry.get("type") == "SPOKEN" else "NARRATOR"),
               "text": entry["text"]} for entry in predicted]
@@ -2418,6 +2422,7 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
                                  "max_input_tokens": settings.get("max_input_tokens"),
                                  "max_output_tokens": settings.get("profile_output_ceiling")}, context_length)
     context_length = limits["context_length"]
+    worker_prompts_resolved = params is not None
     params = params or LLMGenParams(
         cast_aliases=settings.get("cast_aliases", False),
         cast_alias_groups=(settings.get("cast") or {}).get("alias_groups"),
@@ -2516,11 +2521,21 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
             rescue_user = _CONTEXT_SEGMENT_USER.format(before=before, after=after, chunk=chunk)
             add_request("segment_context_rescue", segment_system, rescue_user, completion)
 
-    roster_chars = min(4096, 32 * sum(
-        entry.get("type") == "SPOKEN" for entry in predicted_entries))
-    estimated_roster = (["R" * roster_chars] if roster_chars else [])
-    if getattr(params, "cast_aliases", False):
-        estimated_roster = list((settings.get("cast") or {}).get("names") or []) + estimated_roster
+    variant = settings.get("attribute_prompt_variant") or "default"
+    texts = settings.get("attribute_prompt_texts")
+    narrator = normalize_narrator_name(settings.get("first_person_narrator"))
+    if narrator and not worker_prompts_resolved:
+        params, texts = get_attribution_prompt_params(params, variant, texts, narrator)
+    if narrator and variant != "default" and not texts:
+        texts = {"system": params.attribute_system_prompt}
+    cast = settings.get("cast")
+    resolved = [get_deterministic_named_entry(entry, cast) for entry in predicted_entries]
+    initial_names = build_roster((entry for entry in resolved if entry is not None), source_text)
+    established = get_seeded_attribution_roster(initial_names, cast, narrator)
+    estimated_roster = established
+    narrator_indices = {index for index, entry in enumerate(resolved)
+                        if entry is not None and entry["speaker"] == "NARRATOR"}
+    estimated_names = 0
     attribute_batch_size = int(settings.get("attribute_batch_size") or BATCH_SIZE)
     context_chars = int(settings.get("attribute_context_chars") or 0)
     attribute_budgeted = bool(settings.get("attribute_target_chars") or context_chars > LARGE_CONTEXT_CHARS)
@@ -2533,15 +2548,19 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
             predicted_entries, [index for index, _ in current], context_chars)
         return get_attribute_sizing_request(
             [entry for _, entry in current], params, estimated_roster, contexts, surround,
-            settings.get("attribute_prompt_variant") or "default",
-            settings.get("attribute_prompt_texts"), settings.get("cast"))
+            variant, texts, settings.get("cast"))
 
     for indexed_batch in iter_unique_entry_batches(predicted_entries, attribute_batch_size, settings.get("attribute_target_chars", 0)):
-        pending = [(index, entry) for index, entry in indexed_batch if entry.get("type") == "SPOKEN"]
-        if pending:
+        if any(resolved[index] is None for index, _ in indexed_batch):
+            # The worker retains deterministic narration as evidence in an
+            # attribution window. Use the seeded roster on the first request.
+            pending = get_attribute_pending_entries(indexed_batch, resolved, narrator_indices, [])
             add_indexed_requests("attribute", pending, build_planned_attribute,
                                  128 if settings.get("speaker_traits") else 24,
                                  attribute_budgeted, settings.get("attribution_votes", 1))
+            estimated_names += sum(resolved[index] is None for index, _ in pending)
+            if estimated_names:
+                estimated_roster = [*established, "R" * min(4096, 32 * estimated_names)]
 
     named_entries = [{"speaker": ("UNKNOWN" if entry.get("type") == "SPOKEN"
                                    else "NARRATOR"),
@@ -2966,6 +2985,14 @@ def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
     encoded = json.dumps(settings, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return {"source_sha256": digest, "settings_sha256": hashlib.sha256(encoded).hexdigest(),
             "model_name": model_name, "pipeline": "three_pass"}
+
+
+def get_seeded_attribution_roster(current, cast, narrator):
+    names = list((cast or {}).get("names") or [])
+    roster = names + [name for name in current if name not in names]
+    if narrator and narrator not in roster:
+        roster.insert(0, narrator)
+    return roster
 
 
 def get_attribution_prompt_params(params, variant, texts, narrator):
@@ -3682,12 +3709,13 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         progress.set_total(1, model_total)
         progress.restore_done(1, sum(needs_model[:chunks_done]))
     model_number = sum(needs_model[:chunks_done])
+    evidence = ParagraphCutEvidence(chunk_records)
     for i in range(chunks_done, len(chunks)):
         sink = []
         failures = []
         attempts_before = len(attempts)
         source_cut = get_admitted_segment_cut(
-            chunk_records, i, quoted_must_be_spoken=params.quoted_must_be_spoken,
+            chunk_records, i, paragraph_evidence=evidence, quoted_must_be_spoken=params.quoted_must_be_spoken,
             unquoted_must_be_narrator=params.unquoted_must_be_narrator)
         by_marks = not needs_model[i]
         model_number += needs_model[i]
@@ -3818,11 +3846,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
 
     def get_attribution_roster():
         current = sorted(roster_positions, key=roster_positions.get)
-        if cast:
-            current = list(cast["names"]) + [n for n in current if n not in cast["names"]]
-        if narrator and narrator not in current:
-            current.insert(0, narrator)
-        return current
+        return get_seeded_attribution_roster(current, cast, narrator)
 
     roster = get_attribution_roster()
     attr_start = time.time()
@@ -5170,6 +5194,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         from book_state_transaction import finish_book_worker_handoff
         finish_book_worker_handoff(data_dir, active_run_id)
     run_id = active_run_id if active_run_id is not None else uuid.uuid4().hex
+    defer_publication = active_run_id is not None or args.batch_backup_output
     try:
         entries = run_three_pass(client, model_name, book, params, chunk_size,
                                  output_path=output_path,
@@ -5177,7 +5202,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                                  run_id=run_id,
                                  source_normalizations=preprocessing["source_normalizations"],
                                  **({'defer_final_publication': True}
-                                    if active_run_id is not None else {}),
+                                    if defer_publication else {}),
                                  **({'require_matching_checkpoint': True}
                                     if args.require_matching_checkpoint else {}),
                                  **({'run_spec_receipt': admitted_receipt}
@@ -5225,7 +5250,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         refuse(str(exc))
     blocker = get_three_pass_publication_blocker(
         manifest, expected_run_id=run_id, staged_script_bytes=script_bytes,
-        require_publishing=active_run_id is not None,
+        require_publishing=defer_publication,
         require_receipt_free=active_run_id is None)
     if blocker:
         refuse(blocker)
@@ -5245,6 +5270,9 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         # emit different bytes than the digest that was validated.
         atomic_json_write(entries, output_path, allow_nonatomic_fallback=False,
                           newline="\n", before_replace=require_source_unchanged)
+        if args.batch_backup_output:
+            manifest["status"] = manifest["completion"]["status"] = "complete"
+            atomic_json_write(manifest, three_pass_manifest_path(output_path), allow_nonatomic_fallback=False)
     print(f"Wrote {len(entries)} entries to {output_path}")
     if args.active_book_token is None:
         _, chunks_path = get_output_paths(data_dir, output_path)

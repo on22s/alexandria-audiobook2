@@ -1861,11 +1861,11 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual((True, False), (split_records[2]['continues_paragraph_from_previous'],
                                          split_records[2]['continues_paragraph_to_next']))
 
-        # Fresh admission seals predicate_rank_bounded_splits with the 3-chunk layout.
+        # Fresh admission seals rank_name_bounded_splits with the 3-chunk layout.
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual('predicate_rank_bounded_splits', receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('rank_name_bounded_splits', receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1894,7 +1894,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         self.assertEqual(0, saved_harness.worker(saved_harness.scheduled[-1][4], _factory(_payloads())))
         self.assertEqual(2, self._checkpoint(saved_harness)['chunks_done'])
 
-        # Start Over on a saved receipt cleanly adopts the 3-chunk predicate_rank_bounded_splits layout.
+        # Start Over on a saved receipt cleanly adopts the 3-chunk rank_name_bounded_splits layout.
         threads = []
         start_thread = core.start_claimed_task_thread
 
@@ -1914,7 +1914,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual('predicate_rank_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual('rank_name_bounded_splits', new_receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 
@@ -2469,6 +2469,10 @@ class ReviewRegressionTests(unittest.TestCase):
                                       ('Cade', '! The records were gone.', True),
                                       ('Cade', '? Nobody had seen them.', True),
                                       ('Cade', ', who had stayed.', True),
+                                      ('Cade', '—the only witness.', True),
+                                      ('Cade', '… The witness left.', True),
+                                      ('Cade-Fox', '—the only witness.', False),
+                                      ('Cade-Fox', '… The witness left.', False),
                                       ('Cade-Fox', ': the only witness.', False),
                                       ('Cadell', '! The records were gone.', False)):
             with self.subTest(name=name, ending=ending):
@@ -2520,6 +2524,42 @@ class ReviewRegressionTests(unittest.TestCase):
                     self.assertEqual(book, ' '.join(row['text'] for row in harness.rows()))
                 self.doCleanups()
 
+    def test_rank_name_and_finite_clause_publish_at_the_sealed_offsets(self):
+        left = ('The slate bore the name Rev. Sloane. '
+                + ''.join(f'The dockhands tallied sealed parcel {i} before the bell. ' for i in range(10))
+                + 'Nell hurried past the Rev.')
+        padding = ''.join(f' and tallied crate {i} under the loading awning' for i in range(11))
+        for space in (' ', '\n'):
+            source = f'Walked past Cmdr.{space}He by the docks at dawn'
+            chunks = split_into_chunk_records(source, 17, relocate_source_cuts=True)
+            self.assertEqual(['Walked past', f'Cmdr.{space}He by the', 'docks at dawn'],
+                             [row['text'] for row in chunks])
+            with self.assertRaisesRegex(ValueError, 'size is too small'):
+                split_into_chunk_records(f'Cmdr.{space}He left.', 6, relocate_source_cuts=True)
+        for opening, predicate, old, fresh in (
+                ('The panel', 'He’s missing adjutant finally arrived', [586, 671], [613]),
+                ('The panel', 'He’s missing his adjutant', [586], [586]),
+                ('Nell affirmed the panel had', 'He by a unanimous vote, and examined the ledger',
+                 [586, 689], [586, 621]),
+                ('Nell affirmed the panel had', 'He led the inspection', [586, 689], [586, 689])):
+            with self.subTest(predicate=predicate):
+                book = (f'{left} Sloane. ({opening} appointed a reserve officer as a Cmdr. '
+                        + predicate + padding + '.)')
+                h = _Harness({}, config=_config(custom_chunk=len(left), force_segment_llm=True), source_text=book)
+                self.addCleanup(h.close)
+                params = worker.get_three_pass_run_params(h.config, {'context_length': 32768})
+                for plan, ends in ((worker.PREDICATE_RANK_CUT_PLAN, old), (True, fresh)):
+                    chunks = [book[start:end].strip() for start, end in zip([0] + ends, ends + [len(book)])]
+                    records = worker.get_segment_chunk_records(book, len(left), params, relocate_source_cuts=plan)
+                    self.assertEqual(chunks, [record['text'] for record in records])
+                    self.assertLessEqual(max(map(len, chunks)), len(left))
+                command, _, _, receipt = h.admit()
+                self.assertEqual(worker.get_segment_chunk_digests(records), receipt['spec']['chunk_digests'])
+                replies = {text: [{'type': 'NARRATOR', 'text': text}] for text in chunks}
+                self.assertEqual(0, h.worker(command, _factory(dict(_payloads(), segment_by_source=replies))))
+                self.assertEqual(chunks, [row['text'] for row in h.rows()])
+                self.doCleanups()
+
     def test_fresh_rank_plan_needs_an_independent_clause_and_replays_sealed_plans(self):
         left = ('The slate bore the name Rev. Sloane. '
                 + ''.join(f'The dockhands tallied sealed parcel {i} before the bell. ' for i in range(10))
@@ -2545,7 +2585,7 @@ class ReviewRegressionTests(unittest.TestCase):
                         cursor = book.index(record['text'], cursor) + len(record['text'])
                         ends.append(cursor)
                     self.assertEqual(expected, ends[:-1], plan)
-        self.assertEqual(worker.PREDICATE_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
+        self.assertEqual(worker.RANK_NAME_CUT_PLAN, worker.get_saved_cut_plan(True))
         self.assertEqual(worker.CLAUSE_RANK_CUT_PLAN,
                          worker.get_source_cut_plan({'relocate_source_cuts': worker.CLAUSE_RANK_CUT_PLAN}))
 
@@ -2637,6 +2677,20 @@ class ReviewRegressionTests(unittest.TestCase):
         with (patch.object(script, '_stream_subprocess_to_logs', side_effect=launch),
               patch.object(tempfile, 'tempdir', str(temp_root))):
             try:
+                if case.get('backup_failure'):
+                    def fail_copy(source, staged):
+                        staged.write(source.read(8))
+                        raise OSError('fixture interrupted the copy')
+                    with (patch('utils.shutil.copyfileobj', side_effect=fail_copy),
+                          self.assertRaises(OSError)):
+                        script._run_batch_script_job(job, state, None, 1)
+                    manifest = worker.load_three_pass_completion_manifest(three_pass_manifest_path(str(output)))
+                    self.assertEqual(('publishing', 'publishing', 'failed'), (
+                        manifest['status'], manifest['completion']['status'], state['tasks'][0]['status']))
+                    self.assertEqual(prior, output.read_bytes())
+                    self.assertEqual([], list(harness.root.glob('replacement.json.bak-*')))
+                    self.assertEqual(['attribute', 'instruct'], seen['generation'])
+                    seen['generation'].clear()
                 script._run_batch_script_job(job, state, None, 1)
             except ValueError:
                 pass
@@ -2678,11 +2732,58 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertEqual(1, len(replaced['backups']))
         self.assertEqual(replaced['prior'], replaced['backups'][0].read_bytes())
         self.assertNotEqual(replaced['prior'], replaced['output'].read_bytes())
+        retried = self._dispatch({'replace': True, 'backup_failure': True})
+        self.assertEqual('done', retried['status'])
+        self.assertEqual([], retried['seen']['generation'])
+        self.assertEqual([retried['prior']], [path.read_bytes() for path in retried['backups']])
+        manifest = worker.load_three_pass_completion_manifest(three_pass_manifest_path(str(retried['output'])))
+        self.assertEqual('complete', manifest['status'])
+        self.assertIsNone(worker.get_three_pass_publication_blocker(
+            manifest, staged_script_bytes=retried['output'].read_bytes(), require_receipt_free=True))
         refused = self._dispatch({'replace': True, 'edit': lambda c: c['llm'].update(max_output_tokens=1024)})
         self.assertEqual('failed', refused['status'])
         self.assertEqual([], refused['seen']['generation'])
         self.assertEqual([], refused['backups'])
         self.assertEqual(refused['prior'], refused['output'].read_bytes())
+
+    def test_batch_refuses_named_narrator_before_dispatch_at_input_ceiling(self):
+        book = '"Where is he?" I asked. MIRA signed the ledger. MIRA crossed the river. Everyone knew MIRA.'
+        for narrator, cap, status in ((None, 1051, 200), ('Mira', 1051, 400),
+                                     ('Mira', 1094, 400), ('Mira', 1095, 200), ('Mira', 1351, 200)):
+            with self.subTest(narrator=narrator, cap=cap):
+                config = _config(force_segment_llm=True)
+                config['llm']['max_input_tokens'] = cap
+                config['prompts'] = {'attribution_preset': 'fixture'}
+                config['prompt_presets'] = [{
+                    'name': 'fixture', 'variant': 'default', 'system_prompt': 'Identify the speaker clearly. ' * 95,
+                    'user_prompt': 'Roster: {roster}\nLines: {batch}'}]
+                h = _Harness({}, config=config, source_text=book)
+                self.addCleanup(h.close)
+                h.states['batch_script'] = {'running': False, 'logs': [], 'cancel': False}
+                request = {'tasks': [{'filename': 'book.txt', 'first_person_narrator': narrator}]}
+                calls = []
+                with (patch.object(script, 'UPLOADS_DIR', str(h.root)),
+                      patch.object(script, 'SCRIPTS_DIR', str(h.root)),
+                      patch.object(core, 'RUN_HISTORY_DIR', str(h.root / 'runs')),
+                      patch.object(script, '_init_task_log', return_value=str(h.root / 'batch.log')),
+                      patch.object(script, 'ensure_ideal_settings', return_value=(False, {}, 'fixture')),
+                      patch.object(script, 'get_planned_request_context',
+                                   return_value={'known': True, 'context': 32768, 'parallel': 1}),
+                      patch.object(script, 'schedule_claimed_background_task') as schedule,
+                      patch.object(script, '_stream_subprocess_to_logs', side_effect=lambda cmd, *a, **kw: (
+                          h.worker(cmd, _factory(_payloads(), calls=calls)), []))):
+                    for action in ('preflight', 'start'):
+                        response = h.api('post', '/api/generate_script/batch/' + action, request)
+                        self.assertEqual(status, response.status_code, response.text)
+                    if status == 200:
+                        _, _, callback, *args = schedule.call_args.args
+                        callback(*args)
+                        self.assertEqual(['segment', 'attribute', 'instruct'], calls)
+                    else:
+                        schedule.assert_not_called()
+                        self.assertFalse(Path(three_pass_checkpoint_path(str(h.root / 'book.json'))).exists())
+                    self.assertEqual(status == 200, (h.root / 'book.json').exists())
+                self.doCleanups()
 
     def test_batch_sizing_uses_the_selected_pass_two_and_three_prompts(self):
         presets = {
