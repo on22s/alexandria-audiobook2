@@ -83,6 +83,19 @@ snapshot = {...snapshot, revision: 'v4', chunks: [{...saved, status:'error', err
 await ctx.loadChunks();
 assert.equal(note.innerHTML, '');
 assert.equal(generalUpdates, 1, 'mixed status and marker changes use the ordinary row updater');
+playing = false;
+const mixed = snapshot.chunks[0];
+snapshot = {full: true, revision: 'full-notes', total: 2, changed_ids: [0, 1],
+    chunks: [{...mixed, clone_ignores_delivery: true}, {...chunk(1), instruct:'Gently.'}]};
+await ctx.loadChunks();
+assert.strictEqual(body.children[0], row, 'an idle full marker-only reconciliation retains the row');
+assert(note.innerHTML.includes(noteText));
+assert.equal(draft.value, 'Unsaved delivery');
+assert.equal(generalUpdates, 1);
+snapshot = {...snapshot, revision:'full-content', chunks:[{...mixed, text:'Changed server text.'}, snapshot.chunks[1]]};
+await ctx.loadChunks();
+assert.notStrictEqual(body.children[0], row);
+assert(body.innerHTML.includes('Changed server text.'));
 ''')
 
     def test_full_playback_refresh_uses_mounted_rows_and_filters_only_changed_drift(self):
@@ -210,6 +223,107 @@ assert.equal(reads, 2);
 assert.equal(run('cachedChunks[0].speaker'), 'Ben');
 assert(!body.innerHTML.includes('Clone voices ignore per-line delivery instructions.'));
 assert(body.innerHTML.includes('Softly.'));
+''')
+
+    def test_full_and_delta_reads_overtaken_by_guarded_edits_share_one_fresh_snapshot(self):
+        self.run_js(r'''
+run(source.slice(source.indexOf('const pendingChunkEdits ='), source.indexOf('async function flushChunkEdits()')));
+ctx.document.querySelector = selector => body.children.find(row => selector.includes('data-id="' + row.dataset.id + '"'));
+for (const [full, field] of [[true, 'instruct'], [false, 'text']]) {
+    const recorded = {...chunk(0, 'done'), instruct: 'Old delivery', audio_path: 'synthetic.wav'};
+    const other = chunk(1);
+    const reply = (rows, revision, full) => ({full, revision, total: 2, changed_ids: rows.map(row => row.id), chunks: rows});
+    ctx.API.get = async () => reply([recorded, other], 'original', true);
+    await ctx.ensureChunkRefresh(true);
+    const saved = {...recorded, [field]: 'Saved replacement', status: 'pending', audio_path: null};
+    const savedOther = {...other, instruct: 'Another saved value'};
+    ctx.API.post = async url => url.includes('/0?') ? saved : savedOther;
+    const held = deferred(), latest = deferred(), urls = [];
+    ctx.API.get = url => { urls.push(url); return urls.length === 1 ? held.promise : latest.promise; };
+    const reading = ctx.ensureChunkRefresh(full);
+    await Promise.all([ctx.applyChunkEdits(0, {[field]: saved[field]}), ctx.applyChunkEdits(1, {instruct: savedOther.instruct})]);
+    const drawn = draws, painted = updates.length;
+    const waiting = ctx.ensureChunkRefresh();
+    assert.strictEqual(waiting, reading);
+    held.resolve(reply(full ? [recorded, other] : [recorded], 'z-older', full));
+    await turn();
+    assert.deepStrictEqual(urls, [full ? '/api/chunks/status' : '/api/chunks/status?revision=original', '/api/chunks/status']);
+    assert.strictEqual(draws, drawn);
+    assert.strictEqual(updates.length, painted);
+    assert.strictEqual(run('chunkSnapshotRevision'), null);
+    assert.strictEqual(run('cachedChunks[0]')[field], saved[field]);
+    assert.strictEqual(run('cachedChunks[0].audio_path'), null);
+    assert.strictEqual(run('cachedChunks[0].status'), 'pending');
+    latest.resolve(reply([saved, savedOther], 'a-newer', true));
+    await waiting;
+    assert.strictEqual(urls.length, 2);
+    assert.strictEqual(run('chunkSnapshotRevision'), 'a-newer');
+    assert.strictEqual(run('chunkRefreshPromise'), null);
+    assert(!body.innerHTML.includes('synthetic.wav'));
+    assert(body.innerHTML.includes('Saved replacement'));
+}
+''')
+
+    def test_older_cast_poll_cannot_repaint_or_refuse_a_newer_refresh(self):
+        self.run_js(r'''
+const review = fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]), 'app-editor-review.js'), 'utf8');
+run(review.slice(review.indexOf('window._editorVoiceChangeEpoch ='), review.indexOf('const editorReviewRows =')));
+ctx.currentTabName = 'editor';
+const row = chunk(0);
+for (const refused of [false, true]) {
+    ctx.API.get = async () => [row];
+    await ctx.ensureChunkRefresh(true);
+    const held = deferred(), fresh = deferred();
+    let reads = 0;
+    ctx.API.get = () => ++reads === 1 ? held.promise : fresh.promise;
+    const refresh = ctx.ensureChunkRefresh(true);
+    // Two confirmed cast changes can return to the original content digest.
+    ctx.refreshEditorForVoiceChange();
+    ctx.refreshEditorForVoiceChange();
+    const newCastRefresh = ctx.ensureChunkRefresh();
+    const before = draws;
+    if (refused) { held.reject(Error('Older read was refused')); }
+    else { held.resolve([{...row, clone_ignores_delivery: true}]); }
+    await turn();
+    assert.strictEqual(draws, before);
+    assert.strictEqual(reads, 2);
+    fresh.resolve([row]);
+    await Promise.all([newCastRefresh, refresh]);
+    assert(!body.innerHTML.includes('Clone voices ignore per-line delivery instructions.'));
+    assert.strictEqual(reads, 2);
+}
+''')
+
+    def test_guarded_save_during_yield_keeps_live_rows_until_replacement_is_current(self):
+        self.run_js(r'''
+run(source.slice(source.indexOf('const pendingChunkEdits ='), source.indexOf('async function flushChunkEdits()')));
+ctx.document.querySelector = selector => body.children.find(row => selector.includes('data-id="' + row.dataset.id + '"'));
+ctx.scheduler = {yield: turn};
+ctx.document.createDocumentFragment = () => ({parts: [], append(value) { this.parts.push(value); }});
+ctx.document.createRange = () => ({selectNodeContents(node) { assert.strictEqual(node, body); }, createContextualFragment: html => html});
+const committed = [];
+body.replaceChildren = fragment => { body.innerHTML = fragment.parts.join(''); committed.push(body.innerHTML); };
+const rows = Array.from({length: 45}, (_, i) => chunk(i));
+rows[0] = {...rows[0], status: 'done', audio_path: 'discarded.wav'};
+ctx.API.get = async () => rows;
+await ctx.ensureChunkRefresh();
+const mounted = body.children[0], saved = {...rows[0], text: 'Current text', status: 'pending', audio_path: null};
+const halfway = deferred(), resume = deferred();
+let reads = 0;
+ctx.API.get = async () => ++reads === 1 ? rows : [saved, ...rows.slice(1)];
+ctx.scheduler.yield = async () => { halfway.resolve(); await resume.promise; };
+const refresh = ctx.ensureChunkRefresh(true);
+await halfway.promise;
+assert.strictEqual(body.children[0], mounted);
+ctx.API.post = async () => saved;
+await ctx.applyChunkEdits(0, {text: saved.text});
+resume.resolve();
+await refresh;
+assert.strictEqual(reads, 2);
+assert.strictEqual(committed.length, 1);
+assert(!committed[0].includes('discarded.wav'));
+assert(committed[0].includes('Current text'));
+assert.strictEqual(run('cachedChunks[0].audio_path'), null);
 ''')
 
     def test_cancel_reconciles_optimistic_rows_without_forcing_redraw_or_losing_controls(self):

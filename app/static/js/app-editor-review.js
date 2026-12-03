@@ -585,11 +585,15 @@ window.refreshEditorReview = refreshEditorReview;
 window.markEditorReviewStale = markEditorReviewStale;
 window.resetEditorReview = resetEditorReview;
 // Voice saves and persona refreshes can finish after navigation to the Editor.
+window._editorVoiceChangeEpoch = 0;
 window.refreshEditorForVoiceChange = () => {
+    window._editorVoiceChangeEpoch++;
     if (currentTabName === 'editor') { void loadChunks(); }
 };
 const editorReviewRows = document.getElementById('chunks-table-body');
 editorReviewRows.addEventListener('focusin', event => {
+    // Restoring a focused draft during redraw preserves the inspected line.
+    if (editorReviewRows.getAttribute('aria-busy') === 'true') { return; }
     const row = event.target.closest('tr[data-id]');
     if (row) { selectEditorReviewLineById(Number(row.dataset.id), false); }
 });
