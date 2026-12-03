@@ -2443,8 +2443,21 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                 ("Vera hoped to interrupt.", False),
                 ("Vera interrupted her knitting.", False),
                 ("Vera interrupted the playback.", True),
+                ("Vera intended to take over from the announcer to ask the question live.", False),
+                ("Vera might take over from the announcer to ask the question live.", False),
+                ("Vera never took over from the announcer to ask the question live.", False),
+                ("Vera took over from the announcer to ask the question live.", True),
+                ("Vera wanted to take over and ask the question live.", False),
+                ("Vera cut in with a question of her own.", True),
+                ("Vera cut in and asked a question of her own.", True),
+                ("Vera considered cutting in with a question of her own.", False),
+                ("Vera cut in with a basket of her own.", False),
+                ("Vera took over the microphone to ask the next question.", True),
+                ("Vera hesitated to take over and ask the question live.", False),
+                ("Vera interrupted the presenter to ask the next question.", True),
             ):
                 cases.append((binding, event, "Vera asked.", allowed))
+            cases.append((binding, "Vera cut in with a question of her own.", "Ira asked.", False))
         for event, allowed in (
             ("The intercom was conclusively silenced.", True),
             ("The intercom was ostensibly silenced.", False),

@@ -4527,16 +4527,27 @@ _WITHDRAWAL_SUBJECT_SPLIT_RE = re.compile(r"[,;]|\b(?:and|but|then|yet|so|howeve
 # A finite speech predicate must govern the replacement, including in an
 # elliptical conjunct. Merely planning or mentioning one's own question
 # does not interrupt the current source.
+_OWN_UTTERANCE_PAT = (
+    r"(?:(?:his|her|their|my|our)\s+own\s+(?:question|words?|line|remark|prompt)|"
+    r"(?:a\s+)?(?:question|words?|line|remark|prompt)\s+of\s+(?:his|her|their|my|our)\s+own|"
+    r"(?:a\s+different|another)\s+(?:question|prompt|line|remark))"
+)
+_HANDOFF_VERB_RE = re.compile(r"\b(?:(?:takes?|took|taking|taken)\s+over|interrupt(?:s|ed|ing)?)\b", re.I)
+# A named object or predecessor belongs to the handoff only when the following
+# delivery identifies the utterance, e.g. "interrupted the host to ask the next question".
+_HANDOFF_BEFORE_DELIVERY_RE = re.compile(
+    rf"(?:(?:(?:did|does|do)\s+)?{_SHUTDOWN_MANNER}(?:(?:takes?|took)\s+over|interrupt(?:s|ed)?)|"
+    rf"(?:has|have|had)\s+{_SHUTDOWN_MANNER}(?:taken\s+over|interrupted))"
+    rf"(?:\s+(?:from\s+)?{_SOURCE_ARGUMENT})?", re.I,
+)
 _LIVE_TAKEOVER_RE = re.compile(
     rf"\b(?:(?:has|have|had|did|does|do)\s+)?{_SHUTDOWN_MANNER}(?:"
     r"(?:interrupt(?:s|ed)?|(?:takes?|took)\s+over)(?:\s+(?:it|the (?:playback|broadcast|recording)))?"
     r"(?=$|,?\s+(?:and|but)\b|\s+to\s+(?:ask|speak|pose|say)\b)|"
+    rf"cuts?\s+in\s+with\s+{_OWN_UTTERANCE_PAT}\b|"
     r"(?:(?:steps?|stepped|cuts?|breaks?|broke|chimes?|chimed)\s+in\s+to\s+)?"
     r"(?:asks?|asked|poses?|posed|voices?|voiced|delivers?|delivered|reads?)\s+"
-    r"(?:(?:me|him|her|them|us)\s+)?(?:"
-    r"(?:his|her|their|my|our)\s+own\s+(?:question|words?|line|remark|prompt)|"
-    r"(?:a\s+)?(?:question|words?|line|remark|prompt)\s+of\s+(?:his|her|their|my|our)\s+own|"
-    r"(?:a\s+different|another)\s+(?:question|prompt|line|remark)|"
+    rf"(?:(?:me|him|her|them|us)\s+)?(?:{_OWN_UTTERANCE_PAT}|"
     r"(?:it|this)\s+(?:live|herself|himself|themselves|personally|in\s+person|aloud|instead|first))\b|"
     r"(?:speaks?|spoke|asks?|asked|talks?|talked|(?:steps?|stepped|cuts?|breaks?|broke|chimes?|chimed)\s+in|"
     r"voices?|voiced|reads?|delivers?|delivered)(?:\s+up)?\s+(?:instead|first)\b)", re.I,
@@ -4595,6 +4606,13 @@ def _clause_negates_upcoming_source(clause, *, allow_elliptic=False):
 
 def _clause_cancels_playback(clause, *, allow_elliptic=False):
     """True when `clause` cancels or negates device playback without being negated itself."""
+    # Refusing or failing to take over denies the replacement, not the playback.
+    handoff = _HANDOFF_VERB_RE.search(clause)
+    if handoff:
+        delivery = _INANIMATE_DELIVERY_ACTIVE_RE.search(clause) or (
+            allow_elliptic and _ELLIPTIC_INANIMATE_DELIVERY_ACTIVE_RE.search(clause))
+        if delivery and handoff.end() <= delivery.start():
+            return False
     return (_clause_negates_upcoming_source(clause, allow_elliptic=allow_elliptic)
             or _has_asserted_cancel_action(clause))
 
@@ -5884,6 +5902,12 @@ def _has_epistemic_uncertainty(lead_in, predicate_span=""):
     return bool(_EPISTEMIC_POSSIBILITY_MODAL_RE.search(predicate_span))
 
 
+def _get_handoff_delivery_source(clause, delivery_start, full_context):
+    """Resolve the handoff that governs a dependent delivery before dropping its predicate."""
+    actor = _get_live_override_actor(clause, full_context, delivery_start=delivery_start)
+    return {"kind": "live", "np": actor} if actor else None
+
+
 def _evaluate_single_clause_quote_source(work, full_context, *, allow_elliptic_ordinal=False):
     """Evaluate a single governing clause for explicit quote-source evidence."""
     work = work.strip()
@@ -5968,8 +5992,8 @@ def _evaluate_single_clause_quote_source(work, full_context, *, allow_elliptic_o
                     medium = _extract_governing_np(work[match.end() + origin.end():], full_context)
                     if _is_inanimate_governing_np(medium, full_context):
                         return {"kind": "media", "np": medium}
-            # In an infinitival complement with explicit `for <subject>`, use that subject.
             is_infinitival = match["verb_phrase"].casefold().startswith("to ")
+            # In an infinitival complement with explicit `for <subject>`, use that subject.
             has_for_subj = False
             if is_infinitival and re.search(r"\bfor\s+", prefix, re.I):
                 prefix = re.split(r"\bfor\s+", prefix, flags=re.I)[-1]
@@ -6017,6 +6041,8 @@ def _evaluate_single_clause_quote_source(work, full_context, *, allow_elliptic_o
             if _is_inanimate_governing_np(subj_np, full_context):
                 return {"kind": "media", "np": subj_np}
             if not is_playback_pattern and subj_text:
+                if is_infinitival and _HANDOFF_VERB_RE.search(work, 0, match.start()):
+                    return _get_handoff_delivery_source(work, match.start(), full_context)
                 classified = _classify_explicit_quote_source_arg(subj_text, full_context)
                 if classified["kind"] in {"media", "live"}:
                     return classified
@@ -6173,6 +6199,10 @@ def _evaluate_clause_quote_source(clause, full_context, *, allow_elliptic_ordina
             return None
         if _clause_cancels_playback(tail_core, allow_elliptic=tail_elliptic):
             return None
+        if sub.group("conj").casefold() == "and" and _HANDOFF_VERB_RE.search(head_part):
+            if (_INANIMATE_DELIVERY_ACTIVE_RE.match(tail_core)
+                    or (tail_elliptic and _ELLIPTIC_INANIMATE_DELIVERY_ACTIVE_RE.match(tail_core))):
+                return _get_handoff_delivery_source(work, sub.start(), full_context)
         if sub.group("conj").casefold() == "and" and not _SUBJECT_NEGATION_RE.search(head_part):
             subj_prefix = _extract_subject_and_modal(head_part, full_context)
             if subj_prefix:
@@ -6561,12 +6591,14 @@ def _quote_source_matches_tag(source_np, tag_words, nfc):
     return False
 
 
-def _get_live_override_actor(sentence, full_context):
+def _get_live_override_actor(sentence, full_context, *, delivery_start=None):
     """Return the human subject NP of the last live-override clause in `sentence`, if explicit."""
-    if not _LIVE_TAKEOVER_RE.search(sentence):
+    if delivery_start is None and not _LIVE_TAKEOVER_RE.search(sentence):
         return None
     if re.search(r"\b(?:if|unless|whether)\b", sentence, re.I):
         return None
+    # For an infinitive or shared-subject conjunct, only its governor can bind the actor.
+    sentence = sentence[:delivery_start]
     actor = last_override = None
     for part in re.split(r",?\s*\b(?:but|however|whereas|yet|while|although|though|and)\b\s*|,\s+so\s+",
                          sentence, flags=re.I):
@@ -6585,7 +6617,8 @@ def _get_live_override_actor(sentence, full_context):
                 actor = None
                 continue
             predicate = clause[len(prefix):].strip()
-        if actor and _LIVE_TAKEOVER_RE.match(predicate):
+        if actor and (_LIVE_TAKEOVER_RE.match(predicate)
+                      or (delivery_start is not None and _HANDOFF_BEFORE_DELIVERY_RE.fullmatch(predicate))):
             last_override = actor
         # A bare conjunct may share an intention or modal as well as its subject.
         if (_SUBJECT_MODAL_RE.match(predicate) or _LOCAL_NEG_IN_CLAUSE_RE.search(predicate)
