@@ -394,6 +394,7 @@ class AutoQuoteRoleTests(unittest.TestCase):
         )
         quoted = f"“{body}”"
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,
+                     worker.ASSERTION_QUOTE_CUT_PLAN, worker.ASSERTION_NATIVE_QUOTE_PLAN,
                      worker.TIME_QUOTE_CUT_PLAN, worker.TIME_NATIVE_QUOTE_PLAN,
                      worker.EVENT_QUOTE_CUT_PLAN, worker.EVENT_NATIVE_QUOTE_PLAN):
             self.assertEqual(plan, worker.get_source_cut_plan(worker.get_saved_plan_fields(plan)))
@@ -402,8 +403,15 @@ class AutoQuoteRoleTests(unittest.TestCase):
             round16 = plan in (worker.EVENT_QUOTE_CUT_PLAN, worker.EVENT_NATIVE_QUOTE_PLAN)
             expected_cases = [(lead, issued if round16 else current) for lead, current, issued in cases]
             if not round16:
-                expected_cases.extend((lead, current if policy is True else issued)
+                expected_cases.extend((lead, issued if policy == worker.TIME_AUTO_QUOTE_ROLES else current)
                                       for lead, current, issued in dated_cases)
+            if policy is True or policy == worker.ASSERTION_AUTO_QUOTE_ROLES:
+                expected_cases.extend((
+                    ("The brass radio repeated a warning (which the keeper drafted earlier) last night. " + card,
+                     speech if policy is True else both),
+                    (radio + "No radio was audible during rehearsal (which the keeper planned) last night. " + card,
+                     both if policy is True else speech),
+                ))
             for lead, expected in expected_cases:
                 # One chunk, then the same text across a cut before the quotation.
                 for chunks, index in (([f"{lead} {quoted} {heard}"], 0), ([lead, f"{quoted} {heard}"], 1)):
@@ -424,6 +432,9 @@ class AutoQuoteRoleTests(unittest.TestCase):
         # Beyond reach: the partial sentence is dropped rather than read as current.
         self.assertEqual("Fog lifted. " * 3, _get_auto_event_prefix(text, len(text) - 12, 5))
         self.assertEqual(text, _get_auto_event_prefix(text, len(text), 0))
+        for cue in ("the attendants read silently:", "the attendants read aloud:", "the attendants read:"):
+            prefix = "Yesterday the radio rang " + "during rehearsal " * 45 + ", " + cue
+            self.assertEqual(cue, _get_auto_event_prefix(prefix, 480, 240))
         # One unbroken sentence has no whole sentence to keep.
         self.assertEqual("", _get_auto_event_prefix("many words", 5, 0))
         self.assertEqual("words", _get_auto_event_prefix("many words", 5, 0, whole_sentences=False))
