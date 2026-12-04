@@ -1152,11 +1152,6 @@ async def get_config():
     other_mode = "remote" if config["llm_mode"] == "local" else "local"
     config["failover_is_remote"] = (is_billed_http_profile(other)
                                     and is_remote_llm(other_mode, other.get("base_url", "")))
-    # Per displayed profile: an explicit No on an address Auto would treat as
-    # on this GPU lets LLM work overlap audio. Admission keeps honouring it
-    # (CPU-only servers, tunnels); Setup explains the overlap (#2119).
-    config["llm_local_address_marked_off_gpu"] = {
-        mode: is_local_llm_marked_off_gpu(config.get("llm_" + mode)) for mode in ("local", "remote")}
     config["config_warnings"] = [
         {"field": warning.field, "message": warning.message}
         for warning in load_result.warnings
@@ -1298,6 +1293,11 @@ async def get_config():
             # than leave an unresolvable sentinel in a valid Setup form.
             inactive["api_key"] = default_config["llm"]["api_key"]
             inactive["api_key_configured"] = False
+    # Per displayed profile: an explicit No on an address Auto would treat as
+    # on this GPU lets LLM work overlap audio. Admission keeps honouring it
+    # (CPU-only servers, tunnels); Setup explains the overlap (#2119).
+    safe["llm_local_address_marked_off_gpu"] = {
+        mode: is_local_llm_marked_off_gpu(safe.get("llm_" + mode)) for mode in ("local", "remote")}
     return safe
 
 @router.get("/api/default_prompts")

@@ -28,7 +28,6 @@ import routers.system as system_module
 from config_settings import AppConfig
 
 SOURCE = Path(__file__).resolve().parent.parent / 'static' / 'js' / 'app-core.js'
-SETTINGS = Path(__file__).resolve().parent.parent / 'static' / 'js' / 'app-settings.js'
 INDEX = Path(__file__).resolve().parent.parent / 'static' / 'index.html'
 
 LOOPBACK = 'http://127.0.0.1:1234/v1'
@@ -166,6 +165,20 @@ class ConfigRouteTests(unittest.TestCase):
         self.assertEqual({'local': True, 'remote': False},
                          config['llm_local_address_marked_off_gpu'])
 
+    def test_notice_uses_hydrated_active_profile_in_both_modes(self):
+        for mode in ('local', 'remote'):
+            for named in (None, {'base_url': '', 'model_name': '', 'api_key': 'local'},
+                          _profile(HOSTED, False)):
+                with self.subTest(mode=mode, named=named):
+                    document = {'llm_mode': mode, 'llm': _profile(LOOPBACK, False)}
+                    if named is not None:
+                        document['llm_' + mode] = named
+                    config = self._get(document)
+                    expected_url = HOSTED if named and named['base_url'] else LOOPBACK
+                    self.assertEqual(expected_url, config['llm_' + mode]['base_url'])
+                    self.assertIs(False, config['llm_' + mode]['on_this_gpu'])
+                    self.assertIs(expected_url == LOOPBACK, config['llm_local_address_marked_off_gpu'][mode])
+
     def test_get_config_controls_and_legacy_mirror(self):
         auto = self._get({'llm_mode': 'local', 'llm_local': _profile(LOOPBACK),
                           'llm_remote': _profile('http://localhost:4301/v1', True)})
@@ -190,14 +203,15 @@ const el=id=>fields[id]||(fields[id]={id,hidden:true,value:'',
  addEventListener(type,fn){(listeners[id+':'+type]||(listeners[id+':'+type]=[])).push(fn);}});
 const c={window:{},document:{querySelector:selector=>{assert(selector.startsWith('#'));return el(selector.slice(1));}}};vm.createContext(c);
 const start=s.indexOf('// #2119: the server decides'),last="document.querySelector('#config-form').addEventListener('change', onLlmGpuPlacementEdit);";
-const stop=s.indexOf(last,start);assert(start>=0&&stop>start,'notice block must exist in app-settings.js');
+const stop=s.indexOf(last,start);assert(start>=0&&stop>start,'notice must be installed before config loading starts');
 vm.runInContext(s.slice(start,stop+last.length),c);
-const notice=el('llm-gpu-placement-notice'),w=c.window,mode=el('llm-mode');mode.value='local';
+const notice=el('llm-gpu-placement-notice'),placement=c.window.llmGpuPlacement,mode=el('llm-mode');mode.value='local';
 const fire=(id,type='input')=>{for(const fn of listeners['config-form:'+type]||[]){fn({target:el(id)});}};
+const load = config => placement.applySaved(config, {...placement.edits});
 const answer=(local,remote=false)=>({llm_local_address_marked_off_gpu:{local,remote}});
 for(const type of ['input','change']){assert.strictEqual((listeners['config-form:'+type]||[]).length,1,type+' must be watched');}
 // Loaded config: local profile flagged, remote not.
-w.applySavedLlmGpuPlacement(answer(true),true);
+load(answer(true));
 assert.strictEqual(notice.hidden,false,'saved risky local profile shows the notice');
 mode.value='remote';fire('llm-mode','change');assert.strictEqual(notice.hidden,true,'remote profile has no notice');
 mode.value='local';fire('llm-mode','change');assert.strictEqual(notice.hidden,false,'switching back shows it again');
@@ -205,49 +219,106 @@ mode.value='local';fire('llm-mode','change');assert.strictEqual(notice.hidden,fa
 fire('llm-model');fire('llm-reasoning-effort','change');assert.strictEqual(notice.hidden,false,'unrelated edit keeps the notice');
 // An edit to any watched field hides it: the page never re-derives locality.
 for(const id of ['llm-url','llm-on-this-gpu','llm-transport']){
- w.applySavedLlmGpuPlacement(answer(true),true);assert.strictEqual(notice.hidden,false);
+ load(answer(true));assert.strictEqual(notice.hidden,false);
  fire(id,id==='llm-url'?'input':'change');assert.strictEqual(notice.hidden,true,id+' edit hides the saved-state notice');
 }
 // Edits count per profile: an edit while Remote is shown leaves Local's notice.
-w.applySavedLlmGpuPlacement(answer(true),true);mode.value='remote';fire('llm-mode','change');
+load(answer(true));mode.value='remote';fire('llm-mode','change');
 fire('llm-url');mode.value='local';fire('llm-mode','change');assert.strictEqual(notice.hidden,false,'remote edit does not hide local notice');
 // Save start captures the count; an edit while saving is not described as saved.
-w.captureLlmGpuPlacementSaveBaseline();fire('llm-on-this-gpu','change');
-w.applySavedLlmGpuPlacement(answer(true));
+const submitted = {...placement.edits};fire('llm-on-this-gpu','change');
+placement.applySaved(null,submitted);placement.applySaved(answer(true));
 assert.strictEqual(notice.hidden,true,'later unsaved edit is not described as saved');
 // A clean save: the refreshed answer applies to the submitted form, and a
 // retry of the same refresh keeps that baseline.
-w.captureLlmGpuPlacementSaveBaseline();w.applySavedLlmGpuPlacement(answer(true));assert.strictEqual(notice.hidden,false,'saved No on a local address shows after Save');
-w.applySavedLlmGpuPlacement(answer(true));assert.strictEqual(notice.hidden,false,'refresh retry keeps the save baseline');
-fire('llm-url');w.applySavedLlmGpuPlacement(answer(true));assert.strictEqual(notice.hidden,true,'retry after an edit stays hidden');
+placement.applySaved(null,{...placement.edits});placement.applySaved(answer(true));assert.strictEqual(notice.hidden,false,'saved No on a local address shows after Save');
+placement.applySaved(answer(true));assert.strictEqual(notice.hidden,false,'refresh retry keeps the save baseline');
+fire('llm-url');placement.applySaved(answer(true));assert.strictEqual(notice.hidden,true,'retry after an edit stays hidden');
 // Corrected to Auto/Yes and saved: server says no.
-w.captureLlmGpuPlacementSaveBaseline();w.applySavedLlmGpuPlacement(answer(false));assert.strictEqual(notice.hidden,true);
+placement.applySaved(null,{...placement.edits});placement.applySaved(answer(false));assert.strictEqual(notice.hidden,true);
 // An older server without the field, or a malformed one, shows nothing.
 for(const payload of [{},null,{llm_local_address_marked_off_gpu:null},{llm_local_address_marked_off_gpu:{local:'true'}}]){
- w.applySavedLlmGpuPlacement(payload,true);assert.strictEqual(notice.hidden,true,JSON.stringify(payload));
+ load(payload);assert.strictEqual(notice.hidden,true,JSON.stringify(payload));
 }
 '''
 
 
 class SetupNoticeJsTests(unittest.TestCase):
     def test_notice_follows_saved_answer_and_hides_on_edit(self):
-        result = subprocess.run(['node', '-e', NOTICE_JS, str(SETTINGS)],
+        result = subprocess.run(['node', '-e', NOTICE_JS, str(SOURCE)],
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_load_save_and_refresh_wire_the_notice(self):
-        source = SOURCE.read_text(encoding='utf-8')
-        load = source[source.index('async function loadConfig()'):]
-        load = load[:load.index("document.getElementById('tts-mode')")]
-        self.assertLess(load.index('onLlmModeChange(true);'),
-                        load.index('window.applySavedLlmGpuPlacement?.(config, true);'),
-                        'the baseline is taken after the form shows the loaded profile')
-        refresh = source[source.index('async function refreshSavedConfigFeedback('):]
-        refresh = refresh[:refresh.index('} catch (error) {')]
-        self.assertIn('window.applySavedLlmGpuPlacement?.(config);', refresh)
-        save = source[source.index('async function saveConfigPayload('):]
-        save = save[:save.index("await API.post('/api/config', payload);")]
-        self.assertIn('window.captureLlmGpuPlacementSaveBaseline?.();', save)
+    def test_config_can_finish_loading_before_the_settings_script(self):
+        html = INDEX.read_text(encoding='utf-8')
+        self.assertLess(html.index('/js/app-core.js'), html.index('/js/app-workbench.js'))
+        self.assertLess(html.index('/js/app-workbench.js'), html.index('/js/app-settings.js'))
+        # The production loader and the notice run together with app-settings absent.
+        from tests.test_review_labels_only_toggle import LOAD_HARNESS
+        fixture, entry, _ = LOAD_HARNESS.partition('(async()=>{')
+        self.assertTrue(entry)
+        script = fixture + r"""
+context.document.querySelector = selector => element(selector.slice(1));
+element('config-form').addEventListener = () => {};
+context.configSavePending = false;
+const noticeStart = source.indexOf('// #2119:');
+vm.runInContext(source.slice(noticeStart, source.indexOf('let promptPresets =', noticeStart)), context);
+(async () => {
+    for (const mode of ['local','remote']) {
+        config = fixture(false);
+        config.llm_mode = mode;
+        config.llm_local_address_marked_off_gpu = {local: mode === 'local', remote: mode === 'remote'};
+        await context.loadConfig();
+        assert.strictEqual(element('llm-gpu-placement-notice').hidden, false, mode);
+    }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(['node', '-e', script, str(SOURCE)], capture_output=True, text=True, timeout=15)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_preset_save_and_read_only_retry_follow_the_acknowledged_profile(self):
+        from tests.test_prompt_preset_transactions_js import PromptPresetTransactionTests
+        PromptPresetTransactionTests().run_case(r'''
+context.document.querySelector = selector => element(selector.slice(1));
+const listeners = {};
+element('config-form').addEventListener = (event, fn) => { listeners[event] = fn; };
+const start = source.indexOf('// #2119:');
+run(source.slice(start, source.indexOf('let promptPresets =', start)));
+let finished = false;
+process.on('beforeExit', () => assert(finished));
+const shown = () => !element('llm-gpu-placement-notice').hidden;
+function edit(value) {
+    const select = element('llm-on-this-gpu');
+    select.value = value;
+    select.matches = selector => selector.includes('#llm-on-this-gpu');
+    listeners.change({target: select});
+}
+for (const active of ['local','remote']) {
+    seed();
+    context.currentLlmMode = active;
+    element('llm-mode').value = active;
+    element('llm-url').value = 'http://localhost:1234/v1';
+    const response = {llm_mode:active, llm_local_address_marked_off_gpu:{}};
+    let releaseRead;
+    context.API.get = () => new Promise(resolve => { releaseRead = () => resolve(response); });
+    const stale = context.refreshSavedConfigFeedback();
+    context.API.get = async () => ({...response, llm_local_address_marked_off_gpu:{[active]:true}});
+    edit('false');
+    mode = 'success';
+    await context.window.savePromptPreset();
+    assert.strictEqual(persisted['llm_'+active].on_this_gpu, false);
+    assert.strictEqual(shown(), true, 'acknowledged preset save refreshes placement');
+    releaseRead(); await stale;
+    assert.strictEqual(shown(), true, 'earlier status GET cannot replace the latest save');
+    edit(''); mode = 'fail';
+    await context.window.savePromptPreset();
+    const writes = posts.length;
+    await context.refreshSavedConfigFeedback();
+    assert.strictEqual(posts.length, writes);
+    assert.strictEqual(shown(), false, 'a rejected Auto edit stays unsaved on retry');
+}
+finished = true;
+''')
 
     def test_notice_markup_is_outside_the_collapsed_options(self):
         html = INDEX.read_text(encoding='utf-8')

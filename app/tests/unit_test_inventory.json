@@ -9434,12 +9434,14 @@
     , "tests.test_llm_gpu_placement_notice_2119.AdmissionUnchangedTests.test_tunnel_and_cpu_server_saves_stay_valid_and_admitted"
     , "tests.test_llm_gpu_placement_notice_2119.ConfigRouteTests.test_get_config_controls_and_legacy_mirror"
     , "tests.test_llm_gpu_placement_notice_2119.ConfigRouteTests.test_get_config_reports_each_profile"
+    , "tests.test_llm_gpu_placement_notice_2119.ConfigRouteTests.test_notice_uses_hydrated_active_profile_in_both_modes"
     , "tests.test_llm_gpu_placement_notice_2119.NoticePredicateTests.test_every_local_spelling_fires_and_remote_controls_do_not"
     , "tests.test_llm_gpu_placement_notice_2119.NoticePredicateTests.test_manual_yes_auto_and_malformed_profiles_do_not_fire"
     , "tests.test_llm_gpu_placement_notice_2119.NoticePredicateTests.test_notice_fires_exactly_when_the_explicit_no_removes_the_lock"
-    , "tests.test_llm_gpu_placement_notice_2119.SetupNoticeJsTests.test_load_save_and_refresh_wire_the_notice"
+    , "tests.test_llm_gpu_placement_notice_2119.SetupNoticeJsTests.test_config_can_finish_loading_before_the_settings_script"
     , "tests.test_llm_gpu_placement_notice_2119.SetupNoticeJsTests.test_notice_follows_saved_answer_and_hides_on_edit"
     , "tests.test_llm_gpu_placement_notice_2119.SetupNoticeJsTests.test_notice_markup_is_outside_the_collapsed_options"
+    , "tests.test_llm_gpu_placement_notice_2119.SetupNoticeJsTests.test_preset_save_and_read_only_retry_follow_the_acknowledged_profile"
   ]
   , "test_llm_profile_admission": [
     "tests.test_llm_profile_admission.LlmProfileAdmissionTests.test_cpu_primary_cannot_bypass_gpu_owned_secondary_headroom"

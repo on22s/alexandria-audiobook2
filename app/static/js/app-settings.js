@@ -325,53 +325,6 @@ window.invalidateSetupPreview = invalidateSetupPreview;
 document.getElementById('config-form').addEventListener('input', invalidateSetupPreview);
 document.getElementById('config-form').addEventListener('change', invalidateSetupPreview);
 
-// #2119: the server decides whether a saved profile's explicit No covers an
-// address Auto would treat as on this GPU, so this page never re-derives
-// endpoint locality. The notice describes SAVED settings: an edit to the URL,
-// GPU choice or transport hides it until the next Save reports again.
-const llmGpuPlacement = {saved: {local: false, remote: false}, edits: {local: 0, remote: 0},
-    baseline: {local: 0, remote: 0}, saveBaseline: null};
-
-function getShownLlmMode() {
-    return document.querySelector('#llm-mode')?.value === 'remote' ? 'remote' : 'local';
-}
-
-function renderLlmGpuPlacementNotice() {
-    const notice = document.querySelector('#llm-gpu-placement-notice');
-    if (!notice) { return; }
-    const mode = getShownLlmMode();
-    notice.hidden = !(llmGpuPlacement.saved[mode] === true
-        && llmGpuPlacement.edits[mode] === llmGpuPlacement.baseline[mode]);
-}
-
-// Runs as a config save starts, so the refresh after it describes the form as
-// submitted rather than edits made while the save was in flight.
-function captureLlmGpuPlacementSaveBaseline() {
-    llmGpuPlacement.saveBaseline = {...llmGpuPlacement.edits};
-}
-
-// `formShowsSaved` is true when the form was just filled from this config.
-function applySavedLlmGpuPlacement(config, formShowsSaved = false) {
-    const saved = config && config.llm_local_address_marked_off_gpu;
-    llmGpuPlacement.saved = {local: saved?.local === true, remote: saved?.remote === true};
-    if (formShowsSaved) { captureLlmGpuPlacementSaveBaseline(); }
-    if (llmGpuPlacement.saveBaseline) { llmGpuPlacement.baseline = {...llmGpuPlacement.saveBaseline}; }
-    renderLlmGpuPlacementNotice();
-}
-
-function onLlmGpuPlacementEdit(event) {
-    if (event?.target?.matches?.('#llm-url, #llm-on-this-gpu, #llm-transport')) {
-        llmGpuPlacement.edits[getShownLlmMode()]++;
-    }
-    // A Local/Remote switch changes which saved profile is shown.
-    renderLlmGpuPlacementNotice();
-}
-
-window.captureLlmGpuPlacementSaveBaseline = captureLlmGpuPlacementSaveBaseline;
-window.applySavedLlmGpuPlacement = applySavedLlmGpuPlacement;
-document.querySelector('#config-form').addEventListener('input', onLlmGpuPlacementEdit);
-document.querySelector('#config-form').addEventListener('change', onLlmGpuPlacementEdit);
-
 if (document.getElementById('setup-ui-locale')) {
     const preference = readUiLocalePreference();
     if (!preference.available) { applySystemStatusText('setup-ui-locale-status', getSetupUiStorageNotice()); }
