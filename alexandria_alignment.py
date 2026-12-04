@@ -1478,17 +1478,33 @@ def validate_epub_archive(path: str, *, archive_bytes: bytes | None = None) -> N
 
 
 if EPUB_AVAILABLE:
-    class _TolerantEpubReader(epub.EpubReader):
-        """EbookLib reader that tolerates unsupported navigation shapes.
+    class _MissingToc(Exception):
+        pass
 
-        ebooklib 0.20 selects the toc nav with an exact whole-attribute XPath
-        match and indexes the result. It can raise ``IndexError`` when
-        ``epub:type`` holds several space-separated tokens or when there is no
-        toc nav (#2371). It then parses the selected nav's direct ``<ol>`` and
-        raises ``AttributeError`` when that ordered list is missing (#2556).
-        The spine, metadata, and diagnostic readers only use the other parts
-        of the book.
-        """
+
+    class _NavigationReader(epub.EpubReader):
+        recovered_ordered_list = False
+        allow_missing_toc = False
+
+        def _parse_nav(self, data, base_path, navtype="toc"):
+            # EPUB 3 requires the toc and page-list navs to hold an ordered
+            # list. Select the nav with EbookLib 0.20's own XPath, and skip a
+            # selected nav without a direct ``<ol>`` instead of letting
+            # EbookLib call ``findall`` on None (#2556).
+            selector = "//nav[@*='toc']" if navtype == "toc" else "//nav[@*='page-list']"
+            nav_nodes = epub.parse_html_string(data).xpath(selector)
+            if nav_nodes and nav_nodes[0].find("ol") is None:
+                self.recovered_ordered_list = True
+                return None
+            if navtype == "toc" and not nav_nodes:
+                if self.allow_missing_toc:
+                    return None
+                raise _MissingToc
+            return super()._parse_nav(data, base_path, navtype=navtype)
+
+
+    class _TolerantEpubReader(_NavigationReader):
+        allow_missing_toc = True
 
         def _load_manifest(self):
             super()._load_manifest()
@@ -1515,47 +1531,30 @@ if EPUB_AVAILABLE:
                     properties = element.get('properties')
                     item.properties = properties.split(' ') if properties else []
 
-        def _parse_nav(self, data, base_path, navtype="toc"):
-            # EPUB 3 requires the toc and page-list navs to hold an ordered
-            # list. Select the nav with EbookLib 0.20's own XPath, and skip a
-            # selected nav without a direct ``<ol>`` instead of letting
-            # EbookLib call ``findall`` on None (#2556).
-            selector = "//nav[@*='toc']" if navtype == "toc" else "//nav[@*='page-list']"
-            nav_nodes = epub.parse_html_string(data).xpath(selector)
-            if nav_nodes and nav_nodes[0].find("ol") is None:
-                return None
-            try:
-                return super()._parse_nav(data, base_path, navtype=navtype)
-            except IndexError:
-                return None
 
-
-def _load_tolerant_epub(path: str, options=None):
+def _load_tolerant_epub(path: str, options=None, *, validate_recovered_naming=False):
     """Read ``path`` through :class:`_TolerantEpubReader` and return its book."""
     reader = _TolerantEpubReader(path, options=options)
     book = reader.load()
     reader.process()
+    if validate_recovered_naming and reader.recovered_ordered_list:
+        load_epub(path)
     return book
 
 
-def read_epub_book(path: str, options=None, *, recover_manifest_properties=False):
-    """Read an EPUB book with a fallback for EbookLib navigation errors.
-
-    Start with the public ``read_epub`` API. On ``IndexError`` or
-    ``AttributeError``, retry with the tolerant reader, which handles the
-    navigation parser's missing toc match (#2371) and a toc or page-list nav
-    without an ordered list (#2556). The tolerant reader recovers only those
-    navigation shapes, so any other failure raises again from the retry.
-    Callers manage archive admission. Spine readers can also request a reread
-    when the plain reader loses HTML manifest properties.
-    """
+def read_epub_book(path: str, options=None, *, recover_manifest_properties=False,
+                   validate_recovered_naming=False):
+    """Recover malformed navigation while leaving reader callback failures visible."""
+    reader = _NavigationReader(path, options=options)
     try:
-        book = epub.read_epub(path, options=options)
-    except (IndexError, AttributeError):
-        return _load_tolerant_epub(path, options=options)
+        book = reader.load()
+    except _MissingToc:
+        return _load_tolerant_epub(path, options=options,
+                                   validate_recovered_naming=validate_recovered_naming)
+    reader.process()
+    if validate_recovered_naming and reader.recovered_ordered_list:
+        load_epub(path)
     if recover_manifest_properties and _needs_manifest_properties(book):
-        # Preserve the manifest's properties for HTML types EbookLib
-        # classifies as generic items (#2369).
         return _load_tolerant_epub(path, options=options)
     return book
 
