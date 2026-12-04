@@ -882,17 +882,14 @@ def get_chunk_grouping_profiles(script_entries=None):
     A stored ``chunks.json`` is reconstructed by the first profile that matches
     it. Delivery retry and scope partition share this order, so both recognise
     a layout written before #2465 (``sentence_cuts`` False), a #2465 sentence
-    layout before terminal abbreviations were accepted (#2495), a company
-    suffix cut before the #2546 guards, the CJK limits (#1353) or narration
-    coalescing.
+    layout before terminal abbreviations were accepted (#2495), the CJK limits
+    (#1353) or narration coalescing.
 
     Given ``script_entries``, profiles that cannot change this script's result
     are dropped. A reduced CJK limit needs a Han or kana letter. Coalescing
     cannot change grouping when the raw spoken flags are all missing or all
     booleans. Retain both coalescing profiles for other legacy flags (#2496).
     """
-    from qwen_align import TTS_UNGUARDED_COMPANY_SUFFIXES
-
     cjk_limits_values = (True, False)
     coalesce_values = (True, False)
     if script_entries is not None:
@@ -909,8 +906,7 @@ def get_chunk_grouping_profiles(script_entries=None):
                 or all(type(entry.get("spoken")) is bool for entry in entries)):
             coalesce_values = (True,)
     for sentence_cuts, terminal_abbreviations in (
-            (True, True), (True, TTS_UNGUARDED_COMPANY_SUFFIXES), (True, False),
-            (False, True)):
+            (True, True), (True, False), (False, True)):
         for cjk_limits in cjk_limits_values:
             for coalesce_unlocated in coalesce_values:
                 yield {"cjk_limits": cjk_limits,
@@ -997,8 +993,7 @@ def group_into_chunks(script_entries, max_chars=MAX_CHUNK_CHARS,
     boundaries for delivery retry. sentence_cuts=False reproduces the bounded
     word/punctuation cut saved before #2465. terminal_abbreviations=False
     reproduces the #2465 sentence cuts saved before clock marks and company
-    suffixes were accepted (#2495), and TTS_UNGUARDED_COMPANY_SUFFIXES the
-    company-suffix cuts saved before #2546. coalesce_scene_breaks=False retains
+    suffixes were accepted (#2495). coalesce_scene_breaks=False retains
     layouts saved before #2521. Rebuilds keep the current defaults (see
     get_chunk_grouping_profiles for the recognition order).
     """

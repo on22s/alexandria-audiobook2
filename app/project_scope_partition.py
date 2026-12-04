@@ -1,6 +1,7 @@
 """Pure script/chunk boundary checks for the reversible scope planner."""
-from project import (find_stored_chunk_grouping, group_into_chunks,
+from project import (group_into_chunks,
                      NARRATOR_GENERATION_FIELDS, CHUNK_POLICY_KEY)
+from stored_company_grouping import find_stored_chunk_grouping
 from literal_policy import SCRIPT_POLICY_KEY, get_literal_policy, ensure_literal_chunks
 
 

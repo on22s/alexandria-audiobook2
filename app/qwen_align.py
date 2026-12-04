@@ -103,7 +103,7 @@ _TTS_COMPANY_SUFFIXES = frozenset({"co", "inc", "ltd", "corp"})
 # a suffix usually continues the name ("Vale Co. And Sons"), so it is not an
 # opener there. Both guards only withhold a split.
 _TTS_OPENING_MARKS = "\"'“‘([{（「『«"
-_TTS_COMPANY_NAME_CONTINUATIONS = frozenset({"And"})
+_TTS_AND_CLAUSE_OPENERS = frozenset({"then", "I", "he", "she", "it", "we", "they", "you"})
 # The #2495 company rule as PR #2543 shipped it, without the #2546 guards.
 # Only grouping profiles use it, to reconstruct chunk layouts saved with it.
 TTS_UNGUARDED_COMPANY_SUFFIXES = "unguarded_company_suffixes"
@@ -1085,7 +1085,7 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
     numeral precedes it. ``p.m.`` in ``5 p.m.`` is terminal, while an unclocked
     or lowercase inline ``p.m.`` gains no new TTS promotion. A suffix left at
     the start of a bounded continuation, or after an opening quote or bracket,
-    is not promoted, nor is one before ``And`` (#2546). ``St. John``,
+    is not promoted, nor is one before a name continuation (#2546). ``St. John``,
     ``No. 3``, ``Dr. Vale``, ``3.50`` and ``the U.S. Army`` all fail the word or
     opener test and keep the aligner's single-sentence read. A lowercase opener
     and every other abbreviation stay with the fallback bounded cut, which
@@ -1111,7 +1111,7 @@ def _is_terminal_company_suffix(text, start, end, policy):
     """True when a company suffix may end a TTS sentence (#2495, #2546).
 
     The suffix must follow a token, and under the current policy that token
-    is not an opening quote or bracket and the next word is not ``And``.
+    is not an opening quote or bracket and ``And`` needs an explicit clause opener.
     ``TTS_UNGUARDED_COMPANY_SUFFIXES`` skips both guards for saved layouts.
     """
     if not _has_preceding_token(text, start):
@@ -1124,7 +1124,10 @@ def _is_terminal_company_suffix(text, start, end, policy):
     if text[index] in _TTS_OPENING_MARKS:
         return False
     following = _NEXT_WORD.match(text, end)
-    return not (following and following[1] in _TTS_COMPANY_NAME_CONTINUATIONS)
+    if not following or following[1] != "And":
+        return True
+    next_word = _NEXT_WORD.match(text, following.end())
+    return bool(next_word and next_word[1] in _TTS_AND_CLAUSE_OPENERS)
 
 
 def _has_preceding_token(text, start):

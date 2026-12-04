@@ -290,12 +290,10 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
             "They hired Vale Co. The door closed.", 35))
         self.assertEqual(["They hired Vale Co. ", "The door closed."], chunk_texts(
             "They hired Vale Co. The door closed.", 35))
-        # "And" never promotes a suffix, so a sentence opening with it keeps
-        # the bounded fallback, which never exceeds the budget.
-        text = "They hired Vale Co. And then the door closed."
-        self.assertEqual([(0, len(text))], qwen_align.split_sentences(
-            text, accept_ambiguous_starts=True))
-        self.assertLessEqual(max(map(len, chunk_texts(text, 30))), 30)
+        for clause in ("And then the door closed.", "And we left immediately."):
+            self.assertEqual(["They hired Vale Co. ", clause],
+                             chunk_texts("They hired Vale Co. " + clause, 30))
+        self.assertIsNone(get_sentence_chunk_cut("They hired Vale Co. And Partners today.", 31))
         # The other ambiguous and terminal abbreviations keep "And".
         for text, first_end in (("He said no. And then left.", 11),
                                 ("She left at 5 p.m. And then rain.", 18)):
