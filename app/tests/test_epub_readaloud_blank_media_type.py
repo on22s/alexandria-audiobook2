@@ -226,6 +226,9 @@ class BlankMediaTypeExportTests(unittest.TestCase):
         for target, namespace, allowed in [
             ('%4FEBPS/%61.xhtml', '', True), ('OEBPS/%63ontent.opf', '', True),
             ('OEBPS/%62.html', '', False), ('%63ontent.opf', '', False),
+            ('OEBPS/content.opf#b', '', False), ('OEBPS/%63ontent.opf#%62', '', False),
+            ('OEBPS/content.opf#id', '', False), ('OEBPS/content.opf#', '', False),
+            ('OEBPS/a.xhtml?edition=1', '', False), ('OEBPS/a.xhtml?', '', False),
             ('OEBPS/a.xhtml', ' xmlns="urn:foreign"', False),
             ('OEBPS/a.xhtml', ' xml:base="elsewhere/"', False),
         ]:

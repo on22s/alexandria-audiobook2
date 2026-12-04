@@ -2838,8 +2838,12 @@ def _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_p
         if node.tag not in container_attrs or set(node.attrib) - container_attrs[node.tag]:
             refuse("the container contains metadata whose dependencies cannot be verified")
         if node.tag == ocf + 'link':
-            target = split_epub_href(node.get('href', '').strip())
-            if not target or target.scheme or target.netloc or not target.path:
+            href = node.get('href', '').strip()
+            target = split_epub_href(href)
+            # EPUB 3.3 requires a path-only OCF link, even when its target
+            # exists. Reject delimiters themselves, including empty suffixes.
+            if (not target or target.scheme or target.netloc or not target.path
+                    or '?' in href or '#' in href):
                 refuse("the container contains an unsupported link")
             path = _resolve_uri_path(target.path, '', 'container link')
             if path not in container_link_paths or path not in output_members and path not in retained_stream:
