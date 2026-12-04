@@ -35,7 +35,7 @@ import unicodedata
 import xml.parsers.expat as expat
 from pathlib import Path
 from collections import Counter
-from typing import NamedTuple
+from typing import BinaryIO, NamedTuple
 
 # ── Optional EPUB support ─────────────────────────────────────────────────────
 try:
@@ -1438,11 +1438,16 @@ EPUB_MAX_EXPANDED_BYTES = 256 * 1024**2
 EPUB_MAX_EXPANSION_RATIO = 1_000
 
 
-def validate_epub_archive(path: str, *, archive_bytes: bytes | None = None) -> None:
+def validate_epub_archive(path: str | BinaryIO, *, archive_bytes: bytes | None = None) -> None:
     """Reject EPUBs that would exhaust memory before either parser sees them."""
     if archive_bytes is not None and not isinstance(archive_bytes, bytes):
         raise ValueError("captured EPUB archive must be bytes")
-    size = len(archive_bytes) if archive_bytes is not None else os.path.getsize(path)
+    if archive_bytes is not None:
+        size = len(archive_bytes)
+    elif not isinstance(path, (str, os.PathLike, bytes)):
+        size = os.fstat(path.fileno()).st_size
+    else:
+        size = os.path.getsize(path)
     if size > EPUB_MAX_ARCHIVE_BYTES:
         raise ValueError("EPUB archive exceeds the 512 MB input limit")
     source = io.BytesIO(archive_bytes) if archive_bytes is not None else path
@@ -1502,12 +1507,7 @@ if EPUB_AVAILABLE:
                 raise _MissingToc
             return super()._parse_nav(data, base_path, navtype=navtype)
 
-
-    class _TolerantEpubReader(_NavigationReader):
-        allow_missing_toc = True
-
-        def _load_manifest(self):
-            super()._load_manifest()
+        def recover_manifest_properties(self):
             # EbookLib 0.20 adds one book item for each direct OPF manifest
             # item, in order. Pair those sequences to recover properties for
             # generic HTML items. Metadata and foreign elements are outside
@@ -1532,7 +1532,15 @@ if EPUB_AVAILABLE:
                     item.properties = properties.split(' ') if properties else []
 
 
-def _load_tolerant_epub(path: str, options=None, *, validate_recovered_naming=False):
+    class _TolerantEpubReader(_NavigationReader):
+        allow_missing_toc = True
+
+        def _load_manifest(self):
+            super()._load_manifest()
+            self.recover_manifest_properties()
+
+
+def _load_tolerant_epub(path: str | BinaryIO, options=None, *, validate_recovered_naming=False):
     """Read ``path`` through :class:`_TolerantEpubReader` and return its book."""
     reader = _TolerantEpubReader(path, options=options)
     book = reader.load()
@@ -1545,17 +1553,26 @@ def _load_tolerant_epub(path: str, options=None, *, validate_recovered_naming=Fa
 def read_epub_book(path: str, options=None, *, recover_manifest_properties=False,
                    validate_recovered_naming=False):
     """Recover malformed navigation while leaving reader callback failures visible."""
+    if validate_recovered_naming:
+        # Reuse the descriptor across EbookLib and package/spine validation.
+        # A concurrent rename can replace the path as soon as EbookLib closes its ZIP.
+        with open(path, 'rb') as source:
+            return _read_epub_book(source, options, recover_manifest_properties, True)
+    return _read_epub_book(path, options, recover_manifest_properties, False)
+
+
+def _read_epub_book(path, options, recover_manifest_properties, validate_recovered_naming):
     reader = _NavigationReader(path, options=options)
     try:
         book = reader.load()
     except _MissingToc:
         return _load_tolerant_epub(path, options=options,
                                    validate_recovered_naming=validate_recovered_naming)
+    if recover_manifest_properties and _needs_manifest_properties(book):
+        reader.recover_manifest_properties()
     reader.process()
     if validate_recovered_naming and reader.recovered_ordered_list:
         load_epub(path)
-    if recover_manifest_properties and _needs_manifest_properties(book):
-        return _load_tolerant_epub(path, options=options)
     return book
 
 
@@ -1564,7 +1581,7 @@ def _needs_manifest_properties(book) -> bool:
 
     A generic ``EpubItem`` is ebooklib's answer for HTML media types that are
     not the exact ``application/xhtml+xml`` spelling. Only those books need
-    the tolerant re-read, so ordinary books stay on ``epub.read_epub``.
+    their properties restored from the loaded manifest.
     """
     for item_id, linear in book.spine:
         if linear == 'no':
@@ -1600,7 +1617,7 @@ def validate_epub_manifest_ids(item_ids) -> None:
         seen.add(item_id)
 
 
-def _validate_epub_package_manifest_ids(path: str) -> None:
+def _validate_epub_package_manifest_ids(path: str | BinaryIO) -> None:
     """Check ids in the same recovered OPF that EbookLib will load."""
     try:
         with zipfile.ZipFile(path) as archive:
@@ -1632,7 +1649,7 @@ def _validate_epub_package_manifest_ids(path: str) -> None:
                                        for item in manifest.iterfind(f'{opf}item'))
 
 
-def load_epub(path: str) -> str:
+def load_epub(path: str | BinaryIO) -> str:
     if not EPUB_AVAILABLE:
         sys.exit(
             "EPUB support requires:\n"
@@ -1642,7 +1659,8 @@ def load_epub(path: str) -> str:
         )
     validate_epub_archive(path)
     _validate_epub_package_manifest_ids(path)
-    book = read_epub_book(path, recover_manifest_properties=True)
+    book = _read_epub_book(path, options=None, recover_manifest_properties=True,
+                           validate_recovered_naming=False)
     parts = []
     considered_documents = 0
     every_document_entirely_hidden = True

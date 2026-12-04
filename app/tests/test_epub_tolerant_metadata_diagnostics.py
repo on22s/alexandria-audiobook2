@@ -68,7 +68,8 @@ class TolerantMetadataNamingTests(unittest.TestCase):
                 with patch.object(alignment, '_TolerantEpubReader',
                                   wraps=alignment._TolerantEpubReader) as tolerant:
                     metadata = preparer.extract_metadata_for_naming(str(path))
-                tolerant.assert_called_once_with(str(path), options={'ignore_ncx': True})
+                tolerant.assert_called_once_with(unittest.mock.ANY, options={'ignore_ncx': True})
+                self.assertEqual(str(path), tolerant.call_args.args[0].name)
                 self.assertEqual(('Tolerant Title', 'Ada Author'), metadata)
                 self.assertEqual(
                     'Tolerant_Title_Ada_Author.zip',
@@ -212,7 +213,10 @@ class NavigationWithoutOrderedListTests(unittest.TestCase):
                 path = self.write_book(nav, name=f'{name}.epub')
                 with patch.object(alignment, 'load_epub', wraps=alignment.load_epub) as validate:
                     metadata = preparer.extract_metadata_for_naming(str(path))
-                validate.assert_called_once_with(str(path))
+                validate.assert_called_once()
+                source = validate.call_args.args[0]
+                self.assertEqual(str(path), source.name)
+                self.assertTrue(source.closed)
                 self.assertEqual(('Synthetic Title', 'Synthetic Author'), metadata)
                 self.assertEqual(
                     str(path.parent / 'Synthetic_Title_Synthetic_Author.zip'),
@@ -265,10 +269,28 @@ class NavigationWithoutOrderedListTests(unittest.TestCase):
 
     def test_after_read_callback_failure_is_observed_once(self):
         path = self.write_book(NAVS_WITHOUT_ORDERED_LIST['toc_without_ol'])
+        with ZipFile(path) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        with ZipFile(path, 'w') as archive:
+            for name, content in members.items():
+                if name.endswith('.opf'):
+                    content = content.replace(
+                        b'href="one.xhtml" media-type="application/xhtml+xml"',
+                        b'href="one.xhtml" media-type="text/html" properties="scripted"')
+                archive.writestr(name, content)
         plugin = unittest.mock.Mock(spec=['after_read'])
+        def inspect_properties(book):
+            self.assertEqual(['scripted'], book.get_item_with_id('one').properties)
+
+        plugin.after_read.side_effect = inspect_properties
+        alignment.read_epub_book(str(path), options={'plugins': [plugin]},
+                                 recover_manifest_properties=True)
+        plugin.after_read.assert_called_once()
+        plugin.after_read.reset_mock()
         plugin.after_read.side_effect = [AttributeError('callback failure'), None]
         with self.assertRaisesRegex(AttributeError, 'callback failure'):
-            alignment.read_epub_book(str(path), options={'plugins': [plugin]})
+            alignment.read_epub_book(str(path), options={'plugins': [plugin]},
+                                     recover_manifest_properties=True)
         plugin.after_read.assert_called_once()
 
     def test_non_navigation_attribute_error_still_raises(self):
