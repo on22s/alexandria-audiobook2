@@ -4443,24 +4443,42 @@ _AUTO_ONLY_CONTENT = re.compile(
     rf"(?P<head>{_AUTO_READING_HEAD})\s+to\s+read\s*$", re.I)
 
 
+_AUTO_SOURCE = r"(?:recording|radio|loudspeaker|speaker|broadcast|voice)"
 _AUTO_COMPETING_UTTERANCE = re.compile(
-    r"\b(?:recording|radio|loudspeaker|broadcast|voice)\s+"
-    r"(?:repeated|announced|recited|played|called|uttered|spoke|was playing)\b", re.I)
-_AUTO_SILENT_SOURCE = re.compile(r"\b(?:muted|inaudible|silenced|switched off|turned off)\b", re.I)
-_AUTO_SOURCE_PLACE = re.compile(r"\b(?:in|inside)\s+(?:the|a)\s+(?:soundproof\s+)?([\w-]+)", re.I)
+    rf"\b(?P<owner>{_AUTO_SOURCE})\s+"
+    r"(?:repeated|announced|recited|played|called|uttered|spoke|(?:is|was) (?:still )?playing)\b", re.I)
+_AUTO_SILENT_STATE = r"(?:muted|inaudible|silent|silenced|gone|absent|switched off|turned off)"
+_AUTO_SILENT_SOURCE = re.compile(
+    rf"\b(?:(?:{_AUTO_SILENT_STATE}|no)\s+(?P<modified>{_AUTO_SOURCE})|"
+    rf"(?P<subject>{_AUTO_SOURCE})\s+(?:is|was|remained|stayed|had been)\s+{_AUTO_SILENT_STATE})\b", re.I)
+_AUTO_TIME_TRANSITION = re.compile(
+    r"\b(?:the (?:following|next) (?:day|morning|evening)|(?:days|weeks|months|years) later)\b", re.I)
+_AUTO_SOURCE_PLACE = re.compile(
+    r"\b(?:in|inside)\s+(?:the|a)\s+(?P<isolated>soundproof\s+)?"
+    r"(?P<room>[\w-]+(?:\s+(?!(?:a|an|the|today|yesterday|while|when|and)\b)[\w-]+)*)", re.I)
 
 
 def _has_competing_auto_utterance(prior, confirmation):
     heard = _AUTO_SOURCE_PLACE.search(confirmation)
-    for event in re.split(r"[.!?;]", prior):
-        if not _AUTO_COMPETING_UTTERANCE.search(event) or _AUTO_SILENT_SOURCE.search(event):
-            continue
-        place = _AUTO_SOURCE_PLACE.search(event)
-        if (heard and place and heard[1].casefold() != place[1].casefold()
-                and "soundproof" in event.casefold()):
-            continue
-        return True
-    return False
+    active = set()
+    earlier_day = False
+    for clause in re.split(r"[.!?;]|\b(?:while|but|whereas|and then)\b", prior, flags=re.I):
+        if _AUTO_TIME_TRANSITION.search(clause) or (earlier_day and re.search(r"\btoday\b", clause, re.I)):
+            active.clear()
+            earlier_day = False
+        if re.search(r"\byesterday\b", clause, re.I):
+            earlier_day = True
+        for event in _AUTO_COMPETING_UTTERANCE.finditer(clause):
+            place = _AUTO_SOURCE_PLACE.search(clause)
+            if (place and heard and (place["isolated"] or heard["isolated"])
+                    and place["room"].casefold() != heard["room"].casefold()):
+                continue
+            active.add(event["owner"].casefold())
+        for state in _AUTO_SILENT_SOURCE.finditer(clause):
+            active.discard((state["subject"] or state["modified"]).casefold())
+    if earlier_day and re.search(r"\btoday\b", confirmation, re.I):
+        return False
+    return bool(active)
 
 
 def _get_unique_reading_head(prior, body):
@@ -4745,7 +4763,11 @@ def _get_auto_sound_role(tail, policy):
             if policy in (True, CONTEXT_AUTO_QUOTE_ROLES):
                 local = _AUTO_CARRIED_LANDMARK.match(phrase) or (local and not _AUTO_SOUND_ADJUNCT.match(phrase))
             if policy is True:
-                if local and _AUTO_TERRAIN_HEAD.search(predicate["placement"]) and phrase.lower().startswith("carried "):
+                placement = predicate["placement"]
+                if (local and phrase.lower().startswith("carried ")
+                        and _AUTO_TERRAIN_HEAD.search(placement)
+                        and not re.search(r"\b(?:miniature|model|toy|cardboard|prop|replica|papier-mâché)\b",
+                                          placement, re.I)):
                     return "NARRATOR"
                 if _AUTO_DRIVEN_PULSE.match(phrase):
                     return "AMBIGUOUS"
