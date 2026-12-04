@@ -65,7 +65,8 @@ from epub_package import (EpubAmbiguousResourceError,
                           EpubXmlEncodingError, get_declared_manifest_paths,
                           get_epub_declaration_refusal,
                           get_epub_encoding_refusal, get_epub_package,
-                          get_epub_resource_key, get_spine_index_by_key,
+                          get_epub_resource_key, get_normalized_media_type,
+                          get_spine_index_by_key,
                           is_html_document, is_linear_spine_item,
                           is_navigation_document, is_ncx_document,
                           parse_epub_xhtml_chapter, parse_epub_xml,
@@ -2922,13 +2923,21 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 except (KeyError, ET.ParseError, EpubXmlEncodingError):
                     continue
             continue
-        if not mtype:
-            raise ValueError(f"Retained EPUB spine item has no media type: {spine_item['path']}")
         if not is_html_document(mtype):
             # Cover / non-content spine items keep no overlay. The shared
             # predicate accepts text/html and XHTML with case/parameter
-            # variants exactly as extraction does (Rule 15); a blank media
-            # type is refused above rather than guessed from the href (#2528).
+            # variants exactly as extraction does (Rule 15). A blank, blank
+            # after normalization or missing media type is not an (X)HTML
+            # declaration either: extraction skips that member, so export
+            # skips it too, never guessing a type from the href (#2528,
+            # #2554). Its bytes and declaration are retained; the report
+            # names it because a reader that guesses would narrate it.
+            if not get_normalized_media_type(mtype):
+                skipped_spine_items.append({
+                    "resource": spine_item["path"],
+                    "reason": "blank_media_type",
+                    "message": "Spine item declares no media type; it is not "
+                               "narrated, as in text extraction."})
             continue
         root, segments, _full = get_xhtml_segments(
             retained_epub_bytes, spine_item["path"], media_type=mtype,

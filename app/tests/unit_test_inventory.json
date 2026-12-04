@@ -6501,7 +6501,7 @@
     , "tests.test_epub_publication.EpubPublicationTests.test_xml_and_archive_limits_apply_before_suggestions_are_returned"
   ]
   , "test_epub_readaloud": [
-    "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_blank_media_type_spine_item_still_refuses"
+    "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_blank_media_type_only_spine_item_is_not_narrated"
     , "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_genuinely_non_xhtml_text_html_chapter_still_refuses"
     , "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_malformed_text_html_chapter_still_refuses"
     , "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_text_html_xml_compatible_chapter_exports_as_xhtml"
@@ -6577,6 +6577,16 @@
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_an_ncx_media_type_selects_the_ncx_at_every_site"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_utf32_nav_and_ncx_are_advisory_outside_the_spine"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_validate_epub_readaloud_names_the_utf32_smil"
+  ]
+  , "test_epub_readaloud_blank_media_type": [
+    "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_issue_reproduction_imports_and_exports_the_readable_chapter"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_navigation_targets_and_links_to_the_blank_member_stay_resolved"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_readable_neighbours_sync_exactly_like_a_non_html_member"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_title_prefix_and_cdata_behaviour_is_unchanged_after_a_blank_member"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeRefusalTests.test_a_book_with_only_a_blank_member_has_nothing_to_synchronize"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeRefusalTests.test_declared_media_types_are_not_reported_as_blank"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeRefusalTests.test_text_of_the_blank_member_is_never_narrated"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeRefusalTests.test_unrelated_spine_refusals_are_unchanged"
   ]
   , "test_epub_readaloud_conformance": [
     "tests.test_epub_readaloud_conformance.R1ManifestAndDurationTests.test_dcterms_modified_exactly_one_and_epub2_gets_one"
