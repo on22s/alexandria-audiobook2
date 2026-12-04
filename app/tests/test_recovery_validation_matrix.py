@@ -1865,7 +1865,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual(worker.COMPLETE_PLACEMENT_RANK_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.TIMED_PLACEMENT_RANK_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1914,7 +1914,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual(worker.COMPLETE_PLACEMENT_RANK_CUT_PLAN, new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.TIMED_PLACEMENT_RANK_CUT_PLAN, new_receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 
@@ -2863,6 +2863,24 @@ class ReviewRegressionTests(unittest.TestCase):
                 self.assertTrue(is_rank_name_join(text, len(award) - 1, ('cmdr',), 'placement'))
                 self.assertEqual(cut, not is_rank_name_join(text, len(award) - 1, ('cmdr',)))
 
+        for tail, sealed_cut, fresh_cut in (
+                ('both apprentices at the table next scheduled practice', False, True),
+                ('both trainees at the table next scheduled practice and distributing programmes', False, True),
+                ('both recruits on the bed spring next scheduled practice', False, True),
+                ('both recruits at the stable next scheduled practice', False, True),
+                ('both recruits at the table near the stable next scheduled practice', False, True),
+                ('both recruits at the table settings next scheduled practice', True, True),
+                ('both recruits on the bed covers last scheduled practice', True, True),
+                ('both recruits at the table next to the door', True, True),
+                ('recruits at the table next scheduled rehearsal have drawn lots', False, False),
+                ('councillors at the table last voted at noon', False, False),
+                ('councillors at the table next scheduled practice', False, False),
+                ('judges and acting deputies', False, False)):
+            text = award + ' He’s sitting ' + tail + '.'
+            with self.subTest(tail=tail):
+                self.assertEqual(sealed_cut, not is_rank_name_join(text, len(award) - 1, ('cmdr',), 'complete_placement'))
+                self.assertEqual(fresh_cut, not is_rank_name_join(text, len(award) - 1, ('cmdr',)))
+
     def test_fresh_rank_plan_needs_an_independent_clause_and_replays_sealed_plans(self):
         left = ('The slate bore the name Rev. Sloane. '
                 + ''.join(f'The dockhands tallied sealed parcel {i} before the bell. ' for i in range(10))
@@ -2888,7 +2906,7 @@ class ReviewRegressionTests(unittest.TestCase):
                         cursor = book.index(record['text'], cursor) + len(record['text'])
                         ends.append(cursor)
                     self.assertEqual(expected, ends[:-1], plan)
-        self.assertEqual(worker.COMPLETE_PLACEMENT_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
+        self.assertEqual(worker.TIMED_PLACEMENT_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
         self.assertEqual(worker.CLAUSE_RANK_CUT_PLAN,
                          worker.get_source_cut_plan({'relocate_source_cuts': worker.CLAUSE_RANK_CUT_PLAN}))
 
