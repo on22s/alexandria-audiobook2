@@ -1564,10 +1564,11 @@ ATTACHED_AUTO_QUOTE_ROLES = "attached_v1"
 GOVERNING_AUTO_QUOTE_ROLES = "governing_v1"
 CLAUSE_AUTO_QUOTE_ROLES = "clause_v1"
 READING_AUTO_QUOTE_ROLES = "reading_v1"
+BOUND_AUTO_QUOTE_ROLES = "bound_v1"
 
 
 def is_attached_auto_quote_policy(policy):
-    return policy in (True, READING_AUTO_QUOTE_ROLES, CLAUSE_AUTO_QUOTE_ROLES,
+    return policy in (True, BOUND_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES, CLAUSE_AUTO_QUOTE_ROLES,
                       GOVERNING_AUTO_QUOTE_ROLES, ATTACHED_AUTO_QUOTE_ROLES)
 
 
@@ -1655,7 +1656,7 @@ def _get_auto_origin_role(match, policy):
     words = match["source"].split()
     head = words[-1].casefold()
     if (head in _AUTO_VOCAL_SOURCES
-            or (policy in (True, READING_AUTO_QUOTE_ROLES, CLAUSE_AUTO_QUOTE_ROLES, GOVERNING_AUTO_QUOTE_ROLES)
+            or (policy in (True, BOUND_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES, CLAUSE_AUTO_QUOTE_ROLES, GOVERNING_AUTO_QUOTE_ROLES)
                 and _matches_noun_set(head, _AUTO_VOCAL_SOURCES))
             or head in _IRREGULAR_HUMAN_PLURALS or _matches_noun_set(head, _HUMAN_ROLE_NOUNS)
             or _is_positive_mixed_sibling_speaker(words, "", is_physical_vocal_verb=True,
@@ -1695,7 +1696,7 @@ def _is_auto_reporting_subject(match, *, attached):
 def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suffix_truncated=False):
     """Return a role only for a governing tag, a display, or a lexical use."""
     attached = policy != GROUNDED_AUTO_QUOTE_ROLES
-    clause_policy = policy in (True, READING_AUTO_QUOTE_ROLES, CLAUSE_AUTO_QUOTE_ROLES)
+    clause_policy = policy in (True, BOUND_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES, CLAUSE_AUTO_QUOTE_ROLES)
     if (_PRINTED_LABEL.search(prefix.rstrip().removesuffix(",")) or _AUTO_WRITTEN_SUFFIX.match(suffix)
             or (not clause_policy and _is_auto_written_quote(prefix, suffix, has_next, policy))
             or _AUTO_LABEL_RELATION.search(prefix)
@@ -1703,7 +1704,7 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
         return "NARRATOR"
     reading = (_get_auto_reading_role(prefix, suffix, has_next, policy, suffix_truncated=suffix_truncated)
                if clause_policy else None)
-    if (policy in (True, READING_AUTO_QUOTE_ROLES) and reading == "AMBIGUOUS" and _contains_paired_quote(body)
+    if (policy in (True, BOUND_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES) and reading == "AMBIGUOUS" and _contains_paired_quote(body)
             and _get_auto_reading_role(prefix, suffix, has_next, CLAUSE_AUTO_QUOTE_ROLES) is None):
         # A newly recognized reader alone cannot collapse a nested quotation
         # that previously used the book's convention.
@@ -1729,7 +1730,7 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
                 role = _get_auto_sound_role(suffix[sound.end():], policy)
                 if role:
                     return role
-        audible_re = _AUTO_BOUND_AUDIBLE_PREDICATE if policy is True else _AUTO_AUDIBLE_PREDICATE
+        audible_re = _AUTO_BOUND_AUDIBLE_PREDICATE if policy in (True, BOUND_AUTO_QUOTE_ROLES) else _AUTO_AUDIBLE_PREDICATE
         audible = audible_re.match(suffix)
         if audible:
             # In "the ‘Retreat!’ echoes faded", the next finite predicate
@@ -1808,7 +1809,7 @@ def _get_auto_quote_spans(text, single_spans, auto_quote_roles, before, after):
         outer.append((start, end))
     result = []
     changed = False
-    window = _AUTO_BOUND_CONTEXT if auto_quote_roles is True else _AUTO_CONTEXT
+    window = _AUTO_BOUND_CONTEXT if auto_quote_roles in (True, BOUND_AUTO_QUOTE_ROLES) else _AUTO_CONTEXT
     for i, (start, end) in enumerate(outer):
         prefix_floor = outer[i - 1][1] + 1 if i else 0
         suffix_ceil = outer[i + 1][0] if i + 1 < len(outer) else len(text)
@@ -3675,6 +3676,7 @@ _AUTO_MODIFIED_NOUN = {
 }
 _AUTO_MODIFIED_NOUN[True] = _AUTO_MODIFIED_NOUN[GOVERNING_AUTO_QUOTE_ROLES]
 _AUTO_MODIFIED_NOUN[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
+_AUTO_MODIFIED_NOUN[BOUND_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[READING_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_OBJECT_END = re.compile(rf"^\s+{_AUTO_NOMINAL}(?:\s+{_AUTO_LOCATION})?(?=\s*[,.;!?]|\s*$)", re.I)
 _AUTO_ATTACHED_SUBJECT = rf"(?:(?i:the|an?)\s+{_AUTO_NOMINAL}|[^\W\d_][\w’'-]*)"
@@ -3699,6 +3701,8 @@ class _AutoReadingGrammar(NamedTuple):
     tail: re.Pattern
     subject: re.Pattern
     sound: re.Pattern
+    inverted: re.Pattern | None
+    audible_location: re.Pattern | None
 
 
 _AUTO_PERSONAL_READER = r"(?:he|she|they|we|you|I)"
@@ -3760,7 +3764,7 @@ _AUTO_READING_CONTENT = (
 )
 
 
-def _compile_auto_reading_grammar(prepositions, manner, finite_predicate, *, current=False, bound=False):
+def _compile_auto_reading_grammar(prepositions, manner, finite_predicate, *, current=False, bound=False, reader_event=False):
     nominal = _AUTO_CLAUSE_NOMINAL
     subject_start = rf"{_AUTO_DETERMINER}\s+[\w’'\s-]+?"
     participle = rf"(?:{_AUTO_FINITE_VERB}|[\w'-]+ing)"
@@ -3771,6 +3775,8 @@ def _compile_auto_reading_grammar(prepositions, manner, finite_predicate, *, cur
         )
         word = rf"(?!(?i:{excluded})\b){_AUTO_CLAUSE_WORD}"
         nominal = rf"{word}(?:\s+(?=(?-i:[a-z])){word}){{0,3}}?"
+        if reader_event:
+            nominal = rf"{word}(?:\s+(?:(?:and|or)\s+)?(?=(?-i:[a-z])){word}){{0,4}}?"
         subject_start = rf"(?:{subject_start}|{_AUTO_PERSONAL_READER}|(?-i:[A-Z])[\w’'\s-]*?)"
         participle_verb = rf"(?:[a-z]+ed|{_AUTO_IRREGULAR_PARTICIPLE}|[\w'-]+ing)"
         participle = rf"(?:{_AUTO_MODIFIER}\s+)?{participle_verb}(?:\s+{_AUTO_MODIFIER})?"
@@ -3837,19 +3843,40 @@ def _compile_auto_reading_grammar(prepositions, manner, finite_predicate, *, cur
     sound = re.compile(
         rf"^(?:{qualifier})?\s+(?:{sound_adv}\s+){{0,2}}"
         rf"(?P<verb>{finite_predicate})\b", re.I)
-    return _AutoReadingGrammar(lead, tail, subject, sound)
+    inverted = audible_location = None
+    if reader_event:
+        audible_location = re.compile(
+            rf"^\s+{location}(?:\s+{location}){{0,2}}(?=\s*(?:[.!?;,]|$)|"
+            r"\s+(?:but|and|until|as|while|when|before|after|where|though|because)\b)", re.I)
+        inverted = re.compile(
+            rf"^\s*,?\s*(?P<verb>reads?){manner_part}\s+"
+            rf"(?P<subjects>{subject_start}(?:,\s*{placement}\s*,[\w’'\s-]*?)?)(?=\s*[.!?;]|\s*$)", re.I)
+    return _AutoReadingGrammar(lead, tail, subject, sound, inverted, audible_location)
 
 
 _AUTO_VOICED_MANNER = r"aloud|out\s+loud|(?:into|over|through)\s+(?:the|a)\s+microphone"
 _AUTO_SOUND_FINITE = rf"{_AUTO_FINITE_VERB}|fade|die|stop|reverberate|resound"
 _AUTO_SILENT_MANNER = r"silently|in\s+silence|to\s+(?:themselves|himself|herself)"
 _AUTO_BOUND_SILENT_MANNER = rf"{_AUTO_SILENT_MANNER}|to\s+(?:myself|yourself|ourselves|itself)"
-_AUTO_BOUND_FINITE = (
+_AUTO_SOUND_AUXILIARY = (
     rf"{_AUTO_AUXILIARY}|cannot|did|does|do|have|should|need|"
-    r"(?:did|does|do|had|has|have|is|are|was|were|would|could|should|must|ca|wo)n['’]t|"
-    rf"{_AUTO_BOUND_PAST_IRREGULAR}|{_AUTO_BOUND_SOUND_PRESENT}|"
-    r"(?:never|no\s+longer)\s+[a-z]+(?=\s+(?:her|him|us|them|me|the|an?)\b)|"
-    rf"[a-z]+ed{_AUTO_BOUND_PREDICATE_LOOKAHEAD}"
+    r"(?:did|does|do|had|has|have|is|are|was|were|would|could|should|must|ca|wo)n['’]t"
+)
+_AUTO_NEGATED_PREDICATE = r"(?:never|no\s+longer)\s+[a-z]+(?=\s+(?:her|him|us|them|me|the|an?)\b)"
+_AUTO_BOUND_FINITE = (
+    rf"{_AUTO_SOUND_AUXILIARY}|{_AUTO_BOUND_PAST_IRREGULAR}|{_AUTO_BOUND_SOUND_PRESENT}|"
+    rf"{_AUTO_NEGATED_PREDICATE}|[a-z]+ed{_AUTO_BOUND_PREDICATE_LOOKAHEAD}"
+)
+_AUTO_SOUND_LEXICAL_VERB = rf"(?:{_AUTO_BOUND_PAST_IRREGULAR}|{_AUTO_BOUND_SOUND_PRESENT}|make|[a-z]+ed)"
+_AUTO_LEXICAL_SOUND_COMPLEMENT = (
+    rf"(?:(?!\s+(?:and|or)\b){_AUTO_BOUND_PREDICATE_LOOKAHEAD}|"
+    rf"(?=\s+{_AUTO_SPATIAL_MODIFIER}\s+(?:before|after|as)\b))"
+)
+# In "faded and died away" both verbs govern a clause. In "lost and
+# found counter" the second word still needs its noun head.
+_AUTO_COORDINATED_SOUND_PREDICATE = (
+    rf"(?=\s+(?:and|or)\s+(?:{_AUTO_MODIFIER}\s+){{0,2}}"
+    rf"(?:{_AUTO_SOUND_AUXILIARY}\b|{_AUTO_SOUND_LEXICAL_VERB}\b{_AUTO_LEXICAL_SOUND_COMPLEMENT}))"
 )
 _AUTO_READING_GRAMMARS = {
     CLAUSE_AUTO_QUOTE_ROLES: _compile_auto_reading_grammar(
@@ -3860,7 +3887,15 @@ _AUTO_READING_GRAMMARS = {
         rf"{_AUTO_SOUND_FINITE}|(?:never|no\s+longer)\s+[a-z]+(?=\s+(?:her|him|us|them|me|the|an?)\b)|"
         r"cannot|did|does|do|have|should|need|"
         r"(?:did|does|do|had|has|have|is|are|was|were|would|could|should|must|ca|wo)n['’]t", current=True),
+    # A word in a location can look exactly like a past or present verb.
+    # Require a right complement for lexical predicates, including irregulars.
     True: _compile_auto_reading_grammar(
+        _AUTO_BOUND_PREPS,
+        rf"{_AUTO_VOICED_MANNER}|in\s+(?:unison|chorus)|{_AUTO_BOUND_SILENT_MANNER}",
+        rf"{_AUTO_SOUND_AUXILIARY}|{_AUTO_NEGATED_PREDICATE}|"
+        rf"{_AUTO_SOUND_LEXICAL_VERB}(?:{_AUTO_LEXICAL_SOUND_COMPLEMENT}|{_AUTO_COORDINATED_SOUND_PREDICATE})",
+        current=True, bound=True, reader_event=True),
+    BOUND_AUTO_QUOTE_ROLES: _compile_auto_reading_grammar(
         _AUTO_BOUND_PREPS,
         rf"{_AUTO_VOICED_MANNER}|in\s+(?:unison|chorus)|{_AUTO_BOUND_SILENT_MANNER}",
         _AUTO_BOUND_FINITE, current=True, bound=True),
@@ -3918,30 +3953,39 @@ _AUTO_SILENCE_CONFIRMATION = re.compile(
     r"(?=\s*(?:$|,)|\s+(?:during|throughout|while|as)\b)", re.I)
 
 _AUTO_POS_VOICE_ADV = r"(?!(?:not|never|only|later|earlier|previously|eventually|subsequently|afterwards?|then)\b)[\w’'-]+ly"
+_AUTO_VOICE_ACTION = (
+    rf"(?:{_AUTO_POS_VOICE_ADV}\s+){{0,2}}"
+    rf"(?:(?:were|are)\s+(?:{_AUTO_POS_VOICE_ADV}\s+)?audible|"
+    rf"(?:could|can)\s+(?:{_AUTO_POS_VOICE_ADV}\s+)?be\s+heard|"
+    rf"carr(?:y|ied)(?:\s+{_AUTO_READING_CONTENT})?|"
+    r"travel(?:led|ed)?|crackl(?:e|ed)|echo(?:ed)?|rang(?:\s+out)?|resound(?:ed)?|reverberat(?:e|ed))\b"
+)
+_AUTO_SILENCE_ACTION = (
+    r"(?:(?:kept|remained|stayed|were|was)\s+(?:(?:entirely|completely|totally|strictly|utterly|wholly|perfectly|absolutely)\s+)?silent|"
+    rf"read(?:\s+{_AUTO_READING_CONTENT})?\s+(?:{_AUTO_BOUND_SILENT_MANNER})|"
+    r"(?:did\s+not|didn['’]t)\s+(?:speak|say\s+a\s+word|utter\s+a\s+word|make\s+a\s+sound)|"
+    r"made\s+no\s+sound|said\s+nothing|uttered\s+(?:nothing|no\s+word|not\s+a\s+word))\b"
+)
+_AUTO_NEG_SILENCE_ACTION = (
+    r"(?:spoke|uttered\s+a\s+word|said\s+a\s+word|made\s+a\s+sound)\b"
+)
 _AUTO_BOUND_VOICE_CONFIRM = re.compile(
     rf"^\s*(?:(?P<pron>their)\s+(?:own\s+)?voices|"
     rf"(?:(?:all|the)\s+)?(?P<num>{'|'.join(sorted(_NUMBER_WORDS))})\s+voices|"
     rf"(?:(?:all\s+)?the\s+)?(?:(?P<owner_head>[\w’'-]+)\s+of\s+(?:the\s+)?)?"
     rf"(?P<owner_noun>[\w’'-]+?)(?:[’']s|[’'])\s+(?:own\s+)?voices|"
     rf"(?:the\s+)?voices\s+of\s+(?:(?:all\s+)?the\s+)?(?P<owner_of>[\w’'-]+))\s+"
-    rf"(?:{_AUTO_POS_VOICE_ADV}\s+){{0,2}}"
-    rf"(?:(?:were|are)\s+(?:{_AUTO_POS_VOICE_ADV}\s+)?audible|"
-    rf"(?:could|can)\s+(?:{_AUTO_POS_VOICE_ADV}\s+)?be\s+heard|"
-    rf"carr(?:y|ied)(?:\s+{_AUTO_READING_CONTENT})?|"
-    r"travel(?:led|ed)?|crackl(?:e|ed)|echo(?:ed)?|rang(?:\s+out)?|resound(?:ed)?|reverberat(?:e|ed))\b", re.I)
+    + _AUTO_VOICE_ACTION, re.I)
 _AUTO_BOUND_SILENCE_CONFIRM = re.compile(
     r"^\s*(?:(?P<pron>they)|"
     r"(?:each|every|all)\s+of\s+(?:the\s+)?(?P<owner_part>[\w’'-]+)|"
     r"(?:each|every)\s+(?:single\s+)?(?P<owner_each>[\w’'-]+)(?:\s+(?:member|reader))?|"
     r"(?:all\s+(?:the\s+)?|the\s+)(?P<owner_group>[\w’'-]+)(?:\s+themselves)?)\s+"
-    r"(?:(?:kept|remained|stayed|were|was)\s+(?:(?:entirely|completely|totally|strictly|utterly|wholly|perfectly|absolutely)\s+)?silent|"
-    rf"read(?:\s+{_AUTO_READING_CONTENT})?\s+(?:{_AUTO_BOUND_SILENT_MANNER})|"
-    r"(?:did\s+not|didn['’]t)\s+(?:speak|say\s+a\s+word|utter\s+a\s+word|make\s+a\s+sound)|"
-    r"made\s+no\s+sound|said\s+nothing|uttered\s+(?:nothing|no\s+word|not\s+a\s+word))\b", re.I)
+    + _AUTO_SILENCE_ACTION, re.I)
 _AUTO_BOUND_NEG_SILENCE_CONFIRM = re.compile(
     r"^\s*(?:(?:none|neither)\s+of\s+(?:(?P<pron>them)|(?:the\s+)?(?P<owner_of>[\w’'-]+))|"
     r"(?:no|neither|not\s+(?:a(?:\s+single)?|one))\s+(?P<owner_no>[\w’'-]+))\s+"
-    r"(?:spoke|uttered\s+a\s+word|said\s+a\s+word|made\s+a\s+sound)\b", re.I)
+    + _AUTO_NEG_SILENCE_ACTION, re.I)
 _AUTO_EVENT_OR_TIME_NOUNS = frozenset({
     "hymn", "song", "anthem", "psalm", "carol", "ballad", "aria", "melody", "tune", "verse",
     "chant", "liturgy", "prayer", "sermon", "homily", "service", "mass", "vespers", "matins",
@@ -3963,19 +4007,35 @@ _AUTO_CONFIRM_LOC_PREPS = (
 )
 _AUTO_CONFIRM_LOC_WORD = rf"(?!(?i:{_AUTO_CONFIRM_LOC_PREPS}|between|while|when|as|during|throughout|and|but|or|for|before|after|until|about)\b){_AUTO_CLAUSE_WORD}"
 _AUTO_CONFIRM_LOC_NP = rf"(?:the|an?|this|that|these|those|my|your|his|her|our|their|[\w’'-]+[’']s)\s+{_AUTO_CONFIRM_LOC_WORD}(?:\s+{_AUTO_CONFIRM_LOC_WORD}){{0,3}}"
-_AUTO_CONFIRM_LOCATION = re.compile(
-    rf"^(?:{_AUTO_SPATIAL_MODIFIER}\s+){{0,2}}"
-    rf"(?:between\s+{_AUTO_CONFIRM_LOC_NP}\s+and\s+{_AUTO_CONFIRM_LOC_NP}|"
-    rf"{_AUTO_CONFIRM_LOC_PREPS}\s+(?:{_AUTO_CONFIRM_LOC_NP}(?:\s+of\s+{_AUTO_CONFIRM_LOC_NP})?|"
-    r"him|her|them|it|us|me|above|below|outside|inside|upstairs|downstairs|behind|within)|"
-    r"above|below|outside|inside|overhead|nearby)\b", re.I)
+
+
+def _compile_auto_confirmation_location(nominal):
+    return re.compile(
+        rf"^(?:{_AUTO_SPATIAL_MODIFIER}\s+){{0,2}}"
+        rf"(?:between\s+{nominal}\s+and\s+{nominal}|"
+        rf"{_AUTO_CONFIRM_LOC_PREPS}\s+(?:{nominal}(?:\s+of\s+{nominal})?|"
+        r"him|her|them|it|us|me|above|below|outside|inside|upstairs|downstairs|behind|within)|"
+        r"above|below|outside|inside|overhead|nearby)\b", re.I)
+
+
+_AUTO_CONFIRM_LOCATION = _compile_auto_confirmation_location(_AUTO_CONFIRM_LOC_NP)
+# "the winding corridor" has a nominal head; "the foyer counting coins"
+# can introduce a different act after that head.
+_AUTO_READING_LOC_WORD = rf"(?!(?:[a-z]{{3,}}ing|later|earlier|then|afterwards?)\b){_AUTO_CONFIRM_LOC_WORD}"
+_AUTO_READING_LOCATION = _compile_auto_confirmation_location(
+    rf"{_AUTO_DETERMINER}\s+{_AUTO_CONFIRM_LOC_WORD}(?:\s+{_AUTO_READING_LOC_WORD}){{0,3}}")
 _AUTO_CONFIRM_READING_PP = re.compile(
     r"^(?:during|throughout)\s+(?:the|this|that)\s+(?:reading|announcement|warning|notice|passage)\b", re.I)
-_AUTO_CONFIRM_READING_SUB = re.compile(
-    r"^(?:,\s*)?(?:while|as|when)\s+"
-    r"(?:(?P<sub_subj>they|(?:the\s+)?[\w’'-]+)\s+reads?|reading)"
-    rf"(?:\s+(?:through|over|out))?(?:\s+{_AUTO_READING_CONTENT})?"
-    r"(?:\s+(?:together|aloud|silently|in\s+unison|in\s+silence|slowly|carefully|quietly|softly|clearly))?\b", re.I)
+
+def _compile_auto_reading_subordinate(subject):
+    return re.compile(
+        r"^(?:,\s*)?(?:while|as|when)\s+"
+        rf"(?:(?P<sub_subj>{subject})\s+reads?|reading)"
+        rf"(?:\s+(?:through|over|out))?(?:\s+{_AUTO_READING_CONTENT})?"
+        r"(?:\s+(?:together|aloud|silently|in\s+unison|in\s+silence|slowly|carefully|quietly|softly|clearly))?\b", re.I)
+
+
+_AUTO_CONFIRM_READING_SUB = _compile_auto_reading_subordinate(r"they|(?:the\s+)?[\w’'-]+")
 _AUTO_CONFIRM_FOLLOWUP = re.compile(
     r"(?:^|\s+)and\s+(?:then\s+)?(?:fell\s+silent|stopped|faded(?:\s+away)?|died\s+away|"
     r"(?:marked|signed|noted|initialed|initialled|folded|lowered|closed|filed|passed|returned|checked)\b[^;!?]*)$", re.I)
@@ -3985,6 +4045,109 @@ _AUTO_COORDINATED_PAIR = re.compile(
 _AUTO_OTHER_RIVAL = re.compile(r"\bother\s+(?P<word>[\w’'-]+)\b", re.I)
 
 
+# Keep the complete owner apart from the predicate. Both possessive orders and
+# silence clauses bind against the same qualified reader descriptions.
+_AUTO_READER_WORD = r"[\w’-]+"
+_AUTO_OWNER_NP = rf"{_AUTO_READER_WORD}(?:\s+{_AUTO_READER_WORD}){{0,3}}?"
+_AUTO_READER_PLACE = rf"{_AUTO_CONFIRM_LOC_PREPS}\s+(?:the\s+|an?\s+)?{_AUTO_OWNER_NP}"
+_AUTO_OWNER = rf"{_AUTO_OWNER_NP}(?:\s+of\s+(?:the\s+)?{_AUTO_OWNER_NP})?(?:\s+{_AUTO_READER_PLACE})?"
+_AUTO_OWNER_READING_SUB = _compile_auto_reading_subordinate(rf"(?:the\s+)?{_AUTO_OWNER}")
+_AUTO_OWNER_VOICE = re.compile(
+    rf"^(?:(?P<pron>his|her|their|our|my|your)\s+(?:own\s+)?voices?|"
+    rf"(?:(?:all|the)\s+)?(?P<number>{'|'.join(sorted(_NUMBER_WORDS))})\s+voices|"
+    rf"(?:the\s+)?(?P<possessor>{_AUTO_OWNER})(?:['’]s|['’])\s+(?:own\s+)?voices?|"
+    rf"(?:the\s+)?voices?\s+of\s+(?:the\s+)?(?P<owner>{_AUTO_OWNER}))\s+"
+    rf"(?P<action>{_AUTO_VOICE_ACTION})", re.I)
+_AUTO_OWNER_SILENCE = re.compile(
+    rf"^(?:(?P<pron>he|she|they|we|you|I)|(?:(?:each|all|every)\s+of\s+(?:the\s+)?|"
+    rf"(?:each|every)\s+(?:single\s+)?|all\s+(?:the\s+)?|the\s+)?"
+    rf"(?P<owner>{_AUTO_OWNER})(?:\s+(?:member|reader|themselves))?)\s+"
+    rf"(?P<action>{_AUTO_SILENCE_ACTION})", re.I)
+_AUTO_OWNER_NEG_SILENCE = re.compile(
+    rf"^(?:(?:none|neither)\s+of\s+(?:(?P<pron>them)|(?:the\s+)?(?P<owner>{_AUTO_OWNER}))|"
+    rf"(?:no|neither|not\s+(?:a(?:\s+single)?|one))\s+(?P<member>{_AUTO_OWNER}))\s+"
+    rf"(?P<action>{_AUTO_NEG_SILENCE_ACTION})", re.I)
+_AUTO_AUDIBLE_CONTENT = re.compile(
+    rf"^{_AUTO_READING_CONTENT}\s+(?:were|was|are|is)\s+(?:{_AUTO_POS_VOICE_ADV}\s+)?audible\b", re.I)
+_AUTO_SAME_READING_PP = re.compile(
+    rf"{_AUTO_CONFIRM_READING_PP.pattern}(?:\s+of\s+{_AUTO_READING_CONTENT})?", re.I)
+_AUTO_READING_TIME = re.compile(
+    r"^(?:that\s+(?:day|morning|afternoon|evening|night)|in\s+the\s+(?:morning|afternoon|evening)|"
+    r"at\s+(?:dawn|dusk|noon|midnight|night))\b", re.I)
+_AUTO_REFERENCE_OBJECT = re.compile(rf"\b{_AUTO_READING_CONTENT}$", re.I)
+_AUTO_AMBIENT_CLAUSE = re.compile(
+    r"^(?:as|while)\s+(?:the\s+)?(?:music|bells?|thunder)\s+(?:played|rang|sounded|continued|echoed)$", re.I)
+_AUTO_READER_MODIFIERS = re.compile(
+    rf"\b(?:the|an?|these|those|other)\s+((?:(?!{_AUTO_BOUND_PREPS}\b|the\b|and\b)"
+    rf"{_AUTO_READER_WORD}\s+){{0,3}})$", re.I)
+_AUTO_READER_QUALIFIER = re.compile(rf"^\s*({_AUTO_READER_PLACE})(?=\s*$|\s*[,;.!?]|\s+(?:"
+                                     rf"{_AUTO_BOUND_FINITE}|sat|sang|{_AUTO_BOUND_PREPS})\b)", re.I)
+_AUTO_OWNER_PARTS = re.compile(rf"(?P<noun>{_AUTO_OWNER_NP})(?:\s+(?P<place>{_AUTO_READER_PLACE}))?", re.I)
+
+
+_AUTO_READER_PRONOUNS = {
+    "she": "she", "her": "she", "he": "he", "his": "he", "they": "they", "them": "they", "their": "they",
+    "we": "we", "our": "we", "i": "i", "my": "i", "you": "you", "your": "you",
+}
+
+
+class _AutoReader(NamedTuple):
+    head: str
+    modifiers: tuple[str, ...]
+    place: str
+
+
+def _get_auto_reader(noun, qualifier=""):
+    description = _AUTO_OWNER_PARTS.fullmatch(noun)
+    if description and description["place"]:
+        noun, qualifier = description["noun"], description["place"]
+    words = noun.casefold().replace(" of the ", " of ").split()
+    placement = _AUTO_READER_QUALIFIER.match(qualifier)
+    return _AutoReader(_auto_bound_stem(words[-1]), tuple(words[:-1]),
+                       " ".join(placement[1].casefold().split()) if placement else "")
+
+
+def _matches_auto_reader(reference, actor):
+    return (reference.head == actor.head
+            and (not reference.modifiers or reference.modifiers == actor.modifiers)
+            and (not reference.place or reference.place == actor.place))
+
+
+def _get_auto_reader_rivals(text, readers, plural, *, voices_carry_reading):
+    rivals = set()
+    for clause in re.split(r"[.!?;]", text):
+        # A preceding quote's reporting tag identifies that utterance's speaker.
+        if _AUTO_REPORTING_CLAUSES[True][0].fullmatch(clause.strip()):
+            continue
+        pair = _AUTO_COORDINATED_PAIR.search(clause)
+        coordinated = pair and all(_is_auto_human_or_name_token(pair[k]) for k in ("a", "b"))
+        for token in re.finditer(r"[\w’'-]+", clause):
+            word = token[0]
+            if not (_is_auto_bound_reader_group(word.casefold())
+                    or ((not plural or coordinated) and _is_auto_human_or_name_token(word))):
+                continue
+            if word.casefold() in {"the", "a", "an"}:
+                continue
+            left, right = clause[:token.start()], clause[token.end():]
+            desc = _AUTO_READER_MODIFIERS.search(left)
+            modifiers = desc[1] if desc else ""
+            if desc and desc[0].casefold().startswith("other "):
+                modifiers = "other " + modifiers
+            actor = _get_auto_reader(modifiers + word, right)
+            if actor in readers:
+                continue
+            if voices_carry_reading:
+                posture = re.match(r"\s+(?:sat|stood|waited)\s+silently\s+", right, re.I)
+                if posture and _AUTO_READING_LOCATION.fullmatch(right[posture.end():].strip()):
+                    continue
+            rivals.add(actor)
+    return rivals
+
+
+_AUTO_PHYSICAL_ATTACHMENT = re.compile(
+    rf"^(?:{_AUTO_MODIFIER}\s+)?(?:mounted|bolted|nailed|riveted|screwed|glued|welded|affixed|fastened|propped)\b", re.I)
+
+
 def _is_auto_display_subject(subject, verb, policy):
     if subject.groupdict().get("reader"):
         return False  # A fronted object like "the notice she read" belongs to this reader.
@@ -3992,10 +4155,13 @@ def _is_auto_display_subject(subject, verb, policy):
     head = noun[-1]
     displayed = verb.startswith("display")
     collective = (_canonical_role_stem(head, _AUTO_COLLECTIVE_HEADS)
-                  if policy in (True, READING_AUTO_QUOTE_ROLES) else head)
+                  if policy in (True, BOUND_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES) else head)
     if collective in _AUTO_COLLECTIVE_HEADS:
+        if (policy is True and collective in {"panel", "board"}
+                and _AUTO_PHYSICAL_ATTACHMENT.match((subject["qualifier"] or "").strip(" ,"))):
+            return True
         complement = (subject["complement"] or "").casefold().split()
-        if policy is True:
+        if policy in (True, BOUND_AUTO_QUOTE_ROLES):
             physical = (_AUTO_DISPLAY_MATERIALS.intersection(complement[-1:])
                         or _AUTO_DISPLAY_MATERIALS.intersection(noun[:-1])
                         or _AUTO_BOUND_DISPLAY_MODIFIERS.intersection(noun[:-1]))
@@ -4006,7 +4172,7 @@ def _is_auto_display_subject(subject, verb, policy):
         else:
             physical = _AUTO_MATERIALS.intersection(noun[:-1]) or _AUTO_MATERIALS.intersection(complement[-1:])
         return bool(physical or (collective == "panel" and not complement and displayed))
-    if policy is True and head.endswith(("board", "boards")):
+    if policy in (True, BOUND_AUTO_QUOTE_ROLES) and head.endswith(("board", "boards")):
         prefix = head.removesuffix("s").removesuffix("board").rstrip("-")
         if prefix in (_AUTO_DISPLAY_MATERIALS | _AUTO_BOUND_DISPLAY_MODIFIERS | {"black", "white"}):
             return True
@@ -4075,7 +4241,7 @@ def _find_competing_groups(text, subject_stems):
     return has_rival, same_stem_rivals
 
 
-def _is_bound_confirmation_remainder(remainder, subject_stems):
+def _is_bound_confirmation_remainder(remainder, subject_stems, *, binds_owner=None, same_reading=False):
     """Verify the entire rest of the confirmation sentence binds to this reading."""
     if not remainder:
         return True
@@ -4087,7 +4253,7 @@ def _is_bound_confirmation_remainder(remainder, subject_stems):
         remainder = remainder[:followup.start()].strip()
     if not remainder:
         return True
-    if _AUTO_BOUND_SEPARATE_TIME.search(remainder):
+    if binds_owner is None and _AUTO_BOUND_SEPARATE_TIME.search(remainder):
         return False
     pos = 0
     length = len(remainder)
@@ -4101,20 +4267,29 @@ def _is_bound_confirmation_remainder(remainder, subject_stems):
         if matched:
             pos += matched.end()
             continue
-        matched = _AUTO_CONFIRM_READING_PP.match(chunk)
+        if binds_owner and same_reading and _AUTO_READING_TIME.fullmatch(chunk):
+            return True
+        if binds_owner and _AUTO_AMBIENT_CLAUSE.fullmatch(chunk):
+            return True
+        matched = (_AUTO_SAME_READING_PP if binds_owner else _AUTO_CONFIRM_READING_PP).match(chunk)
         if matched:
+            same_reading = True
             pos += matched.end()
             continue
-        matched = _AUTO_CONFIRM_READING_SUB.match(chunk)
+        matched = (_AUTO_OWNER_READING_SUB if binds_owner else _AUTO_CONFIRM_READING_SUB).match(chunk)
         if matched:
             sub_subj = matched["sub_subj"]
-            if sub_subj and sub_subj.casefold() != "they":
+            same_reading = True
+            if sub_subj and binds_owner:
+                if not binds_owner(sub_subj):
+                    return False
+            elif sub_subj and sub_subj.casefold() != "they":
                 subj_word = sub_subj.split()[-1]
                 if _auto_bound_stem(subj_word) not in subject_stems:
                     return False
             pos += matched.end()
             continue
-        matched = _AUTO_CONFIRM_LOCATION.match(chunk)
+        matched = (_AUTO_READING_LOCATION if binds_owner else _AUTO_CONFIRM_LOCATION).match(chunk)
         if matched:
             words = {w.casefold() for w in re.findall(r"[a-z]+", matched[0], re.I)}
             if words & _AUTO_EVENT_OR_TIME_NOUNS:
@@ -4123,6 +4298,82 @@ def _is_bound_confirmation_remainder(remainder, subject_stems):
             continue
         return False
     return pos >= length
+
+
+def _get_auto_reader_confirmation(subjects, prior, confirmation):
+    sentence = re.split(r"[.!?;]", confirmation, maxsplit=1)[0].strip()
+    if not sentence:
+        return None
+    content = _AUTO_AUDIBLE_CONTENT.match(sentence)
+    if content and _is_bound_confirmation_remainder(sentence[content.end():].strip(), (),
+                                                     binds_owner=lambda _: False, same_reading=True):
+        return "SPOKEN"
+    for pattern, role in ((_AUTO_OWNER_VOICE, "SPOKEN"), (_AUTO_OWNER_SILENCE, "NARRATOR"),
+                          (_AUTO_OWNER_NEG_SILENCE, "NARRATOR")):
+        match = pattern.match(sentence)
+        if match:
+            break
+    else:
+        return None
+
+    readers = set()
+    numbers = set()
+    reader_pronouns = set()
+    context = [prior.rsplit("\n\n", 1)[-1]]
+    plural = len(subjects) > 1
+    for subject in subjects:
+        noun = subject["reader"] or subject["noun"]
+        qualifier = subject["qualifier"] or ""
+        head = noun.split()[-1]
+        group = _is_auto_bound_reader_group(head.casefold())
+        if not (group or head.casefold() in _AUTO_READER_PRONOUNS
+                or _is_auto_human_or_name_token(head)):
+            return None
+        if head.casefold() in _AUTO_READER_PRONOUNS:
+            reader_pronouns.add(_AUTO_READER_PRONOUNS[head.casefold()])
+        plural |= group
+        readers.add(_get_auto_reader(noun, qualifier))
+        context.append(qualifier)
+        numbers.update(noun.casefold().split())
+        comp = (subject["complement"] or "").casefold().removeprefix("of ").removeprefix("the ")
+        if comp:
+            if group and _matches_noun_set(comp.split()[-1], _AUTO_BOUND_ALL_READER_WORDS):
+                readers.add(_get_auto_reader(comp, qualifier))
+                readers.add(_get_auto_reader(noun + " of " + comp, qualifier))
+                numbers.update(comp.split())
+            else:
+                context.append(comp)
+
+    same_reading = bool(_AUTO_REFERENCE_OBJECT.search(match["action"]))
+    rivals = _get_auto_reader_rivals(". ".join(context), readers, plural,
+                                     voices_carry_reading=role == "SPOKEN" and same_reading)
+
+    def binds_owner(owner):
+        owner = owner.casefold().removeprefix("the ")
+        if owner in _AUTO_READER_PRONOUNS and reader_pronouns and len(subjects) == 1:
+            return not rivals and _AUTO_READER_PRONOUNS[owner] in reader_pronouns
+        if owner in {"i", "my", "we", "our", "you", "your"}:
+            return False
+        if owner in {"they", "them", "their", "reader", "readers", "member", "members"}:
+            return plural and not rivals
+        if owner in {"he", "she", "his", "her"}:
+            return not plural and not rivals
+        if owner in _NUMBER_WORDS:
+            return plural and owner in numbers and not rivals
+        ref = _get_auto_reader(owner)
+        return (any(_matches_auto_reader(ref, actor) for actor in readers)
+                and not any(_matches_auto_reader(ref, actor) for actor in rivals))
+
+    owner = next(value for key, value in match.groupdict().items() if key != "action" and value)
+    if (len(subjects) > 1 and role == "NARRATOR" and owner.casefold() not in
+            {"they", "them", "we", "member", "members", "reader", "readers"}):
+        return None
+    if not binds_owner(owner):
+        return None
+    if _is_bound_confirmation_remainder(sentence[match.end():].strip(), (), binds_owner=binds_owner,
+                                        same_reading=same_reading):
+        return role
+    return None
 
 
 def _get_auto_bound_confirmation(subjects, prior, confirmation, *, suffix_truncated=False):
@@ -4223,7 +4474,9 @@ def _get_auto_reading_role(prefix, suffix, has_next, policy, *, suffix_truncated
         if has_next and grammar.lead.fullmatch(suffix.strip()):
             return None
         clause = grammar.tail.match(suffix)
-        if clause and policy in (True, READING_AUTO_QUOTE_ROLES):
+        if not clause and grammar.inverted:
+            clause = grammar.inverted.match(suffix)
+        if clause and policy in (True, BOUND_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES):
             confirmation = suffix[clause.end():].lstrip().removeprefix(".")
     if not clause:
         return None
@@ -4246,9 +4499,14 @@ def _get_auto_reading_role(prefix, suffix, has_next, policy, *, suffix_truncated
             return "AMBIGUOUS"
         if clause["manner"]:
             return _get_auto_reading_manner(clause["manner"])
-        if policy in (True, READING_AUTO_QUOTE_ROLES) and "silently" in clause["adverbs"].casefold().split():
+        adverbs = (clause.groupdict().get("adverbs") or "").casefold().split()
+        if policy in (True, BOUND_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES) and "silently" in adverbs:
             return "NARRATOR"
         if policy is True:
+            if suffix_truncated and not re.search(r"[.!?;]", confirmation):
+                return "AMBIGUOUS"
+            return _get_auto_reader_confirmation(subjects, prior, confirmation) or "AMBIGUOUS"
+        if policy == BOUND_AUTO_QUOTE_ROLES:
             return _get_auto_bound_confirmation(
                 subjects, prior, confirmation, suffix_truncated=suffix_truncated) or "AMBIGUOUS"
         if policy == READING_AUTO_QUOTE_ROLES:
@@ -4273,15 +4531,17 @@ def _get_auto_sound_role(tail, policy):
     # modified by a participle ("echoes recorded music").
     predicate = _AUTO_READING_GRAMMARS[policy].sound.match(tail)
     if predicate:
-        if policy is True:
+        if policy in (True, BOUND_AUTO_QUOTE_ROLES):
             return "NARRATOR"
         if (not predicate["verb"].lower().endswith("ed")
                 or _AUTO_PREDICATE_COMPLEMENT.match(tail[predicate.end():])):
             return "NARRATOR"
         if _AUTO_FINITE_PREDICATE.match(tail):
             return "AMBIGUOUS"
-    elif policy is True and _AUTO_FINITE_PREDICATE.match(tail):
+    elif policy in (True, BOUND_AUTO_QUOTE_ROLES) and _AUTO_FINITE_PREDICATE.match(tail):
         return "AMBIGUOUS"
+    if policy is True and _AUTO_READING_GRAMMARS[policy].audible_location.match(tail):
+        return "SPOKEN"
     return None
 
 
@@ -4308,6 +4568,7 @@ _AUTO_REPORTING_CLAUSES = {
         inverted=rf"(?:{_AUTO_NAMED_SUBJECT}|(?P<proper_name>{_TAG_WORD}(?:\s+{_TAG_WORD}){{1,2}}?))"),
 }
 _AUTO_REPORTING_CLAUSES[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
+_AUTO_REPORTING_CLAUSES[BOUND_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[READING_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _SOURCE_SPEECH_TAG = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"

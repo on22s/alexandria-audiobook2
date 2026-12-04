@@ -175,6 +175,35 @@ class AutoQuoteRoleTests(unittest.TestCase):
                  " Their voices carried through the chapel as they read the warning together.", "SPOKEN"),
                 ("The board of trustees read: ",
                  " They kept silent while they read the warning.", "NARRATOR"),
+                ("The ", " echoes around the old left entrance until the porter wakes.", "SPOKEN"),
+                ("The ", " echoes around the old left entrance did not wake the porter.", "NARRATOR"),
+                ("The ", " rings behind the lost property office until the porter wakes.", "SPOKEN"),
+                ("The ", " rings behind the lost property office left her uneasy.", "NARRATOR"),
+                ("The ", " echoes under the rafters make it difficult to think.", "NARRATOR"),
+                ("The ", " echoes near the old lost and found counter until dawn.", "SPOKEN"),
+                ("The ", " echoes near the old lost and found counter did not wake her.", "NARRATOR"),
+                ("The ", " echoes near the counter faded and died away.", "NARRATOR"),
+                ("The clerk read: ", " My voice carried the instruction.", None),
+                ("I read: ", " My voice carried the instruction.", "SPOKEN"),
+                ("The panel mounted beneath the painted transom read: ", "", "NARRATOR"),
+                ("The panel waiting beneath the painted transom read: ", "", None),
+                ("", " read the placard propped just to the left of the arch.", "NARRATOR"),
+                ("", " read aloud the archivist standing just to the left of the arch.", "SPOKEN"),
+                ("The clerk read: ", " The clerk's voice carried the instruction that morning.", "SPOKEN"),
+                ("The clerk read: ", " The clerk stayed silent while reading the instruction that morning.", "NARRATOR"),
+                ("The clerk read: ", " The clerk stayed silent while counting coins that morning.", None),
+                ("The trustees read: ", " Their voices carried through the foyer counting coins.", None),
+                ("The trustees read: ", " Their voices carried during the reading of the instruction.", "SPOKEN"),
+                ("The trustees read: ", " Their voices carried during the reading of the other instruction.", None),
+                ("She read: ", " Her voice carried the words through the hall.", "SPOKEN"),
+                ("She read: ", " His voice carried the words through the hall.", None),
+                ("The guide and the clerk read: ", " The clerk kept silent while reading the words.", None),
+                ("The northern trustees waited. The southern trustees read: ",
+                 " The trustees' voices echoed through the hall.", None),
+                ("The northern trustees waited. The southern trustees read: ",
+                 " The southern trustees' voices echoed through the hall.", "SPOKEN"),
+                ("The trustees from the east wing waited. The trustees from the east annex read: ",
+                 " The voices of the trustees from the east annex carried the warning.", "SPOKEN"),
                 ("The court of three magistrates read aloud: ", "", "SPOKEN"),
                 ("The sign bolted above the hatch and the placard both read: ", "", "NARRATOR"),
                 ("", " the notice mounted above the hatch read.", "NARRATOR"),
@@ -266,6 +295,18 @@ class AutoQuoteRoleTests(unittest.TestCase):
                      worker.NATIVE_AUTO_QUOTE_PLAN, worker.AUTO_QUOTE_CUT_PLAN):
             params = LLMGenParams(segmentation="auto", auto_quote_roles=worker.get_auto_quote_policy(plan))
             issued_speech = plan in (worker.READING_NATIVE_QUOTE_PLAN, worker.READING_QUOTE_CUT_PLAN)
+            with self.subTest(plan=plan):
+                self.assertEqual(plan, worker.get_source_cut_plan(worker.get_saved_plan_fields(plan)))
+                self.assertEqual(issued_speech, worker.validate_segment_for_params(source, voiced, params)["passed"])
+                self.assertEqual(not issued_speech, worker.validate_segment_for_params(
+                    source, [narrator(source)], params)["passed"])
+
+        source = 'The “Move!” echoes around the old left entrance until the porter wakes.'
+        voiced = [narrator("The"), spoken("Move!"), narrator("echoes around the old left entrance until the porter wakes.")]
+        for plan in (worker.BOUND_NATIVE_QUOTE_PLAN, worker.BOUND_QUOTE_CUT_PLAN,
+                     worker.NATIVE_AUTO_QUOTE_PLAN, worker.AUTO_QUOTE_CUT_PLAN):
+            params = LLMGenParams(segmentation="auto", auto_quote_roles=worker.get_auto_quote_policy(plan))
+            issued_speech = plan in (worker.NATIVE_AUTO_QUOTE_PLAN, worker.AUTO_QUOTE_CUT_PLAN)
             with self.subTest(plan=plan):
                 self.assertEqual(plan, worker.get_source_cut_plan(worker.get_saved_plan_fields(plan)))
                 self.assertEqual(issued_speech, worker.validate_segment_for_params(source, voiced, params)["passed"])
