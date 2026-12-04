@@ -95,6 +95,12 @@ class AutoQuoteRoleTests(unittest.TestCase):
                 ("The ", " echoes in the newly painted hall.", "SPOKEN"),
                 ("The ", " echoes faded in the tunnel.", "NARRATOR"),
                 ("The ", " echoes beside the door had faded.", "NARRATOR"),
+                ("The ", " rings in the tunnel died away.", "NARRATOR"),
+                ("The ", " rings in the tunnel.", "SPOKEN"),
+                ("The ", " rings in the tunnel beneath the bridge finally died away.", "NARRATOR"),
+                ("The ", " echoes reverberate each evening.", "NARRATOR"),
+                ("The ", " echoes that came from the stairwell kept us awake.", "NARRATOR"),
+                ("The ", " echoes the words that reached the stairwell.", "SPOKEN"),
                 ("The ", " echoes recorded music.", None),
                 ("The ", " echoes filled the hall.", "NARRATOR"),
                 ("The ", " came from the actors’ mouths.", "SPOKEN"),
@@ -107,6 +113,14 @@ class AutoQuoteRoleTests(unittest.TestCase):
                 ("The ", " switch beneath the console was jammed.", "NARRATOR"),
                 ("", " the panel clearly displayed.", "NARRATOR"),
                 ("The panel read ", "", None),
+                ("The board of directors read: ", " Their voices crackled over the microphone.", "SPOKEN"),
+                ("The board of directors read: ", "", None),
+                ("The board of polished brass read: ", "", "NARRATOR"),
+                ("The court of three magistrates read aloud: ", "", "SPOKEN"),
+                ("The sign bolted above the hatch and the placard both read: ", "", "NARRATOR"),
+                ("", " the notice mounted above the hatch read.", "NARRATOR"),
+                ("The notice and the reader both read: ", "", None),
+                ("The notice mounted above the hatch she read: ", "", None),
                 ("The notice beside the gate plainly read ", "", "NARRATOR"),
                 ("The sign right above the door read: ", "", "NARRATOR"),
                 ("The notice of polished brass clearly displayed: ", "", "NARRATOR"),
@@ -163,6 +177,18 @@ class AutoQuoteRoleTests(unittest.TestCase):
                 self.assertEqual(not saved_speech, worker.validate_segment_for_params(
                     source, [narrator(source)], params)["passed"])
 
+        source = 'The “Move!” rings in the tunnel died away.'
+        voiced = [narrator("The"), spoken("Move!"), narrator("rings in the tunnel died away.")]
+        for plan in (worker.GOVERNING_NATIVE_QUOTE_PLAN, worker.GOVERNING_QUOTE_CUT_PLAN,
+                     worker.NATIVE_AUTO_QUOTE_PLAN, worker.AUTO_QUOTE_CUT_PLAN):
+            params = LLMGenParams(segmentation="auto", auto_quote_roles=worker.get_auto_quote_policy(plan))
+            issued_speech = plan in (worker.GOVERNING_NATIVE_QUOTE_PLAN, worker.GOVERNING_QUOTE_CUT_PLAN)
+            with self.subTest(plan=plan):
+                self.assertEqual(plan, worker.get_source_cut_plan(worker.get_saved_plan_fields(plan)))
+                self.assertEqual(issued_speech, worker.validate_segment_for_params(source, voiced, params)["passed"])
+                self.assertEqual(not issued_speech, worker.validate_segment_for_params(
+                    source, [narrator(source)], params)["passed"])
+
     def test_reporting_clauses_across_cuts_constrain_the_gate_and_saved_prefix(self):
         params = LLMGenParams(segmentation="auto")
         for chunks, index, correct in (
@@ -170,6 +196,8 @@ class AutoQuoteRoleTests(unittest.TestCase):
                 (["‘Cross now!’", "the guard replied softly."], 0, [spoken("Cross now!"), narrator("the guard replied softly.")]),
                 (["A voice called from the landing,", "‘Cross now!’"], 1,
                  [narrator("A voice called from the landing,"), spoken("Cross now!")]),
+                (["‘Cross now!’", "softly called Iona Vale."], 0,
+                 [spoken("Cross now!"), narrator("softly called Iona Vale.")]),
                 (["‘Cross now!’", "softly called Captain Dana."], 0,
                  [spoken("Cross now!"), narrator("softly called Captain Dana.")]),
                 (["‘Cross now!’", "called Captain Dana softly."], 0,

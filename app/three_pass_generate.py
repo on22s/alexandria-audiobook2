@@ -62,7 +62,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions, matches_auto_quote_roles,
                           iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
-                          ATTACHED_AUTO_QUOTE_ROLES, is_attached_auto_quote_policy,
+                          ATTACHED_AUTO_QUOTE_ROLES, GOVERNING_AUTO_QUOTE_ROLES, is_attached_auto_quote_policy,
                           validate_segment_quality, validate_attribution,
                           get_attribution_tag_evidence,
                           get_attribution_shift_feedback_report,
@@ -2215,14 +2215,18 @@ EVENT_PHRASE_RANK_CUT_PLAN = 'event_phrase_rank_bounded_splits'
 MIXED_QUOTE_CUT_PLAN = 'auto_quote_roles_bounded_splits'
 GROUNDED_QUOTE_CUT_PLAN = 'grounded_quote_roles_bounded_splits'
 ATTACHED_QUOTE_CUT_PLAN = 'attached_quote_roles_bounded_splits'
-AUTO_QUOTE_CUT_PLAN = 'governing_quote_roles_bounded_splits'
+GOVERNING_QUOTE_CUT_PLAN = 'governing_quote_roles_bounded_splits'
+AUTO_QUOTE_CUT_PLAN = 'clause_quote_roles_bounded_splits'
 # Native CLI without cut relocation still needs a durable segmentation policy.
 GROUNDED_NATIVE_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
 ATTACHED_NATIVE_QUOTE_PLAN = 'attached_quote_roles_original_cuts'
-NATIVE_AUTO_QUOTE_PLAN = 'governing_quote_roles_original_cuts'
-NATIVE_QUOTE_PLANS = (GROUNDED_NATIVE_QUOTE_PLAN, ATTACHED_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+GOVERNING_NATIVE_QUOTE_PLAN = 'governing_quote_roles_original_cuts'
+NATIVE_AUTO_QUOTE_PLAN = 'clause_quote_roles_original_cuts'
+NATIVE_QUOTE_PLANS = (GROUNDED_NATIVE_QUOTE_PLAN, ATTACHED_NATIVE_QUOTE_PLAN,
+                      GOVERNING_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 _RANK_BOUNDARY_POLICIES = {
     AUTO_QUOTE_CUT_PLAN: 'event_phrase',
+    GOVERNING_QUOTE_CUT_PLAN: 'event_phrase',
     ATTACHED_QUOTE_CUT_PLAN: 'event_phrase',
     GROUNDED_QUOTE_CUT_PLAN: 'event_phrase',
     MIXED_QUOTE_CUT_PLAN: 'event_phrase',
@@ -2293,6 +2297,8 @@ def get_auto_quote_policy(plan):
         return GROUNDED_AUTO_QUOTE_ROLES
     if plan in (ATTACHED_QUOTE_CUT_PLAN, ATTACHED_NATIVE_QUOTE_PLAN):
         return ATTACHED_AUTO_QUOTE_ROLES
+    if plan in (GOVERNING_QUOTE_CUT_PLAN, GOVERNING_NATIVE_QUOTE_PLAN):
+        return GOVERNING_AUTO_QUOTE_ROLES
     return plan is True or plan in (AUTO_QUOTE_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 
 
