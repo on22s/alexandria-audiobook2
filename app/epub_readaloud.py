@@ -216,18 +216,21 @@ def _read_manifest_items(opf_path, package, namespace):
     media_overlay)`` in document order. :func:`get_spine_documents` and the
     direct-call fallback of :func:`get_xhtml_segments` share this read, so the
     ``declared_paths`` handed to :class:`EpubResourceResolver` cannot drift
-    between them (Rule 15). Duplicate ids and external references refuse
-    exactly as before.
+    between them (Rule 15). Duplicate ids refuse even when one item has no
+    href (#2566); external references refuse exactly as before.
     """
     manifest_items = []
     seen_item_ids = set()
     for item in package.findall(namespace + 'manifest/' + namespace + 'item'):
         item_id, href = item.get('id'), item.get('href')
+        # Check the id before skipping an item with no href, so an incomplete
+        # item cannot hide a duplicate in either order (#2566).
+        if item_id:
+            if item_id in seen_item_ids:
+                raise ValueError("Retained EPUB has duplicate manifest ids.")
+            seen_item_ids.add(item_id)
         if not item_id or not href:
             continue
-        if item_id in seen_item_ids:
-            raise ValueError("Retained EPUB has duplicate manifest ids.")
-        seen_item_ids.add(item_id)
         parsed = split_epub_href(href)
         if parsed is None or parsed.scheme or parsed.netloc or parsed.query:
             raise ValueError("Retained EPUB has an external manifest reference.")
