@@ -98,6 +98,15 @@ _TTS_AMBIGUOUS_ABBREVIATIONS = frozenset({"no", "etc"})
 # protections.
 _TTS_TIME_ABBREVIATIONS = frozenset({"a.m", "p.m"})
 _TTS_COMPANY_SUFFIXES = frozenset({"co", "inc", "ltd", "corp"})
+# #2546: a suffix right after an opening quote or bracket opens a quotation
+# or an aside ("“Co. The door"), so no company name precedes it. "And" after
+# a suffix usually continues the name ("Vale Co. And Sons"), so it is not an
+# opener there. Both guards only withhold a split.
+_TTS_OPENING_MARKS = "\"'“‘([{（「『«"
+_TTS_COMPANY_NAME_CONTINUATIONS = frozenset({"And"})
+# The #2495 company rule as PR #2543 shipped it, without the #2546 guards.
+# Only grouping profiles use it, to reconstruct chunk layouts saved with it.
+TTS_UNGUARDED_COMPANY_SUFFIXES = "unguarded_company_suffixes"
 
 # Float rounding guard only: the aligner rounds times to milliseconds, so
 # a token ending exactly at the slice end is valid to within 5 ms.
@@ -154,13 +163,18 @@ def split_sentences(text, *, accept_ambiguous_starts=False,
     terminal uses in ``_TTS_TIME_ABBREVIATIONS`` and
     ``_TTS_COMPANY_SUFFIXES`` (#2495). It has no effect unless
     ``accept_ambiguous_starts`` is on, and ``False`` reproduces the #2465
-    policy for saved chunk layouts.
+    policy for saved chunk layouts. ``TTS_UNGUARDED_COMPANY_SUFFIXES``
+    reproduces the company-suffix rule saved before #2546.
 
     A versioned chunk planner can protect additional abbreviated titles
     without changing earlier layouts or alignment. When a rank boundary
     policy is selected, a configured title can end a sentence given that
     policy's evidence of a rank and a separate sentence starter.
     """
+    if (type(accept_terminal_abbreviations) is not bool
+            and accept_terminal_abbreviations != TTS_UNGUARDED_COMPANY_SUFFIXES):
+        raise ValueError("Unknown TTS terminal abbreviation policy: %r"
+                         % (accept_terminal_abbreviations,))
     length = len(text)
     if not text.strip():
         return []
@@ -1070,7 +1084,8 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
     suffixes (#2495) that follow a token, and to a clock mark only when a
     numeral precedes it. ``p.m.`` in ``5 p.m.`` is terminal, while an unclocked
     or lowercase inline ``p.m.`` gains no new TTS promotion. A suffix left at
-    the start of a bounded continuation is not promoted. ``St. John``,
+    the start of a bounded continuation, or after an opening quote or bracket,
+    is not promoted, nor is one before ``And`` (#2546). ``St. John``,
     ``No. 3``, ``Dr. Vale``, ``3.50`` and ``the U.S. Army`` all fail the word or
     opener test and keep the aligner's single-sentence read. A lowercase opener
     and every other abbreviation stay with the fallback bounded cut, which
@@ -1083,12 +1098,33 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
     if word not in _TTS_AMBIGUOUS_ABBREVIATIONS:
         terminal = accept_terminal_abbreviations and (
             (word in _TTS_COMPANY_SUFFIXES
-             and _has_preceding_token(text, start))
+             and _is_terminal_company_suffix(text, start, end,
+                                             accept_terminal_abbreviations))
             or (word in _TTS_TIME_ABBREVIATIONS
                 and _follows_clock_value(text, start)))
         if not terminal:
             return False
     return _get_sentence_starter(text, end) is not None
+
+
+def _is_terminal_company_suffix(text, start, end, policy):
+    """True when a company suffix may end a TTS sentence (#2495, #2546).
+
+    The suffix must follow a token, and under the current policy that token
+    is not an opening quote or bracket and the next word is not ``And``.
+    ``TTS_UNGUARDED_COMPANY_SUFFIXES`` skips both guards for saved layouts.
+    """
+    if not _has_preceding_token(text, start):
+        return False
+    if policy == TTS_UNGUARDED_COMPANY_SUFFIXES:
+        return True
+    index = start
+    while text[index].isspace():
+        index -= 1
+    if text[index] in _TTS_OPENING_MARKS:
+        return False
+    following = _NEXT_WORD.match(text, end)
+    return not (following and following[1] in _TTS_COMPANY_NAME_CONTINUATIONS)
 
 
 def _has_preceding_token(text, start):
