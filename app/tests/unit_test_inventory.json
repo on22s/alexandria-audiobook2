@@ -13624,6 +13624,7 @@
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_saved_award_destination_replays_the_issued_join_in_both_packers"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_saved_rank_transfer_replays_the_issued_cut_in_both_packers"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_saved_recovery_refuses_a_seam_attested_by_an_earlier_chunk"
+    , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_seating_event_and_agent_evidence_preserves_the_temporal_head_plan"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_spatial_rank_recipient_preserves_the_attached_artwork_plan"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_spatial_witness_cannot_supply_the_right_hand_predicate"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_temporal_seating_adjunct_leaves_the_finite_predicate_after_a_rank"

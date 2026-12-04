@@ -2172,6 +2172,7 @@ PLACEMENT_RANK_CUT_PLAN = 'placement_rank_bounded_splits'
 COMPLETE_PLACEMENT_RANK_CUT_PLAN = 'complete_placement_rank_bounded_splits'
 TIMED_PLACEMENT_RANK_CUT_PLAN = 'timed_placement_rank_bounded_splits'
 TEMPORAL_HEAD_RANK_CUT_PLAN = 'temporal_head_rank_bounded_splits'
+EVENT_PHRASE_RANK_CUT_PLAN = 'event_phrase_rank_bounded_splits'
 _RANK_BOUNDARY_POLICIES = {
     TERMINAL_RANK_CUT_PLAN: 'legacy',
     CONTEXTUAL_RANK_CUT_PLAN: 'contextual',
@@ -2199,6 +2200,7 @@ _RANK_BOUNDARY_POLICIES = {
     COMPLETE_PLACEMENT_RANK_CUT_PLAN: 'complete_placement',
     TIMED_PLACEMENT_RANK_CUT_PLAN: 'timed_placement',
     TEMPORAL_HEAD_RANK_CUT_PLAN: 'temporal_head',
+    EVENT_PHRASE_RANK_CUT_PLAN: 'event_phrase',
 }
 _SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PLAN,
                     VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_RANK_BOUNDARY_POLICIES)
@@ -2218,7 +2220,7 @@ def is_verified_split_plan(plan):
 def get_saved_cut_plan(plan):
     if plan == LEGACY_CUT_PLAN:
         return True
-    return TEMPORAL_HEAD_RANK_CUT_PLAN if plan is True else plan
+    return EVENT_PHRASE_RANK_CUT_PLAN if plan is True else plan
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):

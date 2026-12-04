@@ -470,18 +470,32 @@ _RANK_TIME_HEAD = (
     r"match|meeting|minute|month|morning|night|period|performance|practice|recital|rehearsal|round|"
     r"scrimmage|season|service|session|shift|spring|summer|term|test|time|week|weekend|winter|"
     r"workshop|year|(?:mon|tues|wednes|thurs|fri|satur|sun)day)")
+
+
 # A schedule modifier and an event nominalization also witness a time phrase
 # ("next scheduled briefing"). A demonstrative can introduce a participial
 # modifier ("this postponed rehearsal"); "last" could instead modify a verb.
-_RANK_SEATING_TIME = (
-    rf"{_RANK_TIME_SPECIFIER}\s+(?:{_RANK_TIME_MODIFIER}\s+){{0,2}}{_RANK_TIME_HEAD}"
-    rf"|{_RANK_TIME_SPECIFIER}\s+(?:scheduled|planned)\s+[a-z]+(?:tion|sion|ment|ing)"
-    rf"|(?:this|each|every)\s+(?:{_RANK_ATTRIBUTE}\s+){{1,2}}{_RANK_TIME_HEAD}")
-# These spatial and reduced-relative continuations start with the same cue.
-# "Last used for the drill" describes the bed and leaves "for" to parse.
-_RANK_SEATING_CUE_ADJUNCT = re.compile(
-    rf"\s+(?:next\s+door|this\s+way|last\s+(?:used|reserved|intended|designated)(?=\s+for\b)"
-    rf"|{_RANK_SEATING_TIME})\b", re.I)
+def _compile_rank_seating_cue(modifier, head, scheduled_head):
+    return re.compile(
+        rf"\s+(?:next\s+door|this\s+way|last\s+(?:used|reserved|intended|designated)(?=\s+for\b)"
+        rf"|{_RANK_TIME_SPECIFIER}\s+(?:{modifier}\s+){{0,2}}{head}"
+        rf"|{_RANK_TIME_SPECIFIER}\s+(?:scheduled|planned)\s+{scheduled_head}"
+        rf"|(?:this|each|every)\s+(?:{_RANK_ATTRIBUTE}\s+){{1,2}}{head})\b", re.I)
+
+
+# The issued temporal_head policy identified a scheduled event by suffix.
+_RANK_SEATING_CUE_ADJUNCT = _compile_rank_seating_cue(
+    _RANK_TIME_MODIFIER, _RANK_TIME_HEAD, r"[a-z]+(?:tion|sion|ment|ing)")
+# Match a compound event as a unit. Neither "open" nor "house" alone
+# establishes that reading. With "scheduled" or "planned" the issued
+# nominalization rule still applies, but an indefinite pronoun is an object.
+_RANK_EVENT_HEAD = (
+    rf"(?:open\s+house|town\s+hall|(?:book|career|science|trade)\s+fair|costume\s+fitting|"
+    rf"{_RANK_TIME_HEAD}|auction|audition|briefing|demonstration|"
+    r"fair|fitting|induction|orientation|screening|training)")
+_RANK_EVENT_CUE_ADJUNCT = _compile_rank_seating_cue(
+    rf"(?:{_RANK_TIME_MODIFIER}|autumn|daily|fall|quarterly|spring|summer|winter|yearly)", _RANK_EVENT_HEAD,
+    r"(?!(?:any|every|no|some)thing\b)[a-z]+(?:tion|sion|ment|ing)")
 _RANK_SEATING_PARTICLE = re.compile(r"\s+down\b")
 _RANK_SEATING_PLACEMENT = re.compile(
     rf"\s+(?:(?:alongside|beside|opposite|next to|across from|in front of)\s+(?:{_RANK_SPECIFIER}\s+)?{_RANK_NOMINAL}"
@@ -630,6 +644,7 @@ _RANK_SEPARATE_DUTY = re.compile(
     rf"(?: assigned to {_RANK_DECLARED_PERSON})?\.\Z")
 _RANK_SPATIAL_DATIVE = _compile_headed_dative(
     rf"(?:{_RANK_RELIEF_QUALIFIER.pattern}|{_get_located_artwork_pattern(_RANK_HEADED_WORD)})", capture_recipients=True)
+_TIMED_SEATING_POLICIES = ("timed_placement", "temporal_head", "event_phrase")
 _RANK_DATIVE_BY_POLICY = {
     "directional": _RANK_FRONTED_DATIVE,
     "headed_dative": _RANK_HEADED_DATIVE,
@@ -644,6 +659,7 @@ _RANK_DATIVE_BY_POLICY = {
     "complete_placement": _RANK_SPATIAL_DATIVE,
     "timed_placement": _RANK_SPATIAL_DATIVE,
     "temporal_head": _RANK_SPATIAL_DATIVE,
+    "event_phrase": _RANK_SPATIAL_DATIVE,
 }
 _RANK_RELIEF_MATERIAL = frozenset(
     "alabaster basalt brass bronze ceramic clay copper gold granite gypsum iron ivory jade limestone marble pewter plaster "
@@ -759,7 +775,7 @@ def _get_declared_rank_recipient(text, clause_start, participle, noun):
 
 def _has_fronted_rank_recipient(fronted, policy, text, clause_start, participle, noun):
     if policy not in ("spatial_recipient", "role_clause", "placement", "complete_placement",
-                      "timed_placement", "temporal_head"):
+                      *_TIMED_SEATING_POLICIES):
         return all(_is_supported_rank_qualifier(q, policy) for q in fronted.groups() if q)
     first, first_qualifier, coordinator, second, second_qualifier = fronted.groups()
     for person, qualifier in ((first, first_qualifier), (second, second_qualifier)):
@@ -825,9 +841,9 @@ def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start
     return _RANK_TO_RECIPIENT if role else None
 
 
-def _match_rank_seating_adjunct(text, start, *, pattern):
+def _match_rank_seating_adjunct(text, start, *, pattern, cue):
     if _RANK_TIME_START.match(text, start):
-        return _RANK_SEATING_CUE_ADJUNCT.match(text, start) or _RANK_SEATING_PLACEMENT.match(text, start)
+        return cue.match(text, start) or _RANK_SEATING_PLACEMENT.match(text, start)
     return pattern.match(text, start)
 
 
@@ -842,6 +858,47 @@ def _get_rank_phrase_before_time(text, phrase, match_adjunct):
             if location:
                 return location
     return phrase
+
+
+# These participles can describe a location. A by-phrase naming a person
+# distinguishes "last inspected by the caretaker" from "last inspected the hall".
+_RANK_PLACE_PREPOSITION = re.compile(rf"\s+(?:{_RANK_LOCATION}|in|on|next to)\b")
+_RANK_PLACE_PASSIVE = re.compile(
+    r"\s+(?:last|next)\s+(?:booked|cleaned|closed|constructed|decorated|inspected|locked|maintained|"
+    r"occupied|(?:re)?(?:built|designed|opened|painted|sealed)|renovated|repaired|reserved|restored|"
+    r"swept|unlocked|used)\s+by\b")
+_RANK_BY_PRONOUN = re.compile(rf"\s+{_RANK_PERSONAL_OBJECT}\b")
+_RANK_AGENT_NAME = re.compile(rf"\s+{_RANK_PERSON_NAME}\b")
+_RANK_ROLE_ATTRIBUTE = (
+    rf"(?:(?!{_RANK_TIME_SPECIFIER}\b|{_RANK_FINITE_PAST}){_RANK_ATTRIBUTE}|chief|day|experienced|"
+    r"head|junior|night|retired|senior)")
+_RANK_BY_ROLE = re.compile(
+    rf"\s+(?:{_RANK_SPECIFIER}\s+)?(?:{_RANK_OWNER}\s+)?(?:{_RANK_ROLE_ATTRIBUTE}\s+){{0,2}}"
+    rf"(?P<head>{_RANK_HEADED_WORD})", re.I)
+
+
+def _get_rank_place_modifier_end(text, phrase):
+    end = phrase.end()
+    if not _RANK_PLACE_PREPOSITION.match(text, phrase.start(), end):
+        return end
+    # Some compound location matches already include "last" as a noun.
+    start = end
+    for cue in _RANK_TIME_START.finditer(text, phrase.start() + 1, end):
+        if cue.end() == end and phrase.re.fullmatch(text, phrase.start(), cue.start()):
+            start = cue.start()
+    passive = _RANK_PLACE_PASSIVE.match(text, start)
+    if passive:
+        role = _RANK_BY_ROLE.match(text, passive.end())
+        if role and (get_canonical_noun_head(role["head"], HUMAN_ROLE_NOUNS)
+                     or re.fullmatch(_RANK_PERSON_HEAD, role["head"], re.I)):
+            # A role can license its name ("Inspector Vale"). Capitalization
+            # alone also occurs in deadlines such as "closed by Memorial Day".
+            name = _RANK_AGENT_NAME.match(text, role.end())
+            return name.end() if name else role.end()
+        pronoun = _RANK_BY_PRONOUN.match(text, passive.end())
+        if pronoun:
+            return pronoun.end()
+    return end
 
 
 def _has_grounded_rank_progressive(text, end, rank_start, policy):
@@ -863,12 +920,12 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
     verb_object = _RANK_VERB_OBJECT if use_phrase_grammar else _RANK_COORDINATE_OBJECT
     participle = text[max(0, end - 64):end].split()[-1].casefold()
     seating = (participle == "sitting" and policy in
-               ("placement", "complete_placement", "timed_placement", "temporal_head"))
+               ("placement", "complete_placement", *_TIMED_SEATING_POLICIES))
     particle = _RANK_SEATING_PARTICLE.match(text, end) if seating else None
     noun = member.match(text, particle.end() if particle else end)
     needs_placement = False
     complement = None
-    bare_role = (policy in ("role_clause", "placement", "complete_placement", "timed_placement", "temporal_head")
+    bare_role = (policy in ("role_clause", "placement", "complete_placement", *_TIMED_SEATING_POLICIES)
                  and (participle in _RANK_OBLIQUE_ROLE or participle == "surviving"))
     if bare_role:
         # A manner adjunct, an explicit role complement, or a state after
@@ -899,11 +956,13 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
         phrase_adjunct = _RANK_ATTACHED_ADJUNCT
     # A bare role can own the finite verb in "councillors at the table last
     # voted at noon". Require an overt object marker before reattaching time.
-    timed_seating = (seating and policy in ("timed_placement", "temporal_head")
+    timed_seating = (seating and policy in _TIMED_SEATING_POLICIES
                     and (particle is not None or _RANK_SPECIFIED_OBJECT.match(text, end) is not None))
     match_adjunct = phrase_adjunct.match
-    if timed_seating and policy == "temporal_head":
-        match_adjunct = partial(_match_rank_seating_adjunct, pattern=phrase_adjunct)
+    if timed_seating and policy != "timed_placement":
+        cue = _RANK_EVENT_CUE_ADJUNCT if policy == "event_phrase" else _RANK_SEATING_CUE_ADJUNCT
+        match_adjunct = partial(_match_rank_seating_adjunct, pattern=phrase_adjunct, cue=cue)
+    place_modifier = timed_seating and policy == "event_phrase"
     has_transfer_recipient = False
     end = noun.end()
     while True:
@@ -919,7 +978,7 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
                     placement = _get_rank_phrase_before_time(text, placement, match_adjunct)
             if placement:
                 needs_placement = False
-                end = placement.end()
+                end = _get_rank_place_modifier_end(text, placement) if place_modifier else placement.end()
         object_end = end
         while True:
             adjunct = match_adjunct(text, end)
@@ -940,7 +999,7 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
             if recipient and recipient.fullmatch(text, end, adjunct.end()):
                 if policy not in _ATTACHMENT_POLICIES or not _RANK_TO_EXTENT.fullmatch(text, end, adjunct.end()):
                     has_transfer_recipient = True
-            end = adjunct.end()
+            end = _get_rank_place_modifier_end(text, adjunct) if place_modifier else adjunct.end()
         coord = _RANK_COORDINATOR.match(text, end)
         if not coord:
             return not needs_placement and not has_transfer_recipient and bool(
@@ -965,6 +1024,7 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
         recipient = None
         obj = verb_object.match(text, verb.end())
         seating = False
+        place_modifier = False
         match_adjunct = phrase_adjunct.match
         if needs_placement:
             # A coordinated progressive with its own object supplies the
@@ -1070,7 +1130,7 @@ def _is_terminal_acronym(text, dot_index, end):
 RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="temporal_head"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="event_phrase"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 
