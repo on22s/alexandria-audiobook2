@@ -220,6 +220,220 @@ class SegmentOutputBudgetTests(unittest.TestCase):
             tp.get_segment_chunk_records(self.source, 50000,
                                          replace(params, context_length=800))
 
+    def test_optional_cut_move_keeps_the_original_layout_when_only_it_fits(self):
+        left = ' '.join(['blackberries'] * 2600) + '. Mira hurried past the Rev.'
+        right = 'Alder. ' + 'go ' * 8000 + 'home.'
+        book, size = left + ' ' + right, len(left)
+        original = gs.split_into_chunk_records(book, size)
+        moved = gs.split_into_chunk_records(book, size, relocate_source_cuts=True)
+        self.assertEqual([left, right], [record['text'] for record in original])
+        self.assertNotEqual(original, moved)
+        limit = tp.resolve_completion_ceiling(len(right.split()), self.params, source_text=right)
+        for ceiling, expected in ((limit, original), (50000, moved)):
+            params = replace(self.params, context_length=120000, max_tokens=ceiling, hard_max_tokens=ceiling)
+            self.assertEqual(expected, tp.get_segment_chunk_records(
+                book, size, params, relocate_source_cuts=True))
+
+    def test_independent_cut_moves_respect_each_pair_budget_in_either_order(self):
+        for words, short, long in ((2600, 4000, 8000), (1400, 2200, 4400)):
+            left = ' '.join(['blackberries'] * words) + '. Mira hurried past the Rev.'
+            tight = left + '   Alder. ' + 'go ' * long + 'home.'
+            loose = left + '   Birch. ' + 'go ' * short + 'home.'
+            right = tight[len(left):].strip()
+            limit = tp.resolve_completion_ceiling(len(right.split()), self.params, source_text=right)
+            params = replace(self.params, context_length=120000, max_tokens=limit, hard_max_tokens=limit)
+            for paragraphs in ((tight, loose), (loose, tight)):
+                with self.subTest(size=len(left), tight_first=paragraphs[0] == tight):
+                    book = '\n\n'.join(paragraphs)
+                    expected = [r for para in paragraphs for r in gs.split_into_chunk_records(
+                        para, len(left), relocate_source_cuts=para == loose)]
+                    records = tp.get_segment_chunk_records(book, len(left), params, relocate_source_cuts=True)
+                    old_receipt = {'relocate_source_cuts': True}
+                    original = gs.split_into_chunk_records(book, len(left))
+                    sealed = tp.get_segment_chunk_records(
+                        book, len(left), params, relocate_source_cuts=tp.get_source_cut_plan(old_receipt))
+                    old_would_move = len(left) <= 30000
+                    self.assertEqual(gs.split_into_chunk_records(book, len(left), relocate_source_cuts=True)
+                                     if old_would_move else original, sealed)
+                    self.assertEqual(expected, records)
+                    self.assertEqual(4, len(records))
+                    self.assertIn('past the Rev.   Birch.', next(
+                        r['text'] for r in records if 'Birch.' in r['text']))
+
+    def test_relocation_uses_real_pass_one_requests_and_preserves_prior_receipts(self):
+        left = ('Her badge read Rev. Alder. “Go!” she said. '
+                + 'Mira saw the dog sleeping by the old gate in the dark ' * 23
+                + 'again. Mira ran past the Rev.')
+        book = left + ' Alder. “Stop!” she cried.'
+        original = gs.split_into_chunk_records(book, len(left))
+        moved = gs.split_into_chunk_records(book, len(left), relocate_source_cuts=True)
+        self.assertNotEqual(original, moved)
+        for mode in ('llm', 'auto', 'quotes'):
+            params = replace(self.params, segmentation=mode, max_tokens=512, hard_max_tokens=16384)
+            plan = lambda p, version: tp.get_segment_chunk_records(book, len(left), p, relocate_source_cuts=version)
+            self.assertEqual(original, plan(params, tp.get_source_cut_plan({'relocate_source_cuts': 'bounded_pairs'})))
+            self.assertEqual(moved, plan(params, tp.get_source_cut_plan({'relocate_source_cuts': 'execution_bounded_pairs'})))
+            self.assertEqual(moved, plan(params, True))
+            tight = replace(params, max_input_tokens=10)
+            self.assertEqual(original if mode == 'llm' else moved, plan(tight, True))
+        # Overflowing right chunk: execution_bounded_pairs keeps 2 chunks while fresh splits to 3 under budget.
+        full_right = (' Alder. “Stop!” she cried. “Wait!” she called as '
+                      + ('waves ' * 250)[:len(left) - 55].rstrip() + ' rose.')
+        bounded_book = left + full_right
+        bounded_original = gs.split_into_chunk_records(bounded_book, len(left))
+        bounded_split = gs.split_into_chunk_records(bounded_book, len(left), relocate_source_cuts=True)
+        self.assertEqual(2, len(bounded_original))
+        self.assertEqual(3, len(bounded_split))
+        for mode in ('llm', 'auto', 'quotes'):
+            params = replace(self.params, segmentation=mode, max_tokens=512, hard_max_tokens=16384)
+            plan = lambda p, version: tp.get_segment_chunk_records(bounded_book, len(left), p, relocate_source_cuts=version)
+            self.assertEqual(bounded_original, plan(params, tp.get_source_cut_plan({'relocate_source_cuts': 'execution_bounded_pairs'})))
+            self.assertEqual(bounded_split, plan(params, True))
+            tight = replace(params, max_input_tokens=10)
+            self.assertEqual(bounded_original if mode == 'llm' else bounded_split, plan(tight, True))
+        # When an overflowing split piece lacks quotes, auto also needs LLM budget and respects max_input_tokens.
+        unquoted_right = ' Alder. ' + ('Waves ' * 250)[:len(left) - 16].rstrip() + ' rose.'
+        unquoted_book = left + unquoted_right
+        unquoted_original = gs.split_into_chunk_records(unquoted_book, len(left))
+        unquoted_split = gs.split_into_chunk_records(unquoted_book, len(left), relocate_source_cuts=True)
+        self.assertEqual(3, len(unquoted_split))
+        for mode in ('llm', 'auto', 'quotes'):
+            tight = replace(self.params, segmentation=mode, max_tokens=512, hard_max_tokens=16384, max_input_tokens=10)
+            self.assertEqual(
+                unquoted_split if mode == 'quotes' else unquoted_original,
+                tp.get_segment_chunk_records(unquoted_book, len(left), tight, relocate_source_cuts=True))
+
+    def test_split_preserves_witness_at_an_external_seam(self):
+        left = 'The clerks set the papers aside. ' * 17 + 'Nora hurried past the Rev.'
+        for surname in ('Rowan', 'Jasper'):
+            middle = f'Green. Her badge read Rev. {surname}. Nora walked ' + 'past a gate ' * 44 + 'to the Rev.'
+            right = 'Rowan. she waited ' + 'by the harbor ' * 39 + 'until dawn.'
+            book = ' '.join((left, middle, right))
+            with self.subTest(surname=surname):
+                records = tp.get_segment_chunk_records(book, len(left), self.params, relocate_source_cuts=True)
+                texts = [record['text'] for record in records]
+                self.assertEqual(book, ' '.join(texts))
+                self.assertTrue(all(len(t) <= len(left) for t in texts))
+                self.assertTrue(any('past the Rev. Green.' in t for t in texts))
+                seam = next(i for i, t in enumerate(texts) if t.endswith('to the Rev.'))
+                self.assertTrue(texts[seam + 1].startswith('Rowan.'))
+                self.assertEqual(surname == 'Rowan', bool(tp.get_admitted_segment_cut(
+                    records, seam, quoted_must_be_spoken=True, unquoted_must_be_narrator=True)))
+
+    def test_split_uses_sentence_ends_and_paired_speech_in_dash_books(self):
+        left = 'The clerks set the papers aside. ' * 17 + 'Nora hurried past the Rev.'
+        dash = '— Leave now.\n\n' * 5
+        for opening, end, unsafe in (
+                ('Green. The guide met Capt. Hale', 'at dawn.', 'Capt.'),
+                ('Green. “The ship will leave. Nora must stay', 'and wait.”', 'leave.'),
+                ('Green. The guide met Captain. Hale', 'at dawn.', None)):
+            room = len(left) - len(opening) - len(end) - 2
+            filler = (' by the harbor' * 50)[:room].rsplit(' ', 1)[0]
+            book = dash + left + ' ' + opening + filler + ' ' + end
+            with self.subTest(opening=opening):
+                def plan(version):
+                    return [r['text'] for r in tp.get_segment_chunk_records(
+                        book, len(left), self.params, relocate_source_cuts=version)]
+                old = plan(tp.EXECUTION_SPLIT_CUT_PLAN)
+                new = plan(True)
+                self.assertTrue(any('past the Rev. Green.' in t for t in new))
+                if unsafe:
+                    self.assertTrue(any(t.endswith(unsafe) for t in old))
+                    self.assertFalse(any(t.endswith(unsafe) for t in new))
+                else:
+                    self.assertTrue(any(t.endswith('Captain.') for t in new))
+                self.assertEqual(new, plan(tp.get_source_cut_plan(
+                    {'relocate_source_cuts': tp.get_saved_cut_plan(True)})))
+
+    def test_relocated_title_and_name_keep_prior_receipt_layout(self):
+        left = 'The stewards counted crates beneath the light. ' * 14 + 'Etta rushed past the Rev.'
+        for title, terminal in (('The dockhands greeted Cmdr.', False),
+                                ('The commander saluted.', True),
+                                ('They called him Captain.', True)):
+            prefix = 'Ashby. ' + title + ' Rowan '
+            filler = ('studied the cranes by the dock ' * 30)[:len(left) - len(prefix) - 6]
+            book = left + ' ' + prefix + filler.rsplit(' ', 1)[0] + ' left.'
+            with self.subTest(title=title):
+                def plan(version):
+                    return [r['text'] for r in tp.get_segment_chunk_records(
+                        book, len(left), self.params, relocate_source_cuts=version)]
+                old = plan(tp.VERIFIED_SPLIT_CUT_PLAN)
+                self.assertTrue(any(piece.endswith(title) for piece in old))
+                fresh = plan(True)
+                self.assertEqual(book, ' '.join(fresh))
+                self.assertEqual(3, len(fresh))
+                self.assertIn('the Rev. Ashby.', fresh[1])
+                self.assertEqual(terminal, fresh[1].endswith(title))
+                if terminal:
+                    self.assertEqual(old, fresh)
+                else:
+                    self.assertTrue(fresh[1].endswith('Ashby.'))
+                    self.assertIn('Cmdr. Rowan', fresh[2])
+                self.assertEqual(fresh, plan(tp.get_saved_cut_plan(True)))
+
+    def test_explicit_stop_after_rank_is_an_eligible_replacement_only_on_fresh_plans(self):
+        left = ('Her badge read Rev. Ashby. ' + 'The stewards counted crates beneath the light. ' * 13
+                + 'Etta rushed past the Rev.')
+        for stop in ('!', '?'):
+            right = (f'Ashby. (The board had promoted Ives to Cmdr.{stop} She checked the cranes and '
+                     + 'inspected the lanterns by the quay ' * 16 + 'went home.)')
+            source = left + ' ' + right
+            with self.subTest(stop=stop):
+                old = tp.get_segment_chunk_records(
+                    source, len(left), self.params, relocate_source_cuts=tp.TITLE_AWARE_CUT_PLAN)
+                self.assertEqual([left, right], [row['text'] for row in old])
+                fresh = tp.get_segment_chunk_records(source, len(left), self.params, relocate_source_cuts=True)
+                chunks = [row['text'] for row in fresh]
+                self.assertEqual(3, len(chunks))
+                self.assertEqual(source, ' '.join(chunks))
+                self.assertTrue(chunks[1].endswith('Cmdr.' + stop))
+                self.assertTrue(chunks[2].startswith('She checked'))
+
+    def test_relocation_scans_mixed_closed_and_unclosed_quotes_once(self):
+        import pass_quality
+
+        left = 'The stewards counted crates beneath the light. ' * 14 + 'Etta rushed past the Rev.'
+        risk = left + ' Ashby. The clerk checked the docks and walked home.'
+        paragraph = '‘I checked it,’ MIRA said. The other sentence began with ‘a damaged mark and ended there.'
+        book = '\n\n'.join([risk] + [paragraph] * 320 + [risk])
+        prepared, _, _ = tp.get_prepared_generation_text(book, True)
+        self.assertEqual(book, prepared)
+        limit = pass_quality._single_quote_span_limit
+        comparisons = 0
+
+        class CountedEnd(int):
+            def __gt__(self, other):
+                nonlocal comparisons
+                comparisons += 1
+                return super().__gt__(other)
+
+        with patch.object(pass_quality, '_single_quote_span_limit',
+                          side_effect=lambda *args: CountedEnd(limit(*args))), \
+             patch.object(pass_quality, 'get_single_quoted_speech_spans',
+                          wraps=pass_quality.get_single_quoted_speech_spans) as scan:
+            records = tp.get_segment_chunk_records(prepared, len(left), self.params, relocate_source_cuts=True)
+        scan.assert_called_once_with(prepared, mixed_siblings=True)
+        self.assertGreater(comparisons, 0)
+        self.assertLess(comparisons, len(prepared))
+        self.assertEqual(2, sum('past the Rev. Ashby.' in r['text'] for r in records))
+        expected = [(start, start + 1, start + 14, start + 14) for start in
+                    (len(risk) + 2 + i * (len(paragraph) + 2) for i in range(320))]
+        self.assertEqual(expected, pass_quality.get_single_quoted_speech_spans(prepared))
+
+    def test_scene_continuation_preserves_the_issued_relocation(self):
+        pad = ''.join(f'The sentry counted lantern {i} beside the wall. ' for i in range(12))
+        left = pad + '‘The bell sounded. Mara hurried past the Rev.'
+        book = left + " Vale. Rain fell.\n\n* * *\n\nThe hall emptied.’ 'Who called?' Ada asked."
+        prepared = tp.get_prepared_generation_text(book, True)[0]
+        self.assertEqual(book, prepared)
+        for plan, first in ((tp.ATTACHMENT_RANK_CUT_PLAN, pad + '‘The bell sounded.'),
+                            (True, pad[:pad.index('The sentry counted lantern 11')].rstrip())):
+            with self.subTest(plan=plan):
+                records = tp.get_segment_chunk_records(prepared, len(left), self.params,
+                                                       relocate_source_cuts=plan)
+                second = book[len(first):book.index('\n')].strip()
+                self.assertEqual([first, second, book[book.index('*'):]], [r['text'] for r in records])
+
     def test_compact_label_schema_keeps_words_only_cap(self):
         seen = []
         def create(**kwargs):

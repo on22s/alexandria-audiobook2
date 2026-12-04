@@ -17,6 +17,7 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
             root=Path(tmp);data=root/'data';data.mkdir()
             source=data/'active.json';source.write_text('[{"text":"manual save"}]')
+            (root/'book.txt').write_text('Mira walked. “Hi!” she said.')
             output=root/'book.json'
             for name,value in (('DATA_DIR',str(data)),('SCRIPTS_DIR',tmp),('SCRIPT_PATH',str(source)),
                                ('VOICE_CONFIG_PATH',str(data/'absent-voices.json'))):
@@ -28,13 +29,18 @@ class BatchScriptOutputAdmissionTests(unittest.TestCase):
             client=stack.enter_context(TestClient(app))
             job={'index':0,'filename':'book.txt','input_path':str(root/'book.txt'),
                  'output_path':str(output),'safe_stem':'book','collision_policy':policy,
-                 'other_outputs':tuple(other_outputs)}
-            state={'cancel':False,'logs':[],'tasks':[{'status':'pending'}]}
+                 'other_outputs':tuple(other_outputs), 'dispatch_context': 32768}
+            state={'workers':1,'cancel':False,'logs':[],'tasks':[{'status':'pending'}]}
             yield root,source,output,job,state,client
 
     @staticmethod
     def generate(command,*args,**kwargs):
-        Path(command[command.index('--output')+1]).write_text('[{"text":"generated"}]')
+        output=Path(command[command.index('--output')+1])
+        # The child backs up a replaced script right before it publishes.
+        if '--batch-backup-output' in command and output.exists():
+            from utils import backup_file_with_timestamp
+            backup_file_with_timestamp(str(output))
+        output.write_text('[{"text":"generated"}]')
         return 0,[]
 
     def test_cancel_rechecks_save_between_planning_and_worker_start(self):

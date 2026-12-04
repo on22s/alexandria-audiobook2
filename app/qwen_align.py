@@ -31,7 +31,9 @@ import math
 import re
 import unicodedata
 from fractions import Fraction
+from functools import partial
 
+from english_noun_heads import DEPICTION_OBJECT_NOUNS, HUMAN_ROLE_NOUNS, get_canonical_noun_head
 from silent_word_characters import remove_silent_word_characters
 
 MAX_ALIGN_SECONDS = 180.0
@@ -134,7 +136,8 @@ def is_aligner_language_supported(value):
 
 
 def split_sentences(text, *, accept_ambiguous_starts=False,
-                    accept_terminal_abbreviations=True):
+                    accept_terminal_abbreviations=True, additional_abbreviations=(),
+                    rank_boundary_policy=None):
     """Return sentence ranges as (start, end) over ``text``.
 
     Ranges do not overlap but may not cover whitespace between sentences;
@@ -152,6 +155,11 @@ def split_sentences(text, *, accept_ambiguous_starts=False,
     ``_TTS_COMPANY_SUFFIXES`` (#2495). It has no effect unless
     ``accept_ambiguous_starts`` is on, and ``False`` reproduces the #2465
     policy for saved chunk layouts.
+
+    A versioned chunk planner can protect additional abbreviated titles
+    without changing earlier layouts or alignment. When a rank boundary
+    policy is selected, a configured title can end a sentence given that
+    policy's evidence of a rank and a separate sentence starter.
     """
     length = len(text)
     if not text.strip():
@@ -174,7 +182,8 @@ def split_sentences(text, *, accept_ambiguous_starts=False,
             end += 1
         while end < length and text[end] in CLOSERS:
             end += 1
-        if char == "." and _is_abbreviation(text, index) \
+        if char == "." and _is_abbreviation(text, index, additional_abbreviations,
+                                            rank_boundary_policy) \
                 and not _is_terminal_acronym(text, index, end) \
                 and not (accept_ambiguous_starts
                          and _is_confident_tts_sentence_start(
@@ -229,6 +238,828 @@ _SENTENCE_STARTERS = frozenset((
     "No", "Yes", "Not"))
 
 
+_NEXT_WORD = re.compile(r"\s+([A-Za-z]+)\b")
+# Replay the rank rule used by the first terminal-rank receipts.
+_LEGACY_RANK_COMPLEMENT = re.compile(
+    r"\b(?:(?i:rank\s+(?:of|was|is)|as\s+a)|"
+    r"(?i:promoted)(?:\s+(?:[A-Z][^\W\d_]*|him|her|them|me|us)){0,3}\s+to)\s+\Z")
+# "Identified herself as a Cmdr. He" can name an officer. The current
+# policy looks for the role of the rank in a statement or appointment.
+_RANK_APPOINTEE = (
+    r"(?:(?:\s+(?:[A-Z][^\W\d_]*|him|her|them|me|us)){0,3}"
+    r"|(?i:\s+(?:the|a|an)(?:\s+[^\W\d_]+){1,3}))")
+_RANK_COMPLEMENT_PREFIX = (
+    rf"\b(?:(?i:rank\s+(?:of|was|is)|(?:retired|served)\s+as\s+a)|"
+    rf"(?i:promoted){_RANK_APPOINTEE}\s+(?i:to)")
+_RANK_COMPLEMENTS = {
+    "legacy": _LEGACY_RANK_COMPLEMENT,
+    "contextual": re.compile(_RANK_COMPLEMENT_PREFIX + r")\s+\Z"),
+    "appointment": re.compile(
+        _RANK_COMPLEMENT_PREFIX
+        + rf"|(?i:commissioned|appointed){_RANK_APPOINTEE}\s+(?i:as\s+a))\s+\Z"),
+}
+# An appointment can also name a bare plural group ("appointed reserve
+# officers as a Cmdr."). Retain the narrower complement for sealed plans.
+_PLURAL_RANK_APPOINTMENT = re.compile(
+    r"\b(?i:appointed|commissioned)\s+(?:[a-z]+\s+){0,2}[a-z]+s\s+(?i:as\s+a)\s+\Z")
+_RANK_PRONOUNS = frozenset(("I", "He", "She", "It", "We", "They", "You"))
+_RANK_PRONOUN_CONTRACTION = re.compile(r"['’](?:d|ll|m|re|ve)(?=\s)", re.IGNORECASE)
+
+# A personal pronoun can also be the officer's surname. Require a predicate
+# after it, looking past a comma-delimited aside but never across a sentence.
+# Replays the first clause-rank receipts (clause_rank_bounded_splits).
+_RANK_PREDICATE_V1 = re.compile(
+    r"(?:,[^,;.!?\n]+,)?\s+(?:[a-z]+ly\s+)?"
+    r"(?:[a-z]+ed|(?!(?:across|towards|besides|versus)\b)[a-z]+s|"
+    r"am|are|was|were|have|had|do|did|will|would|can|could|shall|should|may|might|must|"
+    r"went|came|left|ran|saw|said|took|stood|sat|wrote|spoke|slept|felt|kept|read|knew)\b")
+# The current rule also needs the clause to be independent: "thanks to" and
+# words like "towards" are not verbs, common irregular past forms are, and
+# "He’s" is a clause only when "is" or "has" can be read ("He’s now checking"),
+# never as a possessive ("He’s deputy").
+_RANK_ADVERB = (r"(?:[a-z]+ly|now|then|still|also|always|never|just|soon|often|already|once|"
+                r"later|again|even|only|not)")
+_RANK_IRREGULAR_PAST = (
+    "went|came|left|ran|saw|said|took|stood|sat|wrote|spoke|slept|felt|kept|read|knew|"
+    "set|put|cut|let|hit|shut|bet|cast|cost|hurt|quit|spread|began|became|bent|bit|bled|blew|"
+    "bore|broke|brought|built|burnt|bought|caught|chose|clung|crept|dealt|dug|drew|drank|drove|"
+    "ate|fell|fed|fought|found|fled|flung|flew|forgot|forgave|froze|got|gave|grew|hung|heard|hid|"
+    "held|knelt|laid|led|leapt|lent|lay|lit|lost|made|meant|met|paid|rode|rang|rose|sought|sold|"
+    "sent|shook|shone|shot|sang|sank|slid|spent|spun|sprang|stole|stuck|struck|strode|swore|"
+    "swept|swam|swung|taught|tore|told|thought|threw|understood|woke|wore|wept|won|wound")
+_RANK_NON_VERB_S = (r"(?:across|towards|besides|versus|afterwards|upwards|downwards|backwards|"
+                    r"forwards|onwards|sideways|always|perhaps|whereas|unless|alongside|regardless)\b")
+_RANK_PREDICATE = re.compile(
+    rf"(?:,[^,;.!?\n]+,)?\s+(?:{_RANK_ADVERB}\s+)?"
+    rf"(?:[a-z]+ed|(?!thanks\s+to\b|{_RANK_NON_VERB_S})[a-z]+s|"
+    r"am|are|was|were|have|had|do|did|will|would|can|could|shall|should|may|might|must|"
+    rf"{_RANK_IRREGULAR_PAST})\b")
+_RANK_IS_CONTRACTION = re.compile(
+    rf"['’]s\s+(?:{_RANK_ADVERB}\s+)?(?:[a-z]+ing|been|got|gone|a|an|the|not|never)\b")
+
+
+# A participle can modify a possessed noun ("He’s missing adjutant").
+# A determiner introducing its object, an oblique complement, or the end of
+# the clause supports a progressive reading without guessing from -ing alone.
+_RANK_PROGRESSIVE_COMPLEMENT = re.compile(
+    r"(?=\s*(?:[.,;:!?)]|$)|\s+(?:a|an|the|my|your|his|her|its|our|their|this|that|"
+    r"these|those|me|him|us|them|at|in|on|by|to|for|from|with|through|over|under|before|after)\b)")
+# rank_name_bounded_splits recognized any s-final word immediately before a stop.
+_RANK_PLURAL_OBJECT_V1 = re.compile(r"\s+[a-z]+s(?=\s*(?:[.!?)]|$))")
+
+
+# In "She's briefing delegates at the gate", a bare plural takes the object
+# position. In "He’s visiting relatives at the gate arrived", the verb after
+# the adjunct belongs to the relatives. Keep the possessive reading available.
+_RANK_PLURAL_HEAD = r"(?:[a-z]+(?<!s)s|children|people|men|women|feet|teeth|mice|geese|oxen)\b"
+_RANK_PLURAL_OBJECT = re.compile(rf"\s+{_RANK_PLURAL_HEAD}")
+_RANK_ADJUNCT = re.compile(
+    rf"\s+(?:{_RANK_ADVERB}|(?:before|after|at|by|during|for|from|in|inside|near|on|outside|"
+    r"over|past|through|under|until|with|without)\s+(?:(?:a|an|the|his|her|their)\s+)?"
+    r"(?:(?:first|last|next)\s+)?[a-z]+|(?:each|every|this|last|next)\s+[a-z]+)\b")
+_RANK_OBJECT_END = re.compile(
+    rf"\s*(?:[.!?)]|$)|\s+and\s+(?:[a-z]+(?:ed|ing)|{_RANK_IRREGULAR_PAST})\b")
+
+
+# A statement verifying a rank can use "the rank of" to introduce its value.
+# Otherwise "rank of" also takes an officer's name or a possessed noun phrase.
+_RANK_OF = re.compile(r"\brank\s+of\s+\Z", re.I)
+_VERIFIED_RANK_OF = re.compile(
+    r"\b(?:confirmed|verified|established)\s+(?:the|his|her|their)\s+rank\s+of\s+\Z", re.I)
+_RANK_DETERMINER = r"(?:a|an|the|my|your|his|her|its|our|their|this|that|these|those)"
+_RANK_MODIFIER = (r"(?:[a-z]+(?:ed|en|ing|ern|ous|ful|less|ical)|torn|worn|old|new|young|"
+                  r"small|large|empty|first|last|next|north|south|east|west)")
+_RANK_PREPOSITION = (r"(?:at|by|on|in|to|near|beside|beyond|across|along|during|for|from|inside|outside|over|past|"
+                     r"through|under|until|with|without|before|after)")
+_RANK_MODIFIED_PLURAL = re.compile(
+    rf"(?:\s+{_RANK_MODIFIER}){{0,2}}" + _RANK_PLURAL_OBJECT.pattern)
+# A modifier can itself be the head ("the shed"). A coordinator,
+# preposition or auxiliary after it starts a new constituent.
+_RANK_NOUN_HEAD = (rf"(?!(?:and|or|{_RANK_PREPOSITION}|{_RANK_DETERMINER}|"
+                   r"had|have|has|was|were|is|are|did|will|would|can|could)\b)[a-z]+\b")
+_RANK_NOUN = rf"(?:{_RANK_MODIFIER}\s+){{0,2}}{_RANK_NOUN_HEAD}"
+_RANK_TIME_SPECIFIER = r"(?:each|every|this|last|next)"
+_RANK_CLAUSE_ADJUNCT = re.compile(
+    rf"\s+(?:{_RANK_ADVERB}|{_RANK_PREPOSITION}\s+(?:{_RANK_DETERMINER}\s+)?{_RANK_NOUN}"
+    rf"|{_RANK_TIME_SPECIFIER}\s+{_RANK_NOUN})\b")
+_RANK_COORDINATOR = re.compile(r",?\s+(?:and|or)\b")
+_RANK_COORDINATE_VERB = re.compile(rf"\s+(?:[a-z]+(?:ed|ing)|{_RANK_IRREGULAR_PAST})\b")
+_RANK_COORDINATE_OBJECT = re.compile(
+    rf"\s+(?:{_RANK_DETERMINER}\s+)?{_RANK_NOUN}(?:\s+\d+\b)?")
+_RANK_CLAUSE_STOP = re.compile(r"\s*(?:[.!?;:)]|$)")
+_RANK_FINAL_SUBCLAUSE = re.compile(r",\s*(?:when|while|because|although)\s+[^,;:.!?\n]+(?=[.!?)]|$)")
+
+
+_RANK_QUANTIFIED_PRONOUN = r"(?:all|both|each|either|neither|some|any|many|(?:a\s+)?(?:few|little)|several|most|two|three)"
+_RANK_QUANTIFIER = rf"(?:{_RANK_QUANTIFIED_PRONOUN}|every|no)"
+_RANK_SPECIFIER = rf"(?:{_RANK_QUANTIFIER}(?:\s+(?:of\s+)?{_RANK_DETERMINER})?|{_RANK_DETERMINER})"
+# Productive adjective forms and compounds can modify a head even without
+# an article. Keep coordinators and finite auxiliaries for the clause parser.
+_RANK_ATTRIBUTE = (rf"(?:{_RANK_MODIFIER}|[a-z]+(?:al|ary|ent|ant|ive|able|ible|ish|iar)"
+                   r"|[a-z]+(?:[-‐‑][a-z]+)+)")
+_RANK_HEAD = (rf"(?!(?:{_RANK_QUANTIFIER}|of|because|while|when|although|then|"
+              rf"should|may|might|must|shall|do|does|am|be|been)\b){_RANK_NOUN_HEAD}")
+# A regular past needs a stem with a vowel. In "the new shed", "sh" is
+# not such a stem. Irregular forms have their own evidence.
+_RANK_FINITE_PAST = rf"(?:[a-z]*[aeiouy][a-z]*ed|{_RANK_IRREGULAR_PAST})\b"
+# An adjective or participle can also be the last noun in a subject. A
+# following finite verb cannot establish another noun head.
+_RANK_NOMINAL = rf"(?:{_RANK_ATTRIBUTE}\s+(?!{_RANK_FINITE_PAST})){{0,2}}{_RANK_HEAD}"
+_RANK_SPECIFIED_NOUN = rf"{_RANK_SPECIFIER}\s+{_RANK_NOMINAL}"
+_RANK_PLURAL_NOUN = rf"(?={_RANK_HEAD}){_RANK_PLURAL_HEAD}"
+_RANK_MEMBER = re.compile(
+    rf"\s+(?:{_RANK_SPECIFIED_NOUN}|(?:{_RANK_ATTRIBUTE}\s+){{0,2}}{_RANK_PLURAL_NOUN})")
+# An overt determiner after a coordinated verb licenses an unmarked modifier
+# ("reviewing the blue chart"). Without that verb, an extra word can instead
+# be the finite predicate of the possessed subject. Leave it for the caller.
+_RANK_OBJECT_MODIFIER = (rf"(?:(?:[a-z]+ly\s+)?{_RANK_ATTRIBUTE}\s+|(?!{_RANK_PLURAL_HEAD})"
+                         rf"{_RANK_HEAD}\s+(?!{_RANK_FINITE_PAST}))")
+# A plural or a derived noun also supplies head evidence for an unmarked
+# compound object ("railway equipment") after a coordinated verb.
+_RANK_DERIVED_HEAD = rf"(?:{_RANK_PLURAL_NOUN}|[a-z]+(?:ment|ness|tion|ship|ity)\b)"
+_RANK_VERB_OBJECT = re.compile(
+    rf"\s+(?:{_RANK_SPECIFIER}\s+{_RANK_OBJECT_MODIFIER}{{0,2}}{_RANK_HEAD}"
+    rf"|{_RANK_HEAD}\s+{_RANK_DERIVED_HEAD}|{_RANK_NOMINAL}|{_RANK_QUANTIFIED_PRONOUN}\b)(?:\s+\d+\b)?")
+# A suffix alone also matches primary verbs. In subject position these can
+# supply the finite predicate ("the crews rely on ...").
+_RANK_CLAUSE_ADVERB = (rf"(?!(?:[a-z]ly|rely|apply|comply|imply|multiply|reply|supply|"
+                       rf"bully|dally|rally|tally)\b){_RANK_ADVERB}")
+_RANK_PHRASE_ADJUNCT = re.compile(
+    rf"\s+(?:{_RANK_CLAUSE_ADVERB}|{_RANK_PREPOSITION}\s+(?:{_RANK_SPECIFIER}\s+)?{_RANK_NOMINAL}"
+    rf"|{_RANK_TIME_SPECIFIER}\s+{_RANK_NOMINAL})\b")
+
+
+# Only the recipient may intervene between a conferring verb and the rank.
+# In "gave a description of the rank of", the intervening phrase is an object.
+_RANK_PERSONAL_OBJECT = r"(?:him|her|them|me|us|you)"
+_RANK_PERSON_NAME = r"[A-Z][^\W\d_]*(?:\s+[A-Z][^\W\d_]*){0,2}"
+_RANK_RECIPIENT = rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{_RANK_SPECIFIED_NOUN})"
+_CONFERRED_RANK_OF = re.compile(
+    r"\b(?:(?i:rose|risen|advanced)\s+to"
+    rf"|(?i:promoted|elevated|raised)(?:\s+{_RANK_RECIPIENT})?\s+to"
+    rf"|(?P<transfer>(?i:gave|given|granted|awarded|assigned))(?:\s+(?P<recipient>{_RANK_RECIPIENT}))?"
+    r"|(?i:attained|achieved|earned|reached|received|held|gained|conferred))"
+    r"\s+(?i:the\s+rank\s+of)\s+\Z")
+
+
+# The subject of a passive award already receives the rank. A fronted
+# recipient can also precede the subject of an active transfer.
+_RANK_PASSIVE = re.compile(
+    rf"\b(?:am|is|are|was|were|be|been|being)(?:\s+{_RANK_ADVERB}){{0,2}}\s+\Z", re.I)
+_RANK_FRONTED_RECIPIENT = re.compile(
+    rf"\s*(?i:to)\s+{_RANK_RECIPIENT},?\s+(?:I|[Hh]e|[Ss]he|[Ww]e|[Tt]hey|[Yy]ou|"
+    rf"{_RANK_RECIPIENT})(?:\s+(?:had|have|has))?\s+\Z")
+# A bare "to" can introduce an infinitive ("to prepare") or a destination
+# ("to sea"). Require a nominal complement before attaching it to the award.
+_RANK_TO_RECIPIENT = re.compile(rf"\s+to(?:{_RANK_MEMBER.pattern}|\s+{_RANK_PERSONAL_OBJECT}\b)")
+_RANK_SPECIFIED_OBJECT = re.compile(rf"\s+{_RANK_SPECIFIER}\b")
+# goal_rank_bounded_splits: a fronted recipient can follow an introductory
+# adjunct ("At dawn, to the cadet, they ..."), and adverbs can precede the
+# verb ("the board unanimously awarded"). A "to" inside another phrase
+# ("on the way to the capital,") is not fronted.
+_RANK_AWARD_SUBJECT = (
+    rf"(?:I|[Hh]e|[Ss]he|[Ww]e|[Tt]hey|[Yy]ou|{_RANK_RECIPIENT})(?:\s+(?:had|have|has))?")
+_RANK_FRONTED_TO_SUBJECT = rf"(?:^|,)\s*(?i:to)\s+(?P<recipient>{_RANK_RECIPIENT}),?\s+{_RANK_AWARD_SUBJECT}"
+_RANK_FRONTED_RECIPIENT_AFTER_ADJUNCT = re.compile(
+    _RANK_FRONTED_TO_SUBJECT + rf"(?:\s+{_RANK_ADVERB}){{0,2}}\s+\Z")
+# Most verbs that take an object and a "to" phrase use it as a destination
+# or a recipient of their own ("steering barges to the harbor", "returning
+# aides to them"). A "to" phrase fills the award's recipient only after a
+# role participle that takes no such phrase: in "He’s visiting officers to a
+# new hire", "visiting officers" can only be the possessed role.
+_RANK_ROLE_PARTICIPLE = re.compile(
+    r"(?:visiting|acting|presiding|attending|consulting|supervising|examining|investigating|"
+    r"arresting|ranking|reigning|ruling|sitting|officiating|governing|outgoing|incoming|"
+    r"remaining|surviving)")
+
+
+# The issued role-clause policy rejects these modifiers before a bare human object.
+# "Surviving" can ("surviving rivals"), but that reading licenses no recipient.
+_RANK_OBLIQUE_ROLE = frozenset(("acting", "incoming", "officiating", "outgoing", "presiding",
+                                "reigning", "remaining", "sitting"))
+_RANK_AS_ROLE = re.compile(rf"\s+as{_RANK_VERB_OBJECT.pattern}")
+_RANK_PREDICATIVE_STATE = re.compile(r"\s+(?:alert|asleep|awake|calm|faithful|loyal|quiet|ready|silent|still|true)\b")
+_RANK_MANNER = re.compile(rf"\s+{_RANK_CLAUSE_ADVERB}\b")
+
+
+# An instructional predicate selects an action after its object ("coaching
+# officers to brief recruits"). A nominal recipient instead can complete an
+# open award, provided the intervening bare noun can itself hold a rank.
+_RANK_INSTRUCTION = frozenset(("advising", "coaching", "commanding", "educating", "instructing",
+                              "mentoring", "teaching", "training", "tutoring"))
+_RANK_OFFICE = (
+    r"(?:officer|commander|captain|cadet|recruit|pilot|soldier|sailor|troop|guard|chief|"
+    r"clerk|aide|judge|pupil|student|apprentice|hire|successor|replacement|applicant|delegate|"
+    r"member|colleague|admiral|general|lieutenant|sergeant|major|colonel)s?|deput(?:y|ies)|children|people")
+_RANK_PERSON_HEAD = rf"(?:{_RANK_OFFICE}|[a-z]+(?:ee|eer|ist|ician)s?)"
+_RANK_PERSON = (rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|(?:{_RANK_SPECIFIER}\s+)?"
+                rf"(?:{_RANK_ATTRIBUTE}\s+){{0,2}}{_RANK_PERSON_HEAD})")
+_RANK_TO_PERSON = re.compile(rf"\s+to\s+{_RANK_PERSON}")
+# Causative "sit" can specify a position, arrangement or companion. With
+# at/in/on, the head distinguishes a placement from a time or purpose adjunct.
+_RANK_TIME_START = re.compile(rf"(?<!\s)\s+{_RANK_TIME_SPECIFIER}\b")
+# In "last disrupted traffic", the adverb leaves a finite predicate. Require
+# an event or time unit after bounded modifiers; a past form alone supplies
+# no adjective evidence. Scheduled/planned events also have nominal readings.
+_RANK_TIME_MODIFIER = (
+    rf"(?:(?!{_RANK_TIME_SPECIFIER}\b|{_RANK_FINITE_PAST}){_RANK_ATTRIBUTE}|academic|clinic|dress|"
+    r"early|evening|late|long|monthly|morning|other|planned|quiet|regular|scheduled|weekday|weekly)")
+_RANK_TIME_HEAD = (
+    r"(?:afternoon|appointment|assembly|audit|autumn|banquet|break|ceremony|class|concert|conference|"
+    r"day|dinner|drill|evening|exercise|fall|festival|game|hearing|hour|inspection|interview|lesson|"
+    r"match|meeting|minute|month|morning|night|period|performance|practice|recital|rehearsal|round|"
+    r"scrimmage|season|service|session|shift|spring|summer|term|test|time|week|weekend|winter|"
+    r"workshop|year|(?:mon|tues|wednes|thurs|fri|satur|sun)day)")
+
+
+# A schedule modifier and an event nominalization also witness a time phrase
+# ("next scheduled briefing"). A demonstrative can introduce a participial
+# modifier ("this postponed rehearsal"); "last" could instead modify a verb.
+def _compile_rank_seating_cue(modifier, head, scheduled_head):
+    return re.compile(
+        rf"\s+(?:next\s+door|this\s+way|last\s+(?:used|reserved|intended|designated)(?=\s+for\b)"
+        rf"|{_RANK_TIME_SPECIFIER}\s+(?:{modifier}\s+){{0,2}}{head}"
+        rf"|{_RANK_TIME_SPECIFIER}\s+(?:scheduled|planned)\s+{scheduled_head}"
+        rf"|(?:this|each|every)\s+(?:{_RANK_ATTRIBUTE}\s+){{1,2}}{head})\b", re.I)
+
+
+# The issued temporal_head policy identified a scheduled event by suffix.
+_RANK_SEATING_CUE_ADJUNCT = _compile_rank_seating_cue(
+    _RANK_TIME_MODIFIER, _RANK_TIME_HEAD, r"[a-z]+(?:tion|sion|ment|ing)")
+# Match a compound event as a unit. Neither "open" nor "house" alone
+# establishes that reading. With "scheduled" or "planned" the issued
+# nominalization rule still applies, but an indefinite pronoun is an object.
+_RANK_EVENT_HEAD = (
+    rf"(?:open\s+house|town\s+hall|(?:book|career|science|trade)\s+fair|costume\s+fitting|"
+    rf"{_RANK_TIME_HEAD}|auction|audition|briefing|demonstration|"
+    r"fair|fitting|induction|orientation|screening|training)")
+_RANK_EVENT_CUE_ADJUNCT = _compile_rank_seating_cue(
+    rf"(?:{_RANK_TIME_MODIFIER}|autumn|daily|fall|quarterly|spring|summer|winter|yearly)", _RANK_EVENT_HEAD,
+    r"(?!(?:any|every|no|some)thing\b)[a-z]+(?:tion|sion|ment|ing)")
+_RANK_SEATING_PARTICLE = re.compile(r"\s+down\b")
+_RANK_SEATING_PLACEMENT = re.compile(
+    rf"\s+(?:(?:alongside|beside|opposite|next to|across from|in front of)\s+(?:{_RANK_SPECIFIER}\s+)?{_RANK_NOMINAL}"
+    rf"|with\s+(?:{_RANK_PERSON}\b|{_RANK_SPECIFIER}\s+(?:families|family|parents?))"
+    r"|in (?:alphabetical|descending|ascending|numerical|reverse) order"
+    rf"|(?:around|at|behind|between|by|in|near|on|under)\s+(?:{_RANK_SPECIFIER}\s+)?"
+    rf"(?:(?:{_RANK_ATTRIBUTE}|back|front|middle|separate)\s+){{0,2}}"
+    r"(?:aisles?|armchairs?|beds?|bench(?:es)?|booths?|chairs?|circles?|couch(?:es)?|counters?|cushions?|"
+    r"desks?|doors?|floors?|ground|groups?|lines?|pairs?|pews?|pillars?|places?|platforms?|ranks?|rows?|"
+    r"seats?|sofas?|stations?|stools?|tables?|tiers?|walls?|windows?))\b")
+# After "and", a transfer verb with bare goods also fits the plural noun
+# grammar. Require evidence for its object before preferring the verb;
+# "collecting societies" and "issuing authorities" can be coordinated subjects.
+_RANK_TRANSFER_OF_GOODS = re.compile(
+    rf"\s+(?:collecting|delivering|dispensing|distributing|handing|issuing|mailing|selling|serving)\s+"
+    rf"(?:{_RANK_ATTRIBUTE}\s+)?(?:badges|ballots|books|cards|certificates|documents|drinks|forms|"
+    r"leaflets|letters|meals|medals|parcels|passes|programs|programmes|rations|supplies|tickets|tokens)")
+_RANK_AWARD_ADVERBS = rf"(?:\s+(?:almost|quite|very|{_RANK_ADVERB})){{0,4}}\s+\Z"
+_RANK_FRONTED_TO = re.compile(_RANK_FRONTED_TO_SUBJECT + _RANK_AWARD_ADVERBS)
+# A fronted dative must name someone who can receive the rank. A possessive
+# determiner alone ("to their credit") supplies no evidence for that role.
+_RANK_FRONTED_HOLDER = (
+    rf"(?:{_RANK_OFFICE}|(?:superintendent|supervisor|candidate|trainee|trustee|appointee|"
+    r"nominee|employee|nephew|niece|sibling|[a-z]+(?:eer|ician))s?)")
+_RANK_FRONTED_PERSON = re.compile(
+    rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{_RANK_SPECIFIER}\s+"
+    rf"(?:{_RANK_ATTRIBUTE}\s+){{0,2}}{_RANK_FRONTED_HOLDER})")
+# In a fronted dative, modifiers belong to the head before its first
+# preposition. "The relief of the specialist" names a reaction. "The senior
+# specialist from the clinic" names a person. A personal relative ("who")
+# supplies independent evidence even for an unfamiliar occupation.
+_RANK_KIN = (r"(?:(?:great[- ]|grand|step|half[- ]){0,2}(?:mother|father|parent|son|daughter|sister|brother)"
+             r"(?:-in-law)?|cousin|aunt|uncle|husband|wife|spouse|grandchild)")
+_RANK_DATIVE_HEAD = rf"(?:{_RANK_FRONTED_HOLDER}|{_RANK_KIN}s?|corporals?|[a-z]+ists?)"
+_RANK_DATIVE_WORD = rf"(?!(?:of|who|that)\b){_RANK_HEAD}(?:[-‐‑][a-z]+)*"
+_RANK_AFFILIATION = r"(?:from|in|at|of)"
+_RANK_DATIVE_NOUN = (
+    rf"{_RANK_SPECIFIER}\s+(?:{_RANK_DATIVE_WORD}\s+){{0,3}}"
+    rf"(?:{_RANK_DATIVE_HEAD}(?:\s+{_RANK_AFFILIATION}\s+{_RANK_SPECIFIED_NOUN})?"
+    rf"|{_RANK_DATIVE_WORD}\s+who\s+(?:[\w’'-]+\s+){{0,6}}[\w’'-]+)")
+_RANK_DATIVE = rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{_RANK_DATIVE_NOUN})"
+_RANK_FRONTED_DATIVE = re.compile(
+    rf"(?:^|,)\s*(?i:to)\s+{_RANK_DATIVE}(?:\s+and\s+{_RANK_DATIVE})?,?\s+"
+    + _RANK_AWARD_SUBJECT + _RANK_AWARD_ADVERBS)
+# headed_dative_rank_bounded_splits: find the head before reading any
+# complement. "As" and the remaining prepositions end the modifiers, so "to
+# his credit as chief" is headed by "credit" and names no recipient. After a
+# personal head, a complement of up to six words stays with that person ("to
+# their chief as acting deputy", "to her pilot with the broken wrist").
+_RANK_DATIVE_LINK = (r"(?:as|of|among|amongst|amid|amidst|like|unlike|than|about|against|toward|towards|upon|"
+                     r"into|onto|within|between|behind|below|above|around|despite|beneath|besides|except|"
+                     r"via|per|since|throughout|underneath|alongside|opposite|regarding|concerning)")
+_RANK_QUALIFIER_WORD_LIMIT = 6
+_RANK_HEADED_WORD = rf"(?!(?:{_RANK_DATIVE_LINK}|whom|whose|which)\b){_RANK_DATIVE_WORD}"
+
+
+def _get_rank_qualifier_pattern(complement_word, relief_phrase=None):
+    words = rf"(?:\s+{complement_word}){{1,{_RANK_QUALIFIER_WORD_LIMIT}}}"
+    if relief_phrase:
+        # Give the direct complement of "relief" its own noun phrase budget.
+        words = rf"(?:(?:\s+{complement_word}){{0,5}}\s+relief{relief_phrase}|{words})"
+    return rf"\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION}){words}"
+
+
+def _compile_headed_dative(qualifier, *, capture_recipients=False):
+    modifiers = rf"{_RANK_SPECIFIER}\s+(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
+    head = rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{modifiers}{_RANK_DATIVE_HEAD})"
+    coordinator = r"\s+and\s+"
+    if capture_recipients:
+        head = f"({head})"
+        coordinator = f"({coordinator})"
+    relative = rf"{modifiers}{_RANK_HEADED_WORD}\s+who\s+(?:[\w’'-]+\s+){{0,6}}[\w’'-]+"
+    headed = rf"(?:{head}({qualifier})?|{relative})"
+    return re.compile(
+        rf"(?:^|,)\s*(?i:to)\s+{headed}(?:{coordinator}{headed})?,?\s+"
+        + _RANK_AWARD_SUBJECT + _RANK_AWARD_ADVERBS)
+
+
+_RANK_HEADED_DATIVE = _compile_headed_dative(_get_rank_qualifier_pattern(r"[\w’'-]+"))
+_RANK_COMPOUND_DATIVE = _compile_headed_dative(_get_rank_qualifier_pattern(r"[\w’'‐‑-]+"))
+_RANK_RELIEF_PHRASE = (
+    rf"\s+(?:in|of)\s+(?:{_RANK_DETERMINER}\s+)?(?:{_RANK_HEADED_WORD}\s+){{0,3}}{_RANK_HEADED_WORD}")
+_RANK_DIRECT_RELIEF_OBJECT = re.compile(
+    _RANK_RELIEF_PHRASE + rf"(?=\Z|\s+(?:and|{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b)")
+_RANK_RELIEF_QUALIFIER = re.compile(_get_rank_qualifier_pattern(r"[\w’'‐‑-]+", _RANK_RELIEF_PHRASE))
+_RANK_RELIEF_DATIVE = _compile_headed_dative(_RANK_RELIEF_QUALIFIER.pattern)
+# Keep the attachment plan's original reaction heads for saved receipts.
+_RANK_REACTION_HEAD = (
+    r"relief|joy|delight|surprise|dismay|horror|sorrow|regret|chagrin|disbelief|"
+    r"disgust|distress|amazement|astonishment|bewilderment|embarrassment|consternation|"
+    r"disappointment|satisfaction|amusement")
+_RANK_REACTION = re.compile(
+    rf"(?:my|your|his|her|its|our|their)\s+(?:[a-z]+\s+){{0,2}}(?:{_RANK_REACTION_HEAD})")
+# In "the captain of the unit’s dismay", the whole qualified person can own
+# the reaction. In "the pilot from the unit’s relief station", the possessed
+# head is "station". An apostrophe alone cannot decide the attachment.
+# Trace the possessor through nominal qualifiers. A relative clause or a
+# separate adjunct ("despite the crew’s dismay") owns its own object.
+_RANK_POSSESSOR_LINK = rf"(?:{_RANK_AFFILIATION}|as|with|by|near|beside|behind|among|between|under)"
+_RANK_POSSESSOR_WORD = (
+    rf"(?!(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION}|who|whom|whose|which|that|and|or)\b)[\w’'‐‑-]+")
+_RANK_OWNER_TERM = rf"(?:{_RANK_POSSESSOR_WORD}|{_RANK_POSSESSOR_LINK})"
+_RANK_OWNED_MODIFIERS = (
+    rf"\s+(?P<owner>{_RANK_POSSESSOR_WORD})(?:['’]s|(?<=s)['’])\s+"
+    rf"(?P<modifiers>(?:{_RANK_HEADED_WORD}\s+){{0,3}})")
+_RANK_OWNED_REACTION_HEAD = rf"(?:{_RANK_REACTION_HEAD}|shock|credit|shame|annoyance)"
+_RANK_ARTWORK_REACTIONS = frozenset(("pride", "excitement", "enthusiasm", "unease", "interest"))
+_RANK_POSSESSED_REACTION = re.compile(
+    rf"\s+{_RANK_POSSESSOR_LINK}(?:\s+{_RANK_OWNER_TERM}){{0,4}}{_RANK_OWNED_MODIFIERS}"
+    rf"(?P<head>{_RANK_OWNED_REACTION_HEAD})"
+    rf"(?=\Z|\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b)")
+# Read the first possessed head with a complement. In "the archive’s pride
+# at Delft’s relief", the later possessor belongs to the object of "at".
+_RANK_POSSESSED_COMPLEMENT = re.compile(
+    rf"\s+{_RANK_POSSESSOR_LINK}(?:\s+{_RANK_OWNER_TERM}){{0,4}}?{_RANK_OWNED_MODIFIERS}"
+    rf"(?P<head>{_RANK_HEADED_WORD})"
+    rf"(?:\s+(?P<link>{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b|\Z)")
+_RANK_ARTWORK_QUALIFIER_HEADS = HUMAN_ROLE_NOUNS | DEPICTION_OBJECT_NOUNS | frozenset(
+    ("staff", "guide", "display", "exhibit", "copy", "model", "replica", "photograph", "photo", "rubbing"))
+# Read the outer landmark before the dependent artwork. Both noun phrases
+# have their own bounded modifiers ("by the guild’s wooden fence around the relief in grey slate").
+_RANK_LOCATION = (r"(?:above|across|along|alongside|around|at|behind|below|beneath|beside|between|beyond|"
+                  r"by|inside|near|opposite|outside|over|past|through|under|within)")
+_RANK_OWNER = rf"{_RANK_POSSESSOR_WORD}(?:['’]s|(?<=s)['’])"
+
+
+def _get_located_artwork_pattern(landmark_head):
+    return (rf"\s+{_RANK_LOCATION}\s+(?:{_RANK_DETERMINER}\s+)?{_RANK_OWNER}\s+"
+            rf"(?:{_RANK_HEADED_WORD}\s+){{0,3}}{landmark_head}\s+(?:to|{_RANK_LOCATION})\s+"
+            rf"(?:(?:{_RANK_DETERMINER}|{_RANK_OWNER})\s+)?relief{_RANK_RELIEF_PHRASE}")
+
+
+_RANK_LOCATED_ARTWORK = re.compile(_get_located_artwork_pattern(rf"(?P<landmark>{_RANK_HEADED_WORD})"))
+_RANK_LANDMARK_HEADS = frozenset(
+    "aisle arch archway balustrade barrier bridge corridor doorway enclosure entrance fence footbridge gallery gate "
+    "gateway hall hallway ladder landing lane parapet passage passageway path pathway platform ramp rail railing road "
+    "stair staircase stairway step terrace trail tunnel vestibule walkway wall".split())
+_RANK_SOLE_RECIPIENT = r"the (?:sole|only) (?:award recipient|recipient of the award)"
+_RANK_DECLARED_PERSON = r"[\w’'‐‑-]+(?:[ \t]+[\w’'‐‑-]+){0,4}"
+_RANK_RECIPIENT_DECLARATION = re.compile(
+    rf"(?:\A|(?<=[.!?]))[ \t]*(?:{_RANK_SOLE_RECIPIENT} was (?P<value>{_RANK_DECLARED_PERSON})|"
+    rf"(?P<subject>{_RANK_DECLARED_PERSON}) was {_RANK_SOLE_RECIPIENT})\.\Z", re.I)
+_RANK_SEPARATE_DUTY = re.compile(
+    rf"(?<=\.)[ \t]+(?P<action>[a-zA-Z]+ing)\s+(?:the\s+)?(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
+    rf"(?P<object>{_RANK_HEADED_WORD})(?P<destination>\s+to\s+{_RANK_PERSON_NAME}) was a separate duty"
+    rf"(?: assigned to {_RANK_DECLARED_PERSON})?\.\Z")
+_RANK_SPATIAL_DATIVE = _compile_headed_dative(
+    rf"(?:{_RANK_RELIEF_QUALIFIER.pattern}|{_get_located_artwork_pattern(_RANK_HEADED_WORD)})", capture_recipients=True)
+_TIMED_SEATING_POLICIES = ("timed_placement", "temporal_head", "event_phrase")
+_RANK_DATIVE_BY_POLICY = {
+    "directional": _RANK_FRONTED_DATIVE,
+    "headed_dative": _RANK_HEADED_DATIVE,
+    "compound_dative": _RANK_COMPOUND_DATIVE,
+    "possessive_dative": _RANK_COMPOUND_DATIVE,
+    "sculptural_relief": _RANK_COMPOUND_DATIVE,
+    "relief_complement": _RANK_RELIEF_DATIVE,
+    "attached_artwork": _RANK_RELIEF_DATIVE,
+    "spatial_recipient": _RANK_SPATIAL_DATIVE,
+    "role_clause": _RANK_SPATIAL_DATIVE,
+    "placement": _RANK_SPATIAL_DATIVE,
+    "complete_placement": _RANK_SPATIAL_DATIVE,
+    "timed_placement": _RANK_SPATIAL_DATIVE,
+    "temporal_head": _RANK_SPATIAL_DATIVE,
+    "event_phrase": _RANK_SPATIAL_DATIVE,
+}
+_RANK_RELIEF_MATERIAL = frozenset(
+    "alabaster basalt brass bronze ceramic clay copper gold granite gypsum iron ivory jade limestone marble pewter plaster "
+    "porcelain sandstone slate silver stone terracotta terra-cotta wax wood wooden".split())
+_RANK_RELIEF_TECHNIQUE = re.compile(
+    r"(?:[a-z]+[-‐‑])?(?:carved|cast|chiseled|chiselled|embossed|engraved|etched|gilded|molded|moulded|sculpted|sculptured)|bas")
+# A collection can own a depiction of an animal. A shelter can instead
+# provide relief to one. Require both the collection and the pictured subject.
+_RANK_COLLECTION = frozenset("archive collection gallery museum studio".split())
+_RANK_PICTURED_FIGURE = frozenset("bird dove dragon eagle falcon griffin hawk horse lion stag".split())
+_RANK_TO_EXTENT = re.compile(r"\s+to the (?:north|south|east|west|end)\b")
+# Compass points compose ("southwest", "north-northeast"). A bearing
+# may have a reference point ("to her left", "to the west of the clinic").
+_RANK_COMPASS = r"(?:(?:north|south)(?:[-‐‑ ]?(?:east|west))?|east|west)"
+_RANK_BEARING = rf"(?:{_RANK_COMPASS}(?:[-‐‑](?:north|south)(?:east|west))?|left|right)"
+_RANK_BEARING_MODIFIER = (rf"(?!(?:{_RANK_DATIVE_HEAD})\b)(?:{_RANK_ATTRIBUTE}|[a-z]+(?:er|est)"
+                          r"|far|immediate|extreme|due)")
+_RANK_DIRECTION = re.compile(
+    rf"\s+to\s+(?:the|my|your|his|her|its|our|their)\s+"
+    rf"(?:(?:very|quite|more|most|{_RANK_CLAUSE_ADVERB})\s+)?(?:{_RANK_BEARING_MODIFIER}\s+)?"
+    rf"(?:{_RANK_BEARING}(?:\s+and\s+(?:the\s+)?{_RANK_BEARING})?|end)\b"
+    rf"(?:\s+of\s+(?:{_RANK_SPECIFIED_NOUN}|{_RANK_PERSON_NAME}|{_RANK_PERSONAL_OBJECT}\b|{_RANK_NOMINAL}))?")
+_RANK_TO_NAME = re.compile(rf"\s+to\s+{_RANK_PERSON_NAME}")
+_RANK_TO_NOMINAL = re.compile(rf"{_RANK_TO_RECIPIENT.pattern}|{_RANK_TO_NAME.pattern}")
+# Consume a purpose or directive as a unit ("to brief the recruits"). The
+# noun after the infinitive belongs to the action, not to the left award.
+_RANK_ATTACHED_ADJUNCT = re.compile(
+    rf"\s+to\s+{_RANK_HEAD}\s+{_RANK_SPECIFIED_NOUN}|{_RANK_TO_NOMINAL.pattern}|{_RANK_PHRASE_ADJUNCT.pattern}")
+
+
+_DIRECTIONAL_POLICIES = tuple(_RANK_DATIVE_BY_POLICY)
+_ATTACHMENT_POLICIES = ("attachment", "fronted_person", *_DIRECTIONAL_POLICIES)
+
+
+def is_scene_quote_policy(rank_boundary_policy):
+    """Select the quote grammar used when this rank policy issued its layout."""
+    return rank_boundary_policy in ("fronted_person", *_DIRECTIONAL_POLICIES)
+
+
+def _has_possessed_rank_reaction(qualifier, policy):
+    reaction = _RANK_POSSESSED_REACTION.match(qualifier)
+    if not reaction:
+        return False
+    if policy == "possessive_dative" or reaction["head"] != "relief":
+        return True
+    # Read the possessed noun, excluding the possessor ("the bronze foundry’s
+    # profound relief"). A medium can also follow the head ("relief in clay").
+    if any(word in _RANK_RELIEF_MATERIAL or _RANK_RELIEF_TECHNIQUE.fullmatch(word)
+           for word in reaction["modifiers"].split()):
+        return False
+    suffix = qualifier[reaction.end():]
+    if policy == "sculptural_relief":
+        medium = suffix.split()
+        return not (len(medium) == 2 and medium[0] in ("in", "of") and medium[1] in _RANK_RELIEF_MATERIAL)
+    phrase = _RANK_DIRECT_RELIEF_OBJECT.match(suffix)
+    if not phrase:
+        return True
+    link, *modifiers, head = phrase[0].split()
+    if head in _RANK_RELIEF_MATERIAL:
+        # "In finding gold" describes an action. Gold is its object.
+        appearance = ("gleaming", "glinting", "glittering", "shimmering", "sparkling")
+        return any(word.endswith("ing") and word not in appearance for word in modifiers)
+    if link != "of":
+        return True
+    if head in ("motif", "emblem", "scene", "portrait") or "stylized" in modifiers or "stylised" in modifiers:
+        return False
+    # A heraldic figure supplies depiction evidence even without a collection.
+    return not (head in _RANK_PICTURED_FIGURE
+                and (reaction["owner"] in _RANK_COLLECTION or "heraldic" in modifiers)
+                and all(word in ("a", "an", "the", "heraldic", "winged", "rampant") for word in modifiers))
+
+
+def _is_supported_rank_qualifier(qualifier, policy):
+    if policy not in ("possessive_dative", "sculptural_relief", "relief_complement", "attached_artwork"):
+        return True
+    if policy == "attached_artwork":
+        owned = _RANK_POSSESSED_COMPLEMENT.match(qualifier)
+        if owned:
+            head = owned["head"]
+            if head in _RANK_ARTWORK_REACTIONS:
+                return False
+            # The expanded matcher grants extra words only for "relief in/of …".
+            # Charge them to the possessed head. A work mentioned inside a
+            # different noun's complement cannot by itself establish a recipient.
+            # A separate location or a personal/exhibit head licenses that
+            # nested qualifier independently ("the archive’s aide at the relief").
+            if (len(qualifier.split()) > 1 + _RANK_QUALIFIER_WORD_LIMIT and head != "relief"
+                    and owned["link"] not in ("beside", "near", "behind", "under", "alongside", "opposite")
+                    and not re.fullmatch(_RANK_DATIVE_HEAD, head)
+                    and get_canonical_noun_head(head, _RANK_ARTWORK_QUALIFIER_HEADS) is None):
+                return False
+    return not _has_possessed_rank_reaction(qualifier, policy)
+
+
+def _get_declared_rank_recipient(text, clause_start, participle, noun):
+    # Look back at most two sentences within a fixed window. Cross an
+    # intervening duty statement only if it describes the right-hand action,
+    # its object and its destination independently of the award.
+    start = max(0, clause_start - 256)
+    duty = _RANK_SEPARATE_DUTY.search(text, start, clause_start)
+    if duty:
+        destination = _RANK_TO_NAME.match(text, noun.end())
+        if (duty["action"].casefold() != participle or duty["object"] != noun[0].split()[-1]
+                or not destination or not _RANK_CLAUSE_STOP.match(text, destination.end())
+                or duty["destination"].split() != destination[0].split()):
+            return None
+        clause_start = duty.start()
+    declaration = _RANK_RECIPIENT_DECLARATION.search(text, start, clause_start)
+    if declaration:
+        return (declaration["subject"] or declaration["value"]).casefold().split()
+    return None
+
+
+def _has_fronted_rank_recipient(fronted, policy, text, clause_start, participle, noun):
+    if policy not in ("spatial_recipient", "role_clause", "placement", "complete_placement",
+                      *_TIMED_SEATING_POLICIES):
+        return all(_is_supported_rank_qualifier(q, policy) for q in fronted.groups() if q)
+    first, first_qualifier, coordinator, second, second_qualifier = fronted.groups()
+    for person, qualifier in ((first, first_qualifier), (second, second_qualifier)):
+        if not qualifier or (_RANK_RELIEF_QUALIFIER.fullmatch(qualifier)
+                             and _is_supported_rank_qualifier(qualifier, "attached_artwork")):
+            continue
+        located = _RANK_LOCATED_ARTWORK.fullmatch(qualifier)
+        if not located:
+            return False
+        landmark = located["landmark"]
+        if landmark in _RANK_ARTWORK_REACTIONS or re.fullmatch(_RANK_OWNED_REACTION_HEAD, landmark):
+            return False
+        if (get_canonical_noun_head(landmark, _RANK_LANDMARK_HEADS)
+                and not _RANK_ROLE_PARTICIPLE.fullmatch(participle)):
+            continue
+        # A bare role ("visiting officers") or an unfamiliar landmark leaves
+        # two attachments. Accept a complete declaration naming this person
+        # in the source. A sole recipient cannot license a pair.
+        if coordinator or fronted.start() > 256 or re.search(r"""[!?;:\n"”»’]""", fronted.string[:fronted.start()]):
+            return False
+        if person.casefold().split() != _get_declared_rank_recipient(text, clause_start, participle, noun):
+            return False
+    return True
+
+
+def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start, participle):
+    """Which postposed nominal, if any, could complete the left-hand award?"""
+    if (policy not in ("recipient", "goal", *_ATTACHMENT_POLICIES) or not conferral or not conferral["transfer"]
+            or conferral["recipient"] or _RANK_SPECIFIED_OBJECT.match(text, end)
+            or _RANK_PASSIVE.search(text, clause_start, conferral.start())):
+        return None
+    role = _RANK_ROLE_PARTICIPLE.fullmatch(participle)
+    if policy in _ATTACHMENT_POLICIES:
+        prefix = text[clause_start:conferral.start()]
+        dative = _RANK_DATIVE_BY_POLICY.get(policy)
+        fronted = dative.search(prefix) if dative is not None else None
+        if fronted and _has_fronted_rank_recipient(fronted, policy, text, clause_start, participle, noun):
+            return None
+        if role:
+            target = _RANK_TO_NOMINAL
+        elif participle in _RANK_INSTRUCTION and re.fullmatch(_RANK_PERSON, noun[0].strip()):
+            target = _RANK_TO_PERSON
+        else:
+            # "Returning aides to Ada" has two possible recipients. Keep
+            # the issued attachment reading where neither predicate decides.
+            target = _RANK_TO_NAME
+            policy = "attachment"
+        front = _RANK_FRONTED_TO.search(prefix)
+        if front:
+            recipient = front["recipient"]
+            if policy in ("fronted_person", *_DIRECTIONAL_POLICIES):
+                if _RANK_FRONTED_PERSON.fullmatch(recipient):
+                    return None
+            elif not _RANK_REACTION.fullmatch(recipient):
+                return None
+        return target
+    if _RANK_FRONTED_RECIPIENT.match(text, clause_start, conferral.start()):
+        return None
+    if policy == "recipient":
+        return _RANK_TO_RECIPIENT
+    if _RANK_FRONTED_RECIPIENT_AFTER_ADJUNCT.search(text[clause_start:conferral.start()]):
+        return None
+    return _RANK_TO_RECIPIENT if role else None
+
+
+def _match_rank_seating_adjunct(text, start, *, pattern, cue):
+    if _RANK_TIME_START.match(text, start):
+        return cue.match(text, start) or _RANK_SEATING_PLACEMENT.match(text, start)
+    return pattern.match(text, start)
+
+
+def _get_rank_phrase_before_time(text, phrase, match_adjunct):
+    # A compound ("bed spring") can end just before "next scheduled practice".
+    # Check only within the matched phrase. Keep a location that already has
+    # a valid continuation, such as "at the table next" followed by "to us".
+    for cue in _RANK_TIME_START.finditer(text, phrase.start() + 1, phrase.end()):
+        time = match_adjunct(text, cue.start())
+        if time and time.end() > phrase.end() and not match_adjunct(text, phrase.end()):
+            location = phrase.re.fullmatch(text, phrase.start(), cue.start())
+            if location:
+                return location
+    return phrase
+
+
+# These participles can describe a location. A by-phrase naming a person
+# distinguishes "last inspected by the caretaker" from "last inspected the hall".
+_RANK_PLACE_PREPOSITION = re.compile(rf"\s+(?:{_RANK_LOCATION}|in|on|next to)\b")
+_RANK_PLACE_PASSIVE = re.compile(
+    r"\s+(?:last|next)\s+(?:booked|cleaned|closed|constructed|decorated|inspected|locked|maintained|"
+    r"occupied|(?:re)?(?:built|designed|opened|painted|sealed)|renovated|repaired|reserved|restored|"
+    r"swept|unlocked|used)\s+by\b")
+_RANK_BY_PRONOUN = re.compile(rf"\s+{_RANK_PERSONAL_OBJECT}\b")
+_RANK_AGENT_NAME = re.compile(rf"\s+{_RANK_PERSON_NAME}\b")
+_RANK_ROLE_ATTRIBUTE = (
+    rf"(?:(?!{_RANK_TIME_SPECIFIER}\b|{_RANK_FINITE_PAST}){_RANK_ATTRIBUTE}|chief|day|experienced|"
+    r"head|junior|night|retired|senior)")
+_RANK_BY_ROLE = re.compile(
+    rf"\s+(?:{_RANK_SPECIFIER}\s+)?(?:{_RANK_OWNER}\s+)?(?:{_RANK_ROLE_ATTRIBUTE}\s+){{0,2}}"
+    rf"(?P<head>{_RANK_HEADED_WORD})", re.I)
+
+
+def _get_rank_place_modifier_end(text, phrase):
+    end = phrase.end()
+    if not _RANK_PLACE_PREPOSITION.match(text, phrase.start(), end):
+        return end
+    # Some compound location matches already include "last" as a noun.
+    start = end
+    for cue in _RANK_TIME_START.finditer(text, phrase.start() + 1, end):
+        if cue.end() == end and phrase.re.fullmatch(text, phrase.start(), cue.start()):
+            start = cue.start()
+    passive = _RANK_PLACE_PASSIVE.match(text, start)
+    if passive:
+        role = _RANK_BY_ROLE.match(text, passive.end())
+        if role and (get_canonical_noun_head(role["head"], HUMAN_ROLE_NOUNS)
+                     or re.fullmatch(_RANK_PERSON_HEAD, role["head"], re.I)):
+            # A role can license its name ("Inspector Vale"). Capitalization
+            # alone also occurs in deadlines such as "closed by Memorial Day".
+            name = _RANK_AGENT_NAME.match(text, role.end())
+            return name.end() if name else role.end()
+        pronoun = _RANK_BY_PRONOUN.match(text, passive.end())
+        if pronoun:
+            return pronoun.end()
+    return end
+
+
+def _has_grounded_rank_progressive(text, end, rank_start, policy):
+    """Consume the object and its dependents before deciding who owns a predicate."""
+    clause_start = text.rfind(".", 0, rank_start) + 1
+    use_phrase_grammar = policy in ("conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
+    conferral = None
+    if _RANK_OF.search(text, clause_start, rank_start):
+        if use_phrase_grammar:
+            conferral = _CONFERRED_RANK_OF.search(text, clause_start, rank_start)
+        use_phrase_grammar = conferral is not None
+        # "Confirmed the rank of" supports the older bare-object reading, but
+        # can also introduce a name. Never expand that reading in this frame.
+        if not conferral and (not _VERIFIED_RANK_OF.search(text, clause_start, rank_start)
+                              or not _has_sealed_rank_plural_object(text, end)):
+            return False
+    member = _RANK_MEMBER if use_phrase_grammar else _RANK_MODIFIED_PLURAL
+    phrase_adjunct = _RANK_PHRASE_ADJUNCT if use_phrase_grammar else _RANK_CLAUSE_ADJUNCT
+    verb_object = _RANK_VERB_OBJECT if use_phrase_grammar else _RANK_COORDINATE_OBJECT
+    participle = text[max(0, end - 64):end].split()[-1].casefold()
+    seating = (participle == "sitting" and policy in
+               ("placement", "complete_placement", *_TIMED_SEATING_POLICIES))
+    particle = _RANK_SEATING_PARTICLE.match(text, end) if seating else None
+    noun = member.match(text, particle.end() if particle else end)
+    needs_placement = False
+    complement = None
+    bare_role = (policy in ("role_clause", "placement", "complete_placement", *_TIMED_SEATING_POLICIES)
+                 and (participle in _RANK_OBLIQUE_ROLE or participle == "surviving"))
+    if bare_role:
+        # A manner adjunct, an explicit role complement, or a state after
+        # "remain" can ground the progressive without a direct object.
+        complement = _RANK_MANNER.match(text, end) or _RANK_AS_ROLE.match(text, end)
+        if not complement and not noun and participle == "remaining":
+            complement = _RANK_PREDICATIVE_STATE.match(text, end)
+    if complement:
+        noun = complement
+        recipient = None
+    elif noun:
+        # Evaluate the possible object independently of any award witness.
+        # A bare human role cannot be the object of "presiding" or "remaining".
+        # Even a transitive reading of "surviving rivals" cannot take a recipient.
+        bare_role = bare_role and not _RANK_SPECIFIED_OBJECT.match(text, end)
+        if bare_role and participle in _RANK_OBLIQUE_ROLE:
+            head = noun[0].split()[-1]
+            if re.fullmatch(_RANK_PERSON_HEAD, head) or get_canonical_noun_head(head, HUMAN_ROLE_NOUNS):
+                if not seating:
+                    return False
+                needs_placement = particle is None
+        recipient = _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start, participle)
+        if bare_role and recipient is None:
+            recipient = _RANK_TO_PERSON
+    else:
+        return False
+    if policy in _ATTACHMENT_POLICIES and use_phrase_grammar:
+        phrase_adjunct = _RANK_ATTACHED_ADJUNCT
+    # A bare role can own the finite verb in "councillors at the table last
+    # voted at noon". Require an overt object marker before reattaching time.
+    timed_seating = (seating and policy in _TIMED_SEATING_POLICIES
+                    and (particle is not None or _RANK_SPECIFIED_OBJECT.match(text, end) is not None))
+    match_adjunct = phrase_adjunct.match
+    if timed_seating and policy != "timed_placement":
+        cue = _RANK_EVENT_CUE_ADJUNCT if policy == "event_phrase" else _RANK_SEATING_CUE_ADJUNCT
+        match_adjunct = partial(_match_rank_seating_adjunct, pattern=phrase_adjunct, cue=cue)
+    place_modifier = timed_seating and policy == "event_phrase"
+    has_transfer_recipient = False
+    end = noun.end()
+    while True:
+        # Check placement at the object boundary. A place inside a later
+        # purpose adjunct ("for the briefing on the benches") belongs to it.
+        if seating:
+            placement = _RANK_SEATING_PARTICLE.match(text, end) or _RANK_SEATING_PLACEMENT.match(text, end)
+            if placement and policy != "placement" and not needs_placement:
+                adjunct = match_adjunct(text, end)
+                if adjunct and adjunct.end() > placement.end():
+                    placement = None  # Let the adjunct loop consume the full compound.
+                elif timed_seating:
+                    placement = _get_rank_phrase_before_time(text, placement, match_adjunct)
+            if placement:
+                needs_placement = False
+                end = _get_rank_place_modifier_end(text, placement) if place_modifier else placement.end()
+        object_end = end
+        while True:
+            adjunct = match_adjunct(text, end)
+            if policy in _DIRECTIONAL_POLICIES and use_phrase_grammar:
+                direction = _RANK_DIRECTION.match(text, end)
+                # A bearing cannot consume just the modifier of a longer
+                # nominal ("the north wing" or "the west coast recruits").
+                if direction and (not adjunct or direction.end() >= adjunct.end()):
+                    end = direction.end()
+                    continue
+            if not adjunct:
+                break
+            if seating and timed_seating:
+                adjunct = _get_rank_phrase_before_time(text, adjunct, match_adjunct)
+            if needs_placement and adjunct[0].split()[0] in ("for", "to", "without"):
+                # A coordinated gerund can belong to this purpose phrase.
+                return False
+            if recipient and recipient.fullmatch(text, end, adjunct.end()):
+                if policy not in _ATTACHMENT_POLICIES or not _RANK_TO_EXTENT.fullmatch(text, end, adjunct.end()):
+                    has_transfer_recipient = True
+            end = _get_rank_place_modifier_end(text, adjunct) if place_modifier else adjunct.end()
+        coord = _RANK_COORDINATOR.match(text, end)
+        if not coord:
+            return not needs_placement and not has_transfer_recipient and bool(
+                _RANK_CLAUSE_STOP.match(text, end) or _RANK_FINAL_SUBCLAUSE.match(text, end))
+
+        # Try noun coordination first. In "and retired officers had arrived",
+        # the officers are part of the subject and "had" remains unconsumed.
+        verb = _RANK_COORDINATE_VERB.match(text, coord.end())
+        noun = member.match(text, coord.end())
+        if recipient and verb and verb[0].endswith("ing") and not (has_transfer_recipient and noun):
+            # A second progressive can own a destination. After an already
+            # attached recipient, a coordinated nominal can still name another.
+            recipient = None
+            has_transfer_recipient = False
+        if noun and not (needs_placement and _RANK_TRANSFER_OF_GOODS.fullmatch(noun[0])):
+            if needs_placement and end != object_end:
+                return False
+            end = noun.end()
+            continue
+        if not verb:
+            return False
+        recipient = None
+        obj = verb_object.match(text, verb.end())
+        seating = False
+        place_modifier = False
+        match_adjunct = phrase_adjunct.match
+        if needs_placement:
+            # A coordinated progressive with its own object supplies the
+            # verbal reading. A second role noun left it open above.
+            if not verb[0].endswith("ing") or not obj:
+                return False
+            needs_placement = False
+        end = obj.end() if obj else verb.end()
+
+
+def _has_sealed_rank_plural_object(text, end):
+    plural = _RANK_PLURAL_OBJECT.match(text, end)
+    if not plural:
+        return False
+    end = plural.end()
+    while adjunct := _RANK_ADJUNCT.match(text, end):
+        end = adjunct.end()
+    return _RANK_OBJECT_END.match(text, end) is not None
+
+
+def _has_rank_progressive_complement(text, end, policy, rank_start):
+    if _RANK_PROGRESSIVE_COMPLEMENT.match(text, end):
+        return True
+    if policy == "rank_name":
+        return _RANK_PLURAL_OBJECT_V1.match(text, end) is not None
+    if policy == "progressive":
+        return _has_sealed_rank_plural_object(text, end)
+    return _has_grounded_rank_progressive(text, end, rank_start, policy)
+
+
+def _get_sentence_starter(text, end):
+    match = _NEXT_WORD.match(text, end)
+    return match if match and match[1] in _SENTENCE_STARTERS else None
+
+
 def _is_confident_tts_sentence_start(text, dot_index, end,
                                      accept_terminal_abbreviations=True):
     """True when an ambiguous abbreviation reliably ends a TTS sentence (#2465).
@@ -257,8 +1088,7 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
                 and _follows_clock_value(text, start)))
         if not terminal:
             return False
-    match = re.match(r"\s+([A-Za-z]+)\b", text[end:])
-    return bool(match) and match.group(1) in _SENTENCE_STARTERS
+    return _get_sentence_starter(text, end) is not None
 
 
 def _has_preceding_token(text, start):
@@ -294,11 +1124,17 @@ def _is_terminal_acronym(text, dot_index, end):
         start -= 1
     if not re.fullmatch(r"(?:[A-Z]\.){2,}", text[start + 1:dot_index + 1]):
         return False
-    match = re.match(r"\s+([A-Za-z]+)\b", text[end:])
-    return bool(match) and match.group(1) in _SENTENCE_STARTERS
+    return _get_sentence_starter(text, end) is not None
 
 
-def _is_abbreviation(text, dot_index):
+RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
+
+
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="event_phrase"):
+    return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
+
+
+def _is_abbreviation(text, dot_index, additional_abbreviations, rank_boundary_policy):
     start = dot_index - 1
     while start >= 0 and (text[start].isalnum() or text[start] in ".-"):
         start -= 1
@@ -307,6 +1143,42 @@ def _is_abbreviation(text, dot_index):
     if not word:
         return False
     if word in _ABBREVIATIONS:
+        return True
+    if word in additional_abbreviations:
+        if rank_boundary_policy is not None:
+            if dot_index + 1 < len(text) and text[dot_index + 1] in "!?":
+                return False
+            starter = _get_sentence_starter(text, dot_index + 1)
+            if starter:
+                # A compound surname such as He-Chen is not a starter.
+                adjacent = starter.end()
+                separate = adjacent == len(text) or text[adjacent].isspace()
+                contraction = (rank_boundary_policy != "legacy" and starter[1] in _RANK_PRONOUNS
+                               and _RANK_PRONOUN_CONTRACTION.match(text, adjacent))
+                name_rule = rank_boundary_policy in RANK_NAME_POLICIES
+                clause_rule = name_rule or rank_boundary_policy in ("clause", "clause_v1")
+                if clause_rule and starter[1] in _RANK_PRONOUNS:
+                    if rank_boundary_policy == "clause_v1":
+                        separate = _RANK_PREDICATE_V1.match(text, adjacent) is not None
+                    else:
+                        predicate = _RANK_PREDICATE.match(text, adjacent)
+                        separate = predicate is not None
+                        is_clause = _RANK_IS_CONTRACTION.match(text, adjacent)
+                        if name_rule:
+                            if separate and predicate[0].split()[-1] == "as":
+                                separate = False
+                            if is_clause and is_clause[0].endswith("ing"):
+                                is_clause = _has_rank_progressive_complement(
+                                    text, is_clause.end(), rank_boundary_policy, start + 1)
+                        contraction = contraction or is_clause
+                if separate or contraction:
+                    complement = _RANK_COMPLEMENTS["appointment" if clause_rule
+                                                   else rank_boundary_policy]
+                    clause_start = text.rfind(".", 0, start + 1) + 1
+                    if (complement.search(text, clause_start, start + 1)
+                            or (name_rule
+                                and _PLURAL_RANK_APPOINTMENT.search(text, clause_start, start + 1))):
+                        return False
         return True
     if re.fullmatch(r"(?:[A-Za-z]\.)+[A-Za-z]", raw):
         return True
