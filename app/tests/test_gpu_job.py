@@ -1263,15 +1263,15 @@ class VramGateTest(unittest.TestCase):
         # "Cannot tell" is not "no memory" - the same third answer tree_state
         # gives for a non-repo. A missing tool must never block the card.
         #
-        # Shadowing rocm-smi with a failing stub, NOT emptying PATH: an empty
-        # PATH also hides bash and the test then measures its own broken
-        # fixture rather than the gate.
+        # Shadow both memory providers so a runner with either tool installed
+        # still exercises the unreadable-memory path. Keep bash on PATH.
         shadow = os.path.join(self.tmp.name, "bin")
         os.makedirs(shadow, exist_ok=True)
-        stub = os.path.join(shadow, "rocm-smi")
-        with open(stub, "w") as handle:
-            handle.write("#!/bin/sh\nexit 1\n")
-        os.chmod(stub, 0o755)
+        for provider in ("rocm-smi", "nvidia-smi"):
+            stub = os.path.join(shadow, provider)
+            with open(stub, "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\nexit 1\n")
+            os.chmod(stub, 0o755)
         result = self._run(PATH=shadow + os.pathsep + os.environ["PATH"],
                            REQUIRE_VRAM_GB="4096")
         self.assertEqual(0, result.returncode,
