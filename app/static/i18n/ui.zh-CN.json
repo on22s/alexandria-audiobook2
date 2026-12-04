@@ -5257,6 +5257,7 @@
   "voice.card.builtin-style-aria": "{name} 的内置 LoRA 声音风格",
   "voice.card.clone-delete-aria": "删除 {name} 上传的参考声音",
   "voice.card.clone-delete-title": "删除上传的声音",
+  "voice.card.clone-delivery-note": "克隆声音会忽略每行的演绎指令。",
   "voice.card.clone-designed-group": "设计的声音",
   "voice.card.clone-empty": "-- 选择声音或手动输入路径 --",
   "voice.card.clone-manual": "自定义路径…",
