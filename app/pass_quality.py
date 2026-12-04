@@ -8719,12 +8719,6 @@ def _evaluate_single_clause_quote_source(work, full_context, *, allow_elliptic_o
     return None
 
 
-def _single_clause_has_explicit_media_source(work, full_context):
-    """Evaluate a single governing clause (no fronted/trailing subordinate clauses)."""
-    res = _evaluate_single_clause_quote_source(work, full_context)
-    return bool(res and res["kind"] in {"media", "unresolved"})
-
-
 def _is_bare_coordinated_source_np(head_part, tail_part):
     """True when `and <tail_part>` coordinates a second source NP inside `comes from X and Y`."""
     if not (_MEDIA_ORIGIN_RE.search(head_part) or _MEDIA_SURFACE_RE.search(head_part)):
@@ -11296,12 +11290,6 @@ def _match_displayed_object(text):
             "protected": protected,
         }
     return None
-
-
-def get_displayed_object_regions(text):
-    """Return the canonical speech and attribution regions when verified."""
-    info = _match_displayed_object(text)
-    return info["regions"] if info else []
 
 
 def _matches_region_partition(regions, entries, *, protected_report=()):

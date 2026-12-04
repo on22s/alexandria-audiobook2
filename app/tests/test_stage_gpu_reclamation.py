@@ -14,7 +14,7 @@ import tempfile
 import time
 import unittest
 
-from tests.test_gpu_job import REPO, copy_gpu_owner, isolated_env
+from tests.test_gpu_job import DEVICE_SELECTORS, REPO, copy_gpu_owner, isolated_env
 from tests.test_support import requires_linux_queue_tools
 
 
@@ -57,6 +57,11 @@ while os.environ.get('FIXTURE_BLOCK') == '1' and not (r/'release').exists(): tim
             PATH=str(provider) + os.pathsep + os.environ['PATH'],
             GPU_NOTIFY='0', FIXTURE_ROOT=str(self.root), FIXTURE_WRAPPER=str(self.wrapper),
             REQUIRE_VRAM_GB='4')
+        # The fake rocm-smi describes one unselected card with no UUID, so an
+        # inherited selector (a CPU-only runner's -1 mask) is one the real gate
+        # correctly cannot map, and every admission failed rc=7 (#2570).
+        for key in DEVICE_SELECTORS:
+            self.env.pop(key, None)
         self.program = '''set -uo pipefail
 source "$1"
 STAGE_LOG_DIR="$2/logs"

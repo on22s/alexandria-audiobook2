@@ -219,11 +219,6 @@ def _is_zipfile_frame(tb: types.TracebackType) -> bool:
     return _resolved_path(tb.tb_frame.f_code.co_filename) == _ZIPFILE_PATH
 
 
-def _is_ebooklib_epub_frame(tb: types.TracebackType) -> bool:
-    parts = Path(tb.tb_frame.f_code.co_filename).parts
-    return len(parts) >= 2 and parts[-2] == "ebooklib" and parts[-1] == "epub.py"
-
-
 def is_expected_zip_runtime_error(exc: RuntimeError) -> bool:
     """Return whether a RuntimeError is stdlib zipfile's encrypted/compression refusal."""
     msg = str(exc).lower()

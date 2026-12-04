@@ -1132,7 +1132,7 @@ def _resolve_navigation_target_and_record_ambiguity(
 
 
 def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
-                           spine_index_by_key=None):
+                           spine_index_by_key=None, read_member=None):
     if resolver is None:
         resolver = EpubResourceResolver(
             zf.namelist(),
@@ -1158,7 +1158,8 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
                 context='navigation_document', href=declared_nav, member=nav_member)
         try:
             # archive admitted by validate_epub_archive.
-            root = parse_epub_xml(zf.read(nav_member), nav_member)
+            raw = (read_member or zf.read)(nav_member)
+            root = parse_epub_xml(raw, nav_member)
         except (EpubMarkupRefusal, KeyError, ET.ParseError,
                 EpubXmlEncodingError):
             # Navigation is advisory, in the spine or out of it (#2461's rule;
@@ -1386,6 +1387,54 @@ def get_epub_xhtml_text(data: bytes, *, resource=None) -> str:
     diagnostic identifies the one member that must be fixed.
     """
     return decode_epub_markup(data, resource=resource)
+
+
+def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids):
+    """Extract a spine resource and retain the positions used for TOC insertions."""
+    # text/html RCDATA (<title>, <textarea>) keeps literal markup as
+    # text; XHTML stays on the strict XML path with element semantics.
+    extractor = _HTMLTextExtractor(
+        anchor_ids,
+        html_rcdata=media_type != 'application/xhtml+xml')
+    xml_stats = {'hidden_elements': 0, 'first_hidden_location': None, 'hidden_anchors': set()}
+    html_content = get_epub_xhtml_text(html_bytes, resource=href)
+    # XHTML resources are XML: omit true ignored subtrees via
+    # the strict XML path (a malformed XHTML resource with a
+    # skip-tag opening rejects actionably, exactly as before this
+    # feature). Hidden omission is gated by the one shared
+    # predicate (Rule 15): well-formed application/xhtml+xml.
+    # The probe below uses the extraction pass's own Expat
+    # configuration (DefaultHandler, no entity expansion), so
+    # extraction and load_epub agree on "well-formed". Only a
+    # document the predicate accepts may let a hidden attribute
+    # engage the strict pass; a malformed one keeps origin/main's
+    # gate exactly (skip-tag openings only), so its output or
+    # refusal is byte-identical to origin/main and a hidden-only
+    # document is narrated, never newly refused. Every other HTML
+    # media type keeps the legacy tolerant extractor and is
+    # byte-identical to origin/main as well: hidden content there
+    # is narrated (a documented leak), never omitted.
+    # Rebind so the original string is released before the
+    # HTML parser accumulates its parts; html_bytes (used for
+    # report hashes) is unchanged by this.
+    apply_hidden = False
+    if media_type == 'application/xhtml+xml':
+        if _HIDDEN_MARKUP_HINT in html_content:
+            apply_hidden = html_hidden_handling_applies(
+                media_type,
+                xml_well_formed=is_well_formed_xml(html_content))
+        html_content = _omit_xml_ignored_subtrees(
+            html_content, anchor_ids=anchor_ids, stats=xml_stats,
+            omit_hidden=apply_hidden)
+    extractor.feed(html_content)
+    # The text accessor validates skipped-element balance.
+    # close() is deliberately not called here: it would flush
+    # incomplete EOF markup (and decode buffered skipped
+    # content) into extraction, changing feed-only semantics.
+    # Ruby is the one collector that must still emit at EOF.
+    extractor.flush_unclosed_ruby()
+    text, positions = extractor.get_text_with_anchor_positions()
+    return text, positions, extractor.anchor_counts, xml_stats
 
 
 def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, include_report=False,
@@ -1618,54 +1667,9 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             html_bytes = zf.read(href)
             targets = toc_by_path.get(href, [])
             anchor_ids = {fragment for fragment, _ in targets if fragment}
-            # text/html RCDATA (<title>, <textarea>) keeps literal markup as
-            # text; XHTML stays on the strict XML path with element semantics.
-            extractor = _HTMLTextExtractor(
-                anchor_ids,
-                html_rcdata=media_type != 'application/xhtml+xml')
-            xml_stats = {'hidden_elements': 0, 'first_hidden_location': None, 'hidden_anchors': set()}
             try:
-                # Decode inside this wrapper: #2368's strict-fallback refusal
-                # must name the spine index and resource like every other
-                # malformed-resource refusal, not escape as a bare ValueError
-                # before the documented message is built.
-                html_content = get_epub_xhtml_text(html_bytes, resource=href)
-                # XHTML resources are XML: omit true ignored subtrees via
-                # the strict XML path (a malformed XHTML resource with a
-                # skip-tag opening rejects actionably, exactly as before this
-                # feature). Hidden omission is gated by the one shared
-                # predicate (Rule 15): well-formed application/xhtml+xml.
-                # The probe below uses the extraction pass's own Expat
-                # configuration (DefaultHandler, no entity expansion), so
-                # extraction and load_epub agree on "well-formed". Only a
-                # document the predicate accepts may let a hidden attribute
-                # engage the strict pass; a malformed one keeps origin/main's
-                # gate exactly (skip-tag openings only), so its output or
-                # refusal is byte-identical to origin/main and a hidden-only
-                # document is narrated, never newly refused. Every other HTML
-                # media type keeps the legacy tolerant extractor and is
-                # byte-identical to origin/main as well: hidden content there
-                # is narrated (a documented leak), never omitted.
-                # Rebind so the original string is released before the
-                # HTML parser accumulates its parts; html_bytes (used for
-                # report hashes) is unchanged by this.
-                apply_hidden = False
-                if media_type == 'application/xhtml+xml':
-                    if _HIDDEN_MARKUP_HINT in html_content:
-                        apply_hidden = html_hidden_handling_applies(
-                            media_type,
-                            xml_well_formed=is_well_formed_xml(html_content))
-                    html_content = _omit_xml_ignored_subtrees(
-                        html_content, anchor_ids=anchor_ids, stats=xml_stats,
-                        omit_hidden=apply_hidden)
-                extractor.feed(html_content)
-                # The text accessor validates skipped-element balance.
-                # close() is deliberately not called here: it would flush
-                # incomplete EOF markup (and decode buffered skipped
-                # content) into extraction, changing feed-only semantics.
-                # Ruby is the one collector that must still emit at EOF.
-                extractor.flush_unclosed_ruby()
-                text, anchor_positions = extractor.get_text_with_anchor_positions()
+                text, anchor_positions, anchor_counts, xml_stats = get_epub_resource_text_with_anchors(
+                    html_bytes, href, media_type, anchor_ids)
             except ValueError as error:
                 # Report and ordinary extraction share this path, so a
                 # malformed resource is an actionable error in both. The
@@ -1701,7 +1705,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                 for decision in decisions:
                     report.apply_row('navigation_target', resource=href, spine_index=spine_index,
                                      coordinate_scope='plain_resource_before_titles_and_normalization',
-                                     anchor_occurrences=extractor.anchor_counts.get(decision['fragment'], 0),
+                                     anchor_occurrences=anchor_counts.get(decision['fragment'], 0),
                                      **decision)
                 if hidden_count:
                     report.note_html_hidden_omitted()
@@ -4536,16 +4540,6 @@ def ensure_recovered_checkpoint_shape(checkpoint, fingerprint, chunk_count):
     """A 200 is possible only when the worker reopens the exact candidate."""
     if not _worker_reopens(checkpoint, fingerprint, chunk_count):
         _refuse_recovery_shape()
-
-
-def get_authoritative_chunk_total(prepared_text):
-    """Worker chunking of the prepared book under the saved profile context."""
-    config = load_app_config(CONFIG_PATH)
-    settings = resolve_three_pass_generation_settings(config)
-    llm = get_active_llm_config(config)
-    params = LLMGenParams(context_length=llm.get('context_length')
-                          or settings.get('profile_context_length'))
-    return len(get_segment_chunk_records(prepared_text, settings['chunk_size'], params))
 
 
 def resolve_authoritative_run_spec(prepared_text, input_file, options, captured, run_id, *,

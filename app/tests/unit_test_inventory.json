@@ -6517,7 +6517,7 @@
     , "tests.test_epub_publication.EpubPublicationTests.test_xml_and_archive_limits_apply_before_suggestions_are_returned"
   ]
   , "test_epub_readaloud": [
-    "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_blank_media_type_spine_item_still_refuses"
+    "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_blank_media_type_only_spine_item_is_not_narrated"
     , "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_genuinely_non_xhtml_text_html_chapter_still_refuses"
     , "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_malformed_text_html_chapter_still_refuses"
     , "tests.test_epub_readaloud.AlternateHtmlMediaTypeExportTests.test_text_html_xml_compatible_chapter_exports_as_xhtml"
@@ -6549,6 +6549,11 @@
     , "tests.test_epub_readaloud.EpubReadaloudTests.test_missing_audio_frames_fail_closed"
     , "tests.test_epub_readaloud.EpubReadaloudTests.test_roundtrip_preserves_spine_metadata_and_validates"
     , "tests.test_epub_readaloud.EpubReadaloudTests.test_wordless_separators_preserve_spoken_element_targets"
+    , "tests.test_epub_readaloud.IncompleteDuplicateManifestIdTests.test_a_no_href_item_after_the_usable_item_refuses"
+    , "tests.test_epub_readaloud.IncompleteDuplicateManifestIdTests.test_a_no_href_item_before_the_usable_item_refuses"
+    , "tests.test_epub_readaloud.IncompleteDuplicateManifestIdTests.test_a_unique_no_href_item_is_still_skipped"
+    , "tests.test_epub_readaloud.IncompleteDuplicateManifestIdTests.test_items_without_an_id_are_still_skipped"
+    , "tests.test_epub_readaloud.IncompleteDuplicateManifestIdTests.test_two_complete_items_sharing_an_id_still_refuse"
     , "tests.test_epub_readaloud.LegacyDeclaredChapterEncodingTests.test_declared_chapter_exports_and_validates"
     , "tests.test_epub_readaloud.LegacyDeclaredChapterEncodingTests.test_declared_chapter_keeps_malformed_and_unusable_refusals"
     , "tests.test_epub_readaloud.LegacyDeclaredChapterEncodingTests.test_declared_chapter_text_matches_the_utf8_control"
@@ -6588,6 +6593,18 @@
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_an_ncx_media_type_selects_the_ncx_at_every_site"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_utf32_nav_and_ncx_are_advisory_outside_the_spine"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_validate_epub_readaloud_names_the_utf32_smil"
+  ]
+  , "test_epub_readaloud_blank_media_type": [
+    "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_container_metadata_must_resolve_to_a_retained_member"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_dependencies_outside_static_xhtml_require_a_source_repair"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_issue_reproduction_imports_and_exports_the_readable_chapter"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_navigation_and_content_links_prevent_omitting_the_blank_member"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_readable_neighbours_sync_exactly_like_a_non_html_member"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_title_prefix_and_cdata_behaviour_is_unchanged_after_a_blank_member"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeRefusalTests.test_a_book_with_only_a_blank_member_has_nothing_to_synchronize"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeRefusalTests.test_declared_media_types_are_not_reported_as_blank"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeRefusalTests.test_text_of_the_blank_member_is_never_narrated"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeRefusalTests.test_unrelated_spine_refusals_are_unchanged"
   ]
   , "test_epub_readaloud_conformance": [
     "tests.test_epub_readaloud_conformance.R1ManifestAndDurationTests.test_dcterms_modified_exactly_one_and_epub2_gets_one"
@@ -6653,6 +6670,26 @@
     , "tests.test_epub_readaloud_span_groups.SpanMappingTests.test_span_group_rows_carry_word_windows"
     , "tests.test_epub_readaloud_span_groups.SpanMappingTests.test_span_group_spanning_a_later_chunk_boundary"
     , "tests.test_epub_readaloud_span_groups.SpanMappingTests.test_span_still_refused_without_opt_in"
+  ]
+  , "test_epub_readaloud_title_prefix": [
+    "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_bodyless_paragraphs_keep_the_original_joined_title_policy"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_inline_anchor_must_precede_the_spoken_words_of_its_segment"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_issue_reproduction_extracted_text_exports_and_validates"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_label_at_an_anchor_joins_only_its_own_paragraph"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_omitted_cdata_cannot_change_speech_or_move_the_title"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_omitted_cdata_keeps_the_title_at_its_spoken_boundary"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_only_labels_inserted_in_the_extraction_window_can_prefix_audio"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_qwen_times_sentences_from_tokens_after_the_title"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_refuses_anything_but_the_label_followed_by_the_exact_text"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_repeated_identical_labels_are_one_candidate"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_separate_title_chunk_and_body_only_chunk_still_export"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_source_heading_still_maps_as_text"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_standalone_and_joined_titles_require_two_insertions"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_title_after_scene_break_uses_the_actual_inline_offset"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_title_and_body_across_several_chunks"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_title_chunk_running_into_the_next_document_is_refused"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_title_with_several_paragraphs_in_one_chunk"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_two_labels_that_both_fit_are_refused_as_ambiguous"
   ]
   , "test_epub_readaloud_uri": [
     "tests.test_epub_readaloud_uri.UriEncodingTests.test_build_smil_document_encodes_path_fragment_and_audio"
@@ -8217,6 +8254,8 @@
     , "tests.test_gpu_job.TerminalMarkerTest.test_an_interrupted_job_still_records_a_terminal_line"
     , "tests.test_gpu_job.VramGateTest.test_a_job_is_refused_when_the_card_is_nearly_full"
     , "tests.test_gpu_job.VramGateTest.test_an_unreadable_gpu_warns_rather_than_blocking"
+    , "tests.test_gpu_job.VramGateTest.test_gate_still_refuses_a_selector_the_fake_card_cannot_map"
+    , "tests.test_gpu_job.VramGateTest.test_inherited_device_selectors_do_not_reach_the_fake_card"
     , "tests.test_gpu_job.VramGateTest.test_nvidia_probe_targets_only_the_assigned_gpu"
     , "tests.test_gpu_job.VramGateTest.test_the_refusal_names_what_to_do_about_it"
     , "tests.test_gpu_job.VramGateTest.test_the_same_job_runs_when_the_card_is_free"
@@ -13838,7 +13877,9 @@
   ]
   , "test_reference_spread_reclamation": [
     "tests.test_reference_spread_reclamation.ReferenceSpreadReclamationTests.test_cleanup_holds_lease_until_shutdown_finishes"
+    , "tests.test_reference_spread_reclamation.ReferenceSpreadReclamationTests.test_gate_still_refuses_a_selector_the_fake_card_cannot_map"
     , "tests.test_reference_spread_reclamation.ReferenceSpreadReclamationTests.test_held_lease_blocks_cleanup_then_allows_generation"
+    , "tests.test_reference_spread_reclamation.ReferenceSpreadReclamationTests.test_inherited_device_selectors_do_not_reach_the_fake_card"
     , "tests.test_reference_spread_reclamation.ReferenceSpreadReclamationTests.test_original_four_gb_limit_still_rejects_generation_after_cleanup"
   ]
   , "test_reference_spread_resume": [

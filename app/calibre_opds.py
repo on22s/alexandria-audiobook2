@@ -298,12 +298,6 @@ def _deadline_remaining(deadline, now=None):
     return deadline - (time.monotonic() if now is None else now)
 
 
-def _raise_if_deadline_expired(deadline):
-    rem = _deadline_remaining(deadline)
-    if rem is not None and rem <= 0:
-        raise requests.Timeout("operation deadline exceeded")
-
-
 def _set_sock_timeout(conn, raw, seconds):
     """Best-effort remaining-budget socket timeout (seconds > 0 required)."""
     sock = getattr(conn, "sock", None) if conn is not None else None

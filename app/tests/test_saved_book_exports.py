@@ -52,7 +52,6 @@ class SavedBookExportTests(unittest.TestCase):
         self.stack.enter_context(patch.object(core, "process_state", self.state))
         self.stack.enter_context(patch.object(core, "_task_claims", {}))
         self.stack.enter_context(patch.object(core, "_gpu_leases", {}))
-        self.stack.enter_context(patch.object(library, "_save_active_book_id"))
         self.stack.enter_context(patch.object(library, "_get_saved_book_id", return_value="b"))
 
     def load(self, name="book_b"):
