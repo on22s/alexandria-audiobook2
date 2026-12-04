@@ -1,0 +1,2 @@
+# FastAPI 0.143.3 passes positional arguments to get_logger that 1.46 rejects.
+opentelemetry-api==1.45.3
