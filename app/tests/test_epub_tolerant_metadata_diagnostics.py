@@ -3,7 +3,8 @@
 EbookLib 0.20 selects the toc nav with an exact whole-attribute XPath and
 indexes it. A multi-token ``epub:type="landmarks toc"`` or an absent toc nav
 makes that read raise IndexError. Metadata and the diagnostic tools never
-read ``book.toc`` (#2371, #2482).
+read ``book.toc`` (#2371, #2482). A toc or page-list nav without a direct
+``<ol>`` makes EbookLib raise AttributeError instead (#2556).
 """
 import io
 import json
@@ -11,6 +12,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 import tempfile
 import unittest
+from zipfile import ZipFile
 from unittest.mock import patch
 
 import alexandria_alignment as alignment
@@ -66,7 +68,8 @@ class TolerantMetadataNamingTests(unittest.TestCase):
                 with patch.object(alignment, '_TolerantEpubReader',
                                   wraps=alignment._TolerantEpubReader) as tolerant:
                     metadata = preparer.extract_metadata_for_naming(str(path))
-                tolerant.assert_called_once_with(str(path), options={'ignore_ncx': True})
+                tolerant.assert_called_once_with(unittest.mock.ANY, options={'ignore_ncx': True})
+                self.assertEqual(str(path), tolerant.call_args.args[0].name)
                 self.assertEqual(('Tolerant Title', 'Ada Author'), metadata)
                 self.assertEqual(
                     'Tolerant_Title_Ada_Author.zip',
@@ -75,8 +78,8 @@ class TolerantMetadataNamingTests(unittest.TestCase):
 
     def test_ordinary_metadata_keeps_the_plain_reader_path(self):
         path = self.write_book(ordinary_navigation_book())
-        with patch.object(preparer.alignment.epub, 'read_epub',
-                          wraps=preparer.alignment.epub.read_epub) as plain:
+        with patch.object(alignment, '_NavigationReader',
+                          wraps=alignment._NavigationReader) as plain:
             metadata = preparer.extract_metadata_for_naming(str(path))
         self.assertEqual(('Ordinary Title', 'Ordinary Author'), metadata)
         self.assertEqual(1, plain.call_count)
@@ -99,8 +102,8 @@ class TolerantDiagnosticReaderTests(unittest.TestCase):
             path.write_bytes(ordinary_navigation_book())
             for read in (comparison.ebooklib_soup, structural.flat_text, structural.structural):
                 with self.subTest(read=read.__name__), \
-                        patch.object(alignment.epub, 'read_epub',
-                                     wraps=alignment.epub.read_epub) as plain, \
+                        patch.object(alignment, '_NavigationReader',
+                                     wraps=alignment._NavigationReader) as plain, \
                         patch.object(alignment, '_load_tolerant_epub',
                                      wraps=alignment._load_tolerant_epub) as tolerant:
                     read(str(path))
@@ -108,7 +111,7 @@ class TolerantDiagnosticReaderTests(unittest.TestCase):
                     tolerant.assert_not_called()
 
     def test_non_navigation_read_failure_does_not_retry(self):
-        with patch.object(alignment.epub, 'read_epub', side_effect=ValueError('bad package')), \
+        with patch.object(alignment, '_NavigationReader', side_effect=ValueError('bad package')), \
                 patch.object(alignment, '_load_tolerant_epub') as tolerant:
             with self.assertRaisesRegex(ValueError, 'bad package'):
                 alignment.read_epub_book('book.epub')
@@ -163,6 +166,154 @@ class TolerantDiagnosticReaderTests(unittest.TestCase):
             structural.main()
         self.assertNotIn('FAILED', log.getvalue())
         self.assertIn('Story begins.', structural.flat_text(str(path)))
+
+
+ONE_LINK = '<a href="one.xhtml">One</a>'
+ONE_ITEM = f'<ol><li>{ONE_LINK}</li></ol>'
+# A navigation document whose toc or page-list nav has no direct ``<ol>``
+# child. EbookLib 0.20 calls ``findall`` on the missing list (#2556).
+NAVS_WITHOUT_ORDERED_LIST = {
+    'toc_without_ol': f'<nav epub:type="toc">{ONE_LINK}</nav>',
+    'toc_ol_inside_div': f'<nav epub:type="toc"><div>{ONE_ITEM}</div></nav>',
+    'page_list_without_ol': (f'<nav epub:type="toc">{ONE_ITEM}</nav>'
+                             f'<nav epub:type="page-list">{ONE_LINK}</nav>'),
+}
+
+
+def nav_book(nav):
+    return navigation_epub(
+        nav_body=('<html xmlns="http://www.w3.org/1999/xhtml" '
+                  'xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+                  f'{nav}</body></html>'),
+        title='Synthetic Title', author='Synthetic Author')
+
+
+class NavigationWithoutOrderedListTests(unittest.TestCase):
+    """#2556: the OPF metadata and spine are intact; only the nav is invalid."""
+
+    def write_book(self, nav, name='book.epub'):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / name
+        path.write_bytes(nav_book(nav))
+        return path
+
+    def test_fixtures_still_break_the_plain_ebooklib_reader(self):
+        # Keeps the shapes below discriminating: if EbookLib stops failing on
+        # them, these tests no longer exercise the fallback.
+        for name, nav in NAVS_WITHOUT_ORDERED_LIST.items():
+            with self.subTest(name=name):
+                path = self.write_book(nav)
+                with self.assertRaisesRegex(AttributeError, 'findall'):
+                    alignment.epub.read_epub(str(path), options={'ignore_ncx': True})
+
+    def test_metadata_naming_recovers_the_opf_title_and_author(self):
+        for name, nav in NAVS_WITHOUT_ORDERED_LIST.items():
+            with self.subTest(name=name):
+                path = self.write_book(nav, name=f'{name}.epub')
+                with patch.object(alignment, 'load_epub', wraps=alignment.load_epub) as validate:
+                    metadata = preparer.extract_metadata_for_naming(str(path))
+                validate.assert_called_once()
+                source = validate.call_args.args[0]
+                self.assertEqual(str(path), source.name)
+                self.assertTrue(source.closed)
+                self.assertEqual(('Synthetic Title', 'Synthetic Author'), metadata)
+                self.assertEqual(
+                    str(path.parent / 'Synthetic_Title_Synthetic_Author.zip'),
+                    preparer.maybe_autoname_output(
+                        str(path.parent / 'alexandria_dataset.zip'), str(path), *metadata))
+
+    def test_alignment_reads_the_same_spine_text_as_the_valid_neighbor(self):
+        valid = self.write_book(f'<nav epub:type="toc">{ONE_ITEM}</nav>', name='valid.epub')
+        expected = alignment.load_source(str(valid))
+        self.assertIn('Story begins.', expected)
+        self.assertIn('Story ends.', expected)
+        for name, nav in NAVS_WITHOUT_ORDERED_LIST.items():
+            with self.subTest(name=name):
+                path = self.write_book(nav, name=f'{name}.epub')
+                self.assertEqual(expected, alignment.load_source(str(path)))
+                self.assertEqual(expected, alignment.load_epub(str(path)))
+
+    def test_valid_navigation_keeps_its_parsed_toc_and_pages(self):
+        path = self.write_book(f'<nav epub:type="toc">{ONE_ITEM}</nav>'
+                               f'<nav epub:type="page-list">{ONE_ITEM}</nav>')
+        plain = alignment.epub.read_epub(str(path), options={'ignore_ncx': True})
+        tolerant = alignment._load_tolerant_epub(str(path), options={'ignore_ncx': True})
+        for book in (plain, tolerant):
+            self.assertEqual([('One', 'one.xhtml')],
+                             [(link.title, link.href) for link in book.toc])
+            self.assertEqual([('One', 'one.xhtml')],
+                             [(link.title, link.href) for link in book.pages])
+
+    def test_only_the_invalid_nav_is_dropped(self):
+        path = self.write_book(NAVS_WITHOUT_ORDERED_LIST['page_list_without_ol'])
+        book = alignment.read_epub_book(str(path), options={'ignore_ncx': True})
+        self.assertEqual([('One', 'one.xhtml')],
+                         [(link.title, link.href) for link in book.toc])
+        self.assertEqual([], book.pages)
+
+    def test_only_recovered_names_require_a_readable_spine(self):
+        for nav, expected in ((f'<nav epub:type="toc">{ONE_ITEM}</nav>',
+                               'Synthetic_Title_Synthetic_Author.zip'),
+                              (NAVS_WITHOUT_ORDERED_LIST['toc_without_ol'], 'book.zip')):
+            with self.subTest(nav=nav):
+                path = self.write_book(nav)
+                with ZipFile(path) as archive:
+                    members = {name: archive.read(name) for name in archive.namelist()}
+                members['one.xhtml'] = members['one.xhtml'].decode().encode('utf-32')
+                with ZipFile(path, 'w') as archive:
+                    for name, content in members.items():
+                        archive.writestr(name, content)
+                metadata = preparer.extract_metadata_for_naming(str(path))
+                self.assertEqual(expected, preparer.generate_zip_filename(str(path), *metadata))
+
+    def test_after_read_callback_failure_is_observed_once(self):
+        path = self.write_book(NAVS_WITHOUT_ORDERED_LIST['toc_without_ol'])
+        with ZipFile(path) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        with ZipFile(path, 'w') as archive:
+            for name, content in members.items():
+                if name.endswith('.opf'):
+                    content = content.replace(
+                        b'href="one.xhtml" media-type="application/xhtml+xml"',
+                        b'href="one.xhtml" media-type="text/html" properties="scripted"')
+                archive.writestr(name, content)
+        plugin = unittest.mock.Mock(spec=['after_read'])
+        def inspect_properties(book):
+            self.assertEqual(['scripted'], book.get_item_with_id('one').properties)
+
+        plugin.after_read.side_effect = inspect_properties
+        alignment.read_epub_book(str(path), options={'plugins': [plugin]},
+                                 recover_manifest_properties=True)
+        plugin.after_read.assert_called_once()
+        plugin.after_read.reset_mock()
+        plugin.after_read.side_effect = [AttributeError('callback failure'), None]
+        with self.assertRaisesRegex(AttributeError, 'callback failure'):
+            alignment.read_epub_book(str(path), options={'plugins': [plugin]},
+                                     recover_manifest_properties=True)
+        plugin.after_read.assert_called_once()
+
+    def test_non_navigation_attribute_error_still_raises(self):
+        path = self.write_book(f'<nav epub:type="toc">{ONE_ITEM}</nav>')
+        with patch.object(alignment.epub.EpubReader, '_load_spine',
+                          side_effect=AttributeError('spine failure')), \
+                patch.object(alignment, '_load_tolerant_epub',
+                             wraps=alignment._load_tolerant_epub) as tolerant:
+            with self.assertRaisesRegex(AttributeError, 'spine failure'):
+                alignment.read_epub_book(str(path))
+            with self.assertRaisesRegex(AttributeError, 'spine failure'):
+                alignment.load_epub(str(path))
+            self.assertEqual((None, None), preparer.extract_metadata_for_naming(str(path)))
+        tolerant.assert_not_called()
+
+    def test_extraction_text_matches_the_valid_neighbor(self):
+        from routers.script import extract_epub_text
+        valid = extract_epub_text('book.epub', archive_bytes=nav_book(
+            f'<nav epub:type="toc">{ONE_ITEM}</nav>'))
+        for name, nav in NAVS_WITHOUT_ORDERED_LIST.items():
+            with self.subTest(name=name):
+                self.assertEqual(valid, extract_epub_text(
+                    'book.epub', archive_bytes=nav_book(nav)))
 
 
 if __name__ == '__main__':
