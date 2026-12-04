@@ -1093,11 +1093,8 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
         start -= 1
     word = text[start + 1:dot_index].strip(".").casefold()
     if word in _TTS_COMPANY_SUFFIXES and accept_terminal_abbreviations:
-        # split_sentences has consumed the whole stop and its closing quotes.
-        # The abbreviation explains the period, but cannot explain a question
-        # or exclamation mark in the same run.
         if accept_terminal_abbreviations is True and explicit_stop:
-            return True
+            return _is_terminal_company_stop(text, start, end)
         starter = _get_sentence_starter(text, end)
         return starter is not None and _is_terminal_company_suffix(
             text, start, starter, accept_terminal_abbreviations)
@@ -1113,13 +1110,43 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
 # whole company name. In "they hired Vale Co.", the name already has a role.
 _COMPANY_FINITE = (rf"(?:{_RANK_FINITE_PAST}|(?:out|over|under|with)(?:{_RANK_IRREGULAR_PAST})\b"
                    r"|(?:is|are|was|were)\b)")
+_COMPANY_NAME_WORD = r"[A-Z][^\W_]*(?:[-’'][^\W_]+)*"
 _COMPANY_AS_OBJECT = re.compile(
     rf"\b{_COMPANY_FINITE}(?:\s+(?:at|by|for|from|on|to|with))?"
-    r"(?:\s+[A-Z][^\W_]*(?:[-’'][^\W_]+)*)+\Z")
+    rf"(?:\s+{_COMPANY_NAME_WORD})+\Z")
+_COMPANY_LABEL_OPEN = re.compile(rf"([^\w\s])\s*(?:{_COMPANY_NAME_WORD}\s+){{0,4}}\Z")
+_COMPANY_LABEL_DETERMINER = re.compile(rf"\b{_RANK_DETERMINER}\s+\Z", re.I)
+_COMPANY_AUXILIARY = (r"(?:has|have|had|am|is|are|was|were|do|does|did|will|would|can|could|"
+                      r"shall|should|may|might|must)\b")
+_COMPANY_PREDICATE = rf"(?:{_RANK_CLAUSE_ADVERB}\s+)?(?:{_COMPANY_FINITE}|{_COMPANY_AUXILIARY})"
+_COMPANY_COMMON_CLAUSE = re.compile(rf"\s+(?:{_RANK_SPECIFIED_NOUN}|[a-z]+|I)\s+{_COMPANY_PREDICATE}")
 _COMPANY_AND_SUBJECT = re.compile(
-    rf"\s+(?:[A-Z][^\W_]*\s+{_RANK_CLAUSE_ADVERB}|\d+\s+{_RANK_PLURAL_HEAD})"
-    rf"\s+{_COMPANY_FINITE}")
-_COMPANY_AND_ASIDE = re.compile(r"\s*[,—–]\s*[a-z]")
+    rf"\s+(?:{_COMPANY_NAME_WORD}\s+(?:{_RANK_CLAUSE_ADVERB}\s+{_COMPANY_FINITE}|"
+    rf"(?:{_RANK_CLAUSE_ADVERB}\s+)?{_COMPANY_AUXILIARY})|"
+    rf"\d+\s+{_RANK_PLURAL_HEAD}\s+{_COMPANY_PREDICATE})")
+_COMPANY_AND_ASIDE = re.compile(r"\s*(?:,[^,;.!?。！？…\n]+,|([—–])[^—–;.!?。！？…\n]+\1)")
+
+
+def _is_company_opening_mark(char):
+    return char in ("'", '"') or unicodedata.category(char) in ("Ps", "Pi")
+
+
+def _is_terminal_company_stop(text, start, end):
+    """A question mark in a closed label can belong to an inline modifier."""
+    if text[end - 1] not in CLOSERS:
+        return True
+    limit = end + 256
+    following = _NEXT_WORD.match(text, end, limit)
+    if not following or not following[1].islower():
+        return True
+    left = max(0, start - 256)
+    label = _COMPANY_LABEL_OPEN.search(text, left, start + 1)
+    if not label or not _is_company_opening_mark(label[1]):
+        return True
+    # "the ‘Co.?’ labels had arrived" still needs the noun after the
+    # label. Without the article, "labels had arrived" can stand alone.
+    return (_COMPANY_LABEL_DETERMINER.search(text, left, label.start()) is None
+            and _COMPANY_COMMON_CLAUSE.match(text, end, limit) is not None)
 
 
 def _is_terminal_company_suffix(text, start, starter, policy):
@@ -1130,19 +1157,27 @@ def _is_terminal_company_suffix(text, start, starter, policy):
         return False
     if policy == TTS_UNGUARDED_COMPANY_SUFFIXES:
         return True
-    preceding = text[start]
-    if preceding in ("'", '"') or unicodedata.category(preceding) in ("Ps", "Pi"):
+    if _is_company_opening_mark(text[start]):
         return False
     if starter[1] != "And":
         return True
     end = starter.end()
-    next_word = _NEXT_WORD.match(text, end)
-    if next_word and (next_word[1].islower() or next_word[1] == "I"):
-        return True
-    if _COMPANY_AND_ASIDE.match(text, end):
-        return True
-    # Only look locally for the governing verb, even for a full-book scan.
-    return (_COMPANY_AND_SUBJECT.match(text, end) is not None
+    limit = end + 256
+    aside = _COMPANY_AND_ASIDE.match(text, end, limit)
+    if aside:
+        # The aside can modify either coordinated object. Look for the
+        # subject and its predicate after the matching delimiter.
+        end = aside.end()
+        next_word = _NEXT_WORD.match(text, end, limit)
+        if next_word and next_word[1] in ("I", "he", "she", "we", "they"):
+            return True
+        if _COMPANY_COMMON_CLAUSE.match(text, end, limit):
+            return True
+    else:
+        next_word = _NEXT_WORD.match(text, end)
+        if next_word and (next_word[1].islower() or next_word[1] == "I"):
+            return True
+    return (_COMPANY_AND_SUBJECT.match(text, end, limit) is not None
             and _COMPANY_AS_OBJECT.search(text, max(0, start - 256), start + 1) is not None)
 
 

@@ -356,6 +356,21 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
             (hired, "And NASA immediately withdrew its bid.", True),
             (hired, "And 400 workers walked out of the hall.", True),
             (hired, "And, after lunch, we met in the courtyard.", True),
+            (hired, "And, in a separate deal, Northwind Ltd. for cash.", False),
+            (hired, "And, in a separate deal, they bought Northwind Ltd.", True),
+            (hired, "And — in a separate deal — Northwind Ltd. for cash.", False),
+            (hired, "And — in a separate deal — they bought Northwind Ltd.", True),
+            (hired, "And, after lunch, they reopen the northern branch.", True),
+            (hired, "And, after lunch, the northern branch for cash.", False),
+            (hired, "And, after lunch, the northern branch filed an appeal.", True),
+            (hired, "And Mira has already filed the contract.", True),
+            (subject, "And Mira has already filed the contract.", False),
+            (hired, "And 400 workers have now arrived at the warehouse.", True),
+            (subject, "And 400 workers have now arrived at the warehouse.", False),
+            (hired, "And O’Neill quietly rejected the offer.", True),
+            (subject, "And O’Neill quietly rejected the offer.", False),
+            (hired, "And Anne-Marie will now file the contract.", True),
+            (subject, "And Anne-Marie will now file the contract.", False),
             (hired, "And Leila quietly accepted the invitation.", True),
             (hired, "And 32 pilots returned to the hangar.", True),
             (hired, "And May signed the shipping contract.", False),
@@ -385,6 +400,27 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
             with self.subTest(label=label, stop=stop):
                 self.assertEqual(len(left), get_sentence_chunk_cut(text, 500))
                 self.assertEqual([left, text[len(left):]], chunk_texts(text, 500))
+
+    def test_closed_company_label_and_terminal_question_at_the_default_tts_budget(self):
+        for opening, closing, stop in (("“", "”", "?"), ("(", ")", "?"), ("「", "」", "！？")):
+            left = "count " * 75 + f"They printed {opening}Co.{stop}{closing} "
+            for following, terminal in (
+                    ("labels for the items in the archive.", False),
+                    ("labels had already arrived from the archive.", True),
+                    ("The labels had already arrived from the archive.", True)):
+                text = left + following + " The council reconvened the following morning."
+                with self.subTest(opening=opening, following=following):
+                    cut = len(left) if terminal else text.rindex(" ", 0, 500) + 1
+                    self.assertEqual(len(left) if terminal else None, get_sentence_chunk_cut(text, 500))
+                    self.assertEqual([text[:cut], text[cut:]], chunk_texts(text, 500))
+
+        # Here the material before the label ends in a determiner. The
+        # predicate after the label belongs to the surrounding sentence.
+        left = "count " * 75 + "They said the “Vale Co.?” "
+        text = left + "labels had already arrived before noon. The council reconvened."
+        cut = text.rindex(" ", 0, 500) + 1
+        self.assertIsNone(get_sentence_chunk_cut(text, 500))
+        self.assertEqual([text[:cut], text[cut:]], chunk_texts(text, 500))
 
     def test_open_bracket_and_enclosed_name_at_the_default_tts_budget(self):
         prefix = "clerk " * 75
