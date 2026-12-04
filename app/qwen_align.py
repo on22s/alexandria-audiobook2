@@ -31,6 +31,7 @@ import math
 import re
 import unicodedata
 from fractions import Fraction
+from functools import partial
 
 from english_noun_heads import DEPICTION_OBJECT_NOUNS, HUMAN_ROLE_NOUNS, get_canonical_noun_head
 from silent_word_characters import remove_silent_word_characters
@@ -457,6 +458,30 @@ _RANK_TO_PERSON = re.compile(rf"\s+to\s+{_RANK_PERSON}")
 # Causative "sit" can specify a position, arrangement or companion. With
 # at/in/on, the head distinguishes a placement from a time or purpose adjunct.
 _RANK_TIME_START = re.compile(rf"(?<!\s)\s+{_RANK_TIME_SPECIFIER}\b")
+# In "last disrupted traffic", the adverb leaves a finite predicate. Require
+# an event or time unit after bounded modifiers; a past form alone supplies
+# no adjective evidence. Scheduled/planned events also have nominal readings.
+_RANK_TIME_MODIFIER = (
+    rf"(?:(?!{_RANK_TIME_SPECIFIER}\b|{_RANK_FINITE_PAST}){_RANK_ATTRIBUTE}|academic|clinic|dress|"
+    r"early|evening|late|long|monthly|morning|other|planned|quiet|regular|scheduled|weekday|weekly)")
+_RANK_TIME_HEAD = (
+    r"(?:afternoon|appointment|assembly|audit|autumn|banquet|break|ceremony|class|concert|conference|"
+    r"day|dinner|drill|evening|exercise|fall|festival|game|hearing|hour|inspection|interview|lesson|"
+    r"match|meeting|minute|month|morning|night|period|performance|practice|recital|rehearsal|round|"
+    r"scrimmage|season|service|session|shift|spring|summer|term|test|time|week|weekend|winter|"
+    r"workshop|year|(?:mon|tues|wednes|thurs|fri|satur|sun)day)")
+# A schedule modifier and an event nominalization also witness a time phrase
+# ("next scheduled briefing"). A demonstrative can introduce a participial
+# modifier ("this postponed rehearsal"); "last" could instead modify a verb.
+_RANK_SEATING_TIME = (
+    rf"{_RANK_TIME_SPECIFIER}\s+(?:{_RANK_TIME_MODIFIER}\s+){{0,2}}{_RANK_TIME_HEAD}"
+    rf"|{_RANK_TIME_SPECIFIER}\s+(?:scheduled|planned)\s+[a-z]+(?:tion|sion|ment|ing)"
+    rf"|(?:this|each|every)\s+(?:{_RANK_ATTRIBUTE}\s+){{1,2}}{_RANK_TIME_HEAD}")
+# These spatial and reduced-relative continuations start with the same cue.
+# "Last used for the drill" describes the bed and leaves "for" to parse.
+_RANK_SEATING_CUE_ADJUNCT = re.compile(
+    rf"\s+(?:next\s+door|this\s+way|last\s+(?:used|reserved|intended|designated)(?=\s+for\b)"
+    rf"|{_RANK_SEATING_TIME})\b", re.I)
 _RANK_SEATING_PARTICLE = re.compile(r"\s+down\b")
 _RANK_SEATING_PLACEMENT = re.compile(
     rf"\s+(?:(?:alongside|beside|opposite|next to|across from|in front of)\s+(?:{_RANK_SPECIFIER}\s+)?{_RANK_NOMINAL}"
@@ -618,6 +643,7 @@ _RANK_DATIVE_BY_POLICY = {
     "placement": _RANK_SPATIAL_DATIVE,
     "complete_placement": _RANK_SPATIAL_DATIVE,
     "timed_placement": _RANK_SPATIAL_DATIVE,
+    "temporal_head": _RANK_SPATIAL_DATIVE,
 }
 _RANK_RELIEF_MATERIAL = frozenset(
     "alabaster basalt brass bronze ceramic clay copper gold granite gypsum iron ivory jade limestone marble pewter plaster "
@@ -732,7 +758,8 @@ def _get_declared_rank_recipient(text, clause_start, participle, noun):
 
 
 def _has_fronted_rank_recipient(fronted, policy, text, clause_start, participle, noun):
-    if policy not in ("spatial_recipient", "role_clause", "placement", "complete_placement", "timed_placement"):
+    if policy not in ("spatial_recipient", "role_clause", "placement", "complete_placement",
+                      "timed_placement", "temporal_head"):
         return all(_is_supported_rank_qualifier(q, policy) for q in fronted.groups() if q)
     first, first_qualifier, coordinator, second, second_qualifier = fronted.groups()
     for person, qualifier in ((first, first_qualifier), (second, second_qualifier)):
@@ -798,13 +825,19 @@ def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start
     return _RANK_TO_RECIPIENT if role else None
 
 
-def _get_rank_phrase_before_time(text, phrase, adjunct_pattern):
+def _match_rank_seating_adjunct(text, start, *, pattern):
+    if _RANK_TIME_START.match(text, start):
+        return _RANK_SEATING_CUE_ADJUNCT.match(text, start) or _RANK_SEATING_PLACEMENT.match(text, start)
+    return pattern.match(text, start)
+
+
+def _get_rank_phrase_before_time(text, phrase, match_adjunct):
     # A compound ("bed spring") can end just before "next scheduled practice".
     # Check only within the matched phrase. Keep a location that already has
     # a valid continuation, such as "at the table next" followed by "to us".
     for cue in _RANK_TIME_START.finditer(text, phrase.start() + 1, phrase.end()):
-        time = adjunct_pattern.match(text, cue.start())
-        if time and time.end() > phrase.end() and not adjunct_pattern.match(text, phrase.end()):
+        time = match_adjunct(text, cue.start())
+        if time and time.end() > phrase.end() and not match_adjunct(text, phrase.end()):
             location = phrase.re.fullmatch(text, phrase.start(), cue.start())
             if location:
                 return location
@@ -829,12 +862,13 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
     phrase_adjunct = _RANK_PHRASE_ADJUNCT if use_phrase_grammar else _RANK_CLAUSE_ADJUNCT
     verb_object = _RANK_VERB_OBJECT if use_phrase_grammar else _RANK_COORDINATE_OBJECT
     participle = text[max(0, end - 64):end].split()[-1].casefold()
-    seating = policy in ("placement", "complete_placement", "timed_placement") and participle == "sitting"
+    seating = (participle == "sitting" and policy in
+               ("placement", "complete_placement", "timed_placement", "temporal_head"))
     particle = _RANK_SEATING_PARTICLE.match(text, end) if seating else None
     noun = member.match(text, particle.end() if particle else end)
     needs_placement = False
     complement = None
-    bare_role = (policy in ("role_clause", "placement", "complete_placement", "timed_placement")
+    bare_role = (policy in ("role_clause", "placement", "complete_placement", "timed_placement", "temporal_head")
                  and (participle in _RANK_OBLIQUE_ROLE or participle == "surviving"))
     if bare_role:
         # A manner adjunct, an explicit role complement, or a state after
@@ -865,8 +899,11 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
         phrase_adjunct = _RANK_ATTACHED_ADJUNCT
     # A bare role can own the finite verb in "councillors at the table last
     # voted at noon". Require an overt object marker before reattaching time.
-    timed_seating = (seating and policy == "timed_placement"
+    timed_seating = (seating and policy in ("timed_placement", "temporal_head")
                     and (particle is not None or _RANK_SPECIFIED_OBJECT.match(text, end) is not None))
+    match_adjunct = phrase_adjunct.match
+    if timed_seating and policy == "temporal_head":
+        match_adjunct = partial(_match_rank_seating_adjunct, pattern=phrase_adjunct)
     has_transfer_recipient = False
     end = noun.end()
     while True:
@@ -875,17 +912,17 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
         if seating:
             placement = _RANK_SEATING_PARTICLE.match(text, end) or _RANK_SEATING_PLACEMENT.match(text, end)
             if placement and policy != "placement" and not needs_placement:
-                adjunct = phrase_adjunct.match(text, end)
+                adjunct = match_adjunct(text, end)
                 if adjunct and adjunct.end() > placement.end():
                     placement = None  # Let the adjunct loop consume the full compound.
                 elif timed_seating:
-                    placement = _get_rank_phrase_before_time(text, placement, phrase_adjunct)
+                    placement = _get_rank_phrase_before_time(text, placement, match_adjunct)
             if placement:
                 needs_placement = False
                 end = placement.end()
         object_end = end
         while True:
-            adjunct = phrase_adjunct.match(text, end)
+            adjunct = match_adjunct(text, end)
             if policy in _DIRECTIONAL_POLICIES and use_phrase_grammar:
                 direction = _RANK_DIRECTION.match(text, end)
                 # A bearing cannot consume just the modifier of a longer
@@ -896,7 +933,7 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
             if not adjunct:
                 break
             if seating and timed_seating:
-                adjunct = _get_rank_phrase_before_time(text, adjunct, phrase_adjunct)
+                adjunct = _get_rank_phrase_before_time(text, adjunct, match_adjunct)
             if needs_placement and adjunct[0].split()[0] in ("for", "to", "without"):
                 # A coordinated gerund can belong to this purpose phrase.
                 return False
@@ -928,6 +965,7 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
         recipient = None
         obj = verb_object.match(text, verb.end())
         seating = False
+        match_adjunct = phrase_adjunct.match
         if needs_placement:
             # A coordinated progressive with its own object supplies the
             # verbal reading. A second role noun left it open above.
@@ -1032,7 +1070,7 @@ def _is_terminal_acronym(text, dot_index, end):
 RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="timed_placement"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="temporal_head"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 
