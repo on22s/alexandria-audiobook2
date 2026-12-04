@@ -98,12 +98,6 @@ _TTS_AMBIGUOUS_ABBREVIATIONS = frozenset({"no", "etc"})
 # protections.
 _TTS_TIME_ABBREVIATIONS = frozenset({"a.m", "p.m"})
 _TTS_COMPANY_SUFFIXES = frozenset({"co", "inc", "ltd", "corp"})
-# #2546: a suffix right after an opening quote or bracket opens a quotation
-# or an aside ("“Co. The door"), so no company name precedes it. "And" after
-# a suffix usually continues the name ("Vale Co. And Sons"), so it is not an
-# opener there. Both guards only withhold a split.
-_TTS_OPENING_MARKS = "\"'“‘([{（「『«"
-_TTS_AND_CLAUSE_OPENERS = frozenset({"then", "I", "he", "she", "it", "we", "they", "you"})
 # The #2495 company rule as PR #2543 shipped it, without the #2546 guards.
 # Only grouping profiles use it, to reconstruct chunk layouts saved with it.
 TTS_UNGUARDED_COMPANY_SUFFIXES = "unguarded_company_suffixes"
@@ -1110,37 +1104,25 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
 def _is_terminal_company_suffix(text, start, end, policy):
     """True when a company suffix may end a TTS sentence (#2495, #2546).
 
-    The suffix must follow a token, and under the current policy that token
-    is not an opening quote or bracket and ``And`` needs an explicit clause opener.
-    ``TTS_UNGUARDED_COMPANY_SUFFIXES`` skips both guards for saved layouts.
+    The historical policy requires only a preceding token. Fresh TTS also
+    distinguishes opening punctuation and title-cased name continuations.
     """
-    if not _has_preceding_token(text, start):
+    while start >= 0 and text[start].isspace():
+        start -= 1
+    if start < 0:
         return False
     if policy == TTS_UNGUARDED_COMPANY_SUFFIXES:
         return True
-    index = start
-    while text[index].isspace():
-        index -= 1
-    if text[index] in _TTS_OPENING_MARKS:
+    preceding = text[start]
+    if preceding in ("'", '"') or unicodedata.category(preceding) in ("Ps", "Pi"):
         return False
     following = _NEXT_WORD.match(text, end)
     if not following or following[1] != "And":
         return True
+    # "And Sons" can continue the name. Ordinary lowercase prose after
+    # "And", and the first-person pronoun, retain the sentence boundary.
     next_word = _NEXT_WORD.match(text, following.end())
-    return bool(next_word and next_word[1] in _TTS_AND_CLAUSE_OPENERS)
-
-
-def _has_preceding_token(text, start):
-    """True when an abbreviation follows text on the same line or above it.
-
-    A company suffix cannot open a sentence or a chunk; requiring a preceding
-    token also keeps a suffix at the start of a bounded continuation from
-    becoming a tiny chunk of its own.
-    """
-    index = start
-    while index >= 0 and text[index].isspace():
-        index -= 1
-    return index >= 0
+    return bool(next_word and (next_word[1].islower() or next_word[1] == "I"))
 
 
 def _follows_clock_value(text, start):

@@ -323,6 +323,41 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                 self.assertEqual(first_end, qwen_align.split_sentences(
                     text, accept_ambiguous_starts=True)[0][1])
 
+    def test_company_names_and_new_sentences_at_the_default_tts_budget(self):
+        prefix = "count " * 75 + "They hired Vale Co. "
+        for continuation, terminal in (
+                ("And Sons to supply copper wire by the crate.", False),
+                ("And Daughters to supply copper wire by the crate.", False),
+                ("And Ives to supply copper wire by the crate.", False),
+                ("And North Shore Logistics to deliver the next shipment.", False),
+                ("And May supplied copper wire by the crate.", False),
+                ("And the board signed the contract.", True),
+                ("And when the bell rang, the board signed the contract.", True),
+                ("And business resumed the following Monday.", True),
+                ("And I signed the delivery note for the company.", True),
+                ("And then the board signed the contract.", True),
+                ("And we left before anyone noticed.", True)):
+            text = prefix + continuation + " The council reconvened the following morning."
+            with self.subTest(continuation=continuation):
+                # All later sentence ends exceed the budget. The only
+                # alternatives are the suffix or the last whole word that fits.
+                cut = len(prefix) if terminal else text.rindex(" ", 0, 500) + 1
+                self.assertEqual(len(prefix) if terminal else None,
+                                 get_sentence_chunk_cut(text, 500))
+                self.assertEqual([text[:cut], text[cut:]], chunk_texts(text, 500))
+
+    def test_open_bracket_and_enclosed_name_at_the_default_tts_budget(self):
+        prefix = "clerk " * 75
+        for opening, closing in (("[", "]"), ("【", "】"), ("《", "》"), ("〔", "〕")):
+            for name in ("", "Vale "):
+                left = prefix + opening + name + "Co. "
+                text = left + "The clerk entered every parcel into the ledger before noon." + closing
+                with self.subTest(opening=opening, name=name):
+                    cut = len(left) if name else text.rindex(" ", 0, 500) + 1
+                    self.assertEqual(len(left) if name else None,
+                                     get_sentence_chunk_cut(text, 500))
+                    self.assertEqual([text[:cut], text[cut:]], chunk_texts(text, 500))
+
     def test_quoted_company_suffix_at_a_chunk_start_is_not_a_tiny_chunk(self):
         # #2546: main sent "“Co. " to TTS as a chunk of its own. The quoted
         # and bracketed forms now take the same bounded cut as the bare one.
