@@ -6750,7 +6750,14 @@
     , "tests.test_epub_scene_break_rule.SceneBreakPauseTests.test_trailing_silent_parts_after_a_break_do_not_create_a_chunk"
   ]
   , "test_epub_tolerant_metadata_diagnostics": [
-    "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_diagnostic_cli_entry_points_report_no_navigation_parser_error"
+    "tests.test_epub_tolerant_metadata_diagnostics.NavigationWithoutOrderedListTests.test_alignment_reads_the_same_spine_text_as_the_valid_neighbor"
+    , "tests.test_epub_tolerant_metadata_diagnostics.NavigationWithoutOrderedListTests.test_extraction_text_matches_the_valid_neighbor"
+    , "tests.test_epub_tolerant_metadata_diagnostics.NavigationWithoutOrderedListTests.test_fixtures_still_break_the_plain_ebooklib_reader"
+    , "tests.test_epub_tolerant_metadata_diagnostics.NavigationWithoutOrderedListTests.test_metadata_naming_recovers_the_opf_title_and_author"
+    , "tests.test_epub_tolerant_metadata_diagnostics.NavigationWithoutOrderedListTests.test_non_navigation_attribute_error_still_raises"
+    , "tests.test_epub_tolerant_metadata_diagnostics.NavigationWithoutOrderedListTests.test_only_the_invalid_nav_is_dropped"
+    , "tests.test_epub_tolerant_metadata_diagnostics.NavigationWithoutOrderedListTests.test_valid_navigation_keeps_its_parsed_toc_and_pages"
+    , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_diagnostic_cli_entry_points_report_no_navigation_parser_error"
     , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_extractor_comparison_baseline_reads_both_navigation_shapes"
     , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_non_navigation_read_failure_does_not_retry"
     , "tests.test_epub_tolerant_metadata_diagnostics.TolerantDiagnosticReaderTests.test_ordinary_diagnostics_use_one_plain_read"
