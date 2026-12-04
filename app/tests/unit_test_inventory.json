@@ -6579,7 +6579,8 @@
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_validate_epub_readaloud_names_the_utf32_smil"
   ]
   , "test_epub_readaloud_blank_media_type": [
-    "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_dependencies_outside_static_xhtml_require_a_source_repair"
+    "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_container_metadata_must_resolve_to_a_retained_member"
+    , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_dependencies_outside_static_xhtml_require_a_source_repair"
     , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_issue_reproduction_imports_and_exports_the_readable_chapter"
     , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_navigation_and_content_links_prevent_omitting_the_blank_member"
     , "tests.test_epub_readaloud_blank_media_type.BlankMediaTypeExportTests.test_readable_neighbours_sync_exactly_like_a_non_html_member"

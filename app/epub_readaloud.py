@@ -2832,6 +2832,27 @@ def _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_p
 
     if len(list(container.iter(f'{{{CONTAINER_NS}}}rootfile'))) != 1:
         refuse("another rendition may depend on the resource")
+    # OCF link hrefs resolve against the archive root, including when the
+    # package document lives in a subdirectory. Reject unfamiliar metadata
+    # because it can carry references or change the base for descendants.
+    ocf = f'{{{CONTAINER_NS}}}'
+    container_attrs = {
+        ocf + 'container': {'version'}, ocf + 'rootfiles': set(),
+        ocf + 'rootfile': {'full-path', 'media-type'}, ocf + 'links': set(),
+        ocf + 'link': {'href', 'rel', 'media-type'},
+    }
+    retained_paths = {item['path'] for key, item in manifest.items()
+                      if key not in omitted_ids}
+    for node in container.iter():
+        if node.tag not in container_attrs or set(node.attrib) - container_attrs[node.tag]:
+            refuse("the container contains metadata whose dependencies cannot be verified")
+        if node.tag == ocf + 'link':
+            target = split_epub_href(node.get('href', '').strip())
+            if not target or target.scheme or target.netloc or not target.path:
+                refuse("the container contains an unsupported link")
+            path = _resolve_uri_path(target.path, '', 'container link')
+            if path not in retained_paths or path not in output_members and path not in retained_stream:
+                refuse(f"the container references {path}")
     # Opaque retained resources (CSS, scripts, other packages, etc.) can
     # express dependencies outside XML URL attributes.
     raster_paths = {item['path'] for item in manifest.values()
@@ -2863,7 +2884,7 @@ def _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_p
     # Only permit static HTML whose references we can enumerate. In
     # particular, a base URL, style, script or srcset needs another resolver.
     tags = set("html head title body section article div span p h1 h2 h3 h4 h5 h6 "
-               "nav ol ul li a br em strong i b blockquote hr img".split())
+               "nav ol ul li a br em strong small i b blockquote hr img".split())
     allowed_tags = {f'{{{XHTML_NS}}}{tag}' for tag in tags}
     attrs = {'id', 'class', 'title', 'alt', 'lang', 'dir', 'href', 'src',
              f'{{{OPS_NS}}}type', '{http://www.w3.org/XML/1998/namespace}lang'}

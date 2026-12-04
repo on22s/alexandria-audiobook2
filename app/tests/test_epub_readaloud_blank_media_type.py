@@ -45,7 +45,7 @@ CHAPTER_A = _chapter('<h1>Chapter A</h1><p>Alpha walks home.</p>')
 CHAPTER_C = _chapter('<h1>Chapter C</h1><p>Gamma ends here.</p>')
 
 
-def _make_epub(items, spine, links, members, *, nav=True):
+def _make_epub(items, spine, links, members, *, nav=True, container_metadata=''):
     """EPUB 3 from ``items`` [(id, href, media-type attribute text)] and ``spine`` ids."""
     manifest = ('<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" '
                 'properties="nav"/>') if nav else ''
@@ -61,7 +61,7 @@ def _make_epub(items, spine, links, members, *, nav=True):
             '<?xml version="1.0"?><container version="1.0" '
             'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
             '<rootfile full-path="OEBPS/content.opf" '
-            'media-type="application/oebps-package+xml"/></rootfiles></container>')
+            'media-type="application/oebps-package+xml"/></rootfiles>' + container_metadata + '</container>')
         archive.writestr(
             'OEBPS/content.opf',
             f'<?xml version="1.0" encoding="UTF-8"?><package xmlns="{OPF_NS}" version="3.0" '
@@ -221,6 +221,25 @@ class BlankMediaTypeExportTests(unittest.TestCase):
                     for document in ('OEBPS/a.xhtml', 'OEBPS/c.xhtml', 'OEBPS/a.smil',
                                      'OEBPS/c.smil'):
                         self.assertEqual(_member(reference, document), _member(output, document))
+
+    def test_container_metadata_must_resolve_to_a_retained_member(self):
+        for target, namespace, allowed in [
+            ('%4FEBPS/%61.xhtml', '', True), ('OEBPS/%62.html', '', False),
+            ('OEBPS/a.xhtml', ' xmlns="urn:foreign"', False),
+            ('OEBPS/a.xhtml', ' xml:base="elsewhere/"', False),
+        ]:
+            metadata = f'<links{namespace}><link href="{target}" rel="fixture"/></links>'
+            raw = _make_epub([('b', 'b.html', ''), ('a', 'a.xhtml', XHTML)], ['b', 'a'],
+                             [('a.xhtml', 'Chapter A')], {'b.html': BLANK_MEMBER,
+                             'a.xhtml': _chapter('<p>Chapter <small>A</small></p>')},
+                             container_metadata=metadata)
+            with self.subTest(target=target, namespace=namespace):
+                if allowed:
+                    output, _ = _build(raw, ['Chapter A'])
+                    self.assertIn(target.encode(), _member(output, 'META-INF/container.xml'))
+                else:
+                    with self.assertRaisesRegex(ValueError, 'container'):
+                        _build(raw, ['Chapter A'])
 
     def test_navigation_and_content_links_prevent_omitting_the_blank_member(self):
         linking = _chapter('<h1>Chapter A</h1><p>Alpha reads <a href="b.html#x">the '
