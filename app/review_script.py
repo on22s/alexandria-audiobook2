@@ -584,18 +584,6 @@ def get_published_companion_identity(args, dedupe_map, registry_staging, proof=N
     return get_review_companion_identity(args)
 
 
-def get_current_output_fingerprint(output_path):
-    """Digest of the bytes currently published at the output path."""
-    try:
-        with open(output_path, encoding='utf-8') as stream:
-            published = json.load(stream)
-        if isinstance(published, list) and published:
-            return get_review_entries_fingerprint(published)
-    except (OSError, ValueError, TypeError):
-        pass
-    return None
-
-
 def get_coherent_output_snapshot(output_path, expected_sha256=None):
     """Return (digest, count, exact bytes) from one read of the current output.
 
@@ -618,18 +606,6 @@ def get_coherent_output_snapshot(output_path, expected_sha256=None):
     if expected_sha256 is not None and digest != expected_sha256:
         return None
     return digest, len(published), raw
-
-
-def get_current_output_entry_count(output_path):
-    """Entry count of the currently published output, for layout validation."""
-    try:
-        with open(output_path, encoding='utf-8') as stream:
-            published = json.load(stream)
-        if isinstance(published, list):
-            return len(published)
-    except (OSError, ValueError, TypeError):
-        pass
-    return None
 
 
 def get_reusable_review_completion(input_path, output_path, input_sha256, output_sha256,
@@ -2304,22 +2280,6 @@ def get_review_source_prefix_entries(target, index, lengths, single_length=None)
                 yield length, entry.positions, entry.layouts
 
 
-def get_review_source_prefix_positions(target, index, lengths):
-    """Yield ``(length, positions)`` for source rows prefixing ``target``.
-
-    Retained as the stable ``(length, positions)`` view of the prefix query for
-    callers and probes that do not need the precomputed duplicate layouts.
-    """
-    single_length = None
-    if len(lengths) == 1:
-        bucket = index[lengths[0]]
-        if bucket and isinstance(next(iter(bucket)), tuple):
-            single_length = lengths[0]
-    for length, positions, _layouts in get_review_source_prefix_entries(
-            target, index, lengths, single_length):
-        yield length, positions
-
-
 def get_review_lineage_z_array(pattern, text):
     """Return ``(z_array, offset)`` for ``pattern + [separator] + text``.
 
@@ -3076,41 +3036,6 @@ def _retained_parent_rows(text, scope, entries, parent_entries, parent_policy, a
     if get_review_scope_coverage(text, entries) != expected:
         raise ValueError('Scoped rows do not match the verified parent partition')
     return retained
-
-
-def _retained_leading_region(text, scope, entries):
-    """Unique raw region of wordless rows before the first retained word."""
-    from dialogue_spans import _normalize, _normalize_with_offsets
-    if not scope['start_word']:
-        return None
-    first = next((index for index, entry in enumerate(entries)
-                  if any(True for _ in iter_literal_words(entry['text']))), None)
-    if first is None or not first:
-        return None
-    anchor = entries[first].get('source_span')
-    if (not isinstance(anchor, (list, tuple)) or len(anchor) != 2
-            or any(type(value) is not int for value in anchor)):
-        raise ValueError('First retained row has no verified span')
-    leading = entries[:first + 1]
-    pieces = [leading[0]['text']]
-    for previous, current in zip(leading, leading[1:]):
-        gap = text[previous['source_span'][1]:current['source_span'][0]]
-        pieces.append(('' if not gap else ' ') + current['text'])
-    needle = _normalize(''.join(pieces))
-    normalized, offsets = _normalize_with_offsets(text)
-    matches = []
-    cursor = 0
-    while True:
-        position = normalized.find(needle, cursor)
-        if position < 0:
-            break
-        raw_start = offsets[position]
-        if _normalize(text[raw_start:anchor[1]]) == needle:
-            matches.append((raw_start, anchor[1]))
-        cursor = position + 1
-    if len(matches) != 1:
-        raise ValueError('Retained leading sequence is not uniquely located')
-    return matches[0]
 
 
 def _get_scoped_row_span(entry, source_length):

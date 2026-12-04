@@ -239,11 +239,6 @@ def get_active_book_id(*, state=None) -> Optional[str]:
     return secure_filename(stem) or None
 
 
-def _save_active_book_id(book_id: str, input_path: Optional[str] = None) -> None:
-    from book_state_transaction import apply_book_input_selection
-    apply_book_input_selection(DATA_DIR, input_path, secure_filename(book_id))
-
-
 def _saved_book_meta_path(name: str) -> str:
     return os.path.join(SCRIPTS_DIR, f"{name}.meta.json")
 

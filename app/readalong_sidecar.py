@@ -8,7 +8,6 @@ import hashlib
 import json
 import math
 import re
-import unicodedata
 
 from audio_pcm_producer import get_audio_duration_ms, get_pcm_source_shape, get_promoted_pcm_shape
 from speech_text import get_speech_preparation
@@ -49,19 +48,6 @@ def get_audio_file_sha256(path, limit=2 * 1024**3, *, cancel_check=None, allow_e
     if size == 0 and not allow_empty:
         raise ValueError("Exported audio is empty.")
     return digest, size
-
-
-def get_trim_head_frames(segment, take_layout):
-    """Frames of leading silence removed by trim (in take layout)."""
-    try:
-        from tts import get_trim_bounds_ms as _bounds
-        start_ms, _end_ms = _bounds(segment)
-    except Exception:
-        return None
-    if start_ms <= 0:
-        return 0
-    rate = take_layout[1]
-    return int(rate * start_ms / 1000.0)
 
 
 def map_word_spans_to_frames(cached, chunk_shape, layout, chunk_start_frame, chunk_end_frame,
@@ -144,15 +130,6 @@ def map_word_spans_to_frames(cached, chunk_shape, layout, chunk_start_frame, chu
         if cur["start_frame"] < prev["end_frame"]:
             return None, "ambiguous"
     return words, "aligned-estimated"
-
-
-def get_section_id(index, starts):
-    """Section id for a row index from sorted chapter-start offsets."""
-    current = "sec-0001"
-    for pos in starts:
-        if index >= pos:
-            current = f"sec-{len([p for p in starts if p <= index]):04d}"
-    return current
 
 
 def build_readalong_sidecar(*, entries, binding, includes_text, cancel_check=None, source_receipt=None):
@@ -417,11 +394,6 @@ def get_validated_sidecar(raw, *, expected_audio_sha256=None):
                 "[0-9a-f]{64}", str(source.get("settings_digest", ""))):
             raise ValueError("Sidecar source receipt is invalid.")
     return doc
-
-
-def get_normalized_source_text(text):
-    """Fold for EPUB/script matching: NFKC, casefold, collapse whitespace."""
-    return " ".join(unicodedata.normalize("NFKC", text or "").split()).casefold()
 
 
 def get_readalong_timing_report(sidecar_doc):

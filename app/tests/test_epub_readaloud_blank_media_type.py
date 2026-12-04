@@ -224,7 +224,8 @@ class BlankMediaTypeExportTests(unittest.TestCase):
 
     def test_container_metadata_must_resolve_to_a_retained_member(self):
         for target, namespace, allowed in [
-            ('%4FEBPS/%61.xhtml', '', True), ('OEBPS/%62.html', '', False),
+            ('%4FEBPS/%61.xhtml', '', True), ('OEBPS/%63ontent.opf', '', True),
+            ('OEBPS/%62.html', '', False), ('%63ontent.opf', '', False),
             ('OEBPS/a.xhtml', ' xmlns="urn:foreign"', False),
             ('OEBPS/a.xhtml', ' xml:base="elsewhere/"', False),
         ]:
@@ -233,13 +234,15 @@ class BlankMediaTypeExportTests(unittest.TestCase):
                              [('a.xhtml', 'Chapter A')], {'b.html': BLANK_MEMBER,
                              'a.xhtml': _chapter('<p>Chapter <small>A</small></p>')},
                              container_metadata=metadata)
-            with self.subTest(target=target, namespace=namespace):
-                if allowed:
-                    output, _ = _build(raw, ['Chapter A'])
-                    self.assertIn(target.encode(), _member(output, 'META-INF/container.xml'))
-                else:
-                    with self.assertRaisesRegex(ValueError, 'container'):
-                        _build(raw, ['Chapter A'])
+            for qwen in (False, True):
+                with self.subTest(target=target, namespace=namespace, qwen=qwen):
+                    if allowed:
+                        output, _ = _build(raw, ['Chapter A'], qwen=qwen)
+                        self.assertIn(target.encode(), _member(output, 'META-INF/container.xml'))
+                        self.assertTrue(_member(output, 'OEBPS/content.opf'))
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'container'):
+                            _build(raw, ['Chapter A'], qwen=qwen)
 
     def test_navigation_and_content_links_prevent_omitting_the_blank_member(self):
         linking = _chapter('<h1>Chapter A</h1><p>Alpha reads <a href="b.html#x">the '

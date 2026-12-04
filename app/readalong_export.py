@@ -691,11 +691,6 @@ def _require_app_source_receipt(source_snapshot, exclude=()):
             "settings_digest": settings_digest}
 
 
-def _source_receipt(manager, source_snapshot):
-    """Backwards-compatible thin wrapper (now fail-closed)."""
-    return _require_app_source_receipt(source_snapshot)
-
-
 # Signed-8 internal PCM -> unsigned-8 WAV bytes (bias 128), the same
 # rule as audio_streaming/audio_export (audioop.bias(data, 1, 128)).
 # A 256-byte table keeps the conversion bounded and streaming.

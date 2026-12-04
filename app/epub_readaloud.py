@@ -208,10 +208,6 @@ def _is_hidden_element(element):
     return is_html_hidden_attrs(element.attrib, element_namespace=_namespace(element.tag))
 
 
-def _text_node_text(node):
-    return "".join(node.itertext())
-
-
 def _read_manifest_items(opf_path, package, namespace):
     """Return each OPF manifest item as a declared-path tuple.
 
@@ -1337,14 +1333,6 @@ def _parse_clock_ms(value):
         raise ValueError(f"Invalid SMIL clock value: {value!r}")
     frac = (m.group(4) or "0").ljust(3, "0")
     return (hours * 3600 + minutes * 60 + seconds) * 1000 + int(frac)
-
-
-def get_smil_time(frame, sample_rate):
-    if not isinstance(frame, int) or isinstance(frame, bool) \
-            or not isinstance(sample_rate, int) or isinstance(sample_rate, bool) \
-            or sample_rate <= 0 or frame < 0:
-        raise ValueError("SMIL time is invalid.")
-    return _format_clock_ms(_frame_to_ms(frame, sample_rate))
 
 
 def _clip_bounds_ms(mapping, sample_rate):
@@ -2841,8 +2829,11 @@ def _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_p
         ocf + 'rootfile': {'full-path', 'media-type'}, ocf + 'links': set(),
         ocf + 'link': {'href', 'rel', 'media-type'},
     }
-    retained_paths = {item['path'] for key, item in manifest.items()
-                      if key not in omitted_ids}
+    # The generated package document is a valid OCF link target and cannot
+    # list itself in its own manifest. Still require the target in the output.
+    container_link_paths = {opf_path}
+    container_link_paths.update(item['path'] for key, item in manifest.items()
+                                if key not in omitted_ids)
     for node in container.iter():
         if node.tag not in container_attrs or set(node.attrib) - container_attrs[node.tag]:
             refuse("the container contains metadata whose dependencies cannot be verified")
@@ -2851,7 +2842,7 @@ def _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_p
             if not target or target.scheme or target.netloc or not target.path:
                 refuse("the container contains an unsupported link")
             path = _resolve_uri_path(target.path, '', 'container link')
-            if path not in retained_paths or path not in output_members and path not in retained_stream:
+            if path not in container_link_paths or path not in output_members and path not in retained_stream:
                 refuse(f"the container references {path}")
     # Opaque retained resources (CSS, scripts, other packages, etc.) can
     # express dependencies outside XML URL attributes.
