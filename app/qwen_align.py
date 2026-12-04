@@ -431,7 +431,7 @@ _RANK_ROLE_PARTICIPLE = re.compile(
     r"remaining|surviving)")
 
 
-# These role modifiers cannot take a bare group of people as their object.
+# The issued role-clause policy rejects these modifiers before a bare human object.
 # "Surviving" can ("surviving rivals"), but that reading licenses no recipient.
 _RANK_OBLIQUE_ROLE = frozenset(("acting", "incoming", "officiating", "outgoing", "presiding",
                                 "reigning", "remaining", "sitting"))
@@ -453,6 +453,25 @@ _RANK_PERSON_HEAD = rf"(?:{_RANK_OFFICE}|[a-z]+(?:ee|eer|ist|ician)s?)"
 _RANK_PERSON = (rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|(?:{_RANK_SPECIFIER}\s+)?"
                 rf"(?:{_RANK_ATTRIBUTE}\s+){{0,2}}{_RANK_PERSON_HEAD})")
 _RANK_TO_PERSON = re.compile(rf"\s+to\s+{_RANK_PERSON}")
+# Causative "sit" can specify a position, arrangement or companion. With
+# at/in/on, the head distinguishes a placement from a time or purpose adjunct.
+_RANK_SEATING_PARTICLE = re.compile(r"\s+down\b")
+_RANK_SEATING_PLACEMENT = re.compile(
+    rf"\s+(?:(?:alongside|beside|opposite|next to|across from|in front of)\s+(?:{_RANK_SPECIFIER}\s+)?{_RANK_NOMINAL}"
+    rf"|with\s+(?:{_RANK_PERSON}\b|{_RANK_SPECIFIER}\s+(?:families|family|parents?))"
+    r"|in (?:alphabetical|descending|ascending|numerical|reverse) order"
+    rf"|(?:around|at|behind|between|by|in|near|on|under)\s+(?:{_RANK_SPECIFIER}\s+)?"
+    rf"(?:(?:{_RANK_ATTRIBUTE}|back|front|middle|separate)\s+){{0,2}}"
+    r"(?:aisles?|armchairs?|beds?|bench(?:es)?|booths?|chairs?|circles?|couch(?:es)?|counters?|cushions?|"
+    r"desks?|doors?|floors?|ground|groups?|lines?|pairs?|pews?|pillars?|places?|platforms?|ranks?|rows?|"
+    r"seats?|sofas?|stations?|stools?|tables?|tiers?|walls?|windows?))\b")
+# After "and", a transfer verb with bare goods also fits the plural noun
+# grammar. Require evidence for its object before preferring the verb;
+# "collecting societies" and "issuing authorities" can be coordinated subjects.
+_RANK_TRANSFER_OF_GOODS = re.compile(
+    rf"\s+(?:collecting|delivering|dispensing|distributing|handing|issuing|mailing|selling|serving)\s+"
+    rf"(?:{_RANK_ATTRIBUTE}\s+)?(?:badges|ballots|books|cards|certificates|documents|drinks|forms|"
+    r"leaflets|letters|meals|medals|parcels|passes|programs|programmes|rations|supplies|tickets|tokens)")
 _RANK_AWARD_ADVERBS = rf"(?:\s+(?:almost|quite|very|{_RANK_ADVERB})){{0,4}}\s+\Z"
 _RANK_FRONTED_TO = re.compile(_RANK_FRONTED_TO_SUBJECT + _RANK_AWARD_ADVERBS)
 # A fronted dative must name someone who can receive the rank. A possessive
@@ -594,6 +613,7 @@ _RANK_DATIVE_BY_POLICY = {
     "attached_artwork": _RANK_RELIEF_DATIVE,
     "spatial_recipient": _RANK_SPATIAL_DATIVE,
     "role_clause": _RANK_SPATIAL_DATIVE,
+    "placement": _RANK_SPATIAL_DATIVE,
 }
 _RANK_RELIEF_MATERIAL = frozenset(
     "alabaster basalt brass bronze ceramic clay copper gold granite gypsum iron ivory jade limestone marble pewter plaster "
@@ -708,7 +728,7 @@ def _get_declared_rank_recipient(text, clause_start, participle, noun):
 
 
 def _has_fronted_rank_recipient(fronted, policy, text, clause_start, participle, noun):
-    if policy not in ("spatial_recipient", "role_clause"):
+    if policy not in ("spatial_recipient", "role_clause", "placement"):
         return all(_is_supported_rank_qualifier(q, policy) for q in fronted.groups() if q)
     first, first_qualifier, coordinator, second, second_qualifier = fronted.groups()
     for person, qualifier in ((first, first_qualifier), (second, second_qualifier)):
@@ -791,10 +811,14 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
     member = _RANK_MEMBER if use_phrase_grammar else _RANK_MODIFIED_PLURAL
     phrase_adjunct = _RANK_PHRASE_ADJUNCT if use_phrase_grammar else _RANK_CLAUSE_ADJUNCT
     verb_object = _RANK_VERB_OBJECT if use_phrase_grammar else _RANK_COORDINATE_OBJECT
-    noun = member.match(text, end)
     participle = text[max(0, end - 64):end].split()[-1].casefold()
+    seating = policy == "placement" and participle == "sitting"
+    particle = _RANK_SEATING_PARTICLE.match(text, end) if seating else None
+    noun = member.match(text, particle.end() if particle else end)
+    needs_placement = False
     complement = None
-    bare_role = (policy == "role_clause" and (participle in _RANK_OBLIQUE_ROLE or participle == "surviving"))
+    bare_role = (policy in ("role_clause", "placement")
+                 and (participle in _RANK_OBLIQUE_ROLE or participle == "surviving"))
     if bare_role:
         # A manner adjunct, an explicit role complement, or a state after
         # "remain" can ground the progressive without a direct object.
@@ -812,7 +836,9 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
         if bare_role and participle in _RANK_OBLIQUE_ROLE:
             head = noun[0].split()[-1]
             if re.fullmatch(_RANK_PERSON_HEAD, head) or get_canonical_noun_head(head, HUMAN_ROLE_NOUNS):
-                return False
+                if not seating:
+                    return False
+                needs_placement = particle is None
         recipient = _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start, participle)
         if bare_role and recipient is None:
             recipient = _RANK_TO_PERSON
@@ -823,6 +849,14 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
     has_transfer_recipient = False
     end = noun.end()
     while True:
+        # Check placement at the object boundary. A place inside a later
+        # purpose adjunct ("for the briefing on the benches") belongs to it.
+        if seating:
+            placement = _RANK_SEATING_PARTICLE.match(text, end) or _RANK_SEATING_PLACEMENT.match(text, end)
+            if placement:
+                needs_placement = False
+                end = placement.end()
+        object_end = end
         while True:
             adjunct = phrase_adjunct.match(text, end)
             if policy in _DIRECTIONAL_POLICIES and use_phrase_grammar:
@@ -834,13 +868,16 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
                     continue
             if not adjunct:
                 break
+            if needs_placement and adjunct[0].split()[0] in ("for", "to", "without"):
+                # A coordinated gerund can belong to this purpose phrase.
+                return False
             if recipient and recipient.fullmatch(text, end, adjunct.end()):
                 if policy not in _ATTACHMENT_POLICIES or not _RANK_TO_EXTENT.fullmatch(text, end, adjunct.end()):
                     has_transfer_recipient = True
             end = adjunct.end()
         coord = _RANK_COORDINATOR.match(text, end)
         if not coord:
-            return not has_transfer_recipient and bool(
+            return not needs_placement and not has_transfer_recipient and bool(
                 _RANK_CLAUSE_STOP.match(text, end) or _RANK_FINAL_SUBCLAUSE.match(text, end))
 
         # Try noun coordination first. In "and retired officers had arrived",
@@ -852,13 +889,22 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
             # attached recipient, a coordinated nominal can still name another.
             recipient = None
             has_transfer_recipient = False
-        if noun:
+        if noun and not (needs_placement and _RANK_TRANSFER_OF_GOODS.fullmatch(noun[0])):
+            if needs_placement and end != object_end:
+                return False
             end = noun.end()
             continue
         if not verb:
             return False
         recipient = None
         obj = verb_object.match(text, verb.end())
+        seating = False
+        if needs_placement:
+            # A coordinated progressive with its own object supplies the
+            # verbal reading. A second role noun left it open above.
+            if not verb[0].endswith("ing") or not obj:
+                return False
+            needs_placement = False
         end = obj.end() if obj else verb.end()
 
 
@@ -957,7 +1003,7 @@ def _is_terminal_acronym(text, dot_index, end):
 RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="role_clause"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="placement"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 

@@ -13612,6 +13612,7 @@
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_batch_refuses_named_narrator_before_dispatch_at_input_ceiling"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_batch_replace_backs_up_only_an_admitted_replacement"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_batch_sizing_uses_the_selected_pass_two_and_three_prompts"
+    , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_causative_sitting_needs_evidence_after_the_bare_role"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_clause_punctuation_after_an_attested_surname_is_a_cut"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_cli_execution_refuses_a_later_sealed_cut_before_provider_calls"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_evaluative_front_keeps_its_rank_join_in_both_packers"
