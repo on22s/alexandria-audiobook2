@@ -10,8 +10,11 @@ import re
 import unicodedata
 from typing import NamedTuple
 
+from english_noun_heads import (DEPICTION_OBJECT_NOUNS as _DEPICTION_OBJECT_NOUNS,
+                                HUMAN_ROLE_NOUNS as _HUMAN_ROLE_NOUNS,
+                                get_canonical_noun_head as _canonical_role_stem)
 from recall_core import tokens, ngrams, counter_recall
-from qwen_align import DOTTED_TITLE_PREFIXES
+from qwen_align import DOTTED_TITLE_PREFIXES, _SENTENCE_STARTERS
 from review_script import normalize_text
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters,
@@ -653,7 +656,22 @@ def _get_scene_continuation_span(text, opener, boundary, spans, memo=None):
     return opener, opener + 1, end, end
 
 
-def _scan_single_quoted_speech_spans(text):
+def _exclude_enclosed_spans(spans, ranges):
+    """Filter ordered spans by strictly enclosing opener offsets in ordered ranges."""
+    if not ranges:
+        return spans
+    result = []
+    index = furthest_end = 0
+    for span in spans:
+        while index < len(ranges) and ranges[index][0] < span[0]:
+            furthest_end = max(furthest_end, ranges[index][1])
+            index += 1
+        if span[0] >= furthest_end:
+            result.append(span)
+    return result
+
+
+def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True):
     """-> (spans, failed_ranges, ambiguous_marks); the one scan (#2331)."""
     spans, failed_ranges, ambiguous, index, length = [], [], [], 0, len(text)
     memo = {}
@@ -694,7 +712,7 @@ def _scan_single_quoted_speech_spans(text):
             # never closed either. Record its own range as well, so a pair it
             # contains still marks the chunk uncertain: resuming after the
             # range used to hide the inner failed range (#2331 review 4). It is
-            # record-only; the spans found after the jump are still filtered.
+            # record-only; it can exclude spans found after the jump.
             # Only the innermost open range is recorded: every earlier stack
             # range starts before it and the outer range already covers the
             # text up to `limit`, so the innermost bound is the only one that
@@ -705,27 +723,25 @@ def _scan_single_quoted_speech_spans(text):
                 nested_index = stack[-1][0]
                 failed_ranges.append(
                     (nested_index, _single_quote_span_limit(text, nested_index)))
-            # No span starting inside a failed range can be adopted (it is
-            # dropped below), so resume after the range instead of scanning
+            # No span starting inside a failed range can be adopted,
+            # so resume after the range instead of scanning
             # every opener inside it. Without this an adversarial all-opener
             # input was O(n * 500): 75 KB took 2.5-3.6 s (#2331 review 3).
             index = limit
             continue
-    if spans and failed_ranges:
+    # Recovery needs the raw closed siblings before any enclosing failure is applied.
+    if mixed_siblings and spans and failed_ranges:
         recovered = [span for start, end in failed_ranges
                      if (span := _get_scene_continuation_span(text, start, end, spans, memo))]
         if recovered:
             opened = {span[0] for span in recovered}
             failed_ranges = [(start, end) for start, end in failed_ranges if start not in opened]
-            spans = [span for span in spans
-                     if not any(rec[0] < span[0] < rec[2] for rec in recovered)]
+            spans = _exclude_enclosed_spans(spans, [(r[0], r[2]) for r in recovered])
             spans = sorted(spans + recovered)
-    return ([span for span in spans
-             if not any(start < span[0] < end for start, end in failed_ranges)],
-            failed_ranges, ambiguous)
+    return _exclude_enclosed_spans(spans, failed_ranges), failed_ranges, ambiguous
 
 
-def get_single_quoted_speech_spans(text):
+def get_single_quoted_speech_spans(text, *, mixed_siblings=True):
     """-> [(opener, content_start, content_end, closer)] for single-quoted speech.
 
     ONE function decides what a single-quoted speech span is, so the quote
@@ -740,7 +756,7 @@ def get_single_quoted_speech_spans(text):
     the nesting cannot be resolved within the bound, no outer span is returned
     (abstain) instead of closing at the inner mark.
     """
-    return _scan_single_quoted_speech_spans(text)[0]
+    return _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[0]
 
 
 def is_double_quote_inside_span(text, start, end):
@@ -992,7 +1008,7 @@ def _get_mixed_sibling_evidence(text, spans):
     return False, confirmed
 
 
-def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
+def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
     Curly quotes may be nested. Some source dialogue also uses an inner opening
@@ -1055,9 +1071,9 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
     # The same scan supplies the failed ranges and the complete spans the
     # analysis did not adopt. A span-start scan is not repeated (#2331).
     _all_single_spans, _failed_single_ranges, _ambiguous_single_marks = (
-        _scan_single_quoted_speech_spans(text))
+        _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings))
     unresolved_sibling, confirmed = (False, [])
-    if not initial_depth:
+    if mixed_siblings and not initial_depth:
         unresolved_sibling, confirmed = _get_mixed_sibling_evidence(text, _all_single_spans)
     adopted_single_spans = _get_adopted_single_quote_spans(
         text, _all_single_spans, _failed_single_ranges, confirmed)
@@ -1418,7 +1434,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False):
               "unadopted_single_quote_spans": unadopted_single_spans}
     if exact_siblings:
         result["exact_sibling_regions"] = True
-    if not initial_depth:
+    if mixed_siblings and not initial_depth:
         display = _match_displayed_object(text)
         if display and display["regions"]:
             displayed = display["regions"]
@@ -1465,8 +1481,10 @@ _DIALOGUE_QUOTE_SUFFIX = re.compile(
 _LEXICAL_RELATION_CONTEXT = re.compile(
     r"(?:\b(?:known|classified)\s+as|\breferred\s+to\s+as|"
     r"\b(?:rated|ranked)(?:\s+as)?|"
-    r"\b(?:called|(?:re)?named)|\b(?:is|was)\s+titled|\bmeans)"
+    r"\b(?:called|named)|\bmeans)"
     r"(?:\s+(?:a|an|the))?\s*$", re.IGNORECASE)
+_LEXICAL_TITLE_CONTEXT = re.compile(
+    r"\b(?:renamed|(?:is|was)\s+titled)(?:\s+(?:a|an|the))?\s*$", re.IGNORECASE)
 _LEXICAL_LABEL_CONTEXT = re.compile(
     rf"\b(?:the\s+)?{_LEXICAL_LABEL}(?:\s+(?:is|was|of))?\s*$",
     re.IGNORECASE)
@@ -1478,7 +1496,7 @@ _LEXICAL_QUOTE_SUFFIX = re.compile(
 _QUOTED_CLAUSE_END = re.compile(r"[.!?…。！？,;:，、]\s*$")
 
 
-def _get_quote_role(prefix, quoted_text, suffix):
+def _get_quote_role(prefix, quoted_text, suffix, *, title_context=True):
     """Return a role only when grammar strongly identifies a lexical quote."""
     if (_DIALOGUE_QUOTE_PREFIX.search(prefix) or
             _ACTIVE_CALLED_QUOTE_PREFIX.search(prefix) or
@@ -1486,7 +1504,7 @@ def _get_quote_role(prefix, quoted_text, suffix):
              _QUOTED_CLAUSE_END.search(quoted_text)) or
             _DIALOGUE_QUOTE_SUFFIX.search(suffix)):
         return None
-    if (_LEXICAL_RELATION_CONTEXT.search(prefix) or
+    if (_LEXICAL_RELATION_CONTEXT.search(prefix) or (title_context and _LEXICAL_TITLE_CONTEXT.search(prefix)) or
             _LEXICAL_LABEL_CONTEXT.search(prefix) or
             _LEXICAL_USAGE_CONTEXT.search(prefix)):
         return "LEXICAL_QUOTE"
@@ -1496,7 +1514,7 @@ def _get_quote_role(prefix, quoted_text, suffix):
     return None
 
 
-def classify_lexical_quote_regions(source_text, quote_analysis):
+def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context=True):
     """Classify only strongly signalled quoted reference terms as narration."""
     regions = []
     quoted = list(re.finditer(r'["“「『]([^"”」』\n]+)["”」』]', source_text))
@@ -1512,7 +1530,7 @@ def classify_lexical_quote_regions(source_text, quote_analysis):
                     continue
                 prefix = source_text[max(0, match.start() - 100):match.start()]
                 suffix = source_text[match.end():match.end() + 100]
-                quote_role = _get_quote_role(prefix, match.group(1), suffix)
+                quote_role = _get_quote_role(prefix, match.group(1), suffix, title_context=title_context)
                 if quote_role:
                     updated["type"] = "NARRATOR"
                     updated["quote_role"] = quote_role
@@ -1964,9 +1982,668 @@ def _introduced_character_findings(source_text, output_text, entries, quote_anal
     return findings
 
 
+# Physical conditions and path nouns with strong evidence of a single phrase.
+# Inflection alone cannot distinguish a modifier from a noun like “landing”.
+_PATH_CONDITIONS = frozenset({"blocked", "collapsed", "cracked", "damaged", "flooded"})
+_PATH_NOUNS = frozenset({"bridge", "corridor", "lane", "passage", "path", "road", "tunnel", "walkway"})
+_DESTINATION_PREPOSITION = r"(?:across|along|by|into|over|past|through|to|towards?)"
+
+
+_DESTINATION_TAIL = re.compile(
+    rf"\b{_DESTINATION_PREPOSITION}\s+(?:(the|an?)\s+)?([A-Za-z]+)\.$")
+_STATEMENT_START = r"""(?:^|[.!?]["”’'»]?)\s*"""
+_POSSESSIVE = r"(?:my|your|his|her|their|our)"
+_MARKING = r"(?:badge|label|card|plaque|plate|sign|nameplate|tablet|roster|inscription|placard|stone)"
+_MARKED_SUBJECT = rf"(?:the|an?|{_POSSESSIVE})\s+(?:[\w'-]+\s+)?{_MARKING}"
+_PRINTED_LABEL = re.compile(
+    rf"{_STATEMENT_START}(?P<surface>{_MARKED_SUBJECT})\s+"
+    r"(?:read|bore|displayed|proclaimed|listed|showed|said)\s*[:=]?\s*$", re.I)
+_EXPLICIT_NAME = re.compile(
+    rf"{_STATEMENT_START}(?:{_POSSESSIVE}\s+(?:full\s+)?name\s+(?:was|is)|"
+    rf"{_MARKED_SUBJECT}(?:\s+on\s+{_MARKED_SUBJECT})?\s+(?:clearly\s+)?(?:gave|listed|recorded|identified|named)\s+"
+    rf"(?:{_POSSESSIVE}\s+(?:full\s+)?name|him|her|them)\s+as)\s+$", re.I)
+_QUOTED_ASSIGNMENT = re.compile(
+    rf"{_STATEMENT_START}(?:they|she|he|we|I)\s+(?:called|addressed)\s+"
+    r"(?:him|her|them|me|us|you)\s+(?:as\s+)?$", re.I)
+_PRINTED_POST = re.compile(
+    rf"{_STATEMENT_START}{_MARKED_SUBJECT}\s+listed (?:the bearer['’]s|the) post(?: of [^.!?]+)?\.\s*"
+    rf"(?:it|{_MARKED_SUBJECT}) read\s*$", re.I)
+
+
+# The naming clause can extend through a completed past event. An instruction
+# with a prospective time clause ("March until I give the signal") stays open.
+_PAST_NAME_DURATION = re.compile(
+    r"\s+(?:until|(?:long\s+)?after)\s+(?:she|he|they|we|I)\s+"
+    r"(?:had\s+(?:been|gone|left|[a-z]+ed)|left|was|were)\b", re.I)
+_PRINTED_ROLE = re.compile(
+    r"(?:personal|senior|consulting|research|field|relief)\s+"
+    r"(?:physician|assistant|liaison)(?:\s+(?:temporarily\s+)?(?:assigned|reassigned))?\s+to", re.I)
+# In a naming or inscription predicate the assertion itself must be true.
+_TITLE_IDENTITY = re.compile(
+    rf"\s+(?:appear(?:ed|s)\s+on\s+{_MARKED_SUBJECT}\b|"
+    rf"(?:was|were|is)\s+(?:{_POSSESSIVE}\s+(?:full\s+)?name|"
+    r"(?:the|an?)\s+(?:minister|doctor))\b)")
+
+# An action independently identifies its subject even when it never happened.
+# Keep the head case-sensitive: a following surname such as "Read" or "Rose"
+# is not a predicate. Only ordinary manner/frequency modifiers license a head.
+_ACTION_MODIFIER = (r"(?:quietly|silently|slowly|quickly|carefully|patiently|calmly|gently|"
+                    r"promptly|usually|often|sometimes|always|rarely|never)")
+# "Stood for" can describe what a name denotes. "Referred to" needs
+# evidence of a person's act of reference, not merely a possible referent.
+_STAND_COMPLEMENT = r"(?!\s+for\b)"
+_PERSONAL_REFERENCE = (rf"(?=\s+to\s+{_POSSESSIVE}\s+(?:(?:earlier|previous|former|own)\s+)?"
+                       r"(?:postings?|letters?|work|speech|remarks?)\b)")
+# These heads also predicate an expression ("call to mind", "count among").
+# License only the personal request or the transitive counting construction.
+_ACTION_BASE = (rf"(?:answer|arrive|bring|call(?=\s+for\s+{_POSSESSIVE}\s+)|catch|close|come|"
+                rf"count(?=\s+(?:the|an?|{_POSSESSIVE})\s+)|deliver|draw|drink|drive|eat|enter|find|get|"
+                r"give|go|hear|hold|keep|lead|leave|look|make|meet|open|put|"
+                rf"read|refer{_PERSONAL_REFERENCE}|rescue|return|rise|run|say|see|sign|sit|speak|stand{_STAND_COMPLEMENT}|"
+                r"take|tell|wait|walk|work|write)")
+# Keep inflections of known actions. An arbitrary -ed head can instead
+# predicate denotation or existence of the expression itself.
+_REGULAR_PAST = (r"(?:answered|arrived|bolted|carried|cleaned|closed|delivered|entered|fixed|looked|lowered|opened|polished|repaired|"
+                 rf"referred{_PERSONAL_REFERENCE}|rescued|returned|signed|unlocked|waited|walked|welcomed|worked)")
+_PARTICIPLE = (rf"(?:{_REGULAR_PAST}|brought|caught|come|found|gone|heard|held|kept|left|made|"
+               rf"met|put|read|said|sat|seen|spoken|swept|stood{_STAND_COMPLEMENT}|taken|told|written)")
+_TITLE_ACTION = re.compile(
+    rf"\s+(?:{_ACTION_MODIFIER}\s+)*(?:(?:did|does|do)(?:\s+not|n['’]t)?\s+"
+    rf"(?:{_ACTION_MODIFIER}\s+)*{_ACTION_BASE}|"
+    rf"(?:was|were|is|are)(?:\s+not|n['’]t)?\s+(?:{_ACTION_MODIFIER}\s+)*"
+    rf"(?:carrying|reading|writing|walking|working|waiting|sitting|standing{_STAND_COMPLEMENT}|speaking|looking|holding)|"
+    rf"(?:has|had|have)(?:\s+not|n['’]t)?\s+(?:already\s+|{_ACTION_MODIFIER}\s+)*{_PARTICIPLE}|"
+    rf"{_REGULAR_PAST}|signs|opens|walks|enters|waits|arrives|returns|"
+    rf"led|leads|reads?|wrote|writes|went|goes|(?:stood|stands){_STAND_COMPLEMENT}|sat|sits|took|takes|"
+    r"left|leaves|spoke|speaks|put|kept|rose|ran|came|brought|caught|swept|drew|drank|drove|"
+    r"ate|found|gave|got|heard|held|made|met|said|saw|told)\b")
+
+_MODAL = r"(?:may|might|would|could)"
+# A finite action can take an object with a restrictive clause (including
+# a zero relative), or a speaker can report a finite complement. Locate the
+# subordinate subject and modal together. Leave outer qualifications intact.
+_CLAUSE_SUBJECT = rf"(?:it|{_REPORTING_SUBJECT})"
+_OBJECT_NOUN = (rf"(?:the|an?|{_POSSESSIVE})\s+"
+                r"(?:(?!(?:and|or|but|if|that|which|who|whom)\b)[a-z]+\s+){1,4}")
+_SUBORDINATE_MODAL = re.compile(
+    rf"\s+{_OBJECT_NOUN}(?:(?:that|which|who|whom)\s+(?:{_CLAUSE_SUBJECT}\s+)?|"
+    rf"{_CLAUSE_SUBJECT}\s+)(?P<modal>{_MODAL})\s+[a-z]+\b")
+_REPORTED_MODAL = re.compile(
+    rf"\s+(?:that\s+)?{_CLAUSE_SUBJECT}\s+(?P<modal>{_MODAL})\s+[a-z]+\b")
+
+# A particle and a role complement can predicate adoption of the expression
+# itself ("took off as a name"). Its grammatical subject need not be a person.
+_LABEL_COMPLEMENT = re.compile(
+    # Particles and predicative complements ("took hold", "looked promising")
+    # can precede a subject role. A determiner starts a separate object.
+    rf"\s+(?P<before_role>(?:(?!(?:an?|the|{_POSSESSIVE}|me|him|them|it|us|you|she|he|they|"
+    r"we|and|or|but|if|as)\b)[a-z]+\s+){0,5})as\s+"
+    r"(?:(?:an?|the|their|its)\s+)?(?:[a-z]+\s+){0,2}(?:nickname|name|label|title)"
+    r"(?=$|[,;:]|\s+(?:for|of|in|among|at|on)\b)")
+# In these transitive frames the proposed role belongs to the object.
+# A direct quotation arrives as "quoted words". Keep "read well as a name"
+# and "looked promising as a name" available as descriptions of the subject.
+_LABELED_OBJECT = re.compile(
+    r"(?:(?:write|writes|wrote|written|writing)(?: down)?|put (?:down|forward)|"
+    r"(?:read|reads|reading) out) (?!(?:down|itself)\b)[a-z]+(?: [a-z]+)*|"
+    r"(?:say|said|speak|speaks|spoke|spoken|speaking|read|reads|reading) "
+    r"(?:(?:aloud|out) )?(?:quoted words|initials|names|labels|nicknames)"
+    r"(?: (?:aloud|out loud|once|twice|again|softly|quietly|loudly|slowly|quickly|"
+    r"calmly|gently|clearly|firmly|plainly|carefully|smoothly|distinctly|briefly)){0,2}")
+# A bare "caught on", including a time or place adjunct, can describe
+# adoption. A prepositional object and a second, physical result sharing the
+# subject distinguish a person snagging on something.
+_CAUGHT_ON = re.compile(r"\s+on\b")
+_GARMENT = rf"{_POSSESSIVE}\s+(?:coat|sleeve|shirt|belt|jacket|dress|skirt|cloak)\b"
+_RESCUER = rf"(?:{_REPORTING_SUBJECT}|(?:two|three|several|both)\s+[a-z]+)"
+_ATTACHMENT_PARTICIPLE = (
+    rf"(?:(?:tearing|ripping|snagging|rending)\s+{_GARMENT}|"
+    rf"(?:dangling|hanging)\s+(?:there\s+)?(?:by|from)\s+{_POSSESSIVE}\s+[a-z]+)"
+    rf"(?:\s+(?:as|while|when|before|until)\s+(?:{_REPORTING_SUBJECT}|it)\s+"
+    r"(?:[a-z]+\s+){0,5}[a-z]+)?")
+_ATTACHMENT_RESULT = re.compile(
+    rf"\s+on\s+(?:the|an?|{_POSSESSIVE})\s+(?:"
+    r"(?:[\w'-]+\s+){1,4}"
+    r"and\s+(?:(?:dangled?|hang|hung|stay(?:ed)? suspended)\s+(?:there\s+)?"
+    rf"(?:(?:by|from)\s+{_POSSESSIVE}\s+[a-z]+|"
+    rf"until\s+{_RESCUER}\s+(?:(?:freed?|released?)\s+(?:him|her|them)|"
+    r"pull(?:ed)?\s+(?:him|her|them)\s+(?:free|down)))|"
+    rf"(?:(?:struggled?\s+to\s+)?free|tear|tore)\s+{_GARMENT}|"
+    r"(?:freed? (?:himself|herself|themselves)|pull(?:ed)? (?:himself|herself|themselves) free))\b|"
+    rf"(?:[\w'-]+\s+){{0,3}}[\w'-]+(?P<participle_aside>,\s+{_ATTACHMENT_PARTICIPLE})(?=$|[,;:—(]))")
+_REFERENCE_CORRECTION = re.compile(r"(?:the|that|this) name (?:instead )?refer(?:red|s) to\b", re.I)
+
+_UNASSERTED = re.compile(
+    r"\b(?:if|unless|whether|perhaps|supposedly|reportedly|allegedly|apparently|"
+    r"supposed|rumou?red|mistakenly|incorrectly|according to|or so|as though|"
+    rf"was said to|{_MODAL})\b", re.I)
+_FICTION = r"(?:imagined|fictional|fictitious|imaginary|hypothetical|purported|alleged|unconfirmed|unverified|made[- ]up|invented)"
+_FICTIONAL_MARKING = re.compile(rf"\b{_FICTION}\b", re.I)
+_FICTIONAL_FRAME = re.compile(
+    rf"\b(?:in|within|from|during)\s+(?:(?:an?|the|{_POSSESSIVE})\s+)?"
+    r"(?:(?!(?:to|of|about|by|the|an?|and|that|he|she|they|his|her)\b)[a-z]+\s+){0,3}"
+    rf"(?:dreams?|imagination|mind|fantas(?:y|ies)|fiction|stor(?:y|ies)|novel|tale|{_FICTION})\b"
+    rf"|\b{_FICTION}\s+(?:name|identity|character)\b", re.I)
+_REPORT_AFTER_STOP = re.compile(
+    r"(?i:(?:or so|according to|but only|as if)\b|"
+    r"(?:this|that|it) (?:was|is) (?:a lie|untrue|false|only a dream)\b)|"
+    rf"(?i:so\s+)?{_REPORTING_SUBJECT}\s+(?:[\w'-]+ly\s+)?"
+    r"(?i:claimed|guessed|supposed|imagined|speculated|insisted)(?:\s+[\w'-]+ly)?\s*[.!?]")
+# A retrospective qualification needs a referent. A different allegation,
+# a different rehearsal event, or weather in a dream says nothing about the
+# preceding assertion. Keep the evidence within the following sentence.
+_NOMINAL_REPORT = re.compile(
+    r"(?:this|that|it) (?:was|is) (?:(?:only|merely|just|simply) )?"
+    rf"(?:(?:the |an? )?(?:[\w'-]+ ){{0,2}}[\w'-]+['’]s |{_POSSESSIVE} |the |an? )?"
+    r"(?:(?:unverified|unconfirmed|unsupported) )?(?:claim|allegation|supposition|guess|invention)"
+    rf"(?: (?:by|from) {_REPORTING_SUBJECT})?\s*[.!?]", re.I)
+_LETTERING = r"(?:letters?|lettering|words?|name|inscription)"
+_IMAGINED_WORDS = re.compile(
+    rf"(?:those|these) (?:{_LETTERING} (?:existed|were) only (?:in|within) "
+    rf"(?:{_POSSESSIVE}|the) (?:imagination|dream)\b|"
+    rf"were (?:only |merely |just )?the {_LETTERING} "
+    rf"(?:(?:that|which) )?{_REPORTING_SUBJECT} (?:had )?imagined"
+    rf"(?: on {_MARKED_SUBJECT})?\s*[.!?])", re.I)
+_REHEARSAL = r"(?:in|during) (?:(?:the|a) )?(?:dress )?rehearsal\b"
+_REHEARSAL_FRAME = re.compile(_REHEARSAL, re.I)
+_MARKING_PREDICATE = r"(?:bear|bore|read|show(?:ed)?|display(?:ed)?|spell(?:ed)?)"
+_REFERENCED_MARK = rf"{_MARKING_PREDICATE}\s+(?:that|those|these|the|this)\s+{_LETTERING}\b"
+_RESTRICTED_MARK = re.compile(
+    rf"it\s+{_REFERENCED_MARK}\s+only\s+{_REHEARSAL}", re.I)
+_FRAME_REFERENCE = re.compile(
+    rf"\s*(?:[.!?]|,?\s*(?:(?:that|this)\s+(?:is|was)\b|"
+    rf"(?:the\s+(?:{_MARKING}|{_LETTERING}))\b|"
+    rf"it\s+{_REFERENCED_MARK}|"
+    rf"(?:alone |only )?did\s+(?:the|a)\s+(?:[a-z]+\s+){{1,3}}{_REFERENCED_MARK}))", re.I)
+# In an inverted "only in ... could she see" clause the restriction can
+# qualify the observer's sight alone. Require the real counterpart to be
+# blank and bind both surface mentions to the asserted inscription.
+_SURFACE_REFERENCE = rf"(?:it|{_MARKED_SUBJECT})"
+_CONTRAST_SEPARATOR = re.compile(
+    r"(?:\s*[.!]\s+|(?:,\s*(?:and|but|yet)|;\s*(?:and|but|yet)?|\s+(?:and|but))\s+)", re.I)
+_RESTRICTED_PERCEPTION = re.compile(
+    rf"only\s+(?:{_FICTIONAL_FRAME.pattern}|{_REHEARSAL})"
+    rf"\s*,?\s*(?:could|did)\s+{_REPORTING_SUBJECT}\s+(?:see|read)\s+"
+    rf"(?:those|these|that|this)\s+{_LETTERING}\s+on\s+({_SURFACE_REFERENCE})\b", re.I)
+_REAL_BLANK_SURFACE = re.compile(
+    rf"in (?:waking life|real life|reality),?\s+({_SURFACE_REFERENCE})\s+"
+    rf"(?:(?:was|is)\s+blank|(?:bore|bears|had|has)\s+no\s+{_LETTERING})\b", re.I)
+# A real, earlier marking can explain why the same surface is blank now.
+# Bind the patient of the change (or recollection), including its location.
+_SPECIFIC_LETTERS = rf"(?:those|these|that|this|the)\s+(?:old\s+)?{_LETTERING}\b"
+_RECALLED_LETTERS = (
+    rf"{_SPECIFIC_LETTERS}(?:\s+(?:(?:that|which)\s+)?{_REPORTING_SUBJECT}\s+"
+    r"(?:had\s+)?(?:remembered|recalled|seen|read))?")
+_ERASURE = r"(?:erased|destroyed|removed|scraped|sanded|rubbed|wiped|painted over)"
+_WEATHERING = (
+    r"(?:had\s+(?:worn|faded|weathered|washed|flaked|peeled|rusted)|"
+    r"wore|faded|weathered|washed|flaked|peeled|rusted)(?:\s+(?:away|off|out))?")
+_MARK_HISTORY = re.compile(
+    rf"(?:(?P<actor>{_REPORTING_SUBJECT}|(?i:someone))\s+(?:(?:himself|herself|had|already)\s+)*"
+    rf"(?:{_ERASURE}(?:\s+(?:away|off|out))?|remembered|recalled)\s+{_SPECIFIC_LETTERS}|"
+    rf"(?i:{_RECALLED_LETTERS})\s+(?:(?:had been|was|were)\s+{_ERASURE}(?:\s+(?:away|out))?|{_WEATHERING})|"
+    rf"(?P<surface>(?i:{_SURFACE_REFERENCE}))\s+(?:had been|was) stripped of its {_LETTERING})\b")
+_HISTORY_LOCATION = re.compile(rf"\s+(?:from|on|off)\s+({_SURFACE_REFERENCE})\b", re.I)
+_HISTORY_CONTENT = re.compile(r"(?:\s+reading|,?\s+(?:which|that)\s+(?:read|said))\s+", re.I)
+_INSCRIPTION_QUOTE_PAIRS = frozenset((*_DOUBLE_QUOTE_PAIRS, *_SINGLE_QUOTE_OPEN_CLOSE.items()))
+_HISTORY_SITE = re.compile(
+    r"\s+(?P<site>(?:at|in|by|near|beside|behind|outside|inside)\s+the\s+[\w'-]+)\b", re.I)
+_HISTORY_PAST_VERB = (
+    r"(?:[a-z]+ed|began|built|came|chose|fell|found|gave|got|grew|kept|"
+    r"led|left|lost|made|met|put|ran|rose|said|saw|sent|set|sold|spent|stood|took|told|went|won|wrote)")
+_HISTORY_SUBJECT = re.compile(
+    rf"\s+{_REPORTING_SUBJECT}\s+(?:{_MODAL}|did|was|were|had|{_HISTORY_PAST_VERB})\b")
+_HISTORY_TIME_CLAUSE = re.compile(r"\s+(?:(?:long|shortly)\s+)?(?:before|after|when|since|while)\b", re.I)
+_HISTORY_TIME = re.compile(
+    r"(?:\s*[.!]?$|\s+(?:during|yesterday|(?:the )?(?:last|previous|following)|"
+    r"(?:(?:the|a|one) )?(?:day|week|month|year)s? (?:before|earlier|ago)|"
+    rf"(?:from|in) {_POSSESSIVE} (?:youth|childhood)|"
+    r"in (?:the )?(?:(?:winter|summer|autumn|spring|great|last|previous) )?"
+    r"(?:storms?|fire|flood|rain|salt air|wind|weather|decades?|years?|winters?)|"
+    r"over (?:the )?(?:years?|winters?|decades?|centuries|time)|"
+    r"as (?:it|they) had|(?:he|she|they) (?:remembered|recalled) from)\b)", re.I)
+_NEGATION = re.compile(r"\b(?:no|not|never|neither|nowhere|nobody|failed to)\b|n['’]t\b", re.I)
+
+# Require a complete description of the physical marking. A preposition
+# alone also introduces guesses, accounts and imaginary settings.
+_SPATIAL_RELATION = r"(?:beneath|above|below|over|across|along|beside|behind|between|near)"
+_PART_OF_SURFACE = r"(?:to the (?:left|right) of|at the (?:top|bottom|cent(?:er|re)) of)"
+_LOCATION = rf"(?:{_PART_OF_SURFACE}|{_SPATIAL_RELATION}|in|on|at|under|by|with)"
+_PLACE_OR_MEDIUM = (r"(?:ink|enamel|letter(?:s|ing)|handwriting|capitals|italics|type|script|print|leaf|paint|"
+                    r"edge|margin|bottom|top|center|centre|side|corner|line|"
+                    r"latch|handle|door(?:way)?|window|crest|seal|stamp|signature|date|heading)")
+# An explicitly spatial relation takes an ordinary landmark. The more
+# ambiguous "in", "under" and "with" also need a physical medium or surface.
+_MODIFIER = r"(?!(?:about|of|from|that|as|who|he|she|they|was|were|is|are)\b)[a-z]+[ -]"
+_MARKING_OBJECT = re.compile(rf"(?:{_MODIFIER})*{_PLACE_OR_MEDIUM}")
+_LANDMARK = re.compile(rf"(?:the|an?|{_POSSESSIVE})\s+(?:{_MODIFIER}){{0,2}}[a-z]+")
+_MANNER = r"(?:awkwardly|unevenly|evenly|neatly|faintly|crookedly|boldly|clearly|prominently|legibly)"
+_DEGREE = r"(?:slightly|quite|rather|a little)"
+_CORROBORATION = re.compile(
+    r"as (?:the|an?|her|his|their) (?:original |surviving )?"
+    r"(?:photograph|photo|rubbing|record|records|copy|inscription) "
+    r"(?:confirm(?:ed|s)?|show(?:ed|s)?|prove(?:d|s)?)")
+_NAME_JOINERS = "-‐‑'’"
+
+
+def _is_physical_placement(text):
+    if re.fullmatch(r"under\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*", text):
+        return True
+    modifier, *phrases = re.split(rf"(?:\s+and\s+)?\b({_LOCATION})\s+", text)
+    if not phrases:
+        return bool(re.fullmatch(rf"(?:{_DEGREE}\s+)?{_MANNER}", modifier))
+    if modifier and not re.fullmatch(
+            rf"(?:just|right|directly|immediately|(?:{_DEGREE}\s+)?{_MANNER})\s+", modifier):
+        return False
+    for relation, obj in zip(phrases[::2], phrases[1::2]):
+        obj = obj.strip()
+        if re.fullmatch(_PART_OF_SURFACE, relation) and re.fullmatch(_MARKED_SUBJECT, obj):
+            continue
+        if _MARKING_OBJECT.fullmatch(obj):
+            continue
+        if not (re.fullmatch(_SPATIAL_RELATION, relation) and _LANDMARK.fullmatch(obj)):
+            return False
+    return True
+
+
+def _starts_sentence_after_label(text):
+    return text[:1].isupper() or text.startswith(('“', '"', '‘', "'", '«'))
+
+
+def _has_real_mark_history(text, references, *, marking, inscription):
+    history = _MARK_HISTORY.match(text)
+    if not history:
+        return False
+    # A finite subject inside the apparent actor introduces a report, e.g.
+    # "the clerk denied he had removed ...".
+    if re.search(r"\s(?:he|she|they|we|I|that|to)\b", history["actor"] or "", re.I):
+        return False
+    end = history.end()
+    content = _HISTORY_CONTENT.match(text, end)
+    quoted_stop = False
+    if content:
+        # Match the full inscription, including any title abbreviation inside
+        # the delimiters. The same plaque can carry different text over time.
+        printed = re.match(
+            rf"(.)(?i:{re.escape(inscription.rstrip('.!'))})([.!]?)(.)", text[content.end():])
+        if not printed or (printed[1], printed[3]) not in _INSCRIPTION_QUOTE_PAIRS:
+            return False
+        end = content.end() + printed.end()
+        quoted_stop = bool(printed[2])
+
+    location = _HISTORY_LOCATION.match(text, end)
+    surface = history["surface"]
+    if location and not surface:
+        surface = location[1]
+        end = location.end()
+    reference = " ".join(surface.casefold().split()) if surface else None
+    if reference not in references:
+        return False
+
+    tail = re.match(r"[^.!?]*[.!?]?", text[end:])[0]
+    if quoted_stop and _starts_sentence_after_label(text[end:].lstrip()):
+        tail = ""
+    if tail.endswith("?"):
+        return False
+    site = _HISTORY_SITE.match(tail) if surface else None
+    _, description = marking["surface"].casefold().split(maxsplit=1)
+    head = description.split()[-1]
+    if reference == "the " + head and description != head:
+        # Keep a sole surface as the antecedent of "the sign". With competing
+        # signs, a site must identify the previously described one.
+        context = marking.string[:marking.start()]
+        qualifier = description[:-len(head)].strip()
+        others = re.finditer(rf"\b(?:an?|the)\s+([\w'-]+)\s+{re.escape(head)}\b", context, re.I)
+        if (re.search(rf"\b(?:two|both|several)\s+{re.escape(head)}s\b", context, re.I)
+                or any(other[1].casefold() != qualifier for other in others)):
+            if not site:
+                return False
+            binding = (rf"\b{re.escape(qualifier)}\s+(?:{re.escape(head)}|one)"
+                       rf"(?:\s+(?:stood|was|lay))?\s+{re.escape(site['site'])}\b")
+            if not re.search(binding, context, re.I):
+                return False
+
+    # Only a finite time clause owns its modal or negation. A final report
+    # after a comma still qualifies the assertion of removal.
+    adjunct = tail[site.end():] if site else tail
+    timed = _HISTORY_TIME_CLAUSE.match(adjunct)
+    qualification = tail
+    if timed and _HISTORY_SUBJECT.match(adjunct, timed.end()):
+        site_text = site[0] if site else ""
+        trailing = re.split(r"[,;]", adjunct, maxsplit=1)
+        qualification = site_text + (trailing[1] if len(trailing) == 2 else "")
+    assertion = history[0] + qualification
+    if (_UNASSERTED.search(assertion) or _NEGATION.search(assertion)
+            or _FICTIONAL_FRAME.search(assertion) or _FICTIONAL_MARKING.search(assertion)):
+        return False
+    return bool(timed or _HISTORY_TIME.match(adjunct))
+
+
+def _contrasts_same_inscription(following, marking, inscription):
+    if not marking or marking.re is not _PRINTED_LABEL:
+        return False
+    first = _REAL_BLANK_SURFACE.match(following)
+    if first:
+        second_pattern = _RESTRICTED_PERCEPTION
+    else:
+        first = _RESTRICTED_PERCEPTION.match(following)
+        second_pattern = _REAL_BLANK_SURFACE
+    if not first:
+        return False
+    separator = _CONTRAST_SEPARATOR.match(following, first.end())
+    if not separator:
+        return False
+    rest = following[separator.end():]
+    second = second_pattern.match(rest)
+    if not second:
+        return False
+    stop = re.match(r"\s*[.!]", rest[second.end():])
+    if not stop:
+        return False
+
+    surface = " ".join(marking["surface"].casefold().split())
+    named = {surface, "the " + surface.split(maxsplit=1)[1]}
+    references = named | {"it"}
+    if any(" ".join(m[1].casefold().split()) not in references for m in (first, second)):
+        return False
+
+    # A preceding sentence must locate its marking independently. After the
+    # contrast, "those letters" already has an antecedent on the named surface.
+    before = re.split(r"[.!?]", marking.string[:marking.start()])[-1].strip()
+    before += marking.string[marking.start():marking.start("surface")].strip()
+    after = rest[second.end() + stop.end():].lstrip()
+    return not (_has_real_mark_history(before, named, marking=marking, inscription=inscription)
+                or _has_real_mark_history(after, references | {None, "the " + surface.split()[-1]},
+                                          marking=marking, inscription=inscription))
+
+
+def _is_affirmative_title_clause(tail, *, action=None, label=False, marking=None, inscription=""):
+    clause, *ending = re.split(r"([.!?]+)", tail, maxsplit=1)
+    if ending:
+        following = ending[1].lstrip()
+        if ("?" in ending[0] or _REPORT_AFTER_STOP.match(following)
+                or _NOMINAL_REPORT.match(following) or _IMAGINED_WORDS.match(following)
+                or _RESTRICTED_MARK.match(following)):
+            return False
+        only = re.match(r"only\s+", following, re.I)
+        start = only.end() if only else 0
+        frame = _FICTIONAL_FRAME.match(following, start) or _REHEARSAL_FRAME.match(following, start)
+        if ((frame and _FRAME_REFERENCE.match(following, frame.end()))
+                or _contrasts_same_inscription(following, marking, inscription)):
+            return False
+    aside_clause = clause
+    if action is not None:
+        head = action[0].split()[-1]
+        obj = clause[action.end():]
+        role = _LABEL_COMPLEMENT.match(obj)
+        if role and not _LABELED_OBJECT.fullmatch(" ".join([head, *role["before_role"].split()])):
+            return False
+        if head in {"caught", "catch"} and _CAUGHT_ON.match(obj):
+            attachment = _ATTACHMENT_RESULT.match(obj)
+            if not attachment:
+                return False
+            if attachment["participle_aside"] is not None:
+                if _FICTIONAL_MARKING.search(attachment["participle_aside"]):
+                    return False
+                p_start, p_end = attachment.span("participle_aside")
+                aside_clause = clause[:action.end() + p_start] + clause[action.end() + p_end:]
+        if head in {"refer", "referred"} and ending and _REFERENCE_CORRECTION.match(ending[1].lstrip()):
+            return False
+        subordinate = _SUBORDINATE_MODAL.match(obj)
+        if not subordinate and head in {"say", "said", "tell", "told"}:
+            subordinate = _REPORTED_MODAL.match(obj)
+        if subordinate:
+            start, end = subordinate.span("modal")
+            clause = clause[:action.end() + start] + clause[action.end() + end:]
+    if _UNASSERTED.search(clause) or _FICTIONAL_FRAME.search(clause):
+        return False
+    if action is None and (_NEGATION.search(clause) or _FICTIONAL_MARKING.search(clause)):
+        return False
+    core, *asides = re.split(r"[,;:—(]", aside_clause)
+    for aside in asides:
+        aside = aside.strip().removesuffix(")").rstrip()
+        if not (_is_physical_placement(aside) or _CORROBORATION.fullmatch(aside)):
+            return False
+    return not label or not core.strip() or _is_physical_placement(core.strip())
+
+
+def _get_title_action_tail(text, start, quote_ranges):
+    """Keep outer punctuation when the action has a quoted object."""
+    parts = []
+    for opener, closer in quote_ranges:
+        if opener < start:
+            continue
+        narration = text[start:opener]
+        if re.search(r"[.!?]", narration):
+            break
+        parts.extend((narration, "quoted words"))
+        start = closer + 1
+        if text[closer - 1] in ".!?" and text[start:].lstrip()[:1].isupper():
+            parts.append(".")
+            break
+    parts.append(text[start:])
+    return "".join(parts)
+
+
+# Clause punctuation that can follow a clipped surname. Sealed plans pass the
+# narrower set their planner used, so their layouts replay unchanged.
+SEAM_PUNCTUATION = (*".,;:!?—…", "...")
+
+
+def get_risky_destination_cut(left, right, *, legacy_spelling=False, punctuation=SEAM_PUNCTUATION):
+    """Return the phrase at a cut worth avoiding when the layout is still free."""
+    tail = _DESTINATION_TAIL.search(left)
+    if not tail:
+        return None
+    pattern = r"([^\W\d_]+)" if legacy_spelling else r"([^\s.]+)"
+    marks = re.escape("".join(punctuation))
+    ending = rf"([{marks}])(?=\s|$)"
+    attached = "".join(mark for mark in "—…" if mark in punctuation)
+    if attached and not legacy_spelling:
+        # A dash or ellipsis can touch the following word.
+        pattern = rf"([^\s.{attached}]+)"
+        ellipsis = r"\.{3}(?!\.)|" if "..." in punctuation else ""
+        ending = rf"({ellipsis}[{attached}]|[{marks}](?=\s|$))"
+    opener = re.match(pattern + ending, right)
+    if not opener:
+        return None
+    word = opener[1]
+    if not legacy_spelling:
+        word = unicodedata.normalize('NFC', word)
+        for part in re.split(f"[{re.escape(_NAME_JOINERS)}]", word):
+            if not part or not part[0].isalpha() or not all(
+                    c.isalpha() or unicodedata.category(c).startswith('M') for c in part):
+                return None
+    article, destination = tail.groups()
+    if (destination[0].isupper() and destination.lower() in DOTTED_TITLE_PREFIXES | {"rev"}
+            and word[0].isupper() and word not in _SENTENCE_STARTERS):
+        return destination, word
+    if opener[2] == "." and article and destination in _PATH_CONDITIONS and word in _PATH_NOUNS:
+        return destination, word
+    return None
+
+
+def _get_attested_marking(prefix, label=""):
+    if not label:
+        frame = _EXPLICIT_NAME.search(prefix) or _PRINTED_LABEL.search(prefix)
+    elif _PRINTED_ROLE.fullmatch(label):
+        frame = _PRINTED_POST.search(prefix) or _PRINTED_LABEL.search(prefix)
+    elif re.fullmatch(r"(?:escort|guard|deputy)(?: (?:assigned|reassigned))? to", label, re.I):
+        frame = _PRINTED_POST.search(prefix)
+    elif re.fullmatch(r"(?:(?:the|an?)\s+[\w'-]+\s+)?to", label, re.I):
+        frame = _PRINTED_LABEL.search(prefix)
+    else:
+        return None
+    if frame and not (_FICTIONAL_MARKING.search(frame[0]) or _UNASSERTED.search(frame[0])):
+        return frame
+    return None
+
+
+def _has_attested_title(text, title, surname, *, mixed_siblings=True):
+    """Require an independent use of this exact name before breaking receipt recovery."""
+    text = unicodedata.normalize('NFC', text)
+    # Normalize only the separators inside the name. An em dash is punctuation.
+    separators = str.maketrans({"‐": "-", "‑": "-", "’": "'"})
+    spelling = re.escape(surname.translate(separators)).replace(r"\-", "[-‐‑]").replace("'", "['’]")
+    name = rf"\b(?:the\s+|an?\s+)?{re.escape(title)}\.\s+{spelling}(?!\w)"
+    quote_ranges = None
+    for match in re.finditer(name, text, re.I):
+        suffix = text[match.end():]
+        if suffix and (unicodedata.category(suffix[0]).startswith('M')
+                       or (suffix[0] in _NAME_JOINERS and len(suffix) > 1 and suffix[1].isalpha())):
+            continue
+        if quote_ranges is None:
+            quote_ranges = _paired_quote_ranges(text, 0, len(text))
+            single = get_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)
+            quote_ranges.extend((start, end) for start, _, _, end in single)
+            quote_ranges.sort()
+        enclosing = [(start, end) for start, end in quote_ranges
+                     if start < match.start() and match.end() <= end]
+        if not enclosing:
+            prefix = text[:match.start()]
+            marking = _get_attested_marking(prefix)
+            if marking and _is_affirmative_title_clause(
+                    suffix, label=True, marking=marking, inscription=match[0]):
+                return True
+            if (_QUOTED_ASSIGNMENT.search(prefix) and _PAST_NAME_DURATION.match(suffix)
+                    and _is_affirmative_title_clause(suffix)):
+                return True
+            if (match[0].casefold().startswith(title.casefold())
+                    and re.search(_STATEMENT_START + "$", prefix)):
+                if _TITLE_IDENTITY.match(suffix) and _is_affirmative_title_clause(suffix):
+                    return True
+                action = _TITLE_ACTION.match(suffix)
+                if action:
+                    tail = _get_title_action_tail(text, match.end(), quote_ranges)
+                    if _is_affirmative_title_clause(tail, action=action):
+                        return True
+            continue
+
+        # A label inside reported speech has no independent narrative frame.
+        if len(enclosing) != 1:
+            continue
+        opener, closer = enclosing[0]
+        inside = text[match.end():closer]
+        if inside not in ("", ".", "!"):
+            continue
+        after_quote = text[closer + 1:].lstrip()
+        if inside and _starts_sentence_after_label(after_quote):
+            after_quote = "." + after_quote
+        label = text[opener + 1:match.start()].strip()
+        prefix = text[:opener]
+        marking = _get_attested_marking(prefix, label)
+        if marking or (not label and _QUOTED_ASSIGNMENT.search(prefix)):
+            if _is_affirmative_title_clause(
+                    after_quote, label=True, marking=marking, inscription=text[opener + 1:closer]):
+                return True
+    return False
+
+
+def is_attested_destination_cut(left, right, *, punctuation=SEAM_PUNCTUATION, evidence=None, mixed_siblings=True):
+    """`evidence` returns the earlier text to search when it extends past `left`."""
+    cut = get_risky_destination_cut(left, right, punctuation=punctuation)
+    return bool(cut and (cut[0] in _PATH_CONDITIONS
+                         or _has_attested_title(evidence() if evidence else left, *cut, mixed_siblings=mixed_siblings)))
+
+
+# Every affirmative title reading needs a narrative marking/assignment or a
+# sentence-initial title. Removing the terminal anchors also finds frames
+# completed partway through a paragraph. A hit only requests the exact check.
+_TITLE_FRAME_STARTS = tuple(re.compile(frame.pattern.removesuffix("$"), frame.flags)
+                           for frame in (_EXPLICIT_NAME, _PRINTED_LABEL, _PRINTED_POST, _QUOTED_ASSIGNMENT))
+_TITLE_AT_STATEMENT_START = re.compile(
+    _STATEMENT_START + r"(?:" + "|".join(sorted(DOTTED_TITLE_PREFIXES | {"rev"})) + r")\.", re.I)
+
+
+class ParagraphCutEvidence:
+    """Reuse the current paragraph across sequential saved-cut checks."""
+    def __init__(self, records):
+        self.records = records
+        self.start = 0
+        self.ends = []
+        self.text = ""
+
+    def read_through(self, index):
+        if not self.start <= index < self.start + len(self.ends):
+            start = end = index
+            while start and self._continues(start - 1):
+                start -= 1
+            while self._continues(end):
+                end += 1
+            parts = [record["text"] for record in self.records[start:end + 1]]
+            text = " ".join(parts)
+            paragraph = unicodedata.normalize("NFC", text)
+            self.start = start
+            self.ends = []
+            size = -1
+            for part in parts:
+                size += len(part) + 1
+                self.ends.append(size)
+            self.text = (text if _TITLE_AT_STATEMENT_START.search(paragraph)
+                         or any(frame.search(paragraph) for frame in _TITLE_FRAME_STARTS) else "")
+        return self.text[:self.ends[index - self.start]]
+
+    def _continues(self, index):
+        return (index + 1 < len(self.records)
+                and self.records[index].get('continues_paragraph_to_next') is True
+                and self.records[index + 1].get('continues_paragraph_from_previous') is True)
+
+
+def get_admitted_segment_cut(records, index, *, quoted_must_be_spoken,
+                             unquoted_must_be_narrator, paragraph_evidence=None):
+    """Refuse a strongly evidenced clipped destination in the same paragraph.
+
+    The name can be attested anywhere earlier in that paragraph, so the
+    verdict does not depend on which chunk the planner put the evidence in.
+    """
+    if not (quoted_must_be_spoken or unquoted_must_be_narrator) or index + 1 >= len(records):
+        return None
+    current, following = records[index:index + 2]
+    if (current.get('continues_paragraph_to_next') is True
+            and following.get('continues_paragraph_from_previous') is True):
+        reader = paragraph_evidence or ParagraphCutEvidence(records)
+        if is_attested_destination_cut(current['text'], following['text'], evidence=lambda: reader.read_through(index)):
+            return {"code": "unresolved_source_cut",
+                    "message": "The next chunk continues this destination. "
+                               "Start a new run with a chunk size that keeps the phrase together."}
+    return None
+
+
+def get_checkpoint_source_words(text):
+    return re.sub(r'["\u201c\u201d]', '', text).split()
+
+
+def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done):
+    """A valid saved prefix covers exactly the committed chunks, no more."""
+    if not isinstance(segmented, list) or type(chunks_done) is not int:
+        return False
+    saved = get_checkpoint_source_words(' '.join(row.get('text', '') for row in segmented
+                                   if isinstance(row, dict)))
+    source = ' '.join(admitted_chunks[:chunks_done])
+    if saved == get_checkpoint_source_words(source):
+        return True
+    # A closing quote can end a spoken row immediately before the narrator's
+    # punctuation. Joining those rows inserts a space at that exact delimiter.
+    separated = re.sub(r'["”](?=[.,!?;:])', ' ', source)
+    return separated != source and saved == get_checkpoint_source_words(separated)
+
+
+def get_checkpoint_segment_cut(records, chunks_done, stage, *, failed_quote_controls=None, **quote_controls):
+    """Check accepted boundaries and the active unit of a failed segmentation."""
+    evidence = ParagraphCutEvidence(records)
+    for index in range(min(chunks_done, len(records) - 1)):
+        cut = get_admitted_segment_cut(records, index, paragraph_evidence=evidence, **quote_controls)
+        if cut is not None:
+            return cut
+    if stage == 'segment_failed':
+        return get_admitted_segment_cut(records, chunks_done, paragraph_evidence=evidence,
+                                        **(failed_quote_controls or quote_controls))
+    return None
+
+
 def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                              quoted_must_be_spoken=True,
-                             unquoted_must_be_narrator=True):
+                             unquoted_must_be_narrator=True, source_cut=None):
     """Fidelity gate for pass 1 output [{type, text}]. Same recall/trigram math
     as the single-pass gate, but validates the segment shape (type in
     {NARRATOR, SPOKEN}) rather than speaker/instruct."""
@@ -2029,6 +2706,8 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         quoted_must_be_spoken=quoted_must_be_spoken,
         unquoted_must_be_narrator=unquoted_must_be_narrator)
     findings.extend(quote_findings)
+    if source_cut is not None:
+        findings.append(source_cut)
     findings.extend(_introduced_character_findings(
         source_text, output_text, entries, quote_analysis=quote_analysis,
         quoted_must_be_spoken=quoted_must_be_spoken,
@@ -2908,35 +3587,6 @@ _DISPLAYED_DETERMINERS = frozenset({
     "a", "an", "her", "his", "my", "our", "that", "the", "their",
     "these", "this", "those", "your",
 })
-_HUMAN_ROLE_NOUNS = frozenset({
-    "accountant", "apprentice", "architect", "archivist", "artisan",
-    "attendant", "attorney", "aunt", "bailiff", "baker", "barber",
-    "barrister", "bishop", "blacksmith", "boy", "brother", "butcher",
-    "butler", "bystander", "caretaker", "carpenter", "cashier", "chaplain",
-    "chef", "chemist", "child", "children", "chorister", "citizen", "clerk",
-    "cobbler", "colleague", "companion", "constable", "cook", "courier",
-    "cousin", "craftsman", "curate", "curator", "customer", "daughter",
-    "deacon", "dentist", "deputy", "detective", "docent", "doorman",
-    "employee", "farmer", "father", "firefighter", "foreman", "friend",
-    "gardener", "girl", "governess", "grandfather", "grandmother", "grandson",
-    "granddaughter", "grocer", "guard", "guest", "historian", "housekeeper",
-    "husband", "innkeeper", "inspector", "instructor", "interpreter",
-    "janitor", "judge", "juror", "keeper", "laborer", "labourer", "lawyer", "lecturer",
-    "librarian", "magistrate", "maid", "man", "mason", "mayor", "mechanic",
-    "men", "merchant", "midwife", "miller", "monk", "mother", "musician",
-    "nanny", "neighbor", "neighbour", "nephew", "niece", "notary", "novice",
-    "nun", "nurse", "officer", "orphan", "painter", "passenger", "pastor",
-    "patient", "patron", "pedestrian", "people", "pharmacist", "physician",
-    "plumber", "policeman", "policewoman", "porter", "potter", "priest",
-    "professor", "prosecutor", "pupil", "rabbi", "receptionist", "resident",
-    "sailor", "scholar", "scribe", "sculptor", "sergeant", "servant",
-    "shepherd", "sheriff", "shopkeeper", "singer", "sister", "soldier",
-    "solicitor", "son", "spectator", "spouse", "steward", "stranger",
-    "student", "surgeon", "tailor", "teacher", "tenant", "translator",
-    "treasurer", "tutor", "uncle", "usher", "vicar", "villager", "visitor",
-    "waiter", "waitress", "warden", "watchman", "weaver", "widow", "widower",
-    "wife", "witness", "woman", "women", "worker", "workman",
-})
 _NON_LIVE_MODIFIERS = frozenset({
     "animated", "audio", "bronze", "cardboard", "cartoon", "carved", "ceramic",
     "clay", "comic", "depicted", "digital", "drawn", "electronic", "engraved",
@@ -3431,31 +4081,6 @@ def _is_evidence_word(word, *, allow_period=True, allow_possessive=False):
             return False
         return False
     return True
-
-
-def _canonical_role_stem(word, role_set):
-    """Return the canonical entry in `role_set` matching `word`, or None."""
-    if not role_set:
-        return None
-    stem = _normalize_evidence_text(word).casefold().rstrip(".")
-    if not stem:
-        return None
-    if stem in role_set:
-        return stem
-    if stem.endswith("ies") and len(stem) > 3 and (stem[:-3] + "y") in role_set:
-        return stem[:-3] + "y"
-    if stem.endswith("ves") and len(stem) > 3:
-        if (stem[:-3] + "fe") in role_set:
-            return stem[:-3] + "fe"
-        if (stem[:-3] + "f") in role_set:
-            return stem[:-3] + "f"
-    if stem.endswith("men") and len(stem) > 3 and (stem[:-3] + "man") in role_set:
-        return stem[:-3] + "man"
-    if stem.endswith("es") and len(stem) > 3 and stem[:-2] in role_set:
-        return stem[:-2]
-    if stem.endswith("s") and len(stem) > 2 and stem[:-1] in role_set:
-        return stem[:-1]
-    return None
 
 
 def _matches_noun_set(word, noun_set):
@@ -4036,10 +4661,6 @@ _OBSERVER_NEGATED_INACTION_RE = re.compile(
 )
 _EMPHATIC_REFLEXIVES = frozenset({
     "herself", "himself", "myself", "ourselves", "themselves", "yourself", "yourselves",
-})
-_DEPICTION_OBJECT_NOUNS = frozenset({
-    "canvas", "cartoon", "carving", "drawing", "etching", "figurine",
-    "illustration", "painting", "picture", "portrait", "relief", "sculpture", "sketch",
 })
 
 

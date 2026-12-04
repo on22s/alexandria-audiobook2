@@ -322,7 +322,7 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
         text = "\n\n".join(['"Where are you going?" she asked. ' * 40] * 8)
         self.assertIsNone(self._quotes_refusal(text))
 
-    def test_the_output_ceiling_refusal_comes_first(self):
+    def test_large_quotes_only_book_reports_its_missing_quote_marks(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "book.txt")
             path.write_text(" ".join(["word"] * 12000), encoding="utf-8")
@@ -333,7 +333,7 @@ class OutputCeilingRefusalTests(OwnedScriptTestCase):
                                    "three_pass_segmentation": "quotes"},
                     "prompts": {}}):
                 message = script.three_pass_refusal(jobs)
-        self.assertIn("write back in one reply", message)
+        self.assertIn("Quote marks only", message)
 
     def test_snapshot_saves_the_finished_prefix_while_the_run_continues(self):
         """#600: the completed prefix (entries with a speaker AND a delivery

@@ -4215,7 +4215,7 @@
                 window.refreshScriptRetryToolbar?.();
                 retryBtn.style.display = action === 'retry' ? 'inline-block' : 'none';
                 if (action === 'restart') {
-                    renderCastChangedRecovery(recovery.detail);
+                    renderStartOverRequired(recovery);
                     return;
                 }
                 if (action === 'retry') {
@@ -4247,22 +4247,26 @@
             }
         }
 
-        // A fenced run cannot resume: its checkpoint was built for the old cast.
-        // Surface the server's own explanation and point at the existing Start
-        // over control; checkpoint, manifest and cast are left intact for review.
-        function renderCastChangedRecovery(detail) {
+        function renderStartOverRequired(recovery) {
             const panel = document.getElementById('script-recovery-panel');
             if (!panel) { return; }
             window._scriptRecoveryDetail = null;
-            const explanation = detail || t('script.recovery.cast-changed-detail', 'The approved cast changed since this run started, so it cannot resume; start a new run. The saved checkpoint was preserved.');
+            const sourceCut = recovery.message_key === 'safety.generation.recovery_source_cut';
+            const title = sourceCut
+                ? t('script.recovery.source-cut-title', 'Saved chunk boundary splits a phrase')
+                : t('script.recovery.cast-changed-title', 'Approved cast changed');
+            const explanation = sourceCut
+                ? t('safety.generation.recovery_source_cut', 'A saved chunk boundary splits a destination. Use Start over with a chunk size that keeps the phrase together.')
+                : recovery.detail || t('script.recovery.cast-changed-detail', 'The approved cast changed since this run started, so it cannot resume; start a new run. The saved checkpoint was preserved.');
+            const guidance = sourceCut ? '' : t('script.recovery.cast-changed-guidance', 'Your checkpoint, manifest and cast were preserved. Use Start over to generate again with the approved cast.');
             showToast(explanation, 'warning', 12000);
             panel.style.display = '';
             panel.innerHTML = `
                 <div role="status" aria-live="polite" aria-atomic="true">
-                    <div class="card-header"><strong>${escapeHtml(t('script.recovery.cast-changed-title', 'Approved cast changed'))}</strong></div>
+                    <div class="card-header"><strong>${escapeHtml(title)}</strong></div>
                     <div class="card-body">
                         <p>${escapeHtml(explanation)}</p>
-                        <p class="small text-muted">${escapeHtml(t('script.recovery.cast-changed-guidance', 'Your checkpoint, manifest and cast were preserved. Use Start over to generate again with the approved cast.'))}</p>
+                        ${guidance ? `<p class="small text-muted">${escapeHtml(guidance)}</p>` : ''}
                         <button type="button" class="btn btn-outline-warning" onclick="document.getElementById('btn-gen-script-fresh').click()"><i class="fas fa-undo me-1" aria-hidden="true"></i>${escapeHtml(t('script.recovery.cast-changed-start-over', 'Start over'))}</button>
                     </div>
                 </div>`;
@@ -4640,9 +4644,13 @@
                 }));
                 if (!ensureCurrentQueue()) { return; }
 
-                const preflight = await API.post('/api/generate_script/batch/preflight', {
-                    tasks, collision_policy: collisionPolicy
-                });
+                const batchRequest = {
+                    tasks, collision_policy: collisionPolicy,
+                    strip_front_matter: _isStripFrontMatterChecked(),
+                    ...(_isLiteralSourcePreservingChecked() ? {literal_source_preserving: true} : {}),
+                    build_cast_lists: document.getElementById('script-batch-build-cast-lists').checked
+                };
+                const preflight = await API.post('/api/generate_script/batch/preflight', batchRequest);
                 if (!ensureCurrentQueue()) { return; }
                 const scripts = [...new Set(preflight.books.flatMap(book => book.scripts))];
                 const fallback = preflight.fallback_reason
@@ -4679,12 +4687,7 @@
 
                 statusMsg.innerHTML = `<span class="text-info"><i class="fas fa-spinner fa-spin me-1"></i>${t('script.batch.processing', 'Processing…')}</span>`;
                 operation.phase = 'starting';
-                await API.post('/api/generate_script/batch/start', {
-                    tasks, collision_policy: collisionPolicy,
-                    strip_front_matter: _isStripFrontMatterChecked(),
-                    ...(_isLiteralSourcePreservingChecked() ? {literal_source_preserving: true} : {}),
-                    build_cast_lists: document.getElementById('script-batch-build-cast-lists').checked
-                });
+                await API.post('/api/generate_script/batch/start', batchRequest);
                 started = true;
                 operation.phase = 'started';
                 pauseBtn.style.display = 'inline-block';

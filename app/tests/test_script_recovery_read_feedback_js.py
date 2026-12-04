@@ -71,8 +71,8 @@ load('function applyCurrentBookFilename(', 'function enqueueBookSelection(');
 load('function enqueueBookSelection(', 'function getCurrentBookName(');
 load('window.selectExistingScriptUpload =', 'window.openRetainedDocxDetails =');
 load('function scriptRecoveryContextMatches(', 'async function refreshScriptRecovery()');
-load('async function refreshScriptRecovery()', '// A fenced run cannot resume');
-load('function renderCastChangedRecovery(', '// Failed-request recovery panel');
+load('async function refreshScriptRecovery()', 'function renderStartOverRequired(');
+load('function renderStartOverRequired(', '// Failed-request recovery panel');
 load('function renderScriptRecovery(detail)', 'async function onCopyRecoveryPrompt()');
 load('async function onCopyRecoveryPrompt()', 'function renderRecoveryFindings(');
 load('function renderRecoveryFindings(', 'async function onInjectRecoverySegmentation(');
@@ -241,6 +241,32 @@ await context.refreshScriptRecovery();
 assert.strictEqual(element('btn-retry-script').style.display, 'none');
 await context.retryScriptGeneration();
 assert.deepStrictEqual(retryPosts(), []);
+''')
+
+    def test_source_cut_status_has_start_over_guidance_without_retry(self):
+        self.run_scenario(r'''
+reset();
+getReply = {
+    recoverable: false,
+    start_over_required: true,
+    message_key: 'safety.generation.recovery_source_cut',
+    detail: 'Use Start over with a chunk size that keeps the phrase together.'
+};
+context.t = (key, fallback) => ({
+    'script.recovery.source-cut-title': 'Limite de segment',
+    'safety.generation.recovery_source_cut': 'Recommencez avec un segment plus long.',
+    'script.recovery.cast-changed-start-over': 'Recommencer'
+}[key] || fallback);
+await context.refreshScriptRecovery();
+assert.strictEqual(element('btn-retry-script').style.display, 'none');
+const panel = element('script-recovery-panel');
+assert(panel.innerHTML.includes('Limite de segment'));
+assert(panel.innerHTML.includes('Recommencez avec un segment plus long.'));
+assert(panel.innerHTML.includes('Recommencer'));
+assert(panel.innerHTML.includes('btn-gen-script-fresh'));
+assert(!panel.innerHTML.includes('approved cast'));
+assert(!panel.innerHTML.includes('script-recovery-inject'));
+assert.strictEqual(context._scriptRecoveryDetail, null);
 ''')
 
     def test_a_later_successful_read_clears_the_unknown_state(self):

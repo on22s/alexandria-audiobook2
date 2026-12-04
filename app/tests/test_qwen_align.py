@@ -45,6 +45,297 @@ class SentenceSplitTests(unittest.TestCase):
         ranges = qa.split_sentences('Wait... He said "stop." Then left.')
         self.assertEqual([(0, 7), (7, 23), (23, 34)], ranges)
 
+    def test_configured_rank_needs_rank_context_and_a_sentence_starter(self):
+        for left, right, terminal in (
+                ("They greeted", "Rowan boarded.", False),
+                ("They reported to", "He before dawn.", False),
+                ("They promoted Ives to", "He-Chen’s former post.", False),
+                ("They promoted Ives to", "He’s former post.", False),
+                ("They promoted Ives to", "She boarded.", True),
+                ("Her rank was", "They boarded.", True),
+                ("They confirmed her rank of", "The crew boarded.", True),
+                ("She retired as a", "He boarded.", True),
+                ("She identified herself as a", "He from the harbor district.", False),
+                ("They promoted Ives to", "She’d boarded.", True),
+                ("They promoted the deputy to", "She boarded.", True),
+                ("They commissioned Ives as a", "She boarded.", True),
+                ("Ives was appointed as a", "She boarded.", True),
+                ("They appointed a local officer as a", "He from the port.", False),
+                ("They appointed a local officer as a", "He near the port.", False),
+                ("They appointed a local officer as a", "He’s former post.", False),
+                ("They appointed a local officer as a", "He’s missing adjutant finally arrived.", False),
+                ("They appointed a local officer as a", "He’s missing his adjutant.", True),
+                ("They commissioned the deputy as a", "He’s visiting relatives.", True),
+                ("They commissioned the deputy as a", "He’s visiting relatives arrived early.", False),
+                ("The keeper served as a", "He’s checking manifests before dawn.", True),
+                ("The keeper served as a", "He’s checking the manifests before dawn.", True),
+                ("The keeper conferred with", "He’s missing lookouts before dawn.", False),
+                ("They promoted Ives to", "She's briefing delegates inside the hall.", True),
+                ("They promoted Ives to", "She's visiting relatives inside the hall returned late.", False),
+                ("They promoted Ives to", "She's helping children at the gate.", True),
+                ("They confirmed the rank of", "He's missing witness before dawn.", False),
+                ("They confirmed the rank of", "He's missing witness.", False),
+                ("They confirmed her rank was", "He's briefing witnesses before dawn.", True),
+                ("They appointed reserve officers as a", "They set the course.", True),
+                ("They appointed a local officer as a", "He as their delegate.", False),
+                ("They appointed a local officer as a", "He, the new clerk, from the port.", False),
+                ("They commissioned the deputy as a", "She, by then tired, checked the hoist.", True),
+                ("They commissioned the deputy as a", "He leaves at dawn.", True),
+                # An independent clause, not just a word ending in s (#2621 review).
+                ("They appointed a local officer as a", "He thanks to his record, and checked.", False),
+                ("They appointed a local officer as a", "He thanks the harbor master.", True),
+                ("They appointed a local officer as a", "He, thanks to his record, checked.", True),
+                ("They appointed a local officer as a", "He towards the cutter and checked.", False),
+                ("They appointed a local officer as a", "He afterwards checked.", False),
+                ("They appointed a local officer as a", "He set the course.", True),
+                ("They appointed a local officer as a", "He always checked the hoist.", True),
+                ("They appointed a local officer as a", "He’s now checking the hoist.", True),
+                ("They appointed a local officer as a", "He’s been checking the hoist.", True),
+                ("They appointed a local officer as a", "He’s a sworn officer.", True),
+                ("They appointed a local officer as a", "He’s deputy checked the hoist.", False)):
+            prefix = left + " Cmdr."
+            source = prefix + " " + right
+            with self.subTest(source=source):
+                ends = [end for _, end in qa.split_sentences(
+                    source, additional_abbreviations=("cmdr",), rank_boundary_policy="progressive")]
+                self.assertEqual(terminal, len(prefix) in ends)
+                self.assertEqual([(0, len(source))], qa.split_sentences(
+                    source, additional_abbreviations=("cmdr",)))
+                self.assertIn((0, len(prefix)), qa.split_sentences(source))
+
+    def test_grounded_rank_progressives_require_a_complete_object_and_predicate(self):
+        role = "She served as a Cmdr."
+        nominal = "The rank of Cmdr."
+        for left, tail, terminal in (
+                (role, "He's visiting cousins and retired officers before dawn.", True),
+                (role, "He's visiting cousins and retired officers had arrived.", False),
+                (nominal, "He's visiting cousins and retired officers had arrived.", False),
+                ("They logged the rank of Cmdr.", "He's visiting cousins near the quay before dawn.", False),
+                (role, "He's visiting cousins near the quay before dawn.", True),
+                ("They confirmed the rank of Cmdr.", "He's visiting injured cousins at the old gate.", False),
+                ("They confirmed her rank was Cmdr.", "He's visiting injured cousins at the old gate.", True),
+                ("They confirmed the rank of Cmdr.", "He's briefing witnesses before dawn.", True),
+                (role, "He's checking damaged manifests at the old gate.", True),
+                (role, "He's checking manifests and invoices before dawn, when the gate is quiet.", True),
+                (role, "He's checking manifests and retired before dawn.", True),
+                (role, "He's checking manifests and counted the invoices before dawn.", True),
+                (role, "He's visiting cousins after lunch, before the vote, had arrived.", False)):
+            with self.subTest(left=left, tail=tail):
+                source = left + " " + tail
+                self.assertEqual(terminal, not qa.is_rank_name_join(source, len(left) - 1, ("cmdr",)))
+                ends = [end for _, end in qa.split_sentences(
+                    source, additional_abbreviations=("cmdr",), rank_boundary_policy="grounded")]
+                self.assertEqual(terminal, len(left) in ends)
+
+    def test_conferred_rank_needs_a_complete_clause_after_the_rank_value(self):
+        role = "They granted the pilot the rank of Cmdr."
+        for left, right, terminal in (
+                (role, "He's checking manifests and filed both of the annual reports.", True),
+                (role, "He's checking manifests and filed several.", True),
+                (role, "He's checking manifests and checked the recently restored shed.", True),
+                (role, "He's visiting pilots and the injured arrived before dawn.", False),
+                (role, "He's visiting pilots and retired sailors fly before dawn.", False),
+                (role, "He's visiting colleagues near the assistant returned before dusk.", False),
+                (role, "He's briefing pilots briefly before departure.", True),
+                ("They gave a description of the rank of Cmdr.", "He's visiting cousins.", False),
+                ("They verified the rank of Cmdr.", "He's visiting cousins before dusk.", True)):
+            with self.subTest(left=left, right=right):
+                text = left + " " + right
+                self.assertEqual(terminal, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",)))
+
+    def test_rank_transfer_can_take_its_recipient_after_a_possessed_name(self):
+        open_award = "They awarded the rank of Cmdr."
+        destination = "He's leading sailors to their stations."
+        for left, right, split in (
+                (open_award, "He’s visiting aides to their replacements.", False),
+                ("They assigned the rank of Cmdr.", "He's visiting officers to a new hire.", False),
+                (open_award, "He's visiting aides from the coast to them.", False),
+                (open_award, "He's visiting aides to the clerk and returning officers.", False),
+                (open_award, "He's visiting aides near the dock had arrived.", False),
+                (open_award, "He's escorting both sailors to their stations.", True),
+                (open_award, "He's sorting lists and sending the copies to them.", True),
+                (open_award, "He's interviewing aides to prepare.", True),
+                ("They awarded her the rank of Cmdr.", destination, True),
+                ("To Vale, they granted the rank of Cmdr.", destination, True),
+                ("She had been assigned the rank of Cmdr.", destination, True),
+                ("She attained the rank of Cmdr.", destination, True)):
+            with self.subTest(left=left, right=right):
+                text = left + " " + right
+                self.assertEqual(split, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",)))
+
+    def test_award_recipient_comes_from_the_left_or_a_role_participle(self):
+        # Each row: left, right, fresh cut, recipient_rank_bounded_splits cut.
+        # The sealed rule joined every open award before a nominal "to"
+        # phrase and missed fronted recipients after an adjunct or adverb.
+        open_award = "The panel finally awarded the rank of Cmdr."
+        for left, right, split, sealed in (
+                (open_award, "He's steering barges to the harbor.", True, False),
+                (open_award, "He's returning binders to their shelves.", True, False),
+                ("They assigned the rank of Cmdr.", "He's carrying crates to the depot.", True, False),
+                ("They awarded the rank of Cmdr.", "He's leading recruits from the yard to their bunks.", True, False),
+                ("At dawn, to the new cadet, they assigned the rank of Cmdr.",
+                 "He's escorting visitors to the gate.", True, False),
+                ("To Ella Moss, the board unanimously awarded the rank of Cmdr.",
+                 "She's escorting visitors to the gate.", True, False),
+                ("After the vote, to them, the council had quietly given the rank of Cmdr.",
+                 "He's visiting officers to the new recruits.", True, False),
+                ("They awarded the rank of Cmdr.", "He’s visiting aides to their replacements.", False, False),
+                ("They assigned the rank of Cmdr.", "He's visiting officers to a new hire.", False, False),
+                (open_award, "He's acting deputies to their successors.", False, False),
+                ("On the way to the capital, the board granted the rank of Cmdr.",
+                 "He's visiting aides to the new recruits.", False, False),
+                ("The rank of Cmdr.", "He's visiting officers was given to the recruits.", False, False),
+                ("They awarded her the rank of Cmdr.", "He's carrying crates to the depot.", True, True)):
+            with self.subTest(left=left, right=right):
+                text = left + " " + right
+                self.assertEqual(split, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",)))
+                self.assertEqual(sealed, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",), "recipient"))
+                ends = [end for _, end in qa.split_sentences(
+                    text, additional_abbreviations=("cmdr",), rank_boundary_policy="goal")]
+                self.assertEqual(split, len(left) in ends)
+
+    def test_rank_transfer_attaches_the_recipient_to_its_clause(self):
+        open_award = "The board awarded the rank of Cmdr."
+        role = "She's coaching officers to their trainees."
+        for left, right, cut, goal_cut in (
+                (open_award, role, False, True),
+                ("At dawn, to our relief, the board awarded the rank of Cmdr.",
+                 "He's visiting officers to their deputies.", False, True),
+                ("To our relief, the board awarded the rank of Cmdr.", role, False, True),
+                ("The doors opened. To our superintendent, the board quietly awarded the rank of Cmdr.", role, True, True),
+                (open_award, "She's commanding officers to notify the recruits.", True, False),
+                (open_award, "She's commanding troops to the border.", True, True),
+                (open_award, "She's visiting galleries to the west.", True, False),
+                (open_award, "She's leading officers to their replacements.", True, True),
+                (open_award, "She's returning aides to Ada Webb.", False, False),
+                (open_award, "She's returning both aides to Ada Webb.", True, False),
+                (open_award, "She's coaching officers near the quay had held.", False, False)):
+            for policy, expected in (("attachment", cut), ("goal", goal_cut)):
+                with self.subTest(left=left, right=right, policy=policy):
+                    text = left + " " + right
+                    self.assertEqual(expected, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",), policy))
+                    spans = qa.split_sentences(text, additional_abbreviations=("cmdr",), rank_boundary_policy=policy)
+                    self.assertEqual(expected, len(left) in [end for _, end in spans])
+
+    def test_fronted_award_recipient_requires_positive_person_evidence(self):
+        for front, modifier, cut in (("their credit", "almost immediately", False),
+                                     ("our shame", "very reluctantly", False),
+                                     ("my annoyance", "quite unexpectedly", False),
+                                     ("our appointed superintendent", "very reluctantly", True),
+                                     ("their young apprentice", "quite unexpectedly", True),
+                                     ("her much younger brother", "very reluctantly", True),
+                                     ("her corporal", "very reluctantly", True),
+                                     ("the senior specialist from the clinic", "quite unexpectedly", True),
+                                     ("the stranger who carried the flag", "almost immediately", True),
+                                     ("the relief of the specialist", "very reluctantly", False),
+                                     ("Lina Webb", "almost immediately", True)):
+            left = f"At sunset, to {front}, the panel {modifier} awarded the rank of Cmdr."
+            for tail, expected in (("He's visiting officers to their deputies.", cut),
+                                   ("He's visiting the officers to inspect the harbor.", True),
+                                   ("He's attending patients to the far north-east.", True),
+                                   ("He's attending patients to her upper right.", True),
+                                   ("He's attending patients to the distant south and west.", True),
+                                   ("He's attending patients to the very far southeast.", True),
+                                   ("He's attending patients to the west of the clinic.", True),
+                                   ("He's visiting officers to the southwest had returned.", False),
+                                   ("He's visiting officers had returned.", False)):
+                with self.subTest(front=front, tail=tail):
+                    text = left + " " + tail
+                    self.assertEqual(expected, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",)))
+
+    def test_fronted_dative_head_precedes_its_complement(self):
+        # "As" and other prepositions end the modifiers, so an evaluative head
+        # cannot borrow a person from its complement. A personal head keeps
+        # its complement. directional receipts replay their sealed reading.
+        for front, cut, directional_cut in (("his credit as chief", False, True),
+                                            ("their shame as officers", False, True),
+                                            ("our embarrassment as deputy", False, True),
+                                            ("his credit among officers", False, True),
+                                            ("their eternal shame as officers", False, True),
+                                            ("her great credit as the chief", False, False),
+                                            ("the dismay of the pilot", False, False),
+                                            ("their chief as acting deputy", True, True),
+                                            ("their chief in the clinical team", True, True),
+                                            ("her wife who also led the deployment", True, True),
+                                            ("her pilot with the broken wrist", True, False),
+                                            ("the pilot as a newly appointed deputy", True, False),
+                                            ("him as chief", True, False)):
+            left = f"At the handover, to {front}, the trustees reluctantly awarded the rank of Cmdr."
+            for tail, open_award in (("He’s visiting officers to a cadet.", True),
+                                     ("He’s attending patients to the northeast.", False),
+                                     ("He’s visiting officers to the southwest had returned.", False)):
+                text = left + " " + tail
+                for policy, expected in (("compound_dative", cut), ("headed_dative", cut),
+                                         ("directional", directional_cut)):
+                    if not open_award:
+                        expected = "northeast" in tail
+                    with self.subTest(front=front, tail=tail, policy=policy):
+                        self.assertEqual(expected, not qa.is_rank_name_join(text, len(left) - 1, ("cmdr",), policy))
+                        spans = qa.split_sentences(text, additional_abbreviations=("cmdr",),
+                                                   rank_boundary_policy=policy)
+                        self.assertEqual(expected, len(left) in [end for _, end in spans])
+
+        for hyphen in ("-", "\u2010", "\u2011"):
+            left = (f"At the exchange, to their pilot from the shore{hyphen}based unit, "
+                    "the trustees reluctantly awarded the rank of Cmdr.")
+            text = left + " He’s visiting officers to their applause."
+            for policy, expected in (("compound_dative", True), ("headed_dative", hyphen == "-")):
+                with self.subTest(hyphen=hyphen, policy=policy):
+                    spans = qa.split_sentences(text, additional_abbreviations=("cmdr",),
+                                               rank_boundary_policy=policy)
+                    self.assertEqual(expected, len(left) in [end for _, end in spans])
+
+        for front, cut in (("the captain of the shore‐based unit’s astonishment", False),
+                           ("Ada from the deep‑water station's disappointment", False),
+                           ("the pilot from the units’ relief station", True),
+                           ("the clerk from the unit’s center for relief", True),
+                           ("the pilot from the unit’s infirmary and Ada", True),
+                           ("the captain who shared the unit’s astonishment", True),
+                           ("the pilot from the unit that shared Ada’s dismay", True),
+                           ("the pilot despite the unit’s dismay", True)):
+            left = f"To {front}, the trustees awarded the rank of Cmdr."
+            source = left + " He’s visiting officers to a cadet."
+            for policy, expected in (("possessive_dative", cut), ("compound_dative", True)):
+                with self.subTest(front=front, policy=policy):
+                    spans = qa.split_sentences(source, additional_abbreviations=("cmdr",),
+                                               rank_boundary_policy=policy)
+                    self.assertEqual(expected, len(left) in [end for _, end in spans])
+
+    def test_first_clause_rank_receipts_replay_their_original_rule(self):
+        # clause_rank_bounded_splits receipts were sealed with this rule. The
+        # current one differs on exactly these sentences.
+        for right, terminal in (("He thanks to his record, and checked.", True),
+                                ("He set the course.", False),
+                                ("He’s now checking the hoist.", False),
+                                ("He leaves at dawn.", True),
+                                ("He from the port.", False)):
+            prefix = "They appointed a local officer as a Cmdr."
+            source = prefix + " " + right
+            with self.subTest(source=source):
+                ends = [end for _, end in qa.split_sentences(
+                    source, additional_abbreviations=("cmdr",), rank_boundary_policy="clause_v1")]
+                self.assertEqual(terminal, len(prefix) in ends)
+
+    def test_dotted_acronym_starters_bound_total_sliced_characters(self):
+        class CountedText(str):
+            sliced = 0
+
+            def __getitem__(self, key):
+                result = super().__getitem__(key)
+                if isinstance(key, slice):
+                    self.sliced += len(result)
+                return result
+
+        for count in (80, 320):
+            sentence = "They toured the U.S. Then the U.S. Navy left."
+            source = CountedText(" ".join([sentence] * count))
+            ranges = qa.split_sentences(source)
+            stride = len(sentence) + 1
+            self.assertEqual([i * stride + end for i in range(count)
+                              for end in (len("They toured the U.S."), len(sentence))],
+                             [end for _, end in ranges])
+            self.assertLess(source.sliced, 3 * len(source))
+
     def test_decimal_does_not_split(self):
         ranges = qa.split_sentences("Price was 3.50 euros. Cheap.")
         self.assertEqual([(0, 21), (21, 28)], ranges)

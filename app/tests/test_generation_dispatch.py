@@ -50,7 +50,8 @@ class GenerationDispatchTests(unittest.TestCase):
         self.assertEqual("three_pass_generate.py", os.path.basename(command[2]))
         self.assertEqual(
             ["book.txt", "--pass2-on-exhaustion", "keep",
-             "--output", "scripts/book.json", "--no-strip-front-matter"],
+             "--output", "scripts/book.json", "--relocate-source-cuts",
+             "--no-strip-front-matter"],
             command[3:])
 
     def test_narrator_metadata_uses_same_dispatch_and_is_normalized(self):

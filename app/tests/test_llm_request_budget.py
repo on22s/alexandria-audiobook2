@@ -149,7 +149,7 @@ class ProfileBudgetAdmissionTests(unittest.TestCase):
         with patch.object(script,'check_global_gpu_lock'), patch.object(script,'_resolve_batch_script_input',return_value='/tmp/sample.txt'), \
              patch.object(script,'get_batch_script_source_identity',return_value=(1,)), \
              patch.object(script,'_capture_and_validate_batch_script_source',return_value=('Narration. "Hello."',0,(1,))), \
-             patch.object(script,'get_validated_batch_script_source',return_value=('Narration. "Hello."',0)), \
+             patch.object(script,'_get_validated_batch_source_capture',return_value=('Narration. "Hello."',0,('a'*64,))), \
              patch.object(script,'load_app_config',return_value=config), \
              patch('lmstudio_settings.get_current_status',return_value={'context_length':None}), \
              patch.object(script,'claim_gpu_task') as claim:
@@ -166,14 +166,14 @@ class ProfileBudgetAdmissionTests(unittest.TestCase):
         settings=tp.resolve_three_pass_generation_settings(config)
         job={'filename':'sample.txt','prepared_source':{}}
         with patch.object(script,'load_app_config',return_value=config), \
-             patch.object(script,'get_validated_batch_script_source',return_value=('Narration. "Hello."',0)), \
+             patch.object(script,'_get_validated_batch_source_capture',return_value=('Narration. "Hello."',0,('a'*64,))), \
              patch('lmstudio_settings.get_current_status') as probe:
             self.assertIsNone(script.three_pass_refusal([job]))
             # Both callers size with the one planned-context answer.
             context=script.get_planned_request_context(config)['context']
-            report=script.get_batch_script_source_preflight(job,'Narration. "Hello."',settings,context,None)
+            report=script.get_batch_script_source_preflight(job,'Narration. "Hello."',settings,context,None,None)
             job['prepared_source']['preflight']={'identity':script.get_batch_script_sizing_identity('Narration. "Hello."',settings,None,32000),'report':report}
-            cached=script.get_batch_script_source_preflight(job,'Narration. "Hello."',settings,context,None)
+            cached=script.get_batch_script_source_preflight(job,'Narration. "Hello."',settings,context,None,None)
             self.assertEqual(32000,cached['context_length'])
             probe.assert_not_called()
 

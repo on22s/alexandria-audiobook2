@@ -1756,11 +1756,14 @@ class AttributionContextKnobTests(unittest.TestCase):
         text = 'Before ' * 400 + '"Spoken words."' + ' After' * 400
         settings = {"chunk_size": 6000, "max_tokens": 4096,
                     "segment_output_ratio": 3.0, "segmentation": "auto"}
-        plain = tp.build_three_pass_request_preflight(text, settings, 32768, 1)
-        wide = tp.build_three_pass_request_preflight(
-            text, dict(settings, attribute_context_chars=3000), 32768, 1)
-        attr = lambda r: max(q["prompt_tokens"] for q in r["requests"] if q["stage"] == "attribute")
-        self.assertGreater(attr(wide), attr(plain) + 1500)
+        def attribute_tokens(batch_size, context_chars):
+            report = tp.build_three_pass_request_preflight(text, dict(
+                settings, attribute_batch_size=batch_size, attribute_context_chars=context_chars), 32768, 1)
+            return max(q["prompt_tokens"] for q in report["requests"] if q["stage"] == "attribute")
+        # A one-row window has two large outside neighbors. In a three-row
+        # window they are already present as narration in the worker request.
+        self.assertGreater(attribute_tokens(1, 3000), attribute_tokens(1, 0) + 1500)
+        self.assertEqual(attribute_tokens(3, 3000), attribute_tokens(3, 0))
 
     def test_prompt_variant_and_context_reach_the_attribution_request(self):
         """The product path asks the attribution question the selected way
