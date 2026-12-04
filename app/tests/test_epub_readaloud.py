@@ -324,10 +324,12 @@ class AlternateHtmlMediaTypeExportTests(unittest.TestCase):
                                  "start_frame": 0, "end_frame": 24000,
                                  "sample_rate": 24000}])
 
-    def test_blank_media_type_spine_item_still_refuses(self):
+    def test_blank_media_type_only_spine_item_is_not_narrated(self):
+        # #2554: extraction skips a blank declaration, so export skips it
+        # too; with no other chapter there is nothing to synchronize.
         source = _make_single_chapter_epub('', _CHAPTER_ONE_MARKUP)
         with self.assertRaisesRegex(
-                ValueError, 'Retained EPUB spine item has no media type'):
+                ValueError, 'No spine document could be synchronized'):
             build_epub_readaloud(
                 retained_epub_bytes=source, audio_bytes=b"\xff\xfbx",
                 audio_filename="audiobook.mp3",
