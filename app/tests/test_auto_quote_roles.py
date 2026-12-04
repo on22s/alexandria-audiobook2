@@ -393,7 +393,33 @@ class AutoQuoteRoleTests(unittest.TestCase):
              speech, both),
         )
         quoted = f"“{body}”"
+        # (lead, current Auto, main_clause_v1, assertion_time_v1): an aside is
+        # its own span, so its emitter or silence stays evidence while its
+        # words neither date nor negate the host clause.
+        aside_cases = (
+            ("The rehearsal began (the brass radio repeated a separate warning today). " + card,
+             both, speech, both),
+            (radio + "The rehearsal began (no radio was audible today). " + card, speech, both, speech),
+            ("The rehearsal began—the brass radio repeated a separate warning today—and the visitors filed in. "
+             + card, both, speech, both),
+            ("The rehearsal began—quietly. The brass radio repeated a separate warning today—and the visitors"
+             " filed in. " + card, both, speech, both),
+            (radio + "The keeper asked whether the rehearsal began (no radio was audible today). " + card,
+             both, both, both),
+            ("The brass radio repeated a separate warning last night (the steel radio repeated another warning"
+             " today). " + card, both, speech, speech),
+            ("The brass radio repeated a separate warning (which the keeper of the pier (an old friend) had"
+             " written earlier) last night. " + card, speech, both, both),
+            # A later comma does not close a relative that runs into an intact main clause.
+            ("During the rehearsal that the harbor keeper planned earlier the brass radio repeated a separate"
+             " warning today, then the keeper nodded. " + card, both, speech, both),
+            ("During the rehearsal that the keeper planned last night the brass radio repeated a separate"
+             " warning, then the keeper nodded. " + card, both, speech, speech),
+            (radio + "During the rehearsal that the harbor keeper planned earlier, no radio was audible today,"
+             " then the keeper nodded. " + card, speech, speech, both),
+        )
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,
+                     worker.MAIN_CLAUSE_QUOTE_CUT_PLAN, worker.MAIN_CLAUSE_NATIVE_QUOTE_PLAN,
                      worker.ASSERTION_QUOTE_CUT_PLAN, worker.ASSERTION_NATIVE_QUOTE_PLAN,
                      worker.TIME_QUOTE_CUT_PLAN, worker.TIME_NATIVE_QUOTE_PLAN,
                      worker.EVENT_QUOTE_CUT_PLAN, worker.EVENT_NATIVE_QUOTE_PLAN):
@@ -405,13 +431,16 @@ class AutoQuoteRoleTests(unittest.TestCase):
             if not round16:
                 expected_cases.extend((lead, issued if policy == worker.TIME_AUTO_QUOTE_ROLES else current)
                                       for lead, current, issued in dated_cases)
-            if policy is True or policy == worker.ASSERTION_AUTO_QUOTE_ROLES:
+            dated_aside = policy in (True, worker.MAIN_CLAUSE_AUTO_QUOTE_ROLES)
+            if dated_aside or policy == worker.ASSERTION_AUTO_QUOTE_ROLES:
                 expected_cases.extend((
                     ("The brass radio repeated a warning (which the keeper drafted earlier) last night. " + card,
-                     speech if policy is True else both),
+                     speech if dated_aside else both),
                     (radio + "No radio was audible during rehearsal (which the keeper planned) last night. " + card,
-                     both if policy is True else speech),
+                     both if dated_aside else speech),
                 ))
+                column = 1 if policy is True else 2 if dated_aside else 3
+                expected_cases.extend((case[0], case[column]) for case in aside_cases)
             for lead, expected in expected_cases:
                 # One chunk, then the same text across a cut before the quotation.
                 for chunks, index in (([f"{lead} {quoted} {heard}"], 0), ([lead, f"{quoted} {heard}"], 1)):
