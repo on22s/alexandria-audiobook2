@@ -1008,7 +1008,8 @@ def _get_mixed_sibling_evidence(text, spans):
     return False, confirmed
 
 
-def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True):
+def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True,
+                                auto_quote_roles=True, previous_tail="", next_head=""):
     """Split source into narrator/spoken regions using outer quote boundaries.
 
     Curly quotes may be nested. Some source dialogue also uses an inner opening
@@ -1452,10 +1453,10 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # The gate can still vouch for the opening speech of each unverified
         # line (#2329 finding 5); the rest of the line is unchecked.
         result["unverified_dash_prefixes"] = _dash_prefixes(text)
-    if (not initial_depth and not depth and not repairs and not unverified_dash
+    if (auto_quote_roles and not initial_depth and not depth and not repairs and not unverified_dash
             and not result.get("uncertain_single_quoted_speech") and not nested_single
             and (_all_single_spans or any(r["type"] == "SPOKEN" for r in regions))):
-        auto_spans = _get_auto_quote_spans(text, _all_single_spans)
+        auto_spans = _get_auto_quote_spans(text, _all_single_spans, auto_quote_roles, previous_tail, next_head)
         if auto_spans:
             result["auto_quote_spans"] = auto_spans
     return result
@@ -1557,7 +1558,87 @@ _AUTO_REFERENCE_LEAD = re.compile(r"\b(?:about|under|beside|beneath|on)\s+$", re
 _AUTO_WORDS = re.compile(r"\w+(?:['’-]\w+)*|[^\w\s]")
 
 
-def _get_auto_quote_spans(text, single_spans):
+LEGACY_AUTO_QUOTE_ROLES = "mixed_v1"
+_AUTO_CONTEXT = 120
+_AUTO_NEIGHBOUR = re.compile(r"""["“「『«‘]|(?<!\w)'(?=\S)""")
+_AUTO_DISPLAY_SUBJECT = (
+    r"(?:the|an?|this|that|my|your|his|her|our|their|[\w’'-]+[’']s)\s+"
+    r"(?:(?!(?:beside|on|in|at|near|under|behind|by|of|with|the|an?)\b)[\w’'-]+\s+){0,4}"
+    r"(?P<head>[^\W\d_]+)"
+    r"(?:\s+(?:on|at|in|by|near|beside|above|under)\s+(?:the|an?)\s+"
+    r"(?:[\w’'-]+\s+){0,2}[\w’'-]+)?")
+_AUTO_DISPLAY_VERB = r"(?:reads?|bore|display(?:ed|s)|show(?:ed|s)|listed)"
+_AUTO_DISPLAY_LEAD = re.compile(
+    rf"(?:^|[.!?;,:])\s*{_AUTO_DISPLAY_SUBJECT}\s+{_AUTO_DISPLAY_VERB}\s*[:,=]?\s*$", re.I)
+_AUTO_DISPLAY_TAIL = re.compile(
+    rf"^\s*[,]?\s*{_AUTO_DISPLAY_SUBJECT}\s+{_AUTO_DISPLAY_VERB}(?=\s*[.!?;]|\s*$)", re.I)
+_AUTO_BARE_READ = re.compile(r"\breads?\s*[:,]?\s*$", re.I)
+_AUTO_NOUN_HEAD = re.compile(r"^[ \t]+(?:[a-z]|[A-Z]{2,}\b)")
+_AUTO_TERM_PREDICATE = re.compile(r"^\s+(?:was|is|means|meant|needed|needs)\b", re.I)
+
+
+def _is_auto_written_quote(prefix, suffix, has_next):
+    if _PRINTED_LABEL.search(prefix.rstrip().removesuffix(",")) or _AUTO_WRITTEN_SUFFIX.match(suffix):
+        return True
+    display = _AUTO_DISPLAY_LEAD.search(prefix)
+    if not display and not (has_next and _AUTO_DISPLAY_LEAD.fullmatch(suffix.strip())):
+        display = _AUTO_DISPLAY_TAIL.match(suffix)
+    return bool(display and display["head"].casefold() in _INANIMATE_WRITTEN_SOURCE_NOUNS)
+
+
+def _is_auto_reporting_subject(match):
+    subject = match["subject"] or match["inverted"]
+    words = subject.split()
+    return (words[0].casefold() in {"who", "you", "we"}
+            or _is_positive_mixed_sibling_speaker(words, "", is_physical_vocal_verb=True,
+                                                  has_human_voice_manner=False))
+
+
+def _get_grounded_auto_quote_role(prefix, body, suffix, has_next):
+    """Return a role only for a governing tag, a display, or a lexical use."""
+    if (_is_auto_written_quote(prefix, suffix, has_next) or _AUTO_LABEL_RELATION.search(prefix)
+            or (_LEXICAL_LABEL_CONTEXT.search(prefix) and _AUTO_TERM_PREDICATE.match(suffix))):
+        return "NARRATOR"
+    # The tail of this clause may introduce the following quote instead. A
+    # sentence-ending tag belongs to the preceding quote, a comma lead to the next.
+    following_lead = has_next and _AUTO_GROUNDED_LEAD.fullmatch(suffix.strip())
+    lead = _AUTO_GROUNDED_LEAD.search(prefix)
+    tail = None if following_lead else _AUTO_GROUNDED_TAIL.match(suffix)
+    if (lead and _is_auto_reporting_subject(lead)) or (tail and _is_auto_reporting_subject(tail)):
+        return "SPOKEN"
+    if (_get_quote_role(prefix, body, suffix)
+            or (_AUTO_ARTICLE.search(prefix) and _AUTO_NOUN_HEAD.match(suffix))):
+        return "NARRATOR"
+    return None
+
+
+def _get_legacy_auto_quote_role(prefix, body, suffix, single, has_next):
+    role = "NARRATOR" if single else "SPOKEN"
+    marked = _PRINTED_LABEL.search(prefix.rstrip().removesuffix(","))
+    # A tag introducing the next quotation does not also settle this one.
+    following_tag = _AUTO_SPEECH_TAIL.match(suffix)
+    introduces_next = has_next and _AUTO_REPORTED_LEAD.fullmatch(suffix.strip())
+    tagged = _AUTO_SPEECH_LEAD.search(prefix) or (following_tag and not introduces_next)
+    if marked:
+        role = "NARRATOR"
+    elif tagged or _AUTO_REPORTED_LEAD.search(prefix) or _DIALOGUE_QUOTE_PREFIX.search(prefix):
+        role = "SPOKEN"
+    elif (_AUTO_LABEL_RELATION.search(prefix) or _AUTO_WRITTEN_SUFFIX.match(suffix)
+          or _get_quote_role(prefix, body, suffix)
+          or (_AUTO_ARTICLE.search(prefix) and re.match(r"[ \t]+[a-z]", suffix)
+              and not _QUOTED_CLAUSE_END.search(body))):
+        role = "NARRATOR"
+    elif ((_AUTO_ARTICLE.search(prefix) or _AUTO_REFERENCE_LEAD.search(prefix))
+          and not _QUOTED_CLAUSE_END.search(body)):
+        role = None
+    elif single and (_QUOTED_CLAUSE_END.search(body)
+                     or (not prefix.strip() or prefix.rstrip()[-1] in _SENTENCE_END)
+                     and (not suffix.strip() or suffix.lstrip()[0].isupper())):
+        role = None  # model chooses for this complete quotation only
+    return role
+
+
+def _get_auto_quote_spans(text, single_spans, auto_quote_roles, before, after):
     paired = _paired_quote_intervals(text, 0, len(text))
     if paired is None:
         return []
@@ -1574,32 +1655,30 @@ def _get_auto_quote_spans(text, single_spans):
     result = []
     changed = False
     for i, (start, end) in enumerate(outer):
-        prefix = text[max(outer[i - 1][1] + 1 if i else 0, start - 120):start]
-        suffix = text[end + 1:min(outer[i + 1][0] if i + 1 < len(outer) else len(text), end + 121)]
+        prefix = text[max(outer[i - 1][1] + 1 if i else 0, start - _AUTO_CONTEXT):start]
+        suffix = text[end + 1:min(outer[i + 1][0] if i + 1 < len(outer) else len(text), end + 1 + _AUTO_CONTEXT)]
         body = text[start + 1:end]
         single = text[start] in _SINGLE_QUOTE_OPEN_CLOSE
-        role = "NARRATOR" if single else "SPOKEN"
-        marked = _PRINTED_LABEL.search(prefix.rstrip().removesuffix(","))
-        # A tag introducing the next quotation does not also settle this one.
-        following_tag = _AUTO_SPEECH_TAIL.match(suffix)
-        introduces_next = i + 1 < len(outer) and _AUTO_REPORTED_LEAD.fullmatch(suffix.strip())
-        tagged = _AUTO_SPEECH_LEAD.search(prefix) or (following_tag and not introduces_next)
-        if marked:
-            role = "NARRATOR"
-        elif tagged or _AUTO_REPORTED_LEAD.search(prefix) or _DIALOGUE_QUOTE_PREFIX.search(prefix):
-            role = "SPOKEN"
-        elif (_AUTO_LABEL_RELATION.search(prefix) or _AUTO_WRITTEN_SUFFIX.match(suffix)
-              or _get_quote_role(prefix, body, suffix)
-              or (_AUTO_ARTICLE.search(prefix) and re.match(r"[ \t]+[a-z]", suffix)
-                  and not _QUOTED_CLAUSE_END.search(body))):
-            role = "NARRATOR"
-        elif ((_AUTO_ARTICLE.search(prefix) or _AUTO_REFERENCE_LEAD.search(prefix))
-              and not _QUOTED_CLAUSE_END.search(body)):
-            role = None
-        elif single and (_QUOTED_CLAUSE_END.search(body)
-                         or (not prefix.strip() or prefix.rstrip()[-1] in _SENTENCE_END)
-                         and (not suffix.strip() or suffix.lstrip()[0].isupper())):
-            role = None  # model chooses for this complete quotation only
+        if auto_quote_roles == LEGACY_AUTO_QUOTE_ROLES:
+            role = _get_legacy_auto_quote_role(prefix, body, suffix, single, i + 1 < len(outer))
+        else:
+            if before and i == 0 and len(prefix) < _AUTO_CONTEXT:
+                prefix = (before[-_AUTO_CONTEXT:] + " " + prefix)[-_AUTO_CONTEXT:]
+            if after and i + 1 == len(outer) and len(suffix) < _AUTO_CONTEXT:
+                suffix = (suffix + " " + after[:_AUTO_CONTEXT])[:_AUTO_CONTEXT]
+            # Stop at a neighbouring utterance, even when it belongs to another chunk.
+            following = _AUTO_NEIGHBOUR.search(suffix)
+            has_next = i + 1 < len(outer) or following is not None
+            if following:
+                suffix = suffix[:following.start()]
+            role = _get_grounded_auto_quote_role(prefix, body, suffix, has_next)
+            if role == "NARRATOR":
+                # The literal gate lets a model voice an unadopted single quote.
+                changed = True
+            elif role is None and not (_AUTO_BARE_READ.search(prefix) and not _contains_paired_quote(body)):
+                # Bare "read" can be silent or aloud. Nested quotes retain the
+                # established convention and all other spans keep the older evidence.
+                role = _get_legacy_auto_quote_role(prefix, body, suffix, single, has_next)
         changed |= role != ("NARRATOR" if single else "SPOKEN")
         result.append((start, end, role))
     return result if changed else []
@@ -2751,18 +2830,28 @@ def _get_ordinary_checkpoint_end(rows, cursor, source):
     return None
 
 
+def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True):
+    """Carry outer depth and the adjacent reporting clause across an admitted cut."""
+    depth = 0
+    for index, chunk in enumerate(chunks):
+        analysis = analyze_outer_quote_regions(
+            chunk, initial_depth=depth, allow_open_end=index + 1 < len(chunks),
+            mixed_siblings=mixed_siblings, auto_quote_roles=auto_quote_roles,
+            previous_tail=chunks[index - 1] if index else "",
+            next_head=chunks[index + 1] if index + 1 < len(chunks) else "")
+        yield analysis
+        depth = analysis["final_depth"]
+
+
 def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False):
     """A valid saved prefix covers exactly the committed chunks, no more."""
     if not isinstance(segmented, list) or type(chunks_done) is not int:
         return False
     if auto_quote_roles:
-        depth = 0
         cursor = 0
         ordinary_start = 0
-        for index, chunk in enumerate(admitted_chunks[:chunks_done]):
-            analysis = analyze_outer_quote_regions(chunk, initial_depth=depth,
-                                                  allow_open_end=index + 1 < len(admitted_chunks))
-            depth = analysis["final_depth"]
+        analyses = iter_chunk_quote_analyses(admitted_chunks, auto_quote_roles=auto_quote_roles)
+        for index, (chunk, analysis) in enumerate(zip(admitted_chunks[:chunks_done], analyses)):
             spans = analysis.get("auto_quote_spans")
             if not spans:
                 continue
@@ -2865,7 +2954,8 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                          "value": sum(span["token_count"] for span in missing_runs),
                          "message": "A run of source words is absent from the response."})
     if auto_quote_roles and quoted_must_be_spoken and unquoted_must_be_narrator:
-        spans = (quote_analysis or analyze_outer_quote_regions(source_text)).get("auto_quote_spans")
+        spans = (quote_analysis or analyze_outer_quote_regions(
+            source_text, auto_quote_roles=auto_quote_roles)).get("auto_quote_spans")
     else:
         spans = None
     if spans:
@@ -3386,6 +3476,18 @@ _AUTO_REPORTED_LEAD = re.compile(
 _AUTO_SPEECH_TAIL = re.compile(
     rf"^\s*[,;:]?\s*(?:{_REPORTING_SUBJECT}\s+(?i:{_AUTO_REPORTING_VERB})"
     rf"|(?i:{_AUTO_REPORTING_VERB})\s+{_REPORTING_SUBJECT})(?=\s*[,.;:!?]|\s*$)")
+# Unicode words and explicit nominal subjects share the same bounded tag
+# grammar on both sides of the quote. Require the verb at the clause edge.
+_AUTO_TAG_SUBJECT = r"(?:(?i:the|an?)\s+(?:[\w’'-]+\s+){0,3}[\w’'-]+|[^\W\d_][\w’'-]*)"
+_AUTO_TAG_ADVERB = r"(?:\s+[\w’'-]+ly)?"
+_AUTO_READING = (r"reads?\s+(?:(?:the|an?|his|her|their)\s+(?:[\w’'-]+\s+){1,3})?"
+                 r"(?:aloud|out\s+loud)(?:\s+from\s+(?:the|an?)\s+[\w’'-]+)?")
+_AUTO_TAG_VERB = rf"(?i:{_AUTO_REPORTING_VERB}|{_AUTO_READING})"
+_AUTO_SUBJECT_VERB = rf"(?P<subject>{_AUTO_TAG_SUBJECT}){_AUTO_TAG_ADVERB}\s+{_AUTO_TAG_VERB}{_AUTO_TAG_ADVERB}"
+_AUTO_GROUNDED_LEAD = re.compile(rf"\b{_AUTO_SUBJECT_VERB}\s*[:,]?\s*$")
+_AUTO_GROUNDED_TAIL = re.compile(
+    rf"^\s*[,;:]?\s*(?:{_AUTO_SUBJECT_VERB}|{_AUTO_TAG_VERB}\s+(?P<inverted>{_AUTO_TAG_SUBJECT}){_AUTO_TAG_ADVERB})"
+    rf"(?=\s*[,.;:!?]|\s*$)")
 _SOURCE_SPEECH_TAG = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"
     rf"(?P<before>{_TAG_NAME})(?:[ \t]+(?P<adv_before>{_TAG_ADVERB}))?[ \t]+"

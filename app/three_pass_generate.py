@@ -61,6 +61,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           is_displayed_object_narrator_row,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions, matches_auto_quote_roles,
+                          iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES,
                           validate_segment_quality, validate_attribution,
                           get_attribution_tag_evidence,
                           get_attribution_shift_feedback_report,
@@ -1547,20 +1548,24 @@ def drop_whitespace_entries(entries, chunk):
     return kept, dropped
 
 
-def uses_auto_quote_roles(params):
-    return (params.segmentation == "auto" and params.auto_quote_roles
-            and params.quoted_must_be_spoken and params.unquoted_must_be_narrator)
+def get_segment_auto_quote_policy(params):
+    return (params.segmentation == "auto" and params.quoted_must_be_spoken
+            and params.unquoted_must_be_narrator and params.auto_quote_roles)
+
+
+def get_auto_segment_prompt(system_prompt):
+    return (system_prompt.rstrip() + "\n\nFor this passage, override the mechanical quote rule. "
+            "Distinguish dialogue from quoted words used in narration. Keep quoted modifiers, "
+            "names used as labels and inscriptions in NARRATOR. Spoken lines in either single "
+            "or double quotes are SPOKEN. Preserve every source word in order, including the reporting clause.")
 
 
 def apply_segment_gate_controls(system_prompt, params, *, chunk=None, quote_analysis=None):
     """Append the run's quote-policy override to the active pass-1 prompt."""
-    if (chunk and uses_auto_quote_roles(params)
-            and (quote_analysis or analyze_outer_quote_regions(chunk)).get("auto_quote_spans")):
-        return (system_prompt.rstrip() + "\n\nFor this passage, override the mechanical quote rule. "
-                "Distinguish dialogue from quoted "
-                "words used in narration. Keep quoted modifiers, names used as labels and "
-                "inscriptions in NARRATOR. Spoken lines in either single or double quotes "
-                "are SPOKEN. Preserve every source word in order, including the reporting clause.")
+    if chunk and get_segment_auto_quote_policy(params):
+        analysis = quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=params.auto_quote_roles)
+        if analysis.get("auto_quote_spans"):
+            return get_auto_segment_prompt(system_prompt)
     if params.quoted_must_be_spoken and params.unquoted_must_be_narrator:
         return system_prompt
     rules = [
@@ -1597,7 +1602,7 @@ def get_segment_request_prompts(params, *, chunk=None, quote_analysis=None):
 def validate_segment_for_params(source_text, entries, params, quote_analysis=None):
     """Run pass 1's fidelity gate with the current quote controls."""
     quality = validate_segment_quality(
-        source_text, entries, quote_analysis=quote_analysis, auto_quote_roles=uses_auto_quote_roles(params),
+        source_text, entries, quote_analysis=quote_analysis, auto_quote_roles=get_segment_auto_quote_policy(params),
         quoted_must_be_spoken=params.quoted_must_be_spoken,
         unquoted_must_be_narrator=params.unquoted_must_be_narrator)
     if getattr(params, "literal_source_preserving", False):
@@ -1646,7 +1651,7 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         # A truthful model reply can keep the quotation marks on a modifier.
         # Splitting it mechanically would undo the source-grounded role decision.
         spans = (quote_analysis or {}).get("auto_quote_spans")
-        if (spans and uses_auto_quote_roles(params)
+        if (spans and get_segment_auto_quote_policy(params)
                 and matches_auto_quote_roles(chunk, repaired["entries"], spans)):
             return repaired
         quote_split = []
@@ -1727,7 +1732,7 @@ def segment_chunk(client, model_name, chunk, params, max_retries=4,
     segment fidelity gate. Captures a trigram-only near-miss into near_miss_sink
     (same mechanism call_llm_for_entries uses for single-pass). Returns [] on
     exhaustion."""
-    quote_analysis = quote_analysis or analyze_outer_quote_regions(chunk)
+    quote_analysis = quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=params.auto_quote_roles)
     sys_prompt, usr_template = get_segment_request_prompts(params, chunk=chunk, quote_analysis=quote_analysis)
     user_prompt = usr_template.format(chunk=chunk)
     if params.segmentation == "lexical":
@@ -1831,8 +1836,10 @@ def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
     if mode == "llm" or (mode == "auto" and not (
             quoted_must_be_spoken and unquoted_must_be_narrator)):
         return None, None
-    if mode == "auto" and auto_quote_roles and analysis.get("auto_quote_spans"):
-        return None, None
+    if mode == "auto" and auto_quote_roles and (spans := analysis.get("auto_quote_spans")):
+        if (auto_quote_roles == LEGACY_AUTO_QUOTE_ROLES or any(role is None for _, _, role in spans)
+                or not matches_auto_quote_roles(chunk, analysis["regions"], spans)):
+            return None, None
     if mode != "quotes" and (analysis.get("nested_single_quoted_speech")
                              or analysis.get("uncertain_single_quoted_speech")):
         # Speech in another convention sits inside matched single-quoted
@@ -2002,13 +2009,13 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         regions, resolution = (quote_decision if quote_decision is not None else
             quote_regions_decision(
                 params.segmentation, chunk,
-                quote_analysis or analyze_outer_quote_regions(chunk),
+                quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=params.auto_quote_roles),
                 params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
                 auto_quote_roles=params.auto_quote_roles))
         if regions is not None:
             _record_resolution(resolution_sink, resolution)
             return regions
-    quote_analysis = quote_analysis or analyze_outer_quote_regions(chunk)
+    quote_analysis = quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=params.auto_quote_roles)
     near_miss = []
     local_failures = []
     entries = segment_chunk(client, model_name, chunk, params,
@@ -2044,7 +2051,10 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
     for index, part in enumerate(parts):
         part_analysis = analyze_outer_quote_regions(
             part, initial_depth=depth,
-            allow_open_end=index < len(parts) - 1 or bool(quote_analysis.get("final_depth")))
+            allow_open_end=index < len(parts) - 1 or bool(quote_analysis.get("final_depth")),
+            auto_quote_roles=params.auto_quote_roles,
+            previous_tail=parts[index - 1] if index else "",
+            next_head=parts[index + 1] if index + 1 < len(parts) else "")
         depth = part_analysis["final_depth"]
         part_entries = segment_chunk_adaptively(
             client, model_name, part, params, attempt_sink=attempt_sink,
@@ -2194,9 +2204,13 @@ COMPLETE_PLACEMENT_RANK_CUT_PLAN = 'complete_placement_rank_bounded_splits'
 TIMED_PLACEMENT_RANK_CUT_PLAN = 'timed_placement_rank_bounded_splits'
 TEMPORAL_HEAD_RANK_CUT_PLAN = 'temporal_head_rank_bounded_splits'
 EVENT_PHRASE_RANK_CUT_PLAN = 'event_phrase_rank_bounded_splits'
-AUTO_QUOTE_CUT_PLAN = 'auto_quote_roles_bounded_splits'
+MIXED_QUOTE_CUT_PLAN = 'auto_quote_roles_bounded_splits'
+AUTO_QUOTE_CUT_PLAN = 'grounded_quote_roles_bounded_splits'
+# Native CLI without cut relocation still needs a durable segmentation policy.
+NATIVE_AUTO_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
 _RANK_BOUNDARY_POLICIES = {
     AUTO_QUOTE_CUT_PLAN: 'event_phrase',
+    MIXED_QUOTE_CUT_PLAN: 'event_phrase',
     TERMINAL_RANK_CUT_PLAN: 'legacy',
     CONTEXTUAL_RANK_CUT_PLAN: 'contextual',
     APPOINTMENT_RANK_CUT_PLAN: 'appointment',
@@ -2230,6 +2244,10 @@ _SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PL
 
 
 def get_source_cut_plan(spec):
+    if spec and "auto_quote_policy" in spec:
+        if spec["auto_quote_policy"] != NATIVE_AUTO_QUOTE_PLAN or "relocate_source_cuts" in spec:
+            raise ValueError("Saved generation checkpoint has an unknown or conflicting quote policy.")
+        return NATIVE_AUTO_QUOTE_PLAN
     value = (spec or {}).get('relocate_source_cuts')
     if value is True:
         return LEGACY_CUT_PLAN
@@ -2246,9 +2264,17 @@ def get_saved_cut_plan(plan):
     return AUTO_QUOTE_CUT_PLAN if plan is True else plan
 
 
-def uses_auto_quote_plan(plan):
-    """Old receipts sized and resolved Auto with the punctuation-only shortcut."""
-    return plan is True or plan == AUTO_QUOTE_CUT_PLAN
+def get_saved_plan_fields(plan):
+    if plan == NATIVE_AUTO_QUOTE_PLAN:
+        return {"auto_quote_policy": plan}
+    return {"relocate_source_cuts": get_saved_cut_plan(plan)} if plan else {}
+
+
+def get_auto_quote_policy(plan):
+    """Return the Auto classifier used when this layout was issued."""
+    if plan == MIXED_QUOTE_CUT_PLAN:
+        return LEGACY_AUTO_QUOTE_ROLES
+    return plan is True or plan in (AUTO_QUOTE_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):
@@ -2278,7 +2304,9 @@ def get_output_source_cut_plan(output_path, source_text, default_plan):
 def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_source_cuts=False):
     """Bound opt-in large Pass-1 targets with the same prompt/output budget."""
     if relocate_source_cuts:
-        params = replace(params, auto_quote_roles=uses_auto_quote_plan(relocate_source_cuts))
+        params = replace(params, auto_quote_roles=get_auto_quote_policy(relocate_source_cuts))
+    if relocate_source_cuts == NATIVE_AUTO_QUOTE_PLAN:
+        relocate_source_cuts = False
     relocate = relocate_source_cuts and (params.quoted_must_be_spoken or params.unquoted_must_be_narrator)
     legacy = relocate_source_cuts == LEGACY_CUT_PLAN
     size_to_context = chunk_size > 30000 and params.context_length
@@ -2290,14 +2318,14 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
     fresh = bool(relocate and not legacy and relocate_source_cuts != BOUNDED_CUT_PLAN)
     allow_split = bool(fresh and relocate_source_cuts != EXECUTION_CUT_PLAN)
 
-    def fits_context(text):
+    def fits_context(text, analysis=None):
         if not relocate or legacy:
             # Preserve the historical large-target plan used by older receipts.
             system_prompt, user_template = load_segment_prompts()
             system_prompt = apply_segment_gate_controls(params.segment_system_prompt or system_prompt, params)
             user_template = params.segment_user_prompt_template or user_template
         else:
-            system_prompt, user_template = get_segment_request_prompts(params, chunk=text)
+            system_prompt, user_template = get_segment_request_prompts(params, chunk=text, quote_analysis=analysis)
         output_tokens = resolve_completion_ceiling(len(text.split()), params, source_text=text)
         if (fresh and params.request_output_ceiling is not None
                 and params.request_output_ceiling < output_tokens + max(0, params.reasoning_allowance or 0)):
@@ -2313,13 +2341,14 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         regions, _ = quote_regions_decision(params.segmentation, text, analysis,
                                              params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
                                              title_context=mixed_siblings, auto_quote_roles=params.auto_quote_roles)
-        return regions is not None or fits_context(text)
+        return regions is not None or fits_context(text, analysis if params.auto_quote_roles is True else None)
 
     def fits_pieces(pieces, index, prior_text, last):
         nonlocal cursor, depth
         if params.segmentation == 'quotes':
             return True
-        if all(fits_context(piece) for piece in pieces):
+        grounded = get_segment_auto_quote_policy(params) is True
+        if not grounded and all(fits_context(piece) for piece in pieces):
             return True
         if params.segmentation == 'llm':
             return False
@@ -2332,8 +2361,11 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         piece_depth = depth
         for offset, piece in enumerate(pieces):
             is_last = last and offset + 1 == len(pieces)
-            analysis = analyze_outer_quote_regions(piece, initial_depth=piece_depth,
-                                                   allow_open_end=not is_last, mixed_siblings=mixed_siblings)
+            previous = pieces[offset - 1] if offset else prior_text(index - 1) if index else ""
+            analysis = analyze_outer_quote_regions(
+                piece, initial_depth=piece_depth, allow_open_end=not is_last, mixed_siblings=mixed_siblings,
+                auto_quote_roles=params.auto_quote_roles, previous_tail=previous,
+                next_head=pieces[offset + 1] if offset + 1 < len(pieces) else "")
             if not fits_pass_one(piece, analysis):
                 return False
             piece_depth = analysis['final_depth']
@@ -2344,14 +2376,12 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
             return all(fits_context(record['text']) for record in records)
         if params.segmentation == 'quotes':
             return True
-        depth = 0
-        for index, record in enumerate(records):
-            text = record['text']
-            analysis = analyze_outer_quote_regions(text, initial_depth=depth, allow_open_end=index + 1 < len(records),
-                                                   mixed_siblings=mixed_siblings)
+        chunks = [record["text"] for record in records]
+        analyses = iter_chunk_quote_analyses(chunks, auto_quote_roles=params.auto_quote_roles,
+                                             mixed_siblings=mixed_siblings)
+        for text, analysis in zip(chunks, analyses):
             if not fits_pass_one(text, analysis):
                 return False
-            depth = analysis['final_depth']
         return True
 
     while True:
@@ -2389,8 +2419,8 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
         unquoted_must_be_narrator=controls['unquoted_must_be_narrator'])
     if cut and not is_completed_prefix_matching(
             segmented, [r['text'] for r in records], count, auto_quote_roles=(
-                controls.get('segmentation') == 'auto' and controls.get('auto_quote_roles')
-                and controls['quoted_must_be_spoken'] and controls['unquoted_must_be_narrator'])):
+                controls.get('segmentation') == 'auto' and controls['quoted_must_be_spoken']
+                and controls['unquoted_must_be_narrator'] and controls.get('auto_quote_roles'))):
         raise ValueError('Saved segmentation does not match the interrupted source prefix.')
     return cut
 
@@ -2429,14 +2459,23 @@ class SourceCutError(ValueError):
     """A sealed chunk boundary splits an attested name; the run must start over."""
 
 
-def iter_chunk_quote_analyses(records):
-    """Carry the actual outer quote depth across admitted chunk boundaries."""
-    depth = 0
-    for index, record in enumerate(records):
-        analysis = analyze_outer_quote_regions(
-            record["text"], initial_depth=depth, allow_open_end=index + 1 < len(records))
-        yield analysis
-        depth = analysis["final_depth"]
+def get_forecast_quote_entries(chunk, spans):
+    """Estimate one row per outer utterance, retaining the intervening narration."""
+    entries = []
+    cursor = 0
+    for start, end, role in spans:
+        if role == "NARRATOR":
+            continue
+        # An unresolved role can become speech; budget its attribution and
+        # direction. The model can choose narration or split a long utterance.
+        narration = chunk[cursor:start].strip()
+        if narration:
+            entries.append({"type": "NARRATOR", "text": narration})
+        entries.append({"type": "SPOKEN", "text": chunk[start + 1:end].strip()})
+        cursor = end + 1
+    if tail := chunk[cursor:].strip():
+        entries.append({"type": "NARRATOR", "text": tail})
+    return entries
 
 
 def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_checkpoint=None,
@@ -2444,8 +2483,7 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
     """Predict entries once using the execution quote-boundary policy."""
     chunk_size = settings["chunk_size"]
     plan = settings.get("relocate_source_cuts", True)
-    if plan:
-        params = replace(params, auto_quote_roles=uses_auto_quote_plan(plan))
+    params = replace(params, auto_quote_roles=get_auto_quote_policy(plan))
     records = get_segment_chunk_records(source_text, chunk_size, params, relocate_source_cuts=plan)
     if interrupted_checkpoint is not None:
         cut = get_interrupted_checkpoint_cut(records, interrupted_checkpoint, vars(params))
@@ -2456,7 +2494,8 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
     unresolved_analyses = {}
     chunks_without_quote_marks = 0
     evidence = ParagraphCutEvidence(records) if check_source_cuts else None
-    for index, (chunk, analysis) in enumerate(zip(chunks, iter_chunk_quote_analyses(records))):
+    analyses = iter_chunk_quote_analyses(chunks, auto_quote_roles=params.auto_quote_roles)
+    for index, (chunk, analysis) in enumerate(zip(chunks, analyses)):
         if check_source_cuts:
             cut = get_admitted_segment_cut(
                 records, index, paragraph_evidence=evidence, quoted_must_be_spoken=params.quoted_must_be_spoken,
@@ -2476,6 +2515,8 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
                 regions, _ = quote_regions_decision(
                     "auto", chunk, analysis, params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
                     auto_quote_roles=False)
+            elif (get_segment_auto_quote_policy(params) is True and (spans := analysis.get("auto_quote_spans"))):
+                regions = get_forecast_quote_entries(chunk, spans)
         predicted_entries.extend(regions if regions is not None else [{"type": "SPOKEN", "text": chunk}])
 
     return chunks, predicted_entries, unresolved_analyses, chunks_without_quote_marks
@@ -2547,8 +2588,8 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
         delivery_direction=settings.get("delivery_direction", "off"),
         compact_system_prompt=settings.get("compact_system_prompt"),
         compact_user_prompt_template=settings.get("compact_user_prompt_template"))
-    if settings.get("relocate_source_cuts"):
-        params = replace(params, auto_quote_roles=uses_auto_quote_plan(settings["relocate_source_cuts"]))
+    if "relocate_source_cuts" in settings:
+        params = replace(params, auto_quote_roles=get_auto_quote_policy(settings["relocate_source_cuts"]))
     instruct_context_chars = settings.get("instruct_context_chars", 0)
     validate_instruct_context_chars(instruct_context_chars, params)
     chunks, predicted_entries, unresolved_analyses, chunks_without_quote_marks = (
@@ -2771,7 +2812,7 @@ def segment_chunk_with_context(client, model_name, chunk, before, after, params,
                                                after=after or "(end of book)",
                                                chunk=chunk)
 
-    quote_analysis = quote_analysis or analyze_outer_quote_regions(chunk)
+    quote_analysis = quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=params.auto_quote_roles)
 
     def validate(entries):
         # Fidelity gate PLUS a context-bleed guard: a target-correct output that
@@ -3456,7 +3497,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     defer_final_publication=False, require_matching_checkpoint=False,
                     run_id=None, run_spec_receipt=None, source_normalizations=None,
                     attribution_attempt_sink=None, on_completed_checkpoint=None,
-                    relocate_source_cuts=False):
+                    relocate_source_cuts=None):
     """Full flow. Returns the assembled [{speaker,text,instruct}] list, or raises
     RuntimeError if pass 1 exhausts a chunk. first_person_narrator optionally
     seeds that exact character into the pass-2 roster. When output_path is given, saves a
@@ -3480,9 +3521,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     # intentionally seeded input values still apply to this run; only the
     # in-run learning is local.
     plan = get_source_cut_plan(run_spec_receipt["spec"]) if run_spec_receipt else relocate_source_cuts
+    if plan is None and output_path and get_segment_auto_quote_policy(params):
+        plan, _, _ = get_output_source_cut_plan(output_path, source_text, NATIVE_AUTO_QUOTE_PLAN)
     params = copy_run_params(params, auto_quote_roles=(
-        uses_auto_quote_plan(plan) if run_spec_receipt or plan
-        else params.auto_quote_roles))
+        get_auto_quote_policy(plan) if plan is not None else params.auto_quote_roles))
     if getattr(params, "cast_aliases", False):
         params = copy_run_params(params, cast_alias_groups=(cast or {}).get("alias_groups"))
         if not params.cast_alias_groups:
@@ -3511,14 +3553,13 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     narrator = normalize_narrator_name(first_person_narrator)
     chunk_records = get_segment_chunk_records(
         source_text, chunk_size, params,
-        relocate_source_cuts=(get_source_cut_plan(run_spec_receipt['spec']) if run_spec_receipt
-                              else relocate_source_cuts))
+        relocate_source_cuts=plan)
     chunks = [record["text"] for record in chunk_records]
     if run_spec_receipt is not None and (
             len(chunks) != run_spec_receipt['chunk_count']
             or get_segment_chunk_digests(chunk_records) != run_spec_receipt['spec']['chunk_digests']):
         raise RuntimeError('The loaded chunk plan differs from admission; saved progress was preserved.')
-    quote_analyses = list(iter_chunk_quote_analyses(chunk_records))
+    quote_analyses = list(iter_chunk_quote_analyses(chunks, auto_quote_roles=params.auto_quote_roles))
     def make_fingerprint(scope):
         native = get_native_three_pass_fingerprint(
             source_text, model_name, chunk_size, params, {
@@ -3534,8 +3575,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             attribution_votes=attribution_votes, vote_temperature=vote_temperature,
             first_person_narrator=narrator, speaker_traits=speaker_traits)
 
-        if relocate_source_cuts:
-            native['relocate_source_cuts'] = get_saved_cut_plan(relocate_source_cuts)
+        native.update(get_saved_plan_fields(plan))
         return native
 
     if run_spec_receipt is not None:
@@ -3898,7 +3938,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             save("segment_failed", failed={
                 "pass": "segment", "chunk": i + 1, "chunks_total": len(chunks),
                 "source": chunks[i],
-                **({"auto_quote_roles": True} if uses_auto_quote_roles(params)
+                **({"auto_quote_roles": True} if get_segment_auto_quote_policy(params)
                    and quote_analyses[i].get("auto_quote_spans") else {}),
                 "quoted_must_be_spoken": params.quoted_must_be_spoken,
                 "unquoted_must_be_narrator": params.unquoted_must_be_narrator,
@@ -5215,16 +5255,17 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
           f"model={model_name}, pass2_on_exhaustion={args.pass2_on_exhaustion}, "
           f"pass2_keep_scope={keep_scope}")
     relocate = get_source_cut_plan(admitted_receipt['spec']) if admitted_receipt else args.relocate_source_cuts
-    if args.output and admitted_receipt is None:
+    if not admitted_receipt and not relocate and get_segment_auto_quote_policy(params):
+        relocate = NATIVE_AUTO_QUOTE_PLAN
+    if admitted_receipt is None and (args.output or get_segment_auto_quote_policy(params)):
         try:
             relocate, _, _ = get_output_source_cut_plan(output_path, book, relocate)
         except (OSError, ValueError) as error:
             raise SystemExit(f"Cannot read saved generation layout: {error}") from error
-    if admitted_receipt or relocate:
-        params.auto_quote_roles = uses_auto_quote_plan(relocate)
+    params.auto_quote_roles = get_auto_quote_policy(relocate)
     # Resolve execution controls once; samples and full runs share this policy.
     run_options = MappingProxyType({
-        **({"relocate_source_cuts": relocate} if relocate and not admitted_receipt else {}),
+        **({"relocate_source_cuts": relocate} if not admitted_receipt else {}),
         "on_exhaustion": args.pass2_on_exhaustion,
         "keep_scope": keep_scope,
         "speaker_traits": speaker_traits,

@@ -3,6 +3,7 @@ from bisect import bisect_left
 from functools import partial
 import hashlib
 import uuid
+from typing import Literal
 from chunk_status_journal import is_active_script_output, remove_chunk_snapshot
 from generation_checkpoint_shards import (GenerationCheckpointShards,
     load_generation_shard_checkpoint, remove_generation_shard_checkpoint)
@@ -1086,7 +1087,7 @@ class LLMGenParams:
     # Experimental compact request instructions, separate from ordinary Pass 1.
     compact_system_prompt: str | None = None
     compact_user_prompt_template: str | None = None
-    auto_quote_roles: bool = True  # Derived from the issuing plan on replay.
+    auto_quote_roles: bool | Literal["mixed_v1"] = True  # Derived from the issuing plan on replay.
 
 
 

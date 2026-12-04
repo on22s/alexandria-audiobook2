@@ -64,6 +64,59 @@ class AutoQuoteRoleTests(unittest.TestCase):
                      [*TRUTH[:3], dict(TRUTH[3], source_label="Tavi"), *TRUTH[4:]]):
             self.assertFalse(worker.validate_segment_for_params(SOURCE, rows, LLMGenParams(segmentation="auto"))["passed"])
 
+    def test_display_and_speech_tags_are_scoped_to_their_own_quotation(self):
+        params = LLMGenParams(segmentation="auto")
+        for opening, closing in (("“", "”"), ("‘", "’"), ("'", "'"), ('"', '"')):
+            quote = opening + "Move!" + closing
+            for lead, tail, spoken_role in (
+                    ("A brass notice read ", "", False), ("The warning read: ", "", False),
+                    ("The warning on the gate read ", "", False),
+                    ("The guard beside the notice read ", "", None),
+                    ("", " the notice read.", False), ("", " the guard read aloud.", True),
+                    ("Élodie read the red notice aloud, ", "", True),
+                    ("Élodie suddenly yelled, ", "", True), ("", " replied Élodie softly.", True),
+                    ("A young guard yelled, ", "", True), ("Lian read ", "", None)):
+                source = lead + quote + tail
+                voiced = ([narrator(lead.strip())] if lead else []) + [spoken("Move!")]
+                if tail:
+                    voiced.append(narrator(tail.strip()))
+                with self.subTest(source=source):
+                    for rows, expected in ((voiced, spoken_role is not False),
+                                           ([narrator(source)], spoken_role is not True)):
+                        self.assertEqual(expected, worker.validate_segment_for_params(source, rows, params)["passed"])
+        source = '“Wait!” The notice read “Go!” “Go!” Dana shouted.'
+        rows = [spoken("Wait!"), narrator('The notice read “Go!”'), spoken("Go!"), narrator("Dana shouted.")]
+        self.assertTrue(worker.validate_segment_for_params(source, rows, params)["passed"])
+
+    def test_reporting_clauses_across_cuts_constrain_the_gate_and_saved_prefix(self):
+        params = LLMGenParams(segmentation="auto")
+        for chunks, index, correct in (
+                (["Dana suddenly yelled,", "‘Cross now!’"], 1, [narrator("Dana suddenly yelled,"), spoken("Cross now!")]),
+                (["‘Cross now!’", "the guard replied softly."], 0, [spoken("Cross now!"), narrator("the guard replied softly.")])):
+            analysis = list(worker.iter_chunk_quote_analyses(chunks))[index]
+            wrong = narrator(chunks[index])
+            with self.subTest(chunks=chunks):
+                for reply, expected in ((correct[index], True), (wrong, False)):
+                    self.assertEqual(expected, worker.validate_segment_for_params(
+                        chunks[index], [reply], params, analysis)["passed"])
+                    saved = list(correct)
+                    saved[index] = reply
+                    self.assertEqual(expected, worker.is_completed_prefix_matching(
+                        saved, chunks, len(chunks), auto_quote_roles=True))
+
+    def test_later_pass_estimates_count_tagged_turns_after_a_model_split(self):
+        source = MODIFIER + " " + " ".join(f'“Locker {i},” Mira said.' for i in range(48))
+        harness = _Harness({}, config=_config(custom_prompts=True), source_text=source)
+        self.addCleanup(harness.close)
+        _, _, _, receipt = harness.admit()
+        spec = receipt["spec"]
+        params = LLMGenParams(**spec["params"])
+        settings = spec["settings"]
+        capacity = worker.build_three_pass_request_preflight(source, settings, params.context_length, 1, params=params)
+        expected = {1: 1, 2: 4, 3: 48}
+        self.assertEqual(expected, worker.planned_calls_from_preflight(capacity))
+        self.assertEqual(expected, worker.get_three_pass_planned_calls(source, settings, params))
+
     def test_literal_presets_and_resolved_shortcuts(self):
         analysis = worker.analyze_outer_quote_regions(SOURCE)
         for mode in ("quotes", "lexical"):
@@ -89,13 +142,22 @@ class AutoQuoteRoleTests(unittest.TestCase):
                 changed, chunks, 4, auto_quote_roles=True))
 
     def test_admitted_worker_and_pasted_recovery(self):
+        self._assert_worker_and_pasted_recovery(sealed=True)
+
+    def test_native_worker_and_pasted_recovery(self):
+        self._assert_worker_and_pasted_recovery(sealed=False)
+
+    def _assert_worker_and_pasted_recovery(self, *, sealed):
         harness = _Harness({}, config=_config(custom_prompts=True), source_text=SOURCE)
         self.addCleanup(harness.close)
-        command, _, _, receipt = harness.admit()
-        params = LLMGenParams(**receipt["spec"]["params"])
-        settings = receipt["spec"]["settings"]
-        plan = worker.build_three_pass_request_preflight(SOURCE, settings, params.context_length, 1, params=params)
-        self.assertEqual(1, plan["segmentation"]["llm_chunks"])
+        if sealed:
+            command, _, _, receipt = harness.admit()
+            params = LLMGenParams(**receipt["spec"]["params"])
+            settings = receipt["spec"]["settings"]
+            plan = worker.build_three_pass_request_preflight(SOURCE, settings, params.context_length, 1, params=params)
+            self.assertEqual(1, plan["segmentation"]["llm_chunks"])
+        else:
+            command = harness.admit_legacy()
         requests = []
         segment_rows = TRUTH
 

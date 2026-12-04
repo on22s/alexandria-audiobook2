@@ -165,5 +165,5 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, 
         log_name="llm_responses.log", label="SEGMENT_COMPACT", max_retries=0,
         transform_entries=lambda rows: get_compact_entries(rows, units, analyze_outer_quote_regions),
         validate_entries=lambda entries: TPG.validate_segment_for_params(
-            chunk, entries, params, quote_analysis=quote_analysis if TPG.uses_auto_quote_roles(params) else None),
+            chunk, entries, params, quote_analysis=quote_analysis if TPG.get_segment_auto_quote_policy(params) else None),
         attempt_observer=observe) or []
