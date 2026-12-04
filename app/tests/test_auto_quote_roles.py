@@ -419,6 +419,7 @@ class AutoQuoteRoleTests(unittest.TestCase):
              " then the keeper nodded. " + card, speech, speech, both),
         )
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,
+                     worker.HOST_PREDICATE_QUOTE_CUT_PLAN, worker.HOST_PREDICATE_NATIVE_QUOTE_PLAN,
                      worker.ORDERED_ASIDE_QUOTE_CUT_PLAN, worker.ORDERED_ASIDE_NATIVE_QUOTE_PLAN,
                      worker.ASIDE_SPAN_QUOTE_CUT_PLAN, worker.ASIDE_SPAN_NATIVE_QUOTE_PLAN,
                      worker.MAIN_CLAUSE_QUOTE_CUT_PLAN, worker.MAIN_CLAUSE_NATIVE_QUOTE_PLAN,
@@ -433,7 +434,8 @@ class AutoQuoteRoleTests(unittest.TestCase):
             if not round16:
                 expected_cases.extend((lead, issued if policy == worker.TIME_AUTO_QUOTE_ROLES else current)
                                       for lead, current, issued in dated_cases)
-            ordered = policy in (True, worker.ORDERED_ASIDE_AUTO_QUOTE_ROLES)
+            joined = policy in (True, worker.HOST_PREDICATE_AUTO_QUOTE_ROLES)
+            ordered = joined or policy == worker.ORDERED_ASIDE_AUTO_QUOTE_ROLES
             span_policy = ordered or policy == worker.ASIDE_SPAN_AUTO_QUOTE_ROLES
             dated_aside = span_policy or policy == worker.MAIN_CLAUSE_AUTO_QUOTE_ROLES
             if dated_aside or policy == worker.ASSERTION_AUTO_QUOTE_ROLES:
@@ -460,16 +462,38 @@ class AutoQuoteRoleTests(unittest.TestCase):
                 relative = "during the fair that the brass radio announced today, "
                 expected_cases.extend((
                     ("The brass radio (which the keeper tested) played a warning today. " + card,
-                     both if policy is True else speech),
+                     both if joined else speech),
                     (radio + "The brass radio was [as the keeper confirmed] muted. " + card,
-                     speech if policy is True else both),
+                     speech if joined else both),
                     (radio + "The keeper claimed that " + relative + "the brass radio was muted. " + card,
-                     both if policy is True else speech),
+                     both if joined else speech),
                     (radio + "If " + relative + "the brass radio was muted, the test failed. " + card,
-                     both if policy is True else speech),
+                     both if joined else speech),
                     (radio + "The meter confirmed that " + relative + "the brass radio was muted. " + card, speech),
                     ("The brass radio (the log confirmed [the brass radio was muted]) played a warning. "
-                     + card, both if policy is True else speech),
+                     + card, both if joined else speech),
+                ))
+            if joined:
+                expected_cases.extend((
+                    ("Neither radio (both were offline) played a warning. " + card,
+                     speech if policy is True else both),
+                    ("Neither the bell nor the brass radio (both were offline) played a warning. " + card,
+                     speech if policy is True else both),
+                    ("Had the brass radio (which was tested) played a warning, the crew would have heard. " + card,
+                     speech if policy is True else both),
+                    ("If the brass radio [which was offline] played a warning, the trial would fail. " + card,
+                     speech if policy is True else both),
+                    ("If the clock was right, the brass radio [which was tested] played a warning. " + card, both),
+                    (radio + "The brass radio was (according to an unverified rumor) muted. " + card,
+                     both if policy is True else speech),
+                    ("The brass radio (which was tested) played a warning, then the clerk asked if it worked. "
+                     + card, both),
+                    (radio + "The lights dimmed (the clerk quoted a rumor [the brass radio was muted]). " + card,
+                     both if policy is True else speech),
+                    ("During the fair that the brass radio announced today, was the brass radio muted? "
+                     + card, both),
+                    ("Neither radio (the steel speaker played a warning) played a warning. " + card, both),
+                    (radio + "The brass radio was [as the keeper verified] muted. " + card, speech),
                 ))
             for lead, expected in expected_cases:
                 # One chunk, then the same text across a cut before the quotation.
