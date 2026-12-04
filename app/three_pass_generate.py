@@ -2166,6 +2166,7 @@ POSSESSIVE_DATIVE_RANK_CUT_PLAN = 'possessive_dative_rank_bounded_splits'
 SCULPTURAL_RELIEF_RANK_CUT_PLAN = 'sculptural_relief_rank_bounded_splits'
 RELIEF_COMPLEMENT_RANK_CUT_PLAN = 'relief_complement_rank_bounded_splits'
 ATTACHED_ARTWORK_RANK_CUT_PLAN = 'attached_artwork_rank_bounded_splits'
+SPATIAL_RECIPIENT_RANK_CUT_PLAN = 'spatial_recipient_rank_bounded_splits'
 _RANK_BOUNDARY_POLICIES = {
     TERMINAL_RANK_CUT_PLAN: 'legacy',
     CONTEXTUAL_RANK_CUT_PLAN: 'contextual',
@@ -2187,6 +2188,7 @@ _RANK_BOUNDARY_POLICIES = {
     SCULPTURAL_RELIEF_RANK_CUT_PLAN: 'sculptural_relief',
     RELIEF_COMPLEMENT_RANK_CUT_PLAN: 'relief_complement',
     ATTACHED_ARTWORK_RANK_CUT_PLAN: 'attached_artwork',
+    SPATIAL_RECIPIENT_RANK_CUT_PLAN: 'spatial_recipient',
 }
 _SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PLAN,
                     VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_RANK_BOUNDARY_POLICIES)
@@ -2206,7 +2208,7 @@ def is_verified_split_plan(plan):
 def get_saved_cut_plan(plan):
     if plan == LEGACY_CUT_PLAN:
         return True
-    return ATTACHED_ARTWORK_RANK_CUT_PLAN if plan is True else plan
+    return SPATIAL_RECIPIENT_RANK_CUT_PLAN if plan is True else plan
 
 
 def get_output_source_cut_plan(output_path, source_text, default_plan):

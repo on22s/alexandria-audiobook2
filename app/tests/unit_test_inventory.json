@@ -13623,6 +13623,7 @@
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_saved_award_destination_replays_the_issued_join_in_both_packers"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_saved_rank_transfer_replays_the_issued_cut_in_both_packers"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_saved_recovery_refuses_a_seam_attested_by_an_earlier_chunk"
+    , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_spatial_rank_recipient_preserves_the_attached_artwork_plan"
     , "tests.test_recovery_validation_matrix.ReviewRegressionTests.test_title_evidence_anywhere_earlier_in_the_paragraph_protects_the_seam"
     , "tests.test_recovery_validation_matrix.SpecIdentityAndGuardMatrix.test_before_replace_races_preserve_all_artifacts"
     , "tests.test_recovery_validation_matrix.SpecIdentityAndGuardMatrix.test_config_mutation_after_admission_never_changes_worker_spec"

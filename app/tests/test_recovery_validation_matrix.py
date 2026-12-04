@@ -1865,7 +1865,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual(worker.ATTACHED_ARTWORK_RANK_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.SPATIAL_RECIPIENT_RANK_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1914,7 +1914,7 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual(worker.ATTACHED_ARTWORK_RANK_CUT_PLAN, new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.SPATIAL_RECIPIENT_RANK_CUT_PLAN, new_receipt['spec']['relocate_source_cuts'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 
@@ -2750,6 +2750,8 @@ class ReviewRegressionTests(unittest.TestCase):
                 ('the chief of the archive’s aide at the relief in veined slate', True),
                 ('the aide with the archive’s pedestal beside the relief in red wax', True),
                 ('the aide with the archive’s drawing of the relief in red wax', True),
+                ('the aide near the guild’s railing around the relief in polished grey slate', True),
+                ('the aide by the guild’s staircase to the relief in polished grey slate', True),
                 ('the aide with the archive’s watchmen at the relief in red wax', True),
                 ('the aide despite the archivist’s excitement at the mural', True),
                 ('the chief of the archive beside the mounted relief in red wax', True),
@@ -2773,6 +2775,35 @@ class ReviewRegressionTests(unittest.TestCase):
                         expected = [book[a:b].strip() for a, b in zip([0] + ends, ends)]
                         records = worker.get_segment_chunk_records(book, cap, params, relocate_source_cuts=plan)
                         self.assertEqual(expected, [r['text'] for r in records])
+
+    def test_spatial_rank_recipient_preserves_the_attached_artwork_plan(self):
+        from qwen_align import is_rank_name_join
+
+        # The narthex is an unfamiliar landmark to the planner. Its qualifier
+        # needs independent evidence that the aide receives the award.
+        for location, declaration, cut in (
+                ('near the guild’s railing around', '', True),
+                ('by the guild’s staircase to', '', True),
+                ('behind the guild’s gates around', '', True),
+                ('by the guild’s narthex to', 'The only award recipient was the aide.', True),
+                ('by the guild’s narthex to', 'The aide was the sole recipient of the award.', True),
+                ('by the guild’s wooden fence around', '', True),
+                ('by the guild’s old narthex to', 'The only award recipient was the aide. '
+                 'Returning the reserve aides to Mara was a separate duty assigned to the depot chief.', True),
+                ('by the guild’s old narthex to', 'The only award recipient was the aide. '
+                 'Returning the reserve aides to Jo was a separate duty assigned to the depot chief.', False),
+                ('by the guild’s narthex to', 'The only award recipient was Mara.', False),
+                ('by the guild’s narthex to', 'The aide was not the only award recipient.', False),
+                ('by the guild’s narthex to', 'The aide or Mara was the sole award recipient.', False),
+                ('by the guild’s narthex to', 'The herald doubted the aide was the only award recipient.', False),
+                ('by the guild’s utter dismay around', 'The only award recipient was the aide.', False),
+                ('of the guild’s objection to', 'The only award recipient was Mara.', False)):
+            source = (f'{declaration} At noon, to the aide {location} the relief in polished grey slate, '
+                      'the council awarded the rank of Cmdr. He’s returning aides to Mara.').strip()
+            edge = source.index('Cmdr.') + 4
+            with self.subTest(location=location, declaration=declaration):
+                self.assertTrue(is_rank_name_join(source, edge, ('cmdr',), 'attached_artwork'))
+                self.assertEqual(cut, not is_rank_name_join(source, edge, ('cmdr',), 'spatial_recipient'))
 
     def test_fresh_rank_plan_needs_an_independent_clause_and_replays_sealed_plans(self):
         left = ('The slate bore the name Rev. Sloane. '
@@ -2799,7 +2830,7 @@ class ReviewRegressionTests(unittest.TestCase):
                         cursor = book.index(record['text'], cursor) + len(record['text'])
                         ends.append(cursor)
                     self.assertEqual(expected, ends[:-1], plan)
-        self.assertEqual(worker.ATTACHED_ARTWORK_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
+        self.assertEqual(worker.SPATIAL_RECIPIENT_RANK_CUT_PLAN, worker.get_saved_cut_plan(True))
         self.assertEqual(worker.CLAUSE_RANK_CUT_PLAN,
                          worker.get_source_cut_plan({'relocate_source_cuts': worker.CLAUSE_RANK_CUT_PLAN}))
 

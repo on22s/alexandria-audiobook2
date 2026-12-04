@@ -483,39 +483,36 @@ _RANK_QUALIFIER_WORD_LIMIT = 6
 _RANK_HEADED_WORD = rf"(?!(?:{_RANK_DATIVE_LINK}|whom|whose|which)\b){_RANK_DATIVE_WORD}"
 
 
-def _compile_headed_dative(complement_word, relief_phrase=None):
-    modifiers = rf"{_RANK_SPECIFIER}\s+(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
-    head = rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{modifiers}{_RANK_DATIVE_HEAD})"
-    # One capture per coordinated recipient, containing only its PP qualifier.
+def _get_rank_qualifier_pattern(complement_word, relief_phrase=None):
     words = rf"(?:\s+{complement_word}){{1,{_RANK_QUALIFIER_WORD_LIMIT}}}"
     if relief_phrase:
         # Give the direct complement of "relief" its own noun phrase budget.
-        # A coordinated second recipient still has its own qualifier capture.
         words = rf"(?:(?:\s+{complement_word}){{0,5}}\s+relief{relief_phrase}|{words})"
-    qualifier = rf"(\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION}){words})"
+    return rf"\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION}){words}"
+
+
+def _compile_headed_dative(qualifier, *, capture_recipients=False):
+    modifiers = rf"{_RANK_SPECIFIER}\s+(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
+    head = rf"(?:{_RANK_PERSONAL_OBJECT}|{_RANK_PERSON_NAME}|{modifiers}{_RANK_DATIVE_HEAD})"
+    coordinator = r"\s+and\s+"
+    if capture_recipients:
+        head = f"({head})"
+        coordinator = f"({coordinator})"
     relative = rf"{modifiers}{_RANK_HEADED_WORD}\s+who\s+(?:[\w’'-]+\s+){{0,6}}[\w’'-]+"
-    headed = rf"(?:{head}{qualifier}?|{relative})"
+    headed = rf"(?:{head}({qualifier})?|{relative})"
     return re.compile(
-        rf"(?:^|,)\s*(?i:to)\s+{headed}(?:\s+and\s+{headed})?,?\s+"
+        rf"(?:^|,)\s*(?i:to)\s+{headed}(?:{coordinator}{headed})?,?\s+"
         + _RANK_AWARD_SUBJECT + _RANK_AWARD_ADVERBS)
 
 
-_RANK_HEADED_DATIVE = _compile_headed_dative(r"[\w’'-]+")
-_RANK_COMPOUND_DATIVE = _compile_headed_dative(r"[\w’'‐‑-]+")
+_RANK_HEADED_DATIVE = _compile_headed_dative(_get_rank_qualifier_pattern(r"[\w’'-]+"))
+_RANK_COMPOUND_DATIVE = _compile_headed_dative(_get_rank_qualifier_pattern(r"[\w’'‐‑-]+"))
 _RANK_RELIEF_PHRASE = (
     rf"\s+(?:in|of)\s+(?:{_RANK_DETERMINER}\s+)?(?:{_RANK_HEADED_WORD}\s+){{0,3}}{_RANK_HEADED_WORD}")
 _RANK_DIRECT_RELIEF_OBJECT = re.compile(
     _RANK_RELIEF_PHRASE + rf"(?=\Z|\s+(?:and|{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b)")
-_RANK_RELIEF_DATIVE = _compile_headed_dative(r"[\w’'‐‑-]+", _RANK_RELIEF_PHRASE)
-_RANK_DATIVE_BY_POLICY = {
-    "directional": _RANK_FRONTED_DATIVE,
-    "headed_dative": _RANK_HEADED_DATIVE,
-    "compound_dative": _RANK_COMPOUND_DATIVE,
-    "possessive_dative": _RANK_COMPOUND_DATIVE,
-    "sculptural_relief": _RANK_COMPOUND_DATIVE,
-    "relief_complement": _RANK_RELIEF_DATIVE,
-    "attached_artwork": _RANK_RELIEF_DATIVE,
-}
+_RANK_RELIEF_QUALIFIER = re.compile(_get_rank_qualifier_pattern(r"[\w’'‐‑-]+", _RANK_RELIEF_PHRASE))
+_RANK_RELIEF_DATIVE = _compile_headed_dative(_RANK_RELIEF_QUALIFIER.pattern)
 # Keep the attachment plan's original reaction heads for saved receipts.
 _RANK_REACTION_HEAD = (
     r"relief|joy|delight|surprise|dismay|horror|sorrow|regret|chagrin|disbelief|"
@@ -535,9 +532,11 @@ _RANK_OWNER_TERM = rf"(?:{_RANK_POSSESSOR_WORD}|{_RANK_POSSESSOR_LINK})"
 _RANK_OWNED_MODIFIERS = (
     rf"\s+(?P<owner>{_RANK_POSSESSOR_WORD})(?:['’]s|(?<=s)['’])\s+"
     rf"(?P<modifiers>(?:{_RANK_HEADED_WORD}\s+){{0,3}})")
+_RANK_OWNED_REACTION_HEAD = rf"(?:{_RANK_REACTION_HEAD}|shock|credit|shame|annoyance)"
+_RANK_ARTWORK_REACTIONS = frozenset(("pride", "excitement", "enthusiasm", "unease", "interest"))
 _RANK_POSSESSED_REACTION = re.compile(
     rf"\s+{_RANK_POSSESSOR_LINK}(?:\s+{_RANK_OWNER_TERM}){{0,4}}{_RANK_OWNED_MODIFIERS}"
-    rf"(?P<head>{_RANK_REACTION_HEAD}|shock|credit|shame|annoyance)"
+    rf"(?P<head>{_RANK_OWNED_REACTION_HEAD})"
     rf"(?=\Z|\s+(?:{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b)")
 # Read the first possessed head with a complement. In "the archive’s pride
 # at Delft’s relief", the later possessor belongs to the object of "at".
@@ -547,6 +546,44 @@ _RANK_POSSESSED_COMPLEMENT = re.compile(
     rf"(?:\s+(?P<link>{_RANK_DATIVE_LINK}|{_RANK_PREPOSITION})\b|\Z)")
 _RANK_ARTWORK_QUALIFIER_HEADS = HUMAN_ROLE_NOUNS | DEPICTION_OBJECT_NOUNS | frozenset(
     ("staff", "guide", "display", "exhibit", "copy", "model", "replica", "photograph", "photo", "rubbing"))
+# Read the outer landmark before the dependent artwork. Both noun phrases
+# have their own bounded modifiers ("by the guild’s wooden fence around the relief in grey slate").
+_RANK_LOCATION = (r"(?:above|across|along|alongside|around|at|behind|below|beneath|beside|between|beyond|"
+                  r"by|inside|near|opposite|outside|over|past|through|under|within)")
+_RANK_OWNER = rf"{_RANK_POSSESSOR_WORD}(?:['’]s|(?<=s)['’])"
+
+
+def _get_located_artwork_pattern(landmark_head):
+    return (rf"\s+{_RANK_LOCATION}\s+(?:{_RANK_DETERMINER}\s+)?{_RANK_OWNER}\s+"
+            rf"(?:{_RANK_HEADED_WORD}\s+){{0,3}}{landmark_head}\s+(?:to|{_RANK_LOCATION})\s+"
+            rf"(?:(?:{_RANK_DETERMINER}|{_RANK_OWNER})\s+)?relief{_RANK_RELIEF_PHRASE}")
+
+
+_RANK_LOCATED_ARTWORK = re.compile(_get_located_artwork_pattern(rf"(?P<landmark>{_RANK_HEADED_WORD})"))
+_RANK_LANDMARK_HEADS = frozenset(
+    "aisle arch archway balustrade barrier bridge corridor doorway enclosure entrance fence footbridge gallery gate "
+    "gateway hall hallway ladder landing lane parapet passage passageway path pathway platform ramp rail railing road "
+    "stair staircase stairway step terrace trail tunnel vestibule walkway wall".split())
+_RANK_SOLE_RECIPIENT = r"the (?:sole|only) (?:award recipient|recipient of the award)"
+_RANK_DECLARED_PERSON = r"[\w’'‐‑-]+(?:[ \t]+[\w’'‐‑-]+){0,4}"
+_RANK_RECIPIENT_DECLARATION = re.compile(
+    rf"(?:\A|(?<=[.!?]))[ \t]*(?:{_RANK_SOLE_RECIPIENT} was (?P<value>{_RANK_DECLARED_PERSON})|"
+    rf"(?P<subject>{_RANK_DECLARED_PERSON}) was {_RANK_SOLE_RECIPIENT})\.\Z", re.I)
+_RANK_SEPARATE_DUTY = re.compile(
+    rf"(?<=\.)[ \t]+(?P<action>[a-zA-Z]+ing)\s+(?:the\s+)?(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
+    rf"(?P<object>{_RANK_HEADED_WORD})(?P<destination>\s+to\s+{_RANK_PERSON_NAME}) was a separate duty"
+    rf"(?: assigned to {_RANK_DECLARED_PERSON})?\.\Z")
+_RANK_DATIVE_BY_POLICY = {
+    "directional": _RANK_FRONTED_DATIVE,
+    "headed_dative": _RANK_HEADED_DATIVE,
+    "compound_dative": _RANK_COMPOUND_DATIVE,
+    "possessive_dative": _RANK_COMPOUND_DATIVE,
+    "sculptural_relief": _RANK_COMPOUND_DATIVE,
+    "relief_complement": _RANK_RELIEF_DATIVE,
+    "attached_artwork": _RANK_RELIEF_DATIVE,
+    "spatial_recipient": _compile_headed_dative(
+        rf"(?:{_RANK_RELIEF_QUALIFIER.pattern}|{_get_located_artwork_pattern(_RANK_HEADED_WORD)})", capture_recipients=True),
+}
 _RANK_RELIEF_MATERIAL = frozenset(
     "alabaster basalt brass bronze ceramic clay copper gold granite gypsum iron ivory jade limestone marble pewter plaster "
     "porcelain sandstone slate silver stone terracotta terra-cotta wax wood wooden".split())
@@ -625,7 +662,7 @@ def _is_supported_rank_qualifier(qualifier, policy):
         owned = _RANK_POSSESSED_COMPLEMENT.match(qualifier)
         if owned:
             head = owned["head"]
-            if head in ("pride", "excitement", "enthusiasm", "unease", "interest"):
+            if head in _RANK_ARTWORK_REACTIONS:
                 return False
             # The expanded matcher grants extra words only for "relief in/of …".
             # Charge them to the possessed head. A work mentioned inside a
@@ -640,6 +677,52 @@ def _is_supported_rank_qualifier(qualifier, policy):
     return not _has_possessed_rank_reaction(qualifier, policy)
 
 
+def _get_declared_rank_recipient(text, clause_start, participle, noun):
+    # Look back at most two sentences within a fixed window. Cross an
+    # intervening duty statement only if it describes the right-hand action,
+    # its object and its destination independently of the award.
+    start = max(0, clause_start - 256)
+    duty = _RANK_SEPARATE_DUTY.search(text, start, clause_start)
+    if duty:
+        destination = _RANK_TO_NAME.match(text, noun.end())
+        if (duty["action"].casefold() != participle or duty["object"] != noun[0].split()[-1]
+                or not destination or not _RANK_CLAUSE_STOP.match(text, destination.end())
+                or duty["destination"].split() != destination[0].split()):
+            return None
+        clause_start = duty.start()
+    declaration = _RANK_RECIPIENT_DECLARATION.search(text, start, clause_start)
+    if declaration:
+        return (declaration["subject"] or declaration["value"]).casefold().split()
+    return None
+
+
+def _has_fronted_rank_recipient(fronted, policy, text, clause_start, participle, noun):
+    if policy != "spatial_recipient":
+        return all(_is_supported_rank_qualifier(q, policy) for q in fronted.groups() if q)
+    first, first_qualifier, coordinator, second, second_qualifier = fronted.groups()
+    for person, qualifier in ((first, first_qualifier), (second, second_qualifier)):
+        if not qualifier or (_RANK_RELIEF_QUALIFIER.fullmatch(qualifier)
+                             and _is_supported_rank_qualifier(qualifier, "attached_artwork")):
+            continue
+        located = _RANK_LOCATED_ARTWORK.fullmatch(qualifier)
+        if not located:
+            return False
+        landmark = located["landmark"]
+        if landmark in _RANK_ARTWORK_REACTIONS or re.fullmatch(_RANK_OWNED_REACTION_HEAD, landmark):
+            return False
+        if (get_canonical_noun_head(landmark, _RANK_LANDMARK_HEADS)
+                and not _RANK_ROLE_PARTICIPLE.fullmatch(participle)):
+            continue
+        # A bare role ("visiting officers") or an unfamiliar landmark leaves
+        # two attachments. Accept a complete declaration naming this person
+        # in the source. A sole recipient cannot license a pair.
+        if coordinator or fronted.start() > 256 or re.search(r"""[!?;:\n"”»’]""", fronted.string[:fronted.start()]):
+            return False
+        if person.casefold().split() != _get_declared_rank_recipient(text, clause_start, participle, noun):
+            return False
+    return True
+
+
 def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start):
     """Which postposed nominal, if any, could complete the left-hand award?"""
     if (policy not in ("recipient", "goal", *_ATTACHMENT_POLICIES) or not conferral or not conferral["transfer"]
@@ -652,7 +735,7 @@ def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start
         prefix = text[clause_start:conferral.start()]
         dative = _RANK_DATIVE_BY_POLICY.get(policy)
         fronted = dative.search(prefix) if dative is not None else None
-        if fronted and all(_is_supported_rank_qualifier(qualifier, policy) for qualifier in fronted.groups() if qualifier):
+        if fronted and _has_fronted_rank_recipient(fronted, policy, text, clause_start, participle, noun):
             return None
         if role:
             target = _RANK_TO_NOMINAL
@@ -845,7 +928,7 @@ def _is_terminal_acronym(text, dot_index, end):
 RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="attached_artwork"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="spatial_recipient"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 
