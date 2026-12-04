@@ -13827,7 +13827,9 @@
   ]
   , "test_reference_spread_reclamation": [
     "tests.test_reference_spread_reclamation.ReferenceSpreadReclamationTests.test_cleanup_holds_lease_until_shutdown_finishes"
+    , "tests.test_reference_spread_reclamation.ReferenceSpreadReclamationTests.test_gate_still_refuses_a_selector_the_fake_card_cannot_map"
     , "tests.test_reference_spread_reclamation.ReferenceSpreadReclamationTests.test_held_lease_blocks_cleanup_then_allows_generation"
+    , "tests.test_reference_spread_reclamation.ReferenceSpreadReclamationTests.test_inherited_device_selectors_do_not_reach_the_fake_card"
     , "tests.test_reference_spread_reclamation.ReferenceSpreadReclamationTests.test_original_four_gb_limit_still_rejects_generation_after_cleanup"
   ]
   , "test_reference_spread_resume": [
