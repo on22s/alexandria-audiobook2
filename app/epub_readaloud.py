@@ -2823,6 +2823,75 @@ def _ensure_not_cancelled(cancel_check):
         raise ValueError("EPUB read-aloud cancelled.")
 
 
+def _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_paths,
+                             output_members, retained_stream, container, audio_path, smil_paths):
+    """Prove omission for static packages; opaque dependency formats require a source repair."""
+    def refuse(detail):
+        raise ValueError(f"Cannot omit {', '.join(sorted(omitted_paths))}: {detail}. "
+                         "Set the correct manifest media type in the source EPUB and reimport.")
+
+    if len(list(container.iter(f'{{{CONTAINER_NS}}}rootfile'))) != 1:
+        refuse("another rendition may depend on the resource")
+    # Opaque retained resources (CSS, scripts, other packages, etc.) can
+    # express dependencies outside XML URL attributes.
+    raster_paths = {item['path'] for item in manifest.values()
+                    if item.get('media_type') in ('image/jpeg', 'image/png', 'image/gif')}
+    for path in retained_stream:
+        if path not in raster_paths:
+            refuse(f"dependencies of {path} cannot be verified")
+    if omitted_paths.intersection(output_members) or 'mimetype' in omitted_paths:
+        refuse("a generated package member uses the same path")
+    for item_id, item in manifest.items():
+        if item_id not in omitted_ids and item['path'] in omitted_paths:
+            refuse("another manifest item uses the same ZIP member")
+    package_tags = {f'{{{OPF_NS}}}{name}' for name in
+                    ('package', 'manifest', 'spine', 'itemref', 'metadata', 'meta')}
+    for element in package.iter():
+        if element.tag == f'{{{OPF_NS}}}item':
+            if not re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+/[A-Za-z0-9!#$%&'*+.^_`|~-]+",
+                                element.get('media-type', '')):
+                refuse("another manifest declaration needs repair")
+        elif element.tag not in package_tags and _namespace(element.tag) != DC_NS:
+            refuse("the package contains additional dependencies")
+        for attr in ('refines', 'content', 'scheme', 'handler', 'toc', 'unique-identifier'):
+            value = element.get(attr)
+            if value and (value in omitted_ids or attr == 'refines' and
+                          (not value.startswith('#') or unquote(value[1:]) in omitted_ids)):
+                refuse("package metadata may depend on the removed resource")
+        if element.get('{http://www.w3.org/XML/1998/namespace}base') is not None:
+            refuse("the package uses a base URI")
+    # Only permit static HTML whose references we can enumerate. In
+    # particular, a base URL, style, script or srcset needs another resolver.
+    tags = set("html head title body section article div span p h1 h2 h3 h4 h5 h6 "
+               "nav ol ul li a br em strong i b blockquote hr img".split())
+    allowed_tags = {f'{{{XHTML_NS}}}{tag}' for tag in tags}
+    attrs = {'id', 'class', 'title', 'alt', 'lang', 'dir', 'href', 'src',
+             f'{{{OPS_NS}}}type', '{http://www.w3.org/XML/1998/namespace}lang'}
+    content_paths = set(output_members) - smil_paths - {audio_path, opf_path, 'META-INF/container.xml'}
+    destinations = content_paths | raster_paths
+    for path in sorted(content_paths):
+        data = output_members[path]
+        if re.search(br"<\?(?!xml\s)|<!ENTITY|<!DOCTYPE(?! html>)", data, re.I):
+            refuse(f"{path} contains additional XML dependencies")
+        root = parse_epub_xml(data, path)
+        for node in root.iter():
+            if node.tag not in allowed_tags or set(node.attrib) - attrs:
+                refuse(f"{path} contains markup whose dependencies cannot be verified")
+            for attr in ('href', 'src'):
+                if attr not in node.attrib:
+                    continue
+                target = split_epub_href(node.get(attr).strip())
+                if target is None:
+                    refuse(f"{path} contains an invalid reference")
+                if target.scheme and target.scheme.lower() not in ('http', 'https', 'mailto'):
+                    refuse(f"{path} contains an unsupported link scheme")
+                if target.scheme or target.netloc or not target.path:
+                    continue
+                resolved = _resolve_uri_path(target.path, _opf_dir(path), path)
+                if resolved not in destinations:
+                    refuse(f"{path} references {resolved}")
+
+
 def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, script_entries,
                          cancel_check=None, aligned_rows=None, source_normalizations=None):
     """Build a source-preserving EPUB 3 read-aloud archive.
@@ -2870,6 +2939,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     get_targets = cache(partial(_get_extraction_toc_targets, retained_epub_bytes, manifest, opf_path))
     output_members = {}
     smil_records = []
+    omitted_ids = set()
+    omitted_paths = set()
     skipped_spine_items = []
     modified_xhtml = {}
     cursor = 0
@@ -2930,9 +3001,11 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             # after normalization or missing media type is not an (X)HTML
             # declaration either: extraction skips that member, so export
             # skips it too, never guessing a type from the href (#2528,
-            # #2554). Its bytes and declaration are retained; the report
+            # #2554). Only the source archive retains the untyped item; the report
             # names it because a reader that guesses would narrate it.
             if not get_normalized_media_type(mtype):
+                omitted_ids.add(spine_item["idref"])
+                omitted_paths.add(spine_item["path"])
                 skipped_spine_items.append({
                     "resource": spine_item["path"],
                     "reason": "blank_media_type",
@@ -3092,6 +3165,20 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     spine_el = package.find(namespace + 'spine')
     if manifest_el is None or spine_el is None:
         raise ValueError("Retained EPUB package lacks manifest or spine.")
+    if omitted_ids:
+        if package.find(namespace + 'guide') is not None:
+            raise ValueError("Set the source media type for the untyped spine item before "
+                             "exporting a package with guide references.")
+        for item in manifest_el.findall(namespace + 'item'):
+            if item.get('id') in omitted_ids:
+                if item.get('properties') or set(item.attrib) - {'id', 'href', 'media-type', 'media-overlay'}:
+                    raise ValueError("Set the source media type for the untyped manifest item with package roles.")
+                manifest_el.remove(item)
+        for itemref in spine_el.findall(namespace + 'itemref'):
+            if itemref.get('idref') in omitted_ids:
+                if set(itemref.attrib) - {'idref', 'linear'}:
+                    raise ValueError("Set the source media type for the untyped item with spine metadata.")
+                spine_el.remove(itemref)
     guide_el = package.find(namespace + 'guide')
     if guide_el is not None:
         package.remove(guide_el)
@@ -3265,7 +3352,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             if info.filename == "mimetype" or info.filename in output_members \
                     or info.filename == opf_path:
                 continue
-            if info.filename in old_smil_paths:
+            if info.filename in old_smil_paths or info.filename in omitted_paths:
                 continue
             if info.is_dir():
                 continue
@@ -3297,6 +3384,10 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 and item["path"] in output_members \
                 and item["path"] not in modified_xhtml:
             output_members[item["path"]] = _ensure_html5_doctype(output_members[item["path"]])
+    if omitted_ids:
+        _check_untyped_omissions(package, opf_path, manifest, omitted_ids, omitted_paths,
+                                 output_members, retained_stream, container, audio_path_in_epub,
+                                 {record["smil_path"] for record in smil_records})
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as out:
         out.writestr('mimetype', 'application/epub+zip', compress_type=zipfile.ZIP_STORED)

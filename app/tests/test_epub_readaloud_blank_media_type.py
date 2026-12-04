@@ -4,8 +4,7 @@ Import (``extract_epub_text``) and alignment (``load_epub``) treat a blank,
 whitespace-only or missing manifest ``media-type`` as "not an (X)HTML
 declaration" and skip the member (#2528). Read-along export refused the whole
 book instead, so a book that imported could not be synchronized. Export now
-skips the member through the same ``is_html_document`` decision, keeps its
-bytes and declaration, and names it in ``skipped_spine_items``. It never reads
+skips the member through the same ``is_html_document`` decision, omits it from the generated package, and names it in ``skipped_spine_items``. It never reads
 the member's text: narration that includes that text still refuses.
 
 Synthetic CPU-only fixtures.
@@ -180,15 +179,14 @@ class BlankMediaTypeExportTests(unittest.TestCase):
                     begin = _clock(entry['start_frame'])
                     end = '00:00:00.500' if qwen else _clock(entry['end_frame'])
                     self.assertEqual([('a.xhtml', 'CHAPTER A', begin, end)], _clips(output))
-                    # The skipped member keeps its bytes and its declaration:
-                    # nothing guesses a type from the href or adds an overlay.
-                    self.assertEqual(BLANK_MEMBER.encode(), _member(output, 'OEBPS/b.html'))
-                    item = _manifest_item(output, 'b')
-                    self.assertIsNone(item.get('media-overlay'))
-                    if name == 'missing':
-                        self.assertNotIn('media-type', item.attrib)
-                    else:
-                        self.assertEqual('', item.get('media-type').strip())
+                    with zipfile.ZipFile(io.BytesIO(output)) as archive:
+                        self.assertNotIn('OEBPS/b.html', archive.namelist())
+                        package = ET.fromstring(archive.read('OEBPS/content.opf'))
+                    items = package.findall(f'{{{OPF_NS}}}manifest/{{{OPF_NS}}}item')
+                    self.assertTrue(all(item.get('media-type', '').strip() for item in items))
+                    self.assertNotIn('b', [item.get('id') for item in items])
+                    self.assertEqual(['a'], [item.get('idref') for item in
+                                             package.iter(f'{{{OPF_NS}}}itemref')])
                     self.assertEqual('application/xhtml+xml',
                                      _manifest_item(output, 'a').get('media-type'))
 
@@ -224,7 +222,7 @@ class BlankMediaTypeExportTests(unittest.TestCase):
                                      'OEBPS/c.smil'):
                         self.assertEqual(_member(reference, document), _member(output, document))
 
-    def test_navigation_targets_and_links_to_the_blank_member_stay_resolved(self):
+    def test_navigation_and_content_links_prevent_omitting_the_blank_member(self):
         linking = _chapter('<h1>Chapter A</h1><p>Alpha reads <a href="b.html#x">the '
                            'appendix</a> now.</p>')
         raw = _make_epub(
@@ -241,17 +239,27 @@ class BlankMediaTypeExportTests(unittest.TestCase):
         self.assertEqual(' '.join(extracted.split()), loaded)
         for qwen in (False, True):
             with self.subTest(qwen=qwen):
-                output, report = _build(raw, chunks, qwen=qwen)
-                self.assertEqual(4, report['toc_entries'])
-                self.assertEqual(['Chapter A', 'Alpha reads the appendix now.', 'Chapter C',
-                                  'Gamma ends here.'], [row[1] for row in _clips(output)])
-                self.assertEqual(BLANK_MEMBER.encode(), _member(output, 'OEBPS/b.html'))
-                nav = ET.fromstring(_member(output, 'OEBPS/nav.xhtml'))
-                self.assertEqual(['b.html', 'a.xhtml', 'b.html#x', 'c.xhtml'],
-                                 [a.get('href') for a in nav.iter(f'{{{XHTML_NS}}}a')])
-                chapter = ET.fromstring(_member(output, 'OEBPS/a.xhtml'))
-                self.assertIn('b.html#x', [a.get('href')
-                                           for a in chapter.iter(f'{{{XHTML_NS}}}a')])
+                with self.assertRaisesRegex(ValueError, 'media type'):
+                    _build(raw, chunks, qwen=qwen)
+        for href in ('b.html', './%62.html#x', 'folder/../b.html#x'):
+            raw = _blank_first('', _chapter(f'<p><a href="{href}">Chapter A</a></p>'))
+            with self.subTest(href=href), self.assertRaisesRegex(ValueError, 'media type'):
+                _build(raw, ['Chapter A'])
+
+    def test_dependencies_outside_static_xhtml_require_a_source_repair(self):
+        for name, media, data in (
+            ('styles.css', 'text/css', 'body {background: url(./%62.html)}'),
+            ('toc.ncx', 'application/x-dtbncx+xml',
+             '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap><navPoint>'
+             '<content src="b.html#x"/></navPoint></navMap></ncx>'),
+        ):
+            raw = _make_epub(
+                [('b', 'b.html', ''), ('a', 'a.xhtml', XHTML),
+                 ('extra', name, f'media-type="{media}"')], ['b', 'a'],
+                [('a.xhtml', 'Chapter A')], {'b.html': BLANK_MEMBER, 'a.xhtml': CHAPTER_A,
+                                             name: data})
+            with self.subTest(media=media), self.assertRaisesRegex(ValueError, 'media type'):
+                _build(raw, ['Chapter A', 'Alpha walks home.'])
 
     def test_title_prefix_and_cdata_behaviour_is_unchanged_after_a_blank_member(self):
         # #2637: an inserted TOC label joined to the chapter's first chunk.
