@@ -386,14 +386,25 @@ class AutoQuoteRoleTests(unittest.TestCase):
             (spaced(past, 500), speech, both),
             (spaced(radio, 500), both, speech),
         )
+        dated_cases = (
+            ("The brass radio repeated a warning today, which the clerk drafted last night. " + card,
+             both, speech),
+            (radio + "No radio was audible today during the reading that they rehearsed last night. " + card,
+             speech, both),
+        )
         quoted = f"“{body}”"
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,
+                     worker.TIME_QUOTE_CUT_PLAN, worker.TIME_NATIVE_QUOTE_PLAN,
                      worker.EVENT_QUOTE_CUT_PLAN, worker.EVENT_NATIVE_QUOTE_PLAN):
             self.assertEqual(plan, worker.get_source_cut_plan(worker.get_saved_plan_fields(plan)))
             policy = worker.get_auto_quote_policy(plan)
             params = LLMGenParams(segmentation="auto", auto_quote_roles=policy)
-            for lead, current, issued in cases:
-                expected = current if plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN) else issued
+            round16 = plan in (worker.EVENT_QUOTE_CUT_PLAN, worker.EVENT_NATIVE_QUOTE_PLAN)
+            expected_cases = [(lead, issued if round16 else current) for lead, current, issued in cases]
+            if not round16:
+                expected_cases.extend((lead, current if policy is True else issued)
+                                      for lead, current, issued in dated_cases)
+            for lead, expected in expected_cases:
                 # One chunk, then the same text across a cut before the quotation.
                 for chunks, index in (([f"{lead} {quoted} {heard}"], 0), ([lead, f"{quoted} {heard}"], 1)):
                     analysis = list(worker.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy))[index]
@@ -414,7 +425,8 @@ class AutoQuoteRoleTests(unittest.TestCase):
         self.assertEqual("Fog lifted. " * 3, _get_auto_event_prefix(text, len(text) - 12, 5))
         self.assertEqual(text, _get_auto_event_prefix(text, len(text), 0))
         # One unbroken sentence has no whole sentence to keep.
-        self.assertEqual("words", _get_auto_event_prefix("many words", 5, 0))
+        self.assertEqual("", _get_auto_event_prefix("many words", 5, 0))
+        self.assertEqual("words", _get_auto_event_prefix("many words", 5, 0, whole_sentences=False))
 
     def test_reporting_clauses_across_cuts_constrain_the_gate_and_saved_prefix(self):
         params = LLMGenParams(segmentation="auto")
