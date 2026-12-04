@@ -37,6 +37,7 @@ refused explicitly rather than inventing sub-segment timing.
 """
 import copy
 import datetime
+from functools import cache, partial
 import hashlib
 import io
 import json
@@ -500,6 +501,79 @@ def _get_optional_titles(root, segments, toc, path):
     return titles
 
 
+def _get_extraction_toc_targets(archive_bytes, manifest, opf_path):
+    """Use the importer's selected EPUB 3 TOC for combined title/audio matches."""
+    from routers.script import _get_epub3_toc_entries
+
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+        members = _get_archive_member_index(archive.infolist())
+        resolver = EpubResourceResolver(archive.namelist(),
+                                        declared_paths=get_declared_manifest_paths(manifest),
+                                        package_path=opf_path)
+
+        def read_member(path):
+            return _read_archive_member_bounded(archive, path, _get_retained_xml_limit(),
+                                                member_index=members)
+
+        entries, _ = _get_epub3_toc_entries(archive, manifest, resolver=resolver,
+                                            read_member=read_member)
+    targets = {}
+    for path, fragment, label in entries:
+        targets.setdefault(path, []).append((fragment, label))
+    return targets
+
+
+def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments, get_targets, chunk):
+    """Map real insertion offsets to segment starts in the unlabelled chapter."""
+    if _first_visible_body(root)[1] is None:
+        return {}
+    targets = get_targets().get(path, ())
+    if not any(len(words) < len(chunk) and words == chunk[:len(words)]
+               for _, label in targets if (words := get_spoken_words(label))):
+        return {}
+    from routers.script import _get_epub_toc_title_decisions, get_epub_resource_text_with_anchors
+    from speech_policy import SCENE_BREAK_MARKER
+
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+        raw = _read_archive_member_bounded(archive, path, MAX_EPUB_READALOUD_XML_BYTES)
+    text, anchors, _, _ = get_epub_resource_text_with_anchors(
+        raw, path, media_type.split(';', 1)[0].strip().lower(),
+        {fragment for fragment, _ in targets if fragment})
+    decisions = _get_epub_toc_title_decisions(text, anchors, targets)
+    insertions = sorted((row for row in decisions if row['reason'] == 'insert_navigation_label'),
+                        key=lambda row: row['position'])
+    if not insertions:
+        return {}
+    # Match original characters in order. Block whitespace and extraction's
+    # generated pause carry no spoken words. Keep the original offsets so the
+    # speech test sees the exact text before an inline anchor, including spaces.
+    def characters(value):
+        return ((i, ch) for i, ch in enumerate(value) if not ch.isspace() and ch != SCENE_BREAK_MARKER)
+
+    source = characters(text)
+    titles = {}
+    start = cursor = 0
+    for index, segment in enumerate(segments):
+        end = start
+        for _, char in characters(segment['text']):
+            at, actual = next(source, (None, None))
+            if char != actual:
+                return titles
+            end = at + 1
+        spoken_before = False
+        while cursor < len(insertions) and insertions[cursor]['position'] < end:
+            row = insertions[cursor]
+            if not spoken_before:
+                spoken_before = bool(get_spoken_words(text[start:row['position']]))
+                if not spoken_before:
+                    titles.setdefault(index, []).append(row['label'])
+            cursor += 1
+        if cursor == len(insertions):
+            break
+        start = end
+    return titles
+
+
 def _get_ruby_element_spoken_text(ruby, excluded_tags):
     collector = RubyCollector()
 
@@ -923,30 +997,25 @@ def _get_span_group(segment_words, first, script_words, cursor, *, carried=None,
     return None, cursor, False, (), {}
 
 
-def _get_title_prefixed_groups(labels, segment, source_words, segment_index, segment_words,
+def _get_title_prefixed_groups(labels, skipped_labels, segment_index, segment_words,
                                script_words, cursor, *, allow_span, spine_segments,
                                source_normalizations, initial_consumed):
     """Navigation labels spoken at the start of the chunk before their segment (#2560).
 
-    Extraction inserts a TOC label ahead of a chapter body that does not
-    already carry it, and the chunker may join it to the text after it. A
-    label counts only when it is one of this segment's ``labels``, the chunk
-    at ``cursor`` starts with its words and has more, the segment does not
-    itself start with them (extraction never inserts a label the text
-    already carries), and the words after it cover this segment and any
-    that follow exactly, ending on a chunk boundary inside this document.
-    A bodyless root keeps its own joined-title rule. Returns one
-    (members, end_chunk, used_record_indexes, spoken_overrides) per
-    distinct label that fits; the caller refuses more than one.
+    The caller supplies only extracted insertions at this segment's start.
+    Its text and any following segments must end on a real chunk boundary
+    inside the document. Return every distinct fit so ambiguity can refuse.
     """
-    element = segment.get("element")
-    if not labels or (element is not None and _local(element.tag) == "html"):
-        return []
     chunk = script_words[cursor]
     found = []
-    for words in dict.fromkeys(tuple(get_spoken_words(label)) for label in labels):
-        if (not words or len(chunk) <= len(words) or tuple(chunk[:len(words)]) != words
-                or tuple(source_words[:len(words)]) == words):
+    remaining = (tuple(get_spoken_words(label)) for label in labels)
+    # Earlier whole title chunks can consume separate insertions at this
+    # boundary. The combined chunk needs an insertion still ahead of them.
+    for skipped in skipped_labels:
+        if not any(words == skipped for words in remaining):
+            return found
+    for words in dict.fromkeys(remaining):
+        if not words or len(chunk) <= len(words) or tuple(chunk[:len(words)]) != words:
             continue
         members, end, _is_open, used, overrides = _get_span_group(
             segment_words, segment_index, script_words, cursor, title_words=words,
@@ -960,7 +1029,7 @@ def _get_title_prefixed_groups(labels, segment, source_words, segment_index, seg
 def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=None, require_full_coverage=False,
                         allow_span=False, optional_titles=None, carry=None, allow_open_end=False,
                         source_normalizations=None, initial_consumed_normalizations=None,
-                        allow_joined_title=False):
+                        allow_joined_title=False, get_inserted_titles=None):
     """Map each spine segment to a contiguous chunk range or fail closed.
 
     script_entries: [{index, prepared_text, start_frame, end_frame}]
@@ -991,7 +1060,8 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
     that segment fails to map, and the chunk at the cursor is exactly one
     of those labels, is the chunk consumed with no highlight and the
     segment retried; a heading that is really in the text always maps
-    first. When the label is instead the first words of a longer chunk
+    first. For the first words of a longer chunk, ``get_inserted_titles``
+    supplies actual insertions at the segment start. When a label fits
     (#2560), the segment, or the smallest run of segments that ends on a
     chunk boundary, takes the whole chunk range; its rows carry
     ``span_words`` that leave the label's words out, so aligned timing
@@ -1029,6 +1099,8 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
     # EPUB text is compared as it would be spoken (#1844), the way every
     # script chunk was: prepared_text is already speech-prepared.
     segment_words = [get_spoken_words(segment["text"]) for segment in spine_segments]
+    inserted_titles = None
+    skipped_labels = {}
     mapping = []
     cursor = start
     segment_index = -1
@@ -1149,12 +1221,16 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
             if any(get_spoken_words(label) == script_words[cursor] for label in titles):
                 # An inserted navigation title was spoken here: its audio
                 # plays without a highlight, then this segment is retried.
+                skipped_labels.setdefault(segment_index, []).append(tuple(script_words[cursor]))
                 cursor += 1
                 segment_index -= 1
                 continue
+            if inserted_titles is None and get_inserted_titles is not None:
+                inserted_titles = get_inserted_titles(script_words[cursor])
             prefixed = _get_title_prefixed_groups(
-                titles, segment, source_words, segment_index, segment_words, script_words,
-                cursor, allow_span=allow_span, spine_segments=spine_segments,
+                (inserted_titles or {}).get(segment_index, ()), skipped_labels.get(segment_index, ()),
+                segment_index, segment_words, script_words, cursor, allow_span=allow_span,
+                spine_segments=spine_segments,
                 source_normalizations=source_normalizations, initial_consumed=consumed)
             if len(prefixed) > 1:
                 raise ValueError(
@@ -2760,6 +2836,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     for item in package.findall(namespace + 'manifest/' + namespace + 'item'):
         if item.get('fallback') is not None:
             raise ValueError("Retained EPUB manifest fallback chains are unsupported; failing closed.")
+    # Ordinary exact and standalone-title matches never need a second parse.
+    get_targets = cache(partial(_get_extraction_toc_targets, retained_epub_bytes, manifest, opf_path))
     output_members = {}
     smil_records = []
     skipped_spine_items = []
@@ -2838,7 +2916,10 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             carry=carry, allow_open_end=True,
             source_normalizations=source_normalizations,
             initial_consumed_normalizations=consumed_normalizations,
-            allow_joined_title=aligned_rows is None)
+            allow_joined_title=aligned_rows is None,
+            get_inserted_titles=(partial(_get_inserted_title_prefixes, retained_epub_bytes,
+                                         spine_item["path"], mtype, root, segments, get_targets)
+                                 if meta["toc"] else None))
         if not mapping:
             continue
         carry = get_open_group_carry(mapping)

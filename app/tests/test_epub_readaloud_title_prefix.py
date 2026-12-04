@@ -168,6 +168,104 @@ class TitleSharesChunkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
             _build(raw, ['Chapter Two Alpha.', 'Beta.'])
 
+    def test_only_labels_inserted_in_the_extraction_window_can_prefix_audio(self):
+        label = 'Northern Gate'
+        for body, reason in (
+                ('<p>Fog gathers.</p><h1>Northern Gate</h1><p>Mira waits.</p>',
+                 'label_already_near_target'),
+                ('<p>A map names Northern Gate plainly.</p>', 'label_already_near_target'),
+                ('<p>Fog gathers.</p><h1>Northern Gait</h1>', 'label_already_near_target'),
+                # Move the last character of the label over the 500-character
+                # window edge. Both passages still contain it in the same line.
+                (f'<p>{"a" * 486} {label} soon.</p>', 'label_already_near_target'),
+                (f'<p>{"a" * 487} {label} soon.</p>', 'insert_navigation_label')):
+            raw = _make_epub({'ch1.xhtml': _chapter(body)}, [('ch1.xhtml', label)])
+            extracted, report = extract_epub_text('synthetic.epub', archive_bytes=raw, include_report=True)
+            decision, = [row for row in report['rows'] if row['kind'] == 'navigation_target']
+            self.assertEqual(reason, decision['reason'])
+            for qwen in (False, True):
+                with self.subTest(body=body, qwen=qwen):
+                    output, _ = _build(raw, [extracted], qwen=qwen)
+                    rows, _ = _clips(output)
+                    self.assertTrue(rows)
+                    if reason == 'label_already_near_target':
+                        with self.assertRaisesRegex(ValueError, 'synchronization|spans multiple'):
+                            _build(raw, [f'{label} {extracted}'], qwen=qwen)
+                    else:
+                        self.assertEqual('00:00:00.500' if qwen else '00:00:00.000', rows[0][2])
+
+    def test_inline_anchor_must_precede_the_spoken_words_of_its_segment(self):
+        label = 'Northern Gate'
+        for markup, visible, reason, prefix in (
+                ('<em id="pin">Mira</em> waits.', 'Mira waits.', 'insert_navigation_label', True),
+                ('<em id="pin"></em>Mira waits.', 'Mira waits.', 'insert_navigation_label', True),
+                ('<i hidden="">Quiet</i> <em id="pin"/>Mira waits.', 'Mira waits.',
+                 'insert_navigation_label', True),
+                ('Fog <em id="pin">gathers.</em>', 'Fog gathers.', 'insert_navigation_label', False),
+                ('Fog gathers.<em id="pin"/>', 'Fog gathers.', 'insert_navigation_label', False),
+                ('<i hidden=""><em id="pin"/></i>Mira waits.', 'Mira waits.',
+                 'target_in_hidden_subtree', False)):
+            raw = _make_epub({'ch1.xhtml': _chapter(f'<p>Rain.</p><p>{markup}</p><p>Snow.</p>')},
+                             [('ch1.xhtml#pin', label)])
+            extracted, report = extract_epub_text('synthetic.epub', archive_bytes=raw, include_report=True)
+            decision, = [row for row in report['rows'] if row['kind'] == 'navigation_target']
+            self.assertEqual(reason, decision['reason'])
+            chunks = ['Rain.', f'{label} {visible}', 'Snow.']
+            for qwen in (False, True):
+                with self.subTest(markup=markup, qwen=qwen):
+                    if prefix:
+                        self.assertEqual(''.join(''.join(chunks).split()), ''.join(extracted.split()))
+                        rows, _ = _clips(_build(raw, chunks, qwen=qwen)[0])
+                        self.assertEqual(['Rain.', visible, 'Snow.'],
+                                         [' '.join(row[1].replace('Quiet', '').split()) for row in rows])
+                        self.assertEqual(('00:00:00.900', '00:00:01.400') if qwen else
+                                         ('00:00:00.400', '00:00:01.450'), rows[1][2:])
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'synchronization|spans multiple'):
+                            _build(raw, chunks, qwen=qwen)
+
+    def test_title_after_scene_break_uses_the_actual_inline_offset(self):
+        raw = _make_epub({'ch1.xhtml': _chapter('<p>Rain.</p><hr/><p><a id="pin"/>Cold rain.</p>')},
+                         [('ch1.xhtml#pin', 'Northern Gate')])
+        extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
+        self.assertEqual('Rain.\n\n■\n\nNorthern Gate\n\nCold rain.', extracted)
+        for qwen in (False, True):
+            with self.subTest(qwen=qwen):
+                rows, _ = _clips(_build(raw, ['Rain.', 'Northern Gate Cold rain.'], qwen=qwen)[0])
+                self.assertEqual(['Rain.', 'Cold rain.'], [row[1] for row in rows])
+
+    def test_standalone_and_joined_titles_require_two_insertions(self):
+        for labels in (('Northern Gate',), ('Northern Gate', 'Northern, Gate')):
+            raw = _make_epub({'ch1.xhtml': _chapter('<p>Cold rain.</p>')},
+                             [('ch1.xhtml', label) for label in labels])
+            extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
+            self.assertEqual('\n\n'.join((*labels, 'Cold rain.')), extracted)
+            for qwen in (False, True):
+                with self.subTest(labels=labels, qwen=qwen):
+                    texts = ['Northern Gate', 'Northern Gate Cold rain.']
+                    if len(labels) == 1:
+                        with self.assertRaisesRegex(ValueError, 'synchronization'):
+                            _build(raw, texts, qwen=qwen)
+                    else:
+                        rows, _ = _clips(_build(raw, texts, qwen=qwen)[0])
+                        self.assertEqual(['Cold rain.'], [row[1] for row in rows])
+
+    def test_bodyless_paragraphs_keep_the_original_joined_title_policy(self):
+        for title in ('Northern Gate', 'Different'):
+            raw = _make_epub({'ch1.xhtml': f'<html xmlns="{XHTML_NS}"><head><title>{title}</title>'
+                                          '</head><p>Mira waits.</p><p>Snow falls.</p></html>'},
+                             [('ch1.xhtml', 'Northern Gate')])
+            extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
+            self.assertEqual('Northern Gate\n\nMira waits.\n\nSnow falls.', extracted)
+            for qwen in (False, True):
+                with self.subTest(title=title, qwen=qwen):
+                    if title == 'Northern Gate' and not qwen:
+                        rows, _ = _clips(_build(raw, [extracted])[0])
+                        self.assertEqual('html', rows[0][0])
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'synchronization|spans multiple'):
+                            _build(raw, [extracted], qwen=qwen)
+
     def test_repeated_identical_labels_are_one_candidate(self):
         raw = _make_epub({'ch1.xhtml': _chapter('<p>Alpha. Bare tail.</p>')},
                          [('ch1.xhtml', 'Chapter One'), ('ch1.xhtml', 'CHAPTER ONE')])
