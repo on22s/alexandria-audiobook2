@@ -529,12 +529,6 @@ def is_narrator_name(name):
     return isinstance(name, str) and name.upper() == "NARRATOR"
 
 
-def get_saved_voice_alias(voice_config, name):
-    """The explicit alias saved on a name, or None (never raises on a null entry)."""
-    entry = (voice_config or {}).get(name)
-    return get_voice_alias(entry) if isinstance(entry, dict) else None
-
-
 def get_effective_saved_alias(voice_config, name, chunk_index):
     """The alias a name actually uses after its active version is applied."""
     entry = get_materialized_voice_entry(voice_config, name, chunk_index)

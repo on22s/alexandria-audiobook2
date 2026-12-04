@@ -205,10 +205,6 @@ def _is_hidden_element(element):
     return is_html_hidden_attrs(element.attrib, element_namespace=_namespace(element.tag))
 
 
-def _text_node_text(node):
-    return "".join(node.itertext())
-
-
 def _read_manifest_items(opf_path, package, namespace):
     """Return each OPF manifest item as a declared-path tuple.
 
@@ -1167,14 +1163,6 @@ def _parse_clock_ms(value):
         raise ValueError(f"Invalid SMIL clock value: {value!r}")
     frac = (m.group(4) or "0").ljust(3, "0")
     return (hours * 3600 + minutes * 60 + seconds) * 1000 + int(frac)
-
-
-def get_smil_time(frame, sample_rate):
-    if not isinstance(frame, int) or isinstance(frame, bool) \
-            or not isinstance(sample_rate, int) or isinstance(sample_rate, bool) \
-            or sample_rate <= 0 or frame < 0:
-        raise ValueError("SMIL time is invalid.")
-    return _format_clock_ms(_frame_to_ms(frame, sample_rate))
 
 
 def _clip_bounds_ms(mapping, sample_rate):
