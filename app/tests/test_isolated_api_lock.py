@@ -130,27 +130,35 @@ class IsolatedApiLockTests(unittest.TestCase):
     def test_native_quick_server_returns_404_while_original_lease_stays_held(self):
         probe = '''
 import os
+print('Importing probe dependencies')
 from experiments import gpu_guard
 from tests import test_api as client
 client.BASE_URL = os.environ['FIXTURE_URL']
+print('Checking dataset DELETE returns 404')
 client.test_lora_delete_dataset_404()
+print('Checking model DELETE returns 404')
 client.test_lora_delete_model_404()
+print('Checking original lease')
 assert os.environ['GPU_LOCK'] != os.environ['FIXTURE_ORIGINAL_LOCK']
 assert os.environ['ALEXANDRIA_GPU_LOCK_HELD'] == '0'
 assert gpu_guard.gpu_is_busy(os.environ['FIXTURE_ORIGINAL_LOCK'])
+print('Acquiring private lease')
 handle = gpu_guard.acquire_gpu_lock()
 assert handle is not None
 try:
+    print('Checking second private lease owner is refused')
     try: gpu_guard.acquire_gpu_lock()
     except RuntimeError: pass
     else: raise AssertionError('private native lease allowed a second owner')
+    print('Releasing private lease')
 finally: gpu_guard.release_gpu_lock(handle)
 print('NATIVE_PRIVATE_LEASE_AND_BOTH_404_VERIFIED')
 '''
         actual_start = runner.start_owned_subprocess
         actual_run = subprocess.run
         observed = {}
-        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as server_log, \
+        with tempfile.TemporaryDirectory() as tmp, open(Path(tmp) / 'server.log', 'wb') as server_log, \
+             open(server_log.name, 'rb') as server_log_reader, \
              patch.dict(os.environ, {'GPU_LOCK': str(Path(tmp) / 'original.lock'),
                                      'ALEXANDRIA_GPU_LOCK_HELD': '0'}):
             original = os.environ['GPU_LOCK']
@@ -167,12 +175,24 @@ print('NATIVE_PRIVATE_LEASE_AND_BOTH_404_VERIFIED')
                     if '--url' not in command:
                         return actual_run(command, **kwargs)
                     url = command[command.index('--url') + 1]
-                    result = actual_run([sys.executable, '-c', probe], cwd=kwargs['cwd'],
-                                        env=dict(kwargs['env'], FIXTURE_URL=url,
-                                                 FIXTURE_ORIGINAL_LOCK=original),
-                                        capture_output=True, text=True, timeout=20)
-                    self.assertEqual(0, result.returncode, result.stderr)
-                    self.assertIn('NATIVE_PRIVATE_LEASE_AND_BOTH_404_VERIFIED', result.stdout)
+                    try:
+                        result = actual_run([sys.executable, '-u', '-c', probe], cwd=kwargs['cwd'],
+                                            env=dict(kwargs['env'], FIXTURE_URL=url,
+                                                     FIXTURE_ORIGINAL_LOCK=original),
+                                            capture_output=True, check=True, timeout=20)
+                    except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+                        for label, output in [('Probe log', error.stdout), ('Probe stderr', error.stderr)]:
+                            tail = (output or b'')[-4096:].decode('utf-8', errors='replace')
+                            print(f'{label} (last 4096 bytes):\n{tail}', file=sys.stderr)
+                        try:
+                            # Keep the original log open with an independent file position.
+                            server_log_reader.seek(max(0, os.fstat(server_log_reader.fileno()).st_size - 4096))
+                            tail = server_log_reader.read(4096).decode('utf-8', errors='replace')
+                            print(f'Server log (last 4096 bytes):\n{tail}', file=sys.stderr)
+                        except OSError as log_error:
+                            print(f'Server log unavailable: {log_error}', file=sys.stderr)
+                        raise
+                    self.assertIn(b'NATIVE_PRIVATE_LEASE_AND_BOTH_404_VERIFIED', result.stdout)
                     return result
 
                 with patch.object(runner, 'start_owned_subprocess', side_effect=launch), \
