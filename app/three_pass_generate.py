@@ -61,7 +61,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           is_displayed_object_narrator_row,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions, matches_auto_quote_roles,
-                          iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES,
+                          iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
                           validate_segment_quality, validate_attribution,
                           get_attribution_tag_evidence,
                           get_attribution_shift_feedback_report,
@@ -1553,6 +1553,10 @@ def get_segment_auto_quote_policy(params):
             and params.unquoted_must_be_narrator and params.auto_quote_roles)
 
 
+def _is_grounded_quote_policy(policy):
+    return policy is True or policy == GROUNDED_AUTO_QUOTE_ROLES
+
+
 def get_auto_segment_prompt(system_prompt):
     return (system_prompt.rstrip() + "\n\nFor this passage, override the mechanical quote rule. "
             "Distinguish dialogue from quoted words used in narration. Keep quoted modifiers, "
@@ -1651,8 +1655,10 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         # A truthful model reply can keep the quotation marks on a modifier.
         # Splitting it mechanically would undo the source-grounded role decision.
         spans = (quote_analysis or {}).get("auto_quote_spans")
-        if (spans and get_segment_auto_quote_policy(params)
-                and matches_auto_quote_roles(chunk, repaired["entries"], spans)):
+        policy = get_segment_auto_quote_policy(params)
+        if spans and policy and (policy is True or matches_auto_quote_roles(chunk, repaired["entries"], spans)):
+            # Fresh Auto checks the proposed roles before any literal re-split.
+            # Saved policies retain their original repair behavior.
             return repaired
         quote_split = []
         for number, entry in enumerate(repaired["entries"], 1):
@@ -2205,11 +2211,15 @@ TIMED_PLACEMENT_RANK_CUT_PLAN = 'timed_placement_rank_bounded_splits'
 TEMPORAL_HEAD_RANK_CUT_PLAN = 'temporal_head_rank_bounded_splits'
 EVENT_PHRASE_RANK_CUT_PLAN = 'event_phrase_rank_bounded_splits'
 MIXED_QUOTE_CUT_PLAN = 'auto_quote_roles_bounded_splits'
-AUTO_QUOTE_CUT_PLAN = 'grounded_quote_roles_bounded_splits'
+GROUNDED_QUOTE_CUT_PLAN = 'grounded_quote_roles_bounded_splits'
+AUTO_QUOTE_CUT_PLAN = 'attached_quote_roles_bounded_splits'
 # Native CLI without cut relocation still needs a durable segmentation policy.
-NATIVE_AUTO_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
+GROUNDED_NATIVE_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
+NATIVE_AUTO_QUOTE_PLAN = 'attached_quote_roles_original_cuts'
+NATIVE_QUOTE_PLANS = (GROUNDED_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 _RANK_BOUNDARY_POLICIES = {
     AUTO_QUOTE_CUT_PLAN: 'event_phrase',
+    GROUNDED_QUOTE_CUT_PLAN: 'event_phrase',
     MIXED_QUOTE_CUT_PLAN: 'event_phrase',
     TERMINAL_RANK_CUT_PLAN: 'legacy',
     CONTEXTUAL_RANK_CUT_PLAN: 'contextual',
@@ -2245,9 +2255,9 @@ _SAVED_CUT_PLANS = (BOUNDED_CUT_PLAN, EXECUTION_CUT_PLAN, EXECUTION_SPLIT_CUT_PL
 
 def get_source_cut_plan(spec):
     if spec and "auto_quote_policy" in spec:
-        if spec["auto_quote_policy"] != NATIVE_AUTO_QUOTE_PLAN or "relocate_source_cuts" in spec:
+        if spec["auto_quote_policy"] not in NATIVE_QUOTE_PLANS or "relocate_source_cuts" in spec:
             raise ValueError("Saved generation checkpoint has an unknown or conflicting quote policy.")
-        return NATIVE_AUTO_QUOTE_PLAN
+        return spec["auto_quote_policy"]
     value = (spec or {}).get('relocate_source_cuts')
     if value is True:
         return LEGACY_CUT_PLAN
@@ -2265,7 +2275,7 @@ def get_saved_cut_plan(plan):
 
 
 def get_saved_plan_fields(plan):
-    if plan == NATIVE_AUTO_QUOTE_PLAN:
+    if plan in NATIVE_QUOTE_PLANS:
         return {"auto_quote_policy": plan}
     return {"relocate_source_cuts": get_saved_cut_plan(plan)} if plan else {}
 
@@ -2274,6 +2284,8 @@ def get_auto_quote_policy(plan):
     """Return the Auto classifier used when this layout was issued."""
     if plan == MIXED_QUOTE_CUT_PLAN:
         return LEGACY_AUTO_QUOTE_ROLES
+    if plan in (GROUNDED_QUOTE_CUT_PLAN, GROUNDED_NATIVE_QUOTE_PLAN):
+        return GROUNDED_AUTO_QUOTE_ROLES
     return plan is True or plan in (AUTO_QUOTE_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 
 
@@ -2305,7 +2317,7 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
     """Bound opt-in large Pass-1 targets with the same prompt/output budget."""
     if relocate_source_cuts:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(relocate_source_cuts))
-    if relocate_source_cuts == NATIVE_AUTO_QUOTE_PLAN:
+    if relocate_source_cuts in NATIVE_QUOTE_PLANS:
         relocate_source_cuts = False
     relocate = relocate_source_cuts and (params.quoted_must_be_spoken or params.unquoted_must_be_narrator)
     legacy = relocate_source_cuts == LEGACY_CUT_PLAN
@@ -2341,13 +2353,14 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         regions, _ = quote_regions_decision(params.segmentation, text, analysis,
                                              params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
                                              title_context=mixed_siblings, auto_quote_roles=params.auto_quote_roles)
-        return regions is not None or fits_context(text, analysis if params.auto_quote_roles is True else None)
+        return regions is not None or fits_context(
+            text, analysis if _is_grounded_quote_policy(params.auto_quote_roles) else None)
 
     def fits_pieces(pieces, index, prior_text, last):
         nonlocal cursor, depth
         if params.segmentation == 'quotes':
             return True
-        grounded = get_segment_auto_quote_policy(params) is True
+        grounded = _is_grounded_quote_policy(get_segment_auto_quote_policy(params))
         if not grounded and all(fits_context(piece) for piece in pieces):
             return True
         if params.segmentation == 'llm':
@@ -2515,7 +2528,7 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
                 regions, _ = quote_regions_decision(
                     "auto", chunk, analysis, params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
                     auto_quote_roles=False)
-            elif (get_segment_auto_quote_policy(params) is True and (spans := analysis.get("auto_quote_spans"))):
+            elif (_is_grounded_quote_policy(get_segment_auto_quote_policy(params)) and (spans := analysis.get("auto_quote_spans"))):
                 regions = get_forecast_quote_entries(chunk, spans)
         predicted_entries.extend(regions if regions is not None else [{"type": "SPOKEN", "text": chunk}])
 

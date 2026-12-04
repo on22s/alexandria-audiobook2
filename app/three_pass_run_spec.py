@@ -8,7 +8,7 @@ import json
 from urllib.parse import urlsplit
 
 from generate_script import LLMGenParams, get_failover_request_policy
-from three_pass_generate import (LEGACY_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN, get_saved_plan_fields, get_segment_chunk_digests, get_segment_chunk_records,
+from three_pass_generate import (LEGACY_CUT_PLAN, NATIVE_QUOTE_PLANS, get_saved_plan_fields, get_segment_chunk_digests, get_segment_chunk_records,
                                  three_pass_fingerprint)
 
 
@@ -95,7 +95,7 @@ def canonical_spec(*, prepared_text, model_name, chunk_size, params, options,
                    legacy_runtime=False, relocate_source_cuts=False):
     """Return the complete resolved spec, worker chunking and exact fingerprint."""
     resolved_params = params if params is not None else LLMGenParams()
-    if relocate_source_cuts and relocate_source_cuts not in (LEGACY_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN):
+    if relocate_source_cuts and relocate_source_cuts not in (LEGACY_CUT_PLAN, *NATIVE_QUOTE_PLANS):
         from dataclasses import replace
         resolved_params = replace(resolved_params, literal_source_preserving=bool(
             (options or {}).get('literal_source_preserving')))

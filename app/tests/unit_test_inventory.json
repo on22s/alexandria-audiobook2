@@ -1320,7 +1320,9 @@
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_mixed_completed_chunks_retain_their_source_and_roles"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_native_worker_and_pasted_recovery"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_only_the_ambiguous_quotation_can_take_either_role"
+    , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_quoted_subjects_and_modifiers_with_the_same_words"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_reporting_clauses_across_cuts_constrain_the_gate_and_saved_prefix"
+    , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_saved_grounded_quote_policies_keep_the_issuing_gate"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_sealed_predecessor_keeps_its_resolved_rows"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_source_roles_and_conventions"
   ]

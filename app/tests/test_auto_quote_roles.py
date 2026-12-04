@@ -88,11 +88,63 @@ class AutoQuoteRoleTests(unittest.TestCase):
         rows = [spoken("Wait!"), narrator('The notice read “Go!”'), spoken("Go!"), narrator("Dana shouted.")]
         self.assertTrue(worker.validate_segment_for_params(source, rows, params)["passed"])
 
+    def test_quoted_subjects_and_modifiers_with_the_same_words(self):
+        params = LLMGenParams(segmentation="auto")
+        for lead, tail, role in (
+                ("The ", " echoed through the hall.", "SPOKEN"),
+                ("The ", " came from all three children at once.", "SPOKEN"),
+                ("The ", " came from Elin’s mouth.", "SPOKEN"),
+                ("The ", " icon came from an earlier edition.", "NARRATOR"),
+                ("She pressed the ", " lever.", "NARRATOR"),
+                ("The ", " crate beside the wall leaked.", "NARRATOR"),
+                ("The ", " button rang out when pressed.", "NARRATOR"),
+                ("The notice beside the gate plainly read ", "", "NARRATOR"),
+                ("", " the sign clearly read.", "NARRATOR"),
+                ("The guard beside the sign quietly read ", "", None),
+                ("The guard beside the sign quietly read aloud, ", "", "SPOKEN"),
+                ("Elin explained the phrase ", " could make a fine heading.", "NARRATOR"),
+                ("Elin said ", " would make a fine heading.", "NARRATOR"),
+                ("A voice called from the landing, ", "", "SPOKEN"),
+                ("", " called a voice from the landing.", "SPOKEN"),
+                ("", " hoarsely called Elin.", "SPOKEN")):
+            for opener, closer in (("“", "”"), ("‘", "’"), ("«", "»")):
+                source = lead + opener + "Wait!" + closer + tail
+                voiced = ([narrator(lead.strip())] if lead else []) + [spoken("Wait!")]
+                if tail:
+                    voiced.append(narrator(tail.strip()))
+                analysis = worker.analyze_outer_quote_regions(source)
+                with self.subTest(source=source):
+                    for rows, expected in ((voiced, role != "NARRATOR"), ([narrator(source)], role != "SPOKEN")):
+                        for supplied in (None, analysis):
+                            self.assertEqual(expected, worker.validate_segment_for_params(
+                                source, rows, params, supplied)["passed"])
+                    decision, _ = worker.quote_regions_decision("auto", source, analysis)
+                    if decision:
+                        self.assertEqual(voiced if role == "SPOKEN" else [narrator(source)], decision)
+
+    def test_saved_grounded_quote_policies_keep_the_issuing_gate(self):
+        source = 'The “Help!” came from Elin’s mouth.'
+        truth = [narrator("The"), spoken("Help!"), narrator("came from Elin’s mouth.")]
+        for plan in (worker.GROUNDED_NATIVE_QUOTE_PLAN, worker.GROUNDED_QUOTE_CUT_PLAN,
+                     worker.NATIVE_AUTO_QUOTE_PLAN, worker.AUTO_QUOTE_CUT_PLAN):
+            policy = worker.get_auto_quote_policy(plan)
+            params = LLMGenParams(segmentation="auto", auto_quote_roles=policy)
+            current = plan in (worker.NATIVE_AUTO_QUOTE_PLAN, worker.AUTO_QUOTE_CUT_PLAN)
+            with self.subTest(plan=plan):
+                self.assertEqual(plan, worker.get_source_cut_plan(worker.get_saved_plan_fields(plan)))
+                self.assertEqual(current, worker.validate_segment_for_params(source, truth, params)["passed"])
+                self.assertEqual(not current, worker.validate_segment_for_params(
+                    source, [narrator(source)], params)["passed"])
+
     def test_reporting_clauses_across_cuts_constrain_the_gate_and_saved_prefix(self):
         params = LLMGenParams(segmentation="auto")
         for chunks, index, correct in (
                 (["Dana suddenly yelled,", "‘Cross now!’"], 1, [narrator("Dana suddenly yelled,"), spoken("Cross now!")]),
-                (["‘Cross now!’", "the guard replied softly."], 0, [spoken("Cross now!"), narrator("the guard replied softly.")])):
+                (["‘Cross now!’", "the guard replied softly."], 0, [spoken("Cross now!"), narrator("the guard replied softly.")]),
+                (["A voice called from the landing,", "‘Cross now!’"], 1,
+                 [narrator("A voice called from the landing,"), spoken("Cross now!")]),
+                (["‘Cross now!’", "hoarsely yelled Mira."], 0,
+                 [spoken("Cross now!"), narrator("hoarsely yelled Mira.")])):
             analysis = list(worker.iter_chunk_quote_analyses(chunks))[index]
             wrong = narrator(chunks[index])
             with self.subTest(chunks=chunks):
