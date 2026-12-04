@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import time
 import unittest
+from unittest import mock
 
 from tests import test_stage_gpu_reclamation as reclamation
 from tests.test_support import requires_linux_queue_tools
@@ -76,3 +77,28 @@ STAGE_RESULT[spread_build]=ok
         process=self.launch_generation(FIXTURE_USED='7516192768',STAGE_VRAM_WAIT='0');stdout,stderr=process.communicate(timeout=10)
         self.assertEqual(1,process.returncode,stdout+stderr);self.assertTrue((self.root/'reclaimed').exists());self.assertFalse((self.root/'dispatched').exists())
         self.assertIn('spread_gen_0 = failed:7',stdout)
+        # Refused for memory, not because a selector could not be mapped (#2570).
+        self.assertIn('NO_VRAM  spread_gen_0 (1024MiB free, needs 4096MiB)',Path(self.env['GPU_QLOG']).read_text())
+
+    def test_inherited_device_selectors_do_not_reach_the_fake_card(self):
+        # #2570: a CPU-only runner's -1 masks made every admission rc=7. Masked,
+        # unset and suitable runner selectors must all leave the fixture's one
+        # fake card admissible, with its low-memory refusal intact.
+        masked=dict.fromkeys(('CUDA_VISIBLE_DEVICES','HIP_VISIBLE_DEVICES','ROCR_VISIBLE_DEVICES'),'-1')
+        for name,inherited in (('masked',masked),('unset',{}),('suitable',{'HIP_VISIBLE_DEVICES':'0','ROCR_VISIBLE_DEVICES':'0'})):
+            with self.subTest(name),mock.patch.dict(os.environ,inherited):
+                for key in set(reclamation.DEVICE_SELECTORS)-set(inherited):os.environ.pop(key,None)
+                self.setUp();self.assertFalse(set(reclamation.DEVICE_SELECTORS)&set(self.env))
+                process=self.launch_generation(FIXTURE_USED='7516192768',STAGE_VRAM_WAIT='0');stdout,stderr=process.communicate(timeout=10)
+                self.assertEqual(1,process.returncode,stdout+stderr);self.assertFalse((self.root/'dispatched').exists())
+                self.assertIn('(1024MiB free, needs 4096MiB)',Path(self.env['GPU_QLOG']).read_text())
+                process=self.launch_generation();stdout,stderr=process.communicate(timeout=10)
+                self.assertEqual(0,process.returncode,stdout+stderr);self.assertTrue((self.root/'dispatched').exists())
+
+    def test_gate_still_refuses_a_selector_the_fake_card_cannot_map(self):
+        # Only the fixture's inheritance changed: a selector handed to the real
+        # gate on a CPU-only host (no GPU agent to map it to) is still refused.
+        rocminfo=self.root/'bin/rocminfo';rocminfo.write_text('#!/bin/sh\nprintf "Agent 1\\n  Uuid: CPU-XX\\n  Device Type: CPU\\n"\n');rocminfo.chmod(0o755)
+        process=self.launch_generation(HIP_VISIBLE_DEVICES='-1');stdout,stderr=process.communicate(timeout=10)
+        self.assertEqual(1,process.returncode,stdout+stderr);self.assertIn('spread_gen_0 = failed:7',stdout);self.assertFalse((self.root/'dispatched').exists())
+        self.assertIn('NO_VRAM  spread_gen_0 (cannot verify selected ROCm card memory)',Path(self.env['GPU_QLOG']).read_text())
