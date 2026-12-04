@@ -53,6 +53,7 @@ import utils  # inserts the repo root on sys.path for alexandria_alignment users
 from alexandria_alignment import (
     EPUB_XML_DECL_MAX_BYTES,
     EpubMarkupRefusal,
+    cut_xml_subtrees,
     decode_epub_markup,
     encode_epub_markup_as_utf8,
     get_epub_markup_refusal,
@@ -523,6 +524,27 @@ def _get_extraction_toc_targets(archive_bytes, manifest, opf_path):
     return targets
 
 
+def _get_extracted_segment_texts(raw, path, root, segments):
+    """Project the same retained elements into the importer's CDATA-free text."""
+    markup = decode_epub_markup(raw, resource=path)
+    if '<![CDATA[' not in markup:
+        return {}
+    cut = cut_xml_subtrees(markup, omit_hidden=False, empty_cdata=True)
+    if not cut.omitted:
+        return {}
+    projected = parse_epub_xml(
+        encode_epub_markup_as_utf8(cut.visible, preserve_declaration_limit=True), path)
+    # Cutting character data preserves every element, including empty ones.
+    # Segment roots and hidden-attribute policy come from the original walk.
+    roots = {segment['element'] for segment in segments}
+    segment_roots = {}
+    for element, shadow in zip(root.iter(), projected.iter(), strict=True):
+        shadow.attrib = element.attrib
+        if element in roots:
+            segment_roots[element] = shadow
+    return {element: _visible_text(shadow, _EXCLUDE_METADATA) for element, shadow in segment_roots.items()}
+
+
 def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments, get_targets, chunk):
     """Map real insertion offsets to segment starts in the unlabelled chapter."""
     if _first_visible_body(root)[1] is None:
@@ -550,16 +572,23 @@ def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments
     def characters(value):
         return ((i, ch) for i, ch in enumerate(value) if not ch.isspace() and ch != SCENE_BREAK_MARKER)
 
+    projected_texts = _get_extracted_segment_texts(raw, path, root, segments)
     source = characters(text)
     titles = {}
     start = cursor = 0
     for index, segment in enumerate(segments):
         end = start
-        for _, char in characters(segment['text']):
+        retained = segment['text']
+        projected = projected_texts.get(segment['element'], retained)
+        for _, char in characters(projected):
             at, actual = next(source, (None, None))
             if char != actual:
                 return titles
             end = at + 1
+        if projected != retained and get_spoken_words(text[start:end]) != get_spoken_words(retained):
+            # Omission can remove a word or even join two words across a
+            # punctuation-only CDATA section. Check the whole imported span.
+            return titles
         spoken_before = False
         while cursor < len(insertions) and insertions[cursor]['position'] < end:
             row = insertions[cursor]

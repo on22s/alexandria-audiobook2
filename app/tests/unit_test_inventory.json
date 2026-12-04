@@ -6648,6 +6648,8 @@
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_inline_anchor_must_precede_the_spoken_words_of_its_segment"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_issue_reproduction_extracted_text_exports_and_validates"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_label_at_an_anchor_joins_only_its_own_paragraph"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_omitted_cdata_cannot_change_speech_or_move_the_title"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_omitted_cdata_keeps_the_title_at_its_spoken_boundary"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_only_labels_inserted_in_the_extraction_window_can_prefix_audio"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_qwen_times_sentences_from_tokens_after_the_title"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_refuses_anything_but_the_label_followed_by_the_exact_text"

@@ -224,6 +224,49 @@ class TitleSharesChunkTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, 'synchronization|spans multiple'):
                             _build(raw, chunks, qwen=qwen)
 
+    def test_omitted_cdata_keeps_the_title_at_its_spoken_boundary(self):
+        for markup, target, start, chunks in (
+                ('<p><![CDATA[… ]]>Rain falls.</p>', '', '', ['Northern Gate Rain falls.']),
+                ('<p><![CDATA[… ]]><em id="pin">Rain</em> falls.</p>', '#pin', '',
+                 ['Northern Gate Rain falls.']),
+                ('<p>Ice thaws<![CDATA[…]]></p><p id="pin">… Rain falls.</p>', '#pin', 'Ice thaws',
+                 ['Ice thaws', 'Northern Gate Rain falls.']),
+                ('<p>… <em id="pin">Rain</em> falls.</p>', '#pin', '',
+                 ['Northern Gate Rain falls.']),
+                ('<p><![CDATA[… ]]>Rain falls.</p>', '', '', ['Rain falls.'])):
+            raw = _make_epub({'ch1.xhtml': _chapter(markup)}, [('ch1.xhtml' + target, 'Northern Gate')])
+            extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
+            self.assertEqual(start + ('… ' if markup.startswith('<p>…') else '') + 'Northern Gate'
+                             + ('\n\n… ' if start else '\n\n') + 'Rain falls.', extracted)
+            for qwen in (False, True):
+                with self.subTest(markup=markup, chunks=chunks, qwen=qwen):
+                    output, _ = _build(raw, chunks, qwen=qwen)
+                    rows, _ = _clips(output)
+                    self.assertEqual('… Rain falls.', rows[-1][1])
+                    entry = _script_entries(chunks)[-1]
+                    begin = entry['start_frame'] / entry['sample_rate']
+                    end = entry['end_frame'] / entry['sample_rate']
+                    if qwen:
+                        if chunks[-1].startswith('Northern Gate'):
+                            begin += 0.5
+                        end = begin + 0.5
+                    self.assertEqual((f'00:00:{begin:06.3f}', f'00:00:{end:06.3f}'), rows[-1][2:])
+
+    def test_omitted_cdata_cannot_change_speech_or_move_the_title(self):
+        for markup, chunks in (
+                ('<p><![CDATA[Mist ]]><i id="pin"/>Rain falls.</p>', ['Northern Gate Mist Rain falls.']),
+                ('<p>Mist <i id="pin"/>Rain falls.</p>', ['Northern Gate Mist Rain falls.']),
+                ('<p id="pin">Rain<![CDATA[…]]>fall slows.</p>', ['Northern Gate Rain fall slows.']),
+                ('<p><![CDATA[… ]]>Rain.</p><p id="pin">Snow.</p>', ['Northern Gate Rain.', 'Snow.'])):
+            raw = _make_epub({'ch1.xhtml': _chapter(markup)}, [('ch1.xhtml#pin', 'Northern Gate')])
+            _, report = extract_epub_text('synthetic.epub', archive_bytes=raw, include_report=True)
+            decision, = [row for row in report['rows'] if row['kind'] == 'navigation_target']
+            self.assertEqual('insert_navigation_label', decision['reason'])
+            for qwen in (False, True):
+                with self.subTest(markup=markup, qwen=qwen):
+                    with self.assertRaisesRegex(ValueError, 'synchronization|spans multiple'):
+                        _build(raw, chunks, qwen=qwen)
+
     def test_title_after_scene_break_uses_the_actual_inline_offset(self):
         raw = _make_epub({'ch1.xhtml': _chapter('<p>Rain.</p><hr/><p><a id="pin"/>Cold rain.</p>')},
                          [('ch1.xhtml#pin', 'Northern Gate')])
