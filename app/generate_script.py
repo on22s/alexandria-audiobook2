@@ -1087,7 +1087,7 @@ class LLMGenParams:
     # Experimental compact request instructions, separate from ordinary Pass 1.
     compact_system_prompt: str | None = None
     compact_user_prompt_template: str | None = None
-    auto_quote_roles: bool | Literal["mixed_v1", "grounded_v1", "attached_v1", "governing_v1"] = True  # Derived from the issuing plan on replay.
+    auto_quote_roles: bool | Literal["mixed_v1", "grounded_v1", "attached_v1", "governing_v1", "clause_v1"] = True  # Derived from the issuing plan on replay.
 
 
 

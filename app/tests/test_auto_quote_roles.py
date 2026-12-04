@@ -58,6 +58,15 @@ class AutoQuoteRoleTests(unittest.TestCase):
             self.assertEqual((None, None), worker.quote_regions_decision(
                 "auto", text, worker.analyze_outer_quote_regions(text)))
             self.assertTrue(worker.validate_segment_for_params(text, rows, LLMGenParams(segmentation="auto"))["passed"])
+        lead = "The guide beside the singers read:"
+        tail = "Their voices echoed through the hall."
+        body = "Use the “East” door!"
+        passage = f"{lead} ‘{body}’ {tail}"
+        for rows in ([narrator(passage)], [narrator(lead), spoken(body), narrator(tail)]):
+            self.assertTrue(worker.validate_segment_for_params(
+                f'“Stand by,” Mira said. {passage}', [spoken("Stand by,"), narrator("Mira said."), *rows],
+                LLMGenParams(segmentation="auto"))["passed"])
+
         for rows in (TRUTH[1:], TRUTH + TRUTH[-1:], TRUTH[:3] + TRUTH[4:5] + TRUTH[3:4] + TRUTH[5:],
                      TRUTH[:3] + [spoken("Open the west gate! Bring the cart,")] + TRUTH[5:],
                      [dict(TRUTH[0], text=MODIFIER.replace("The ", "")), *TRUTH[1:]],
@@ -116,6 +125,24 @@ class AutoQuoteRoleTests(unittest.TestCase):
                 ("The board of directors read: ", " Their voices crackled over the microphone.", "SPOKEN"),
                 ("The board of directors read: ", "", None),
                 ("The board of polished brass read: ", "", "NARRATOR"),
+                ("The notice board above the stairs read: ", " Their voices carried through the hall.", "NARRATOR"),
+                ("The board of governors read: ", " Their voices carried through the hall.", "SPOKEN"),
+                ("The board of governors read: ", " Each member kept silent.", "NARRATOR"),
+                ("The board of governors read: ", " Their voices carried other news.", None),
+                ("The board of governors read: ", " The porters remained silent.", None),
+                ("The committee beside the singers read: ", " Their voices echoed through the hall.", None),
+                ("The review board read: ", "", None),
+                ("The delegates read: ", " Each member kept silent about the missing report.", None),
+                ("The sign between the guide and the guard read: ", "", "NARRATOR"),
+                ("The guide between the sign and the board read aloud: ", "", "SPOKEN"),
+                ("The sign hanging just beyond the guide read: ", "", "NARRATOR"),
+                ("The guide standing just beyond the sign read aloud: ", "", "SPOKEN"),
+                ("The guide standing just beyond the sign read: ", "", None),
+                ("The sign on the rail and the board of oak both read: ", "", "NARRATOR"),
+                ("The ", " echoes from the stairs did not wake her.", "NARRATOR"),
+                ("The ", " echoes from the stairs didn’t wake her.", "NARRATOR"),
+                ("The ", " echoes through the hall but does not wake her.", "SPOKEN"),
+                ("The ", " echoes warnings that did not wake her.", "SPOKEN"),
                 ("The court of three magistrates read aloud: ", "", "SPOKEN"),
                 ("The sign bolted above the hatch and the placard both read: ", "", "NARRATOR"),
                 ("", " the notice mounted above the hatch read.", "NARRATOR"),
@@ -183,6 +210,18 @@ class AutoQuoteRoleTests(unittest.TestCase):
                      worker.NATIVE_AUTO_QUOTE_PLAN, worker.AUTO_QUOTE_CUT_PLAN):
             params = LLMGenParams(segmentation="auto", auto_quote_roles=worker.get_auto_quote_policy(plan))
             issued_speech = plan in (worker.GOVERNING_NATIVE_QUOTE_PLAN, worker.GOVERNING_QUOTE_CUT_PLAN)
+            with self.subTest(plan=plan):
+                self.assertEqual(plan, worker.get_source_cut_plan(worker.get_saved_plan_fields(plan)))
+                self.assertEqual(issued_speech, worker.validate_segment_for_params(source, voiced, params)["passed"])
+                self.assertEqual(not issued_speech, worker.validate_segment_for_params(
+                    source, [narrator(source)], params)["passed"])
+
+        source = 'The “Move!” echoes from the stairs did not wake her.'
+        voiced = [narrator("The"), spoken("Move!"), narrator("echoes from the stairs did not wake her.")]
+        for plan in (worker.CLAUSE_NATIVE_QUOTE_PLAN, worker.CLAUSE_QUOTE_CUT_PLAN,
+                     worker.NATIVE_AUTO_QUOTE_PLAN, worker.AUTO_QUOTE_CUT_PLAN):
+            params = LLMGenParams(segmentation="auto", auto_quote_roles=worker.get_auto_quote_policy(plan))
+            issued_speech = plan in (worker.CLAUSE_NATIVE_QUOTE_PLAN, worker.CLAUSE_QUOTE_CUT_PLAN)
             with self.subTest(plan=plan):
                 self.assertEqual(plan, worker.get_source_cut_plan(worker.get_saved_plan_fields(plan)))
                 self.assertEqual(issued_speech, worker.validate_segment_for_params(source, voiced, params)["passed"])
