@@ -6643,6 +6643,19 @@
     , "tests.test_epub_readaloud_span_groups.SpanMappingTests.test_span_group_spanning_a_later_chunk_boundary"
     , "tests.test_epub_readaloud_span_groups.SpanMappingTests.test_span_still_refused_without_opt_in"
   ]
+  , "test_epub_readaloud_title_prefix": [
+    "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_issue_reproduction_extracted_text_exports_and_validates"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_label_at_an_anchor_joins_only_its_own_paragraph"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_qwen_times_sentences_from_tokens_after_the_title"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_refuses_anything_but_the_label_followed_by_the_exact_text"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_repeated_identical_labels_are_one_candidate"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_separate_title_chunk_and_body_only_chunk_still_export"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_source_heading_still_maps_as_text"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_title_and_body_across_several_chunks"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_title_chunk_running_into_the_next_document_is_refused"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_title_with_several_paragraphs_in_one_chunk"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_two_labels_that_both_fit_are_refused_as_ambiguous"
+  ]
   , "test_epub_readaloud_uri": [
     "tests.test_epub_readaloud_uri.UriEncodingTests.test_build_smil_document_encodes_path_fragment_and_audio"
     , "tests.test_epub_readaloud_uri.UriEncodingTests.test_encoded_fragment_id_roundtrip"

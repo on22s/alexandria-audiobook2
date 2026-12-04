@@ -833,7 +833,7 @@ def get_word_alignment_score(source_words, script_words):
 
 
 def _get_span_group(segment_words, first, script_words, cursor, *, carried=None,
-                    allow_open_end=False, spine_segments=None,
+                    title_words=None, allow_open_end=False, spine_segments=None,
                     source_normalizations=None, initial_consumed=None):
     """Smallest segment run from ``first`` that ends with a chunk boundary.
 
@@ -854,16 +854,21 @@ def _get_span_group(segment_words, first, script_words, cursor, *, carried=None,
     ``carried`` = (group_first_chunk, book_words_already_matched) resumes
     such a group: word offsets continue from the previous document so
     one group keeps one word numbering across files.
+    ``title_words`` (#2560) are a navigation label's words spoken at the
+    start of the group's first chunk ahead of any segment: they must match
+    those chunk words, no member owns them, and a lone segment they lead is
+    returned as a group so its word window leaves them out.
     """
     if carried is not None:
         group_start, matched = carried
         spoken = [w for words in script_words[group_start:cursor] for w in words]
         book = spoken[:matched]
+        checked = len(book)
     else:
-        book, spoken = [], []
+        book, spoken = list(title_words or ()), []
+        checked = 0
     members = []
     end = cursor
-    checked = len(book)
     trial_consumed = set(initial_consumed or ())
     local_overrides = {}
 
@@ -910,12 +915,46 @@ def _get_span_group(segment_words, first, script_words, cursor, *, carried=None,
         if len(spoken) == len(book):
             # A lone segment exactly covered by whole chunks is the plain
             # case, not a group, unless it finishes a carried group.
-            if len(members) > 1 or carried is not None:
+            if len(members) > 1 or carried is not None or title_words:
                 return members, end, False, trial_consumed, local_overrides
             return None, cursor, False, (), {}
     if allow_open_end and members and len(spoken) > len(book):
         return members, end, True, trial_consumed, local_overrides
     return None, cursor, False, (), {}
+
+
+def _get_title_prefixed_groups(labels, segment, source_words, segment_index, segment_words,
+                               script_words, cursor, *, allow_span, spine_segments,
+                               source_normalizations, initial_consumed):
+    """Navigation labels spoken at the start of the chunk before their segment (#2560).
+
+    Extraction inserts a TOC label ahead of a chapter body that does not
+    already carry it, and the chunker may join it to the text after it. A
+    label counts only when it is one of this segment's ``labels``, the chunk
+    at ``cursor`` starts with its words and has more, the segment does not
+    itself start with them (extraction never inserts a label the text
+    already carries), and the words after it cover this segment and any
+    that follow exactly, ending on a chunk boundary inside this document.
+    A bodyless root keeps its own joined-title rule. Returns one
+    (members, end_chunk, used_record_indexes, spoken_overrides) per
+    distinct label that fits; the caller refuses more than one.
+    """
+    element = segment.get("element")
+    if not labels or (element is not None and _local(element.tag) == "html"):
+        return []
+    chunk = script_words[cursor]
+    found = []
+    for words in dict.fromkeys(tuple(get_spoken_words(label)) for label in labels):
+        if (not words or len(chunk) <= len(words) or tuple(chunk[:len(words)]) != words
+                or tuple(source_words[:len(words)]) == words):
+            continue
+        members, end, _is_open, used, overrides = _get_span_group(
+            segment_words, segment_index, script_words, cursor, title_words=words,
+            spine_segments=spine_segments, source_normalizations=source_normalizations,
+            initial_consumed=initial_consumed)
+        if members and (allow_span or len(members) == 1):
+            found.append((members, end, used, overrides))
+    return found
 
 
 def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=None, require_full_coverage=False,
@@ -952,7 +991,11 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
     that segment fails to map, and the chunk at the cursor is exactly one
     of those labels, is the chunk consumed with no highlight and the
     segment retried; a heading that is really in the text always maps
-    first.
+    first. When the label is instead the first words of a longer chunk
+    (#2560), the segment, or the smallest run of segments that ends on a
+    chunk boundary, takes the whole chunk range; its rows carry
+    ``span_words`` that leave the label's words out, so aligned timing
+    never gives them to the text (:func:`_get_title_prefixed_groups`).
 
     Chunk-timed exports may also map a bodyless root's title and visible
     flow together when its title matches a navigation label, the first
@@ -1108,6 +1151,27 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                 # plays without a highlight, then this segment is retried.
                 cursor += 1
                 segment_index -= 1
+                continue
+            prefixed = _get_title_prefixed_groups(
+                titles, segment, source_words, segment_index, segment_words, script_words,
+                cursor, allow_span=allow_span, spine_segments=spine_segments,
+                source_normalizations=source_normalizations, initial_consumed=consumed)
+            if len(prefixed) > 1:
+                raise ValueError(
+                    f"More than one navigation label fits the start of audio chunk "
+                    f"{script_entries[cursor]['index'] + 1} in book order before spine text "
+                    f"{segment['text'][:80]!r}; refusing to choose one.")
+            if prefixed:
+                (members, group_end, used, group_overrides), = prefixed
+                consumed.update(used)
+                _append_group(members, cursor, group_end, False,
+                              spoken_overrides=group_overrides)
+                if len(members) == 1:
+                    # A lone paragraph is an ordinary row; only its word
+                    # window (which leaves the label's words out) is kept.
+                    del mapping[-1]["span_group"]
+                segment_index = members[-1][0]
+                cursor = group_end
                 continue
             probe = [w for words in script_words[cursor:cursor + 3] for w in words]
             if len(probe) > len(source_words) and probe[:len(source_words)] == source_words:
