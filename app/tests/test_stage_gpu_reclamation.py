@@ -14,11 +14,8 @@ import tempfile
 import time
 import unittest
 
-from tests.test_gpu_job import REPO, copy_gpu_owner, isolated_env
+from tests.test_gpu_job import DEVICE_SELECTORS, REPO, copy_gpu_owner, isolated_env
 from tests.test_support import requires_linux_queue_tools
-
-DEVICE_SELECTORS = ('ROCR_VISIBLE_DEVICES', 'HIP_VISIBLE_DEVICES', 'CUDA_VISIBLE_DEVICES',
-                    'GPU_DEVICE_ORDINAL', 'NVIDIA_VISIBLE_DEVICES')
 
 
 @requires_linux_queue_tools

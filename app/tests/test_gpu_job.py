@@ -31,6 +31,7 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 from tests.test_support import get_bash_executable, get_bash_path, run_bash_fixture, requires_linux_queue_tools
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -59,6 +60,12 @@ def copy_gpu_owner(root):
 import sys
 if os.path.join(REPO, "app") not in sys.path:
     sys.path.insert(0, os.path.join(REPO, "app"))
+
+
+# Every variable gpu_vram.sh reads to pick a card. A fixture that fakes the card
+# must not inherit the runner's, or it measures the runner's mask (#2570, #2630).
+DEVICE_SELECTORS = ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES",
+                    "GPU_DEVICE_ORDINAL", "NVIDIA_VISIBLE_DEVICES")
 
 
 def isolated_env(tmpdir, **extra):
@@ -1106,6 +1113,11 @@ class VramGateTest(unittest.TestCase):
     def _run(self, **extra):
         env = isolated_env(self.tmp.name, GPU_QLOG=self.qlog,
                            ALLOW_DIRTY_TREE="1", **extra)
+        # The fake rocm-smi reports one card with no Unique ID, so a selector
+        # inherited from the runner (a CPU-only host's -1 mask) is one the real
+        # gate correctly cannot map (#2630). Selectors a test passes stay.
+        for key in set(DEVICE_SELECTORS) - set(extra):
+            env.pop(key, None)
         return subprocess.run([get_bash_executable(), get_bash_path(GPU_JOB),
                                "probe", "true"],
                               env=env, capture_output=True, text=True, timeout=60)
@@ -1160,7 +1172,8 @@ class VramGateTest(unittest.TestCase):
         result = self._run(REQUIRE_VRAM_GB="4",
                            PATH=self._fake_gpu(16 * gib, 15 * gib))
         self.assertEqual(7, result.returncode)
-        self.assertIn("NO_VRAM", self._log())
+        # Refused for memory, not because a selector could not be mapped (#2630).
+        self.assertIn("NO_VRAM  probe (1024MiB free, needs 4096MiB)", self._log())
         self.assertNotIn("START", self._log(),
                          "the job must not start when the card is full")
 
@@ -1191,6 +1204,57 @@ class VramGateTest(unittest.TestCase):
         self.assertIn("REQUIRE_VRAM_GB=0", result.stderr,
                       "the override must be discoverable")
 
+    def test_inherited_device_selectors_do_not_reach_the_fake_card(self):
+        # #2630: a CPU-only runner's -1 masks made the roomy card refuse rc=7
+        # and the full card refuse for a selector instead of for memory.
+        # Masked, unset and suitable runner selectors must leave both halves of
+        # the pair measuring memory.
+        gib = 1024 ** 3
+        masked = dict.fromkeys(("CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES",
+                                "ROCR_VISIBLE_DEVICES"), "-1")
+        suitable = {"HIP_VISIBLE_DEVICES": "0", "ROCR_VISIBLE_DEVICES": "0"}
+        for name, inherited in (("masked", masked), ("unset", {}),
+                                ("suitable", suitable)):
+            with self.subTest(name), mock.patch.dict(os.environ, inherited):
+                for key in set(DEVICE_SELECTORS) - set(inherited):
+                    os.environ.pop(key, None)
+                full = self._run(REQUIRE_VRAM_GB="4",
+                                 PATH=self._fake_gpu(16 * gib, 15 * gib))
+                self.assertEqual(7, full.returncode, full.stderr)
+                self.assertIn("NO_VRAM  probe (1024MiB free, needs 4096MiB)", self._log())
+                self.assertIn("REQUIRE_VRAM_GB=0", full.stderr)
+                os.remove(self.qlog)
+                free = self._run(REQUIRE_VRAM_GB="4",
+                                 PATH=self._fake_gpu(16 * gib, 2 * gib))
+                self.assertEqual(0, free.returncode, free.stderr)
+                self.assertIn("START", self._log())
+                self.assertNotIn("NO_VRAM", self._log())
+                os.remove(self.qlog)
+
+    def test_gate_still_refuses_a_selector_the_fake_card_cannot_map(self):
+        # Only the fixture's inheritance changed: a selector a test hands the
+        # real gate on a CPU-only host (no GPU agent to map it to) is still
+        # refused, whatever the runner itself exported.
+        gib = 1024 ** 3
+        path = self._fake_gpu(16 * gib, 2 * gib)
+        rocminfo = os.path.join(self.tmp.name, "fakegpu", "rocminfo")
+        with open(rocminfo, "w", encoding="utf-8") as handle:
+            handle.write('#!/bin/sh\nprintf "Agent 1\\n  Uuid: CPU-XX\\n'
+                         '  Device Type: CPU\\n"\n')
+        os.chmod(rocminfo, 0o755)
+        masked = dict.fromkeys(("CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"), "-1")
+        for name, inherited in (("masked", masked), ("unset", {})):
+            with self.subTest(name), mock.patch.dict(os.environ, inherited):
+                for key in set(DEVICE_SELECTORS) - set(inherited):
+                    os.environ.pop(key, None)
+                result = self._run(REQUIRE_VRAM_GB="4", PATH=path,
+                                   HIP_VISIBLE_DEVICES="-1")
+                self.assertEqual(7, result.returncode, result.stderr)
+                self.assertIn("NO_VRAM  probe (cannot verify selected ROCm card memory)",
+                              self._log())
+                self.assertNotIn("START", self._log())
+                os.remove(self.qlog)
+
     def test_zero_disables_the_check_for_small_jobs(self):
         self.assertEqual(0, self._run(REQUIRE_VRAM_GB="0").returncode)
         self.assertIn("START", self._log())
@@ -1199,15 +1263,15 @@ class VramGateTest(unittest.TestCase):
         # "Cannot tell" is not "no memory" - the same third answer tree_state
         # gives for a non-repo. A missing tool must never block the card.
         #
-        # Shadowing rocm-smi with a failing stub, NOT emptying PATH: an empty
-        # PATH also hides bash and the test then measures its own broken
-        # fixture rather than the gate.
+        # Shadow both memory providers so a runner with either tool installed
+        # still exercises the unreadable-memory path. Keep bash on PATH.
         shadow = os.path.join(self.tmp.name, "bin")
         os.makedirs(shadow, exist_ok=True)
-        stub = os.path.join(shadow, "rocm-smi")
-        with open(stub, "w") as handle:
-            handle.write("#!/bin/sh\nexit 1\n")
-        os.chmod(stub, 0o755)
+        for provider in ("rocm-smi", "nvidia-smi"):
+            stub = os.path.join(shadow, provider)
+            with open(stub, "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\nexit 1\n")
+            os.chmod(stub, 0o755)
         result = self._run(PATH=shadow + os.pathsep + os.environ["PATH"],
                            REQUIRE_VRAM_GB="4096")
         self.assertEqual(0, result.returncode,
