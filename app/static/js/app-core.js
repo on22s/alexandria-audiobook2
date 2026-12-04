@@ -6566,6 +6566,7 @@
 
                                 <!-- Clone Options -->
                                 <div class="clone-opts" style="display: ${voiceType === 'clone' ? 'block' : 'none'}">
+                                    <div class="form-text">${uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.')}</div>
                                     <div class="row g-2 mb-2 align-items-center">
                                         <div class="col">
                                             <select class="form-select designed-voice-select" aria-label="${escapeHtml(t('voice.card.clone-reference-aria', 'Reference voice for {name}', {name: label}))}" onchange="onDesignedVoiceSelect(this)">
@@ -6781,6 +6782,9 @@
                 throw obsoleteVoiceLoadError(t('safety.voice.load_superseded', 'A newer voice load superseded this refresh; existing edits were preserved.'));
             }
             _voiceSaveSnapshot = snapshot;
+            if (snapshotAtReadStart && snapshot.revision !== revisionAtReadStart) {
+                window.refreshEditorForVoiceChange?.();
+            }
             const voices = snapshot.voices;
             // Cache simple names for alias dropdowns
             window._voicesNames = voices.map(v => v.name);
@@ -7307,6 +7311,7 @@
                 // point at this NEW revision, defeating the
                 // loader's stale-row detection.
                 _voiceSaveSnapshot = { ..._voiceSaveSnapshot, revision: result.revision };
+                window.refreshEditorForVoiceChange?.();
                 if (isLatest()) { showToast(t('voice.narrator.saved', 'Narrator strategy saved.'), 'success'); }
             })();
             window._narratorStrategySave = saving;
@@ -9063,6 +9068,7 @@
                     throw new Error(t('safety.voice.save_unconfirmed', 'The voice save could not be confirmed. Your edits were retained.'));
                 }
                 _voiceSaveSnapshot = { ..._voiceSaveSnapshot, revision: result.revision };
+                window.refreshEditorForVoiceChange?.();
                 if (draft.recovered) { removeVoiceDraftRecord(draft.recovered); }
                 if (_voiceDraftRecord?.generation === draft.draft_generation) {
                     removeVoiceDraftRecord(_voiceDraftRecord);
@@ -9432,9 +9438,12 @@
             const only = document.getElementById('chk-drift-only');
             const flaggedOnly = !!(only && only.checked);
             document.querySelectorAll('#chunks-table-body tr[data-id]').forEach(tr => {
-                const flagged = !!tr.querySelector('.drift-badge');
-                tr.style.display = (flaggedOnly && !flagged) ? 'none' : '';
+                applyRowDriftFilter(tr, flaggedOnly);
             });
+        }
+
+        function applyRowDriftFilter(tr, flaggedOnly = document.getElementById('chk-drift-only')?.checked) {
+            tr.style.display = flaggedOnly && !tr.querySelector('.drift-badge') ? 'none' : '';
         }
 
         async function runDriftCheck(indices) {
@@ -9464,9 +9473,10 @@
             }
         }
 
-        function updateChunkRow(chunk) {
-            const tr = document.querySelector(`tr[data-id="${chunk.id}"]`);
+        function updateChunkRow(chunk, row) {
+            const tr = row || document.querySelector(`tr[data-id="${chunk.id}"]`);
             if (!tr) { return false; }
+            renderChunkDeliveryNote(tr, chunk);
 
             const statusColor = chunk.status === 'done' ? 'success' :
                               chunk.status === 'generating' ? 'warning' :
@@ -9487,7 +9497,7 @@
                 badge.insertAdjacentHTML('afterend', _driftBadge(chunk));
                 tr.classList.toggle('drift-flagged', !!_driftBadge(chunk));
             }
-            applyDriftFilter();
+            applyRowDriftFilter(tr);
 
             // Update action area (button/progress)
             const actionContainer = tr.querySelector('.chunk-actions');
@@ -9573,6 +9583,23 @@
             return true;
         }
 
+        function renderChunkDeliveryNote(row, chunk) {
+            const note = row.querySelector('.chunk-delivery-note');
+            if (!note) { return; }
+            const show = chunk?.clone_ignores_delivery === true && row.dataset.uid === chunk.uid
+                && row.dataset.bookToken === chunkSnapshotBookToken
+                && row.querySelector('select').value === (chunk.speaker || '').trim();
+            if (show !== note.hasChildNodes()) {
+                note.innerHTML = show ? uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.') : '';
+                const field = row.querySelector('.chunk-instruct');
+                const descriptions = new Set((field.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
+                if (show) { descriptions.add(note.id); }
+                else { descriptions.delete(note.id); }
+                if (descriptions.size) { field.setAttribute('aria-describedby', [...descriptions].join(' ')); }
+                else { field.removeAttribute('aria-describedby'); }
+            }
+        }
+
         function ensureChunkRefresh(forceFullRedraw = false) {
             chunkRefreshForced = chunkRefreshForced || forceFullRedraw;
             if (chunkRefreshPromise) {
@@ -9580,15 +9607,23 @@
                 return chunkRefreshPromise;
             }
             chunkRefreshPromise = (async () => {
-                let chunks;
-                do {
-                    chunkRefreshAgain = false;
-                    const forced = chunkRefreshForced;
-                    chunkRefreshForced = false;
-                    chunks = await refreshChunkSnapshot(forced);
-                } while (chunkRefreshAgain);
-                return chunks;
-            })().finally(() => { chunkRefreshPromise = null; });
+                try {
+                    let chunks;
+                    do {
+                        chunkRefreshAgain = false;
+                        const forced = chunkRefreshForced;
+                        chunkRefreshForced = false;
+                        chunks = await refreshChunkSnapshot(forced);
+                        if (chunks !== cachedChunks) {
+                            // A confirmed write overtook this read. All waiting callers
+                            // share the next request, even when the Editor is idle.
+                            chunkRefreshAgain = true;
+                            chunkRefreshForced = chunkRefreshForced || forced;
+                        }
+                    } while (chunkRefreshAgain);
+                    return chunks;
+                } finally { chunkRefreshPromise = null; }
+            })();
             return chunkRefreshPromise;
         }
 
@@ -9732,6 +9767,18 @@
             }
         }
 
+        function isOnlyDeliveryNoteChange(previous, chunk) {
+            const fields = new Set([...Object.keys(previous), ...Object.keys(chunk)]);
+            fields.delete('clone_ignores_delivery');
+            for (const field of fields) {
+                if (previous[field] !== chunk[field]
+                        && JSON.stringify(previous[field]) !== JSON.stringify(chunk[field])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         function getChunkAudioIdentity(chunk) {
             const revision = chunk.audio_revision || null;
             return JSON.stringify([chunk.audio_path, revision,
@@ -9812,6 +9859,15 @@
 
         async function refreshChunkSnapshot(forceFullRedraw = false) {
             const refreshBook = currentBookFilename;
+            const selectionEpoch = window._bookSelectionEpoch;
+            const tokenAtRead = chunkSnapshotBookToken;
+            const isCurrentBook = token => token === chunkSnapshotBookToken
+                && refreshBook === currentBookFilename && selectionEpoch === window._bookSelectionEpoch;
+            // Reads are serialized. An accepted row edit replaces this array even
+            // when the opaque server revision stays unchanged after normalization.
+            const rowsAtRead = cachedChunks;
+            const castAtRead = window._editorVoiceChangeEpoch;
+            const isCurrentRead = () => rowsAtRead === cachedChunks && castAtRead === window._editorVoiceChangeEpoch;
             // Cancel any pending poll so re-entrant calls don't stack up
             if (loadChunksTimer) {
                 clearTimeout(loadChunksTimer);
@@ -9828,8 +9884,15 @@
 
             const query = !forceFullRedraw && chunkSnapshotRevision
                 ? `?revision=${encodeURIComponent(chunkSnapshotRevision)}` : '';
-            const snapshot = await API.get('/api/chunks/status' + query);
-            if (refreshBook !== currentBookFilename) { return cachedChunks; }
+            let snapshot;
+            try { snapshot = await API.get('/api/chunks/status' + query); }
+            catch (error) {
+                if (!isCurrentBook(tokenAtRead)) { return cachedChunks; }
+                if (!isCurrentRead()) { return null; }
+                throw error;
+            }
+            if (!isCurrentBook(tokenAtRead)) { return cachedChunks; }
+            if (!isCurrentRead()) { return null; }
             if (!snapshot || typeof snapshot.revision !== 'string' || typeof snapshot.full !== 'boolean'
                     || !Array.isArray(snapshot.chunks) || !Array.isArray(snapshot.changed_ids)
                     || !Number.isInteger(snapshot.total) || snapshot.total < 0) {
@@ -9871,38 +9934,41 @@
                 return chunks;
             }
 
-            // Skip redraw if playing audio (unless forced)
-            if (!forceFullRedraw && (isPlayingSequence || isAudioPlaying())) {
-                // Only update status badges and progress indicators
-                chunks.forEach(chunk => {
-                    if (snapshot.full || snapshot.changed_ids.includes(chunk.id)) { updateChunkRow(chunk); }
-                });
-                cacheChunkSnapshot(chunks, refreshBook, snapshot);
-                window.renderEditorQualityInbox?.();
-
-                // Continue polling if generating
-                if (!isRenderingAll && chunks.some(c => c.status === 'generating')) {
-                    loadChunksTimer = setTimeout(() => loadChunks(false), 2000);
-                }
-                return chunks;
-            }
-
-            // Check if we can do incremental update
-            const canIncrement = !forceFullRedraw && !snapshot.full &&
+            const sameBook = chunkSnapshotBook === refreshBook && tokenAtRead === snapshot.book_token;
+            const playing = sameBook && !forceFullRedraw && (isPlayingSequence || isAudioPlaying());
+            const mounted = Array.from(tbody.children);
+            const sameRows = !forceFullRedraw &&
                                 cachedChunks.length === chunks.length &&
-                                tbody.children.length === chunks.length &&
+                                mounted.length === chunks.length &&
                                 chunks.every((chunk, i) => cachedChunks[i].id === chunk.id
-                                    && tbody.children[i].dataset.id === String(chunk.id));
+                                    && cachedChunks[i].uid === chunk.uid
+                                    && mounted[i].dataset.id === String(chunk.id)
+                                    && mounted[i].dataset.uid === chunk.uid
+                                    && mounted[i].dataset.bookToken === snapshot.book_token);
+            // An ACK clears the delta revision. A full reply containing only new
+            // delivery notes can still patch the mounted rows and retain focus.
+            const notesOnlyFull = sameRows && snapshot.full && !playing
+                && chunks.some((chunk, i) => cachedChunks[i].clone_ignores_delivery !== chunk.clone_ignores_delivery)
+                && chunks.every((chunk, i) => isOnlyDeliveryNoteChange(cachedChunks[i], chunk));
 
-            if (canIncrement) {
-                // Incremental update - only update changed rows
+            if (playing || notesOnlyFull || (sameRows && !snapshot.full)) {
+                const changed = new Set(snapshot.changed_ids);
+                const byId = sameRows ? null : new Map(mounted.map(row => [row.dataset.id, row]));
                 chunks.forEach((chunk, i) => {
+                    if (!snapshot.full && !changed.has(chunk.id)) { return; }
+                    const row = byId ? byId.get(String(chunk.id)) : mounted[i];
+                    if (!row || row.dataset.uid !== chunk.uid || row.dataset.bookToken !== snapshot.book_token) { return; }
                     const cached = cachedChunks[i];
-                    if (!cached || cached.status !== chunk.status || getChunkAudioIdentity(cached) !== getChunkAudioIdentity(chunk)
+                    const markerChanged = cached?.clone_ignores_delivery !== chunk.clone_ignores_delivery;
+                    if (sameRows && markerChanged && (notesOnlyFull || isOnlyDeliveryNoteChange(cached, chunk))) {
+                        renderChunkDeliveryNote(row, chunk);
+                    } else if (playing || markerChanged || cached.status !== chunk.status
+                            || getChunkAudioIdentity(cached) !== getChunkAudioIdentity(chunk)
                             || _driftKey(cached.drift) !== _driftKey(chunk.drift)) {
-                        updateChunkRow(chunk);
+                        updateChunkRow(chunk, row);
                     }
                 });
+                cacheChunkSnapshot(chunks, refreshBook, snapshot);
             } else {
                 const renderBatchSize = 20;
                 const yieldRender = async () => {
@@ -9918,13 +9984,17 @@
                         ['.chunk-pause-after', 'pause_after'], ['select', 'speaker']
                     ];
                     const drafts = new Map();
-                    if (chunkSnapshotBook === refreshBook) {
+                    if (sameBook) {
                         const previous = new Map(cachedChunks.map(chunk => [String(chunk.id), chunk]));
                         const previousRows = Array.from(tbody.querySelectorAll?.('.chunk-row') || []);
                         for (const [rowIndex, row] of previousRows.entries()) {
-                            if (rowIndex && rowIndex % renderBatchSize === 0) { await yieldRender(); }
+                            if (rowIndex && rowIndex % renderBatchSize === 0) {
+                                await yieldRender();
+                                if (!isCurrentBook(snapshot.book_token)) { return cachedChunks; }
+                                if (!isCurrentRead()) { return null; }
+                            }
                             const chunk = previous.get(row.dataset.id);
-                            if (!chunk?.uid) { continue; }
+                            if (!chunk?.uid || row.dataset.bookToken !== snapshot.book_token) { continue; }
                             const controls = editorFields.map(([selector, key]) => {
                                 const field = row.querySelector(selector);
                                 if (!field) { return null; }
@@ -9943,7 +10013,7 @@
                         .find(audio => !audio.paused && !audio.ended);
                     const playingChunk = playingAudio
                         ? cachedChunks.find(chunk => String(chunk.id) === playingAudio.dataset.id) : null;
-                    const retainedChunk = refreshBook === currentBookFilename && playingChunk?.uid && chunks.find(chunk => chunk.uid === playingChunk.uid
+                    const retainedChunk = sameBook && playingChunk?.uid && chunks.find(chunk => chunk.uid === playingChunk.uid
                         && chunk.audio_path && getChunkAudioIdentity(chunk) === getChunkAudioIdentity(playingChunk));
                     const playbackTime = playingAudio?.currentTime;
                     // Full redraw needed
@@ -9960,18 +10030,16 @@
                             `<div class="tp tp-dither tp-sm tp-indeterminate" style="width: 100px;"><span class="tp-label" role="status" aria-label="${escapeHtml(t('core.editor.generating-aria', 'Generating audio'))}">${escapeHtml(t('core.editor.generating', 'Generating…'))}</span></div>` :
                             `<button class="btn btn-sm ${chunk.status === 'error' ? 'btn-outline-danger' : 'btn-primary'}" onclick="generateChunk(${chunk.id})"><i class="fas fa-play"></i> ${chunk.status === 'error' ? uiMessageMarkup('core.editor.retry-line', 'Retry') : uiMessageMarkup('core.editor.generate-short', 'Gen')}</button>`;
 
-                        const failedMarkup = (typeof getFailedChunkEntries === 'function' && typeof chunkEditKey === 'function'
-                            && getFailedChunkEntries(chunkEditKey(chunk.uid, snapshot.book_token)).length > 0) ? ' text-danger' : '';
-
                         return `
-                            <tr data-id="${chunk.id}" data-uid="${escapeHtml(chunk.uid)}" data-book-token="${escapeHtml(snapshot.book_token)}" data-render-state="${window.getChunkRowState?.(chunk) || 'pending'}" class="chunk-row${failedMarkup}">
+                            <tr data-id="${chunk.id}" data-uid="${escapeHtml(chunk.uid)}" data-book-token="${escapeHtml(snapshot.book_token)}" data-render-state="${window.getChunkRowState?.(chunk) || 'pending'}" class="chunk-row">
                                 <td class="text-center align-middle" style="white-space:nowrap;">
                                     <button type="button" class="chunk-action-btn" onclick="selectEditorReviewLineById(${chunk.id})" title="${escapeHtml(t('core.editor.inspect-line', 'Inspect line {line}', {line: chunk.id + 1}))}" aria-label="${escapeHtml(t('core.editor.inspect-line', 'Inspect line {line}', {line: chunk.id + 1}))}"><i class="fas fa-magnifying-glass"></i></button><button class="chunk-action-btn chunk-toggle-btn" onclick="toggleChunkExpand(this)" title="${escapeHtml(t('core.editor.expand', 'Expand/collapse'))}"><i class="fas fa-chevron-down"></i></button><button class="chunk-action-btn" onclick="insertChunkAfter(${chunk.id})" title="${escapeHtml(t('core.editor.insert-line', 'Insert line below'))}"><i class="fas fa-plus"></i></button><button class="chunk-action-btn" onclick="deleteChunk(${chunk.id})" title="${escapeHtml(t('core.editor.delete-line', 'Delete line'))}"><i class="fas fa-trash" style="color:#dc3545;"></i></button><button class="chunk-action-btn" onclick="voiceChangesHere(${chunk.id})" title="${escapeHtml(t('core.editor.voice-change', 'Voice changes here: from this line on, this character sounds different (time skip, older)'))}"><i class="fas fa-user-clock"></i></button>${document.getElementById('reproducible-takes')?.checked === true ? `<button class="chunk-action-btn" onclick="differentTake(${chunk.id})" title="${escapeHtml(t('core.editor.different-take', 'Different take: render this line again with a new seed'))}"><i class="fas fa-dice"></i></button>` : ''}
                                 </td>
                                 <td>${buildSpeakerSelect(chunk)}</td>
                                 <td><label class="visually-hidden" for="chunk-text-${chunk.id}">${escapeHtml(t('core.editor.text-line', 'Text for line {line}', {line: chunk.id + 1}))}</label><textarea id="chunk-text-${chunk.id}" class="form-control form-control-sm chunk-text" rows="2" onchange="updateChunk(${chunk.id}, 'text', this.value)">${escapeHtml(chunk.text)}</textarea></td>
                                 <td>
-                                    <label class="visually-hidden" for="chunk-instruct-${chunk.id}">${escapeHtml(t('core.editor.delivery-line', 'Delivery instruction for line {line}', {line: chunk.id + 1}))}</label><textarea id="chunk-instruct-${chunk.id}" class="form-control form-control-sm chunk-instruct" rows="2" onchange="updateChunk(${chunk.id}, 'instruct', this.value)" title="${escapeHtml(t('core.editor.delivery-title', 'Delivery instruction (3-8 words)'))}">${escapeHtml(chunk.instruct || '')}</textarea>
+                                    <label class="visually-hidden" for="chunk-instruct-${chunk.id}">${escapeHtml(t('core.editor.delivery-line', 'Delivery instruction for line {line}', {line: chunk.id + 1}))}</label><textarea id="chunk-instruct-${chunk.id}" class="form-control form-control-sm chunk-instruct" rows="2"${chunk.clone_ignores_delivery === true ? ` aria-describedby="chunk-delivery-note-${chunk.id}"` : ''} onchange="updateChunk(${chunk.id}, 'instruct', this.value)" title="${escapeHtml(t('core.editor.delivery-title', 'Delivery instruction (3-8 words)'))}">${escapeHtml(chunk.instruct || '')}</textarea>
+                                    <small class="chunk-delivery-note text-muted" id="chunk-delivery-note-${chunk.id}">${chunk.clone_ignores_delivery === true ? uiMessageMarkup('voice.card.clone-delivery-note', 'Clone voices ignore per-line delivery instructions.') : ''}</small>
                                     <div class="chunk-pause-row d-none mt-1 align-items-center gap-1">
                                         <small class="text-muted text-nowrap">${escapeHtml(t('core.editor.pause-after', 'Pause after (ms):'))}</small>
                                         <label class="visually-hidden" for="chunk-pause-after-${chunk.id}">${escapeHtml(t('core.editor.pause-line', 'Pause after line {line} (milliseconds)', {line: chunk.id + 1}))}</label>
@@ -9989,23 +10057,43 @@
                             </tr>
                         `;
                     };
-                    if (refreshBook !== currentBookFilename || chunkSnapshotBookToken !== snapshot.book_token) { return cachedChunks; }
-                    cachedChunks = chunks;
-                    chunkSnapshotBook = refreshBook;
-                    chunkSnapshotRevision = snapshot.revision;
-                    const previousRows = Array.from(tbody.children);
-                    if (previousRows.length > renderBatchSize) {
-                        for (const [rowIndex, row] of previousRows.entries()) {
-                            row.remove();
-                            if ((rowIndex + 1) % renderBatchSize === 0) { await yieldRender(); }
+                    if (!isCurrentBook(snapshot.book_token)) { return cachedChunks; }
+                    if (!isCurrentRead()) { return null; }
+                    // Preserve mounted rows, drafts and edit ownership while a replacement
+                    // yields. Publish the prepared rows only if the read is still current.
+                    const stageReplacement = mounted.some(row => row.dataset?.uid) && chunks.length > renderBatchSize;
+                    const fragment = stageReplacement ? document.createDocumentFragment() : null;
+                    const range = stageReplacement ? document.createRange() : null;
+                    // A save can fail while the detached rows yield. Paint newly
+                    // published rows from the failures that still belong to them.
+                    const syncPublishedFailures = (start, end) => {
+                        if (typeof failedChunkEdits === 'undefined' || !failedChunkEdits.size) { return; }
+                        for (let i = start; i < end; i++) {
+                            const row = tbody.children[i];
+                            const key = chunkEditKey(row.dataset.uid, row.dataset.bookToken);
+                            if (failedChunkEdits.has(key)) { syncChunkRowFailureMarker(row, key); }
                         }
-                    } else { tbody.innerHTML = ''; }
+                    };
+                    if (range) { range.selectNodeContents(tbody); }
+                    else { tbody.innerHTML = ''; }
                     for (let offset = 0; offset < chunks.length; offset += renderBatchSize) {
-                        if (refreshBook !== currentBookFilename || chunkSnapshotBookToken !== snapshot.book_token) { return cachedChunks; }
-                        tbody.insertAdjacentHTML('beforeend', chunks.slice(offset, offset + renderBatchSize).map(renderChunk).join(''));
-                        if (offset + renderBatchSize < chunks.length) { await yieldRender(); }
+                        const html = chunks.slice(offset, offset + renderBatchSize).map(renderChunk).join('');
+                        if (fragment) { fragment.append(range.createContextualFragment(html)); }
+                        else {
+                            tbody.insertAdjacentHTML('beforeend', html);
+                            syncPublishedFailures(offset, Math.min(offset + renderBatchSize, chunks.length));
+                        }
+                        if (offset + renderBatchSize < chunks.length) {
+                            await yieldRender();
+                            if (!isCurrentBook(snapshot.book_token)) { return cachedChunks; }
+                            if (!isCurrentRead()) { return null; }
+                        }
                     }
-                    if (refreshBook !== currentBookFilename || chunkSnapshotBookToken !== snapshot.book_token) { return cachedChunks; }
+                    if (fragment) {
+                        tbody.replaceChildren(fragment);
+                        syncPublishedFailures(0, chunks.length);
+                    }
+                    cacheChunkSnapshot(chunks, refreshBook, snapshot);
                     tbody.inert = false;
                     for (const chunk of chunks) {
                         const draft = drafts.get(chunk.uid);
@@ -10022,6 +10110,7 @@
                                     field.appendChild(option);
                                 }
                                 field.value = saved.value;
+                                if (saved.selector === 'select') { renderChunkDeliveryNote(row, chunk); }
                             }
                             if (saved.focused) {
                                 field.focus({preventScroll: true});
@@ -10052,11 +10141,14 @@
                     }
                 } finally {
                     tbody.inert = false;
+                    if (sameBook && document.activeElement === document.body && activeField?.isConnected
+                            && isCurrentBook(snapshot.book_token) && tbody.contains(activeField)) {
+                        activeField.focus({preventScroll: true});
+                    }
                     tbody.setAttribute('aria-busy', 'false');
                 }
             }
 
-            cacheChunkSnapshot(chunks, refreshBook, snapshot);
             window.renderEditorQualityInbox?.();
 
             // If any chunk is generating, poll (without full redraw)
@@ -10699,6 +10791,9 @@
             const previous = pendingChunkEdits.get(key);
             const captured = JSON.parse(JSON.stringify(data));
             const fields = Object.keys(captured);
+            if (fields.includes('speaker')) {
+                renderChunkDeliveryNote(row, cachedChunks.find(chunk => chunk.uid === uid));
+            }
             chunkEditsRevision++;
             const order = ++chunkEditOrder;
             let intents = queuedChunkEdits.get(key);
@@ -10709,11 +10804,16 @@
             const request = (async () => {
                 if (previous) { await previous.catch(() => {}); }
                 try {
+                    const rowsAtPost = cachedChunks;
                     const saved = await API.post(`/api/chunks/${id}?${query}`, captured);
                     if (!isCurrentChunkEditRow(id, uid, bookToken)) { return; }
+                    const newerRows = rowsAtPost !== cachedChunks;
                     cachedChunks = cachedChunks.map(chunk => {
                         if (chunk.id !== id || chunk.uid !== uid) { return chunk; }
                         const next = {...chunk, ...captured};
+                        if (fields.includes('speaker') && !(newerRows && chunk.speaker === saved?.speaker)) {
+                            next.clone_ignores_delivery = saved?.clone_ignores_delivery === true;
+                        }
                         if (saved && typeof saved === 'object') {
                             // Only the confirmed reply may change cached state.
                             // Queued field drafts stay in the DOM until their own
@@ -10731,6 +10831,11 @@
                     syncChunkRowFailureMarker(activeRow, key);
                     const confirmed = cachedChunks.find(chunk => chunk.id === id && chunk.uid === uid);
                     if (confirmed && activeRow && typeof updateChunkRow === 'function') { updateChunkRow(confirmed); }
+                    if (fields.includes('speaker')) {
+                        // A concurrent cast refresh or earlier poll can finish on either side of this ACK.
+                        if (chunkRefreshPromise) { chunkRefreshAgain = true; }
+                        else if (newerRows) { window.refreshEditorForVoiceChange?.(); }
+                    }
                 } catch (error) {
                     // A refusal belongs to the saved UID even if it moved.
                     // A different book or a removed UID has no row to mark.

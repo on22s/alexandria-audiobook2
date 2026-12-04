@@ -39,6 +39,110 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
 
 
 class ChunkRefreshJsTests(unittest.TestCase):
+    def test_clone_delivery_marker_full_delta_and_playing_rows(self):
+        self.run_js(r'''
+const start = source.indexOf('function updateChunkRow(');
+run(source.slice(start, source.indexOf('function ensureChunkRefresh(', start)));
+let generalUpdates = 0;
+const update = ctx.updateChunkRow;
+ctx.updateChunkRow = (...args) => { generalUpdates++; return update(...args); };
+ctx.applyRowDriftFilter = () => {};
+const saved = {...chunk(0), instruct: 'A steady cadence.'};
+let snapshot = [{...saved, clone_ignores_delivery: true}, {...chunk(1), instruct: 'Gently.'}];
+ctx.API.get = async () => snapshot;
+await ctx.loadChunks(true);
+const rows = body.innerHTML.match(/<tr data-id="[\s\S]*?<\/tr>/g);
+const noteMarkup = row => row.match(/<small class="chunk-delivery-note[^>]*>([\s\S]*?)<\/small>/)[1];
+const noteText = 'Clone voices ignore per-line delivery instructions.';
+assert(noteMarkup(rows[0]).includes(noteText));
+assert.equal(noteMarkup(rows[1]), '');
+assert(!rows[1].includes('aria-describedby="chunk-delivery-note-1"'));
+assert.match(rows[0], /<textarea id="chunk-instruct-0"[^>]*aria-describedby="chunk-delivery-note-0"[^>]*>A steady cadence\.<\/textarea>/);
+assert(!rows[0].match(/<textarea id="chunk-instruct-0"[^>]*(?:disabled|readonly)/));
+
+const row = body.children[0], draft = element('chunk-instruct-0'), speaker = {value: saved.speaker};
+draft.value = 'Unsaved delivery';
+draft.setAttribute('aria-describedby', 'chunk-delivery-note-0 help-popup');
+const note = {id: 'chunk-delivery-note-0', innerHTML: noteMarkup(rows[0]), hasChildNodes() { return !!this.innerHTML; }};
+row.querySelector = selector => ({'.chunk-delivery-note': note, '.chunk-instruct': draft, 'select': speaker}[selector] || null);
+ctx.document.querySelector = selector => selector.includes('data-id="0"') ? row : null;
+const previousDraws = draws;
+snapshot = {full: false, revision: 'v2', total: 2, changed_ids: [0], chunks: [saved]};
+await ctx.loadChunks();
+assert.equal(note.innerHTML, '');
+assert.equal(draft.getAttribute('aria-describedby'), 'help-popup');
+playing = true;
+snapshot = {...snapshot, revision: 'v3', chunks: [{...saved, clone_ignores_delivery: true}]};
+await ctx.loadChunks();
+assert(note.innerHTML.includes(noteText));
+assert.equal(draft.getAttribute('aria-describedby'), 'help-popup chunk-delivery-note-0');
+assert.equal(draft.value, 'Unsaved delivery');
+assert.equal(draws, previousDraws);
+assert.equal(generalUpdates, 0, 'marker-only updates avoid whole-table drift and player work');
+snapshot = {...snapshot, revision: 'v4', chunks: [{...saved, status:'error', error:'Synthetic failure'}]};
+await ctx.loadChunks();
+assert.equal(note.innerHTML, '');
+assert.equal(generalUpdates, 1, 'mixed status and marker changes use the ordinary row updater');
+playing = false;
+const mixed = snapshot.chunks[0];
+snapshot = {full: true, revision: 'full-notes', total: 2, changed_ids: [0, 1],
+    chunks: [{...mixed, clone_ignores_delivery: true}, {...chunk(1), instruct:'Gently.'}]};
+await ctx.loadChunks();
+assert.strictEqual(body.children[0], row, 'an idle full marker-only reconciliation retains the row');
+assert(note.innerHTML.includes(noteText));
+assert.equal(draft.value, 'Unsaved delivery');
+assert.equal(generalUpdates, 1);
+snapshot = {...snapshot, revision:'full-content', chunks:[{...mixed, text:'Changed server text.'}, snapshot.chunks[1]]};
+await ctx.loadChunks();
+assert.notStrictEqual(body.children[0], row);
+assert(body.innerHTML.includes('Changed server text.'));
+''')
+
+    def test_full_playback_refresh_uses_mounted_rows_and_filters_only_changed_drift(self):
+        self.run_js(r'''
+const start = source.indexOf('function updateChunkRow(');
+run(source.slice(start, source.indexOf('function ensureChunkRefresh(', start)));
+run(source.slice(source.indexOf('function applyDriftFilter('), source.indexOf('async function runDriftCheck(')));
+const initial=[chunk(0),chunk(1)];
+let snapshot=initial;
+ctx.API.get=async()=>snapshot;
+await ctx.loadChunks(true);
+const mounted=body.children.slice();
+const badge={classList:{remove(){}},insertAdjacentHTML(){}};
+const driftBadges=[null,null], notes=[], fields=[];
+for(const [i,row] of mounted.entries()){
+    const note={id:'chunk-delivery-note-'+i,innerHTML:'',hasChildNodes(){return !!this.innerHTML;}};
+    const field=element('chunk-instruct-'+i);
+    notes.push(note); fields.push(field);
+    row.style={display:'none'}; row.classList={toggle(){}};
+    row.querySelector=s=>({'.chunk-delivery-note':note,'.chunk-instruct':field,select:{value:'Narrator'},
+        '.badge':badge,'.drift-badge':driftBadges[i]}[s]||null);
+}
+ctx.document.querySelector=()=>{throw Error('mounted rows must be used directly');};
+let globalFilters=0, general=0;
+ctx.applyDriftFilter=()=>{globalFilters++;};
+const update=ctx.updateChunkRow;
+ctx.updateChunkRow=(...args)=>{general++;return update(...args);};
+element('chk-drift-only').checked=true;
+playing=true;
+run('chunkSnapshotRevision=null');
+snapshot={full:true,revision:'voice',total:2,changed_ids:[0,1],
+    chunks:initial.map(row=>({...row,clone_ignores_delivery:true}))};
+await ctx.loadChunks();
+assert.equal(general,0);assert.equal(globalFilters,0);
+assert(notes.every(note=>note.hasChildNodes()));
+assert(fields.every((field,i)=>field.getAttribute('aria-describedby')===notes[i].id));
+// Removing the warning coincides with two normal status changes. One gains a drift badge.
+badge.insertAdjacentHTML=(where,html)=>{if(html){driftBadges[1]={};}};
+ctx._driftBadge=chunk=>chunk.drift?.flagged?'drift':'';
+snapshot={...snapshot,revision:'mixed',chunks:[{...initial[0],status:'error'},
+    {...initial[1],status:'done',audio_path:'wave.wav',drift:{flagged:true}}]};
+await ctx.loadChunks();
+assert.equal(general,2);assert.equal(globalFilters,0);assert(notes.every(note=>!note.hasChildNodes()));
+assert.equal(mounted[0].style.display,'none');assert.equal(mounted[1].style.display,'');
+assert(mounted.every((row,i)=>row===body.children[i]));
+''')
+
     def test_large_snapshot_yields_and_preserves_exact_all_row_scope(self):
         self.run_js(r'''
 const batches=[];ctx.scheduler={yield:async()=>{assert.strictEqual(body.inert,true);assert.strictEqual(body.getAttribute('aria-busy'),'true');batches.push(ids().length);await turn();}};
@@ -93,14 +197,143 @@ playing=true;snapshot=snapshot.map(row=>({...row,status:'done'}));await ctx.load
 playing=false;snapshot=[];await ctx.loadChunks();assert.equal(progress.ariaValueNow,'0');assert.equal(progress.style.width,'0%');assert.equal(progress.innerText,'Rendered 0 of 0 lines');
 ''')
 
+    def test_speaker_save_during_poll_rechecks_the_new_voice(self):
+        self.run_js(r'''
+const helper = source.indexOf('function renderChunkDeliveryNote(');
+run(source.slice(helper, source.indexOf('function ensureChunkRefresh(', helper)));
+run(source.slice(source.indexOf('const pendingChunkEdits ='), source.indexOf('async function flushChunkEdits()')));
+const before = {...chunk(0), speaker: 'Ana', instruct: 'Softly.', clone_ignores_delivery: true};
+const after = {...chunk(0), speaker: 'Ben', instruct: 'Softly.'};
+ctx.API.get = async () => [before];
+await ctx.ensureChunkRefresh();
+const row = body.children[0];
+row.querySelector = () => null;
+row.classList = {add(){}, remove(){}};
+ctx.document.querySelector = () => row;
+const held = deferred(); let reads = 0;
+ctx.API.get = async () => ++reads === 1 ? held.promise
+    : {revision:'after-save', full:true, total:1, changed_ids:[0], chunks:[after]};
+ctx.API.post = async () => ({...after, clone_ignores_delivery: false});
+const polling = ctx.ensureChunkRefresh(true);
+await turn();
+await ctx.applyChunkEdits(0, {speaker: 'Ben'});
+held.resolve([before]);
+await polling;
+assert.equal(reads, 2);
+assert.equal(run('cachedChunks[0].speaker'), 'Ben');
+assert(!body.innerHTML.includes('Clone voices ignore per-line delivery instructions.'));
+assert(body.innerHTML.includes('Softly.'));
+''')
+
+    def test_full_and_delta_reads_overtaken_by_guarded_edits_share_one_fresh_snapshot(self):
+        self.run_js(r'''
+run(source.slice(source.indexOf('const pendingChunkEdits ='), source.indexOf('async function flushChunkEdits()')));
+ctx.document.querySelector = selector => body.children.find(row => selector.includes('data-id="' + row.dataset.id + '"'));
+for (const [full, field] of [[true, 'instruct'], [false, 'text']]) {
+    const recorded = {...chunk(0, 'done'), instruct: 'Old delivery', audio_path: 'synthetic.wav'};
+    const other = chunk(1);
+    const reply = (rows, revision, full) => ({full, revision, total: 2, changed_ids: rows.map(row => row.id), chunks: rows});
+    ctx.API.get = async () => reply([recorded, other], 'original', true);
+    await ctx.ensureChunkRefresh(true);
+    const saved = {...recorded, [field]: 'Saved replacement', status: 'pending', audio_path: null};
+    const savedOther = {...other, instruct: 'Another saved value'};
+    ctx.API.post = async url => url.includes('/0?') ? saved : savedOther;
+    const held = deferred(), latest = deferred(), urls = [];
+    ctx.API.get = url => { urls.push(url); return urls.length === 1 ? held.promise : latest.promise; };
+    const reading = ctx.ensureChunkRefresh(full);
+    await Promise.all([ctx.applyChunkEdits(0, {[field]: saved[field]}), ctx.applyChunkEdits(1, {instruct: savedOther.instruct})]);
+    const drawn = draws, painted = updates.length;
+    const waiting = ctx.ensureChunkRefresh();
+    assert.strictEqual(waiting, reading);
+    held.resolve(reply(full ? [recorded, other] : [recorded], 'z-older', full));
+    await turn();
+    assert.deepStrictEqual(urls, [full ? '/api/chunks/status' : '/api/chunks/status?revision=original', '/api/chunks/status']);
+    assert.strictEqual(draws, drawn);
+    assert.strictEqual(updates.length, painted);
+    assert.strictEqual(run('chunkSnapshotRevision'), null);
+    assert.strictEqual(run('cachedChunks[0]')[field], saved[field]);
+    assert.strictEqual(run('cachedChunks[0].audio_path'), null);
+    assert.strictEqual(run('cachedChunks[0].status'), 'pending');
+    latest.resolve(reply([saved, savedOther], 'a-newer', true));
+    await waiting;
+    assert.strictEqual(urls.length, 2);
+    assert.strictEqual(run('chunkSnapshotRevision'), 'a-newer');
+    assert.strictEqual(run('chunkRefreshPromise'), null);
+    assert(!body.innerHTML.includes('synthetic.wav'));
+    assert(body.innerHTML.includes('Saved replacement'));
+}
+''')
+
+    def test_older_cast_poll_cannot_repaint_or_refuse_a_newer_refresh(self):
+        self.run_js(r'''
+const review = fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]), 'app-editor-review.js'), 'utf8');
+run(review.slice(review.indexOf('window._editorVoiceChangeEpoch ='), review.indexOf('const editorReviewRows =')));
+ctx.currentTabName = 'editor';
+const row = chunk(0);
+for (const refused of [false, true]) {
+    ctx.API.get = async () => [row];
+    await ctx.ensureChunkRefresh(true);
+    const held = deferred(), fresh = deferred();
+    let reads = 0;
+    ctx.API.get = () => ++reads === 1 ? held.promise : fresh.promise;
+    const refresh = ctx.ensureChunkRefresh(true);
+    // Two confirmed cast changes can return to the original content digest.
+    ctx.refreshEditorForVoiceChange();
+    ctx.refreshEditorForVoiceChange();
+    const newCastRefresh = ctx.ensureChunkRefresh();
+    const before = draws;
+    if (refused) { held.reject(Error('Older read was refused')); }
+    else { held.resolve([{...row, clone_ignores_delivery: true}]); }
+    await turn();
+    assert.strictEqual(draws, before);
+    assert.strictEqual(reads, 2);
+    fresh.resolve([row]);
+    await Promise.all([newCastRefresh, refresh]);
+    assert(!body.innerHTML.includes('Clone voices ignore per-line delivery instructions.'));
+    assert.strictEqual(reads, 2);
+}
+''')
+
+    def test_guarded_save_during_yield_keeps_live_rows_until_replacement_is_current(self):
+        self.run_js(r'''
+run(source.slice(source.indexOf('const pendingChunkEdits ='), source.indexOf('async function flushChunkEdits()')));
+ctx.document.querySelector = selector => body.children.find(row => selector.includes('data-id="' + row.dataset.id + '"'));
+ctx.scheduler = {yield: turn};
+ctx.document.createDocumentFragment = () => ({parts: [], append(value) { this.parts.push(value); }});
+ctx.document.createRange = () => ({selectNodeContents(node) { assert.strictEqual(node, body); }, createContextualFragment: html => html});
+const committed = [];
+body.replaceChildren = fragment => { body.innerHTML = fragment.parts.join(''); committed.push(body.innerHTML); };
+const rows = Array.from({length: 45}, (_, i) => chunk(i));
+rows[0] = {...rows[0], status: 'done', audio_path: 'discarded.wav'};
+ctx.API.get = async () => rows;
+await ctx.ensureChunkRefresh();
+const mounted = body.children[0], saved = {...rows[0], text: 'Current text', status: 'pending', audio_path: null};
+const halfway = deferred(), resume = deferred();
+let reads = 0;
+ctx.API.get = async () => ++reads === 1 ? rows : [saved, ...rows.slice(1)];
+ctx.scheduler.yield = async () => { halfway.resolve(); await resume.promise; };
+const refresh = ctx.ensureChunkRefresh(true);
+await halfway.promise;
+assert.strictEqual(body.children[0], mounted);
+ctx.API.post = async () => saved;
+await ctx.applyChunkEdits(0, {text: saved.text});
+resume.resolve();
+await refresh;
+assert.strictEqual(reads, 2);
+assert.strictEqual(committed.length, 1);
+assert(!committed[0].includes('discarded.wav'));
+assert(committed[0].includes('Current text'));
+assert.strictEqual(run('cachedChunks[0].audio_path'), null);
+''')
+
     def test_cancel_reconciles_optimistic_rows_without_forcing_redraw_or_losing_controls(self):
         self.run_js(r'''
-const updateStart=source.indexOf('function updateChunkRow(chunk)');run(source.slice(updateStart,source.indexOf('function ensureChunkRefresh(',updateStart)));
+const updateStart=source.indexOf('function updateChunkRow(');run(source.slice(updateStart,source.indexOf('function ensureChunkRefresh(',updateStart)));
 const cancelStart=source.indexOf('window.cancelRender =');run(source.slice(cancelStart,source.indexOf('window.startRender =',cancelStart)));
 const batchStart=source.indexOf('async function _runBatchRender(');run(source.slice(batchStart,source.indexOf('window.renderAll =',batchStart)));
 const server=[{...chunk(1),uid:'one'},{...chunk(2),uid:'two'}];ctx.API.get=async url=>({revision:'v1',full:!url.includes('?revision='),total:2,running_count:0,changed_ids:[],chunks:url.includes('?revision=')?[]:server});await ctx.loadChunks(true);
 const rows=body.children;for(const row of rows){const set=new Set();row.classList={add:k=>set.add(k),remove:k=>set.delete(k),contains:k=>set.has(k),toggle(k,on){if(on){set.add(k);}else{set.delete(k);}}};row.badge={innerText:'pending',insertAdjacentHTML(){}};row.draft={value:'Unsubmitted draft'};const action={querySelector:selector=>selector==='button'?{}:null};row.querySelector=selector=>selector==='.badge'?row.badge:selector==='.chunk-actions'?action:null;}
-ctx.applyDriftFilter=()=>{};ctx.document.querySelector=selector=>rows.find(row=>selector.includes('data-id="'+row.dataset.id+'"'))||null;
+ctx.applyRowDriftFilter=()=>{};ctx.document.querySelector=selector=>rows.find(row=>selector.includes('data-id="'+row.dataset.id+'"'))||null;
 ctx.document.querySelectorAll=selector=>selector==='#chunks-table-body tr.table-info'?rows.filter(row=>row.classList.contains('table-info')):[];
 ctx.ensureEditorRenderSnapshot=async()=>run('cachedChunks');ctx.API.post=async()=>({});ctx.showToast=()=>{};let poll;ctx._startPolling=(key,fetch,options)=>poll=options;
 ctx.cancelTask=async(path,options)=>{assert.equal(path,'/api/cancel_audio');await options.onSuccess();};
@@ -131,9 +364,9 @@ else{assert.deepStrictEqual(drifts,[[1,2,3,4,5,6]]);assert.equal(toasts[0].text,
 
     def test_expanded_completion_updates_generated_action_container_without_replacing_pause_label(self):
         self.run_js(r'''
-const updateStart=source.indexOf('function updateChunkRow(chunk)');run(source.slice(updateStart,source.indexOf('function ensureChunkRefresh(',updateStart)));
+const updateStart=source.indexOf('function updateChunkRow(');run(source.slice(updateStart,source.indexOf('function ensureChunkRefresh(',updateStart)));
 const expandStart=source.indexOf('window.toggleChunkExpand =');run(source.slice(expandStart,source.indexOf('window.insertChunkAfter =',expandStart)));
-ctx.applyDriftFilter=()=>{};ctx.generateChunk=()=>{};ctx.document.createElement=()=>({style:{}});
+ctx.applyRowDriftFilter=()=>{};ctx.generateChunk=()=>{};ctx.document.createElement=()=>({style:{}});
 function classes(text){const set=new Set(text.split(/\s+/));return{contains:k=>set.has(k),add:k=>set.add(k),remove:k=>set.delete(k),toggle(k,force){const on=force===undefined?!set.has(k):force;if(on){set.add(k);}else{set.delete(k);}return on;}};}
 for(const expanded of [false,true]){
 ctx.API.get=async()=>({revision:'generating',full:true,total:1,changed_ids:[1],chunks:[{...chunk(1,'generating'),uid:'one',pause_after:500}]});await ctx.loadChunks(true);
@@ -265,8 +498,9 @@ for(const m of value.matchAll(/<tr data-id="(\d+)"[\s\S]*?<\/tr>/g)){
  const pause={classList:classes()},btn={innerHTML:'',closest:()=>row};
  const row={dataset:{id:m[1],uid:html.match(/data-uid="([^"]*)"/)[1],bookToken:html.match(/data-book-token="([^"]*)"/)[1]},classList:classes(),fields,querySelector:selector=>selector==='.chunk-toggle-btn'?btn:fields[selector],querySelectorAll:selector=>selector==='.chunk-text, .chunk-instruct'?[fields['.chunk-text'],fields['.chunk-instruct']]:selector==='.chunk-pause-row'?[pause]:[],pause,btn};rows.push(row);
 }}});
-const c={URLSearchParams,window:null,document,currentBookFilename:'book-A',API:{get:async()=>data,post:async url=>{const q=new URL(url,'http://fixture').searchParams;assert.strictEqual(q.get('expected_uid'),'first');assert.strictEqual(q.get('expected_book_token'),'book-token');return{};}},invalidateEditorIntegrity(){},refreshEditorIntegrity:async()=>{},refreshRuntimeEstimate:async()=>{},Date,escapeHtml:String,buildSpeakerSelect:()=>'<select></select>',_driftBadge:()=>'',_driftKey:()=>'',isAudioPlaying:()=>false,updateChunkRow(){},setTimeout:()=>1,clearTimeout(){},applyDriftFilter(){},generateChunk(){}};c.window=c;vm.createContext(c),vm.runInContext(fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-i18n.js'),'utf8'),c);Object.assign(c,{t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),formatUiSafetyText:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),tSafety:(k,e,v={})=>({primary:'',secondary:null}),renderUiSafety:(target,k,e,v={})=>{target.textContent=String(e);},getIntlUiLocale:()=> 'en'});
+const c={URLSearchParams,window:null,document,currentBookFilename:'book-A',API:{get:async()=>data,post:async url=>{const q=new URL(url,'http://fixture').searchParams;assert.strictEqual(q.get('expected_uid'),'first');assert.strictEqual(q.get('expected_book_token'),'book-token');return{};}},invalidateEditorIntegrity(){},refreshEditorIntegrity:async()=>{},refreshRuntimeEstimate:async()=>{},Date,escapeHtml:String,buildSpeakerSelect:()=>'<select></select>',_driftBadge:()=>'',_driftKey:()=>'',isAudioPlaying:()=>false,updateChunkRow(){},setTimeout:()=>1,clearTimeout(){},applyRowDriftFilter(){},generateChunk(){}};c.window=c;vm.createContext(c),vm.runInContext(fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]),'app-i18n.js'),'utf8'),c);Object.assign(c,{t:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),formatUiSafetyText:(k,e,v={})=>String(e).replace(/\{(\w+)\}/g,(m,n)=>Object.prototype.hasOwnProperty.call(v,n)?String(v[n]):m),tSafety:(k,e,v={})=>({primary:'',secondary:null}),renderUiSafety:(target,k,e,v={})=>{target.textContent=String(e);},getIntlUiLocale:()=> 'en'});
 function run(code){return vm.runInContext(code,c);}let a=source.indexOf('let isPlayingSequence =');run(source.slice(a,source.indexOf('function buildSpeakerSelect(',a)));
+run(source.slice(source.indexOf('function renderChunkDeliveryNote('),source.indexOf('function ensureChunkRefresh(')));
 run(source.slice(source.indexOf('function getEditorFieldValue('),source.indexOf('window.updateChunk =')));
 run(source.slice(source.indexOf('function chunkStatusLabel('),source.indexOf('async function refreshChunkSnapshot(')));
 a=source.indexOf('async function refreshChunkSnapshot(');run(source.slice(a,source.indexOf('window.insertChunkAfter =',a)));
@@ -292,14 +526,52 @@ for(const change of ['none','uid','book']){
 
     def test_outstanding_field_failure_marks_the_row_through_full_redraw(self):
         self.run_js(r'''
-run('var failedChunkEdits=new Map();');
-run(source.slice(source.indexOf('function chunkEditKey('),source.indexOf('window.getEditorFailedEditsSummary =')));
-run("failedChunkEdits.set(chunkEditKey('row-1','fixture-token'),{failures:new Map([['text',{error:new Error('bad'),fields:['text'],order:1}]]),error:new Error('bad'),field:'text',id:0});");
-ctx.API.get=async()=>[chunk(1,'pending')];
+run(source.slice(source.indexOf('const pendingChunkEdits ='), source.indexOf('async function flushChunkEdits()')));
+const rows = Array.from({length: 45}, (_, i) => chunk(i));
+function parseRows(html) {
+    body.innerHTML = html;
+    const tags = [...html.matchAll(/<tr [^>]+class="([^"]*)">/g)];
+    for (const [i, row] of body.children.entries()) {
+        const names = new Set(tags[i][1].split(' '));
+        row.classList = {contains: name => names.has(name), add: name => names.add(name), remove: name => names.delete(name)};
+    }
+}
+body.insertAdjacentHTML = (_, html) => {
+    const existing = body.children.filter(row => row.dataset);
+    parseRows(body.innerHTML + html);
+    body.children.splice(0, existing.length, ...existing);
+};
+ctx.document.createDocumentFragment = () => ({parts: [], append(value) { this.parts.push(value); }});
+ctx.document.createRange = () => ({selectNodeContents() {}, createContextualFragment: html => html});
+body.replaceChildren = fragment => parseRows(fragment.parts.join(''));
+const fail = (uid, token) => ctx.setFailedChunkEdits(ctx.chunkEditKey(uid, token), 0, uid, token, ['text'], Error('refused'), 1);
+const marked = i => body.children[i].classList.contains('text-danger');
+fail('row-0', 'fixture-token');
+fail('row-42', 'fixture-token');
+ctx.API.get = async () => rows;
+ctx.scheduler = {yield: turn};
 await ctx.loadChunks(true);
-assert.match(body.innerHTML,/class="chunk-row text-danger"/,body.innerHTML);
-assert.match(body.innerHTML,/data-uid="row-1"/);
-assert.strictEqual(run('failedChunkEdits.size'),1);
+assert(marked(0), 'initial live batch reflects its outstanding failure');
+assert(marked(42), 'later live batch reflects its outstanding failure');
+const previous = body.children[0];
+const held = deferred(), resume = deferred();
+ctx.scheduler.yield = async () => { held.resolve(); await resume.promise; };
+const refresh = ctx.loadChunks(true);
+await held.promise;
+assert.strictEqual(body.children[0], previous);
+ctx.clearFailedChunkEdits(ctx.chunkEditKey('row-0', 'fixture-token'), ['text'], 2);
+fail('row-0', 'other-book');
+fail('row-1', 'fixture-token');
+resume.resolve();
+await refresh;
+assert.notStrictEqual(body.children[0], previous);
+assert(!marked(0), 'cleared failure and foreign book with same UID');
+assert(marked(1), 'new same-book failure in the already parsed batch');
+assert(!marked(2), 'unrelated row');
+assert(marked(42), 'an outstanding failure survives the full redraw');
+assert.strictEqual(ctx.getFailedChunkEntries(ctx.chunkEditKey('row-42', 'fixture-token')).length, 1);
+await ctx.loadChunks();
+assert(!marked(0) && marked(1), 'idle delta retains the published markers');
 ''')
 
     def test_deleted_uid_no_longer_blocks_the_book_render_barrier(self):

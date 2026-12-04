@@ -5806,6 +5806,7 @@
   "voice.card.builtin-style-aria": "Built-in LoRA voice style for {name}",
   "voice.card.clone-delete-aria": "Delete uploaded reference voice for {name}",
   "voice.card.clone-delete-title": "Delete uploaded voice",
+  "voice.card.clone-delivery-note": "Clone voices ignore per-line delivery instructions.",
   "voice.card.clone-designed-group": "Designed Voices",
   "voice.card.clone-empty": "-- Select voice or enter path manually --",
   "voice.card.clone-manual": "Custom path...",
