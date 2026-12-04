@@ -56,10 +56,16 @@ class ImprovementContentIntegrityTests(unittest.TestCase):
             self.assertLess(text.index('READABLE'), text.index('FINAL'))
 
     def test_missing_spine_document_is_an_error_not_an_empty_or_partial_source(self):
-        book = SimpleNamespace(spine=[('missing', 'yes')], get_item_with_id=lambda _: None)
-        with patch.object(alignment, 'validate_epub_archive'), patch.object(alignment.epub, 'read_epub', return_value=book):
-            with self.assertRaisesRegex(ValueError, 'spine references missing'):
-                alignment.load_epub('fixture.epub')
+        with tempfile.TemporaryDirectory() as directory:
+            book = epub.EpubBook()
+            book.set_identifier('missing-spine-item')
+            book.set_title('Missing document')
+            book.add_item(epub.EpubNcx())
+            book.spine = ['missing']
+            source = Path(directory) / 'fixture.epub'
+            epub.write_epub(str(source), book)
+            with self.assertRaisesRegex(ValueError, 'spine references missing document: missing'):
+                alignment.load_epub(str(source))
 
     def test_batch_rejects_swapped_rewritten_and_dropped_words_without_counting_success(self):
         batch = [{'segment_idx': 17, 'text': "Alice can't open 12 doors."},
