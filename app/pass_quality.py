@@ -1567,7 +1567,8 @@ READING_AUTO_QUOTE_ROLES = "reading_v1"
 BOUND_AUTO_QUOTE_ROLES = "bound_v1"
 READER_EVENT_AUTO_QUOTE_ROLES = "reader_event_v1"
 ADJACENT_AUTO_QUOTE_ROLES = "adjacent_v1"
-_AUTO_ADJACENT_POLICIES = (True, ADJACENT_AUTO_QUOTE_ROLES)
+REFERENCE_AUTO_QUOTE_ROLES = "grounded_reference_v1"
+_AUTO_ADJACENT_POLICIES = (True, REFERENCE_AUTO_QUOTE_ROLES, ADJACENT_AUTO_QUOTE_ROLES)
 _AUTO_READER_EVENT_POLICIES = (*_AUTO_ADJACENT_POLICIES, READER_EVENT_AUTO_QUOTE_ROLES)
 _AUTO_BOUND_POLICIES = (*_AUTO_READER_EVENT_POLICIES, BOUND_AUTO_QUOTE_ROLES)
 _AUTO_READING_POLICIES = (*_AUTO_BOUND_POLICIES, READING_AUTO_QUOTE_ROLES)
@@ -3689,7 +3690,7 @@ _AUTO_MODIFIED_NOUN = {
 _AUTO_MODIFIED_NOUN[True] = _AUTO_MODIFIED_NOUN[GOVERNING_AUTO_QUOTE_ROLES]
 _AUTO_MODIFIED_NOUN[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[BOUND_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
-_AUTO_MODIFIED_NOUN[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
+_AUTO_MODIFIED_NOUN[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[READING_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_OBJECT_END = re.compile(rf"^\s+{_AUTO_NOMINAL}(?:\s+{_AUTO_LOCATION})?(?=\s*[,.;!?]|\s*$)", re.I)
 _AUTO_ATTACHED_SUBJECT = rf"(?:(?i:the|an?)\s+{_AUTO_NOMINAL}|[^\W\d_][\w’'-]*)"
@@ -3933,6 +3934,13 @@ def _get_auto_frequency_predicate(frequency_verb):
 _AUTO_ADJACENT_FINITE = _get_auto_frequency_predicate(_AUTO_SOUND_LEXICAL_VERB)
 _AUTO_GROUNDED_FREQUENCY_FINITE = _get_auto_frequency_predicate(
     rf"(?(placement)(?:{_AUTO_BOUND_PAST_IRREGULAR}|{_AUTO_BOUND_SOUND_PRESENT})|{_AUTO_SOUND_LEXICAL_VERB})")
+# A matrix sound verb can govern a frequency even after a landmark.
+# Instrument and agent phrases can instead attach to a participle on that landmark.
+_AUTO_SOUND_PAST = r"(?:bounced|drifted|travelled|traveled|carried|echoed|ricocheted|ricochetted|floated|rolled)"
+_AUTO_SCOPED_FREQUENCY_FINITE = _get_auto_frequency_predicate(
+    rf"(?(placement)(?:{_AUTO_BOUND_PAST_IRREGULAR}|{_AUTO_BOUND_SOUND_PRESENT}|{_AUTO_SOUND_PAST})|{_AUTO_SOUND_LEXICAL_VERB})")
+_AUTO_LANDMARK_PARTICIPLE = re.compile(
+    rf"^(?!(?:{_AUTO_SOUND_PAST}|{_AUTO_BOUND_PAST_IRREGULAR})\b)[a-z]+ed\s+(?:by|with)\s+(?:[\w'-]+\s+){{1,5}}{_AUTO_SOUND_FREQUENCY}{_AUTO_SOUND_CLAUSE_END}", re.I)
 _AUTO_READING_GRAMMARS = {
     CLAUSE_AUTO_QUOTE_ROLES: _compile_auto_reading_grammar(
         _AUTO_CLAUSE_PREPS, _AUTO_VOICED_MANNER, _AUTO_SOUND_FINITE),
@@ -3952,10 +3960,14 @@ _AUTO_READING_GRAMMARS = {
         _AUTO_BOUND_PREPS,
         rf"{_AUTO_VOICED_MANNER}|in\s+(?:unison|chorus)|{_AUTO_BOUND_SILENT_MANNER}",
         _AUTO_ADJACENT_FINITE, current=True, bound=True, reader_event=True, adjacent=True),
-    True: _compile_auto_reading_grammar(
+    REFERENCE_AUTO_QUOTE_ROLES: _compile_auto_reading_grammar(
         _AUTO_BOUND_PREPS,
         rf"{_AUTO_VOICED_MANNER}|in\s+(?:unison|chorus)|{_AUTO_BOUND_SILENT_MANNER}",
         _AUTO_GROUNDED_FREQUENCY_FINITE, current=True, bound=True, reader_event=True, adjacent=True),
+    True: _compile_auto_reading_grammar(
+        _AUTO_BOUND_PREPS,
+        rf"{_AUTO_VOICED_MANNER}|in\s+(?:unison|chorus)|{_AUTO_BOUND_SILENT_MANNER}",
+        _AUTO_SCOPED_FREQUENCY_FINITE, current=True, bound=True, reader_event=True, adjacent=True),
     BOUND_AUTO_QUOTE_ROLES: _compile_auto_reading_grammar(
         _AUTO_BOUND_PREPS,
         rf"{_AUTO_VOICED_MANNER}|in\s+(?:unison|chorus)|{_AUTO_BOUND_SILENT_MANNER}",
@@ -4152,6 +4164,9 @@ def _is_auto_reading_reference(phrase, grounded):
     for match in _AUTO_READING_REFERENCE.finditer(phrase):
         words = match[0].casefold().split()
         if grounded and words[0] in {"this", "these", "that", "those"}:
+            if grounded is True and any(word in {"separate", "distinct", "alternative", "alternate", "unrelated", "subsequent"}
+                                        for word in words[1:-1]):
+                return False
             continue
         if len(words) == 3 and words[1] not in {
                 "printed", "written", "quoted", "displayed", "spoken", "same", "very", "exact"}:
@@ -4624,7 +4639,7 @@ def _get_auto_reading_role(prefix, suffix, has_next, policy, *, starts_sentence=
         if policy in _AUTO_READER_EVENT_POLICIES:
             if suffix_truncated and not re.search(r"[.!?;]", confirmation):
                 return "AMBIGUOUS"
-            return _get_auto_reader_confirmation(subjects, prior, confirmation, adjacent=policy in _AUTO_ADJACENT_POLICIES, grounded=policy is True) or "AMBIGUOUS"
+            return _get_auto_reader_confirmation(subjects, prior, confirmation, adjacent=policy in _AUTO_ADJACENT_POLICIES, grounded=policy if policy in (True, REFERENCE_AUTO_QUOTE_ROLES) else False) or "AMBIGUOUS"
         if policy == BOUND_AUTO_QUOTE_ROLES:
             return _get_auto_bound_confirmation(
                 subjects, prior, confirmation, suffix_truncated=suffix_truncated) or "AMBIGUOUS"
@@ -4650,6 +4665,9 @@ def _get_auto_sound_role(tail, policy):
     # modified by a participle ("echoes recorded music").
     predicate = _AUTO_READING_GRAMMARS[policy].sound.match(tail)
     if predicate:
+        if (policy is True and predicate["placement"]
+                and _AUTO_LANDMARK_PARTICIPLE.match(tail[predicate.start("verb"):])):
+            return "SPOKEN"
         if policy in _AUTO_BOUND_POLICIES:
             return "NARRATOR"
         if (not predicate["verb"].lower().endswith("ed")
@@ -4688,7 +4706,7 @@ _AUTO_REPORTING_CLAUSES = {
 }
 _AUTO_REPORTING_CLAUSES[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[BOUND_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
-_AUTO_REPORTING_CLAUSES[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
+_AUTO_REPORTING_CLAUSES[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[READING_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _SOURCE_SPEECH_TAG = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"
