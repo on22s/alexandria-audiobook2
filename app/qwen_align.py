@@ -431,6 +431,15 @@ _RANK_ROLE_PARTICIPLE = re.compile(
     r"remaining|surviving)")
 
 
+# These role modifiers cannot take a bare group of people as their object.
+# "Surviving" can ("surviving rivals"), but that reading licenses no recipient.
+_RANK_OBLIQUE_ROLE = frozenset(("acting", "incoming", "officiating", "outgoing", "presiding",
+                                "reigning", "remaining", "sitting"))
+_RANK_AS_ROLE = re.compile(rf"\s+as{_RANK_VERB_OBJECT.pattern}")
+_RANK_PREDICATIVE_STATE = re.compile(r"\s+(?:alert|asleep|awake|calm|faithful|loyal|quiet|ready|silent|still|true)\b")
+_RANK_MANNER = re.compile(rf"\s+{_RANK_CLAUSE_ADVERB}\b")
+
+
 # An instructional predicate selects an action after its object ("coaching
 # officers to brief recruits"). A nominal recipient instead can complete an
 # open award, provided the intervening bare noun can itself hold a rank.
@@ -573,6 +582,8 @@ _RANK_SEPARATE_DUTY = re.compile(
     rf"(?<=\.)[ \t]+(?P<action>[a-zA-Z]+ing)\s+(?:the\s+)?(?:{_RANK_HEADED_WORD}\s+){{0,3}}"
     rf"(?P<object>{_RANK_HEADED_WORD})(?P<destination>\s+to\s+{_RANK_PERSON_NAME}) was a separate duty"
     rf"(?: assigned to {_RANK_DECLARED_PERSON})?\.\Z")
+_RANK_SPATIAL_DATIVE = _compile_headed_dative(
+    rf"(?:{_RANK_RELIEF_QUALIFIER.pattern}|{_get_located_artwork_pattern(_RANK_HEADED_WORD)})", capture_recipients=True)
 _RANK_DATIVE_BY_POLICY = {
     "directional": _RANK_FRONTED_DATIVE,
     "headed_dative": _RANK_HEADED_DATIVE,
@@ -581,8 +592,8 @@ _RANK_DATIVE_BY_POLICY = {
     "sculptural_relief": _RANK_COMPOUND_DATIVE,
     "relief_complement": _RANK_RELIEF_DATIVE,
     "attached_artwork": _RANK_RELIEF_DATIVE,
-    "spatial_recipient": _compile_headed_dative(
-        rf"(?:{_RANK_RELIEF_QUALIFIER.pattern}|{_get_located_artwork_pattern(_RANK_HEADED_WORD)})", capture_recipients=True),
+    "spatial_recipient": _RANK_SPATIAL_DATIVE,
+    "role_clause": _RANK_SPATIAL_DATIVE,
 }
 _RANK_RELIEF_MATERIAL = frozenset(
     "alabaster basalt brass bronze ceramic clay copper gold granite gypsum iron ivory jade limestone marble pewter plaster "
@@ -697,7 +708,7 @@ def _get_declared_rank_recipient(text, clause_start, participle, noun):
 
 
 def _has_fronted_rank_recipient(fronted, policy, text, clause_start, participle, noun):
-    if policy != "spatial_recipient":
+    if policy not in ("spatial_recipient", "role_clause"):
         return all(_is_supported_rank_qualifier(q, policy) for q in fronted.groups() if q)
     first, first_qualifier, coordinator, second, second_qualifier = fronted.groups()
     for person, qualifier in ((first, first_qualifier), (second, second_qualifier)):
@@ -723,13 +734,12 @@ def _has_fronted_rank_recipient(fronted, policy, text, clause_start, participle,
     return True
 
 
-def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start):
+def _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start, participle):
     """Which postposed nominal, if any, could complete the left-hand award?"""
     if (policy not in ("recipient", "goal", *_ATTACHMENT_POLICIES) or not conferral or not conferral["transfer"]
             or conferral["recipient"] or _RANK_SPECIFIED_OBJECT.match(text, end)
             or _RANK_PASSIVE.search(text, clause_start, conferral.start())):
         return None
-    participle = text[max(0, end - 64):end].split()[-1].casefold()
     role = _RANK_ROLE_PARTICIPLE.fullmatch(participle)
     if policy in _ATTACHMENT_POLICIES:
         prefix = text[clause_start:conferral.start()]
@@ -782,13 +792,32 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
     phrase_adjunct = _RANK_PHRASE_ADJUNCT if use_phrase_grammar else _RANK_CLAUSE_ADJUNCT
     verb_object = _RANK_VERB_OBJECT if use_phrase_grammar else _RANK_COORDINATE_OBJECT
     noun = member.match(text, end)
-    if not noun:
+    participle = text[max(0, end - 64):end].split()[-1].casefold()
+    complement = None
+    bare_role = (policy == "role_clause" and (participle in _RANK_OBLIQUE_ROLE or participle == "surviving"))
+    if bare_role:
+        # A manner adjunct, an explicit role complement, or a state after
+        # "remain" can ground the progressive without a direct object.
+        complement = _RANK_MANNER.match(text, end) or _RANK_AS_ROLE.match(text, end)
+        if not complement and not noun and participle == "remaining":
+            complement = _RANK_PREDICATIVE_STATE.match(text, end)
+    if complement:
+        noun = complement
+        recipient = None
+    elif noun:
+        # Evaluate the possible object independently of any award witness.
+        # A bare human role cannot be the object of "presiding" or "remaining".
+        # Even a transitive reading of "surviving rivals" cannot take a recipient.
+        bare_role = bare_role and not _RANK_SPECIFIED_OBJECT.match(text, end)
+        if bare_role and participle in _RANK_OBLIQUE_ROLE:
+            head = noun[0].split()[-1]
+            if re.fullmatch(_RANK_PERSON_HEAD, head) or get_canonical_noun_head(head, HUMAN_ROLE_NOUNS):
+                return False
+        recipient = _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start, participle)
+        if bare_role and recipient is None:
+            recipient = _RANK_TO_PERSON
+    else:
         return False
-    # In an active transfer without a recipient, a following "to" phrase
-    # can complete the award. This reading requires a possessed nominal
-    # ("He’s visiting aides"). An overt object ("He’s visiting both aides")
-    # or a second progressive predicate supports the separate sentence.
-    recipient = _get_rank_recipient_pattern(text, end, noun, policy, conferral, clause_start)
     if policy in _ATTACHMENT_POLICIES and use_phrase_grammar:
         phrase_adjunct = _RANK_ATTACHED_ADJUNCT
     has_transfer_recipient = False
@@ -928,7 +957,7 @@ def _is_terminal_acronym(text, dot_index, end):
 RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="spatial_recipient"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="role_clause"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 
