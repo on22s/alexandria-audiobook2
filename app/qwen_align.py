@@ -614,6 +614,7 @@ _RANK_DATIVE_BY_POLICY = {
     "spatial_recipient": _RANK_SPATIAL_DATIVE,
     "role_clause": _RANK_SPATIAL_DATIVE,
     "placement": _RANK_SPATIAL_DATIVE,
+    "complete_placement": _RANK_SPATIAL_DATIVE,
 }
 _RANK_RELIEF_MATERIAL = frozenset(
     "alabaster basalt brass bronze ceramic clay copper gold granite gypsum iron ivory jade limestone marble pewter plaster "
@@ -728,7 +729,7 @@ def _get_declared_rank_recipient(text, clause_start, participle, noun):
 
 
 def _has_fronted_rank_recipient(fronted, policy, text, clause_start, participle, noun):
-    if policy not in ("spatial_recipient", "role_clause", "placement"):
+    if policy not in ("spatial_recipient", "role_clause", "placement", "complete_placement"):
         return all(_is_supported_rank_qualifier(q, policy) for q in fronted.groups() if q)
     first, first_qualifier, coordinator, second, second_qualifier = fronted.groups()
     for person, qualifier in ((first, first_qualifier), (second, second_qualifier)):
@@ -812,12 +813,12 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
     phrase_adjunct = _RANK_PHRASE_ADJUNCT if use_phrase_grammar else _RANK_CLAUSE_ADJUNCT
     verb_object = _RANK_VERB_OBJECT if use_phrase_grammar else _RANK_COORDINATE_OBJECT
     participle = text[max(0, end - 64):end].split()[-1].casefold()
-    seating = policy == "placement" and participle == "sitting"
+    seating = policy in ("placement", "complete_placement") and participle == "sitting"
     particle = _RANK_SEATING_PARTICLE.match(text, end) if seating else None
     noun = member.match(text, particle.end() if particle else end)
     needs_placement = False
     complement = None
-    bare_role = (policy in ("role_clause", "placement")
+    bare_role = (policy in ("role_clause", "placement", "complete_placement")
                  and (participle in _RANK_OBLIQUE_ROLE or participle == "surviving"))
     if bare_role:
         # A manner adjunct, an explicit role complement, or a state after
@@ -852,7 +853,15 @@ def _has_grounded_rank_progressive(text, end, rank_start, policy):
         # Check placement at the object boundary. A place inside a later
         # purpose adjunct ("for the briefing on the benches") belongs to it.
         if seating:
-            placement = _RANK_SEATING_PARTICLE.match(text, end) or _RANK_SEATING_PLACEMENT.match(text, end)
+            placement = _RANK_SEATING_PARTICLE.match(text, end)
+            if not placement:
+                placement = _RANK_SEATING_PLACEMENT.match(text, end)
+                if placement and policy == "complete_placement" and not needs_placement:
+                    # An established object can take a full adjunct such as
+                    # "at the table settings". Let the adjunct parser own it.
+                    adjunct = phrase_adjunct.match(text, end)
+                    if adjunct and adjunct.end() > placement.end():
+                        placement = None
             if placement:
                 needs_placement = False
                 end = placement.end()
@@ -1003,7 +1012,7 @@ def _is_terminal_acronym(text, dot_index, end):
 RANK_NAME_POLICIES = ("rank_name", "progressive", "grounded", "conferred", "recipient", "goal", *_ATTACHMENT_POLICIES)
 
 
-def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="placement"):
+def is_rank_name_join(text, dot_index, ranks, rank_boundary_policy="complete_placement"):
     return _is_abbreviation(text, dot_index, ranks, rank_boundary_policy)
 
 
