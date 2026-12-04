@@ -1315,6 +1315,7 @@
   , "test_auto_quote_roles": [
     "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_admitted_worker_and_pasted_recovery"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_display_and_speech_tags_are_scoped_to_their_own_quotation"
+    , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_event_prefix_keeps_or_drops_a_clipped_sentence_whole"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_later_pass_estimates_count_tagged_turns_after_a_model_split"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_literal_presets_and_resolved_shortcuts"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_mixed_completed_chunks_retain_their_source_and_roles"
@@ -1324,6 +1325,7 @@
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_reporting_clauses_across_cuts_constrain_the_gate_and_saved_prefix"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_saved_grounded_quote_policies_keep_the_issuing_gate"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_sealed_predecessor_keeps_its_resolved_rows"
+    , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_silence_clears_an_emitter_only_when_asserted_for_the_same_time"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_source_roles_and_conventions"
   ]
   , "test_automatic_take_generation": [

@@ -64,7 +64,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
                           ATTACHED_AUTO_QUOTE_ROLES, GOVERNING_AUTO_QUOTE_ROLES,
                           CLAUSE_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES, BOUND_AUTO_QUOTE_ROLES,
-                          READER_EVENT_AUTO_QUOTE_ROLES, ADJACENT_AUTO_QUOTE_ROLES, REFERENCE_AUTO_QUOTE_ROLES, SCOPED_AUTO_QUOTE_ROLES, CONTEXT_AUTO_QUOTE_ROLES, DEVICE_AUTO_QUOTE_ROLES, UTTERANCE_AUTO_QUOTE_ROLES,
+                          READER_EVENT_AUTO_QUOTE_ROLES, ADJACENT_AUTO_QUOTE_ROLES, REFERENCE_AUTO_QUOTE_ROLES, SCOPED_AUTO_QUOTE_ROLES, CONTEXT_AUTO_QUOTE_ROLES, DEVICE_AUTO_QUOTE_ROLES, EVENT_AUTO_QUOTE_ROLES, UTTERANCE_AUTO_QUOTE_ROLES,
                           is_attached_auto_quote_policy,
                           validate_segment_quality, validate_attribution,
                           get_attribution_tag_evidence,
@@ -2229,7 +2229,8 @@ SCOPED_QUOTE_CUT_PLAN = 'scoped_reference_quote_roles_bounded_splits'
 CONTEXT_QUOTE_CUT_PLAN = 'context_reference_quote_roles_bounded_splits'
 UTTERANCE_QUOTE_CUT_PLAN = 'utterance_source_quote_roles_bounded_splits'
 DEVICE_QUOTE_CUT_PLAN = 'grounded_device_quote_roles_bounded_splits'
-AUTO_QUOTE_CUT_PLAN = 'device_event_quote_roles_bounded_splits'
+EVENT_QUOTE_CUT_PLAN = 'device_event_quote_roles_bounded_splits'
+AUTO_QUOTE_CUT_PLAN = 'event_time_quote_roles_bounded_splits'
 # Native CLI without cut relocation still needs a durable segmentation policy.
 GROUNDED_NATIVE_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
 ATTACHED_NATIVE_QUOTE_PLAN = 'attached_quote_roles_original_cuts'
@@ -2244,13 +2245,15 @@ SCOPED_NATIVE_QUOTE_PLAN = 'scoped_reference_quote_roles_original_cuts'
 CONTEXT_NATIVE_QUOTE_PLAN = 'context_reference_quote_roles_original_cuts'
 UTTERANCE_NATIVE_QUOTE_PLAN = 'utterance_source_quote_roles_original_cuts'
 DEVICE_NATIVE_QUOTE_PLAN = 'grounded_device_quote_roles_original_cuts'
-NATIVE_AUTO_QUOTE_PLAN = 'device_event_quote_roles_original_cuts'
+EVENT_NATIVE_QUOTE_PLAN = 'device_event_quote_roles_original_cuts'
+NATIVE_AUTO_QUOTE_PLAN = 'event_time_quote_roles_original_cuts'
 NATIVE_QUOTE_PLANS = (GROUNDED_NATIVE_QUOTE_PLAN, ATTACHED_NATIVE_QUOTE_PLAN,
                       GOVERNING_NATIVE_QUOTE_PLAN, CLAUSE_NATIVE_QUOTE_PLAN,
                       READING_NATIVE_QUOTE_PLAN, BOUND_NATIVE_QUOTE_PLAN,
-                      READER_EVENT_NATIVE_QUOTE_PLAN, ADJACENT_NATIVE_QUOTE_PLAN, REFERENCE_NATIVE_QUOTE_PLAN, SCOPED_NATIVE_QUOTE_PLAN, CONTEXT_NATIVE_QUOTE_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN, DEVICE_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+                      READER_EVENT_NATIVE_QUOTE_PLAN, ADJACENT_NATIVE_QUOTE_PLAN, REFERENCE_NATIVE_QUOTE_PLAN, SCOPED_NATIVE_QUOTE_PLAN, CONTEXT_NATIVE_QUOTE_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN, DEVICE_NATIVE_QUOTE_PLAN, EVENT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 _RANK_BOUNDARY_POLICIES = {
     DEVICE_QUOTE_CUT_PLAN: 'event_phrase',
+    EVENT_QUOTE_CUT_PLAN: 'event_phrase',
     UTTERANCE_QUOTE_CUT_PLAN: 'event_phrase',
     AUTO_QUOTE_CUT_PLAN: 'event_phrase',
     CONTEXT_QUOTE_CUT_PLAN: 'event_phrase',
@@ -2352,6 +2355,8 @@ def get_auto_quote_policy(plan):
         return CONTEXT_AUTO_QUOTE_ROLES
     if plan in (DEVICE_QUOTE_CUT_PLAN, DEVICE_NATIVE_QUOTE_PLAN):
         return DEVICE_AUTO_QUOTE_ROLES
+    if plan in (EVENT_QUOTE_CUT_PLAN, EVENT_NATIVE_QUOTE_PLAN):
+        return EVENT_AUTO_QUOTE_ROLES
     if plan in (UTTERANCE_QUOTE_CUT_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN):
         return UTTERANCE_AUTO_QUOTE_ROLES
     return plan is True or plan in (AUTO_QUOTE_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)

@@ -344,6 +344,78 @@ class AutoQuoteRoleTests(unittest.TestCase):
                 self.assertEqual(not issued_speech, worker.validate_segment_for_params(
                     source, [narrator(source)], params)["passed"])
 
+    def test_silence_clears_an_emitter_only_when_asserted_for_the_same_time(self):
+        card = "Only four words appeared on the only card. The attendants read:"
+        body = "Shut the east gate!"
+        heard = "Those distinct words were audible in the gallery today."
+        radio = "The brass radio repeated a separate warning today. "
+        past = "Yesterday the brass radio repeated a separate warning. "
+        filler = ("Fog lifted.", "Dust fell.", "A tile lay flat.", "The floor looked gritty.",
+                  "A light flickered overhead.", "Drizzle streaked the glass.", "A loose shutter hung askew.",
+                  "The latch had a faint scratch.", "Rust streaked the railing.", "The varnish had cracked.",
+                  "A nail protruded from the ledge.", "A mat curled at one corner.", "The sill was damp.",
+                  "Paint flaked under the eaves.", "A cobweb sagged near the hinge.", "Sand coated the step.",
+                  "The wallpaper had faded.", "A loose flap rustled in the draft.", "A pane looked cloudy.",
+                  "The marble was pale.", "Some mortar crumbled.", "The bare bulb hung low.",
+                  "Black soot settled on the grate.", "The bent bracket had a sharp edge.",
+                  "A bead of water rolled down the jamb.", "The gutter sagged under its own weight.")
+
+        def spaced(event, distance):
+            # The event starts ``distance`` characters before the quotation.
+            fills = {0: ""}
+            for sentence in filler:
+                fills.update({size + len(sentence) + 1: prior + sentence + " "
+                              for size, prior in list(fills.items())})
+            return event + fills[distance - len(event) - len(card) - 1] + card
+
+        both, speech = {"NARRATOR", "SPOKEN"}, {"SPOKEN"}
+        # (lead, current Auto, device_event markers issued by round 16)
+        cases = (
+            (radio + "No radio was audible yesterday. " + card, both, speech),
+            (radio + "The same radio stayed muted yesterday. " + card, both, speech),
+            (radio + "Yesterday no radio was audible. " + card, both, speech),
+            (radio + "The log denied that no radio was audible during the reading. " + card, both, speech),
+            (radio + "No radio was audible during the reading, the log denied. " + card, both, speech),
+            (radio + "The log denied that the brass radio stayed muted during the reading. " + card, both, speech),
+            (radio + "No radio was audible during the reading. " + card, speech, speech),
+            (radio + "During the reading no radio was audible. " + card, speech, speech),
+            (radio + "The log confirmed that no radio was audible during the reading. " + card, speech, speech),
+            (radio + "The same radio stayed muted during the reading today. " + card, speech, speech),
+            (spaced(past, 480), speech, speech),
+            (spaced(past, 485), speech, both),
+            (spaced(past, 500), speech, both),
+            (spaced(radio, 500), both, speech),
+        )
+        quoted = f"“{body}”"
+        for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,
+                     worker.EVENT_QUOTE_CUT_PLAN, worker.EVENT_NATIVE_QUOTE_PLAN):
+            self.assertEqual(plan, worker.get_source_cut_plan(worker.get_saved_plan_fields(plan)))
+            policy = worker.get_auto_quote_policy(plan)
+            params = LLMGenParams(segmentation="auto", auto_quote_roles=policy)
+            for lead, current, issued in cases:
+                expected = current if plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN) else issued
+                # One chunk, then the same text across a cut before the quotation.
+                for chunks, index in (([f"{lead} {quoted} {heard}"], 0), ([lead, f"{quoted} {heard}"], 1)):
+                    analysis = list(worker.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy))[index]
+                    source = chunks[index]
+                    voiced = ([narrator(lead)] if index == 0 else []) + [spoken(body), narrator(heard)]
+                    with self.subTest(plan=plan, lead=lead[:70], length=len(lead) + 1, chunks=len(chunks)):
+                        self.assertEqual("SPOKEN" in expected, worker.validate_segment_for_params(
+                            source, voiced, params, analysis)["passed"])
+                        self.assertEqual("NARRATOR" in expected, worker.validate_segment_for_params(
+                            source, [narrator(source)], params, analysis)["passed"])
+
+    def test_event_prefix_keeps_or_drops_a_clipped_sentence_whole(self):
+        from pass_quality import _get_auto_event_prefix
+        text = "Yesterday Mr. Vale tested the radio. " + "Fog lifted. " * 3
+        # Within reach: start at the clipped sentence, not after a title abbreviation.
+        self.assertEqual(text, _get_auto_event_prefix(text, len(text) - 12, 20))
+        # Beyond reach: the partial sentence is dropped rather than read as current.
+        self.assertEqual("Fog lifted. " * 3, _get_auto_event_prefix(text, len(text) - 12, 5))
+        self.assertEqual(text, _get_auto_event_prefix(text, len(text), 0))
+        # One unbroken sentence has no whole sentence to keep.
+        self.assertEqual("words", _get_auto_event_prefix("many words", 5, 0))
+
     def test_reporting_clauses_across_cuts_constrain_the_gate_and_saved_prefix(self):
         params = LLMGenParams(segmentation="auto")
         for chunks, index, correct in (
