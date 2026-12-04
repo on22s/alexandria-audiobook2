@@ -1110,7 +1110,7 @@ _NONSPOKEN_TAGS = frozenset({'script', 'style'})
 
 
 def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
-                     omit_processing_instructions=False,
+                     omit_processing_instructions=False, empty_cdata=False,
                      doctype_hazard=None, on_element=None):
     """Cut ignored and hidden subtrees out of a well-formed XML document.
 
@@ -1126,6 +1126,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     * ``omit_hidden`` - omit subtrees whose element matches
       :func:`is_hidden_xml_element`.
     * ``omit_processing_instructions`` - extraction drops non-spoken PIs.
+    * ``empty_cdata`` - empty actual CDATA sections when projecting retained
+      XHTML into the character coordinates used by the HTML text extractor.
     * ``doctype_hazard(name, system_id, public_id, has_internal_subset)`` -
       when it returns True, extraction discards the whole non-spoken prolog
       at the root element, because Expat does not report the DOCTYPE's
@@ -1209,6 +1211,20 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         candidate.extend(view[cursor:start])
         cursor = end + 2
         omitted = True
+
+    def start_cdata():
+        if not ignored_depth:
+            # Keep the delimiters: joining the surrounding character data
+            # could manufacture a forbidden literal "]]>" in valid XML.
+            candidate.extend(view[cursor:parser.CurrentByteIndex + len(b'<![CDATA[')])
+            parser.CharacterDataHandler = None
+
+    def end_cdata():
+        nonlocal cursor, omitted
+        if not ignored_depth:
+            cursor = parser.CurrentByteIndex
+            parser.CharacterDataHandler = character_data
+            omitted = True
 
     def start_element(name, attrs):
         nonlocal cursor, ignored_depth, ignored_self_closing, in_hidden
@@ -1317,6 +1333,9 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     parser.StartElementHandler = start_element
     parser.EndElementHandler = end_element
     parser.CharacterDataHandler = character_data
+    if empty_cdata:
+        parser.StartCdataSectionHandler = start_cdata
+        parser.EndCdataSectionHandler = end_cdata
     parser.StartDoctypeDeclHandler = start_doctype
     parser.ProcessingInstructionHandler = processing_instruction
     try:
@@ -1339,6 +1358,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         parser.EndElementHandler = None
         parser.CharacterDataHandler = None
         parser.StartDoctypeDeclHandler = None
+        parser.StartCdataSectionHandler = None
+        parser.EndCdataSectionHandler = None
         parser.ProcessingInstructionHandler = None
         parser.DefaultHandler = None
     if not omitted:
