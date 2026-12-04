@@ -1452,6 +1452,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # The gate can still vouch for the opening speech of each unverified
         # line (#2329 finding 5); the rest of the line is unchecked.
         result["unverified_dash_prefixes"] = _dash_prefixes(text)
+    if (not initial_depth and not depth and not repairs and not unverified_dash
+            and not result.get("uncertain_single_quoted_speech") and not nested_single
+            and (_all_single_spans or any(r["type"] == "SPOKEN" for r in regions))):
+        auto_spans = _get_auto_quote_spans(text, _all_single_spans)
+        if auto_spans:
+            result["auto_quote_spans"] = auto_spans
     return result
 
 
@@ -1538,6 +1544,121 @@ def classify_lexical_quote_regions(source_text, quote_analysis, *, title_context
                 break
         regions.append(updated)
     return {**quote_analysis, "regions": regions}
+
+
+# Auto only needs an alternative to its punctuation split when an outer mark
+# can belong to narration, or another convention occurs in the narration.
+# Keep the original offsets: two occurrences of a word can have different roles.
+_AUTO_ARTICLE = re.compile(r"\b(?:the|an?|this|that|these|those)\s+$", re.I)
+_AUTO_LABEL_RELATION = re.compile(r"\b(?:marked|labelled|labeled|(?:the|a|an) (?:label|inscription|motto))\s+$", re.I)
+_AUTO_WRITTEN_SUFFIX = re.compile(
+    r"^\s+(?:was|is|had been)\s+(?:printed|painted|engraved|inscribed|written)\b", re.I)
+_AUTO_REFERENCE_LEAD = re.compile(r"\b(?:about|under|beside|beneath|on)\s+$", re.I)
+_AUTO_WORDS = re.compile(r"\w+(?:['’-]\w+)*|[^\w\s]")
+
+
+def _get_auto_quote_spans(text, single_spans):
+    paired = _paired_quote_intervals(text, 0, len(text))
+    if paired is None:
+        return []
+    # Work on outer siblings only. The single-quote scanner also sees inner
+    # quotes in double-quoted dialogue, and conversely a single can nest a pair.
+    intervals = sorted(paired + [(a, b) for a, _, _, b in single_spans])
+    outer = []
+    for start, end in intervals:
+        if outer and start <= outer[-1][1]:
+            if end > outer[-1][1]:
+                return []  # crossing, unverified boundaries
+            continue
+        outer.append((start, end))
+    result = []
+    changed = False
+    for i, (start, end) in enumerate(outer):
+        prefix = text[max(outer[i - 1][1] + 1 if i else 0, start - 120):start]
+        suffix = text[end + 1:min(outer[i + 1][0] if i + 1 < len(outer) else len(text), end + 121)]
+        body = text[start + 1:end]
+        single = text[start] in _SINGLE_QUOTE_OPEN_CLOSE
+        role = "NARRATOR" if single else "SPOKEN"
+        marked = _PRINTED_LABEL.search(prefix.rstrip().removesuffix(","))
+        # A tag introducing the next quotation does not also settle this one.
+        following_tag = _AUTO_SPEECH_TAIL.match(suffix)
+        introduces_next = i + 1 < len(outer) and _AUTO_REPORTED_LEAD.fullmatch(suffix.strip())
+        tagged = _AUTO_SPEECH_LEAD.search(prefix) or (following_tag and not introduces_next)
+        if marked:
+            role = "NARRATOR"
+        elif tagged or _AUTO_REPORTED_LEAD.search(prefix) or _DIALOGUE_QUOTE_PREFIX.search(prefix):
+            role = "SPOKEN"
+        elif (_AUTO_LABEL_RELATION.search(prefix) or _AUTO_WRITTEN_SUFFIX.match(suffix)
+              or _get_quote_role(prefix, body, suffix)
+              or (_AUTO_ARTICLE.search(prefix) and re.match(r"[ \t]+[a-z]", suffix)
+                  and not _QUOTED_CLAUSE_END.search(body))):
+            role = "NARRATOR"
+        elif ((_AUTO_ARTICLE.search(prefix) or _AUTO_REFERENCE_LEAD.search(prefix))
+              and not _QUOTED_CLAUSE_END.search(body)):
+            role = None
+        elif single and (_QUOTED_CLAUSE_END.search(body)
+                         or (not prefix.strip() or prefix.rstrip()[-1] in _SENTENCE_END)
+                         and (not suffix.strip() or suffix.lstrip()[0].isupper())):
+            role = None  # model chooses for this complete quotation only
+        changed |= role != ("NARRATOR" if single else "SPOKEN")
+        result.append((start, end, role))
+    return result if changed else []
+
+
+def _get_auto_quote_rows_end(source, entries, spans, first):
+    """Consume complete rows covering the source in order and return their end index."""
+    def output_words():
+        for i in range(first, len(entries)):
+            row = entries[i]
+            if (not isinstance(row, dict) or not isinstance(row.get("text"), str)
+                    or not row["text"].strip() or row.get("source_label")
+                    or row.get("type") not in ("SPOKEN", "NARRATOR")):
+                yield "", None, i, False
+                return
+            text = row["text"]
+            for match in _AUTO_WORDS.finditer(text):
+                space = match.start() > 0 and text[match.start() - 1].isspace()
+                yield match.group(), row["type"], i, space
+
+    output = output_words()
+    current = next(output, None)
+    previous_row = None
+    previous_end = 0
+
+    def consume(start, end, role):
+        nonlocal current, previous_row, previous_end
+        for match in _AUTO_WORDS.finditer(source, start, end):
+            if current is None or current[:2] != (match.group(), role):
+                return False
+            if current[2] == previous_row:
+                has_space = any(c.isspace() for c in source[previous_end:match.start()])
+                if current[3] != has_space:
+                    return False
+            previous_row = current[2]
+            previous_end = match.end()
+            current = next(output, None)
+        return True
+
+    pos = 0
+    for start, end, role in spans:
+        if not consume(pos, start, "NARRATOR") or current is None:
+            return None
+        role = role or current[1]
+        if role == "SPOKEN" and previous_row == current[2]:
+            return None
+        keep_marks = role == "NARRATOR" and current[:2] == (source[start], role)
+        if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role):
+            return None
+        pos = end + 1
+    if (not consume(pos, len(source), "NARRATOR") or previous_row is None
+            or (current and current[2] == previous_row)):
+        return None
+    return previous_row + 1
+
+
+def matches_auto_quote_roles(source, entries, spans):
+    """Allow paired delimiters on mentions and one model-selected role per unresolved span."""
+    return isinstance(entries, list) and _get_auto_quote_rows_end(source, entries, spans, 0) == len(entries)
 
 
 def _split_quote_regions(source_text):
@@ -2613,10 +2734,52 @@ def get_checkpoint_source_words(text):
     return re.sub(r'["\u201c\u201d]', '', text).split()
 
 
-def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done):
+def _get_ordinary_checkpoint_end(rows, cursor, source):
+    """Locate the existing exact-word boundary before a role-checked chunk."""
+    for variant in (source, re.sub(r'["”](?=[.,!?;:])', ' ', source)):
+        target = get_checkpoint_source_words(variant)
+        consumed = 0
+        for pos in range(cursor, len(rows)):
+            if not isinstance(rows[pos], dict) or not isinstance(rows[pos].get("text"), str):
+                return None
+            words = get_checkpoint_source_words(rows[pos]["text"])
+            if words != target[consumed:consumed + len(words)]:
+                break
+            consumed += len(words)
+            if consumed == len(target):
+                return pos + 1
+    return None
+
+
+def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False):
     """A valid saved prefix covers exactly the committed chunks, no more."""
     if not isinstance(segmented, list) or type(chunks_done) is not int:
         return False
+    if auto_quote_roles:
+        depth = 0
+        cursor = 0
+        ordinary_start = 0
+        for index, chunk in enumerate(admitted_chunks[:chunks_done]):
+            analysis = analyze_outer_quote_regions(chunk, initial_depth=depth,
+                                                  allow_open_end=index + 1 < len(admitted_chunks))
+            depth = analysis["final_depth"]
+            spans = analysis.get("auto_quote_spans")
+            if not spans:
+                continue
+            # Historical rows before this chunk retain their original comparison.
+            if ordinary_start < index:
+                cursor = _get_ordinary_checkpoint_end(
+                    segmented, cursor, " ".join(admitted_chunks[ordinary_start:index]))
+                if cursor is None:
+                    return False
+            cursor = _get_auto_quote_rows_end(chunk, segmented, spans, cursor)
+            if cursor is None:
+                return False
+            ordinary_start = index + 1
+        if ordinary_start:
+            segmented = segmented[cursor:]
+            admitted_chunks = admitted_chunks[ordinary_start:chunks_done]
+            chunks_done = len(admitted_chunks)
     saved = get_checkpoint_source_words(' '.join(row.get('text', '') for row in segmented
                                    if isinstance(row, dict)))
     source = ' '.join(admitted_chunks[:chunks_done])
@@ -2643,7 +2806,7 @@ def get_checkpoint_segment_cut(records, chunks_done, stage, *, failed_quote_cont
 
 def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                              quoted_must_be_spoken=True,
-                             unquoted_must_be_narrator=True, source_cut=None):
+                             unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False):
     """Fidelity gate for pass 1 output [{type, text}]. Same recall/trigram math
     as the single-pass gate, but validates the segment shape (type in
     {NARRATOR, SPOKEN}) rather than speaker/instruct."""
@@ -2701,10 +2864,24 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         findings.append({"code": "missing_source_run",
                          "value": sum(span["token_count"] for span in missing_runs),
                          "message": "A run of source words is absent from the response."})
-    quote_findings, quote_gate = _quote_region_findings(
-        source_text, entries, quote_analysis,
-        quoted_must_be_spoken=quoted_must_be_spoken,
-        unquoted_must_be_narrator=unquoted_must_be_narrator)
+    if auto_quote_roles and quoted_must_be_spoken and unquoted_must_be_narrator:
+        spans = (quote_analysis or analyze_outer_quote_regions(source_text)).get("auto_quote_spans")
+    else:
+        spans = None
+    if spans:
+        quote_gate = "ran"
+        quote_findings = [] if matches_auto_quote_roles(source_text, entries, spans) else [{
+            "code": "quote_region_misclassified", "entry_number": 1,
+            "message": "Preserve the source text and order, keeping spoken quotations separate from narration."}]
+        if not quote_findings:
+            # Exact positional matching established the roles of all source
+            # occurrences, including repeated terms and model-resolved spans.
+            quote_analysis = {**(quote_analysis or {}), "regions": entries}
+    else:
+        quote_findings, quote_gate = _quote_region_findings(
+            source_text, entries, quote_analysis,
+            quoted_must_be_spoken=quoted_must_be_spoken,
+            unquoted_must_be_narrator=unquoted_must_be_narrator)
     findings.extend(quote_findings)
     if source_cut is not None:
         findings.append(source_cut)
@@ -3198,6 +3375,17 @@ _SOURCE_TAG_VERBS = (
     r"demanded|demands|explained|explains|faltered|falters|"
     r"stammered|stammers|responded|responds|urged|urges|pleaded|pleads|begged|begs)"
 )
+# The subject and reporting verb must belong to this quotation; a tag in a
+# preceding sentence or beside a neighbouring quote cannot lend its role.
+_AUTO_SPEECH_VERB = rf"(?:{_REPORTING_VERBS}|yelled|yells|muttered|stammered|retorted|rejoined)"
+_AUTO_SPEECH_LEAD = re.compile(
+    rf"\b{_REPORTING_SUBJECT}\s+(?i:{_AUTO_SPEECH_VERB})\b\s*[,:]?\s*$")
+_AUTO_REPORTING_VERB = rf"(?:{_SOURCE_TAG_VERBS}|yelled|yells)"
+_AUTO_REPORTED_LEAD = re.compile(
+    rf"\b{_REPORTING_SUBJECT}\s+(?i:{_AUTO_REPORTING_VERB})\s*[,:]\s*$")
+_AUTO_SPEECH_TAIL = re.compile(
+    rf"^\s*[,;:]?\s*(?:{_REPORTING_SUBJECT}\s+(?i:{_AUTO_REPORTING_VERB})"
+    rf"|(?i:{_AUTO_REPORTING_VERB})\s+{_REPORTING_SUBJECT})(?=\s*[,.;:!?]|\s*$)")
 _SOURCE_SPEECH_TAG = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"
     rf"(?P<before>{_TAG_NAME})(?:[ \t]+(?P<adv_before>{_TAG_ADVERB}))?[ \t]+"

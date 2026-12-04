@@ -81,6 +81,7 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_receipt_checkpoint_fingerprint,
                                   get_named_from_answer,
                                   get_source_cut_plan, get_interrupted_checkpoint_cut,
+                                  iter_chunk_quote_analyses, uses_auto_quote_plan,
                                   is_verified_split_plan, get_segment_chunk_digests,
                                   get_segment_chunk_records,
                                   get_output_source_cut_plan, get_prepared_generation_text,
@@ -3819,7 +3820,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                     if saved_manifest is not None and provenance == 'pending':
                         prior_admission_manifest = Path(manifest_path).read_bytes()
                     if isinstance(saved_checkpoint.get('failed'), dict):
-                        _, _, _, _, source_cut = ensure_recovery_identity_pair(
+                        _, _, _, _, source_cut, _ = ensure_recovery_identity_pair(
                             saved_checkpoint, saved_manifest, current_state, allow_retry_only=True)
                         if source_cut is not None:
                             _refuse_source_cut()
@@ -3856,7 +3857,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                 upgrade_legacy = saved_receipt is None and _can_upgrade_failed_legacy(
                     saved_checkpoint, saved_manifest, current_state)
                 if upgrade_legacy:
-                    _, _, _, _, source_cut = ensure_recovery_identity_pair(
+                    _, _, _, _, source_cut, _ = ensure_recovery_identity_pair(
                         saved_checkpoint, saved_manifest, current_state)
                     if source_cut is not None:
                         _refuse_source_cut()
@@ -4252,7 +4253,7 @@ def _read_failure_admission(manifest, *, locked=False, allow_retry_only=False):
         _get_recovery_provenance(checkpoint, manifest, state, receipt)
         return None
     _ensure_failed_unit_shape(checkpoint)
-    _, _, retry_only, _, source_cut = ensure_recovery_identity_pair(
+    _, _, retry_only, _, source_cut, _ = ensure_recovery_identity_pair(
         checkpoint, manifest, state, allow_retry_only=allow_retry_only)
     return checkpoint, retry_only, source_cut
 
@@ -4308,9 +4309,10 @@ def build_recovery_detail(checkpoint):
     else:
         sys_prompt, usr_template = load_segment_prompts()
         gate_params = LLMGenParams(
+            segmentation="auto" if failed.get("auto_quote_roles") else "llm",
             quoted_must_be_spoken=failed.get("quoted_must_be_spoken", True),
             unquoted_must_be_narrator=failed.get("unquoted_must_be_narrator", True))
-        sys_prompt = apply_segment_gate_controls(sys_prompt, gate_params)
+        sys_prompt = apply_segment_gate_controls(sys_prompt, gate_params, chunk=failed["source"])
         user_prompt = usr_template.format(chunk=failed["source"])
         unit = {"failed_chunk": failed.get("chunk"), "chunks_total": failed.get("chunks_total"),
                 "source": failed["source"]}
@@ -4418,6 +4420,12 @@ def _admitted_chunk_texts(prepared_text, spec=None):
     return [record['text'] for record in _get_admitted_chunk_records(prepared_text, spec)]
 
 
+def is_auto_role_spec(spec):
+    params = spec["params"]
+    return (uses_auto_quote_plan(get_source_cut_plan(spec)) and params.get("segmentation") == "auto"
+            and params["quoted_must_be_spoken"] and params["unquoted_must_be_narrator"])
+
+
 def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=False):
     chunks_done = checkpoint.get('chunks_done')
     if (get_segment_chunk_digests(admitted_records) != spec['chunk_digests']
@@ -4425,7 +4433,7 @@ def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=F
                 checkpoint.get('stage'), chunks_done, len(admitted_records))
             or not _completed_prefix_matches(
                 checkpoint.get('segmented'), [record['text'] for record in admitted_records],
-                chunks_done)):
+                chunks_done, auto_quote_roles=is_auto_role_spec(spec))):
         _refuse_recovery_evidence()
     params = spec['params']
     # Older workers could save the failed unit's quote controls without a
@@ -5064,7 +5072,7 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
                             and row.get('resolution') != 'pending')
                         for row, value in zip(chunks, resolutions)):
                     _refuse_recovery_identity()
-    return fingerprint, chunk_count, retry_only, admitted_records, source_cut
+    return fingerprint, chunk_count, retry_only, admitted_records, source_cut, spec
 
 
 def ensure_pass2_evidence_shape(frozen, entries):
@@ -5313,7 +5321,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
         if manifest is None:
             raise AppError(409, 'Recovery manifest changed; reload recovery.',
                            key='safety.generation.recovery_manifest_changed')
-        fingerprint, chunk_count, _, admitted_records, source_cut = ensure_recovery_identity_pair(
+        fingerprint, chunk_count, _, admitted_records, source_cut, spec = ensure_recovery_identity_pair(
             checkpoint, manifest, get_recovery_state())
         ensure_recovery_selection_unchanged(admission_selection)
         failed = checkpoint["failed"]
@@ -5373,8 +5381,15 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
         else:
             quoted = failed.get("quoted_must_be_spoken", True)
             unquoted = failed.get("unquoted_must_be_narrator", True)
+            analysis = None
+            if is_auto_role_spec(spec) and admitted_records:
+                chunk_analysis = next(item for number, item in enumerate(
+                    iter_chunk_quote_analyses(admitted_records), 1) if number == failed["chunk"])
+                if chunk_analysis.get("auto_quote_spans"):
+                    analysis = chunk_analysis
             report = validate_segment_quality(
                 failed["source"], entries, source_cut=source_cut,
+                quote_analysis=analysis, auto_quote_roles=analysis is not None,
                 quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted)
             # A dropped run of words (#1921) triggers retries during generation;
             # a pasted recovery reply with only that finding is accepted as before.

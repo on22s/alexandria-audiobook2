@@ -1086,6 +1086,7 @@ class LLMGenParams:
     # Experimental compact request instructions, separate from ordinary Pass 1.
     compact_system_prompt: str | None = None
     compact_user_prompt_template: str | None = None
+    auto_quote_roles: bool = True  # Derived from the issuing plan on replay.
 
 
 

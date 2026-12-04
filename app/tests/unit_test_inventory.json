@@ -1312,6 +1312,14 @@
     , "tests.test_auto_pause_on_api_exhaustion.ReaderMirrorsTheMarkerTests.test_marker_sets_paused_and_the_resume_line_clears_it"
     , "tests.test_auto_pause_on_api_exhaustion.ReaderMirrorsTheMarkerTests.test_ordinary_output_leaves_paused_alone"
   ]
+  , "test_auto_quote_roles": [
+    "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_admitted_worker_and_pasted_recovery"
+    , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_literal_presets_and_resolved_shortcuts"
+    , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_mixed_completed_chunks_retain_their_source_and_roles"
+    , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_only_the_ambiguous_quotation_can_take_either_role"
+    , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_sealed_predecessor_keeps_its_resolved_rows"
+    , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_source_roles_and_conventions"
+  ]
   , "test_automatic_take_generation": [
     "tests.test_automatic_take_generation.AutomaticTakeGenerationTests.test_cancel_keeps_selected_audio_and_verified_archive_holds"
     , "tests.test_automatic_take_generation.AutomaticTakeGenerationTests.test_success_archives_prior_bytes_in_all_owned_render_modes"

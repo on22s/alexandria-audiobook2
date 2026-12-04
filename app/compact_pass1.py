@@ -131,7 +131,7 @@ def get_compact_entries(rows, units, analyze):
     return {"entries": entries_from_labels(units, types, analyze), "unresolved": []}
 
 
-def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None):
+def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None, *, quote_analysis=None):
     """One compact attempt over a chunk the quote parser did not settle.
 
     Returns accepted [{type, text}] entries, or [] so the caller falls back to
@@ -164,5 +164,6 @@ def segment_chunk_compact(client, model_name, chunk, params, attempt_sink=None):
         client, model_name, sys_prompt, user_prompt, bounded,
         log_name="llm_responses.log", label="SEGMENT_COMPACT", max_retries=0,
         transform_entries=lambda rows: get_compact_entries(rows, units, analyze_outer_quote_regions),
-        validate_entries=lambda entries: TPG.validate_segment_for_params(chunk, entries, params),
+        validate_entries=lambda entries: TPG.validate_segment_for_params(
+            chunk, entries, params, quote_analysis=quote_analysis if TPG.uses_auto_quote_roles(params) else None),
         attempt_observer=observe) or []
