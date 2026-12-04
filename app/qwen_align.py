@@ -186,7 +186,10 @@ def split_sentences(text, *, accept_ambiguous_starts=False,
             index += 1
             continue
         end = index + 1
+        explicit_stop = False
         while end < length and text[end] in TERMINATORS:
+            if text[end] in "!?！？":
+                explicit_stop = True
             end += 1
         while end < length and text[end] in CLOSERS:
             end += 1
@@ -196,7 +199,7 @@ def split_sentences(text, *, accept_ambiguous_starts=False,
                 and not (accept_ambiguous_starts
                          and _is_confident_tts_sentence_start(
                              text, index, end,
-                             accept_terminal_abbreviations)):
+                             accept_terminal_abbreviations, explicit_stop)):
             index = end
             continue
         if end >= length or text[end].isspace() or char in "。！？":
@@ -1069,7 +1072,7 @@ def _get_sentence_starter(text, end):
 
 
 def _is_confident_tts_sentence_start(text, dot_index, end,
-                                     accept_terminal_abbreviations=True):
+                                     accept_terminal_abbreviations, explicit_stop):
     """True when an ambiguous abbreviation reliably ends a TTS sentence (#2465).
 
     The explicit words in ``_TTS_AMBIGUOUS_ABBREVIATIONS`` always qualify before
@@ -1089,24 +1092,38 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
     while start >= 0 and (text[start].isalnum() or text[start] in ".-"):
         start -= 1
     word = text[start + 1:dot_index].strip(".").casefold()
+    if word in _TTS_COMPANY_SUFFIXES and accept_terminal_abbreviations:
+        # split_sentences has consumed the whole stop and its closing quotes.
+        # The abbreviation explains the period, but cannot explain a question
+        # or exclamation mark in the same run.
+        if accept_terminal_abbreviations is True and explicit_stop:
+            return True
+        starter = _get_sentence_starter(text, end)
+        return starter is not None and _is_terminal_company_suffix(
+            text, start, starter, accept_terminal_abbreviations)
     if word not in _TTS_AMBIGUOUS_ABBREVIATIONS:
-        terminal = accept_terminal_abbreviations and (
-            (word in _TTS_COMPANY_SUFFIXES
-             and _is_terminal_company_suffix(text, start, end,
-                                             accept_terminal_abbreviations))
-            or (word in _TTS_TIME_ABBREVIATIONS
-                and _follows_clock_value(text, start)))
-        if not terminal:
+        if not (accept_terminal_abbreviations and word in _TTS_TIME_ABBREVIATIONS
+                and _follows_clock_value(text, start)):
             return False
     return _get_sentence_starter(text, end) is not None
 
 
-def _is_terminal_company_suffix(text, start, end, policy):
-    """True when a company suffix may end a TTS sentence (#2495, #2546).
+# For a proper or counted subject after "And", look for a predicate on both
+# sides. In "Vale Co. And May quietly accepted", the verb can belong to the
+# whole company name. In "they hired Vale Co.", the name already has a role.
+_COMPANY_FINITE = (rf"(?:{_RANK_FINITE_PAST}|(?:out|over|under|with)(?:{_RANK_IRREGULAR_PAST})\b"
+                   r"|(?:is|are|was|were)\b)")
+_COMPANY_AS_OBJECT = re.compile(
+    rf"\b{_COMPANY_FINITE}(?:\s+(?:at|by|for|from|on|to|with))?"
+    r"(?:\s+[A-Z][^\W_]*(?:[-’'][^\W_]+)*)+\Z")
+_COMPANY_AND_SUBJECT = re.compile(
+    rf"\s+(?:[A-Z][^\W_]*\s+{_RANK_CLAUSE_ADVERB}|\d+\s+{_RANK_PLURAL_HEAD})"
+    rf"\s+{_COMPANY_FINITE}")
+_COMPANY_AND_ASIDE = re.compile(r"\s*[,—–]\s*[a-z]")
 
-    The historical policy requires only a preceding token. Fresh TTS also
-    distinguishes opening punctuation and title-cased name continuations.
-    """
+
+def _is_terminal_company_suffix(text, start, starter, policy):
+    """Recognize a suffix following a name and preceding a new TTS sentence."""
     while start >= 0 and text[start].isspace():
         start -= 1
     if start < 0:
@@ -1116,13 +1133,17 @@ def _is_terminal_company_suffix(text, start, end, policy):
     preceding = text[start]
     if preceding in ("'", '"') or unicodedata.category(preceding) in ("Ps", "Pi"):
         return False
-    following = _NEXT_WORD.match(text, end)
-    if not following or following[1] != "And":
+    if starter[1] != "And":
         return True
-    # "And Sons" can continue the name. Ordinary lowercase prose after
-    # "And", and the first-person pronoun, retain the sentence boundary.
-    next_word = _NEXT_WORD.match(text, following.end())
-    return bool(next_word and (next_word[1].islower() or next_word[1] == "I"))
+    end = starter.end()
+    next_word = _NEXT_WORD.match(text, end)
+    if next_word and (next_word[1].islower() or next_word[1] == "I"):
+        return True
+    if _COMPANY_AND_ASIDE.match(text, end):
+        return True
+    # Only look locally for the governing verb, even for a full-book scan.
+    return (_COMPANY_AND_SUBJECT.match(text, end) is not None
+            and _COMPANY_AS_OBJECT.search(text, max(0, start - 256), start + 1) is not None)
 
 
 def _follows_clock_value(text, start):

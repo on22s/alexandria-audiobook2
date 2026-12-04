@@ -346,6 +346,46 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                                  get_sentence_chunk_cut(text, 500))
                 self.assertEqual([text[:cut], text[cut:]], chunk_texts(text, 500))
 
+    def test_company_suffix_before_an_and_clause_at_the_default_tts_budget(self):
+        hired = "count " * 75 + "At daybreak, they hired Vale"
+        subject = "count " * 75 + "At daybreak, Vale"
+        cases = (
+            (hired, "And, as expected, the clerk refused to sign.", True),
+            (hired, "And — when the bell rang — the clerk left.", True),
+            (hired, "And Mira expressly refused to sign the contract.", True),
+            (hired, "And NASA immediately withdrew its bid.", True),
+            (hired, "And 400 workers walked out of the hall.", True),
+            (hired, "And, after lunch, we met in the courtyard.", True),
+            (hired, "And Leila quietly accepted the invitation.", True),
+            (hired, "And 32 pilots returned to the hangar.", True),
+            (hired, "And May signed the shipping contract.", False),
+            (hired, "And Sons stocked the other brands.", False),
+            (hired, "And Long Beach for the summer project.", False),
+            (hired, "And 400 North for the summer project.", False),
+            (subject, "And Sons promptly delivered the tools.", False),
+            (subject, "And May quietly accepted the invitation.", False),
+        )
+        for prefix, following, terminal in cases:
+            left = prefix + " Co. "
+            text = left + following + " The council reconvened the following morning."
+            with self.subTest(prefix=prefix[-22:], following=following):
+                expected = len(left) if terminal else text.rindex(" ", 0, 500) + 1
+                self.assertEqual(len(left) if terminal else None, get_sentence_chunk_cut(text, 500))
+                self.assertEqual([text[:expected], text[expected:]], chunk_texts(text, 500))
+
+    def test_explicit_stop_after_company_abbreviation_at_the_default_tts_budget(self):
+        for label, stop, following in (
+                ("At daybreak, they hired Vale Co.", "!", "And Sons stocked the other brands."),
+                ("At daybreak, they hired Vale Co.", "?", "And May refused to answer the question."),
+                ("【Co.", "?", "The clerk rejected that abbreviation.】"),
+                ('"Ltd.', '?!"', "Nobody recognized the abbreviation on the label."),
+                ("(Inc.", "!)", "someone had corrected the spelling in the ledger.")):
+            left = "clerk " * 77 + label + stop + " "
+            text = left + following + " The council reconvened the following morning."
+            with self.subTest(label=label, stop=stop):
+                self.assertEqual(len(left), get_sentence_chunk_cut(text, 500))
+                self.assertEqual([left, text[len(left):]], chunk_texts(text, 500))
+
     def test_open_bracket_and_enclosed_name_at_the_default_tts_budget(self):
         prefix = "clerk " * 75
         for opening, closing in (("[", "]"), ("【", "】"), ("《", "》"), ("〔", "〕")):
