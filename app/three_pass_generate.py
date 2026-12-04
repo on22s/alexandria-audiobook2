@@ -62,6 +62,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions, matches_auto_quote_roles,
                           iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
+                          ATTACHED_AUTO_QUOTE_ROLES, is_attached_auto_quote_policy,
                           validate_segment_quality, validate_attribution,
                           get_attribution_tag_evidence,
                           get_attribution_shift_feedback_report,
@@ -1554,7 +1555,7 @@ def get_segment_auto_quote_policy(params):
 
 
 def _is_grounded_quote_policy(policy):
-    return policy is True or policy == GROUNDED_AUTO_QUOTE_ROLES
+    return is_attached_auto_quote_policy(policy) or policy == GROUNDED_AUTO_QUOTE_ROLES
 
 
 def get_auto_segment_prompt(system_prompt):
@@ -1656,7 +1657,8 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         # Splitting it mechanically would undo the source-grounded role decision.
         spans = (quote_analysis or {}).get("auto_quote_spans")
         policy = get_segment_auto_quote_policy(params)
-        if spans and policy and (policy is True or matches_auto_quote_roles(chunk, repaired["entries"], spans)):
+        if spans and policy and (is_attached_auto_quote_policy(policy)
+                                 or matches_auto_quote_roles(chunk, repaired["entries"], spans)):
             # Fresh Auto checks the proposed roles before any literal re-split.
             # Saved policies retain their original repair behavior.
             return repaired
@@ -2212,13 +2214,16 @@ TEMPORAL_HEAD_RANK_CUT_PLAN = 'temporal_head_rank_bounded_splits'
 EVENT_PHRASE_RANK_CUT_PLAN = 'event_phrase_rank_bounded_splits'
 MIXED_QUOTE_CUT_PLAN = 'auto_quote_roles_bounded_splits'
 GROUNDED_QUOTE_CUT_PLAN = 'grounded_quote_roles_bounded_splits'
-AUTO_QUOTE_CUT_PLAN = 'attached_quote_roles_bounded_splits'
+ATTACHED_QUOTE_CUT_PLAN = 'attached_quote_roles_bounded_splits'
+AUTO_QUOTE_CUT_PLAN = 'governing_quote_roles_bounded_splits'
 # Native CLI without cut relocation still needs a durable segmentation policy.
 GROUNDED_NATIVE_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
-NATIVE_AUTO_QUOTE_PLAN = 'attached_quote_roles_original_cuts'
-NATIVE_QUOTE_PLANS = (GROUNDED_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+ATTACHED_NATIVE_QUOTE_PLAN = 'attached_quote_roles_original_cuts'
+NATIVE_AUTO_QUOTE_PLAN = 'governing_quote_roles_original_cuts'
+NATIVE_QUOTE_PLANS = (GROUNDED_NATIVE_QUOTE_PLAN, ATTACHED_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 _RANK_BOUNDARY_POLICIES = {
     AUTO_QUOTE_CUT_PLAN: 'event_phrase',
+    ATTACHED_QUOTE_CUT_PLAN: 'event_phrase',
     GROUNDED_QUOTE_CUT_PLAN: 'event_phrase',
     MIXED_QUOTE_CUT_PLAN: 'event_phrase',
     TERMINAL_RANK_CUT_PLAN: 'legacy',
@@ -2286,6 +2291,8 @@ def get_auto_quote_policy(plan):
         return LEGACY_AUTO_QUOTE_ROLES
     if plan in (GROUNDED_QUOTE_CUT_PLAN, GROUNDED_NATIVE_QUOTE_PLAN):
         return GROUNDED_AUTO_QUOTE_ROLES
+    if plan in (ATTACHED_QUOTE_CUT_PLAN, ATTACHED_NATIVE_QUOTE_PLAN):
+        return ATTACHED_AUTO_QUOTE_ROLES
     return plan is True or plan in (AUTO_QUOTE_CUT_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 
 

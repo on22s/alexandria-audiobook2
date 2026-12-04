@@ -1560,6 +1560,13 @@ _AUTO_WORDS = re.compile(r"\w+(?:['’-]\w+)*|[^\w\s]")
 
 LEGACY_AUTO_QUOTE_ROLES = "mixed_v1"
 GROUNDED_AUTO_QUOTE_ROLES = "grounded_v1"
+ATTACHED_AUTO_QUOTE_ROLES = "attached_v1"
+
+
+def is_attached_auto_quote_policy(policy):
+    return policy is True or policy == ATTACHED_AUTO_QUOTE_ROLES
+
+
 _AUTO_CONTEXT = 120
 _AUTO_NEIGHBOUR = re.compile(r"""["“「『«‘]|(?<!\w)'(?=\S)""")
 _AUTO_DISPLAY_SUBJECT = (
@@ -1585,15 +1592,39 @@ _AUTO_ADVERBS = rf"(?:\s+{_AUTO_MODIFIER}){{0,2}}"
 _AUTO_LOCATION_PREP = r"(?:on|at|in|by|near|beside|above|over|under|behind|inside|outside|from)"
 _AUTO_NP_WORD = rf"(?!(?i:{_AUTO_LOCATION_PREP}|of|with|through|across|towards?|and|the|an?)\b)[\w’'-]+"
 _AUTO_NOMINAL = rf"(?:{_AUTO_NP_WORD}\s+){{0,3}}?{_AUTO_NP_WORD}"
-_AUTO_LOCATION = (
-    rf"(?i:{_AUTO_LOCATION_PREP})\s+(?:(?i:the|an?|his|her|their|our)\s+{_AUTO_NOMINAL}|"
-    r"(?i:above|below|outside|inside|upstairs|downstairs|behind|within))")
-_AUTO_DISPLAY_CLAUSE = (
-    rf"(?:the|an?|this|that|my|your|his|her|our|their|[\w’'-]+[’']s)\s+(?P<noun>{_AUTO_NOMINAL})"
-    rf"(?:\s+{_AUTO_LOCATION})?{_AUTO_ADVERBS}"
-    rf"(?:\s+(?:flashed|blinked|lit\s+up)\s+and{_AUTO_ADVERBS})?\s+{_AUTO_DISPLAY_VERB}")
-_AUTO_ATTACHED_DISPLAY_LEAD = re.compile(rf"(?:^|[.!?;,:])\s*{_AUTO_DISPLAY_CLAUSE}\s*[:,=]?\s*$", re.I)
-_AUTO_ATTACHED_DISPLAY_TAIL = re.compile(rf"^\s*,?\s*{_AUTO_DISPLAY_CLAUSE}(?=\s*[.!?;]|\s*$)", re.I)
+
+
+def _get_auto_location_pattern(nominal, prepositions):
+    return (rf"(?i:{prepositions})\s+(?:(?i:the|an?|his|her|their|our)\s+{nominal}|"
+            r"(?i:above|below|outside|inside|upstairs|downstairs|behind|within))")
+
+
+_AUTO_LOCATION = _get_auto_location_pattern(_AUTO_NOMINAL, _AUTO_LOCATION_PREP)
+# A following personal subject can start its own clause ("of polished brass
+# she read"). Consume the head and lower-case common words in its attachment.
+_AUTO_COMMON_WORD = rf"(?!(?i:he|she|they|we|you|i|it|who|which|that)\b){_AUTO_NP_WORD}"
+_AUTO_COMMON_NOMINAL = rf"{_AUTO_COMMON_WORD}(?:\s+(?=(?-i:[a-z])){_AUTO_COMMON_WORD}){{0,3}}?"
+_AUTO_PLACEMENT_PREP = rf"(?:{_AUTO_LOCATION_PREP}|beneath|below)"
+_AUTO_QUALIFIED_LOCATION = (rf"(?:(?i:right|just|directly|immediately)\s+)?"
+                            rf"{_get_auto_location_pattern(_AUTO_COMMON_NOMINAL, _AUTO_PLACEMENT_PREP)}")
+_AUTO_OF_PHRASE = rf"(?i:of)\s+(?:(?i:the|an?)\s+)?{_AUTO_COMMON_NOMINAL}"
+_AUTO_SUBJECT_ATTACHMENT = rf"(?:\s+{_AUTO_OF_PHRASE})?(?:\s+{_AUTO_QUALIFIED_LOCATION})?"
+
+
+def _compile_auto_display_clauses(attachment):
+    clause = (
+        rf"(?:the|an?|this|that|my|your|his|her|our|their|[\w’'-]+[’']s)\s+(?P<noun>{_AUTO_NOMINAL})"
+        rf"{attachment}{_AUTO_ADVERBS}"
+        rf"(?:\s+(?:flashed|blinked|lit\s+up)\s+and{_AUTO_ADVERBS})?\s+(?P<verb>{_AUTO_DISPLAY_VERB})")
+    return (re.compile(rf"(?:^|[.!?;,:])\s*{clause}\s*[:,=]?\s*$", re.I),
+            re.compile(rf"^\s*,?\s*{clause}(?=\s*[.!?;]|\s*$)", re.I))
+
+
+_AUTO_DISPLAY_CLAUSES = {
+    GROUNDED_AUTO_QUOTE_ROLES: (_AUTO_DISPLAY_LEAD, _AUTO_DISPLAY_TAIL),
+    ATTACHED_AUTO_QUOTE_ROLES: _compile_auto_display_clauses(rf"(?:\s+{_AUTO_LOCATION})?"),
+    True: _compile_auto_display_clauses(_AUTO_SUBJECT_ATTACHMENT),
+}
 _AUTO_TERM_SUBJECT = re.compile(rf"\b(?:{_LEXICAL_LABEL}|phrase|expression|name|slogan|sentence)\s+$", re.I)
 _AUTO_AUDIBLE_PREDICATE = re.compile(
     rf"^\s*(?:{_AUTO_MODIFIER}\s+){{0,2}}(?:(?:rang|rings?)\s+(?:out|through|across|in)|"
@@ -1603,13 +1634,18 @@ _AUTO_ORIGIN_PREDICATE = re.compile(
     rf"^\s*(?:{_AUTO_MODIFIER}\s+){{0,2}}(?:came|comes?|emanat(?:ed|es?)|burst|bursts)\s+from\s+"
     rf"(?P<source>(?:(?:the|an?)\s+)?(?:{_AUTO_NP_WORD}\s+){{0,4}}{_AUTO_NP_WORD})", re.I)
 
+_AUTO_VOCAL_SOURCES = frozenset({
+    "mouth", "lips", "throat", "voice", "voices", "loudspeaker", "intercom", "radio", "recording",
+})
 
-def _get_auto_origin_role(match):
+
+def _get_auto_origin_role(match, policy):
     # Resolve the source NP itself. Words beyond its first preposition may
     # describe a different referent ("the notice beside her mouth").
     words = match["source"].split()
     head = words[-1].casefold()
-    if (head in {"mouth", "lips", "throat", "voice", "voices", "loudspeaker", "intercom", "radio", "recording"}
+    if (head in _AUTO_VOCAL_SOURCES
+            or (policy is True and _matches_noun_set(head, _AUTO_VOCAL_SOURCES))
             or head in _IRREGULAR_HUMAN_PLURALS or _matches_noun_set(head, _HUMAN_ROLE_NOUNS)
             or _is_positive_mixed_sibling_speaker(words, "", is_physical_vocal_verb=True,
                                                   has_human_voice_manner=False)):
@@ -1619,17 +1655,19 @@ def _get_auto_origin_role(match):
     return None
 
 
-def _is_auto_written_quote(prefix, suffix, has_next, *, attached):
+def _is_auto_written_quote(prefix, suffix, has_next, policy):
     if _PRINTED_LABEL.search(prefix.rstrip().removesuffix(",")) or _AUTO_WRITTEN_SUFFIX.match(suffix):
         return True
-    lead, tail = ((_AUTO_ATTACHED_DISPLAY_LEAD, _AUTO_ATTACHED_DISPLAY_TAIL) if attached
-                  else (_AUTO_DISPLAY_LEAD, _AUTO_DISPLAY_TAIL))
+    lead, tail = _AUTO_DISPLAY_CLAUSES[policy]
     display = lead.search(prefix)
     if not display and not (has_next and lead.fullmatch(suffix.strip())):
         display = tail.match(suffix)
     if display:
-        head = display["noun"].split()[-1] if attached else display["head"]
-        return head.casefold() in _INANIMATE_WRITTEN_SOURCE_NOUNS
+        head = display["head"] if policy == GROUNDED_AUTO_QUOTE_ROLES else display["noun"].split()[-1]
+        head = head.casefold()
+        return (head in _INANIMATE_WRITTEN_SOURCE_NOUNS
+                or (policy is True and display["verb"].casefold().startswith("display")
+                    and _matches_noun_set(head, _LOCAL_OBJECT_ANCHOR_NOUNS)))
     return False
 
 
@@ -1643,15 +1681,15 @@ def _is_auto_reporting_subject(match, *, attached):
                                                   has_human_voice_manner=False))
 
 
-def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, *, attached):
+def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy):
     """Return a role only for a governing tag, a display, or a lexical use."""
-    if (_is_auto_written_quote(prefix, suffix, has_next, attached=attached) or _AUTO_LABEL_RELATION.search(prefix)
+    attached = policy != GROUNDED_AUTO_QUOTE_ROLES
+    if (_is_auto_written_quote(prefix, suffix, has_next, policy) or _AUTO_LABEL_RELATION.search(prefix)
             or (_LEXICAL_LABEL_CONTEXT.search(prefix) and _AUTO_TERM_PREDICATE.match(suffix))):
         return "NARRATOR"
     # The tail of this clause may introduce the following quote instead. A
     # sentence-ending tag belongs to the preceding quote, a comma lead to the next.
-    lead_re, tail_re = ((_AUTO_ATTACHED_LEAD, _AUTO_ATTACHED_TAIL) if attached
-                        else (_AUTO_GROUNDED_LEAD, _AUTO_GROUNDED_TAIL))
+    lead_re, tail_re = _AUTO_REPORTING_CLAUSES[policy]
     following_lead = has_next and lead_re.fullmatch(suffix.strip())
     lead = lead_re.search(prefix)
     tail = None if following_lead else tail_re.match(suffix)
@@ -1662,11 +1700,23 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, *, attached):
                 and suffix.lstrip()[:1].islower()
                 and (_AUTO_FINITE_PREDICATE.match(suffix) or _AUTO_TERM_PREDICATE.match(suffix))):
             return "NARRATOR"
-        if _AUTO_AUDIBLE_PREDICATE.match(suffix):
+        audible = _AUTO_AUDIBLE_PREDICATE.match(suffix)
+        if audible:
+            # In "the ‘Retreat!’ echoes faded", the next finite predicate
+            # belongs to the sound noun. In "echoes in the hall" it does not.
+            if (policy is True and _AUTO_ARTICLE.search(prefix) and audible[0].strip().isalpha()
+                    and not audible[0].casefold().endswith("ed")):
+                rest = suffix[audible.end():]
+                if _AUTO_NOUN_PREDICATE.match(rest):
+                    return "NARRATOR"
+                # An -ed word before a possible object ("echoes recorded
+                # music") can also modify it. Neither attachment is certain.
+                if _AUTO_FINITE_PREDICATE.match(rest):
+                    return None
             return "SPOKEN"
         origin = _AUTO_ORIGIN_PREDICATE.match(suffix)
         if origin:
-            return _get_auto_origin_role(origin)
+            return _get_auto_origin_role(origin, policy)
     if (lead and _is_auto_reporting_subject(lead, attached=attached)
             or tail and _is_auto_reporting_subject(tail, attached=attached)):
         return "SPOKEN"
@@ -1674,7 +1724,7 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, *, attached):
         return "NARRATOR"
     article = _AUTO_ARTICLE.search(prefix)
     if article and _AUTO_NOUN_HEAD.match(suffix):
-        if not attached or _AUTO_MODIFIED_NOUN.match(suffix):
+        if not attached or _AUTO_MODIFIED_NOUN[policy].match(suffix):
             return "NARRATOR"
         # In "she pressed the 'Urgent!' lever", the article already belongs
         # to an object and the noun after the quoted modifier ends its phrase.
@@ -1744,7 +1794,7 @@ def _get_auto_quote_spans(text, single_spans, auto_quote_roles, before, after):
             if following:
                 suffix = suffix[:following.start()]
             attached = auto_quote_roles != GROUNDED_AUTO_QUOTE_ROLES
-            role = _get_grounded_auto_quote_role(prefix, body, suffix, has_next, attached=attached)
+            role = _get_grounded_auto_quote_role(prefix, body, suffix, has_next, auto_quote_roles)
             if role == "NARRATOR" or (attached and role == "SPOKEN" and _AUTO_ARTICLE.search(prefix)):
                 # Literal regions may voice a display or absorb the article as a speaker label.
                 changed = True
@@ -3030,7 +3080,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
     if auto_quote_roles and quoted_must_be_spoken and unquoted_must_be_narrator:
         analysis = quote_analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
         spans = analysis.get("auto_quote_spans")
-        if auto_quote_roles is True:
+        if is_attached_auto_quote_policy(auto_quote_roles):
             quote_analysis = analysis
     else:
         spans = None
@@ -3566,20 +3616,49 @@ _AUTO_GROUNDED_TAIL = re.compile(
     rf"(?=\s*[,.;:!?]|\s*$)")
 # A modifier has a following noun, which can itself govern a finite verb.
 # A finite predicate directly after the closing mark instead has a quoted subject.
-_AUTO_FINITE_VERB = rf"(?:{_HISTORY_PAST_VERB}|{_MODAL}|will|shall|can|must|is|are|was|were|had|has|stuck|rang|broke|shut|hung|lay)"
+_AUTO_AUXILIARY = rf"(?:{_MODAL}|will|shall|can|must|is|are|was|were|had|has)"
+_AUTO_FINITE_VERB = rf"(?:{_HISTORY_PAST_VERB}|{_AUTO_AUXILIARY}|stuck|rang|broke|shut|hung|lay)"
 _AUTO_FINITE_PREDICATE = re.compile(rf"^\s+(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_FINITE_VERB}\b", re.I)
-_AUTO_MODIFIED_NOUN = re.compile(
-    rf"^\s+{_AUTO_NOMINAL}(?:\s+{_AUTO_LOCATION})?\s+(?:{_AUTO_MODIFIER}\s+){{0,2}}"
-    rf"(?:{_AUTO_FINITE_VERB}|(?!as\b|across\b)[\w'-]+s)\b", re.I)
+
+
+def _compile_auto_modified_noun(location):
+    return re.compile(
+        rf"^\s+{_AUTO_NOMINAL}(?:\s+{location})?\s+(?:{_AUTO_MODIFIER}\s+){{0,2}}"
+        rf"(?:{_AUTO_FINITE_VERB}|(?!as\b|across\b)[\w'-]+s)\b", re.I)
+
+
+_AUTO_MODIFIED_NOUN = {
+    ATTACHED_AUTO_QUOTE_ROLES: _compile_auto_modified_noun(_AUTO_LOCATION),
+    True: _compile_auto_modified_noun(_AUTO_QUALIFIED_LOCATION),
+}
 _AUTO_OBJECT_END = re.compile(rf"^\s+{_AUTO_NOMINAL}(?:\s+{_AUTO_LOCATION})?(?=\s*[,.;!?]|\s*$)", re.I)
 _AUTO_ATTACHED_SUBJECT = rf"(?:(?i:the|an?)\s+{_AUTO_NOMINAL}|[^\W\d_][\w’'-]*)"
-_AUTO_SUBJECT_ADJUNCT = rf"(?:\s+{_AUTO_LOCATION})?{_AUTO_ADVERBS}"
-_AUTO_ATTACHED_SUBJECT_VERB = rf"(?P<subject>{_AUTO_ATTACHED_SUBJECT}){_AUTO_SUBJECT_ADJUNCT}\s+{_AUTO_TAG_VERB}"
-_AUTO_ATTACHED_LEAD = re.compile(rf"\b{_AUTO_ATTACHED_SUBJECT_VERB}{_AUTO_ADVERBS}(?:\s+{_AUTO_LOCATION})?\s*[:,]?\s*$")
-_AUTO_ATTACHED_TAIL = re.compile(
-    rf"^\s*[,;:]?\s*(?:{_AUTO_ATTACHED_SUBJECT_VERB}{_AUTO_ADVERBS}|"
-    rf"(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_TAG_VERB}\s+(?P<inverted>{_AUTO_ATTACHED_SUBJECT}){_AUTO_ADVERBS})"
-    rf"(?:\s+{_AUTO_LOCATION})?(?=\s*[,.;:!?]|\s*$)")
+# A second predicate needs a clause boundary or a complement. Otherwise a
+# participle inside the location ("in the newly painted hall") looks finite.
+_AUTO_NOUN_PREDICATE = re.compile(
+    rf"(?:\s+{_AUTO_QUALIFIED_LOCATION})?\s+(?:(?:{_AUTO_MODIFIER}|never)\s+){{0,2}}"
+    rf"(?:{_AUTO_AUXILIARY}\b|(?:{_AUTO_FINITE_VERB}|fades?|die[sd]?|stops?)\b"
+    rf"(?=\s*(?:[.!?,;:]|$)|\s+(?:{_AUTO_LOCATION_PREP}|away|out|off|down|up|into|through|across|to|"
+    r"the|an?|his|her|their|our)\b))", re.I)
+
+
+def _compile_auto_reporting_clauses(subject, attachment, location):
+    subject_verb = rf"(?P<subject>{subject}){attachment}{_AUTO_ADVERBS}\s+{_AUTO_TAG_VERB}"
+    lead = rf"\b{subject_verb}{_AUTO_ADVERBS}(?:\s+{location})?\s*[:,]?\s*$"
+    tail = (rf"^\s*[,;:]?\s*(?:{subject_verb}{_AUTO_ADVERBS}|"
+            rf"(?:{_AUTO_MODIFIER}\s+){{0,2}}{_AUTO_TAG_VERB}\s+(?P<inverted>{subject}){_AUTO_ADVERBS})"
+            rf"(?:\s+{location})?(?=\s*[,.;:!?]|\s*$)")
+    return re.compile(lead), re.compile(tail)
+
+
+_AUTO_TITLE = rf"(?i:{_TAG_DOTTED_TITLE}|{'|'.join(sorted(NAME_TITLE_PREFIXES - {'the', 'his', 'her'}))})"
+_AUTO_NAMED_SUBJECT = rf"(?:{_AUTO_TITLE}\s+{_TAG_WORD}(?:\s+{_TAG_WORD}){{0,2}}?|{_AUTO_ATTACHED_SUBJECT})"
+_AUTO_REPORTING_CLAUSES = {
+    GROUNDED_AUTO_QUOTE_ROLES: (_AUTO_GROUNDED_LEAD, _AUTO_GROUNDED_TAIL),
+    ATTACHED_AUTO_QUOTE_ROLES: _compile_auto_reporting_clauses(
+        _AUTO_ATTACHED_SUBJECT, rf"(?:\s+{_AUTO_LOCATION})?", _AUTO_LOCATION),
+    True: _compile_auto_reporting_clauses(_AUTO_NAMED_SUBJECT, _AUTO_SUBJECT_ATTACHMENT, _AUTO_QUALIFIED_LOCATION),
+}
 _SOURCE_SPEECH_TAG = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"
     rf"(?P<before>{_TAG_NAME})(?:[ \t]+(?P<adv_before>{_TAG_ADVERB}))?[ \t]+"

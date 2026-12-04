@@ -92,13 +92,28 @@ class AutoQuoteRoleTests(unittest.TestCase):
         params = LLMGenParams(segmentation="auto")
         for lead, tail, role in (
                 ("The ", " echoed through the hall.", "SPOKEN"),
+                ("The ", " echoes in the newly painted hall.", "SPOKEN"),
+                ("The ", " echoes faded in the tunnel.", "NARRATOR"),
+                ("The ", " echoes beside the door had faded.", "NARRATOR"),
+                ("The ", " echoes recorded music.", None),
+                ("The ", " echoes filled the hall.", "NARRATOR"),
+                ("The ", " came from the actors’ mouths.", "SPOKEN"),
                 ("The ", " came from all three children at once.", "SPOKEN"),
                 ("The ", " came from Elin’s mouth.", "SPOKEN"),
                 ("The ", " icon came from an earlier edition.", "NARRATOR"),
                 ("She pressed the ", " lever.", "NARRATOR"),
                 ("The ", " crate beside the wall leaked.", "NARRATOR"),
                 ("The ", " button rang out when pressed.", "NARRATOR"),
+                ("The ", " switch beneath the console was jammed.", "NARRATOR"),
+                ("", " the panel clearly displayed.", "NARRATOR"),
+                ("The panel read ", "", None),
                 ("The notice beside the gate plainly read ", "", "NARRATOR"),
+                ("The sign right above the door read: ", "", "NARRATOR"),
+                ("The notice of polished brass clearly displayed: ", "", "NARRATOR"),
+                ("The notice of polished brass Dana read: ", "", None),
+                ("The notice of polished brass she read aloud: ", "", "SPOKEN"),
+                ("The guard right above the sign read ", "", None),
+                ("The guard right above the sign read aloud: ", "", "SPOKEN"),
                 ("", " the sign clearly read.", "NARRATOR"),
                 ("The guard beside the sign quietly read ", "", None),
                 ("The guard beside the sign quietly read aloud, ", "", "SPOKEN"),
@@ -136,6 +151,18 @@ class AutoQuoteRoleTests(unittest.TestCase):
                 self.assertEqual(not current, worker.validate_segment_for_params(
                     source, [narrator(source)], params)["passed"])
 
+        source = 'The ‘Retreat!’ echoes faded in the tunnel.'
+        voiced = [narrator("The"), spoken("Retreat!"), narrator("echoes faded in the tunnel.")]
+        for plan, saved_speech in ((worker.ATTACHED_NATIVE_QUOTE_PLAN, True),
+                                   (worker.ATTACHED_QUOTE_CUT_PLAN, True),
+                                   (worker.NATIVE_AUTO_QUOTE_PLAN, False), (worker.AUTO_QUOTE_CUT_PLAN, False)):
+            params = LLMGenParams(segmentation="auto", auto_quote_roles=worker.get_auto_quote_policy(plan))
+            with self.subTest(plan=plan):
+                self.assertEqual(plan, worker.get_source_cut_plan(worker.get_saved_plan_fields(plan)))
+                self.assertEqual(saved_speech, worker.validate_segment_for_params(source, voiced, params)["passed"])
+                self.assertEqual(not saved_speech, worker.validate_segment_for_params(
+                    source, [narrator(source)], params)["passed"])
+
     def test_reporting_clauses_across_cuts_constrain_the_gate_and_saved_prefix(self):
         params = LLMGenParams(segmentation="auto")
         for chunks, index, correct in (
@@ -143,6 +170,10 @@ class AutoQuoteRoleTests(unittest.TestCase):
                 (["‘Cross now!’", "the guard replied softly."], 0, [spoken("Cross now!"), narrator("the guard replied softly.")]),
                 (["A voice called from the landing,", "‘Cross now!’"], 1,
                  [narrator("A voice called from the landing,"), spoken("Cross now!")]),
+                (["‘Cross now!’", "softly called Captain Dana."], 0,
+                 [spoken("Cross now!"), narrator("softly called Captain Dana.")]),
+                (["‘Cross now!’", "called Captain Dana softly."], 0,
+                 [spoken("Cross now!"), narrator("called Captain Dana softly.")]),
                 (["‘Cross now!’", "hoarsely yelled Mira."], 0,
                  [spoken("Cross now!"), narrator("hoarsely yelled Mira.")])):
             analysis = list(worker.iter_chunk_quote_analyses(chunks))[index]
