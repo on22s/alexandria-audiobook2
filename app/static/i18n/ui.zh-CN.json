@@ -4059,6 +4059,7 @@
   "setup.llm.llm-on-this-gpu.option.auto-yes-for-a-local": "自动（本地地址为是，远程地址为否）",
   "setup.llm.llm-on-this-gpu.option.false": "否 - 托管 API、仅 CPU 服务器或另一台机器",
   "setup.llm.llm-on-this-gpu.option.true": "是 - 与音频生成共用显卡",
+  "setup.llm.gpu-placement-notice": "已保存的设置：“在此机器的 GPU 上运行？”为否，但基础 URL 是本机地址。选择否时，脚本生成、审阅和人设建议可以与音频生成同时运行。如果此模型使用本机 GPU，请打开“提供方请求选项”，选择自动或是并保存，这样它们会等待显卡。对于仅 CPU 服务器或通往另一台机器的隧道，请保留否。",
   "setup.llm.llm-provider-extra-body.label": "自定义请求体（JSON 对象）",
   "setup.llm.llm-provider-headers.label": "自定义标头（JSON 对象）",
   "setup.llm.llm-reasoning-effort.help": "来自此位置的每个请求（脚本生成、审阅、人物设定、昵称）都会以 <code>reasoning_effort</code> 发送。2026-09-14 在基础模型上测得：<em>medium</em> 将次要角色归属率从 57 → 63%（相当于从声音阵容中移除主角），耗时约为 3×。时间允许时值得使用。加载归属适配器后，设置取决于适配器（2026-09-20）：Qwen3.8 适配器在其小量化下开启推理时有效；A3B 适配器仅在 IQ1_M 且推理为 <em>none</em> 时有效；开启推理（<em>on</em>）时则不然。每种量化的表格见 <code>docs/guides/ATTRIBUTION_ADAPTER_SETUP.md</code>。",

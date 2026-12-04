@@ -1930,6 +1930,7 @@
             if (configSavePending) { throw new Error('Wait for the current configuration save to finish.'); }
             window.invalidateSetupPreview?.();
             configSavePending = true;
+            window.captureLlmGpuPlacementSaveBaseline?.();
             const controls = Array.from(document.getElementById('config-form')?.querySelectorAll?.('[data-config-save-action]') || [])
                 .map(button => ({button, disabled: button.disabled}));
             controls.forEach(({button}) => { button.disabled = true; });
@@ -2007,6 +2008,7 @@
                 failoverIsRemote = !!config.failover_is_remote;
                 savedLlmMode = config.llm_mode;
                 renderActiveLlmModeBadge();
+                window.applySavedLlmGpuPlacement?.(config);
                 renderConfigWarnings(config);
                 const refreshed = await reloadPromptPresets(undefined, config, promptSnapshot);
                 if (request !== savedConfigRefreshRequest) { return; }
@@ -2535,6 +2537,7 @@
                 document.getElementById('llm-ssh').value = config.llm_remote_ssh || '';
                 populateLlmInputs(currentLlmMode);
                 onLlmModeChange(true);
+                window.applySavedLlmGpuPlacement?.(config, true);
                 document.getElementById('tts-mode').value = config.tts.mode || 'local';
                 document.getElementById('tts-url').value = config.tts.url || 'http://127.0.0.1:7860';
                 document.getElementById('tts-external-urls').value = (config.tts.external_urls || []).join('\n');
