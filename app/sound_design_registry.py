@@ -76,20 +76,6 @@ def get_sound_design_registry(raw):
     return document
 
 
-def capture_sound_design_registry(root, relative, *, expected_book_id=None):
-    """Read exact companion bytes under the caller's existing book admission."""
-    from book_state_transaction import is_book_state_admitted
-    from project_scope_files import capture_scope_file
-    if not is_book_state_admitted(root):
-        raise ValueError('Book admission is required for cue metadata')
-    _proof, raw = capture_scope_file(root, relative, limit=MAX_REGISTRY_BYTES, include_bytes=True)
-    if raw is not None:
-        document = get_sound_design_registry(raw)
-        if expected_book_id is not None and document['book']['book_id'] != expected_book_id:
-            raise ValueError('Cue metadata belongs to another book; existing files were preserved')
-    return raw
-
-
 def get_selected_sound_design_versions(document):
     """Detach selected revisions in canonical cue-ID order, without reanchoring.
 
