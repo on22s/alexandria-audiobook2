@@ -20418,6 +20418,7 @@
     , "tests.test_unit_test_sharding.CiArtifactSelectionTests.test_stale_failed_duplicate_is_replaced_on_partial_retry"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_a_broken_test_file_fails_exactly_one_shard"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_equals_form_works_and_bad_specs_exit_nonzero_with_a_message"
+    , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_module_seconds_sum_test_intervals_even_when_output_is_buffered"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_receipt_records_only_executed_shard_tests"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_shards_partition_the_run_and_unsharded_runs_everything"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_with_the_real_head_start_the_shards_still_cover_every_test_once"
