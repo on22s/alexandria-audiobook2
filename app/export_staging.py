@@ -74,10 +74,6 @@ PREFIXES = {
 }
 
 
-class ExportStagingError(RuntimeError):
-    """A staging directory could not be registered or reclaimed safely."""
-
-
 @contextmanager
 def _preserve_removal_failure(authority, enabled):
     try:

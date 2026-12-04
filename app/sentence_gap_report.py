@@ -476,11 +476,6 @@ def _get_quiet_runs(mask, hop, sample_rate, lo, hi, duration, *, first=0, frames
             run = None
 
 
-def _longest_quiet(quiet_mask, hop, sample_rate, lo, hi, duration):
-    return max(_get_quiet_runs(quiet_mask, hop, sample_rate, lo, hi, duration),
-               key=lambda interval: interval[1] - interval[0], default=None)
-
-
 def _get_quiet_measurement(interval):
     if interval is None:
         return None

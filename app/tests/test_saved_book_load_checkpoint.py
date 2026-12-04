@@ -28,7 +28,6 @@ class SavedBookLoadCheckpointTests(unittest.TestCase):
                  patch.object(scripts_library, "SCRIPTS_DIR", str(scripts)), \
                  patch.object(scripts_library, "VOICE_CONFIG_PATH", str(root / "voice_config.json")), \
                  patch.object(scripts_library, "CHUNKS_PATH", str(root / "chunks.json")), \
-                 patch.object(scripts_library, "_save_active_book_id"), \
                  patch.object(scripts_library, "_get_saved_book_id", return_value="book-b"), \
                  patch.object(scripts_library, "process_state", {}):
                 asyncio.run(scripts_library.load_script(

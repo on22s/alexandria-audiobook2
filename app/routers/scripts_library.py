@@ -33,7 +33,6 @@ from core import (
     _get_saved_book_id,
     _gpu_lock, ensure_book_switch_allowed, ensure_saved_book_destination_available,
     _require_safe_filename,
-    _save_active_book_id,
     _saved_book_meta_path,
     get_active_book_id,
     process_state, is_task_running,

@@ -440,7 +440,6 @@ class SavedBookLoadReaderTests(ExportReaderFixture, unittest.TestCase):
                                 'audio', 'script', 'review', 'persona', 'nicknames',
                                 'audacity_export', 'm4b_export', 'chapter_export')})):
             self.stack.enter_context(patch.object(library, name, value))
-        self.stack.enter_context(patch.object(library, '_save_active_book_id'))
         self.stack.enter_context(patch.object(library, '_get_saved_book_id', return_value='b'))
 
     def test_load_preserves_mixed_deliveries_as_historical_and_removes_standard_exports(self):
@@ -748,7 +747,6 @@ class ReceiptAuthorityTests(ExportReaderFixture, unittest.TestCase):
                                 'audio', 'script', 'review', 'persona', 'nicknames',
                                 'audacity_export', 'm4b_export', 'chapter_export')})):
             self.stack.enter_context(patch.object(library, name, value))
-        self.stack.enter_context(patch.object(library, '_save_active_book_id'))
         self.stack.enter_context(patch.object(library, '_get_saved_book_id', return_value='b'))
 
     def test_same_source_reselect_never_rebinds_foreign_receipt(self):

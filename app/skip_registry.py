@@ -188,11 +188,6 @@ def get_registered_skip_sites(path=SKIP_REGISTRY_PATH):
                  in parse_skip_registry(Path(path).read_text(encoding='utf-8')).items())
 
 
-def get_registered_skip_locations(path=SKIP_REGISTRY_PATH):
-    """Every location the reviewed registry names. Reads; never writes."""
-    return set(parse_skip_registry(Path(path).read_text(encoding='utf-8')))
-
-
 def get_test_id_location(test_id):
     """Map `tests.test_mod.Class.method` to `('test_mod.py', 'Class.method')`.
 

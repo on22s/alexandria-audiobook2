@@ -4521,16 +4521,6 @@ def ensure_recovered_checkpoint_shape(checkpoint, fingerprint, chunk_count):
         _refuse_recovery_shape()
 
 
-def get_authoritative_chunk_total(prepared_text):
-    """Worker chunking of the prepared book under the saved profile context."""
-    config = load_app_config(CONFIG_PATH)
-    settings = resolve_three_pass_generation_settings(config)
-    llm = get_active_llm_config(config)
-    params = LLMGenParams(context_length=llm.get('context_length')
-                          or settings.get('profile_context_length'))
-    return len(get_segment_chunk_records(prepared_text, settings['chunk_size'], params))
-
-
 def resolve_authoritative_run_spec(prepared_text, input_file, options, captured, run_id, *,
                                    legacy_runtime=False, saved_receipt=None, verify_runtime=False, legacy_layout=False):
     """Rebuild the run identity from source + saved settings, not artifacts."""

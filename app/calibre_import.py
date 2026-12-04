@@ -193,9 +193,6 @@ class CalibreImportService:
         for path in dead:
             self._delete_owned(path)
 
-    def _purge(self):
-        self.purge_expired()
-
     def _disk_staging_files(self):
         """[(path, size)] for owned staged captures (opds-*.epub) on disk."""
         try:
