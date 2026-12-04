@@ -419,6 +419,7 @@ class AutoQuoteRoleTests(unittest.TestCase):
              " then the keeper nodded. " + card, speech, speech, both),
         )
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,
+                     worker.ASIDE_SPAN_QUOTE_CUT_PLAN, worker.ASIDE_SPAN_NATIVE_QUOTE_PLAN,
                      worker.MAIN_CLAUSE_QUOTE_CUT_PLAN, worker.MAIN_CLAUSE_NATIVE_QUOTE_PLAN,
                      worker.ASSERTION_QUOTE_CUT_PLAN, worker.ASSERTION_NATIVE_QUOTE_PLAN,
                      worker.TIME_QUOTE_CUT_PLAN, worker.TIME_NATIVE_QUOTE_PLAN,
@@ -431,7 +432,8 @@ class AutoQuoteRoleTests(unittest.TestCase):
             if not round16:
                 expected_cases.extend((lead, issued if policy == worker.TIME_AUTO_QUOTE_ROLES else current)
                                       for lead, current, issued in dated_cases)
-            dated_aside = policy in (True, worker.MAIN_CLAUSE_AUTO_QUOTE_ROLES)
+            span_policy = policy in (True, worker.ASIDE_SPAN_AUTO_QUOTE_ROLES)
+            dated_aside = span_policy or policy == worker.MAIN_CLAUSE_AUTO_QUOTE_ROLES
             if dated_aside or policy == worker.ASSERTION_AUTO_QUOTE_ROLES:
                 expected_cases.extend((
                     ("The brass radio repeated a warning (which the keeper drafted earlier) last night. " + card,
@@ -439,8 +441,19 @@ class AutoQuoteRoleTests(unittest.TestCase):
                     (radio + "No radio was audible during rehearsal (which the keeper planned) last night. " + card,
                      both if dated_aside else speech),
                 ))
-                column = 1 if policy is True else 2 if dated_aside else 3
+                column = 1 if span_policy else 2 if dated_aside else 3
                 expected_cases.extend((case[0], case[column]) for case in aside_cases)
+            if span_policy:
+                expected_cases.extend((
+                    ("After dawn (no radio was audible), the brass radio repeated a warning today. " + card,
+                     both if policy is True else speech),
+                    ("By noon (the brass radio repeated a warning today), no radio was audible. " + card,
+                     speech if policy is True else both),
+                    (radio + "The rehearsal began—the keeper claimed (no radio was audible today)—before noon. "
+                     + card, both if policy is True else speech),
+                    ("During the rehearsal that the brass radio announced today, the brass radio was muted. "
+                     + card, speech if policy is True else both),
+                ))
             for lead, expected in expected_cases:
                 # One chunk, then the same text across a cut before the quotation.
                 for chunks, index in (([f"{lead} {quoted} {heard}"], 0), ([lead, f"{quoted} {heard}"], 1)):
