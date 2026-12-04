@@ -5255,6 +5255,7 @@
   "voice.card.builtin-style-aria": "Estilo de voz LoRA integrada para {name}",
   "voice.card.clone-delete-aria": "Eliminar la voz de referencia subida de {name}",
   "voice.card.clone-delete-title": "Eliminar la voz subida",
+  "voice.card.clone-delivery-note": "Las voces clonadas ignoran las instrucciones de interpretación de cada línea.",
   "voice.card.clone-designed-group": "Voces diseñadas",
   "voice.card.clone-empty": "-- Selecciona una voz o escribe la ruta --",
   "voice.card.clone-manual": "Ruta personalizada…",

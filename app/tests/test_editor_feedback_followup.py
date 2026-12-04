@@ -313,7 +313,7 @@ Element.prototype.insertAdjacentHTML=function(position,html){
  this.appendChild(node);};
 vm.runInContext(core.slice(core.indexOf('        function updateChunkRow('),core.indexOf('        function ensureChunkRefresh(')),context);
 vm.runInContext(core.slice(core.indexOf('        const pendingChunkEdits ='),core.indexOf('        function getEditorFieldValue(')),context);
-context.invalidateEditorIntegrity=()=>{};context.refreshEditorIntegrity=async()=>{};context.applyDriftFilter=()=>{};
+context.invalidateEditorIntegrity=()=>{};context.refreshEditorIntegrity=async()=>{};context.applyRowDriftFilter=()=>{};
 context._driftBadge=()=>'';context.getChunkRowState=()=>'pending';context.ensureEditorRenderSnapshot=async()=>context.cachedChunks;
 const row=document.querySelector('#chunks-table-body tr[data-id="1"]');
 row.children.filter(c=>c.classList.contains('chunk-audio')).forEach(c=>c.remove());
@@ -467,7 +467,7 @@ Element.prototype.insertAdjacentHTML=function(position,html){
  this.appendChild(node);};
 vm.runInContext(core.slice(core.indexOf('        function updateChunkRow('),core.indexOf('        function ensureChunkRefresh(')),context);
 vm.runInContext(core.slice(core.indexOf('        const pendingChunkEdits ='),core.indexOf('        function getEditorFieldValue(')),context);
-context.invalidateEditorIntegrity=()=>{};context.refreshEditorIntegrity=async()=>{};context.applyDriftFilter=()=>{};
+context.invalidateEditorIntegrity=()=>{};context.refreshEditorIntegrity=async()=>{};context.applyRowDriftFilter=()=>{};
 context._driftBadge=()=>'';context.getChunkRowState=()=>'pending';context.ensureEditorRenderSnapshot=async()=>context.cachedChunks;
 const row=document.querySelector('#chunks-table-body tr[data-id="1"]');
 row.children.filter(c=>c.classList.contains('chunk-audio')).forEach(c=>c.remove());
@@ -517,7 +517,7 @@ vm.runInContext(core.slice(core.indexOf('        function updateChunkRow('),core
 vm.runInContext(core.slice(core.indexOf('        function chunkStatusLabel('),core.indexOf('        // The Script tab')),context);
 vm.runInContext(core.slice(core.indexOf('        function renderVoiceLocaleChrome('),core.indexOf('        function getVoiceSectionStorageKey(')),context);
 vm.runInContext(core.slice(core.indexOf('        const pendingChunkEdits ='),core.indexOf('        function getEditorFieldValue(')),context);
-context.invalidateEditorIntegrity=()=>{};context.refreshEditorIntegrity=async()=>{};context.applyDriftFilter=()=>{};
+context.invalidateEditorIntegrity=()=>{};context.refreshEditorIntegrity=async()=>{};context.applyRowDriftFilter=()=>{};
 context._driftBadge=()=>'';context.getChunkRowState=()=>'pending';context.ensureEditorRenderSnapshot=async()=>context.cachedChunks;
 const row=document.querySelector('#chunks-table-body tr[data-id="1"]');
 row.children.filter(c=>c.classList.contains('chunk-audio')).forEach(c=>c.remove());

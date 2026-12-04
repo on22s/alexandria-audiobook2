@@ -7,7 +7,8 @@ SOURCE=Path(__file__).resolve().parent.parent/'static/js/app-core.js'
 HARNESS=r'''
 const assert=require('assert'),fs=require('fs'),vm=require('vm');const source=fs.readFileSync(process.argv[1],'utf8'),artifact=process.argv[2];
 const marker=source.includes('const pendingChunkEdits =')?'const pendingChunkEdits =':'window.updateChunk =';
-const edits=source.slice(source.indexOf(marker),source.indexOf('window.generateChunk ='));
+const edits=source.slice(source.indexOf('function renderChunkDeliveryNote('),source.indexOf('function ensureChunkRefresh('))
+    +source.slice(source.indexOf(marker),source.indexOf('window.generateChunk ='));
 const render=source.slice(source.indexOf('async function _runBatchRender('),source.indexOf("document.getElementById('btn-merge').addEventListener"));
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function client(){
@@ -15,7 +16,7 @@ function client(){
  const row={dataset:{id:'7',uid:'row-7',bookToken:'book-token'},classList:{add(){}},querySelector:selector=>selector==='.badge'?{}:selector==='.d-flex'?{querySelector:()=>null}:selector==='.chunk-text'?{value:controls.text}:null,querySelectorAll:()=>Object.entries(controls).map(([field,value])=>({value,getAttribute:()=>`updateChunk(7, '${field}', this.value)`}))};
  const calls=[],errors=[],gates=[],gets=[],batches=[];let hold=true,fail=false,holdRead=false,readRelease;
  fs.writeFileSync(artifact,JSON.stringify([{id:7,uid:'row-7',text:'',speaker:'OLD',status:'pending'}]));
- const context={URLSearchParams,currentBookFilename:'fixture-book',setTimeout(){},refreshDeliveryReview:async()=>null,invalidateEditorIntegrity(){},refreshEditorIntegrity:async()=>{},refreshRuntimeEstimate:async()=>{},window:{},document:{getElementById:()=>({style:{}}),querySelector:()=>row,querySelectorAll:selector=>selector==='#chunks-table-body tr[data-id]'?[row]:[]},console:{error(){},log(){}},showToast:error=>errors.push(error),showConfirm:async()=>true,cancelRender(){},_startPolling(){},loadChunks:async()=>{},runDriftCheck(){},API:{post:async(url,data)=>{
+ const context={URLSearchParams,chunkRefreshPromise:null,currentBookFilename:'fixture-book',setTimeout(){},refreshDeliveryReview:async()=>null,invalidateEditorIntegrity(){},refreshEditorIntegrity:async()=>{},refreshRuntimeEstimate:async()=>{},window:{},document:{getElementById:()=>({style:{}}),querySelector:()=>row,querySelectorAll:selector=>selector==='#chunks-table-body tr[data-id]'?[row]:[]},console:{error(){},log(){}},showToast:error=>errors.push(error),showConfirm:async()=>true,cancelRender(){},_startPolling(){},loadChunks:async()=>{},runDriftCheck(){},API:{post:async(url,data)=>{
  calls.push({url,data:JSON.parse(JSON.stringify(data))});
  if(url.startsWith('/api/chunks/7?')){
   if(hold){await new Promise(resolve=>gates.push(resolve));}if(fail){throw new Error('fixture row write failed');}

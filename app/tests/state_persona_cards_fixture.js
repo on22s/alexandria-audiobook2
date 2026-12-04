@@ -42,6 +42,26 @@ load('window.selectVoiceCandidate =', 'async function applyConfirmedVoiceRemoval
 load('function getSuggestionCandidateConfig(', 'async function suggestVoices(');
 load('window.suggestMoreVoices =', 'function renderVoiceSuggestions(');
 const html = context.getStateVoiceCardsMarkup([voice]);
+const options = {};
+for (const kind of ['clone', 'design', 'custom', 'lora', 'builtin_lora', 'ensemble']) {
+    const cardHtml = context.createVoiceCard({...voice, config: {...base, type: kind}}, 1);
+    const clonePanel = cardHtml.match(/class="clone-opts" style="display: (\w+)"([\s\S]+?)<!-- LoRA Options -->/);
+    const designPanel = cardHtml.match(/class="design-opts" style="display: (\w+)"([\s\S]+?)<!-- Ensemble Options -->/);
+    assert(clonePanel[2].includes('Clone voices ignore per-line delivery instructions.'));
+    assert(designPanel[2].includes('Per-line instruct is appended to this description as delivery/emotion direction'));
+    assert.equal(clonePanel[1], kind === 'clone' ? 'block' : 'none');
+    assert.equal(designPanel[1], kind === 'design' ? 'block' : 'none');
+    options['.' + kind.replace('_', '-') + '-opts'] = {style: {}};
+}
+load('function showVoiceTypeOptions(', 'async function refreshVoiceMetadata(');
+let saveCount = 0;
+context.saveVoicesDebounced = () => { saveCount++; };
+for (const kind of ['design', 'clone', 'ensemble']) {
+    context.toggleVoiceType({value: kind, closest: () => ({querySelector: name => options[name]})});
+    assert.equal(options['.clone-opts'].style.display, kind === 'clone' ? 'block' : 'none');
+    assert.equal(options['.design-opts'].style.display, kind === 'design' ? 'block' : 'none');
+}
+assert.equal(saveCount, 3);
 assert.equal((html.match(/data-version="state_/g) || []).length, 4);
 assert(html.includes('class="voice-character-group"'), 'sorting must preserve a whole character group');
 assert(/onclick="openStatePersonaRecovery\(this\)"(?![^>]*disabled)/.test(context.getStateVoiceCardsMarkup([{...voice, config: {...base, versions: {}}, persona_states: states.map(state => ({...state, current: false}))}])));

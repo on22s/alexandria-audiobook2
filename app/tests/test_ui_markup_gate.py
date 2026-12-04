@@ -40,6 +40,8 @@ KEEP_ENGLISH = frozenset({
     '(prefers-reduced-motion: reduce)',
     # #1938 DOM IDs, tag/selector names and slider ARIA wiring, never copy.
     'render-pending-label', 'DETAILS', 'button, input, select, textarea, a, summary, [tabindex]',
+    # #2619 selected-line note element ID and the staged table's ARIA attribute name.
+    'editor-line-clone-delivery', 'aria-busy',
     # #2299 Audiobookshelf panel element ids its restore path looks up; wiring, not copy.
     'abs-server-url', 'abs-folder',
     # #2313 the saved-config read's own status line id; wiring, not copy.
