@@ -108,7 +108,7 @@ jobs:
           assert found == names, f"Missing requirement pins: {sorted(names - found)}"
           Path('fuzz-runtime-requirements.txt').write_text('\n'.join(selected) + '\n', encoding='utf-8')
           PY
-          python -m pip install -r fuzz-runtime-requirements.txt
+          python -m pip install -c app/constraints-fastapi.txt -r fuzz-runtime-requirements.txt
           python -m pip install -r app/requirements-test.txt
           python -m pip install --only-binary=:all: -r app/requirements-fuzz.txt
           rm -f fuzz-runtime-requirements.txt

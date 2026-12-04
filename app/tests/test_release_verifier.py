@@ -246,7 +246,8 @@ class CiEnvParityTests(unittest.TestCase):
             self.assertIn(script, Path(verify_release.__file__).read_text(encoding="utf-8"))
         steps = {step.get("name"): step for step in jobs["unit"]["steps"]}
         key = steps["Cache installed Python packages"]["with"]["key"]
-        for part in ("hashFiles('app/requirements.txt', '.github/workflows/tests.yml')",
+        for part in ("hashFiles('app/requirements.txt', 'app/constraints-fastapi.txt', "
+                     "'.github/workflows/tests.yml')",
                      "steps.setup-python.outputs.python-version",
                      "steps.runner.outputs.image", "steps.env-key.outputs.week"):
             self.assertIn(part, key)
