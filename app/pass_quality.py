@@ -1570,6 +1570,7 @@ ADJACENT_AUTO_QUOTE_ROLES = "adjacent_v1"
 REFERENCE_AUTO_QUOTE_ROLES = "grounded_reference_v1"
 DEVICE_AUTO_QUOTE_ROLES = "grounded_device_v1"
 ASSERTION_AUTO_QUOTE_ROLES = "assertion_time_v1"
+QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES = "qualified_predicate_v1"
 HOST_PREDICATE_AUTO_QUOTE_ROLES = "host_predicate_v1"
 ORDERED_ASIDE_AUTO_QUOTE_ROLES = "ordered_aside_v1"
 ASIDE_SPAN_AUTO_QUOTE_ROLES = "aside_span_v1"
@@ -1579,7 +1580,8 @@ EVENT_AUTO_QUOTE_ROLES = "device_event_v1"
 UTTERANCE_AUTO_QUOTE_ROLES = "utterance_source_v1"
 CONTEXT_AUTO_QUOTE_ROLES = "context_reference_v1"
 SCOPED_AUTO_QUOTE_ROLES = "scoped_reference_v1"
-_AUTO_HOST_POLICIES = (True, HOST_PREDICATE_AUTO_QUOTE_ROLES)
+_AUTO_SCOPED_POLICIES = (True, QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES)
+_AUTO_HOST_POLICIES = (*_AUTO_SCOPED_POLICIES, HOST_PREDICATE_AUTO_QUOTE_ROLES)
 _AUTO_ORDERED_POLICIES = (*_AUTO_HOST_POLICIES, ORDERED_ASIDE_AUTO_QUOTE_ROLES)
 _AUTO_ADJACENT_POLICIES = (*_AUTO_ORDERED_POLICIES, ASIDE_SPAN_AUTO_QUOTE_ROLES, MAIN_CLAUSE_AUTO_QUOTE_ROLES, ASSERTION_AUTO_QUOTE_ROLES, TIME_AUTO_QUOTE_ROLES, EVENT_AUTO_QUOTE_ROLES, DEVICE_AUTO_QUOTE_ROLES, UTTERANCE_AUTO_QUOTE_ROLES, CONTEXT_AUTO_QUOTE_ROLES, SCOPED_AUTO_QUOTE_ROLES, REFERENCE_AUTO_QUOTE_ROLES, ADJACENT_AUTO_QUOTE_ROLES)
 _AUTO_READER_EVENT_POLICIES = (*_AUTO_ADJACENT_POLICIES, READER_EVENT_AUTO_QUOTE_ROLES)
@@ -3757,7 +3759,7 @@ _AUTO_MODIFIED_NOUN = {
 _AUTO_MODIFIED_NOUN[True] = _AUTO_MODIFIED_NOUN[GOVERNING_AUTO_QUOTE_ROLES]
 _AUTO_MODIFIED_NOUN[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[BOUND_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
-_AUTO_MODIFIED_NOUN[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[TIME_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
+_AUTO_MODIFIED_NOUN[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[TIME_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[READING_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_OBJECT_END = re.compile(rf"^\s+{_AUTO_NOMINAL}(?:\s+{_AUTO_LOCATION})?(?=\s*[,.;!?]|\s*$)", re.I)
 _AUTO_ATTACHED_SUBJECT = rf"(?:(?i:the|an?)\s+{_AUTO_NOMINAL}|[^\W\d_][\w’'-]*)"
@@ -4050,7 +4052,7 @@ _AUTO_READING_GRAMMARS = {
         rf"{_AUTO_VOICED_MANNER}|in\s+(?:unison|chorus)|{_AUTO_BOUND_SILENT_MANNER}",
         _AUTO_BOUND_FINITE, current=True, bound=True),
 }
-_AUTO_READING_GRAMMARS[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[TIME_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[EVENT_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[True]
+_AUTO_READING_GRAMMARS[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[TIME_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[EVENT_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[True]
 
 _AUTO_COLLECTIVE_HEADS = frozenset({"board", "court", "panel", "press"})
 _AUTO_MATERIALS = frozenset({"brass", "bronze", "copper", "iron", "metal", "steel", "stone", "wood", "wooden"})
@@ -4558,15 +4560,39 @@ _AUTO_FACTIVE_THAT = re.compile(
 _AUTO_NEGATION = re.compile(r"\b(?:not|never|no\s+longer|nobody|no\s+one)\b|n[’']t\b", re.I)
 
 
-def _is_auto_asserted_state(clause, start, end, terminator):
+def _is_auto_asserted_state(clause, start, end, terminator, *, attached=False):
     """Return whether the narration itself asserts the silence at clause[start:end]."""
     if terminator == "?":
         return False
     before, after = clause[:start], clause[end:]
-    if _AUTO_UNASSERTED.search(before) or re.search(r",[^,]*" + _AUTO_UNASSERTED.pattern, after, re.I):
-        return False
-    for that in _AUTO_COMPLEMENT_THAT.finditer(before):
-        matrix = before[:that.start()]
+    if attached:
+        *fronted, local_before = before.split(",")
+        if _AUTO_UNASSERTED.search(local_before):
+            return False
+        matrix_parts = []
+        for seg in fronted:
+            stripped = seg.strip(" \t\r\n,.;:!?")
+            if not stripped:
+                continue
+            if _AUTO_QUALIFIER_FRONTED_ADJUNCT.match(stripped):
+                if _is_auto_predicate_qualifier(stripped, attached=True):
+                    return False
+                continue
+            if _AUTO_UNASSERTED.search(seg):
+                return False
+            matrix_parts.append(seg)
+        matrix_parts.append(local_before)
+        for seg in after.split(",")[1:]:
+            stripped = seg.strip(" \t\r\n,.;:!?")
+            if stripped and _is_auto_predicate_qualifier(stripped, attached=True):
+                return False
+        that_scope = ",".join(matrix_parts)
+    else:
+        if _AUTO_UNASSERTED.search(before) or re.search(r",[^,]*" + _AUTO_UNASSERTED.pattern, after, re.I):
+            return False
+        that_scope = before
+    for that in _AUTO_COMPLEMENT_THAT.finditer(that_scope):
+        matrix = that_scope[:that.start()]
         if not _AUTO_FACTIVE_THAT.search(matrix) or _AUTO_NEGATION.search(matrix):
             return False
     return True
@@ -4712,22 +4738,152 @@ def _is_auto_unasserted_emission(clause, event):
                 or re.match(r"\s*(?:only\s+)?(?:if|unless)\b", following, re.I))
 
 
-def _is_auto_predicate_qualifier(inner):
+_AUTO_QUALIFIER_OPENER = re.compile(
+    r"(?:according\s+to|or\s+so|(?:only\s+)?(?:if|unless)|as\s+(?:if|though))\b", re.I)
+_AUTO_QUALIFIER_AS_FAR_AS = re.compile(r"as\s+far\s+as\b", re.I)
+_AUTO_QUALIFIER_AS_FAR_EPISTEMIC = re.compile(
+    r"\b(?:know[ns]?|knew|tell|remember(?:s|ed)?|recall(?:s|ed)?|believ(?:e|es|ed)|"
+    r"suspect(?:s|ed)?|understand(?:s)?|understood|see[ns]?|saw|hear[ds]?|aware)\b", re.I)
+# Equative "as <adj/adv> as" introduces timing or manner rather than a report.
+_AUTO_QUALIFIER_EQUATIVE_AS = re.compile(
+    r"as\s+(?!far\s+as\b|the\b|an?\b|this\b|that\b|these\b|those\b|"
+    r"my\b|your\b|his\b|her\b|its\b|our\b|their\b|"
+    r"was\b|were\b|is\b|are\b|had\b|has\b|have\b)[\w'-]+\s+as\b", re.I)
+_AUTO_QUALIFIER_PREP_AS = re.compile(r"as\s+(?:of|for|to|in|at|with|against|per)\b", re.I)
+_AUTO_QUALIFIER_NON_COMMENT_LEAD = re.compile(
+    r"(?:which|who|whom|whose|that|where|when|whenever|wherever|while|whilst|"
+    r"after|before|until|till|since|once|because|although|though|whereas|even)\b", re.I)
+_AUTO_QUALIFIER_FRONTED_ADJUNCT = re.compile(
+    r"(?:as|when|whenever|while|whilst|after|before|until|till|since|once|"
+    r"because|although|though|even)\b", re.I)
+_AUTO_QUALIFIER_HEAD_SUBORDINATOR = re.compile(
+    r"\b(?:when|whenever|while|whilst|before|after|until|till|since|because|"
+    r"although|though|if|unless|whether|whereas)\b", re.I)
+_AUTO_QUALIFIER_NOUN_PREFIX = re.compile(
+    r"(?:^|\s)(?:the|an?|this|that|these|those|my|your|his|her|its|our|their|"
+    r"some|any|each|every|no|such|[\w’'-]+[’']s)\s+$", re.I)
+_AUTO_QUALIFIER_CLAUSE_NEG = re.compile(
+    r"\b(?:not|never|no\s+longer|nobody|no\s+one|none|neither|nor|no(?!\s+doubt\b)|"
+    r"hardly|scarcely|(?:fail(?:s|ed)?|refus(?:e|es|ed)|unable)\s+to)\b|n[’']t\b", re.I)
+_AUTO_QUALIFIER_EPISTEMIC_ADV = re.compile(
+    r"\b(?:perhaps|maybe|possibly|probably|apparently|supposedly|presumably|"
+    r"allegedly|reportedly|purportedly|ostensibly|mistakenly|wrongly|falsely|incorrectly)\b", re.I)
+_AUTO_QUALIFIER_BARE_UNCERTAIN = re.compile(
+    r"(?:(?:not|never)\s+(?:confirmed|verified|proved|proven|established|certain|sure)|"
+    r"unconfirmed|unverified|uncertain|unclear|doubtful|questionable|"
+    r"purportedly|ostensibly|rumou?red|alleged|supposed|suspected)", re.I)
+_AUTO_QUALIFIER_VERB = re.compile(
+    r"\b(?:"
+    r"(?P<report>claim(?:s|ed)?|suppos(?:e|es|ed)|imagin(?:e|es|ed)|pretend(?:s|ed)?|"
+    r"guess(?:es|ed)?|assum(?:e|es|ed)|believ(?:e|es|ed)|thinks?|thought|says?|said|"
+    r"insist(?:s|ed)?|alleg(?:e|es|ed)|rumou?r(?:s|ed)?|argu(?:e|es|ed)|"
+    r"suggest(?:s|ed)?|suspect(?:s|ed)?|speculat(?:e|es|ed)|surmis(?:e|es|ed)|"
+    r"presum(?:e|es|ed)|reckon(?:s|ed)?|report(?:s|ed)?|seem(?:s|ed)?|appear(?:s|ed)?|"
+    r"theori[sz](?:e|es|ed)|conjectur(?:e|es|ed)|hypothesi[sz](?:e|es|ed))|"
+    r"(?P<challenge>den(?:y|ies|ied)|doubt(?:s|ed)?|disput(?:e|es|ed)|question(?:s|ed)?|"
+    r"contest(?:s|ed)?|challeng(?:e|es|ed)|contradict(?:s|ed)?|refut(?:e|es|ed)|reject(?:s|ed)?)|"
+    r"(?P<factive>confirm(?:s|ed)?|verif(?:y|ies|ied)|prov(?:e|es|ed)|proven|"
+    r"show(?:s|ed)?|shown|establish(?:es|ed)?|record(?:s|ed)?|not(?:es|ed)|"
+    r"certif(?:y|ies|ied)|demonstrat(?:e|es|ed)|attest(?:s|ed)?)|"
+    r"(?P<uncertain_adj>unconfirmed|unverified|uncertain|unclear|doubtful|questionable)"
+    r")\b", re.I)
+_AUTO_QUALIFIER_ADJUNCT_PIECE = (
+    r"(?:"
+    r"(?:earlier|later|then|now|once|still|already|recently|yesterday|today|tonight|"
+    r"beforehand|afterwards?|here|there|too|also|indeed|widely|openly|privately|"
+    r"quietly|briefly|wrongly|falsely|mistakenly|incorrectly|apparently|supposedly|"
+    r"allegedly|reportedly|perhaps|so\s+far|"
+    r"at\s+(?:first|all|least|once|noon|midnight|dawn|dusk)|"
+    r"at\s+(?:the|that)\s+(?:time|moment|point|hour|meeting|hearing|trial|reading)|"
+    r"on\s+(?:that|the)\s+(?:day|morning|evening|night|occasion)|"
+    r"for\s+(?:a\s+(?:while|moment|time)|days|hours|minutes|weeks|years|some\s+time)|"
+    r"by\s+(?:then|noon|midnight|now))|"
+    r"(?:by|to)\s+(?:(?:the|an?|this|that|his|her|their|our|my|your|each|every|some|any|no)\s+)?"
+    r"(?:[\w’'-]+\s+){0,2}(?:no\s+one|[\w’'-]+)|"
+    r"(?:in|during|before|after|since|from|until|till|over|throughout|within)\s+"
+    r"(?:(?:the|an?|this|that|these|those|his|her|their|our|my|your|each|every|some|any|no)\s+)?"
+    r"(?:[\w’'-]+\s+){0,2}[\w’'-]+"
+    r")"
+)
+_AUTO_QUALIFIER_TAIL = re.compile(
+    rf"^(?:\s+to\s+(?:have\s+)?(?:know[ns]?|verif(?:y|ied)|confirm(?:ed)?|prov(?:e|ed|en)|"
+    rf"believ(?:e|ed)|suspect(?:ed)?|remember(?:ed)?|recall(?:ed)?|seen|heard|witnessed))?"
+    rf"(?:\s+{_AUTO_QUALIFIER_ADJUNCT_PIECE}){{0,2}}\s*$", re.I)
+_AUTO_QUALIFIER_BARE_PASSIVE = frozenset({"rumored", "rumoured", "alleged", "supposed", "suspected"})
+
+
+def _is_auto_predicate_qualifier(inner, *, attached=False):
     """Whether this aside qualifies the host claim rather than describing its subject."""
-    body = _blank_auto_spans(inner, _get_auto_closed_asides(inner)).strip()
-    if re.match(r"(?:according\s+to|or\s+so|if|unless|as\s+(?:if|though))\b", body, re.I):
+    nested = _get_auto_closed_asides(inner)
+    blanked = _blank_auto_spans(inner, nested)
+    lead_trim = len(blanked) - len(blanked.lstrip())
+    body = blanked.strip()
+    if not attached:
+        if re.match(r"(?:according\s+to|or\s+so|if|unless|as\s+(?:if|though))\b", body, re.I):
+            return True
+        if re.match(r"as\s+", body, re.I):
+            return bool(_AUTO_UNASSERTED.search(body) or _AUTO_NEGATION.search(body)
+                        or re.search(r"\bsuspect(?:s|ed)?\b", body, re.I))
+        # A complete comment clause ("the clerk guessed") can qualify the
+        # interrupted predicate. A relative with its own complement cannot.
+        report = _AUTO_UNASSERTED.search(body)
+        return bool((report and report.end() == len(body) and not _AUTO_RELATIVE_ASIDE.match(body))
+                    or _EPISTEMIC_UNCERTAINTY_ADVERB_RE.fullmatch(body) or _UNASSERTED.fullmatch(body))
+    if not body:
+        return False
+    if _AUTO_QUALIFIER_OPENER.match(body):
         return True
-    if re.match(r"as\s+", body, re.I):
-        return bool(_AUTO_UNASSERTED.search(body) or _AUTO_NEGATION.search(body)
-                    or re.search(r"\bsuspect(?:s|ed)?\b", body, re.I))
-    # A complete comment clause ("the clerk guessed") can qualify the
-    # interrupted predicate. A relative with its own complement cannot.
-    report = _AUTO_UNASSERTED.search(body)
-    return bool((report and report.end() == len(body) and not _AUTO_RELATIVE_ASIDE.match(body))
-                or _EPISTEMIC_UNCERTAINTY_ADVERB_RE.fullmatch(body) or _UNASSERTED.fullmatch(body))
+    if _AUTO_QUALIFIER_AS_FAR_AS.match(body):
+        return bool(_AUTO_QUALIFIER_AS_FAR_EPISTEMIC.search(body))
+    if (_EPISTEMIC_UNCERTAINTY_ADVERB_RE.fullmatch(body)
+            or _UNASSERTED.fullmatch(body)
+            or _AUTO_QUALIFIER_BARE_UNCERTAIN.fullmatch(body)):
+        return True
+    if _AUTO_QUALIFIER_EQUATIVE_AS.match(body) or _AUTO_QUALIFIER_PREP_AS.match(body):
+        return False
+    lead = re.match(r"(?P<kind>as|so)\s+", body, re.I)
+    if lead:
+        has_as = lead["kind"].casefold() == "as"
+        clause_offset = lead.end()
+        clause = body[clause_offset:]
+    else:
+        if _AUTO_QUALIFIER_NON_COMMENT_LEAD.match(body):
+            return False
+        has_as = False
+        clause_offset = 0
+        clause = body
+    # An evidential/comment clause qualifies the host only when its verb takes
+    # a gap complement (the host claim) rather than an overt object or nested clause.
+    for match in _AUTO_QUALIFIER_VERB.finditer(clause):
+        head = clause[:match.start()]
+        tail = clause[match.end():]
+        if _AUTO_QUALIFIER_HEAD_SUBORDINATOR.search(head) or _AUTO_QUALIFIER_NOUN_PREFIX.search(head):
+            continue
+        if not _AUTO_QUALIFIER_TAIL.match(tail):
+            continue
+        verb_end = lead_trim + clause_offset + match.end()
+        if any(start >= verb_end and not _AUTO_QUALIFIER_TAIL.match(" " + inner[start + 1:stop - 1].strip())
+               for start, stop in nested):
+            continue
+        negated = bool(_AUTO_QUALIFIER_CLAUSE_NEG.search(head) or _AUTO_QUALIFIER_CLAUSE_NEG.search(tail))
+        if not has_as and not lead and not head.strip():
+            # Bare single-word forms without a subject only qualify as passive
+            # uncertainty/report participles or negated verifications.
+            if not (match["uncertain_adj"] or match[0].casefold() in _AUTO_QUALIFIER_BARE_PASSIVE
+                    or (match["factive"] and negated)):
+                continue
+        if _AUTO_QUALIFIER_EPISTEMIC_ADV.search(head) or _AUTO_QUALIFIER_EPISTEMIC_ADV.search(tail):
+            return True
+        if match["report"]:
+            return True
+        if match["challenge"] or match["uncertain_adj"]:
+            return not negated
+        if match["factive"]:
+            return negated
+    return False
 
 
-def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, joined=False, scoped=False):
+def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, joined=False, scoped=False, attached=False):
     """Yield ordered device evidence with its enclosing clause and dating context.
 
     A complete aside is blanked from its host clause, so an attached modifier
@@ -4765,7 +4921,7 @@ def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, jo
                 # ("claimed that during ...", "if during ...") of the second.
                 lead = re.split(boundary, text[:match.start()], flags=re.I)[-1]
                 matrix = lead + suffix[:state.end()]
-                if not _is_auto_asserted_state(matrix, len(matrix), len(matrix), ""):
+                if not _is_auto_asserted_state(matrix, len(matrix), len(matrix), "", attached=attached):
                     unasserted_starts.add(match.end() + 1)
             text = text[:match.end()] + ";" + text[match.end() + 1:]
         if evidence:
@@ -4793,7 +4949,8 @@ def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, jo
                 # Children still contribute their own events in source order.
                 # Only a qualifier interrupting this predicate governs its assertion.
                 qualifiers = [start for start, stop in children
-                              if _is_auto_predicate_qualifier(prior[offset + start + 1:offset + stop - 1])]
+                              if _is_auto_predicate_qualifier(prior[offset + start + 1:offset + stop - 1],
+                                                              attached=attached)]
                 events = [(end, kind, match) for end, kind, match in events
                           if not any(match.start() < start < end for start in qualifiers)
                           and not (kind == "emission" and _is_auto_unasserted_emission(clause, match))]
@@ -4812,19 +4969,20 @@ def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, jo
             if local == len(clause):
                 break
             inner = prior[offset + local + 1:offset + end - 1]
-            asserted = (clause_host is None or clause_host[0]) and _is_auto_asserted_state(clause, local, local, terminator)
+            asserted = (clause_host is None or clause_host[0]) and _is_auto_asserted_state(
+                clause, local, local, terminator, attached=attached)
             if scoped and _AUTO_REPORT_CONTENT.search(clause[:local]):
                 # A child supplying the contents of a report inherits its uncertainty.
                 asserted = False
             past = (host is not None and host[1]) or bool(_AUTO_PAST_DAY.search(clause))
             yield from _iter_auto_evidence_clauses(
                 inner, boundary, (asserted, past, bool(_AUTO_RELATIVE_ASIDE.match(inner))),
-                ordered=ordered, joined=joined, scoped=scoped)
+                ordered=ordered, joined=joined, scoped=scoped, attached=attached)
             cursor = end
         offset += len(clause) + len(terminator)
 
 
-def _has_competing_auto_utterance(prior, confirmation, *, bind_events=True, bind_states=False, local_dates=False, main_clause=False, aside_spans=False, ordered=False, joined=False, scoped=False):
+def _has_competing_auto_utterance(prior, confirmation, *, bind_events=True, bind_states=False, local_dates=False, main_clause=False, aside_spans=False, ordered=False, joined=False, scoped=False, attached=False):
     """Return whether another emitter may have produced the confirmed sound.
 
     ``bind_events`` (device_event_v1) separates concessions and clears matching
@@ -4848,7 +5006,7 @@ def _has_competing_auto_utterance(prior, confirmation, *, bind_events=True, bind
         prior = _AUTO_EVENT_ASIDE.sub(" ", prior)
         prior = _AUTO_ADJUNCT_RELATIVE.sub(r"\1", prior)
     if aside_spans:
-        spans = _iter_auto_evidence_clauses(prior, boundary, ordered=ordered, joined=joined, scoped=scoped)
+        spans = _iter_auto_evidence_clauses(prior, boundary, ordered=ordered, joined=joined, scoped=scoped, attached=attached)
     else:
         parts = re.split(f"({boundary})", prior, flags=re.I)
         spans = ((clause, terminator, None, clause, True, _get_auto_device_mentions(clause)) for clause, terminator in zip(parts[::2], [*parts[1::2], ""]))
@@ -4876,7 +5034,7 @@ def _has_competing_auto_utterance(prior, confirmation, *, bind_events=True, bind
                 # The subject's determiner phrase belongs to the silence clause.
                 phrase = _AUTO_DEVICE_MODIFIERS.search(clause[:state.start()]) if state["subject"] else None
                 if not _is_auto_asserted_state(clause, phrase.start() if phrase else state.start(),
-                                               state.end(), terminator) or (host and not host[0]):
+                                               state.end(), terminator, attached=attached) or (host and not host[0]):
                     continue
             if local_dates:
                 past = _has_past_auto_event_date(clause, state) or bool(host and host[1] and not dated)
@@ -4938,7 +5096,8 @@ def _get_auto_reader_confirmation(subjects, prior, confirmation, *, adjacent, gr
         if grounded in (*_AUTO_ORDERED_POLICIES, ASIDE_SPAN_AUTO_QUOTE_ROLES, MAIN_CLAUSE_AUTO_QUOTE_ROLES, ASSERTION_AUTO_QUOTE_ROLES, TIME_AUTO_QUOTE_ROLES) and _has_competing_auto_utterance(
                 prior, sentence, bind_states=True, local_dates=grounded != TIME_AUTO_QUOTE_ROLES,
                 main_clause=grounded == MAIN_CLAUSE_AUTO_QUOTE_ROLES, aside_spans=grounded in (*_AUTO_ORDERED_POLICIES, ASIDE_SPAN_AUTO_QUOTE_ROLES),
-                ordered=grounded in _AUTO_ORDERED_POLICIES, joined=grounded in _AUTO_HOST_POLICIES, scoped=grounded is True):
+                ordered=grounded in _AUTO_ORDERED_POLICIES, joined=grounded in _AUTO_HOST_POLICIES,
+                scoped=grounded in _AUTO_SCOPED_POLICIES, attached=grounded is True):
             return None
         return "SPOKEN"
     for pattern, role in ((_AUTO_OWNER_VOICE, "SPOKEN"), (_AUTO_OWNER_SILENCE, "NARRATOR"),
@@ -5239,7 +5398,7 @@ _AUTO_REPORTING_CLAUSES = {
 }
 _AUTO_REPORTING_CLAUSES[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[BOUND_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
-_AUTO_REPORTING_CLAUSES[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[TIME_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
+_AUTO_REPORTING_CLAUSES[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[TIME_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[READING_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _SOURCE_SPEECH_TAG = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"

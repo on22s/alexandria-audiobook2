@@ -419,6 +419,7 @@ class AutoQuoteRoleTests(unittest.TestCase):
              " then the keeper nodded. " + card, speech, speech, both),
         )
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,
+                     worker.QUALIFIED_PREDICATE_QUOTE_CUT_PLAN, worker.QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN,
                      worker.HOST_PREDICATE_QUOTE_CUT_PLAN, worker.HOST_PREDICATE_NATIVE_QUOTE_PLAN,
                      worker.ORDERED_ASIDE_QUOTE_CUT_PLAN, worker.ORDERED_ASIDE_NATIVE_QUOTE_PLAN,
                      worker.ASIDE_SPAN_QUOTE_CUT_PLAN, worker.ASIDE_SPAN_NATIVE_QUOTE_PLAN,
@@ -434,7 +435,8 @@ class AutoQuoteRoleTests(unittest.TestCase):
             if not round16:
                 expected_cases.extend((lead, issued if policy == worker.TIME_AUTO_QUOTE_ROLES else current)
                                       for lead, current, issued in dated_cases)
-            joined = policy in (True, worker.HOST_PREDICATE_AUTO_QUOTE_ROLES)
+            scoped = policy in (True, worker.QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES)
+            joined = scoped or policy == worker.HOST_PREDICATE_AUTO_QUOTE_ROLES
             ordered = joined or policy == worker.ORDERED_ASIDE_AUTO_QUOTE_ROLES
             span_policy = ordered or policy == worker.ASIDE_SPAN_AUTO_QUOTE_ROLES
             dated_aside = span_policy or policy == worker.MAIN_CLAUSE_AUTO_QUOTE_ROLES
@@ -476,24 +478,66 @@ class AutoQuoteRoleTests(unittest.TestCase):
             if joined:
                 expected_cases.extend((
                     ("Neither radio (both were offline) played a warning. " + card,
-                     speech if policy is True else both),
+                     speech if scoped else both),
                     ("Neither the bell nor the brass radio (both were offline) played a warning. " + card,
-                     speech if policy is True else both),
+                     speech if scoped else both),
                     ("Had the brass radio (which was tested) played a warning, the crew would have heard. " + card,
-                     speech if policy is True else both),
+                     speech if scoped else both),
                     ("If the brass radio [which was offline] played a warning, the trial would fail. " + card,
-                     speech if policy is True else both),
+                     speech if scoped else both),
                     ("If the clock was right, the brass radio [which was tested] played a warning. " + card, both),
                     (radio + "The brass radio was (according to an unverified rumor) muted. " + card,
-                     both if policy is True else speech),
+                     both if scoped else speech),
                     ("The brass radio (which was tested) played a warning, then the clerk asked if it worked. "
                      + card, both),
                     (radio + "The lights dimmed (the clerk quoted a rumor [the brass radio was muted]). " + card,
-                     both if policy is True else speech),
+                     both if scoped else speech),
                     ("During the fair that the brass radio announced today, was the brass radio muted? "
                      + card, both),
                     ("Neither radio (the steel speaker played a warning) played a warning. " + card, both),
                     (radio + "The brass radio was [as the keeper verified] muted. " + card, speech),
+                ))
+            if scoped:
+                attached = policy is True
+                expected_cases.extend((
+                    ("The brass radio was (as nobody disputed) still playing a warning today. " + card,
+                     both if attached else speech),
+                    ("The brass radio was (as no one doubted) still playing a warning today. " + card,
+                     both if attached else speech),
+                    ("The brass radio was (as the clerk guessed) still playing a warning today. " + card, speech),
+                    ("The brass radio was (as the clerk disputed) still playing a warning today. " + card, speech),
+                    (radio + "The brass radio was turned (as nobody disputed) off before the reading. " + card,
+                     speech if attached else both),
+                    (radio + "The steel radio was turned (as nobody disputed) off before the reading. " + card, both),
+                    (radio + "The brass radio was turned (as soon as the clerk guessed the code) off before the reading. "
+                     + card, speech if attached else both),
+                    (radio + "The brass radio was turned (as the clerk guessed the code) off before the reading. "
+                     + card, speech if attached else both),
+                    (radio + "The brass radio was turned (as nobody watched) off before the reading. " + card,
+                     speech if attached else both),
+                    (radio + "The brass radio was turned (after the clerk guessed) off before the reading. " + card,
+                     speech if attached else both),
+                    (radio + "The brass radio was turned (as the clerk guessed at the time) off before the reading. "
+                     + card, both),
+                    (radio + "The brass radio was turned (as the log did not confirm) off before the reading. "
+                     + card, both),
+                    (radio + "The brass radio was turned (as the log supposedly confirmed) off before the reading. "
+                     + card, both if attached else speech),
+                    (radio + "The brass radio was turned (as far as the clerk knew) off before the reading. "
+                     + card, both if attached else speech),
+                    (radio + "The brass radio was turned [the clerk suspected] off before the reading. "
+                     + card, both if attached else speech),
+                    (radio + "The brass radio was turned [nobody disputed] off before the reading. "
+                     + card, speech if attached else both),
+                    ("The brass radio was (the clerk guessed [the brass radio was muted]) still playing today. "
+                     + card, both if attached else speech),
+                    (radio + "The brass radio was turned (as the dispute ended) off before the reading. "
+                     + card, speech if attached else both),
+                    (radio + "As nobody disputed, the brass radio was turned off before the reading. "
+                     + card, speech if attached else both),
+                    (radio + "The brass radio was turned off before the reading, as soon as the clerk guessed the code. "
+                     + card, speech if attached else both),
+                    (radio + "The brass radio was turned off before the reading, as the clerk guessed. " + card, both),
                 ))
             for lead, expected in expected_cases:
                 # One chunk, then the same text across a cut before the quotation.
