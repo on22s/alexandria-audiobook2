@@ -4059,6 +4059,7 @@
   "setup.llm.llm-on-this-gpu.option.auto-yes-for-a-local": "自動（ローカルアドレスなら「はい」、リモートなら「いいえ」）",
   "setup.llm.llm-on-this-gpu.option.false": "いいえ - ホスト型 API、CPU のみのサーバー、または別のマシン",
   "setup.llm.llm-on-this-gpu.option.true": "はい - 音声生成とカードを共有",
+  "setup.llm.gpu-placement-notice": "保存済みの設定：「このマシンの GPU で実行しますか？」が「いいえ」ですが、ベース URL はこのコンピューター上のアドレスです。「いいえ」の場合、台本生成、レビュー、ペルソナ提案は音声生成と同時に実行できます。このモデルがこのマシンの GPU を使う場合は、プロバイダーリクエストオプションを開き、「自動」または「はい」を選んで保存してください。そうすればカードを待つようになります。CPU のみのサーバー、または別のマシンへのトンネルの場合は「いいえ」のままにしてください。",
   "setup.llm.llm-provider-extra-body.label": "カスタムリクエスト本文（JSON オブジェクト）",
   "setup.llm.llm-provider-headers.label": "カスタムヘッダー（JSON オブジェクト）",
   "setup.llm.llm-reasoning-effort.help": "この場所からのすべてのリクエスト（台本生成、レビュー、ペルソナ、ニックネーム）で <code>reasoning_effort</code> として送信されます。2026-09-14 にベースモデルで測定：<em>medium</em> は脇役の話者判定を 57 → 63% に上げ（キャストから主役を外すのと同程度）、所要時間は約 3× です。時間に余裕があるときに有効です。話者判定アダプターを読み込んでいる場合、設定はアダプターによって変わります（2026-09-20）：Qwen3.8 アダプターは小さな量子化で推論 <em>on</em> のときに有効、A3B アダプターは IQ1_M で推論 <em>none</em> のときだけ有効です。量子化ごとの表は <code>docs/guides/ATTRIBUTION_ADAPTER_SETUP.md</code> にあります。",

@@ -683,6 +683,23 @@ def is_llm_on_this_gpu(config) -> bool:
         return True
 
 
+def is_local_llm_marked_off_gpu(profile) -> bool:
+    """Whether this profile's explicit No is what lets its LLM work overlap audio.
+
+    True when an HTTP profile has `on_this_gpu` set false and a base URL that
+    Auto would treat as on this GPU. Admission honours that No for a CPU-only
+    server or a tunnel to another machine (#1193); Setup uses this answer to
+    explain the overlap (#2119). Read-only; it changes no admission decision.
+    """
+    if not isinstance(profile, dict) or profile.get("transport") == "manual":
+        return False
+    explicit = profile.get("on_this_gpu")
+    base_url = profile.get("base_url", "")
+    if explicit is None or explicit or not isinstance(base_url, str):
+        return False
+    return is_local_llm_endpoint(base_url)
+
+
 def llm_is_on_this_gpu() -> bool:
     """Read the active config through the shared local-GPU dispatch policy."""
     try:

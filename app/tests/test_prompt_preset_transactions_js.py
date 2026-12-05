@@ -9,7 +9,7 @@ HARNESS=r'''
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),source=fs.readFileSync(process.argv.at(-1),'utf8');
 const elements={},toasts=[],posts=[];let persisted=null,mode='fail',release,arrive;const entered=new Promise(resolve=>arrive=resolve);
 const element=id=>elements[id]??={value:'',checked:false,style:{},attributes:{},setAttribute(name,value){this.attributes[name]=String(value);},getAttribute(name){return this.attributes[name]??null;},removeAttribute(name){delete this.attributes[name];},replaceChildren(){},appendChild(){},classList:{},addEventListener(){}};
-const context={window:{prompt:(_question,defaultValue)=>_question==='Preset name:'?'new':'description',confirm:()=>true},document:{getElementById:element,createElement:()=>({appendChild(){},childElementCount:1})},showToast:(...args)=>toasts.push(args),showConfirm:async()=>true,showPresetEditor:async()=>({name:'new',description:'description'}),console,
+const context={window:{prompt:(_question,defaultValue)=>_question==='Preset name:'?'new':'description',confirm:()=>true},document:{getElementById:element,createElement:()=>({appendChild(){},childElementCount:1})},renderActiveLlmModeBadge(){},renderConfigWarnings(){},showToast:(...args)=>toasts.push(args),showConfirm:async()=>true,showPresetEditor:async()=>({name:'new',description:'description'}),console,
  API:{post:async(url,payload)=>{posts.push(JSON.parse(JSON.stringify(payload)));if(mode==='fail'){throw Error('HTTP 500 fixture');}if(mode==='hold'){arrive();await new Promise(resolve=>release=resolve);}persisted=JSON.parse(JSON.stringify(payload));},get:async()=>persisted}};
 context.window={...context.window};vm.createContext(context),context.t=context.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english))),context.formatUiSafetyText=context.formatUiSafetyText||((key,english,values=Object())=>context.t(key,english,values)),context.tSafety=context.tSafety||((key,english,values=Object())=>Object.fromEntries([['primary',context.t(key,english,values)],['secondary',null]]));const run=code=>vm.runInContext(code,context);
 run(fs.readFileSync(require('path').join(require('path').dirname(process.argv.at(-1)),'app-i18n.js'),'utf8'));
@@ -176,7 +176,7 @@ mode='fail';await assert.rejects(context.saveConfigPayload(context.buildConfigPa
         from attribution_prompt_variants import builtin_presets
         app=FastAPI();app.include_router(system.router)
         with tempfile.TemporaryDirectory() as root,patch.object(system,'CONFIG_PATH',str(Path(root,'config.json'))),patch.object(system,'project_manager',SimpleNamespace(reset_engine=lambda:None,engine=None)),TestClient(app,raise_server_exceptions=False) as client:
-            path=Path(root,'config.json');path.write_text('{}');original_bytes=path.read_bytes();requests=[];statuses=[]
+            path=Path(root,'config.json');path.write_text('{}');original_bytes=path.read_bytes();requests=[];statuses=[];reads=[]
             class Handler(BaseHTTPRequestHandler):
                 protocol_version = "HTTP/1.1"
                 def log_message(self,*args):pass
@@ -188,6 +188,15 @@ mode='fail';await assert.rejects(context.saveConfigPayload(context.buildConfigPa
                     except ConnectionResetError:
                         if self.raw_requestline is not None:raise
                         self.close_connection = True
+                def do_GET(self):
+                    response = client.get(self.path)
+                    reads.append((self.path, response.status_code))
+                    self.send_response(response.status_code)
+                    self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(response.content)))
+                    self.end_headers()
+                    self.wfile.write(response.content)
+
                 def do_POST(self):
                     body=self.rfile.read(int(self.headers['Content-Length']));requests.append(json.loads(body))
                     if len(requests)==1:
@@ -207,6 +216,7 @@ await context.window.savePassPromptPreset('pass3');assert.strictEqual(run('activ
 '''
             try:self.run_case(code)
             finally:server.shutdown();server.server_close();worker.join(timeout=2)
+            self.assertEqual([('/api/config', 200)], reads)
             self.assertFalse(worker.is_alive());self.assertEqual(2,len(requests));self.assertEqual([500,200],statuses);saved=json.loads(path.read_text());self.assertEqual('new',saved['prompts']['pass3_preset']);self.assertEqual('HTTP-persisted instruction',next(p for p in saved['prompts']['pass3_prompt_presets'] if p['name']=='new')['system_prompt'])
 
     def test_successful_attribution_save_and_delete_publish_exact_payload_and_selection(self):

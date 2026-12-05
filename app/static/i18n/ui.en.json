@@ -4533,6 +4533,7 @@
   "setup.llm.active.pending": "Active: {active} · Selected: {selected} — Save to apply",
   "setup.llm.active.remote": "Remote (Thunder / network)",
   "setup.llm.active.saved": "Active: {active}",
+  "setup.llm.gpu-placement-notice": "Saved setting: \"Runs on this machine's GPU?\" is No, but the Base URL is an address on this computer. With No, script generation, review and persona suggestions can run at the same time as audio generation. If this model uses this machine's GPU, open Provider request options, choose Auto or Yes, and save, so they wait for the card. Keep No for a CPU-only server or a tunnel to another machine.",
   "setup.llm.heading": "Connection",
   "setup.llm.intro": "Connect the language model that reads your book and identifies speakers. Each location keeps its own profile.",
   "setup.llm.key.hide": "Hide key",

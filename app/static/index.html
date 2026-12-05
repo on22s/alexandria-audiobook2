@@ -1704,6 +1704,10 @@
                             <label data-i18n="setup.llm.llm-provider-extra-body.label" class="form-label mt-2" for="llm-provider-extra-body">Custom request body (JSON object)</label>
                             <textarea class="form-control font-monospace" id="llm-provider-extra-body" rows="3" placeholder='{"top_k": 40}'></textarea>
                         </details>
+                        <div id="llm-gpu-placement-notice" class="alert alert-warning py-2 small mb-3" role="status" hidden>
+                            <i class="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>
+                            <span data-i18n="setup.llm.gpu-placement-notice">Saved setting: "Runs on this machine's GPU?" is No, but the Base URL is an address on this computer. With No, script generation, review and persona suggestions can run at the same time as audio generation. If this model uses this machine's GPU, open Provider request options, choose Auto or Yes, and save, so they wait for the card. Keep No for a CPU-only server or a tunnel to another machine.</span>
+                        </div>
                         <div class="form-check mb-3">
                             <input class="form-check-input" type="checkbox" id="llm-failover">
                             <label data-i18n="setup.llm.llm-failover.label" class="form-check-label" for="llm-failover">Fail over to the other profile when this one gives up</label>

@@ -13,7 +13,7 @@ const vm=require('node:vm'),assert=require('node:assert/strict');
 let finished=false;process.on("beforeExit",()=>assert(finished,"All asynchronous assertions must finish"));
 (async()=>{for(const failures of [0,1,2]){
 const reads=[],renders=[],warnings=[],toasts=[],fields={};const el=id=>fields[id]||(fields[id]={textContent:'',disabled:false,hidden:true});
-const c={config:{llm_mode:'remote'},promptSnapshot:'unchanged',getPromptPresetEditorSnapshot:()=> 'unchanged',document:{getElementById:el},currentLlmMode:'remote',savedLlmMode:'local',currentIsRemote:false,failoverIsRemote:false,activePromptPreset:'old',
+const c={window:{},config:{llm_mode:'remote'},promptSnapshot:'unchanged',getPromptPresetEditorSnapshot:()=> 'unchanged',document:{getElementById:el},currentLlmMode:'remote',savedLlmMode:'local',currentIsRemote:false,failoverIsRemote:false,activePromptPreset:'old',
 API:{get:async p=>{reads.push(p);if(reads.length<=failures){throw Error('known read failure');}return {llm_mode:'remote',is_remote:true,failover_is_remote:true,prompts:{attribution_preset:'custom'},prompt_presets:[{name:'custom'}]};}},
 renderActiveLlmModeBadge:()=>{},renderConfigWarnings:x=>warnings.push(x),renderPromptPresets:(p,a)=>renders.push({p,a}),showToast:(text,kind)=>toasts.push({text,kind}),console:{debug:()=>{}}};
 vm.createContext(c);c.t=c.t||((key,english,values=Object())=>Object.keys(values).reduce((text,name)=>text.split(String.fromCharCode(123)+name+String.fromCharCode(125)).join(String(values[name])),String(english)));vm.runInContext(HELPER,c);await vm.runInContext('(async()=>{'+BODY+'})()',c);
