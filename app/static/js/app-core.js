@@ -1616,21 +1616,42 @@
         // #2119: the server decides whether a saved No removes the GPU lock.
         // Install the notice with the form, before workbench starts its config GET.
         const llmGpuPlacement = {
-            saved: {}, edits: {local: 0, remote: 0}, baseline: {},
+            endpoints: {}, edits: {local: 0, remote: 0}, baseline: {},
             applySaved(config, baseline) {
-                this.saved = config?.llm_local_address_marked_off_gpu || {};
                 if (baseline) { this.baseline = baseline; }
+                this.endpoints = {};
+                // A status-only GET may describe another tab's save. Keep just
+                // the destinations for which the server actually issued a notice.
+                if (config && config.llm_mode === this.baseline.mode) {
+                    for (const mode of ['local', 'remote']) {
+                        const profile = config['llm_' + mode];
+                        if (config.llm_local_address_marked_off_gpu?.[mode] === true
+                                && profile?.on_this_gpu === false && (profile.transport ?? 'http') === 'http'
+                                && typeof profile.base_url === 'string') {
+                            this.endpoints[mode] = getLlmPlacementEndpoint(profile.base_url);
+                        }
+                    }
+                }
                 renderLlmGpuPlacementNotice();
             }
         };
         window.llmGpuPlacement = llmGpuPlacement;
 
+        // Save trims HTTP addresses and supplies /v1. Compare destination
+        // identity in that form even when the input keeps its original spelling.
+        function getLlmPlacementEndpoint(url) {
+            const endpoint = url.trim().replace(/\/+$/, '');
+            return endpoint && !endpoint.endsWith('/v1') ? endpoint + '/v1' : endpoint;
+        }
+
         function renderLlmGpuPlacementNotice() {
             const notice = document.querySelector('#llm-gpu-placement-notice');
             if (!notice) { return; }
             const mode = document.querySelector('#llm-mode').value;
-            notice.hidden = !(llmGpuPlacement.saved[mode] === true
-                && llmGpuPlacement.edits[mode] === llmGpuPlacement.baseline[mode]);
+            notice.hidden = !(llmGpuPlacement.edits[mode] === llmGpuPlacement.baseline[mode]
+                && document.querySelector('#llm-on-this-gpu').value === 'false'
+                && document.querySelector('#llm-transport').value === 'http'
+                && llmGpuPlacement.endpoints[mode] === getLlmPlacementEndpoint(document.querySelector('#llm-url').value));
         }
 
         function onLlmGpuPlacementEdit(event) {
@@ -1960,7 +1981,7 @@
             if (configSavePending) { throw new Error('Wait for the current configuration save to finish.'); }
             window.invalidateSetupPreview?.();
             configSavePending = true;
-            const submittedPlacementEdits = {...window.llmGpuPlacement?.edits};
+            const submittedPlacement = {mode: payload.llm_mode, ...window.llmGpuPlacement?.edits};
             const controls = Array.from(document.getElementById('config-form')?.querySelectorAll?.('[data-config-save-action]') || [])
                 .map(button => ({button, disabled: button.disabled}));
             controls.forEach(({button}) => { button.disabled = true; });
@@ -1974,8 +1995,8 @@
                 await API.post('/api/config', payload);
                 if (status) { status.textContent = t('setup.config.saved', 'Configuration saved.'); }
                 try {
-                    // The counts belong to the submitted form. The next GET supplies the flags.
-                    window.llmGpuPlacement?.applySaved(null, submittedPlacementEdits);
+                    // The mode and edit counts belong to the submitted form.
+                    window.llmGpuPlacement?.applySaved(null, submittedPlacement);
                     renderReviewLabelsOnlyPointer();
                     if (onSaved) { await onSaved(); }
                 } catch (error) {
@@ -2582,7 +2603,7 @@
                 document.getElementById('llm-ssh').value = config.llm_remote_ssh || '';
                 populateLlmInputs(currentLlmMode);
                 onLlmModeChange(true);
-                window.llmGpuPlacement?.applySaved(config, {...window.llmGpuPlacement.edits});
+                window.llmGpuPlacement?.applySaved(config, {mode: currentLlmMode, ...window.llmGpuPlacement.edits});
                 document.getElementById('tts-mode').value = config.tts.mode || 'local';
                 document.getElementById('tts-url').value = config.tts.url || 'http://127.0.0.1:7860';
                 document.getElementById('tts-external-urls').value = (config.tts.external_urls || []).join('\n');
