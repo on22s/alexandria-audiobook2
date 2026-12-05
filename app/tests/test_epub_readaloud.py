@@ -433,7 +433,13 @@ class UnknownDeclaredEncodingReaderTests(unittest.TestCase):
                 raw = _replace_declaration(_make_source_epub(), 'OEBPS/nav.xhtml',
                                            declaration)
                 _opf, _package, _ns, _manifest, spine, metadata = get_spine_documents(raw)
-                self.assertEqual([], metadata['toc'])
+                if b'shift_jis' in declaration:
+                    # ASCII bytes are valid Shift_JIS; the nav reader shares
+                    # the importer's strict decode (#2451). The NCX is unchanged.
+                    self.assertEqual(['Chapter One', 'Chapter Two'],
+                                     [entry['label'] for entry in metadata['toc']])
+                else:
+                    self.assertEqual([], metadata['toc'])
                 self.assertEqual(2, len(spine))
             with self.subTest(member='ncx', declaration=declaration):
                 raw = _put_member(_make_source_epub(), 'OEBPS/toc.ncx',
