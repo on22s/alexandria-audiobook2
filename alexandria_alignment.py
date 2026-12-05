@@ -281,6 +281,8 @@ def html_hidden_handling_applies(media_type, *, xml_well_formed: bool) -> bool:
     malformed XHTML - gets no hidden handling: hidden content is narrated
     exactly as ``origin/main`` narrated it (a documented leak, never a visible
     drop). :func:`extract_epub_text` and :func:`load_epub` both call this.
+    Extraction also omits the XHTML ``head`` exactly when this holds (#2561):
+    the same XML rendering never shows it, so read-aloud never maps it.
     """
     return (_normalized_media_type(media_type) == _XHTML_MEDIA_TYPE
             and bool(xml_well_formed))
@@ -1125,14 +1127,22 @@ class XmlSubtreeCut(NamedTuple):
     hidden_text_removed: bool
     visible_text_remains: bool
     saw_visible_element: bool
+    # With ``omit_xhtml_head``: byte offset of the first visible ``body``
+    # start tag when it sits inside an omitted XHTML ``head``, else ``None``.
+    head_body_start: int | None = None
 
 
 _NONSPOKEN_TAGS = frozenset({'script', 'style'})
 
 
+class _KeptSubtreeEnd(Exception):
+    """Internal: the kept subtree has ended, so the walk can stop."""
+
+
 def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                      omit_processing_instructions=False, empty_cdata=False,
-                     doctype_hazard=None, on_element=None):
+                     doctype_hazard=None, on_element=None, omit_xhtml_head=False,
+                     keep_subtree_at=None):
     """Cut ignored and hidden subtrees out of a well-formed XML document.
 
     This is the one XML walk behind both callers (Rule 15): script
@@ -1160,6 +1170,18 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
       inside a hidden subtree, and ``hidden_start`` is True only for the
       outermost hidden element. Extraction uses this to record anchors and
       hidden-content diagnostics; nothing else does.
+    * ``omit_xhtml_head`` - omit every ``head`` element in the XHTML
+      namespace (resolved through the ``xmlns`` stack; the local name is
+      exact, because XML names are case-sensitive), wherever it sits. This is
+      read-aloud's metadata rule (``epub_readaloud._EXCLUDE_METADATA``), so
+      extraction narrates exactly what read-aloud maps (#2561). A ``head`` in
+      another namespace, or ``HEAD``, is an ordinary element.
+      ``head_body_start`` then reports the first visible ``body`` start tag
+      (outside skipped and hidden subtrees) when it lies inside an omitted
+      head, for read-aloud's older-book fallback.
+    * ``keep_subtree_at`` - the byte offset of one element's start tag (a
+      ``head_body_start``). Only that element's subtree is returned, with the
+      other options applied inside it; the walk stops at its end tag.
 
     XML containment is the browser's rendering, so a hidden subtree is exactly
     its start tag through its matching end tag; the bytes outside it are kept
@@ -1210,6 +1232,13 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     seen_root = False
     doctype_hazard_found = False
     pending_ignored = None
+    # The outermost ignored subtree is an omitted XHTML head, and the depth
+    # of a skipped or hidden subtree nested inside it.
+    ignored_head = False
+    head_invisible_depth = 0
+    saw_body = False
+    head_body_start = None
+    keep_depth = 0
 
     def start_doctype(name, system_id, public_id, has_internal_subset):
         nonlocal doctype_hazard_found
@@ -1251,7 +1280,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         nonlocal cursor, ignored_depth, ignored_self_closing, in_hidden
         nonlocal non_spoken_depth, head_depth, head_title_depth
         nonlocal omitted, saw_hidden, seen_root, pending_ignored
-        nonlocal saw_visible_element
+        nonlocal saw_visible_element, ignored_head, head_invisible_depth
+        nonlocal saw_body, head_body_start, keep_depth
         start = parser.CurrentByteIndex
         if start < 0:
             raise ValueError('invalid XML: element position unavailable')
@@ -1282,18 +1312,52 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             head_title_depth += 1
         if local in _NONSPOKEN_TAGS:
             non_spoken_depth += 1
+        exact_local = name.rpartition(':')[2]
+        if keep_depth:
+            keep_depth += 1
+        elif keep_subtree_at is not None and start == keep_subtree_at:
+            # Only this subtree is kept: drop everything read before it and
+            # walk its inside as if no ancestor were ignored. The walk stops
+            # at its end tag, so the ancestors' state is never needed again.
+            ignored_depth = 0
+            ignored_self_closing = in_hidden = ignored_head = False
+            pending_ignored = None
+            head_invisible_depth = 0
+            candidate.clear()
+            omitted = True
+            end, keep_self_closing = _xml_start_tag_end(data, start)
+            if keep_self_closing:
+                candidate.extend(view[start:end])
+                raise _KeptSubtreeEnd()
+            cursor = start
+            keep_depth = 1
         if ignored_depth:
             ignored_depth += 1
+            if ignored_head:
+                if head_invisible_depth:
+                    head_invisible_depth += 1
+                elif (name.lower() in skip_set
+                      or (omit_hidden and is_hidden_xml_element(name, attrs, current_ns))):
+                    head_invisible_depth = 1
+                elif exact_local == 'body' and not saw_body:
+                    saw_body = True
+                    head_body_start = start
             if on_element is not None and in_hidden:
                 on_element(name, attrs, parser.CurrentLineNumber, True, True, False)
             return
         is_skip = name.lower() in skip_set
         is_hidden = (omit_hidden and not is_skip
                      and is_hidden_xml_element(name, attrs, current_ns))
+        prefix = name.partition(':')[0] if ':' in name else ''
+        is_head = (omit_xhtml_head and not (is_skip or is_hidden)
+                   and exact_local == 'head'
+                   and current_ns.get(prefix, '') == _XHTML_NS)
         if on_element is not None and is_hidden:
             on_element(name, attrs, parser.CurrentLineNumber, False, True, True)
-        if not (is_skip or is_hidden):
+        if not (is_skip or is_hidden or is_head):
             saw_visible_element = True
+            if exact_local == 'body':
+                saw_body = True
             return
         candidate.extend(view[cursor:start])
         cursor = start
@@ -1301,6 +1365,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         pending_ignored = name.lower()
         _, ignored_self_closing = _xml_start_tag_end(data, start)
         ignored_depth = 1
+        ignored_head = is_head
         if is_hidden:
             in_hidden = True
             saw_hidden = True
@@ -1308,7 +1373,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     def end_element(name):
         nonlocal cursor, ignored_depth, ignored_self_closing, in_hidden
         nonlocal non_spoken_depth, head_depth, head_title_depth
-        nonlocal pending_ignored
+        nonlocal pending_ignored, ignored_head, head_invisible_depth, keep_depth
         if len(ns_stack) > 1:
             ns_stack.pop()
         local = name.rpartition(':')[2].lower()
@@ -1318,6 +1383,18 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             head_title_depth -= 1
         elif local == 'head' and head_depth:
             head_depth -= 1
+        if head_invisible_depth:
+            head_invisible_depth -= 1
+        if keep_depth:
+            keep_depth -= 1
+            if not keep_depth:
+                # The kept subtree's own end tag: nothing after it is kept.
+                end = parser.CurrentByteIndex
+                close_end = data.find(b'>', end) if end >= 0 else -1
+                if close_end < 0:
+                    raise ValueError('invalid XML: kept element end unavailable')
+                candidate.extend(view[cursor:close_end + 1])
+                raise _KeptSubtreeEnd()
         if ignored_depth == 0:
             return
         ignored_depth -= 1
@@ -1326,6 +1403,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         was_self_closing = ignored_self_closing
         ignored_self_closing = False
         in_hidden = False
+        ignored_head = False
         pending_ignored = None
         end = parser.CurrentByteIndex
         if end < 0:
@@ -1362,6 +1440,12 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     try:
         try:
             parser.Parse(data, True)
+        except _KeptSubtreeEnd:
+            # The caller already established that the document is
+            # well-formed; the kept subtree is complete.
+            return XmlSubtreeCut(candidate.decode('utf-8'), True, saw_hidden,
+                                 hidden_text_removed, visible_text_remains,
+                                 saw_visible_element)
         except expat.ExpatError as error:
             reason = expat.ErrorString(error.code) or 'parse error'
             location = (f'(line {parser.ErrorLineNumber}, '
@@ -1385,11 +1469,13 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
         parser.DefaultHandler = None
     if not omitted:
         return XmlSubtreeCut(content, False, False, False,
-                             visible_text_remains, saw_visible_element)
+                             visible_text_remains, saw_visible_element,
+                             head_body_start)
     candidate.extend(view[cursor:])
     visible = candidate.decode('utf-8')
     return XmlSubtreeCut(visible, True, saw_hidden, hidden_text_removed,
-                         visible_text_remains, saw_visible_element)
+                         visible_text_remains, saw_visible_element,
+                         head_body_start)
 
 
 def strip_hidden_xml(content):
