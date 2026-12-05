@@ -6580,6 +6580,7 @@
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_bomless_utf16_chapter_exports_like_origin_main"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_decoding_refusal_names_the_navigation_member_in_the_export"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_large_bom_first_utf16_svg_spine_item_exports"
+    , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_legal_utf16_navigation_document_exports_like_its_utf8_twin"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_nul_bearing_or_truncated_advisory_navigation_drops_only_the_toc"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_refused_svg_spine_item_never_fails_a_reader"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_an_in_spine_navigation_document_is_advisory_like_main"

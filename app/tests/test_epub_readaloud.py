@@ -1137,25 +1137,69 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
         # #2478: the retained nav is parsed once by
         # _repair_recovered_nav_links before the output validator. A nav the
         # shared decode refuses must name the member, as every other reader
-        # does, instead of surfacing only the kind of markup.
+        # does, instead of surfacing only the kind of markup. #2471: the kind
+        # must describe the source bytes, not a re-encoded copy of them, so a
+        # UTF-32 or truncated UTF-16 nav is never reported as holding U+0000.
         with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as archive:
             nav = archive.read('OEBPS/nav.xhtml')
         nav_text = nav.decode('utf-8')
         rows = (
-            ('utf32', nav_text.encode('utf-32')),
-            ('nul', nav.replace(b'Chapter One', b'Chapter\x00One')),
+            ('utf32', nav_text.encode('utf-32'), r'is UTF-32 encoded'),
+            ('nul', nav.replace(b'Chapter One', b'Chapter\x00One'),
+             r'contains U\+0000'),
             ('truncated-utf16',
-             (('\t' * 8 + nav_text).encode('utf-16-le')) + b'\x00'),
+             (('\t' * 8 + nav_text).encode('utf-16-le')) + b'\x00',
+             r'is truncated UTF-16'),
         )
-        for label, payload in rows:
+        for label, payload, kind in rows:
             with self.subTest(case=label):
                 raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml', payload)
                 with self.assertRaisesRegex(
-                        alignment.EpubMarkupRefusal, r"'OEBPS/nav\.xhtml'"):
+                        alignment.EpubMarkupRefusal,
+                        kind + r".*'OEBPS/nav\.xhtml'") as caught:
                     build_epub_readaloud(
                         retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
                         audio_filename='audiobook.mp3',
                         script_entries=_script_entries())
+                if label != 'nul':
+                    self.assertNotIn('U+0000', str(caught.exception))
+
+    def test_a_legal_utf16_navigation_document_exports_like_its_utf8_twin(self):
+        # #2471: the retained nav was copied as UTF-16 bytes under a UTF-8
+        # declaration, so the output validator reparsed NUL-interleaved bytes
+        # and refused a legal book. Each UTF-16 shape must build the same nav
+        # bytes as the same document written in UTF-8: declaration and bytes
+        # agree, and no NUL reaches the output.
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as archive:
+            nav_text = archive.read('OEBPS/nav.xhtml').decode('utf-8')
+        self.assertTrue(nav_text.startswith('<?xml version="1.0"?>'))
+        undeclared = nav_text.split('?>', 1)[1]
+        rows = (
+            ('bom-first utf-16le', nav_text, codecs.BOM_UTF16_LE, 'utf-16-le'),
+            ('bom-first utf-16be', nav_text, codecs.BOM_UTF16_BE, 'utf-16-be'),
+            ('bom-less utf-16le after tabs', '\t' * 8 + undeclared, b'', 'utf-16-le'),
+            ('bom-less utf-16be after a space', ' ' + undeclared, b'', 'utf-16-be'),
+        )
+
+        def build_nav(payload):
+            raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml', payload)
+            built, report = build_epub_readaloud(
+                retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                audio_filename='audiobook.mp3', script_entries=_script_entries())
+            validate_epub_readaloud(built)
+            with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                return archive.read('OEBPS/nav.xhtml'), report
+
+        for label, text, bom, codec in rows:
+            with self.subTest(case=label):
+                expected, control_report = build_nav(text.encode('utf-8'))
+                nav_bytes, report = build_nav(bom + text.encode(codec))
+                self.assertEqual(expected, nav_bytes)
+                self.assertNotIn(b'\x00', nav_bytes)
+                root = ET.fromstring(nav_bytes)
+                self.assertIn('Chapter One', ''.join(root.itertext()))
+                self.assertEqual(control_report['spine_documents'],
+                                 report['spine_documents'])
 
     def test_a_nul_bearing_or_truncated_advisory_navigation_drops_only_the_toc(self):
         # Review 7 MEDIUM-1: a stray NUL, an NCX NUL, a truncated BOM-less
