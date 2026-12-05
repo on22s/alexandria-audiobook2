@@ -106,11 +106,13 @@ def _get_matrix_verb_spans(text):
     return tuple(sorted((head.idx, head.idx + len(head.text)) for head in heads))
 
 
-def get_report_verb_disagreement(clause, start, end):
+def get_report_verb_disagreement(clause, start, end, *, report_verb_pattern=None):
     """Return why the parse does not confirm clause[start:end] as the matrix report verb.
 
-    None means the parse chose the same verb token. Otherwise the reason is
-    DISAGREE, NO_PARSE_VERB or PARSER_UNAVAILABLE.
+    None means the parse agrees with the rules. When start is None (the rules
+    found a report-lexicon word in the clause but chose no matrix verb), the
+    parse must have a verbal matrix predicate that is not itself a report verb.
+    Otherwise the reason is DISAGREE, NO_PARSE_VERB or PARSER_UNAVAILABLE.
     """
     if _ensure_parser() is None:
         return PARSER_UNAVAILABLE
@@ -118,6 +120,11 @@ def get_report_verb_disagreement(clause, start, end):
     spans = _get_matrix_verb_spans(text)
     if not spans:
         return NO_PARSE_VERB
+    if start is None:
+        if report_verb_pattern is None or any(
+                report_verb_pattern.fullmatch(text[head_start:head_end]) for head_start, head_end in spans):
+            return DISAGREE
+        return None
     # The rules' verb is one word; compare the parse token that covers it.
     word = re.search(r"\S+", clause[start:end])
     if word is None:

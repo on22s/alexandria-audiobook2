@@ -90,6 +90,88 @@ class ParseGateClauseTests(unittest.TestCase):
         self.assertTrue(pq._is_auto_predicate_qualifier(clause, qualifier_policy=pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES))
         self.assertEqual("abstain:disagree", get_gate_verdict(clause))
 
+    def test_subject_internal_verbal_participle_is_not_accepted_as_matrix(self):
+        # Kills the any_verb mutant directly inside the gate test module: both
+        # clauses have a VERB token inside the subject ("reported", "called")
+        # that the rules pick while the parse's ROOT is "suspected".
+        for clause in ("as the man reported missing suspected",
+                       "as the woman called Harrow suspected"):
+            with self.subTest(clause=clause):
+                self.assertFalse(pq._is_auto_predicate_qualifier(
+                    clause, qualifier_policy=pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES))
+                self.assertEqual("abstain:disagree", get_gate_verdict(clause))
+
+    def test_naming_participle_and_unexamined_report_clauses_never_bypass_the_parse(self):
+        # F2: every reporting-clause path that contains a report-lexicon word
+        # must consult the parse instead of returning a rules-only False.
+        expected = (
+            ("as the woman called Harrow suspected", "abstain:disagree"),
+            ("as the porter named Harrow guessed", "abstain:disagree"),
+            ("as the woman called Harrow believed", "abstain:disagree"),
+            ("as the woman called Harrow suspected just then", "abstain:no_parse_verb"),
+            # en_core_web_sm also takes dubbed/nicknamed as ROOT, so both checks agree.
+            ("as the porter dubbed the Owl suspected", False),
+            ("as the porter nicknamed the Owl suspected", False),
+            # Other examined-is-None paths (head subordinator, subject span, noun prefix).
+            ("as the clerk after the storm suspected", "abstain:disagree"),
+            ("as the clerk after the storm suspected just then", "abstain:no_parse_verb"),
+            ("as the clerk who left before noon suspected", "abstain:disagree"),
+            ("as the man the clerk suspected", "abstain:no_parse_verb"),
+            # Genuine non-report matrix verbs stay False, now confirmed by the parse.
+            ("as the reviewer learned Inez had guessed just then", False),
+            ("as the archivist wrote Nola had surmised the cause just then", False),
+            ("as the dispute ended", False),
+            ("the clerk quoted a rumor [the amber radio was muted today]", False),
+        )
+        for clause, verdict in expected:
+            with self.subTest(clause=clause):
+                self.assertEqual(verdict, get_gate_verdict(clause))
+        # None of these paths may decide without the parser when it is missing.
+        with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
+            for clause, _ in expected:
+                with self.subTest(unavailable=clause):
+                    self.assertEqual("abstain:parser_unavailable", get_gate_verdict(clause))
+
+    def test_blanked_aside_space_collapse_preserves_the_parse(self):
+        # F3: blanking a parenthesised aside leaves a run of spaces that causes
+        # en_core_web_sm to insert a SPACE token and lose the verbal ROOT unless
+        # _collapse_space normalises the gap first.
+        cases = (
+            "as the porter (the old one) suspected a minute earlier",
+            "as the clerk (the old one) disputed yesterday",
+            "as the porter (the old one) disputed just then",
+        )
+        for clause in cases:
+            with self.subTest(clause=clause):
+                self.assertIs(True, get_gate_verdict(clause))
+                _, verb = pq._get_auto_predicate_qualifier_reading(
+                    clause, qualifier_policy=pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES)
+                self.assertIsNone(quote_role_parser._get_matrix_verb_spans(verb[0].rstrip()))
+
+    def test_simple_timed_clause_abstention_rate_is_pinned(self):
+        # N1: en_core_web_sm parses a bare timed clause like "the clerk suspected
+        # yesterday" as a noun phrase when "as" is stripped. Keeping "as" makes the
+        # fixture worse (239/27/1 vs 244/22/1), capitalising+period breaks stress
+        # clauses, and retrying with "as" would weaken single-parse soundness.
+        # Keep the single bare-clause parse and pin the measured 22/288 (7.6%) rate.
+        subjects = ("the clerk", "the porter", "the guard", "Harrow",
+                    "everyone", "the old clerk", "she", "the archivist")
+        verbs = ("suspected", "guessed", "claimed", "believed", "feared", "had suspected")
+        tails = ("", " just then", " yesterday", " at dawn", " a minute earlier", " later")
+        abstained = []
+        for tail in tails:
+            for subject in subjects:
+                for verb in verbs:
+                    clause = f"as {subject} {verb}{tail}"
+                    verdict = get_gate_verdict(clause)
+                    if isinstance(verdict, str):
+                        self.assertEqual("abstain:no_parse_verb", verdict)
+                        self.assertIn(tail, (" just then", " yesterday", " at dawn", " later"))
+                        abstained.append(clause)
+                    else:
+                        self.assertEqual(verb != "feared", verdict)
+        self.assertEqual(22, len(abstained))
+
     def test_older_policies_never_consult_the_parser(self):
         with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()) as out:
             for policy in (pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES, pq.MATRIX_REPORT_AUTO_QUOTE_ROLES,
@@ -158,6 +240,26 @@ class ParseGateChunkTests(unittest.TestCase):
         self.assertEqual([{"chunk": 1, "start": start, "end": start + len(QUOTE) - 1, "reason": "no_parse_verb"}],
                          manifest["telemetry"]["auto_quote_abstentions"])
 
+    def test_naming_participle_subject_abstains_in_both_quote_styles_and_across_a_seam(self):
+        # F2 production check: naming-participle subjects must leave the quote to
+        # Pass 2 instead of forcing SPOKEN via a rules-only False.
+        params = LLMGenParams(segmentation="auto", auto_quote_roles=True)
+        body = "Shut the east gate!"
+        for report, reason in (("As the woman called Harrow suspected", "no_parse_verb"),
+                               ("As the porter named Harrow guessed", "disagree")):
+            lead = f"{RADIO}{report} just then, the brass radio was turned off. {CARD}"
+            for quoted in (f"“{body}”", f"‘{body}’"):
+                for chunks, index in (([f"{lead} {quoted} {HEARD}"], 0), ([lead, f"{quoted} {HEARD}"], 1)):
+                    with self.subTest(report=report, quoted=quoted, seam=index == 1):
+                        analysis = list(worker.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))[index]
+                        src = chunks[index]
+                        voiced = (([{"type": "NARRATOR", "text": lead}] if index == 0 else [])
+                                  + [{"type": "SPOKEN", "text": body}, {"type": "NARRATOR", "text": HEARD}])
+                        self.assertEqual([reason], [a["reason"] for a in analysis.get("auto_quote_abstentions", [])])
+                        self.assertTrue(worker.validate_segment_for_params(src, voiced, params, analysis)["passed"])
+                        self.assertTrue(worker.validate_segment_for_params(
+                            src, [{"type": "NARRATOR", "text": src}], params, analysis)["passed"])
+
 
 class ParseGatePolicyTests(unittest.TestCase):
     def test_the_requirements_pin_the_parser_the_policy_records(self):
@@ -195,6 +297,49 @@ class ParseGatePolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "quote-role parser changed after admission"):
             worker.run_three_pass(client, "m", f"{RADIO}{CARD} {QUOTE}", LLMGenParams(segmentation="auto"),
                                   6000, run_spec_receipt=receipt)
+
+    def test_a_changed_parser_starts_a_new_job_on_the_native_route(self):
+        # N3: on the native route (no run_spec_receipt), auto_quote_parser is part
+        # of the checkpoint fingerprint, consistent with every other native run
+        # setting: a parser upgrade starts a fresh job instead of reusing or refusing.
+        source = f"{UNPARSED}{CARD} {QUOTE} {HEARD}"
+        params = LLMGenParams(max_tokens=500, temperature=0.0, segmentation="auto")
+        old_parser = "spacy==3.7.0;en_core_web_sm==3.7.1"
+        narrated = [{"type": "NARRATOR", "text": source}]
+        calls = []
+
+        def make_client(fail_segment=False):
+            n = {"count": 0}
+
+            def create(**kwargs):
+                calls.append(kwargs)
+                n["count"] += 1
+                if fail_segment:
+                    return SimpleNamespace(choices=[SimpleNamespace(
+                        message=SimpleNamespace(content="not json"), finish_reason="stop")], usage=None)
+                payload = narrated if n["count"] == 1 else [{"n": 0, "instruct": "Plain."}]
+                return SimpleNamespace(choices=[SimpleNamespace(
+                    message=SimpleNamespace(content=json.dumps(payload)), finish_reason="stop")], usage=None)
+            return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output = os.path.join(tmp, "annotated_script.json")
+            with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                worker.run_three_pass(make_client(), "m", source, params, 6000, output_path=output)
+            ckpt = json.loads(Path(worker.three_pass_checkpoint_path(output)).read_text(encoding="utf-8"))
+            self.assertEqual("done", ckpt["stage"])
+            self.assertEqual(old_parser, ckpt["fingerprint"]["auto_quote_parser"])
+            fp_new = dict(ckpt["fingerprint"], auto_quote_parser=quote_role_parser.get_parser_identity())
+            self.assertNotEqual(ckpt["fingerprint"], fp_new)
+            self.assertIsNone(worker._load_three_pass_checkpoint(output, fp_new, chunk_count=1))
+            calls.clear()
+            # With the current parser identity, the native route does not reuse the
+            # old completed checkpoint and does not raise a parser-change refusal:
+            # it starts a fresh job from pass 1.
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "pass 1"):
+                worker.run_three_pass(make_client(fail_segment=True), "m", source, params, 6000, output_path=output)
+        self.assertGreater(len(calls), 0)
 
 
 if __name__ == "__main__":

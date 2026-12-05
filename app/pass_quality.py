@@ -5028,7 +5028,8 @@ def _is_auto_predicate_qualifier(inner, *, qualifier_policy=False):
         inner, qualifier_policy=REPORT_SUBJECT_AUTO_QUOTE_ROLES)
     if verb is not None:
         import quote_role_parser
-        reason = quote_role_parser.get_report_verb_disagreement(*verb)
+        reason = quote_role_parser.get_report_verb_disagreement(
+            *verb, report_verb_pattern=_AUTO_QUALIFIER_VERB)
         if reason:
             raise AutoQuoteRoleAbstention(reason)
     return result
@@ -5118,12 +5119,21 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False):
             return not negated, verb
         if match["factive"]:
             return negated, verb
-    if examined is None:
-        return False, None
-    # Every report verb took an overt object. The matrix verb is the one the
-    # grammar bounded the search with, else the last verb it rejected.
+    # Every report verb took an overt object, or a non-report governor bounded
+    # the search before any report verb was examined. Ask the parse to confirm
+    # that matrix verb. When the rules rejected every report-lexicon word without
+    # naming a non-report matrix verb (e.g. a head subordinator or noun prefix),
+    # still gate through the parse with start=None so rules never decide alone.
     if stop < len(clause):
-        return False, (clause, re.search(r"\S+$", clause[:stop]).start(), stop)
+        bound = re.search(r"\S+$", clause[:stop])
+        if examined is not None or (
+                _AUTO_QUALIFIER_VERB.search(clause)
+                and not _AUTO_QUALIFIER_VERB.fullmatch(bound[0])):
+            return False, (clause, bound.start(), stop)
+    if examined is None:
+        if _AUTO_QUALIFIER_VERB.search(clause):
+            return False, (clause, None, None)
+        return False, None
     return False, examined
 
 
