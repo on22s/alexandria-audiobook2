@@ -449,6 +449,35 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                 self.assertEqual(len(prefix) if terminal else None, get_sentence_chunk_cut(text, 500))
                 self.assertEqual([text[:expected], text[expected:]], chunk_texts(text, 500))
 
+    def test_company_boundary_with_a_place_or_time_adjunct(self):
+        acquired = "They acquired Alder Co."
+        next_clause = "And Vera has renewed the license."
+        company = "And Partners has renewed the license."
+        for left, following, terminal in (
+                (acquired, "And, after lunch, the backup lamps flickered in the depot.", True),
+                (acquired, "And, after lunch, the backup lamps installed in the depot.", False),
+                (acquired, "And, after lunch, the backup lamps installed in the depot flickered in the rain.", True),
+                (acquired, "And — after lunch — the backup engine sputtered near the bridge.", True),
+                (acquired, "And — after lunch — the backup engine replaced near the bridge.", False),
+                (acquired, "And, after lunch, some of the lamps glimmered during the meeting.", True),
+                (acquired, "And, after lunch, some of the lamps replaced during the meeting.", False),
+                (acquired, "And, after lunch, the brass bells chimed by the new sexton.", False),
+                ("During early May, after lunch, newly licensed Alder Co.", company, False),
+                ("Between May and June, despite delays, newly licensed Alder Co.", company, False),
+                ("The board selected an agent, and after lunch, newly licensed Alder Co.", company, False),
+                ("The board selected agents, and after lunch, newly licensed Alder Co.", company, False),
+                ("The board selected Vera, and the trustees, after lunch, finally licensed Alder Co.", next_clause, True),
+                ("In May the trustees, after lunch, finally licensed Alder Co.", next_clause, True),
+                ("The newly elected trustees, after lunch, finally licensed Alder Co.", next_clause, True),
+                ("My trustees in the city — despite delays — finally licensed Alder Co.", next_clause, True)):
+            repeats, extra = divmod(479 - len(left), 6)
+            prefix = "b" * extra + "brick " * repeats + left + " "
+            text = prefix + following + " They continued the inspection through the evening."
+            with self.subTest(left=left, following=following):
+                expected = len(prefix) if terminal else text.rindex(" ", 0, 500) + 1
+                self.assertEqual(len(prefix) if terminal else None, get_sentence_chunk_cut(text, 500))
+                self.assertEqual([text[:expected], text[expected:]], chunk_texts(text, 500))
+
     def test_explicit_stop_after_company_abbreviation_at_the_default_tts_budget(self):
         for label, stop, following in (
                 ("At daybreak, they hired Vale Co.", "!", "And Sons stocked the other brands."),

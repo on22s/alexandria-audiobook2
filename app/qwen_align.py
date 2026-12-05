@@ -1151,7 +1151,14 @@ _COMPANY_ADVERB = rf"(?:{_RANK_CLAUSE_ADVERB}\s+)?"
 _COMPANY_AFTER_VERB = rf"(?:\s+{_RANK_CLAUSE_ADVERB})?"
 _COMPANY_QUALIFIER = (rf"{_COMPANY_OBLIQUE}\s+(?:{_RANK_DETERMINER}\s+)?{_COMPANY_ADVERB}"
                       rf"(?:{_COMPANY_NOUN_WORD}\s+){{0,2}}(?!{_RANK_CLAUSE_ADVERB}\b){_COMPANY_NOUN_WORD}")
-_COMPANY_FINITE_ONLY = rf"(?:{_COMPANY_AUXILIARY}|(?:out|over|under|with)?(?:{_RANK_DISTINCT_PAST})\b)"
+# In the head + past + PP construction, light, sound and motion verbs can
+# predicate the subject directly ("lamps glimmered in the hall"). The PP
+# alone cannot distinguish that from "lamps installed in the hall".
+_COMPANY_INTRANSITIVE_PAST = (r"(?:flickered|glimmered|glistened|glittered|glowed|shimmered|sparkled|"
+                             r"chimed|chirped|creaked|sputtered|"
+                             r"arrived|emerged|hesitated|laughed|lingered|shivered|trembled|vanished)")
+_COMPANY_FINITE_ONLY = (rf"(?:{_COMPANY_AUXILIARY}|(?:out|over|under|with)?(?:{_RANK_DISTINCT_PAST})\b|"
+                        rf"{_COMPANY_INTRANSITIVE_PAST}(?={_COMPANY_AFTER_VERB}(?!\s+by\b){_COMPANY_OBLIQUE}))")
 # "Returned to the hangar" and "refused to sign" retain the active reading.
 _COMPANY_MAIN_VERB = (rf"(?:{_COMPANY_FINITE_ONLY}|{_COMPANY_FINITE}"
                       rf"(?:(?!{_COMPANY_AFTER_VERB}{_COMPANY_OBLIQUE})|(?={_COMPANY_AFTER_VERB}\s+to\b)))")
@@ -1191,11 +1198,39 @@ _COMPANY_AND_ASIDE = re.compile(r"\s*(?:,[^,;.!?。！？…\n]+,|([—–])[^�
 # A comma after an interruption can resume a subject ("the directors,
 # after lunch, finally approved"). A fronted prepositional phrase has no
 # such subject ("at the meeting, after lunch, newly formed Alder Co.").
+_COMPANY_ASIDE_OPEN = re.compile(r"(?P<delimiter>[,—–])[^,;:.!?。！？…—–\n]+\Z")
+_COMPANY_CLAUSE_BREAK = re.compile(r"[,;:.!?。！？…—–\n]")
+_COMPANY_CLAUSE_COORDINATOR = re.compile(r"(?:and|but|or)\b\s*", re.I)
+_COMPANY_SUBJECT_START = re.compile(
+    rf"\b(?:[A-Z]|(?i:and|but|or|{_RANK_SPECIFIER}|{_COMPANY_PREPOSITION}|he|she|we|they|you)\b|{_RANK_PLURAL_NOUN}|{_COMPANY_FINITE})")
+# A complete introductory PP can precede a new determiner or pronoun
+# ("in June the trustees"). A proper name alone may still finish the PP.
+_COMPANY_PERSONAL_SUBJECT = r"(?:(?i:he|she|we|they|you)|I)"
+_COMPANY_FRONTED_PP = (rf"(?i:{_COMPANY_PREPOSITION})\s+(?:{_RANK_DETERMINER}\s+)?"
+                      rf"(?:{_COMPANY_NOUN_WORD}\s+){{1,3}}(?=(?i:{_RANK_SPECIFIER})\b|{_COMPANY_PERSONAL_SUBJECT}\b)")
+_COMPANY_SUBJECT_NOUN = rf"(?!{_COMPANY_FINITE}){_RANK_HEAD}"
 _COMPANY_INTERRUPTED_SUBJECT = re.compile(
-    rf"\b(?:(?i:{_RANK_SPECIFIER})\s+(?:{_RANK_HEAD}\s+){{0,2}}{_RANK_HEAD}|"
-    rf"(?i:he|she|we|they|you)|I|(?!(?i:{_COMPANY_PREPOSITION})\b){_COMPANY_PROPER_SUBJECT}|{_RANK_PLURAL_NOUN})"
-    rf"(?:{_COMPANY_QUALIFIER}){{0,2}}\s*(?P<delimiter>[,—–])[^,;.!?。！？…—–\n]+\Z")
-_COMPANY_PREPOSITION_END = re.compile(rf"\b{_COMPANY_PREPOSITION}\s+\Z", re.I)
+    rf"(?:{_COMPANY_FRONTED_PP})?(?:(?i:{_RANK_SPECIFIER})\s+(?:{_COMPANY_ADVERB}{_RANK_ATTRIBUTE}\s+){{0,2}}"
+    rf"(?:{_COMPANY_SUBJECT_NOUN}\s+){{0,2}}{_COMPANY_SUBJECT_NOUN}|{_COMPANY_PERSONAL_SUBJECT}|"
+    rf"(?!(?i:{_COMPANY_PREPOSITION})\b){_COMPANY_PROPER_SUBJECT}|{_RANK_PLURAL_NOUN})(?:{_COMPANY_QUALIFIER}){{0,2}}\s*")
+
+
+def _has_interrupted_company_subject(text, left, close):
+    """Read the subject before the paired delimiters from its clause onset."""
+    opening = _COMPANY_ASIDE_OPEN.search(text, left, close)
+    if not opening or opening["delimiter"] != text[close]:
+        return False
+    for boundary in _COMPANY_CLAUSE_BREAK.finditer(text, left, opening.start()):
+        left = boundary.end()
+    end = opening.start()
+    # Keep the original string so a partial word at the scan limit cannot
+    # become a preposition (e.g. the last two letters of "grain").
+    start = _COMPANY_SUBJECT_START.search(text, left, end)
+    if not start:
+        return False
+    coordinator = _COMPANY_CLAUSE_COORDINATOR.match(text, start.start(), end)
+    onset = coordinator.end() if coordinator else start.start()
+    return _COMPANY_INTERRUPTED_SUBJECT.fullmatch(text, onset, end) is not None
 
 
 def _is_company_opening_mark(char):
@@ -1263,9 +1298,7 @@ def _is_terminal_company_suffix(text, start, starter, policy):
     if not fronted or _COMPANY_BEFORE_MODIFIER.search(text, left, fronted.start("adverb")):
         return True
     if text[fronted.start()] in ",—–":
-        subject = _COMPANY_INTERRUPTED_SUBJECT.search(text, left, fronted.start())
-        return (subject is not None and subject["delimiter"] == text[fronted.start()]
-                and not _COMPANY_PREPOSITION_END.search(text, left, subject.start()))
+        return _has_interrupted_company_subject(text, left, fronted.start())
     return False
 
 
