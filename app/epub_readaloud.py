@@ -153,6 +153,9 @@ def _check_raw_uri(raw, what):
         if raw[i] == "%":
             if i + 2 >= len(raw) or raw[i + 1] not in _HEX_DIGITS or raw[i + 2] not in _HEX_DIGITS:
                 raise ValueError(f"Invalid percent escape in {what}: {raw!r}")
+            byte = int(raw[i + 1:i + 3], 16)
+            if byte < 0x20 or byte == 0x7F:
+                raise ValueError(f"Invalid URI in {what}: {raw!r}")
             i += 3
         else:
             i += 1
@@ -164,7 +167,7 @@ def _decode_uri_path(raw, what):
         decoded = unquote(raw, errors="strict")
     except (UnicodeDecodeError, ValueError) as error:
         raise ValueError(f"Invalid URI in {what}: {raw!r}") from error
-    if "\\" in decoded or any(ord(c) < 0x20 or ord(c) == 0x7F for c in decoded):
+    if "\\" in decoded:
         raise ValueError(f"Invalid URI in {what}: {raw!r}")
     return decoded
 
@@ -178,9 +181,12 @@ def _decode_uri_fragment(raw, what, *, optional=False):
         if optional:
             return None
         raise ValueError(f"Invalid URI in {what}: {raw!r}")
-    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in decoded):
-        raise ValueError(f"Invalid URI in {what}: {raw!r}")
     return decoded
+
+
+def _decode_nav_href_fragment(href):
+    # urlsplit strips tabs and line endings, including XML character references.
+    return _decode_uri_fragment(href.partition('#')[2], "nav href", optional=True)
 
 
 def _encode_uri_path(decoded_path):
@@ -413,7 +419,7 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                             target, context='navigation target',
                             spine_index=spine_index_by_key.get(
                                 get_epub_resource_key(target)))
-                        fragment = _decode_uri_fragment(parsed.fragment, "nav href", optional=True)
+                        fragment = _decode_nav_href_fragment(href)
                         if fragment is None:
                             # Dropping just the fragment would move the title to the chapter start.
                             continue
@@ -2797,14 +2803,15 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver):
             if (not href or parsed is None or parsed.scheme
                     or parsed.netloc or parsed.query or not parsed.path):
                 continue
-            try:
-                target = _resolve_uri_path(parsed.path, nav_dir, "nav href")
-                fragment = _decode_uri_fragment(parsed.fragment, "nav href") or None
-            except ValueError:
-                continue
+            target = _resolve_uri_path(parsed.path, nav_dir, "nav href")
             resolved, recovered = resolver.resolve(target, context='navigation target')
+            fragment = _decode_nav_href_fragment(href)
             if recovered and resolved is not None:
-                link.set('href', _nav_links_href(resolved, fragment, nav_dir))
+                repaired = _nav_links_href(resolved, fragment, nav_dir)
+                if fragment is None:
+                    # Repair only the chapter path. The original fragment has no UTF-8 spelling.
+                    repaired += '#' + parsed.fragment
+                link.set('href', repaired)
                 changed = True
     if not changed:
         return nav_bytes

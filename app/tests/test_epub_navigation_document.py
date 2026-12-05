@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
+import xml.etree.ElementTree as ET
 
 from fastapi import FastAPI
 import httpx
@@ -570,6 +571,47 @@ class ShiftJisNavigationTests(unittest.TestCase):
                         if title_index is None:
                             with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
                                 _build(raw, ['第一章', *expected], qwen=qwen)
+
+    def test_retained_navigation_recovers_path_independently_of_optional_anchor(self):
+        for encoding in ('utf-8', 'shift_jis'):
+            for declared in ('one.xhtml', 'ONE.xhtml'):
+                for suffix, use_title in (('#%ff', False), ('#%ff%2500', False),
+                                          ('#%E6%9C%88', True), ('', True)):
+                    with self.subTest(encoding=encoding, declared=declared, suffix=suffix):
+                        raw = navigation_epub(nav_body=japanese_nav(
+                            encoding, first_href=declared + suffix))
+                        with zipfile.ZipFile(io.BytesIO(raw)) as source:
+                            opf = source.read('book.opf').replace(b'one.xhtml', declared.encode())
+                            one = source.read('one.xhtml').replace(b'<p>', '<p id="月">'.encode())
+                        raw = _put_member(_put_member(raw, 'book.opf', opf), 'one.xhtml', one)
+                        text, _ = extract(raw)
+                        rows = ['Story begins.', '第二章', 'Story ends.']
+                        if use_title:
+                            rows.insert(0, '第一章')
+                        self.assertEqual(rows, text.split('\n\n'))
+                        for qwen in (False, True):
+                            built, _ = _build(raw, rows, qwen=qwen)
+                            with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                                nav = ET.fromstring(archive.read('nav.xhtml'))
+                                links = [(a.get('href'), a.text) for a in nav.iter(
+                                    '{http://www.w3.org/1999/xhtml}a')]
+                            self.assertEqual([('one.xhtml' + suffix, '第一章'),
+                                              ('two.xhtml', '第二章')], links)
+                            clips, _ = _clips(built, 'two.smil', 'two.xhtml')
+                            start, end = ('01.450', '01.950' if qwen else '02.000') if use_title else (
+                                '01.050', '01.550' if qwen else '01.600')
+                            self.assertEqual([('Story ends.', '00:00:' + start, '00:00:' + end)],
+                                             [clip[1:] for clip in clips])
+
+    def test_control_bytes_refuse_even_when_another_fragment_byte_is_undecodable(self):
+        for encoding in ('utf-8', 'shift_jis'):
+            for fragment in ('%00', '%ff%00', '%09%ff', '%ff%1f', '%7f%ff',
+                             '%ff&#9;', '&#10;%ff', '%ff&#13;'):
+                with self.subTest(encoding=encoding, fragment=fragment):
+                    raw = navigation_epub(nav_body=japanese_nav(
+                        encoding, first_href='one.xhtml#' + fragment))
+                    with self.assertRaisesRegex(ValueError, 'Invalid URI in nav href'):
+                        _build(raw, ['Story begins.', 'Story ends.'])
 
     def test_undecodable_anchors_do_not_switch_the_selected_navigation_source(self):
         for encoding in ('utf-8', 'shift_jis'):
