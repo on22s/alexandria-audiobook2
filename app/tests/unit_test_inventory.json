@@ -3747,6 +3747,7 @@
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_closed_company_label_and_terminal_question_at_the_default_tts_budget"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_commas_semicolons_and_colons_are_not_boundaries"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_company_names_and_new_sentences_at_the_default_tts_budget"
+    , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_company_subject_and_object_attachments_at_the_default_tts_budget"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_company_suffix_after_an_opening_mark_is_not_promoted"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_company_suffix_before_an_and_clause_at_the_default_tts_budget"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_company_suffix_before_and_keeps_the_company_name_together"

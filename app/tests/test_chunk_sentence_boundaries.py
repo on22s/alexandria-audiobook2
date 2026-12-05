@@ -388,6 +388,35 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                 self.assertEqual(len(left) if terminal else None, get_sentence_chunk_cut(text, 500))
                 self.assertEqual([text[:expected], text[expected:]], chunk_texts(text, 500))
 
+    def test_company_subject_and_object_attachments_at_the_default_tts_budget(self):
+        bought = "They bought Vale Co."
+        after = "And, after lunch, "
+        partners = "And Partners has hired six clerks to handle invoicing."
+        for left, following, terminal in (
+                (bought, after + "Mara hasn’t filed the appeal.", True),
+                (bought, after + "Mara Chen has not filed the appeal.", True),
+                (bought, after + "Mara Chen’s already signed the appeal.", True),
+                (bought, after + "Mara Chen’s already signed appeal for cash.", False),
+                (bought, after + "the clerk's already filed the appeal.", True),
+                (bought, after + "the junior clerk's already filed appeal for cash.", False),
+                (bought, after + "hundreds of workers walked out of the hall.", True),
+                (bought, after + "dozens of local artworks painted by the guild.", False),
+                (bought, after + "dozens of local workers painted the mural.", True),
+                ("During the merger the newly formed Vale Co.", partners, False),
+                ("During the merger the board newly formed Vale Co.", partners, True),
+                ("They bought the newly formed Vale Co.", partners, True),
+                ("At noon, newly formed Vale Co.", partners, False),
+                ("They paid for newly formed Vale Co.", partners, True),
+                ("The family formed Vale Co.", partners, True)):
+            # Align the candidate cut in each pair while keeping the real 500 cap.
+            repeats, extra = divmod(479 - len(left), 6)
+            prefix = "count" + "x" * extra + " " + "count " * (repeats - 1) + left + " "
+            text = prefix + following + " The council reconvened the following morning."
+            with self.subTest(left=left, following=following):
+                cut = len(prefix) if terminal else text.rindex(" ", 0, 500) + 1
+                self.assertEqual(len(prefix) if terminal else None, get_sentence_chunk_cut(text, 500))
+                self.assertEqual([text[:cut], text[cut:]], chunk_texts(text, 500))
+
     def test_explicit_stop_after_company_abbreviation_at_the_default_tts_budget(self):
         for label, stop, following in (
                 ("At daybreak, they hired Vale Co.", "!", "And Sons stocked the other brands."),

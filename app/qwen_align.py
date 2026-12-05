@@ -1111,19 +1111,45 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
 _COMPANY_FINITE = (rf"(?:{_RANK_FINITE_PAST}|(?:out|over|under|with)(?:{_RANK_IRREGULAR_PAST})\b"
                    r"|(?:is|are|was|were)\b)")
 _COMPANY_NAME_WORD = r"[A-Z][^\W_]*(?:[-’'][^\W_]+)*"
-_COMPANY_AS_OBJECT = re.compile(
-    rf"\b{_COMPANY_FINITE}(?:\s+(?:at|by|for|from|on|to|with))?"
-    rf"(?:\s+{_COMPANY_NAME_WORD})+\Z")
+_COMPANY_GOVERNOR = rf"\b{_COMPANY_FINITE}(?:\s+(?:at|by|for|from|on|to|with))?"
+_COMPANY_AS_OBJECT = re.compile(rf"{_COMPANY_GOVERNOR}(?:\s+{_COMPANY_NAME_WORD})+\Z")
+# After a determiner, a bare -ly ending can also be the subject ("the family
+# formed ..."). Require an adjective stem for an -ly participle modifier.
+_COMPANY_MODIFIER_ADVERB = rf"(?:{_RANK_ATTRIBUTE}ly|(?![a-z]+ly\b){_RANK_ADVERB})"
+_COMPANY_MODIFIER_START = re.compile(
+    rf"\b{_RANK_DETERMINER}(?:\s+{_COMPANY_MODIFIER_ADVERB}){{0,2}}\s+\Z", re.I)
+_COMPANY_FRONTED_MODIFIER = re.compile(
+    rf"(?:^|[,;:!?]|\b{_RANK_PREPOSITION}\b)\s*(?P<adverb>{_RANK_CLAUSE_ADVERB})\s+\Z", re.I)
+_COMPANY_BEFORE_MODIFIER = re.compile(rf"{_COMPANY_GOVERNOR}\s+\Z")
 _COMPANY_LABEL_OPEN = re.compile(rf"([^\w\s])\s*(?:{_COMPANY_NAME_WORD}\s+){{0,4}}\Z")
 _COMPANY_LABEL_DETERMINER = re.compile(rf"\b{_RANK_DETERMINER}\s+\Z", re.I)
-_COMPANY_AUXILIARY = (r"(?:has|have|had|am|is|are|was|were|do|does|did|will|would|can|could|"
-                      r"shall|should|may|might|must)\b")
+_COMPANY_AUX_STEM = (r"(?:has|have|had|am|is|are|was|were|do|does|did|will|would|can|could|"
+                     r"shall|should|may|might|must)")
+_COMPANY_AUXILIARY = rf"(?:{_COMPANY_AUX_STEM}|(?:{_COMPANY_AUX_STEM}|ca|wo|sha)n['’]t)\b"
 _COMPANY_PREDICATE = rf"(?:{_RANK_CLAUSE_ADVERB}\s+)?(?:{_COMPANY_FINITE}|{_COMPANY_AUXILIARY})"
-_COMPANY_COMMON_CLAUSE = re.compile(rf"\s+(?:{_RANK_SPECIFIED_NOUN}|[a-z]+|I)\s+{_COMPANY_PREDICATE}")
+_COMPANY_COMMON_SUBJECT = rf"(?:{_RANK_SPECIFIED_NOUN}|[a-z]+|I)"
+_COMPANY_COMMON_CLAUSE = re.compile(
+    rf"\s+{_COMPANY_COMMON_SUBJECT}\s+(?:{_RANK_CLAUSE_ADVERB}\s+)?(?:{_COMPANY_FINITE}|{_COMPANY_AUX_STEM}\b)")
+# A partitive or a compound noun can fill the subject slot after an aside.
+# Stop at its predicate, before a reduced relative such as "painted by ...".
+_COMPANY_COUNTED_HEAD = rf"(?:{_RANK_ATTRIBUTE}\s+){{0,2}}{_RANK_PLURAL_NOUN}"
+_COMPANY_PARTITIVE = (rf"(?:{_RANK_PLURAL_NOUN}|{_RANK_QUANTIFIED_PRONOUN})\s+of\s+"
+                      rf"(?:{_RANK_DETERMINER}\s+)?{_COMPANY_COUNTED_HEAD}")
+_COMPANY_NOUN_SUBJECT = rf"{_RANK_DETERMINER}\s+(?:{_RANK_HEAD}\s+)?{_RANK_HEAD}"
+# In "the clerk's signed the appeal", the determiner starts the object
+# of "signed". In "the clerk's signed appeal", the participle modifies it.
+_COMPANY_CONTRACTED_PREDICATE = (
+    rf"['’]s\s+(?:{_RANK_CLAUSE_ADVERB}\s+)?(?:{_RANK_FINITE_PAST}|[a-z]+(?:en|ing)\b)"
+    + _RANK_PROGRESSIVE_COMPLEMENT.pattern)
+_COMPANY_ASIDE_CLAUSE = re.compile(
+    rf"\s+(?:{_COMPANY_PARTITIVE}\s+{_COMPANY_PREDICATE}(?!\s+by\b)|"
+    rf"(?:{_COMPANY_NOUN_SUBJECT}|{_COMPANY_COMMON_SUBJECT})(?:\s+{_COMPANY_PREDICATE}|{_COMPANY_CONTRACTED_PREDICATE}))")
+_COMPANY_PROPER_SUBJECT = rf"{_COMPANY_NAME_WORD}(?:\s+{_COMPANY_NAME_WORD}){{0,3}}"
+_COMPANY_PROPER_PREDICATE = (rf"(?<!['’]s)\s+(?:{_RANK_CLAUSE_ADVERB}\s+{_COMPANY_FINITE}|"
+                             rf"(?:{_RANK_CLAUSE_ADVERB}\s+)?{_COMPANY_AUXILIARY})")
 _COMPANY_AND_SUBJECT = re.compile(
-    rf"\s+(?:{_COMPANY_NAME_WORD}\s+(?:{_RANK_CLAUSE_ADVERB}\s+{_COMPANY_FINITE}|"
-    rf"(?:{_RANK_CLAUSE_ADVERB}\s+)?{_COMPANY_AUXILIARY})|"
-    rf"\d+\s+{_RANK_PLURAL_HEAD}\s+{_COMPANY_PREDICATE})")
+    rf"\s+(?:{_COMPANY_PROPER_SUBJECT}(?:{_COMPANY_PROPER_PREDICATE}|{_COMPANY_CONTRACTED_PREDICATE})|"
+    rf"\d+\s+{_COMPANY_COUNTED_HEAD}\s+{_COMPANY_PREDICATE})")
 _COMPANY_AND_ASIDE = re.compile(r"\s*(?:,[^,;.!?。！？…\n]+,|([—–])[^—–;.!?。！？…\n]+\1)")
 
 
@@ -1171,14 +1197,25 @@ def _is_terminal_company_suffix(text, start, starter, policy):
         next_word = _NEXT_WORD.match(text, end, limit)
         if next_word and next_word[1] in ("I", "he", "she", "we", "they"):
             return True
-        if _COMPANY_COMMON_CLAUSE.match(text, end, limit):
+        if _COMPANY_ASIDE_CLAUSE.match(text, end, limit):
             return True
     else:
         next_word = _NEXT_WORD.match(text, end)
         if next_word and (next_word[1].islower() or next_word[1] == "I"):
             return True
-    return (_COMPANY_AND_SUBJECT.match(text, end, limit) is not None
-            and _COMPANY_AS_OBJECT.search(text, max(0, start - 256), start + 1) is not None)
+    if not _COMPANY_AND_SUBJECT.match(text, end, limit):
+        return False
+    left = max(0, start - 256)
+    governor = _COMPANY_AS_OBJECT.search(text, left, start + 1)
+    if not governor:
+        return False
+    # In "the newly formed Vale Co." the participle belongs to the name.
+    # Only an earlier governor ("bought the newly formed ...") makes it an object.
+    modifier = _COMPANY_MODIFIER_START.search(text, left, governor.start())
+    if modifier:
+        return _COMPANY_BEFORE_MODIFIER.search(text, left, modifier.start()) is not None
+    fronted = _COMPANY_FRONTED_MODIFIER.search(text, left, governor.start())
+    return fronted is None or _COMPANY_BEFORE_MODIFIER.search(text, left, fronted.start("adverb")) is not None
 
 
 def _follows_clock_value(text, start):
