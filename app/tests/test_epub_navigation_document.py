@@ -15,10 +15,11 @@ import zipfile
 from fastapi import FastAPI
 import httpx
 import core
+from alexandria_alignment import EPUB_XML_DECL_MAX_BYTES
 from epub_package import (EpubMissingSpineResourceError,
                           get_epub_declared_encoding, is_navigation_document,
                           is_ncx_document)
-from epub_readaloud import build_epub_readaloud
+from epub_readaloud import build_epub_readaloud, validate_epub_readaloud
 from routers import script
 from routers.script import extract_epub_text
 from tests.test_epub_readaloud import (_make_source_epub, _replace_declaration,
@@ -252,10 +253,18 @@ class EpubNavigationDocumentTests(unittest.TestCase):
                             '<nav epub:type="toc"><a href="one.xhtml">A Cold Morning</a></nav>'
                             '</body></html>')
                 text, report = extract(navigation_epub(nav_body=nav_body))
-                # Without a table of contents the chapter labels are not inserted.
-                self.assertEqual('Story begins.\n\nStory ends.', text)
-                self.assertIn('missing_or_malformed_navigation',
-                              [row.get('reason') for row in report['rows']])
+                if name == 'shift_jis':
+                    # ASCII bytes are valid Shift_JIS, and the EPUB 3 nav now
+                    # reads it through the shared decode (#2451). The EPUB 2
+                    # NCX below keeps its malformed outcome.
+                    self.assertEqual('A Cold Morning\n\nStory begins.\n\nStory ends.', text)
+                    self.assertIn('selected_epub3_navigation',
+                                  [row.get('reason') for row in report['rows']])
+                else:
+                    # Without a table of contents the chapter labels are not inserted.
+                    self.assertEqual('Story begins.\n\nStory ends.', text)
+                    self.assertIn('missing_or_malformed_navigation',
+                                  [row.get('reason') for row in report['rows']])
 
                 epub2_text, epub2_report = extract(navigation_epub(
                     version='2.0', nav_in_spine=False, include_ncx=True,
@@ -453,6 +462,159 @@ class EpubNavigationDocumentTests(unittest.TestCase):
         text, _extraction_report = extract(raw)
         self.assertNotIn('Preface prose stays out.', text)
         self.assertIn('Hello synthetic world.', text)
+
+
+JAPANESE_CHAPTERS = '第一章\n\nStory begins.\n\n第二章\n\nStory ends.'
+UNLABELLED_CHAPTERS = 'Story begins.\n\nStory ends.'
+
+
+def japanese_nav(encoding, *, declaration=None, first_href='one.xhtml'):
+    """EPUB 3 nav whose ordered list holds Japanese labels, in ``encoding``."""
+    if declaration is None:
+        declaration = f'<?xml version="1.0" encoding="{encoding}"?>'
+    return (declaration
+            + '<html xmlns="http://www.w3.org/1999/xhtml" '
+            'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目次</title></head>'
+            '<body><nav epub:type="toc"><ol>'
+            f'<li><a href="{first_href}">第一章</a></li>'
+            '<li><a href="two.xhtml">第二章</a></li>'
+            '</ol></nav></body></html>').encode(encoding)
+
+
+def navigation_sources(report):
+    return [(row['resource'], row['reason']) for row in report['rows']
+            if row['kind'] == 'navigation_source']
+
+
+class ShiftJisNavigationTests(unittest.TestCase):
+    """#2451: a valid Shift_JIS nav supplies its labels like the UTF-8 nav."""
+
+    def test_a_shift_jis_navigation_document_supplies_its_chapter_labels(self):
+        for nav_in_spine in (True, False):
+            for include_ncx in (False, True):
+                for encoding in ('shift_jis', 'utf-8'):
+                    with self.subTest(encoding=encoding, nav_in_spine=nav_in_spine,
+                                      include_ncx=include_ncx):
+                        text, report = extract(navigation_epub(
+                            nav_body=japanese_nav(encoding), nav_in_spine=nav_in_spine,
+                            include_ncx=include_ncx))
+                        self.assertEqual(JAPANESE_CHAPTERS, text)
+                        # The nav is preferred to an adjacent NCX, which is
+                        # never consulted once the nav supplies entries.
+                        self.assertEqual([('nav.xhtml', 'selected_epub3_navigation')],
+                                         navigation_sources(report))
+                        spine = [row['reason'] for row in report['rows']
+                                 if row['kind'] == 'spine']
+                        expected = ['included', 'included']
+                        if nav_in_spine:
+                            expected.insert(0, 'navigation_document')
+                        self.assertEqual(expected, spine)
+
+    def test_shift_jis_targets_and_fragments_resolve_like_utf8(self):
+        entries = {}
+        for encoding in ('shift_jis', 'utf-8'):
+            raw = navigation_epub(nav_body=japanese_nav(
+                encoding, first_href='sub/../one.xhtml#part%201'))
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                manifest = {'nav': {'path': 'nav.xhtml', 'properties': 'nav'}}
+                entries[encoding], decisions = script._get_epub3_toc_entries(
+                    archive, manifest)
+            self.assertEqual([('nav.xhtml', 'selected_epub3_navigation')], decisions)
+        self.assertEqual([('one.xhtml', 'part 1', '第一章'), ('two.xhtml', None, '第二章')],
+                         entries['shift_jis'])
+        self.assertEqual(entries['utf-8'], entries['shift_jis'])
+
+    def test_undecodable_shift_jis_navigation_is_malformed_not_repaired(self):
+        # 0xA0 is unassigned in Shift_JIS and 0x81 0x20 is a lead byte with an
+        # invalid trail. The decode is strict: no U+FFFD label reaches the
+        # script, and the book falls back to the NCX, then to the body.
+        for invalid in (b'\xa0', b'\x81\x20'):
+            nav_body = japanese_nav('shift_jis').replace(
+                '第一章'.encode('shift_jis'), invalid)
+            for nav_in_spine in (True, False):
+                with self.subTest(invalid=invalid, nav_in_spine=nav_in_spine):
+                    text, report = extract(navigation_epub(
+                        nav_body=nav_body, nav_in_spine=nav_in_spine))
+                    self.assertEqual(UNLABELLED_CHAPTERS, text)
+                    self.assertNotIn('�', text)
+                    self.assertEqual([('nav.xhtml', 'missing_or_malformed_navigation'),
+                                      (None, 'epub3_unavailable_or_empty_try_epub2'),
+                                      (None, 'no_epub2_navigation')],
+                                     navigation_sources(report))
+            with self.subTest(invalid=invalid, include_ncx=True):
+                text, report = extract(navigation_epub(nav_body=nav_body, include_ncx=True))
+                self.assertEqual(CHAPTERS, text)
+                self.assertEqual([('nav.xhtml', 'missing_or_malformed_navigation'),
+                                  (None, 'epub3_unavailable_or_empty_try_epub2'),
+                                  ('toc.ncx', 'selected_epub2_navigation')],
+                                 navigation_sources(report))
+
+    def test_a_shift_jis_declaration_keeps_the_shared_refusals(self):
+        declaration = '<?xml version="1.0" encoding="shift_jis"?>'
+        valid = japanese_nav('shift_jis')
+        cases = {
+            # A U+0000 is illegal XML whatever the codec.
+            'embedded_nul': valid.replace('第二章'.encode('shift_jis'), b'\x00'),
+            # UTF-32 markup is refused before any declaration is read.
+            'utf_32': japanese_nav('utf-32', declaration=declaration),
+            # A declaration after a comment is malformed, not a codec to honour.
+            'misplaced': japanese_nav('shift_jis', declaration='<!-- c -->' + declaration),
+            # A declaration still open at the read limit is malformed.
+            'unterminated': japanese_nav('shift_jis', declaration=(
+                '<?xml version="1.0" encoding="shift_jis"'
+                + ' ' * (EPUB_XML_DECL_MAX_BYTES + 1) + '?>')),
+            # A UTF-16 codec over Shift_JIS bytes conflicts with the bytes.
+            'utf_16_declared': valid.replace(b'encoding="shift_jis"',
+                                             b'encoding="utf-16-le"'),
+        }
+        for name, nav_body in cases.items():
+            for nav_in_spine in (True, False):
+                with self.subTest(case=name, nav_in_spine=nav_in_spine):
+                    text, report = extract(navigation_epub(
+                        nav_body=nav_body, nav_in_spine=nav_in_spine))
+                    self.assertEqual(UNLABELLED_CHAPTERS, text)
+                    self.assertIn(('nav.xhtml', 'missing_or_malformed_navigation'),
+                                  navigation_sources(report))
+
+    def test_readaloud_aligns_the_labels_a_shift_jis_nav_inserts(self):
+        # Read-aloud reads the same nav for optional titles, so a script that
+        # now speaks the Shift_JIS labels still synchronises; a script
+        # imported before #2451, without them, keeps aligning too.
+        def script_entries(paragraphs):
+            return [{'index': index, 'prepared_text': text,
+                     'start_frame': index * 12240, 'end_frame': index * 12240 + 12000,
+                     'sample_rate': 24000}
+                    for index, text in enumerate(paragraphs)]
+
+        for nav_in_spine in (True, False):
+            raw = navigation_epub(nav_body=japanese_nav('shift_jis'),
+                                  nav_in_spine=nav_in_spine)
+            text, _report = extract(raw)
+            for name, paragraphs in (('labelled', text.split('\n\n')),
+                                     ('unlabelled', UNLABELLED_CHAPTERS.split('\n\n'))):
+                with self.subTest(script=name, nav_in_spine=nav_in_spine):
+                    built, report = build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                        audio_filename='audiobook.mp3',
+                        script_entries=script_entries(paragraphs))
+                    self.assertEqual(2, report['spine_documents'])
+                    self.assertEqual(2, report['toc_entries'])
+                    self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+
+
+class ShiftJisNavigationUploadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_an_uploaded_shift_jis_navigation_book_keeps_its_labels(self):
+        for encoding in ('shift_jis', 'utf-8'):
+            with self.subTest(encoding=encoding):
+                async with upload_client() as client:
+                    response = await client.post(
+                        '/api/upload', params={'select_active': 'false'},
+                        files={'file': ('book.epub',
+                                        navigation_epub(nav_body=japanese_nav(encoding)),
+                                        'application/epub+zip')})
+                    self.assertEqual(200, response.status_code, response.text)
+                    stored = Path(script.UPLOADS_DIR) / response.json()['stored_filename']
+                    self.assertEqual(JAPANESE_CHAPTERS, stored.read_text(encoding='utf-8'))
 
 
 class NavigationOnlyImportTests(unittest.IsolatedAsyncioTestCase):

@@ -132,7 +132,8 @@ from epub_package import (EpubAmbiguousResourceError,
                           get_spine_index_by_key,
                           is_html_document, is_linear_spine_item,
                           is_navigation_document, is_ncx_document,
-                          parse_epub_xml, split_epub_href)
+                          parse_epub_xhtml_chapter, parse_epub_xml,
+                          split_epub_href)
 from epub_publication import get_epub_publication_candidate, get_epub_publication_origin
 from epub_extraction_report import EpubExtractionReport
 from project_scope_files import capture_scope_file
@@ -1158,7 +1159,11 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
         try:
             # archive admitted by validate_epub_archive.
             raw = (read_member or zf.read)(nav_member)
-            root = parse_epub_xml(raw, nav_member)
+            # The nav is XHTML, so a valid Shift_JIS or other multi-byte
+            # declaration takes the chapter parser's shared decode (#2451).
+            # Strict: an undecodable byte is malformed navigation, never a
+            # replacement character in a chapter label.
+            root = parse_epub_xhtml_chapter(raw, nav_member, errors='strict')
         except (EpubMarkupRefusal, KeyError, ET.ParseError,
                 EpubXmlEncodingError):
             # Navigation is advisory, in the spine or out of it (#2461's rule;

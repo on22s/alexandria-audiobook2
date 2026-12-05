@@ -375,10 +375,12 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                 if item['path'] not in member_index:
                     continue
                 try:
-                    # size-bounded archive member.
-                    root = parse_epub_xml(_read_archive_member_bounded(
+                    # size-bounded archive member. The same strict nav parse
+                    # as the importer (#2451), so a Shift_JIS nav supplies
+                    # the labels extraction inserted into the script.
+                    root = parse_epub_xhtml_chapter(_read_archive_member_bounded(
                         archive, item['path'], _get_retained_xml_limit(),
-                        member_index=member_index), item['path'])
+                        member_index=member_index), item['path'], errors='strict')
                 except (EpubMarkupRefusal, ET.ParseError, EpubXmlEncodingError):
                     # Navigation is advisory, in the spine or out of it
                     # (#2461's rule; review gate 2 MEDIUM-1): a nav member the
