@@ -134,7 +134,7 @@ from epub_package import (EpubAmbiguousResourceError,
                           is_html_document, is_linear_spine_item,
                           is_navigation_document, is_ncx_document,
                           parse_epub_xhtml_chapter, parse_epub_xml,
-                          split_epub_href)
+                          split_epub_href, split_epub_navigation_href)
 from epub_publication import get_epub_publication_candidate, get_epub_publication_origin
 from epub_extraction_report import EpubExtractionReport
 from project_scope_files import capture_scope_file
@@ -1084,16 +1084,17 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     return cut.visible
 
 
-def _resolve_epub_href(base_path, href, *, keep_encoded_fragment=False):
+def _resolve_epub_href(base_path, href, *, epub3_navigation=False):
     """Resolve an internal EPUB href to a ZIP path and optional fragment."""
-    parsed = split_epub_href(href)
-    if parsed is None:
-        # An unbalanced IPv6 bracket (`http://[`) cannot be split, so it
-        # cannot name an internal EPUB member: treat it like any other
-        # external reference (#2377). ``split_epub_href`` is the one copy of
-        # that decision, shared with read-aloud and publication review.
-        return None, None
-    if parsed.scheme or parsed.netloc or (not parsed.path and not parsed.fragment):
+    if epub3_navigation:
+        try:
+            parsed = split_epub_navigation_href(href, allow_query=True)
+        except ValueError:
+            # Navigation is advisory. The caller reports an unsupported target.
+            return None, None
+    else:
+        parsed = split_epub_href(href)
+    if parsed is None or parsed.scheme or parsed.netloc or (not parsed.path and not parsed.fragment):
         return None, None
     decoded_path = unquote(parsed.path)
     if not decoded_path:
@@ -1103,7 +1104,7 @@ def _resolve_epub_href(base_path, href, *, keep_encoded_fragment=False):
     else:
         path = posixpath.normpath(posixpath.join(
             posixpath.dirname(base_path), decoded_path))
-    fragment = parsed.fragment if keep_encoded_fragment else unquote(parsed.fragment)
+    fragment = parsed.fragment if epub3_navigation else unquote(parsed.fragment)
     return path, fragment or None
 
 
@@ -1193,7 +1194,7 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
                 label = ' '.join(''.join(link.itertext()).split())
                 href = link.get('href')
                 path, fragment = _resolve_epub_href(
-                    nav_member, href or '', keep_encoded_fragment=True)
+                    nav_member, href or '', epub3_navigation=True)
                 if label and path:
                     # Select the same TOC as before even if every anchor is
                     # undecodable. Switching to NCX here would change the narration.

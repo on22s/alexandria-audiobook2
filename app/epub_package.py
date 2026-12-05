@@ -221,6 +221,44 @@ def split_epub_href(href):
         return None
 
 
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+_RAW_URI_FORBIDDEN = frozenset(' "<>\\^`{|}')
+
+
+def check_epub_raw_uri(raw, what):
+    if not isinstance(raw, str):
+        raise ValueError(f"Invalid URI in {what}: {raw!r}")
+    for ch in raw:
+        code = ord(ch)
+        if code < 0x20 or code == 0x7F or ch in _RAW_URI_FORBIDDEN:
+            raise ValueError(f"Invalid URI in {what}: {raw!r}")
+    i = 0
+    while i < len(raw):
+        if raw[i] == "%":
+            if i + 2 >= len(raw) or raw[i + 1] not in _HEX_DIGITS or raw[i + 2] not in _HEX_DIGITS:
+                raise ValueError(f"Invalid percent escape in {what}: {raw!r}")
+            byte = int(raw[i + 1:i + 3], 16)
+            if byte < 0x20 or byte == 0x7F:
+                raise ValueError(f"Invalid URI in {what}: {raw!r}")
+            i += 3
+        else:
+            i += 1
+
+
+def split_epub_navigation_href(href, *, allow_query=False):
+    """Split a local EPUB 3 TOC link and validate its original spelling.
+
+    Text extraction historically ignores a local link's query when looking up
+    its archive member. Retained read-aloud navigation rejects queries.
+    """
+    parsed = split_epub_href(href)
+    if parsed is None or parsed.scheme or parsed.netloc or (parsed.query and not allow_query):
+        return None
+    # Check the original spelling before using any normalized component.
+    check_epub_raw_uri(href, "nav href")
+    return parsed
+
+
 def get_decoded_epub_fragment(raw):
     """Decode percent-encoded UTF-8. Empty means chapter start, None is unusable."""
     try:
