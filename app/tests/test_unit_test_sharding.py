@@ -203,9 +203,49 @@ class CiEnvCommandLineTests(unittest.TestCase):
         self.assertEqual([2, 2], counts)
 
     def test_with_the_real_head_start_the_shards_still_cover_every_test_once(self):
-        counts = [self.ran(self.run_ci_env("--shard", f"{i}/2", head_start=True)) for i in (1, 2)]
+        counts = []
+        for index in (1, 2):
+            receipt = self.root / f"shard-{index}.json"
+            result = self.run_ci_env("--shard", f"{index}/2", "--test-report", str(receipt), head_start=True)
+            counts.append(self.ran(result))
+            payload = json.loads(receipt.read_text())
+            expected_modules = {identifier.split(".")[0] for identifier in payload["test_ids"]}
+            self.assertEqual(expected_modules, set(payload["module_duration_seconds"]))
         self.assertEqual(4, sum(counts))
         self.assertLess(counts[0], counts[1])        # shard 1 carries the other gates, so gets less
+
+    def test_module_seconds_sum_test_intervals_even_when_output_is_buffered(self):
+        receipt = self.root / "timings.json"
+        partial = self.root / "running.json"
+        for name, seconds in (("fast", 0.0004), ("slow", 3)):
+            (self.root / f"test_timing_{name}.py").write_text(
+                "import unittest\nfrom pathlib import Path\nfrom __main__ import clock\n"
+                "def setUpModule(): clock.now += 90\n"
+                "class T(unittest.TestCase):\n"
+                f"    def test_one(self): clock.now += {seconds}\n"
+                "    def test_two(self):\n"
+                f"        clock.now += {seconds}\n"
+                f"        Path({str(partial)!r}).write_bytes(Path({str(receipt)!r}).read_bytes())\n")
+        script = (
+            "import ci_env, contextlib, io, sys\nfrom types import SimpleNamespace\n"
+            "clock = SimpleNamespace(now=0.0)\n"
+            "ci_env.time = SimpleNamespace(monotonic=lambda: clock.now)\n"
+            "with contextlib.redirect_stderr(io.StringIO()) as buffered:\n"
+            "    code = ci_env.main(sys.argv[1:])\n"
+            "sys.stderr.write(buffered.getvalue())\nsys.exit(code)\n")
+        result = subprocess.run(
+            [sys.executable, "-c", script, "discover", "-s", str(self.root), "-p", "test_timing_*.py",
+             "-v", "--shard", "2/2", "--test-report", str(receipt)],
+            cwd=APP, capture_output=True, text=True, timeout=120)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(4, self.ran(result))
+        payload = json.loads(receipt.read_text())
+        self.assertEqual({"test_timing_fast": 0.001, "test_timing_slow": 6},
+                         payload["module_duration_seconds"])
+        self.assertEqual(186.001, payload["duration_seconds"])
+        running = json.loads(partial.read_text())
+        self.assertFalse(running["complete"])
+        self.assertEqual({"test_timing_fast": 0.001}, running["module_duration_seconds"])
 
     def test_equals_form_works_and_bad_specs_exit_nonzero_with_a_message(self):
         self.assertEqual(2, self.ran(self.run_ci_env("--shard=1/2")))
@@ -218,7 +258,15 @@ class CiEnvCommandLineTests(unittest.TestCase):
 
     def test_a_broken_test_file_fails_exactly_one_shard(self):
         (self.root / "test_shardfixture_broken.py").write_text("def oops(:\n")
-        codes = [self.run_ci_env("--shard", f"{i}/2").returncode for i in (1, 2)]
+        codes = []
+        for index in (1, 2):
+            receipt = self.root / f"shard-{index}.json"
+            result = self.run_ci_env("--shard", f"{index}/2", "--test-report", str(receipt))
+            codes.append(result.returncode)
+            payload = json.loads(receipt.read_text())
+            if result.returncode:
+                self.assertEqual("failed", payload["status"])
+                self.assertIn("test_shardfixture_broken", payload["module_duration_seconds"])
         self.assertEqual([0, 1], sorted(codes))
 
 
@@ -230,8 +278,10 @@ class VerifierShardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "skipped"):
             verify_release.validate_unittest_output("Ran 600 tests in 1.0s\n\nOK (skipped=2)\n")
 
-    def run_main(self, *args):
+    def run_main(self, *args, module_durations=None):
         names, commands = [], []
+        if module_durations is None:
+            module_durations = {"test": 1.234}
 
         def gate(report, name, callback):
             names.append(name)
@@ -242,7 +292,8 @@ class VerifierShardTests(unittest.TestCase):
         def command(label, cmd, cwd, **kwargs):
             commands.append(cmd)
             if "--test-report" in cmd:
-                Path(cmd[cmd.index("--test-report") + 1]).write_text(json.dumps({"test_ids": [f"test.{i}" for i in range(1234)]}))
+                Path(cmd[cmd.index("--test-report") + 1]).write_text(json.dumps({
+                    "test_ids": [f"test.{i}" for i in range(1234)], "module_duration_seconds": module_durations}))
             return 1234
 
         with tempfile.TemporaryDirectory() as directory, \
@@ -268,6 +319,7 @@ class VerifierShardTests(unittest.TestCase):
                 self.assertEqual(["--shard", shard], commands[0][-4:-2])
                 self.assertEqual(shard, report["shard"])
                 self.assertEqual(1234, report["gates"][0]["result"]["tests_ran"])
+                self.assertEqual({"test": 1.234}, report["gates"][0]["result"]["module_duration_seconds"])
                 self.assertEqual([f"test.{i}" for i in range(1234)], report["gates"][0]["result"]["test_ids"])
 
         # --check-evidence keeps all evidence checks on later shards.
@@ -291,6 +343,22 @@ class VerifierShardTests(unittest.TestCase):
                               "unit_tests", "api_contract", "api_tests"]), (code, names))
         code, names, _, _ = self.run_main("--skip-evidence-recheck", "--shard", "2/3")
         self.assertEqual((0, ["unit_tests"]), (code, names))
+
+    def test_invalid_module_durations_do_not_change_a_passing_gate(self):
+        malformed = (
+            [1.0], {"test": True}, {"test": "1"}, {"test": -1.0},
+            {"test": float("nan")}, {"test": float("1e309")},
+            {"test": 10 ** 400}, {"": 1.0}, {"test": 1.0, "other": None},
+        )
+        for module_durations in malformed:
+            with self.subTest(durations=module_durations):
+                code, names, _, report = self.run_main("--shard", "2/3",
+                                                       module_durations=module_durations)
+                self.assertEqual((0, ["unit_tests"]), (code, names))
+                result = report["gates"][0]["result"]
+                self.assertEqual(1234, result["tests_ran"])
+                self.assertEqual([f"test.{i}" for i in range(1234)], result["test_ids"])
+                self.assertNotIn("module_duration_seconds", result.keys())
 
     def test_bad_shard_is_refused_before_any_gate_runs(self):
         with patch.object(verify_release, "run_report_gate") as gate, patch.object(sys, "stderr", io.StringIO()):
