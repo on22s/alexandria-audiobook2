@@ -238,7 +238,12 @@ class Review6Regressions(unittest.TestCase):
         native = json.loads(Path(independent.artifact_paths()['checkpoint']).read_text())
         self.assertEqual(worker.AUTO_QUOTE_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
         self.assertNotIn('auto_quote_policy', receipt['fingerprint'])
-        self.assertEqual({**receipt['fingerprint'], 'auto_quote_policy': worker.NATIVE_AUTO_QUOTE_PLAN},
+        # The parse gate's parser versions are bound by the receipt's spec, and
+        # by the native fingerprint beside its marker (#2625).
+        parser = worker.get_parser_identity()
+        self.assertEqual(parser, receipt['spec']['auto_quote_parser'])
+        self.assertEqual({**receipt['fingerprint'], 'auto_quote_policy': worker.NATIVE_AUTO_QUOTE_PLAN,
+                          'auto_quote_parser': parser},
                          native['fingerprint'])
 
     def test_worker_caps_context_from_runtime_detection(self):

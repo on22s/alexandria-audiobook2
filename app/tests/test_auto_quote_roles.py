@@ -418,7 +418,13 @@ class AutoQuoteRoleTests(unittest.TestCase):
             (radio + "During the rehearsal that the harbor keeper planned earlier, no radio was audible today,"
              " then the keeper nodded. " + card, speech, speech, both),
         )
+        # en_core_web_sm gives these subjects a nominal ROOT. With no parse
+        # verb, the parse gate leaves the quote to Pass 2 (#2625).
+        unparsed = ("As the guide we never trusted disputed",
+                    "as the guide we suspected before noon guessed just then",
+                    "as the man we suspected after the hearing guessed just then")
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,
+                     worker.REPORT_SUBJECT_QUOTE_CUT_PLAN, worker.REPORT_SUBJECT_NATIVE_QUOTE_PLAN,
                      worker.MATRIX_REPORT_QUOTE_CUT_PLAN, worker.MATRIX_REPORT_NATIVE_QUOTE_PLAN,
                      worker.TIMED_QUALIFIER_QUOTE_CUT_PLAN, worker.TIMED_QUALIFIER_NATIVE_QUOTE_PLAN,
                      worker.ATTACHED_QUALIFIER_QUOTE_CUT_PLAN, worker.ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN,
@@ -438,7 +444,11 @@ class AutoQuoteRoleTests(unittest.TestCase):
             if not round16:
                 expected_cases.extend((lead, issued if policy == worker.TIME_AUTO_QUOTE_ROLES else current)
                                       for lead, current, issued in dated_cases)
-            matrix_report = policy in (True, worker.MATRIX_REPORT_AUTO_QUOTE_ROLES)
+            report_subject = policy in (True, worker.REPORT_SUBJECT_AUTO_QUOTE_ROLES)
+            matrix_report = report_subject or policy == worker.MATRIX_REPORT_AUTO_QUOTE_ROLES
+
+            def gated(report, expected):
+                return both if policy is True and report in unparsed else expected
             timed = matrix_report or policy == worker.TIMED_QUALIFIER_AUTO_QUOTE_ROLES
             attached = timed or policy == worker.ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES
             scoped = attached or policy == worker.QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES
@@ -597,11 +607,11 @@ class AutoQuoteRoleTests(unittest.TestCase):
                                "As the guide we never trusted disputed"):
                     expected_cases.extend((
                         (radio + report + " just then, the brass radio was turned off. " + card,
-                         both if policy is True else speech),
+                         both if report_subject else speech),
                         (report + " just then, the brass radio played a warning. " + card,
-                         speech if policy is True else both),
+                         gated(report, speech if report_subject else both)),
                         (radio + report + " Lina had guessed just then, the brass radio was turned off. " + card,
-                         speech),
+                         gated(report, speech)),
                     ))
                 # A bare passive keeps its report, and a relative followed by
                 # a possible clause keeps the earlier reading in both policies.
@@ -611,9 +621,10 @@ class AutoQuoteRoleTests(unittest.TestCase):
                     front = report[0].upper() + report[1:]
                     expected_cases.extend((
                         (radio + front + ", the brass radio was turned off. " + card, both),
-                        (front + ", the brass radio played a warning. " + card, speech),
+                        (front + ", the brass radio played a warning. " + card, gated(report, speech)),
                         (radio + "The brass radio was turned [" + report + "] off. " + card, both),
-                        ("The brass radio was [" + report + "] still playing a warning today. " + card, speech),
+                        ("The brass radio was [" + report + "] still playing a warning today. " + card,
+                         gated(report, speech)),
                     ))
             for lead, expected in expected_cases:
                 # One chunk, then the same text across a cut before the quotation.

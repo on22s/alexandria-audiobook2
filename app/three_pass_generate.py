@@ -10,6 +10,7 @@ import json
 import math
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_delta_checkpoint
 from run_spec_receipt import CHECKPOINT_DIGEST, get_checkpoint_spec_digest
+from quote_role_parser import get_parser_identity
 from chunk_status_journal import is_active_script_output, remove_chunk_snapshot
 import os
 import re
@@ -64,7 +65,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
                           ATTACHED_AUTO_QUOTE_ROLES, GOVERNING_AUTO_QUOTE_ROLES,
                           CLAUSE_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES, BOUND_AUTO_QUOTE_ROLES,
-                          READER_EVENT_AUTO_QUOTE_ROLES, ADJACENT_AUTO_QUOTE_ROLES, REFERENCE_AUTO_QUOTE_ROLES, SCOPED_AUTO_QUOTE_ROLES, CONTEXT_AUTO_QUOTE_ROLES, DEVICE_AUTO_QUOTE_ROLES, MATRIX_REPORT_AUTO_QUOTE_ROLES, TIMED_QUALIFIER_AUTO_QUOTE_ROLES, ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES, QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES, HOST_PREDICATE_AUTO_QUOTE_ROLES, ORDERED_ASIDE_AUTO_QUOTE_ROLES, ASIDE_SPAN_AUTO_QUOTE_ROLES, MAIN_CLAUSE_AUTO_QUOTE_ROLES, ASSERTION_AUTO_QUOTE_ROLES, TIME_AUTO_QUOTE_ROLES, EVENT_AUTO_QUOTE_ROLES, UTTERANCE_AUTO_QUOTE_ROLES,
+                          READER_EVENT_AUTO_QUOTE_ROLES, ADJACENT_AUTO_QUOTE_ROLES, REFERENCE_AUTO_QUOTE_ROLES, SCOPED_AUTO_QUOTE_ROLES, CONTEXT_AUTO_QUOTE_ROLES, DEVICE_AUTO_QUOTE_ROLES, MATRIX_REPORT_AUTO_QUOTE_ROLES, REPORT_SUBJECT_AUTO_QUOTE_ROLES, TIMED_QUALIFIER_AUTO_QUOTE_ROLES, ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES, QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES, HOST_PREDICATE_AUTO_QUOTE_ROLES, ORDERED_ASIDE_AUTO_QUOTE_ROLES, ASIDE_SPAN_AUTO_QUOTE_ROLES, MAIN_CLAUSE_AUTO_QUOTE_ROLES, ASSERTION_AUTO_QUOTE_ROLES, TIME_AUTO_QUOTE_ROLES, EVENT_AUTO_QUOTE_ROLES, UTTERANCE_AUTO_QUOTE_ROLES,
                           is_attached_auto_quote_policy,
                           validate_segment_quality, validate_attribution,
                           get_attribution_tag_evidence,
@@ -2240,7 +2241,10 @@ QUALIFIED_PREDICATE_QUOTE_CUT_PLAN = 'qualified_predicate_quote_roles_bounded_sp
 ATTACHED_QUALIFIER_QUOTE_CUT_PLAN = 'attached_qualifier_quote_roles_bounded_splits'
 TIMED_QUALIFIER_QUOTE_CUT_PLAN = 'timed_qualifier_quote_roles_bounded_splits'
 MATRIX_REPORT_QUOTE_CUT_PLAN = 'matrix_report_quote_roles_bounded_splits'
-AUTO_QUOTE_CUT_PLAN = 'report_subject_quote_roles_bounded_splits'
+REPORT_SUBJECT_QUOTE_CUT_PLAN = 'report_subject_quote_roles_bounded_splits'
+# #2625: report_subject_v1's grammar, accepted only where a dependency parse
+# picks the same matrix report verb. The parser versions are saved beside it.
+AUTO_QUOTE_CUT_PLAN = 'parse_agreement_quote_roles_bounded_splits'
 # Native CLI without cut relocation still needs a durable segmentation policy.
 GROUNDED_NATIVE_QUOTE_PLAN = 'grounded_quote_roles_original_cuts'
 ATTACHED_NATIVE_QUOTE_PLAN = 'attached_quote_roles_original_cuts'
@@ -2266,14 +2270,16 @@ QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN = 'qualified_predicate_quote_roles_origina
 ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN = 'attached_qualifier_quote_roles_original_cuts'
 TIMED_QUALIFIER_NATIVE_QUOTE_PLAN = 'timed_qualifier_quote_roles_original_cuts'
 MATRIX_REPORT_NATIVE_QUOTE_PLAN = 'matrix_report_quote_roles_original_cuts'
-NATIVE_AUTO_QUOTE_PLAN = 'report_subject_quote_roles_original_cuts'
+REPORT_SUBJECT_NATIVE_QUOTE_PLAN = 'report_subject_quote_roles_original_cuts'
+NATIVE_AUTO_QUOTE_PLAN = 'parse_agreement_quote_roles_original_cuts'
 NATIVE_QUOTE_PLANS = (GROUNDED_NATIVE_QUOTE_PLAN, ATTACHED_NATIVE_QUOTE_PLAN,
                       GOVERNING_NATIVE_QUOTE_PLAN, CLAUSE_NATIVE_QUOTE_PLAN,
                       READING_NATIVE_QUOTE_PLAN, BOUND_NATIVE_QUOTE_PLAN,
-                      READER_EVENT_NATIVE_QUOTE_PLAN, ADJACENT_NATIVE_QUOTE_PLAN, REFERENCE_NATIVE_QUOTE_PLAN, SCOPED_NATIVE_QUOTE_PLAN, CONTEXT_NATIVE_QUOTE_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN, DEVICE_NATIVE_QUOTE_PLAN, EVENT_NATIVE_QUOTE_PLAN, TIME_NATIVE_QUOTE_PLAN, ASSERTION_NATIVE_QUOTE_PLAN, MAIN_CLAUSE_NATIVE_QUOTE_PLAN, ASIDE_SPAN_NATIVE_QUOTE_PLAN, ORDERED_ASIDE_NATIVE_QUOTE_PLAN, HOST_PREDICATE_NATIVE_QUOTE_PLAN, QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN, ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN, TIMED_QUALIFIER_NATIVE_QUOTE_PLAN, MATRIX_REPORT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
+                      READER_EVENT_NATIVE_QUOTE_PLAN, ADJACENT_NATIVE_QUOTE_PLAN, REFERENCE_NATIVE_QUOTE_PLAN, SCOPED_NATIVE_QUOTE_PLAN, CONTEXT_NATIVE_QUOTE_PLAN, UTTERANCE_NATIVE_QUOTE_PLAN, DEVICE_NATIVE_QUOTE_PLAN, EVENT_NATIVE_QUOTE_PLAN, TIME_NATIVE_QUOTE_PLAN, ASSERTION_NATIVE_QUOTE_PLAN, MAIN_CLAUSE_NATIVE_QUOTE_PLAN, ASIDE_SPAN_NATIVE_QUOTE_PLAN, ORDERED_ASIDE_NATIVE_QUOTE_PLAN, HOST_PREDICATE_NATIVE_QUOTE_PLAN, QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN, ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN, TIMED_QUALIFIER_NATIVE_QUOTE_PLAN, MATRIX_REPORT_NATIVE_QUOTE_PLAN, REPORT_SUBJECT_NATIVE_QUOTE_PLAN, NATIVE_AUTO_QUOTE_PLAN)
 _RANK_BOUNDARY_POLICIES = {
     DEVICE_QUOTE_CUT_PLAN: 'event_phrase',
     MATRIX_REPORT_QUOTE_CUT_PLAN: 'event_phrase',
+    REPORT_SUBJECT_QUOTE_CUT_PLAN: 'event_phrase',
     TIMED_QUALIFIER_QUOTE_CUT_PLAN: 'event_phrase',
     ATTACHED_QUALIFIER_QUOTE_CUT_PLAN: 'event_phrase',
     QUALIFIED_PREDICATE_QUOTE_CUT_PLAN: 'event_phrase',
@@ -2353,8 +2359,14 @@ def get_saved_cut_plan(plan):
 
 def get_saved_plan_fields(plan):
     if plan in NATIVE_QUOTE_PLANS:
-        return {"auto_quote_policy": plan}
-    return {"relocate_source_cuts": get_saved_cut_plan(plan)} if plan else {}
+        fields = {"auto_quote_policy": plan}
+    else:
+        fields = {"relocate_source_cuts": get_saved_cut_plan(plan)} if plan else {}
+    if plan and get_auto_quote_policy(plan) is True:
+        # The parse gate's decisions depend on the parser, so its versions
+        # are part of the policy: a different parser is a different job.
+        fields["auto_quote_parser"] = get_parser_identity()
+    return fields
 
 
 def get_auto_quote_policy(plan):
@@ -2387,6 +2399,8 @@ def get_auto_quote_policy(plan):
         return DEVICE_AUTO_QUOTE_ROLES
     if plan in (MATRIX_REPORT_QUOTE_CUT_PLAN, MATRIX_REPORT_NATIVE_QUOTE_PLAN):
         return MATRIX_REPORT_AUTO_QUOTE_ROLES
+    if plan in (REPORT_SUBJECT_QUOTE_CUT_PLAN, REPORT_SUBJECT_NATIVE_QUOTE_PLAN):
+        return REPORT_SUBJECT_AUTO_QUOTE_ROLES
     if plan in (TIMED_QUALIFIER_QUOTE_CUT_PLAN, TIMED_QUALIFIER_NATIVE_QUOTE_PLAN):
         return TIMED_QUALIFIER_AUTO_QUOTE_ROLES
     if plan in (ATTACHED_QUALIFIER_QUOTE_CUT_PLAN, ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN):
@@ -3659,6 +3673,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     plan = get_source_cut_plan(run_spec_receipt["spec"]) if run_spec_receipt else relocate_source_cuts
     if plan is None and output_path and get_segment_auto_quote_policy(params):
         plan, _, _ = get_output_source_cut_plan(output_path, source_text, NATIVE_AUTO_QUOTE_PLAN)
+    if (run_spec_receipt is not None and "auto_quote_parser" in run_spec_receipt["spec"]
+            and run_spec_receipt["spec"]["auto_quote_parser"] != get_parser_identity()):
+        # Auto's parse gate would now decide quotes differently from admission.
+        raise RuntimeError('The quote-role parser changed after admission; saved progress was preserved.')
     params = copy_run_params(params, auto_quote_roles=(
         get_auto_quote_policy(plan) if plan is not None else params.auto_quote_roles))
     if getattr(params, "cast_aliases", False):
@@ -3696,6 +3714,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             or get_segment_chunk_digests(chunk_records) != run_spec_receipt['spec']['chunk_digests']):
         raise RuntimeError('The loaded chunk plan differs from admission; saved progress was preserved.')
     quote_analyses = list(iter_chunk_quote_analyses(chunks, auto_quote_roles=params.auto_quote_roles))
+    # The quotes Auto's parse gate left to Pass 2 (#2625), for the manifest.
+    quote_abstentions = [{"chunk": index + 1, **abstention}
+                         for index, analysis in enumerate(quote_analyses)
+                         for abstention in analysis.get("auto_quote_abstentions", ())]
     def make_fingerprint(scope):
         native = get_native_three_pass_fingerprint(
             source_text, model_name, chunk_size, params, {
@@ -3933,6 +3955,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                             "cast": ({"sha256": cast["sha256"], "names": len(cast["names"])}
                                      if cast else None),
                             "unicode": dict(unicode_report or {}),
+                            **({"auto_quote_abstentions": quote_abstentions} if quote_abstentions else {}),
                             "failure_reasons": dict(Counter(
                                 f.get("reason") or "unknown"
                                 for f in diagnostic_failures)),
@@ -4031,6 +4054,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                            # first model chunk gets the thinking room
                                            # the attempt before it showed.
                                            attempt_observer=observe_reasoning)
+        if abstained := Counter(item["reason"] for item in quote_analyses[i].get("auto_quote_abstentions", ())):
+            print(f"Step 1: chunk {i + 1}: Auto left {sum(abstained.values())} quote(s) to Pass 2 "
+                  f"(parse gate: {', '.join(f'{reason} {count}' for reason, count in sorted(abstained.items()))})",
+                  flush=True)
         if source_cut:
             print(f"Step 1 (split): chunk {i + 1}: {source_cut['message']}", flush=True)
         elif by_marks:

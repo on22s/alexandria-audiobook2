@@ -1,0 +1,1874 @@
+{
+ "description": "#2625 parse-gate verdict per clause. Synthetic reviewer-written clauses: the 188 fixture clauses and 50 frozen probe clauses of the parser comparison report, then the round-28 paired controls (frozen before their first run) not already listed. label: true when the clause leaves the host claim unasserted. gate: the answer Auto accepts, or abstain:<reason> when the quote is left to Pass 2. A boolean gate that differs from label is an inherited miss on which the rules and the parse agree.",
+ "clauses": [
+  {
+   "set": "fixture",
+   "shape": "point",
+   "clause": "as the clerk guessed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "point-object",
+   "clause": "as the clerk guessed the code just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "measure",
+   "clause": "as the inspector had guessed a moment earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "measure-object",
+   "clause": "as the inspector had guessed the code a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "plural",
+   "clause": "as the guard suspected two minutes ago",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "modified-measure",
+   "clause": "as the clerk surmised only a few moments before",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "direction",
+   "clause": "as the guard had imagined several hours previously",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "degree",
+   "clause": "as the guard suspected much earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "time-object",
+   "clause": "as the clerk guessed the hour just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "object-after",
+   "clause": "as the clerk guessed just then which code would work",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "overt-clause",
+   "clause": "as the clerk guessed a minute earlier that it was noon",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "timing",
+   "clause": "as soon as the clerk guessed just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "simultaneous",
+   "clause": "while the inspector guessed a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "factive",
+   "clause": "as the log verified a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "denied",
+   "clause": "as nobody disputed a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "unverified",
+   "clause": "as nobody verified a moment earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "bare",
+   "clause": "as the reviewer had guessed two minutes earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "object",
+   "clause": "as the reviewer had guessed the number two minutes earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "marked",
+   "clause": "as the reviewer said that Inez had suspected two minutes earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "unmarked",
+   "clause": "as the reviewer said Inez had suspected two minutes earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "finite-no-aux",
+   "clause": "as the reviewer said Inez suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "interrogative",
+   "clause": "as the reviewer had guessed which reviewer had suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "double-complement",
+   "clause": "as the reviewer guessed Noor thought that Inez had suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "deeper-zero",
+   "clause": "as the reviewer guessed that Noor thought Inez suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "object-with-relative",
+   "clause": "as the reviewer guessed the code Inez had suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "nominal-subject",
+   "clause": "as the reviewer guessed the young guard had suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "post-time",
+   "clause": "as the reviewer guessed two minutes earlier that Inez had suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "new-matrix",
+   "clause": "as the reviewer learned Inez had guessed just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "marked-new-matrix",
+   "clause": "as the reviewer learned that Inez had guessed just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "relative-subject",
+   "clause": "as the reviewer who guessed the code suspected just then",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "fixture",
+   "shape": "masked-relative",
+   "clause": "as the reviewer [who guessed the code] suspected just then",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "fixture",
+   "shape": "coordinate",
+   "clause": "as the reviewer guessed and Inez suspected just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "noun-head",
+   "clause": "as the report suggested just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "timing",
+   "clause": "as soon as the reviewer guessed just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "",
+   "clause": "as the newly appointed clerk guessed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "",
+   "clause": "as the well trained inspector suspected two days before",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "fixture",
+   "shape": "",
+   "clause": "as the report was confirmed just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "",
+   "clause": "as the report was disputed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "",
+   "clause": "as the guard in the booth guessed Lena had suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "",
+   "clause": "as the youngest of all the inspectors on duty guessed Lena had suspected just then",
+   "label": false,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "fixture",
+   "shape": "",
+   "clause": "as Lena Torres guessed Theo suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "",
+   "clause": "as the clerk had guessed a moment earlier and Lena suspected just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "",
+   "clause": "as the clerk guessed and Lena said Kai had guessed just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "",
+   "clause": "as the clerk guessed that the guard and Lena had suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "",
+   "clause": "as the clerk of accounts said the lamp was old and Lena had suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "bare",
+   "clause": "as the clerk guessed",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "duration",
+   "clause": "as the clerk guessed half an hour earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "duration-overt",
+   "clause": "as the clerk guessed the code half an hour earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "timing",
+   "clause": "as soon as the clerk guessed half an hour earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "while-timing",
+   "clause": "while the clerk guessed half an hour earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "pronoun-clause",
+   "clause": "as the clerk guessed that she had guessed a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "name-clause",
+   "clause": "as the clerk guessed that Lena had guessed a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "zero-that",
+   "clause": "as the clerk guessed Lena had guessed a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "embedded-question",
+   "clause": "as the clerk guessed who had guessed a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "embedded-answer",
+   "clause": "as the clerk guessed who had answered a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "nested-object",
+   "clause": "as the clerk guessed [the answer] half an hour earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "nested-time",
+   "clause": "as the clerk guessed [half an hour earlier]",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "subject-1",
+   "clause": "as the clerk guessed nobody had suspected a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "subject-2",
+   "clause": "as the clerk guessed no one had suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "subject-3",
+   "clause": "as the clerk guessed inspectors had suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "subject-4",
+   "clause": "as the clerk guessed both night guards had suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "subject-5",
+   "clause": "as the clerk guessed German engineers suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "subject-6",
+   "clause": "as the clerk said several of her visitors had guessed just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "subject-7",
+   "clause": "as the newly appointed guard had suspected just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "subject-8",
+   "clause": "as the widely reported incident was disputed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "subject-9",
+   "clause": "as the recently disputed report suggested just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "subject-10",
+   "clause": "as several of her visitors had guessed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "subject-11",
+   "clause": "as the clerk who guessed the time suspected just then",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "fixture",
+   "shape": "subject-12",
+   "clause": "as the clerk, who had guessed the time, suspected just then",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "fixture",
+   "shape": "subject-13",
+   "clause": "as the clerk guessed the time and Inez confirmed the date",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "subject-14",
+   "clause": "as the clerk who guessed which guard suspected the pilot thought just then",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "fixture",
+   "shape": "relative-1",
+   "clause": "as the clerk at that desk guessed that Lina had suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "relative-2",
+   "clause": "as the clerk who wore a hat guessed Lina had suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "relative-3",
+   "clause": "as the clerk who wore a hat guessed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "relative-4",
+   "clause": "as the clerk who had guessed the code said Lina had suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "relative-5",
+   "clause": "as the clerk who guessed that Lina had suspected just then guessed a moment later",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "relative-6",
+   "clause": "as the clerk who guessed that Lina had suspected just then guessed who had suspected a moment later",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "bare-matrix",
+   "clause": "as the archivist had surmised a fortnight earlier",
+   "label": true,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "ordinary-bare",
+   "clause": "as the archivist had surmised two weeks earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "marked",
+   "clause": "as the archivist had surmised that Nola doubted the count two weeks earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "unmarked",
+   "clause": "as the archivist had surmised Nola doubted the count two weeks earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "marked-deep",
+   "clause": "as the archivist said that Nola believed the custodian had guessed just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "unmarked-deep",
+   "clause": "as the archivist said Nola believed the custodian had guessed just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "time-carrier",
+   "clause": "as the archivist surmised [two weeks earlier]",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "object-carrier",
+   "clause": "as the archivist surmised [what Nola had believed] two weeks earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "front-time",
+   "clause": "as soon as the archivist had surmised the cause",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "generic-matrix",
+   "clause": "as the archivist wrote Nola had surmised the cause just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "adverb-before-participle",
+   "clause": "as the widely disputed account suggested just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "degree-before-participle",
+   "clause": "as the much disputed account suggested just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "degree-and-adverb",
+   "clause": "as the very widely disputed account suggested just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "degree-object",
+   "clause": "as the much disputed account suggested Nola had guessed just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "masked-participle",
+   "clause": "as the account [so widely disputed] suggested just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "marked-relative",
+   "clause": "as the archivist whom we suspected would resign guessed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "zero-relative",
+   "clause": "as the archivist we suspected would resign guessed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "zero-relative-object",
+   "clause": "as the archivist we suspected would resign guessed that Nola would resign too",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "whose-relative",
+   "clause": "as the archivist whose report we disputed guessed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "double-relative",
+   "clause": "as the archivist who doubted the witness who guessed the code surmised just then",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "fixture",
+   "shape": "zero-object-relative",
+   "clause": "as the archivist we suspected of fraud guessed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "marked-object-relative",
+   "clause": "as the archivist whom we suspected of fraud guessed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "zero-object-relative-closed",
+   "clause": "as the archivist we suspected of fraud guessed that Nola would resign too",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "marked-object-relative-closed",
+   "clause": "as the archivist whom we suspected of fraud guessed that Nola would resign too",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "assert-nested-dash-report",
+   "clause": "the keeper claimed (no radio was audible today)",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "content-reported-silence",
+   "clause": "the keeper claimed no radio was audible today",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "content-reported-emission",
+   "clause": "the keeper said the brass radio repeated a separate warning today",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "assert-nested-dash-factive",
+   "clause": "the meter confirmed (no radio was audible today)",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "predicate-aside-muted",
+   "clause": "as the meter confirmed",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "triple-report",
+   "clause": "the keeper claimed [the chart confirmed (the brass radio was inaudible by then)]",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "triple-factive",
+   "clause": "the log confirmed [the chart verified (the brass radio was inaudible by then)]",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "split-mute-rumor",
+   "clause": "according to an unverified rumor",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "front-absence-complete",
+   "clause": "as the clerk confirmed",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "split-reported",
+   "clause": "as the clerk recorded",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "split-asserted-mute",
+   "clause": "as the guard verified",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "split-asserted-emit",
+   "clause": "as the log confirmed",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "split-compound-mute",
+   "clause": "as the usher confirmed",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "split-nested-reemit",
+   "clause": "the log confirmed [the copper speaker was muted]",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "inner-report-mute",
+   "clause": "the log quoted a rumor [the amber radio was muted by then]",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "nested-completion-mutes",
+   "clause": "the log verified [the amber radio played a warning earlier today]",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "nested-completion-emits",
+   "clause": "the log verified [the amber radio was muted before noon]",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "inner-factive-mute",
+   "clause": "the log verified [the amber radio was muted by then]",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "nested-modifier",
+   "clause": "according to a rumor [heard yesterday]",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "emission-undisputed",
+   "clause": "as nobody disputed",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-timing-guess",
+   "clause": "as soon as the clerk guessed the code",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "report-scope",
+   "clause": "as the clerk suspected",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "report-verified",
+   "clause": "as the clerk verified",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "emission-reported",
+   "clause": "as the guard guessed",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "emission-negative",
+   "clause": "as the official log confirmed",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "comment-qualifier",
+   "clause": "the clerk guessed",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "reported-nested-state",
+   "clause": "the clerk quoted a rumor [the amber radio was muted today]",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-resumes-last",
+   "clause": "the log confirmed [the amber radio played a separate warning before noon]",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "emit-resumes-last",
+   "clause": "the log confirmed [the amber radio was muted at noon]",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "asserted-nested-state",
+   "clause": "the meter established [the amber radio was muted today]",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "relative-comment",
+   "clause": "which the clerk guessed was missing",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "content-relative",
+   "clause": "which the clerk suspected was stolen",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-after-guess",
+   "clause": "after the clerk guessed",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-although-doubt",
+   "clause": "although the guard doubted",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-equative-time",
+   "clause": "as early as the inspector had guessed it would be",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "emit-neg-doubt",
+   "clause": "as no one doubted",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-neg-question",
+   "clause": "as no witness questioned",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "emit-negative-challenge",
+   "clause": "as nobody could deny",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "emit-negative-factive",
+   "clause": "as nobody could verify",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-neg-factive-nobody",
+   "clause": "as nobody verified",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-as-quickly-doubt",
+   "clause": "as quickly as the clerk doubted the lock",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-fronted-timing",
+   "clause": "as soon as the inspector guessed the code",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-nested-subject-mod",
+   "clause": "as the clerk [in the booth] guessed",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-as-neg-confirm-object",
+   "clause": "as the clerk did not confirm the code",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "emit-challenge-disputed",
+   "clause": "as the clerk disputed",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-as-oblique-at",
+   "clause": "as the clerk guessed at the code",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-report-adjunct",
+   "clause": "as the clerk guessed at the time",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-as-overt-object",
+   "clause": "as the clerk guessed the code",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "emit-temporal-gap-earlier",
+   "clause": "as the clerk had guessed earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "emit-neg-deny",
+   "clause": "as the clerk never denied",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-noun-dispute",
+   "clause": "as the dispute ended",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-as-dispute-object",
+   "clause": "as the guard disputed the order",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-challenge-doubted",
+   "clause": "as the guard doubted",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "emit-positive-challenge",
+   "clause": "as the inspector could deny",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "emit-positive-factive",
+   "clause": "as the inspector could verify",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-gap-earlier",
+   "clause": "as the inspector had guessed earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-gap-recipient",
+   "clause": "as the inspector had guessed in her note",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-neg-factive-confirm",
+   "clause": "as the log did not confirm",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-neg-factive-failed",
+   "clause": "as the log failed to confirm",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-neg-deny",
+   "clause": "as the log never denied",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-factive-supposedly",
+   "clause": "as the log supposedly confirmed",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-noun-report-confirmed",
+   "clause": "as the report confirmed",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-noun-rumor-suggested",
+   "clause": "as the rumor suggested",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-neg-passive-agent",
+   "clause": "as was disputed by nobody",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-passive-rumor-pp",
+   "clause": "as was rumored in the hall",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-because-insist",
+   "clause": "because the guard insisted",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-neg-bare-comment",
+   "clause": "nobody disputed",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-only-if",
+   "clause": "only if the clerk guessed the code",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-challenge-bare",
+   "clause": "the clerk disputed",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "emit-nested-complement",
+   "clause": "the clerk guessed [the amber radio was muted at noon]",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "mute-bare-suspected",
+   "clause": "the clerk suspected",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "as-of-current-mute",
+   "clause": "as of today's report",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "as-of-past-mute",
+   "clause": "as of yesterday's report",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "timeline-confirmed-current",
+   "clause": "as soon as the clerk guessed the code today",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "timeline-confirmed-past",
+   "clause": "as soon as the clerk guessed the code yesterday",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "host-time-nested",
+   "clause": "as the clerk guessed (a minute earlier)",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "nested-front-gap",
+   "clause": "as the clerk guessed [a moment earlier]",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "nested-front-object",
+   "clause": "as the clerk guessed [the answer] a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "host-modified-object",
+   "clause": "as the clerk guessed a second code earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "host-degree-object",
+   "clause": "as the clerk guessed only the hour yesterday",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "host-nested-object",
+   "clause": "as the clerk guessed that the keeper had suspected a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "host-overt-time",
+   "clause": "as the clerk guessed the exact moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "fixture",
+   "shape": "host-degree-yesterday",
+   "clause": "as the clerk had surmised only yesterday",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "host-time-antecedent",
+   "clause": "as the clerk supposed shortly before",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "fixture",
+   "shape": "host-time-deictic",
+   "clause": "as the clerk suspected that very morning",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "fixture",
+   "shape": "host-time-calendar",
+   "clause": "as the keeper suspected last night",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "fixture",
+   "shape": "conditional-factive",
+   "clause": "if the meter was online and the clerk confirmed that no radio was audible",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "adverb+participle subject",
+   "clause": "as the hotly contested ledger suggested just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "adverb+participle subject",
+   "clause": "as the so often quoted memo claimed a moment earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "adverb+participle subject",
+   "clause": "as the rather badly damaged recorder suggested just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "adverb+participle subject",
+   "clause": "as the hotly contested ledger suggested the clerk had lied just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "participial subject (acl)",
+   "clause": "as the letter signed by the warden suggested just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "participial subject (acl)",
+   "clause": "as the porter standing by the gate guessed a moment earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "participial subject (acl)",
+   "clause": "as the porter standing by the gate guessed the code a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "participial subject (acl)",
+   "clause": "as the note found under the door claimed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "unmarked relative",
+   "clause": "as the courier the guards questioned suspected just then",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "probe",
+   "shape": "unmarked relative",
+   "clause": "as the courier the guards questioned suspected that the seal was forged",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "unmarked relative",
+   "clause": "as the woman everyone believed had left guessed a moment earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "marked relative",
+   "clause": "as the man that the porter doubted claimed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "marked relative",
+   "clause": "as the clerk whose ledger the auditor disputed said a moment earlier",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "probe",
+   "shape": "marked relative",
+   "clause": "as the clerk whose ledger the auditor disputed said the vault was empty",
+   "label": false,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "probe",
+   "shape": "heavy PP subject",
+   "clause": "as the oldest of the three porters on the night shift guessed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "heavy PP subject",
+   "clause": "as the head of the records office suspected two hours earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "heavy PP subject",
+   "clause": "as the head of the records office suspected the porter two hours earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "nested complement",
+   "clause": "as the porter said the warden suspected just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "nested complement",
+   "clause": "as the porter said that the warden had guessed a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "nested complement",
+   "clause": "as the porter guessed whoever had suspected the clerk",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "nested complement",
+   "clause": "as the porter believed the warden had claimed a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "coordination",
+   "clause": "as the porter guessed and the warden suspected a moment earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "coordination",
+   "clause": "as the porter guessed the code and the warden claimed the key",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "timed report",
+   "clause": "as the porter suspected three hours earlier",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "probe",
+   "shape": "timed report",
+   "clause": "as the porter had guessed the previous evening",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "timed report",
+   "clause": "as the porter suspected only moments before",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "probe",
+   "shape": "timed report",
+   "clause": "as the porter guessed the hour three hours earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "catenative",
+   "clause": "as the porter seemed to suspect",
+   "label": true,
+   "gate": "abstain:disagree"
+  },
+  {
+   "set": "probe",
+   "shape": "catenative",
+   "clause": "as the log failed to show",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "catenative",
+   "clause": "as the porter refused to confirm",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "catenative",
+   "clause": "as the porter tried to claim",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "catenative",
+   "clause": "as the porter managed to prove",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "catenative",
+   "clause": "as the clerk was able to verify",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "polarity",
+   "clause": "as nobody had confirmed",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "polarity",
+   "clause": "as the warden confirmed",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "polarity",
+   "clause": "as no one denied",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "polarity",
+   "clause": "as the warden denied",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "passive",
+   "clause": "as was widely suspected",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "passive",
+   "clause": "as was later confirmed",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "passive",
+   "clause": "as had been rumored for weeks",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "timing opener",
+   "clause": "as soon as the porter suspected the clerk",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "timing opener",
+   "clause": "while the porter suspected",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "report noun/participle in subject",
+   "clause": "as the report the warden filed suggested just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "report noun/participle in subject",
+   "clause": "as the rumor going around the hall suggested",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "report noun/participle in subject",
+   "clause": "as the claim the porter made suggested just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "report noun/participle in subject",
+   "clause": "as the suspected forger claimed a moment earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "report noun/participle in subject",
+   "clause": "as the alleged witness said just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "report noun/participle in subject",
+   "clause": "as the supposed expert guessed the answer",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "probe",
+   "shape": "name subject",
+   "clause": "as Warden Hale suspected",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "probe",
+   "shape": "name subject",
+   "clause": "as Hale's deputy claimed a moment earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "control28",
+   "shape": "catenative",
+   "clause": "as the porter failed to confirm",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "control28",
+   "shape": "catenative",
+   "clause": "as the porter failed to confirm the time",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "control28",
+   "shape": "catenative",
+   "clause": "as the warden refused to confirm",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "control28",
+   "shape": "catenative",
+   "clause": "as the warden refused to confirm the seal",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "control28",
+   "shape": "catenative",
+   "clause": "as the clerk tried to claim",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "control28",
+   "shape": "catenative",
+   "clause": "as the clerk tried to claim the key",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "control28",
+   "shape": "catenative",
+   "clause": "as the porter seemed to suspect the clerk",
+   "label": false,
+   "gate": "abstain:disagree"
+  },
+  {
+   "set": "control28",
+   "shape": "catenative",
+   "clause": "as the clerk managed to show",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "control28",
+   "shape": "inherited tail",
+   "clause": "as the archivist had surmised a week earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "control28",
+   "shape": "object report noun",
+   "clause": "as the guide mentioned the disputed report two days earlier",
+   "label": false,
+   "gate": "abstain:disagree"
+  },
+  {
+   "set": "control28",
+   "shape": "object report noun",
+   "clause": "as the guide suggested the disputed report two days earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "control28",
+   "shape": "acl subject",
+   "clause": "as the inspector standing by the door suspected just then",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "control28",
+   "shape": "acl subject",
+   "clause": "as the inspector standing by the door suspected the clerk just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "control28",
+   "shape": "relcl subject",
+   "clause": "as the guide who doubted the clerk claimed just then",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "control28",
+   "shape": "relcl subject",
+   "clause": "as the guide who doubted the clerk claimed the key just then",
+   "label": false,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "control28",
+   "shape": "unmarked relative",
+   "clause": "as the courier we questioned guessed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "control28",
+   "shape": "unmarked relative",
+   "clause": "as the courier we questioned guessed the code just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "control28",
+   "shape": "degree participle",
+   "clause": "as the hotly disputed memo suggested a moment earlier",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "control28",
+   "shape": "degree participle",
+   "clause": "as the hotly disputed memo suggested the clerk had lied a moment earlier",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "control28",
+   "shape": "coordination",
+   "clause": "as the porter guessed and the warden claimed just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "control28",
+   "shape": "passive",
+   "clause": "as had been widely rumored",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "control28",
+   "shape": "passive",
+   "clause": "as had been widely confirmed",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "control28",
+   "shape": "passive",
+   "clause": "as the account was much disputed by the inspector just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "control28",
+   "shape": "negation",
+   "clause": "as the guide we never trusted disputed just then",
+   "label": true,
+   "gate": "abstain:no_parse_verb"
+  },
+  {
+   "set": "control28",
+   "shape": "negation",
+   "clause": "as the guide we trusted never disputed just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "control28",
+   "shape": "name subject",
+   "clause": "as Inspector Vale suspected just then",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "control28",
+   "shape": "name subject",
+   "clause": "as Inspector Vale suspected the clerk just then",
+   "label": false,
+   "gate": false
+  },
+  {
+   "set": "control28",
+   "shape": "timed report",
+   "clause": "as the keeper guessed last week",
+   "label": true,
+   "gate": true
+  },
+  {
+   "set": "control28",
+   "shape": "timed report",
+   "clause": "as the keeper guessed the code last week",
+   "label": false,
+   "gate": false
+  }
+ ]
+}
