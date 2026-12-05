@@ -222,10 +222,10 @@ class CommandLineTests(unittest.TestCase):
         self.assertNotIn("::warning", out)
         self.assertEqual("### Label audit\n\nThe checked item has all required labels.\n", summary)
 
-    def test_mislabeled_event_exits_one_and_annotates(self):
+    def test_mislabeled_event_warns_but_exits_zero(self):
         code, out, summary = self.run_main(
             ["--event"], {"issue": issue(12, "EPUB: chapters, notes")})
-        self.assertEqual(1, code)
+        self.assertEqual(0, code)
         self.assertIn("::warning title=Missing labels on #12::", out)
         self.assertIn("issue #12 'EPUB: chapters, notes'", out)
         self.assertIn("missing area: *, priority: *", out)
@@ -241,16 +241,16 @@ class CommandLineTests(unittest.TestCase):
             ["--event"],
             {"issue": issue(13, "Faster path", "platform: linux",
                             pull_request=True)})
-        self.assertEqual(1, code)
+        self.assertEqual(0, code)
         self.assertIn("pr #13", out)
 
-    def test_pull_request_target_event_checks_the_pull_request(self):
+    def test_pull_request_event_checks_the_pull_request(self):
         code, out, _ = self.run_main(
             ["--event"],
             {"number": 14, "pull_request": {
                 "number": 14, "title": "Faster path",
                 "labels": [{"name": "platform: linux"}]}})
-        self.assertEqual(1, code)
+        self.assertEqual(0, code)
         self.assertIn("pr #14", out)
         self.assertIn("missing kind (bug, documentation or enhancement), area: *",
                       out)
@@ -277,6 +277,13 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertEqual("No issues or pull requests to check.\n", out)
         self.assertEqual("### Label audit\n\n" + out, summary)
+
+    def test_mislabeled_sweep_still_exits_one(self):
+        items = [issue(15, "Drift", "bug")]
+        with mock.patch.object(audit, "open_items", return_value=items):
+            code, out, _ = self.run_main(["--repo", "owner/name"])
+        self.assertEqual(1, code)
+        self.assertIn("::warning title=Missing labels on #15::", out)
 
     def test_sweep_uses_one_paginated_listing_for_issues_and_pull_requests(self):
         items = [issue(1, "Issue", "area: ui", "priority: low"),

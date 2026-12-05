@@ -2,7 +2,8 @@ name: label audit
 
 # Advisory: flags an issue missing an `area:`/`priority:` label, or a pull
 # request missing a kind/`area:` label. Do not make it a required status check;
-# it exists so the label state is visible without a manual sweep.
+# it exists so the label state is visible without a manual sweep. Per-item event
+# checks only annotate; the daily sweep is the one that fails on drift.
 #
 # It runs per item, not as a full sweep, so it stays cheap and only ever talks
 # about the item that just changed. A full sweep runs daily and on demand from the
@@ -13,11 +14,17 @@ name: label audit
 on:
   issues:
     types: [opened, reopened, labeled, unlabeled]
-  # pull_request_target, not pull_request: read-only, and the job checks out the
-  # default branch, so a fork's own workflow or script never runs here. Labels
-  # come from the event payload, so nothing is written to the repository.
-  pull_request_target:
+  # pull_request, not pull_request_target: GitHub blocks pull_request_target by
+  # default on public repositories (since 2026-12-02), and this job needs no
+  # write token or secrets. It runs from the event ref (the PR merge commit or
+  # the merge-queue head); labels come from the event payload, and nothing is
+  # written to the repository.
+  pull_request:
     types: [opened, reopened, labeled, unlabeled]
+  # The repository's merge-group policy requires every pull_request workflow to
+  # also run here. A queue event has no labels, so the per-item step is skipped;
+  # this trigger exists only to keep that policy.
+  merge_group:
   schedule:
     # 06:17 UTC: the overnight issue/PR traffic has settled, and off the hour so
     # the run is not queued behind everything else that fires at :00.
@@ -31,7 +38,7 @@ permissions:
 
 concurrency:
   group: >-
-    label-audit-${{ github.event.issue.number || github.event.pull_request.number || github.event_name }}
+    label-audit-${{ github.event.issue.number || github.event.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -39,10 +46,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check out the trusted default branch
+      - name: Check out the event ref
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       - uses: actions/setup-python@v6
@@ -50,7 +56,7 @@ jobs:
           python-version: "3.10"
 
       - name: Check the item this event changed
-        if: github.event_name == 'issues' || github.event_name == 'pull_request_target'
+        if: github.event_name == 'issues' || github.event_name == 'pull_request'
         run: python tools/triage_label_audit.py --event
 
       # The scheduled sweep is the safety net for a label event that never fired
