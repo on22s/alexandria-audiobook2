@@ -419,6 +419,7 @@ class AutoQuoteRoleTests(unittest.TestCase):
              " then the keeper nodded. " + card, speech, speech, both),
         )
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,
+                     worker.MATRIX_REPORT_QUOTE_CUT_PLAN, worker.MATRIX_REPORT_NATIVE_QUOTE_PLAN,
                      worker.TIMED_QUALIFIER_QUOTE_CUT_PLAN, worker.TIMED_QUALIFIER_NATIVE_QUOTE_PLAN,
                      worker.ATTACHED_QUALIFIER_QUOTE_CUT_PLAN, worker.ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN,
                      worker.QUALIFIED_PREDICATE_QUOTE_CUT_PLAN, worker.QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN,
@@ -437,7 +438,8 @@ class AutoQuoteRoleTests(unittest.TestCase):
             if not round16:
                 expected_cases.extend((lead, issued if policy == worker.TIME_AUTO_QUOTE_ROLES else current)
                                       for lead, current, issued in dated_cases)
-            timed = policy in (True, worker.TIMED_QUALIFIER_AUTO_QUOTE_ROLES)
+            matrix_report = policy in (True, worker.MATRIX_REPORT_AUTO_QUOTE_ROLES)
+            timed = matrix_report or policy == worker.TIMED_QUALIFIER_AUTO_QUOTE_ROLES
             attached = timed or policy == worker.ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES
             scoped = attached or policy == worker.QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES
             joined = scoped or policy == worker.HOST_PREDICATE_AUTO_QUOTE_ROLES
@@ -576,9 +578,9 @@ class AutoQuoteRoleTests(unittest.TestCase):
                     assertion = report[0].upper() + report[1:]
                     expected_cases.extend((
                         (radio + assertion + ", the brass radio was turned off. " + card,
-                         speech if policy is True else both),
+                         speech if matrix_report else both),
                         ("The brass radio was [" + report + "] still playing a warning today. " + card,
-                         both if policy is True else speech),
+                         both if matrix_report else speech),
                     ))
                 expected_cases.extend((
                     (radio + "As the newly appointed clerk guessed just then, the brass radio was turned off. "
@@ -586,6 +588,33 @@ class AutoQuoteRoleTests(unittest.TestCase):
                     (radio + "As the clerk who guessed the code suspected just then, the brass radio was turned off. "
                      + card, both),
                 ))
+            if matrix_report:
+                # Words inside the subject cannot be its report verb, and a
+                # relative's negation does not negate that verb.
+                for report in ("As the very widely disputed account suggested",
+                               "As the archivist we suspected of fraud suggested",
+                               "As the much disputed report on the desk suggested",
+                               "As the guide we never trusted disputed"):
+                    expected_cases.extend((
+                        (radio + report + " just then, the brass radio was turned off. " + card,
+                         both if policy is True else speech),
+                        (report + " just then, the brass radio played a warning. " + card,
+                         speech if policy is True else both),
+                        (radio + report + " Lina had guessed just then, the brass radio was turned off. " + card,
+                         speech),
+                    ))
+                # A bare passive keeps its report, and a relative followed by
+                # a possible clause keeps the earlier reading in both policies.
+                for report in ("as reported yesterday", "as rumored weeks ago",
+                               "as the guide we suspected before noon guessed just then",
+                               "as the man we suspected after the hearing guessed just then"):
+                    front = report[0].upper() + report[1:]
+                    expected_cases.extend((
+                        (radio + front + ", the brass radio was turned off. " + card, both),
+                        (front + ", the brass radio played a warning. " + card, speech),
+                        (radio + "The brass radio was turned [" + report + "] off. " + card, both),
+                        ("The brass radio was [" + report + "] still playing a warning today. " + card, speech),
+                    ))
             for lead, expected in expected_cases:
                 # One chunk, then the same text across a cut before the quotation.
                 for chunks, index in (([f"{lead} {quoted} {heard}"], 0), ([lead, f"{quoted} {heard}"], 1)):
