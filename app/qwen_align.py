@@ -290,14 +290,21 @@ _RANK_PREDICATE_V1 = re.compile(
 # never as a possessive ("He’s deputy").
 _RANK_ADVERB = (r"(?:[a-z]+ly|now|then|still|also|always|never|just|soon|often|already|once|"
                 r"later|again|even|only|not)")
-_RANK_IRREGULAR_PAST = (
-    "went|came|left|ran|saw|said|took|stood|sat|wrote|spoke|slept|felt|kept|read|knew|"
-    "set|put|cut|let|hit|shut|bet|cast|cost|hurt|quit|spread|began|became|bent|bit|bled|blew|"
-    "bore|broke|brought|built|burnt|bought|caught|chose|clung|crept|dealt|dug|drew|drank|drove|"
-    "ate|fell|fed|fought|found|fled|flung|flew|forgot|forgave|froze|got|gave|grew|hung|heard|hid|"
-    "held|knelt|laid|led|leapt|lent|lay|lit|lost|made|meant|met|paid|rode|rang|rose|sought|sold|"
-    "sent|shook|shone|shot|sang|sank|slid|spent|spun|sprang|stole|stuck|struck|strode|swore|"
-    "swept|swam|swung|taught|tore|told|thought|threw|understood|woke|wore|wept|won|wound")
+# In "workers went to the docks", the past form differs from the participle
+# ("gone"). Forms shared with a participle ("sent") need syntactic context.
+_RANK_DISTINCT_PAST = (
+    "went|came|ran|saw|took|wrote|spoke|knew|began|became|bit|blew|bore|broke|chose|drew|drank|"
+    "drove|ate|fell|flew|forgot|forgave|froze|gave|grew|hid|lay|rode|rang|rose|shook|sang|sank|"
+    "sprang|stole|strode|swore|swam|tore|threw|woke|wore"
+)
+_RANK_SHARED_PAST = (
+    "left|said|stood|sat|slept|felt|kept|read|set|put|cut|let|hit|shut|bet|cast|cost|hurt|quit|"
+    "spread|bent|bled|brought|built|burnt|bought|caught|clung|crept|dealt|dug|fed|fought|found|"
+    "fled|flung|got|hung|heard|held|knelt|laid|led|leapt|lent|lit|lost|made|meant|met|paid|sought|"
+    "sold|sent|shone|shot|slid|spent|spun|stuck|struck|swept|swung|taught|told|thought|understood|"
+    "wept|won|wound"
+)
+_RANK_IRREGULAR_PAST = _RANK_DISTINCT_PAST + "|" + _RANK_SHARED_PAST
 _RANK_NON_VERB_S = (r"(?:across|towards|besides|versus|afterwards|upwards|downwards|backwards|"
                     r"forwards|onwards|sideways|always|perhaps|whereas|unless|alongside|regardless)\b")
 _RANK_PREDICATE = re.compile(
@@ -1119,38 +1126,76 @@ _COMPANY_MODIFIER_ADVERB = rf"(?:{_RANK_ATTRIBUTE}ly|(?![a-z]+ly\b){_RANK_ADVERB
 _COMPANY_MODIFIER_START = re.compile(
     rf"\b{_RANK_DETERMINER}(?:\s+{_COMPANY_MODIFIER_ADVERB}){{0,2}}\s+\Z", re.I)
 _COMPANY_FRONTED_MODIFIER = re.compile(
-    rf"(?:^|[,;:!?]|\b{_RANK_PREPOSITION}\b)\s*(?P<adverb>{_RANK_CLAUSE_ADVERB})\s+\Z", re.I)
+    rf"(?:^|[,;:!?—–]|\b{_RANK_PREPOSITION}\b)\s*(?P<adverb>{_RANK_CLAUSE_ADVERB})\s+\Z", re.I)
 _COMPANY_BEFORE_MODIFIER = re.compile(rf"{_COMPANY_GOVERNOR}\s+\Z")
 _COMPANY_LABEL_OPEN = re.compile(rf"([^\w\s])\s*(?:{_COMPANY_NAME_WORD}\s+){{0,4}}\Z")
 _COMPANY_LABEL_DETERMINER = re.compile(rf"\b{_RANK_DETERMINER}\s+\Z", re.I)
 _COMPANY_AUX_STEM = (r"(?:has|have|had|am|is|are|was|were|do|does|did|will|would|can|could|"
                      r"shall|should|may|might|must)")
 _COMPANY_AUXILIARY = rf"(?:{_COMPANY_AUX_STEM}|(?:{_COMPANY_AUX_STEM}|ca|wo|sha)n['’]t)\b"
-_COMPANY_PREDICATE = rf"(?:{_RANK_CLAUSE_ADVERB}\s+)?(?:{_COMPANY_FINITE}|{_COMPANY_AUXILIARY})"
 _COMPANY_COMMON_SUBJECT = rf"(?:{_RANK_SPECIFIED_NOUN}|[a-z]+|I)"
 _COMPANY_COMMON_CLAUSE = re.compile(
     rf"\s+{_COMPANY_COMMON_SUBJECT}\s+(?:{_RANK_CLAUSE_ADVERB}\s+)?(?:{_COMPANY_FINITE}|{_COMPANY_AUX_STEM}\b)")
-# A partitive or a compound noun can fill the subject slot after an aside.
-# Stop at its predicate, before a reduced relative such as "painted by ...".
-_COMPANY_COUNTED_HEAD = rf"(?:{_RANK_ATTRIBUTE}\s+){{0,2}}{_RANK_PLURAL_NOUN}"
+# A head followed by a past form and a prepositional phrase also admits
+# a reduced relative ("employees hired by the city"). An auxiliary, direct
+# object, or a predicate after the qualifier supplies independent evidence.
+_COMPANY_COUNT_MODIFIER = rf"(?:{_RANK_ATTRIBUTE}|(?!{_RANK_PLURAL_NOUN}){_RANK_HEAD})"
+_COMPANY_COUNTED_HEAD = rf"(?:{_COMPANY_COUNT_MODIFIER}\s+){{0,2}}{_RANK_PLURAL_NOUN}"
 _COMPANY_PARTITIVE = (rf"(?:{_RANK_PLURAL_NOUN}|{_RANK_QUANTIFIED_PRONOUN})\s+of\s+"
                       rf"(?:{_RANK_DETERMINER}\s+)?{_COMPANY_COUNTED_HEAD}")
 _COMPANY_NOUN_SUBJECT = rf"{_RANK_DETERMINER}\s+(?:{_RANK_HEAD}\s+)?{_RANK_HEAD}"
+_COMPANY_PREPOSITION = rf"(?:{_RANK_PREPOSITION}|{_RANK_DATIVE_LINK})"
+_COMPANY_OBLIQUE = rf"\s+{_COMPANY_PREPOSITION}\b"
+_COMPANY_NOUN_WORD = rf"(?:{_RANK_HEAD}|{_COMPANY_NAME_WORD})"
+_COMPANY_ADVERB = rf"(?:{_RANK_CLAUSE_ADVERB}\s+)?"
+_COMPANY_AFTER_VERB = rf"(?:\s+{_RANK_CLAUSE_ADVERB})?"
+_COMPANY_QUALIFIER = (rf"{_COMPANY_OBLIQUE}\s+(?:{_RANK_DETERMINER}\s+)?{_COMPANY_ADVERB}"
+                      rf"(?:{_COMPANY_NOUN_WORD}\s+){{0,2}}(?!{_RANK_CLAUSE_ADVERB}\b){_COMPANY_NOUN_WORD}")
+_COMPANY_FINITE_ONLY = rf"(?:{_COMPANY_AUXILIARY}|(?:out|over|under|with)?(?:{_RANK_DISTINCT_PAST})\b)"
+# "Returned to the hangar" and "refused to sign" retain the active reading.
+_COMPANY_MAIN_VERB = (rf"(?:{_COMPANY_FINITE_ONLY}|{_COMPANY_FINITE}"
+                      rf"(?:(?!{_COMPANY_AFTER_VERB}{_COMPANY_OBLIQUE})|(?={_COMPANY_AFTER_VERB}\s+to\b)))")
+# A second participle can still belong to the agent ("by the newly appointed
+# harbor master"). Look for a finite form, an overt object or a clause end.
+_COMPANY_RESUMED_VERB = (rf"(?:{_COMPANY_FINITE_ONLY}|{_COMPANY_FINITE}"
+                         rf"(?={_RANK_CLAUSE_STOP.pattern}|\s+(?:{_RANK_SPECIFIER}|{_RANK_PERSONAL_OBJECT}|{_RANK_TIME_SPECIFIER})\b))")
+_COMPANY_NOMINAL_PREDICATE = (
+    rf"{_COMPANY_ADVERB}(?:{_COMPANY_MAIN_VERB}|{_COMPANY_FINITE}{_COMPANY_AFTER_VERB}"
+    rf"(?:{_COMPANY_QUALIFIER}){{1,2}}\s+{_COMPANY_ADVERB}{_COMPANY_RESUMED_VERB})")
 # In "the clerk's signed the appeal", the determiner starts the object
 # of "signed". In "the clerk's signed appeal", the participle modifies it.
 _COMPANY_CONTRACTED_PREDICATE = (
     rf"['’]s\s+(?:{_RANK_CLAUSE_ADVERB}\s+)?(?:{_RANK_FINITE_PAST}|[a-z]+(?:en|ing)\b)"
     + _RANK_PROGRESSIVE_COMPLEMENT.pattern)
+# For an unmodified subject an oblique can follow the finite verb directly
+# ("the guard walked by the school"). Keep its established ambiguous reading.
+_COMPANY_SIMPLE_SUBJECT = rf"(?:{_RANK_DETERMINER}\s+{_RANK_HEAD}|[a-z]+|I)"
+_COMPANY_AGENT_HEAD = rf"(?:{_RANK_PERSON_HEAD}|[a-z]+(?:er|or)s?)\b"
+# An agent noun can perform an action at a place or time. A following
+# by-phrase still admits the passive reading ("workers hired by the city").
+_COMPANY_AGENT_CLAUSE = (rf"(?:{_COMPANY_COUNT_MODIFIER}\s+){{0,2}}"
+                         rf"{_COMPANY_AGENT_HEAD}\s+{_COMPANY_ADVERB}{_COMPANY_FINITE}"
+                         rf"{_COMPANY_AFTER_VERB}(?!\s+by\b){_COMPANY_OBLIQUE}")
 _COMPANY_ASIDE_CLAUSE = re.compile(
-    rf"\s+(?:{_COMPANY_PARTITIVE}\s+{_COMPANY_PREDICATE}(?!\s+by\b)|"
-    rf"(?:{_COMPANY_NOUN_SUBJECT}|{_COMPANY_COMMON_SUBJECT})(?:\s+{_COMPANY_PREDICATE}|{_COMPANY_CONTRACTED_PREDICATE}))")
+    rf"\s+(?:{_RANK_DETERMINER}\s+{_COMPANY_AGENT_CLAUSE}|"
+    rf"{_COMPANY_SIMPLE_SUBJECT}\s+(?:{_RANK_CLAUSE_ADVERB}\s+)?{_COMPANY_FINITE}{_COMPANY_OBLIQUE}|"
+    rf"(?:{_COMPANY_PARTITIVE}|{_COMPANY_NOUN_SUBJECT}|{_COMPANY_COMMON_SUBJECT})"
+    rf"(?:\s+{_COMPANY_NOMINAL_PREDICATE}|{_COMPANY_CONTRACTED_PREDICATE}))")
 _COMPANY_PROPER_SUBJECT = rf"{_COMPANY_NAME_WORD}(?:\s+{_COMPANY_NAME_WORD}){{0,3}}"
 _COMPANY_PROPER_PREDICATE = (rf"(?<!['’]s)\s+(?:{_RANK_CLAUSE_ADVERB}\s+{_COMPANY_FINITE}|"
                              rf"(?:{_RANK_CLAUSE_ADVERB}\s+)?{_COMPANY_AUXILIARY})")
 _COMPANY_AND_SUBJECT = re.compile(
     rf"\s+(?:{_COMPANY_PROPER_SUBJECT}(?:{_COMPANY_PROPER_PREDICATE}|{_COMPANY_CONTRACTED_PREDICATE})|"
-    rf"\d+\s+{_COMPANY_COUNTED_HEAD}\s+{_COMPANY_PREDICATE})")
+    rf"\d+\s+(?:{_COMPANY_AGENT_CLAUSE}|{_COMPANY_COUNTED_HEAD}\s+{_COMPANY_NOMINAL_PREDICATE}))")
 _COMPANY_AND_ASIDE = re.compile(r"\s*(?:,[^,;.!?。！？…\n]+,|([—–])[^—–;.!?。！？…\n]+\1)")
+# A comma after an interruption can resume a subject ("the directors,
+# after lunch, finally approved"). A fronted prepositional phrase has no
+# such subject ("at the meeting, after lunch, newly formed Alder Co.").
+_COMPANY_INTERRUPTED_SUBJECT = re.compile(
+    rf"\b(?:(?i:{_RANK_SPECIFIER})\s+(?:{_RANK_HEAD}\s+){{0,2}}{_RANK_HEAD}|"
+    rf"(?i:he|she|we|they|you)|I|(?!(?i:{_COMPANY_PREPOSITION})\b){_COMPANY_PROPER_SUBJECT}|{_RANK_PLURAL_NOUN})"
+    rf"(?:{_COMPANY_QUALIFIER}){{0,2}}\s*(?P<delimiter>[,—–])[^,;.!?。！？…—–\n]+\Z")
+_COMPANY_PREPOSITION_END = re.compile(rf"\b{_COMPANY_PREPOSITION}\s+\Z", re.I)
 
 
 def _is_company_opening_mark(char):
@@ -1215,7 +1260,13 @@ def _is_terminal_company_suffix(text, start, starter, policy):
     if modifier:
         return _COMPANY_BEFORE_MODIFIER.search(text, left, modifier.start()) is not None
     fronted = _COMPANY_FRONTED_MODIFIER.search(text, left, governor.start())
-    return fronted is None or _COMPANY_BEFORE_MODIFIER.search(text, left, fronted.start("adverb")) is not None
+    if not fronted or _COMPANY_BEFORE_MODIFIER.search(text, left, fronted.start("adverb")):
+        return True
+    if text[fronted.start()] in ",—–":
+        subject = _COMPANY_INTERRUPTED_SUBJECT.search(text, left, fronted.start())
+        return (subject is not None and subject["delimiter"] == text[fronted.start()]
+                and not _COMPANY_PREPOSITION_END.search(text, left, subject.start()))
+    return False
 
 
 def _follows_clock_value(text, start):

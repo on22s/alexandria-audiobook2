@@ -417,6 +417,38 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                 self.assertEqual(len(prefix) if terminal else None, get_sentence_chunk_cut(text, 500))
                 self.assertEqual([text[:cut], text[cut:]], chunk_texts(text, 500))
 
+    def test_company_boundary_distinguishes_reduced_relatives_from_finite_verbs(self):
+        acquired = "They acquired Alder Co."
+        after = "And, after lunch, the dock "
+        signed = "And Mira has signed the contract."
+        for left, following, terminal in (
+                (acquired, after + "equipment stored by the harbor master.", False),
+                (acquired, after + "workers stored the equipment by the gate.", True),
+                (acquired, after + "equipment was stored by the harbor master.", True),
+                (acquired, after + "equipment stored in the warehouse went missing.", True),
+                (acquired, after + "workers went by the warehouse.", True),
+                (acquired, after + "workers arrived at the factory.", True),
+                (acquired, after + "equipment stored securely by the harbor master.", False),
+                (acquired, after + "equipment stored by the newly appointed harbor master.", False),
+                (acquired, after + "equipment stored by the newly appointed harbor master has vanished.", True),
+                (acquired, "And 40 retired employees hired by the city for bridge work.", False),
+                (acquired, "And 40 retired employees hired a lawyer for the bridge work.", True),
+                (acquired, "And 40 retired employees hired by the city have filed an appeal.", True),
+                (acquired, "And 40 employees hired by the city for bridge work.", False),
+                (acquired, "And 40 retired employees hired by the city resigned.", True),
+                ("The directors, after a lengthy consultation, finally approved Alder Co.", signed, True),
+                ("The directors in town — after lunch — finally approved Alder Co.", signed, True),
+                ("At the meeting, after lunch, newly formed Alder Co.", signed, False),
+                ("At the meeting — after lunch — newly formed Alder Co.", signed, False),
+                (acquired, "And May signed the shipping contract.", False)):
+            repeats, extra = divmod(479 - len(left), 6)
+            prefix = "count" + "x" * extra + " " + "count " * (repeats - 1) + left + " "
+            text = prefix + following + " The council reconvened the following morning."
+            with self.subTest(left=left, following=following):
+                expected = len(prefix) if terminal else text.rindex(" ", 0, 500) + 1
+                self.assertEqual(len(prefix) if terminal else None, get_sentence_chunk_cut(text, 500))
+                self.assertEqual([text[:expected], text[expected:]], chunk_texts(text, 500))
+
     def test_explicit_stop_after_company_abbreviation_at_the_default_tts_budget(self):
         for label, stop, following in (
                 ("At daybreak, they hired Vale Co.", "!", "And Sons stocked the other brands."),
