@@ -533,6 +533,7 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
              "Linden Co.", next_clause, True),
             # Kept: one subject after a fronted phrase is not read as a list.
             ("During the winter, the board, after lunch, finally registered Linden Co.", next_clause, True),
+            ("In the hall, the board, after lunch, finally registered Linden Co.", next_clause, True),
             # Lowercase "both" before a coordinated proper-name subject.
             ("Later both Mara Quinn and Eli Morse, after lunch, finally registered Linden Co.", next_clause, True),
             # A clause opener after "both ... And" still starts a sentence.
@@ -553,12 +554,109 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
             ("They acquired Linden Co.", "And, after lunch, the emergency lamps winked through the mist.", False),
             ("They acquired Linden Co.", "And, after lunch, the emergency lamps flickered through the mist.",
              True),
+            # Fronted prepositions anywhere before a list and multi-word complex prepositions.
+            ("Later, near the chair, the secretary and the treasurer, after lunch, newly registered Linden Co.",
+             label, False),
+            ("The vote closed, and near the chair, the secretary and the treasurer, after lunch, newly "
+             "registered Linden Co.", label, False),
+            ("The vote closed, but thanks to the chair, the secretary and the treasurer, after lunch, newly "
+             "registered Linden Co.", label, False),
+            ("The vote closed, and right next to the chair, the secretary and the treasurer, after lunch, "
+             "newly registered Linden Co.", label, False),
+            ("Right next to the chair, the secretary and the treasurer, after lunch, newly registered "
+             "Linden Co.", label, False),
+            ("In front of the chair, the secretary and the treasurer, after lunch, newly registered Linden Co.",
+             label, False),
+            ("Right in front of the chair, the secretary and the treasurer, after lunch, newly registered "
+             "Linden Co.", label, False),
+            ("Yesterday right next to the chair, the secretary and the treasurer, after lunch, newly "
+             "registered Linden Co.", label, False),
+            ("Thanks to the chair, the secretary and the treasurer, after lunch, newly registered Linden Co.",
+             label, False),
+            ("The clerk of the court, the chair and the secretary, after lunch, finally registered Linden Co.",
+             next_clause, True),
+            ("Mara Quinn of the board, the chair and the secretary, after lunch, finally registered Linden Co.",
+             next_clause, True),
+            ("They went to the hall, and the chair and the secretary, after lunch, finally registered "
+             "Linden Co.", next_clause, True),
+            ("Vera spoke to the chair, and the secretary and the treasurer, after lunch, finally registered "
+             "Linden Co.", next_clause, True),
+            ("Senior clerks from the bank, the chair and the secretary, after lunch, finally registered "
+             "Linden Co.", next_clause, True),
+            # Fronted time phrases exempt coordinated non-time subjects, not lists of times.
+            ("In June, the chair and the secretary, after lunch, finally registered Linden Co.",
+             next_clause, True),
+            ("On Monday, Mara Quinn and Eli Morse, after lunch, finally registered Linden Co.",
+             next_clause, True),
+            ("After the meeting, the chair and the secretary, after lunch, finally registered Linden Co.",
+             next_clause, True),
+            ("During the winter, the chair and the secretary, after lunch, finally registered Linden Co.",
+             next_clause, True),
+            ("Prior to the vote, the clerks and the trustees, after supper, quietly registered Linden Co.",
+             next_clause, True),
+            ("In May, June and July, after lunch, newly registered Linden Co.", label, False),
+            ("Near the chair of the meeting, the secretary and the treasurer, after lunch, newly registered "
+             "Linden Co.", label, False),
+            # Bare plural subjects and bare-word possessives keep qualifiers; complex prepositions do not.
+            ("Officials from the bank, after supper, quietly registered Linden Co.", next_clause, True),
+            ("Clerks of the court, after supper, quietly registered Linden Co.", next_clause, True),
+            ("Officials from the bank and clerks of the court, after supper, quietly registered Linden Co.",
+             next_clause, True),
+            ("Members from the guild, the chair and the secretary, after lunch, finally registered Linden Co.",
+             next_clause, True),
+            ("Courtesy of the bank, after supper, newly registered Linden Co.", label, False),
+            ("Indoors by the stove, after supper, newly registered Linden Co.", label, False),
+            ("Mara’s partners, after supper, quietly registered Linden Co.", next_clause, True),
+            # Independent clause openers after "both ... Co. And".
+            ("They sold both Linden Co.", "And then finally we counted the bells.", True),
+            ("They sold both Linden Co.", "And there's nothing left to count.", True),
+            ("They sold both Linden Co.", "And there'd been no buyers left.", True),
+            ("They sold both Linden Co.", "And it's raining over the harbor.", True),
+            ("They sold both Linden Co.", "And it was raining over the harbor.", True),
+            ("They sold both Linden Co.", "And here's the signed ledger.", True),
+            ("They sold both Linden Co.", "And today we counted the bells.", True),
+            ("They sold both Linden Co.", "And here we counted the bells.", True),
+            ("They sold both Linden Co.", "And afterwards we counted the bells.", True),
+            ("They sold both Linden Co.", "And yet, we counted the bells.", True),
+            ("They sold both Linden Co.", "And so, after supper, we counted the bells.", True),
+            ("They sold both Linden Co.", "And then, quietly, we counted the bells.", True),
+            ("They sold both Linden Co.", "And then — after supper — we counted the bells.", True),
+            ("They sold both Linden Co.", "And after supper, we counted the bells.", True),
+            ("They sold both Linden Co.", "And when the bell rang, we counted the bells.", True),
+            ("They sold both Linden Co.", "And you counted the bells.", True),
+            ("They sold both Linden Co.", "And that's why we left.", True),
+            ("They sold both Linden Co.", "And then all they owned.", False),
+            ("They sold both Linden Co.", "And Northwind, they said.", False),
+            ("They sold both Linden Co.", "And family we trusted.", False),
+            ("They sold both Linden Co.", "And rewards we earned.", False),
+            ("They sold both Linden Co.", "And you from the old southern office.", False),
+            ("They sold both Linden Co.", "And it rained all night.", False),
+            # Compound/numeral plural subjects float "both"; singular present governors pair it.
+            ("The twin sisters both registered Linden Co.", "And the brass bells from the old chapel.", True),
+            ("My two sons both newly registered Linden Co.", "And the brass bells from the old chapel.", True),
+            ("The bank clerks both newly registered Linden Co.", bells, True),
+            ("The estate lawyers both registered Linden Co.", "And the brass bells from the old chapel.", True),
+            ("The guild trustees both newly registered Linden Co.", "And the brass bells from the old chapel.",
+             True),
+            ("The four boards both newly registered Linden Co.", "And the brass bells from the old chapel.",
+             True),
+            ("These bank trusts both newly registered Linden Co.", "And the brass bells from the old chapel.",
+             True),
+            ("The old boards both newly registered Linden Co.", bells, True),
+            ("It holds both newly formed Linden Co.", "And the brass bells from the old chapel.", False),
+            ("This means both newly formed Linden Co.", "And the brass bells from the old chapel.", False),
+            ("The bank guards both newly formed Linden Co.", "And the brass bells from the old chapel.", False),
+            ("The trust still owns both newly formed Linden Co.", "And the brass bells from the old chapel.",
+             False),
         )
         for left, right, terminal in cases:
             # Put a competing sentence end before the subject. A false refusal
             # then chooses that earlier stop, as it does in a full paragraph.
-            prior = "We checked the forms. " * 16
+            reps = 16
             address = "The parcel number was "
+            while 477 - len("We checked the forms. " * reps + address + left) < 3:
+                reps -= 1
+            prior = "We checked the forms. " * reps
             prior += address + "3" * (477 - len(prior + address + left)) + ". "
             source = prior + left + " " + right + " The auditors met the following morning."
             with self.subTest(left=left, right=right):

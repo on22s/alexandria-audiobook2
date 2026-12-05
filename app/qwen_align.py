@@ -1221,40 +1221,108 @@ _COMPANY_FRONTED_PP = re.compile(
     rf"(?={_COMPANY_NAME_WORD}))")
 _COMPANY_FRONTED_ADVERB = re.compile(rf"(?i:{_RANK_CLAUSE_ADVERB}|yesterday|today|tomorrow|earlier)\s+")
 _COMPANY_SUBJECT_OWNER = rf"(?:['’]s|(?<=s)['’])\s+{_COMPANY_SUBJECT_NOMINAL}"
-# One bare word before a preposition can be the first half of a complex
-# preposition ("Thanks to", "Instead of", "and thanks to"), so only a fuller
-# noun phrase or a possessive keeps its qualifier.
+# One singular bare word before a preposition can be the first half of a
+# complex preposition ("Thanks to", "Instead of", "Courtesy of"), so only a
+# fuller noun phrase, a bare plural subject ("Officials from the bank"), or a
+# possessive keeps its qualifier.
 _COMPANY_BARE_WORD = rf"(?:(?!(?i:{_COMPANY_PREPOSITION})\b){_COMPANY_NAME_WORD}|{_RANK_PLURAL_NOUN})"
+_COMPANY_PLURAL_SUBJECT = (
+    rf"(?!(?i:{_COMPANY_PREPOSITION}|{_COMPANY_AUX_STEM}|{_RANK_DETERMINER}|"
+    rf"{_RANK_NON_VERB_S}|thanks|plus|minus|indoors|outdoors|upstairs|downstairs|"
+    rf"overseas|sometimes|nowadays)\b)(?i:{_RANK_PLURAL_HEAD})"
+)
 _COMPANY_INTERRUPTED_MEMBER = re.compile(
     rf"(?:(?:(?i:{_RANK_SPECIFIER})\s+{_COMPANY_SUBJECT_NOMINAL}|{_COMPANY_PERSONAL_SUBJECT}|"
+    rf"{_COMPANY_PLURAL_SUBJECT}|"
     rf"(?!(?i:{_COMPANY_PREPOSITION})\b){_COMPANY_NAME_WORD}(?:\s+{_COMPANY_NAME_WORD}){{1,3}})"
     rf"(?:{_COMPANY_SUBJECT_OWNER})?|{_COMPANY_BARE_WORD}{_COMPANY_SUBJECT_OWNER})"
     rf"(?:{_COMPANY_QUALIFIER}){{0,2}}|{_COMPANY_BARE_WORD}")
 # "Near the clerk, the trustee and the mayor" continues the object of the
-# fronted preposition. The same shape cannot be told from a coordinated
-# subject after a fronted phrase, so such a list keeps the name together.
+# fronted preposition, even after an earlier adverb or clause ("Later, near …",
+# "…, and near …") or a two-word complex preposition ("Right next to …",
+# "In front of …"). Fronted time/event phrases ("In June, the chair and the
+# secretary") are exempted unless the coordinated items are themselves times.
+_COMPANY_LIST_NON_LEAD = rf"(?i:{_RANK_SPECIFIER}|{_COMPANY_PERSONAL_SUBJECT}|it)\b"
+_COMPANY_LIST_WORD = (
+    rf"(?!(?i:{_COMPANY_FINITE}|{_COMPANY_AUXILIARY}|(?!thanks\b){_RANK_PLURAL_HEAD}))"
+)
 _COMPANY_LIST_OPENING = re.compile(
-    rf"\b(?:(?i:and|but|or)\s+)?(?:{_COMPANY_FRONTED_ADVERB.pattern})?"
-    rf"(?:[^\W\d_]+\s+)?(?i:{_COMPANY_PREPOSITION})\s+")
+    rf"\b(?:(?i:and|but|or|yet|so)\s+)?(?:{_COMPANY_FRONTED_ADVERB.pattern})?"
+    rf"(?:(?i:{_COMPANY_PREPOSITION})\s+(?:(?:[a-z]+\s+)?(?i:{_COMPANY_PREPOSITION})\s+)?"
+    rf"|(?!{_COMPANY_LIST_NON_LEAD}){_COMPANY_LIST_WORD}[^\W\d_]+\s+"
+    rf"(?i:{_COMPANY_PREPOSITION})\s+(?:(?:[a-z]+\s+)?(?i:{_COMPANY_PREPOSITION})\s+)?"
+    rf"|(?!{_COMPANY_LIST_NON_LEAD})[^\W\d_]+\s+{_COMPANY_LIST_WORD}[a-z]+\s+(?i:{_COMPANY_PREPOSITION})\s+)")
+_COMPANY_MONTH = (r"(?:january|february|march|april|may|june|july|august|"
+                  r"september|october|november|december)")
+_COMPANY_TIME_HEAD = (rf"(?:{_RANK_EVENT_HEAD}|{_COMPANY_MONTH}|"
+                      r"dawn|dusk|noon|midnight|breakfast|lunch|supper|vote|election|merger|trial|sale)")
+_COMPANY_TIME_MEMBER = re.compile(
+    rf"(?:(?:(?i:{_RANK_SPECIFIER})\s+)?(?:{_COMPANY_ADVERB}{_RANK_ATTRIBUTE}\s+){{0,2}}"
+    rf"(?:(?i:early|late|mid|last|next|this|first|final)\s+)?)?"
+    rf"(?i:{_COMPANY_TIME_HEAD})s?(?:{_COMPANY_QUALIFIER}){{0,2}}")
 _COMPANY_SHARED_DETERMINER = re.compile(rf"(?i:{_RANK_DETERMINER})\s+")
 _COMPANY_BARE_MEMBER = re.compile(_COMPANY_SUBJECT_NOMINAL)
 _COMPANY_SUBJECT_JOIN = re.compile(r"\s+(?:and|or)\s+")
 _COMPANY_BOTH = re.compile(r"^(?i:both)\s+")
-# A subject pronoun cannot be the second object of "both", even after a
-# clause adverb or a conjunctive adverb ("then we", "so we"), and neither can
-# an expletive "there" with its verb. A pronoun object ("everything we
-# owned") still can, so only adverbs may come first.
-_COMPANY_PAIRED_CLAUSE = re.compile(
-    rf"\s+(?:(?:{_RANK_CLAUSE_ADVERB}|so|yet|thus|hence|therefore|meanwhile)\s+){{0,2}}"
-    rf"(?:I|he|she|we|they)\b|\s+there\s+(?:{_COMPANY_AUXILIARY}|{_COMPANY_FINITE})")
+# After "both … Co. And", an independent clause start (optional adverbials,
+# comma/dash asides, or fronted PP/subordinate clause, followed by a nominative
+# pronoun or expletive there/here/it/that/you with a verb or contraction) cannot
+# be the second object. Nominal heads with relative clauses ("everything we
+# owned") still can.
+_COMPANY_CLAUSE_ADVERB = (
+    rf"(?!(?:family|ally|belly|jelly|folly|lily|assembly|anomaly|monopoly|homily)\b)"
+    rf"(?:{_RANK_CLAUSE_ADVERB}|so|yet|thus|hence|however|meanwhile|instead|besides|"
+    r"nonetheless|nevertheless|furthermore|moreover|indeed|perhaps|maybe|"
+    r"today|tonight|tomorrow|yesterday|earlier|beforehand|first|next|here|"
+    r"indoors|outdoors|inside|outside|upstairs|downstairs|nearby|overseas|abroad|"
+    r"(?:after|back|down|for|home|in|on|out|up|east|west|north|south|side)wards?|"
+    r"(?:other|like)wise|elsewhere|nowhere|everywhere|"
+    r"(?:there|here|where)(?:after|before|by|fore|in|of|on|to|upon|with))\b"
+)
+_COMPANY_PAIRED_SUBORDINATOR = (
+    r"(?:when|while|if|unless|although|though|because|since|once|whereas|whenever|wherever|as)\b"
+)
+_COMPANY_PAIRED_ASIDE = (
+    r"(?:,\s*(?:[^,;.!?。！？…\n]{1,80},\s*){0,2}"
+    r"|\s*([—–])[^—–;.!?。！？…\n]{1,80}\1\s+)"
+)
+_COMPANY_PAIRED_PREAMBLE = (
+    rf"(?:{_COMPANY_CLAUSE_ADVERB}(?:\s+{_COMPANY_CLAUSE_ADVERB})?"
+    rf"(?:{_COMPANY_PAIRED_ASIDE}(?:{_COMPANY_CLAUSE_ADVERB}\s+){{0,2}}|\s+)"
+    rf"|(?:{_COMPANY_CLAUSE_ADVERB}\s+)?(?:{_COMPANY_PREPOSITION}\b|{_COMPANY_PAIRED_SUBORDINATOR})"
+    rf"(?:\s+[^,;.!?。！？…\n]{{1,80}})?,\s*(?:[^,;.!?。！？…\n]{{1,80}},\s*)?"
+    rf"(?:{_COMPANY_CLAUSE_ADVERB}\s+){{0,2}})?"
+)
+_COMPANY_PAIRED_SUBJECT = (
+    rf"(?:(?:I|he|she|we|they)\b"
+    rf"|(?:there|here)(?:['’](?:s|d|ll|re|ve)\b|\s+(?:{_RANK_CLAUSE_ADVERB}\s+)?"
+    rf"(?:{_COMPANY_AUXILIARY}|{_COMPANY_FINITE}|(?!{_RANK_NON_VERB_S})[a-z]+(?<!s)s\b))"
+    rf"|(?:it|that)(?:['’](?:s|d|ll)\b|\s+(?:{_RANK_CLAUSE_ADVERB}\s+)?{_COMPANY_AUXILIARY})"
+    rf"|you(?:['’](?:d|ll|re|ve)\b|\s+(?:{_RANK_CLAUSE_ADVERB}\s+)?(?:{_COMPANY_AUXILIARY}|{_COMPANY_FINITE})))"
+)
+_COMPANY_PAIRED_CLAUSE = re.compile(rf"\s+{_COMPANY_PAIRED_PREAMBLE}{_COMPANY_PAIRED_SUBJECT}")
 # "Sold both [name] And [noun]" leaves an object slot open across the aside.
 # In "both sold [name]" and "sold both sets to [name]" it does not.
 _COMPANY_OBJECT_ATTRIBUTES = rf"(?:{_COMPANY_ADVERB}{_RANK_ATTRIBUTE}\s+){{0,2}}"
 # A present-tense verb after a singular subject ("the trust owns") governs
-# like a past form. After a plural head ("the clerks both") "both" floats.
+# like a past form. After a plural head ("the clerks both", "my two sons both",
+# "the twin sisters both") "both" floats.
+_COMPANY_SINGULAR_DETERMINER = r"(?:a|an|the|my|your|his|her|its|our|their|this|that)"
+_COMPANY_NON_SINGULAR_HEAD = (
+    rf"(?:{_RANK_ATTRIBUTE}|{_RANK_QUANTIFIER}|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|other|twin)\b"
+)
 _COMPANY_PRESENT_GOVERNOR = (
-    rf"(?:(?i:he|she|it)|(?i:{_RANK_DETERMINER})\s+(?!{_RANK_ATTRIBUTE}\b)[a-z]+(?<!s))"
-    rf"(?:\s+{_RANK_CLAUSE_ADVERB})?\s+(?!{_RANK_NON_VERB_S})[a-z]+(?<!s)s")
+    rf"(?:(?i:he|she|it|this|that)(?:\s+{_RANK_CLAUSE_ADVERB})?\s+(?!{_RANK_NON_VERB_S})[a-z]+(?<!s)s|"
+    rf"(?i:{_COMPANY_SINGULAR_DETERMINER})\s+(?!{_COMPANY_NON_SINGULAR_HEAD})[a-z]+(?<!s)"
+    rf"(?:\s+{_RANK_CLAUSE_ADVERB})?\s+(?P<present_verb>(?!{_RANK_NON_VERB_S})[a-z]+(?<!s)s))"
+)
+_COMPANY_ROLE_VERB_AMBIGUOUS = frozenset({"guard", "judge", "hire", "recruit"})
+_COMPANY_PLURAL_ROLE_NOUN = re.compile(
+    rf"(?:{_RANK_FRONTED_HOLDER}|{_RANK_KIN}s|(?:partner|director|manager|adviser|advisor|"
+    r"founder|owner|auditor|official|executive|secretary|investor|creditor|heir|twin)s)",
+    re.I,
+)
 _COMPANY_PAIRED_OBJECT = re.compile(
     rf"\b(?:(?!(?i:{_RANK_PERSONAL_OBJECT})\b)[A-Za-z]+\s+both\s+"
     rf"(?:(?i:{_RANK_DETERMINER})\s+{_COMPANY_OBJECT_ATTRIBUTES})?|"
@@ -1263,6 +1331,21 @@ _COMPANY_PAIRED_OBJECT = re.compile(
     rf"(?:(?!(?i:{_COMPANY_AUX_STEM})\b){_COMPANY_GOVERNOR}|{_COMPANY_PRESENT_GOVERNOR})"
     rf"\s+both\s+{_COMPANY_OBJECT_ATTRIBUTES})"
     rf"(?:{_COMPANY_NAME_WORD}\s+(?:of\s+(?:the\s+)?)?)*{_COMPANY_NAME_WORD}\Z")
+
+
+def _has_paired_company_object(text, left, end):
+    match = _COMPANY_PAIRED_OBJECT.search(text, left, end)
+    if not match:
+        return False
+    verb = match.group("present_verb")
+    if not verb:
+        return True
+    role = get_canonical_noun_head(verb, HUMAN_ROLE_NOUNS)
+    if role and role not in _COMPANY_ROLE_VERB_AMBIGUOUS:
+        return False
+    if _COMPANY_PLURAL_ROLE_NOUN.fullmatch(verb) and verb[:-1].casefold() not in _COMPANY_ROLE_VERB_AMBIGUOUS:
+        return False
+    return True
 
 
 def _has_interrupted_company_subject(text, left, close):
@@ -1302,13 +1385,31 @@ def _has_interrupted_company_subject(text, left, close):
     if left == clause or (len(members) == 1 and not coordinator):
         return True
     # Earlier comma segments can open a list that this subject completes.
-    # Match the first one in place, so a word cut at the scan limit cannot
-    # become a preposition.
-    first, *middle = text[clause:left - 1].split(",")
-    first_end = clause + len(first)
-    opening_pp = _COMPANY_LIST_OPENING.match(text, first_end - len(first.lstrip()), first_end)
-    return not (opening_pp and _COMPANY_INTERRUPTED_MEMBER.fullmatch(text[opening_pp.end():first_end].strip())
-                and all(_COMPANY_INTERRUPTED_MEMBER.fullmatch(segment.strip()) for segment in middle))
+    # Walk backwards in place so a preposition phrase anywhere before the list
+    # is caught while a word cut at the scan limit cannot become a preposition.
+    pos = clause
+    segments = []
+    for raw in text[clause:left - 1].split(","):
+        seg_start = pos + len(raw) - len(raw.lstrip())
+        seg_end = pos + len(raw.rstrip())
+        segments.append((seg_start, seg_end))
+        pos += len(raw) + 1
+    time_list = all(_COMPANY_TIME_MEMBER.fullmatch(member) for member in members)
+    for seg_start, seg_end in reversed(segments):
+        if seg_start >= seg_end:
+            break
+        opening_pp = _COMPANY_LIST_OPENING.match(text, seg_start, seg_end)
+        if opening_pp:
+            first_member = text[opening_pp.end():seg_end].strip()
+            if _COMPANY_INTERRUPTED_MEMBER.fullmatch(first_member):
+                if not time_list and _COMPANY_TIME_MEMBER.fullmatch(first_member):
+                    return True
+                return False
+        segment = text[seg_start:seg_end]
+        if not _COMPANY_INTERRUPTED_MEMBER.fullmatch(segment):
+            break
+        time_list = time_list and bool(_COMPANY_TIME_MEMBER.fullmatch(segment))
+    return True
 
 
 def _is_company_opening_mark(char):
@@ -1349,7 +1450,7 @@ def _is_terminal_company_suffix(text, start, starter, policy):
     limit = end + 256
     left = max(0, start - 256)
     # Anything after "And" other than a clause opener can complete the pair.
-    paired = _COMPANY_PAIRED_OBJECT.search(text, left, start + 1)
+    paired = _has_paired_company_object(text, left, start + 1)
     aside = _COMPANY_AND_ASIDE.match(text, end, limit)
     if aside:
         # The aside can modify either coordinated object. Look for the
@@ -1361,7 +1462,7 @@ def _is_terminal_company_suffix(text, start, starter, policy):
             return True
     else:
         next_word = _NEXT_WORD.match(text, end)
-        if _COMPANY_PAIRED_CLAUSE.match(text, end) or (
+        if _COMPANY_PAIRED_CLAUSE.match(text, end, limit) or (
                 not paired and next_word and next_word[1].islower()):
             return True
     # In "sold both newly registered Vale Co." the participle would pass for

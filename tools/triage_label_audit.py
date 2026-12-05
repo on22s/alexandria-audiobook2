@@ -17,9 +17,10 @@ Two modes:
 default       Sweep every open issue and pull request through the REST API.
               Needs ``GITHUB_TOKEN``/``GH_TOKEN``, or a signed-in ``gh`` CLI.
 
-Findings become workflow annotations and a Markdown job summary. The exit code
-is 1 when something is missing, so a red run is the flag; the workflow is
-advisory and should not be made a required status check.
+Findings become workflow annotations and a Markdown job summary. A per-event
+check is advisory and always exits 0, so opening an unlabeled issue does not
+paint the default branch red; the full sweep exits 1 on findings, which is the
+daily flag. The workflow should not be made a required status check.
 """
 
 from __future__ import annotations
@@ -258,7 +259,9 @@ def main(argv=None):
     # as a command stream, so only the escaped annotations carry titles there.
     _write_summary(render_markdown(findings, len(items)))
     print(_audit_summary_line(len(items), len(findings)))
-    return 1 if findings else 0
+    # Per-event checks are advisory: annotate, never fail the run. The sweep is
+    # the flag, so drift still gets a failed daily run.
+    return 1 if findings and not args.event else 0
 
 
 if __name__ == "__main__":
