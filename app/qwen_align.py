@@ -1153,7 +1153,10 @@ _COMPANY_QUALIFIER = (rf"{_COMPANY_OBLIQUE}\s+(?:{_RANK_DETERMINER}\s+)?{_COMPAN
                       rf"(?:{_COMPANY_NOUN_WORD}\s+){{0,2}}(?!{_RANK_CLAUSE_ADVERB}\b){_COMPANY_NOUN_WORD}")
 # In the head + past + PP construction, light, sound and motion verbs can
 # predicate the subject directly ("lamps glimmered in the hall"). The PP
-# alone cannot distinguish that from "lamps installed in the hall".
+# alone cannot distinguish that from "lamps installed in the hall". A verb
+# outside this list ("lamps winked in the hall") keeps the ambiguous reading
+# and refuses the cut: telling it from a passive participle needs a verb
+# lexicon, and a refusal only shortens the chunk.
 _COMPANY_INTRANSITIVE_PAST = (r"(?:flickered|glimmered|glistened|glittered|glowed|shimmered|sparkled|"
                              r"chimed|chirped|creaked|sputtered|"
                              r"arrived|emerged|hesitated|laughed|lingered|shivered|trembled|vanished)")
@@ -1218,24 +1221,48 @@ _COMPANY_FRONTED_PP = re.compile(
     rf"(?={_COMPANY_NAME_WORD}))")
 _COMPANY_FRONTED_ADVERB = re.compile(rf"(?i:{_RANK_CLAUSE_ADVERB}|yesterday|today|tomorrow|earlier)\s+")
 _COMPANY_SUBJECT_OWNER = rf"(?:['’]s|(?<=s)['’])\s+{_COMPANY_SUBJECT_NOMINAL}"
+# One bare word before a preposition can be the first half of a complex
+# preposition ("Thanks to", "Instead of", "and thanks to"), so only a fuller
+# noun phrase or a possessive keeps its qualifier.
+_COMPANY_BARE_WORD = rf"(?:(?!(?i:{_COMPANY_PREPOSITION})\b){_COMPANY_NAME_WORD}|{_RANK_PLURAL_NOUN})"
 _COMPANY_INTERRUPTED_MEMBER = re.compile(
-    rf"(?:(?i:{_RANK_SPECIFIER})\s+{_COMPANY_SUBJECT_NOMINAL}|{_COMPANY_PERSONAL_SUBJECT}|"
-    rf"(?!(?i:{_COMPANY_PREPOSITION})\b){_COMPANY_PROPER_SUBJECT}|{_RANK_PLURAL_NOUN})"
-    rf"(?:{_COMPANY_SUBJECT_OWNER})?(?:{_COMPANY_QUALIFIER}){{0,2}}")
+    rf"(?:(?:(?i:{_RANK_SPECIFIER})\s+{_COMPANY_SUBJECT_NOMINAL}|{_COMPANY_PERSONAL_SUBJECT}|"
+    rf"(?!(?i:{_COMPANY_PREPOSITION})\b){_COMPANY_NAME_WORD}(?:\s+{_COMPANY_NAME_WORD}){{1,3}})"
+    rf"(?:{_COMPANY_SUBJECT_OWNER})?|{_COMPANY_BARE_WORD}{_COMPANY_SUBJECT_OWNER})"
+    rf"(?:{_COMPANY_QUALIFIER}){{0,2}}|{_COMPANY_BARE_WORD}")
+# "Near the clerk, the trustee and the mayor" continues the object of the
+# fronted preposition. The same shape cannot be told from a coordinated
+# subject after a fronted phrase, so such a list keeps the name together.
+_COMPANY_LIST_OPENING = re.compile(
+    rf"\b(?:(?i:and|but|or)\s+)?(?:{_COMPANY_FRONTED_ADVERB.pattern})?"
+    rf"(?:[^\W\d_]+\s+)?(?i:{_COMPANY_PREPOSITION})\s+")
 _COMPANY_SHARED_DETERMINER = re.compile(rf"(?i:{_RANK_DETERMINER})\s+")
 _COMPANY_BARE_MEMBER = re.compile(_COMPANY_SUBJECT_NOMINAL)
 _COMPANY_SUBJECT_JOIN = re.compile(r"\s+(?:and|or)\s+")
 _COMPANY_BOTH = re.compile(r"^(?i:both)\s+")
-_COMPANY_SUBJECT_PRONOUNS = ("I", "he", "she", "we", "they")
+# A subject pronoun cannot be the second object of "both", even after a
+# clause adverb or a conjunctive adverb ("then we", "so we"), and neither can
+# an expletive "there" with its verb. A pronoun object ("everything we
+# owned") still can, so only adverbs may come first.
+_COMPANY_PAIRED_CLAUSE = re.compile(
+    rf"\s+(?:(?:{_RANK_CLAUSE_ADVERB}|so|yet|thus|hence|therefore|meanwhile)\s+){{0,2}}"
+    rf"(?:I|he|she|we|they)\b|\s+there\s+(?:{_COMPANY_AUXILIARY}|{_COMPANY_FINITE})")
 # "Sold both [name] And [noun]" leaves an object slot open across the aside.
 # In "both sold [name]" and "sold both sets to [name]" it does not.
 _COMPANY_OBJECT_ATTRIBUTES = rf"(?:{_COMPANY_ADVERB}{_RANK_ATTRIBUTE}\s+){{0,2}}"
+# A present-tense verb after a singular subject ("the trust owns") governs
+# like a past form. After a plural head ("the clerks both") "both" floats.
+_COMPANY_PRESENT_GOVERNOR = (
+    rf"(?:(?i:he|she|it)|(?i:{_RANK_DETERMINER})\s+(?!{_RANK_ATTRIBUTE}\b)[a-z]+(?<!s))"
+    rf"(?:\s+{_RANK_CLAUSE_ADVERB})?\s+(?!{_RANK_NON_VERB_S})[a-z]+(?<!s)s")
 _COMPANY_PAIRED_OBJECT = re.compile(
-    rf"\b(?:(?!(?i:{_RANK_PERSONAL_OBJECT})\b)[A-Za-z]+\s+both\s+(?:the\s+{_COMPANY_OBJECT_ATTRIBUTES})?|"
+    rf"\b(?:(?!(?i:{_RANK_PERSONAL_OBJECT})\b)[A-Za-z]+\s+both\s+"
+    rf"(?:(?i:{_RANK_DETERMINER})\s+{_COMPANY_OBJECT_ATTRIBUTES})?|"
     # Without an article, "both newly registered" can be the predicate of a
     # plural subject. Only consume the participle when a lexical verb governs it.
-    rf"(?!(?i:{_COMPANY_AUX_STEM})\b){_COMPANY_GOVERNOR}\s+both\s+{_COMPANY_OBJECT_ATTRIBUTES})"
-    rf"(?:{_COMPANY_NAME_WORD}\s+)*{_COMPANY_NAME_WORD}\Z")
+    rf"(?:(?!(?i:{_COMPANY_AUX_STEM})\b){_COMPANY_GOVERNOR}|{_COMPANY_PRESENT_GOVERNOR})"
+    rf"\s+both\s+{_COMPANY_OBJECT_ATTRIBUTES})"
+    rf"(?:{_COMPANY_NAME_WORD}\s+(?:of\s+(?:the\s+)?)?)*{_COMPANY_NAME_WORD}\Z")
 
 
 def _has_interrupted_company_subject(text, left, close):
@@ -1243,8 +1270,11 @@ def _has_interrupted_company_subject(text, left, close):
     opening = _COMPANY_ASIDE_OPEN.search(text, left, close)
     if not opening or opening["delimiter"] != text[close]:
         return False
+    clause = left
     for boundary in _COMPANY_CLAUSE_BREAK.finditer(text, left, opening.start()):
         left = boundary.end()
+        if boundary[0] != ",":
+            clause = left
     end = opening.start()
     # Keep the original string so a partial word at the scan limit cannot
     # become a preposition (e.g. the last two letters of "grain").
@@ -1266,8 +1296,19 @@ def _has_interrupted_company_subject(text, left, close):
     if not _COMPANY_INTERRUPTED_MEMBER.fullmatch(members[0]):
         return False
     shared = _COMPANY_SHARED_DETERMINER.match(members[0])
-    return all(_COMPANY_INTERRUPTED_MEMBER.fullmatch(member)
-               or (shared and _COMPANY_BARE_MEMBER.fullmatch(member)) for member in members[1:])
+    if not all(_COMPANY_INTERRUPTED_MEMBER.fullmatch(member)
+               or (shared and _COMPANY_BARE_MEMBER.fullmatch(member)) for member in members[1:]):
+        return False
+    if left == clause or (len(members) == 1 and not coordinator):
+        return True
+    # Earlier comma segments can open a list that this subject completes.
+    # Match the first one in place, so a word cut at the scan limit cannot
+    # become a preposition.
+    first, *middle = text[clause:left - 1].split(",")
+    first_end = clause + len(first)
+    opening_pp = _COMPANY_LIST_OPENING.match(text, first_end - len(first.lstrip()), first_end)
+    return not (opening_pp and _COMPANY_INTERRUPTED_MEMBER.fullmatch(text[opening_pp.end():first_end].strip())
+                and all(_COMPANY_INTERRUPTED_MEMBER.fullmatch(segment.strip()) for segment in middle))
 
 
 def _is_company_opening_mark(char):
@@ -1307,24 +1348,24 @@ def _is_terminal_company_suffix(text, start, starter, policy):
     end = starter.end()
     limit = end + 256
     left = max(0, start - 256)
-    # A subject pronoun cannot be the second object of "both", so it still
-    # starts a clause. Anything else after "And" can complete the pair.
+    # Anything after "And" other than a clause opener can complete the pair.
     paired = _COMPANY_PAIRED_OBJECT.search(text, left, start + 1)
     aside = _COMPANY_AND_ASIDE.match(text, end, limit)
     if aside:
         # The aside can modify either coordinated object. Look for the
         # subject and its predicate after the matching delimiter.
         end = aside.end()
-        next_word = _NEXT_WORD.match(text, end, limit)
-        if next_word and next_word[1] in _COMPANY_SUBJECT_PRONOUNS:
+        if _COMPANY_PAIRED_CLAUSE.match(text, end, limit):
             return True
         if not paired and _COMPANY_ASIDE_CLAUSE.match(text, end, limit):
             return True
     else:
         next_word = _NEXT_WORD.match(text, end)
-        if next_word and (next_word[1] in _COMPANY_SUBJECT_PRONOUNS
-                          or (not paired and next_word[1].islower())):
+        if _COMPANY_PAIRED_CLAUSE.match(text, end) or (
+                not paired and next_word and next_word[1].islower()):
             return True
+    # In "sold both newly registered Vale Co." the participle would pass for
+    # the governor below, but "And Partners" can still complete the pair.
     if paired or not _COMPANY_AND_SUBJECT.match(text, end, limit):
         return False
     governor = _COMPANY_AS_OBJECT.search(text, left, start + 1)

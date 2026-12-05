@@ -3761,6 +3761,7 @@
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_last_sentence_boundary_is_used_instead_of_the_last_space"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_legacy_cut_ignores_punctuation_past_the_cap"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_legacy_profile_reproduces_the_pre_sentence_cuts"
+    , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_list_check_ignores_a_word_cut_at_the_scan_limit"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_open_bracket_and_enclosed_name_at_the_default_tts_budget"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_pre_2495_profile_reproduces_the_old_word_cut"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_pre_2546_profile_reproduces_the_2543_company_cuts"

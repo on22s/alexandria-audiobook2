@@ -510,6 +510,49 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
             ("They sold both Linden Co.", "And, after the auction, we counted the bells.", True),
             ("They sold both Linden Co.", "And we counted the bells.", True),
             ("They sold both Linden Co.", "And the brass bells from the old chapel.", False),
+            # A complex preposition is not a subject, alone or coordinated.
+            ("Thanks to the clerks and the trustees, after lunch, newly registered Linden Co.", label, False),
+            ("Instead of Mara Quinn, after lunch, newly registered Linden Co.", label, False),
+            ("The vote closed, and thanks to the advisers, after lunch, newly registered Linden Co.",
+             label, False),
+            ("Mara Quinn of the board, after lunch, finally registered Linden Co.", next_clause, True),
+            # A list after a fronted preposition stays its object.
+            ("Near the chair, the secretary and the treasurer, after lunch, newly registered Linden Co.",
+             label, False),
+            ("Near the chair, the secretary, and the treasurer, after lunch, newly registered Linden Co.",
+             label, False),
+            ("The chair, the secretary and the treasurer, after lunch, finally registered Linden Co.",
+             next_clause, True),
+            ("Later, the chair and the secretary, after lunch, finally registered Linden Co.", next_clause, True),
+            ("The vote closed, and the chair and the secretary, after lunch, finally registered Linden Co.",
+             next_clause, True),
+            # A clause after the fronted phrase cannot be part of its object.
+            ("In June, the vote closed, and the chair and the secretary, after lunch, finally registered "
+             "Linden Co.", next_clause, True),
+            ("In June the vote closed, and the chair and the secretary, after lunch, finally registered "
+             "Linden Co.", next_clause, True),
+            # Kept: one subject after a fronted phrase is not read as a list.
+            ("During the winter, the board, after lunch, finally registered Linden Co.", next_clause, True),
+            # Lowercase "both" before a coordinated proper-name subject.
+            ("Later both Mara Quinn and Eli Morse, after lunch, finally registered Linden Co.", next_clause, True),
+            # A clause opener after "both ... And" still starts a sentence.
+            ("They sold both Linden Co.", "And then we counted the bells.", True),
+            ("They sold both Linden Co.", "And so we counted the bells.", True),
+            ("They sold both Linden Co.", "And there was nothing left to count.", True),
+            ("They sold both Linden Co.", "And, after the auction, later they counted the bells.", True),
+            ("They sold both Linden Co.", "And everything we owned.", False),
+            # Possessive, "of" and present-tense paired objects.
+            ("They sold both their Linden Co.", "And the brass bells from the old chapel.", False),
+            ("They sold both Bank of Linden Co.", bells, False),
+            ("They sold Bank of Linden Co.", bells, True),
+            ("The trust owns both newly formed Linden Co.", "And the brass bells from the old chapel.", False),
+            ("The old clerks both newly registered Linden Co.", bells, True),
+            # The participle after "both" must not pass for the governor.
+            ("They sold both newly registered Linden Co.", label, False),
+            # Kept: an unlisted intransitive verb reads like a passive participle.
+            ("They acquired Linden Co.", "And, after lunch, the emergency lamps winked through the mist.", False),
+            ("They acquired Linden Co.", "And, after lunch, the emergency lamps flickered through the mist.",
+             True),
         )
         for left, right, terminal in cases:
             # Put a competing sentence end before the subject. A false refusal
@@ -523,6 +566,24 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                 self.assertEqual(480, len(prior + left + " "))
                 self.assertEqual(cut, get_sentence_chunk_cut(source, 500))
                 self.assertEqual([source[:cut], source[cut:]], chunk_texts(source, 500))
+
+    def test_list_check_ignores_a_word_cut_at_the_scan_limit(self):
+        # The 256-character scan starts inside "begin". Its last two letters
+        # must not open a fronted "in the count" phrase that the subject would
+        # complete as a list.
+        aside = ("after a long lunch in the old hall near the river where the band played every tune "
+                 "they knew twice over and the cooks kept the stoves burning far into the cold grey "
+                 "afternoon by the wharf")
+        left = (f"The crews who arrived to begin the count, the chair and the secretary, {aside}, "
+                "finally registered Linden Co.")
+        name_end = left.index("Linden Co.") + len("Linden") - 1
+        self.assertEqual("in the", left[name_end - 256:name_end - 250])
+        prior = "We checked the forms. " * 8
+        prior += "3" * (480 - len(prior + left + " ") - 2) + ". "
+        source = prior + left + " And Vera has filed the report. The auditors met the following morning."
+        self.assertEqual(480, len(prior + left + " "))
+        self.assertEqual(480, get_sentence_chunk_cut(source, 500))
+        self.assertEqual([source[:480], source[480:]], chunk_texts(source, 500))
 
     def test_explicit_stop_after_company_abbreviation_at_the_default_tts_budget(self):
         for label, stop, following in (
