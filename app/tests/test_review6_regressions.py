@@ -234,10 +234,12 @@ class Review6Regressions(unittest.TestCase):
         self.addCleanup(independent.close)
         native_command, _, _, _ = independent.admit()
         native_command = native_command[:native_command.index('--run-spec-receipt')]
-        independent.worker(native_command, _factory(_payloads()))
+        self.assertEqual(0, independent.worker(native_command, _factory(_payloads())))
         native = json.loads(Path(independent.artifact_paths()['checkpoint']).read_text())
-        self.assertEqual(receipt['fingerprint'], native['fingerprint'],
-                         'receipt fingerprint must equal the native worker fingerprint')
+        self.assertEqual(worker.AUTO_QUOTE_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
+        self.assertNotIn('auto_quote_policy', receipt['fingerprint'])
+        self.assertEqual({**receipt['fingerprint'], 'auto_quote_policy': worker.NATIVE_AUTO_QUOTE_PLAN},
+                         native['fingerprint'])
 
     def test_worker_caps_context_from_runtime_detection(self):
         config = _config()

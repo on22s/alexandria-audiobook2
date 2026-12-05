@@ -1570,6 +1570,7 @@ ADJACENT_AUTO_QUOTE_ROLES = "adjacent_v1"
 REFERENCE_AUTO_QUOTE_ROLES = "grounded_reference_v1"
 DEVICE_AUTO_QUOTE_ROLES = "grounded_device_v1"
 ASSERTION_AUTO_QUOTE_ROLES = "assertion_time_v1"
+TIMED_QUALIFIER_AUTO_QUOTE_ROLES = "timed_qualifier_v1"
 ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES = "attached_qualifier_v1"
 QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES = "qualified_predicate_v1"
 HOST_PREDICATE_AUTO_QUOTE_ROLES = "host_predicate_v1"
@@ -1581,7 +1582,8 @@ EVENT_AUTO_QUOTE_ROLES = "device_event_v1"
 UTTERANCE_AUTO_QUOTE_ROLES = "utterance_source_v1"
 CONTEXT_AUTO_QUOTE_ROLES = "context_reference_v1"
 SCOPED_AUTO_QUOTE_ROLES = "scoped_reference_v1"
-_AUTO_QUALIFIER_POLICIES = (True, ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES)
+_AUTO_TIMED_QUALIFIER_POLICIES = (True, TIMED_QUALIFIER_AUTO_QUOTE_ROLES)
+_AUTO_QUALIFIER_POLICIES = (*_AUTO_TIMED_QUALIFIER_POLICIES, ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES)
 _AUTO_SCOPED_POLICIES = (*_AUTO_QUALIFIER_POLICIES, QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES)
 _AUTO_HOST_POLICIES = (*_AUTO_SCOPED_POLICIES, HOST_PREDICATE_AUTO_QUOTE_ROLES)
 _AUTO_ORDERED_POLICIES = (*_AUTO_HOST_POLICIES, ORDERED_ASIDE_AUTO_QUOTE_ROLES)
@@ -3761,7 +3763,7 @@ _AUTO_MODIFIED_NOUN = {
 _AUTO_MODIFIED_NOUN[True] = _AUTO_MODIFIED_NOUN[GOVERNING_AUTO_QUOTE_ROLES]
 _AUTO_MODIFIED_NOUN[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[BOUND_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
-_AUTO_MODIFIED_NOUN[ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[TIME_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
+_AUTO_MODIFIED_NOUN[TIMED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[TIME_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_MODIFIED_NOUN[READING_AUTO_QUOTE_ROLES] = _AUTO_MODIFIED_NOUN[True]
 _AUTO_OBJECT_END = re.compile(rf"^\s+{_AUTO_NOMINAL}(?:\s+{_AUTO_LOCATION})?(?=\s*[,.;!?]|\s*$)", re.I)
 _AUTO_ATTACHED_SUBJECT = rf"(?:(?i:the|an?)\s+{_AUTO_NOMINAL}|[^\W\d_][\w’'-]*)"
@@ -4054,7 +4056,7 @@ _AUTO_READING_GRAMMARS = {
         rf"{_AUTO_VOICED_MANNER}|in\s+(?:unison|chorus)|{_AUTO_BOUND_SILENT_MANNER}",
         _AUTO_BOUND_FINITE, current=True, bound=True),
 }
-_AUTO_READING_GRAMMARS[ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[TIME_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[EVENT_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[True]
+_AUTO_READING_GRAMMARS[TIMED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[TIME_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[EVENT_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_READING_GRAMMARS[True]
 
 _AUTO_COLLECTIVE_HEADS = frozenset({"board", "court", "panel", "press"})
 _AUTO_MATERIALS = frozenset({"brass", "bronze", "copper", "iron", "metal", "steel", "stone", "wood", "wooden"})
@@ -4570,7 +4572,7 @@ def _is_auto_asserted_state(clause, start, end, terminator, *, qualifier_policy=
     if qualifier_policy:
         # Locate comma boundaries on the masked clause, but classify a report
         # with its original nested complement. Both strings use source offsets.
-        source = source if qualifier_policy is True and source is not None else clause
+        source = source if qualifier_policy in _AUTO_TIMED_QUALIFIER_POLICIES and source is not None else clause
         fronted, _, local_before = before.rpartition(",")
         if _AUTO_UNASSERTED.search(local_before):
             return False
@@ -4742,7 +4744,7 @@ def _get_auto_fronted_report_span(clause, predicate_start):
 
 
 def _is_auto_unasserted_emission(clause, event, *, source, qualifier_policy):
-    if qualifier_policy is True:
+    if qualifier_policy in _AUTO_TIMED_QUALIFIER_POLICIES:
         front = _get_auto_fronted_report_span(clause, event.start())
         if front and _is_auto_predicate_qualifier(source[front[0]:front[1]], qualifier_policy=qualifier_policy):
             return True
@@ -4863,7 +4865,49 @@ _AUTO_QUALIFIER_TAILS = {
     ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES: _compile_auto_qualifier_tail(_AUTO_QUALIFIER_ADJUNCT_PIECE),
     True: _compile_auto_qualifier_tail(rf"(?:{_AUTO_REPORT_TIME}|{_AUTO_QUALIFIER_ADJUNCT_PIECE})"),
 }
+_AUTO_QUALIFIER_TAILS[TIMED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_QUALIFIER_TAILS[True]
+
+# Read the finite matrix predicate from the left. Once its subject and verb
+# are accounted for, the existing tail grammar decides whether its object
+# is open. The spelling or length of an embedded subject is immaterial.
+_AUTO_REPORT_GOVERNOR = re.compile(rf"\b(?:{_AUTO_QUALIFIER_VERB.pattern}|{_HISTORY_PAST_VERB})\b", re.I)
+# A restrictive relative in the matrix subject has its own finite head.
+# Once its predicate and object are complete, the matrix report can follow.
+_AUTO_REPORT_RELATIVE_HEAD = re.compile(
+    rf"\b(?:(?i:who|whom|that)(?:\s+{_CLAUSE_SUBJECT})?|"
+    rf"(?i:which|whose)(?:\s+{_AUTO_CLAUSE_NOMINAL})?)"
+    rf"(?:\s+(?i:{_AUTO_AUXILIARY}|{_AUTO_MODIFIER}))*\s+$")
+_AUTO_REPORT_NOMINAL_LEAD = re.compile(
+    rf"{_AUTO_DETERMINER}\s+(?:{_AUTO_MODIFIER}\s+)*$", re.I)
+
 _AUTO_QUALIFIER_BARE_PASSIVE = frozenset({"rumored", "rumoured", "alleged", "supposed", "suspected"})
+
+
+def _get_auto_matrix_report_end(clause, allowed_tail):
+    """Find the last offset that can supply the host report predicate."""
+    for predicate in _AUTO_REPORT_GOVERNOR.finditer(clause):
+        before = clause[:predicate.start()]
+        if (not before.strip() or _AUTO_QUALIFIER_NOUN_PREFIX.search(before)
+                or _AUTO_REPORT_NOMINAL_LEAD.fullmatch(before)
+                or _AUTO_REPORT_RELATIVE_HEAD.search(before)):
+            continue
+        tail = clause[predicate.end():]
+        # A generic past participle can modify a subject ("well trained
+        # inspector"). Require an overt clause before treating it as a
+        # matrix verb outside the report vocabulary.
+        if not predicate.lastgroup and not (_AUTO_RELATIVE_ASIDE.match(tail) or _HISTORY_SUBJECT.match(tail)):
+            continue
+        conjunction = re.search(r"\s+(?:and|or|but)\s+", tail, re.I)
+        if conjunction and allowed_tail.fullmatch(tail[:conjunction.start()]):
+            continue
+        # A nominal report may itself be the subject of the next verb.
+        # With no intervening subject, leave that predicate in scope.
+        next_word = re.match(r"\s+([\w’'-]+)\b", tail)
+        if next_word and (re.fullmatch(_AUTO_AUXILIARY, next_word[1], re.I)
+                          or _AUTO_QUALIFIER_VERB.fullmatch(next_word[1])):
+            continue
+        return predicate.end()
+    return len(clause)
 
 
 def _is_auto_predicate_qualifier(inner, *, qualifier_policy=False):
@@ -4909,7 +4953,8 @@ def _is_auto_predicate_qualifier(inner, *, qualifier_policy=False):
     # An evidential/comment clause qualifies the host only when its verb takes
     # a gap complement (the host claim) rather than an overt object or nested clause.
     allowed_tail = _AUTO_QUALIFIER_TAILS[qualifier_policy]
-    for match in _AUTO_QUALIFIER_VERB.finditer(clause):
+    stop = _get_auto_matrix_report_end(clause, allowed_tail) if qualifier_policy is True else len(clause)
+    for match in _AUTO_QUALIFIER_VERB.finditer(clause, 0, stop):
         head = clause[:match.start()]
         tail = clause[match.end():]
         if _AUTO_QUALIFIER_HEAD_SUBORDINATOR.search(head) or _AUTO_QUALIFIER_NOUN_PREFIX.search(head):
@@ -4917,7 +4962,7 @@ def _is_auto_predicate_qualifier(inner, *, qualifier_policy=False):
         if not allowed_tail.fullmatch(tail):
             # An overt clausal complement can contain another report verb.
             # That embedded verb cannot supply the matrix report's missing object.
-            if qualifier_policy is True and _AUTO_COMPLEMENT_THAT.match(tail.lstrip()):
+            if qualifier_policy in _AUTO_TIMED_QUALIFIER_POLICIES and _AUTO_COMPLEMENT_THAT.match(tail.lstrip()):
                 return False
             continue
         verb_end = lead_trim + clause_offset + match.end()
@@ -5058,7 +5103,7 @@ def _has_competing_auto_utterance(prior, confirmation, *, bind_events=True, bind
     active = set()
     # Keep a timing subordinator on its own clause so a report inside
     # "while ..., the radio ..." cannot qualify the main device predicate.
-    while_boundary = r"(?=\bwhile\b)" if qualifier_policy is True else r"\bwhile\b"
+    while_boundary = r"(?=\bwhile\b)" if qualifier_policy in _AUTO_TIMED_QUALIFIER_POLICIES else r"\bwhile\b"
     boundary = rf"[.!?;]|{while_boundary}|\b(?:but|whereas|and(?: then)?)\b"
     if bind_events:
         # Separate a fronted concession from its main event. An ordinary
@@ -5463,7 +5508,7 @@ _AUTO_REPORTING_CLAUSES = {
 }
 _AUTO_REPORTING_CLAUSES[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[BOUND_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
-_AUTO_REPORTING_CLAUSES[ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[TIME_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
+_AUTO_REPORTING_CLAUSES[TIMED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[TIME_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[READING_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _SOURCE_SPEECH_TAG = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"

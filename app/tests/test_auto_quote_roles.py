@@ -419,6 +419,7 @@ class AutoQuoteRoleTests(unittest.TestCase):
              " then the keeper nodded. " + card, speech, speech, both),
         )
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,
+                     worker.TIMED_QUALIFIER_QUOTE_CUT_PLAN, worker.TIMED_QUALIFIER_NATIVE_QUOTE_PLAN,
                      worker.ATTACHED_QUALIFIER_QUOTE_CUT_PLAN, worker.ATTACHED_QUALIFIER_NATIVE_QUOTE_PLAN,
                      worker.QUALIFIED_PREDICATE_QUOTE_CUT_PLAN, worker.QUALIFIED_PREDICATE_NATIVE_QUOTE_PLAN,
                      worker.HOST_PREDICATE_QUOTE_CUT_PLAN, worker.HOST_PREDICATE_NATIVE_QUOTE_PLAN,
@@ -436,7 +437,8 @@ class AutoQuoteRoleTests(unittest.TestCase):
             if not round16:
                 expected_cases.extend((lead, issued if policy == worker.TIME_AUTO_QUOTE_ROLES else current)
                                       for lead, current, issued in dated_cases)
-            attached = policy in (True, worker.ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES)
+            timed = policy in (True, worker.TIMED_QUALIFIER_AUTO_QUOTE_ROLES)
+            attached = timed or policy == worker.ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES
             scoped = attached or policy == worker.QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES
             joined = scoped or policy == worker.HOST_PREDICATE_AUTO_QUOTE_ROLES
             ordered = joined or policy == worker.ORDERED_ASIDE_AUTO_QUOTE_ROLES
@@ -541,7 +543,6 @@ class AutoQuoteRoleTests(unittest.TestCase):
                     (radio + "The brass radio was turned off before the reading, as the clerk guessed. " + card, both),
                 ))
             if attached:
-                timed = policy is True
                 expected_cases.extend((
                     ("The brass radio was (as the clerk guessed just then) still playing a warning today. " + card,
                      speech if timed else both),
@@ -560,6 +561,30 @@ class AutoQuoteRoleTests(unittest.TestCase):
                      + card, speech),
                     (radio + "While the clerk guessed a moment earlier, the brass radio was turned off. " + card,
                      speech if timed else both),
+                ))
+            if timed:
+                # Only a gap in the matrix report qualifies the device claim.
+                # Saved timed policies can still bind the embedded verb instead.
+                for report in (
+                        "as the clerk guessed that Lena had guessed a moment earlier",
+                        "as the clerk said Lena had suspected just then",
+                        "as the clerk guessed who had guessed just then",
+                        "as the clerk guessed several of her visitors had suspected just then",
+                        "as the clerk guessed inspectors had guessed a moment earlier",
+                        "as the clerk who wore a hat guessed Lena had suspected just then",
+                        "as the clerk learned that Lena had guessed just then"):
+                    assertion = report[0].upper() + report[1:]
+                    expected_cases.extend((
+                        (radio + assertion + ", the brass radio was turned off. " + card,
+                         speech if policy is True else both),
+                        ("The brass radio was [" + report + "] still playing a warning today. " + card,
+                         both if policy is True else speech),
+                    ))
+                expected_cases.extend((
+                    (radio + "As the newly appointed clerk guessed just then, the brass radio was turned off. "
+                     + card, both),
+                    (radio + "As the clerk who guessed the code suspected just then, the brass radio was turned off. "
+                     + card, both),
                 ))
             for lead, expected in expected_cases:
                 # One chunk, then the same text across a cut before the quotation.
