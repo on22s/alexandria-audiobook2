@@ -189,8 +189,12 @@ def run_unit_test_report(label, command, app_dir, *, workers=None, report_dir=No
                 or len(set(ids)) != len(ids)):
             raise ValueError("Unit-test receipt identities do not match the executed count")
         result = {"tests_ran": count, "test_ids": ids}
-        if "module_duration_seconds" in payload:
-            result["module_duration_seconds"] = payload["module_duration_seconds"]
+        durations = payload.get("module_duration_seconds")
+        if isinstance(durations, dict) and all(
+            module and type(seconds) in (int, float) and 0 <= seconds <= sys.float_info.max
+            for module, seconds in durations.items()
+        ):
+            result["module_duration_seconds"] = durations
         return result
 
 

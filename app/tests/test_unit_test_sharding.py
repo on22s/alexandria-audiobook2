@@ -278,8 +278,10 @@ class VerifierShardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "skipped"):
             verify_release.validate_unittest_output("Ran 600 tests in 1.0s\n\nOK (skipped=2)\n")
 
-    def run_main(self, *args):
+    def run_main(self, *args, module_durations=None):
         names, commands = [], []
+        if module_durations is None:
+            module_durations = {"test": 1.234}
 
         def gate(report, name, callback):
             names.append(name)
@@ -291,7 +293,7 @@ class VerifierShardTests(unittest.TestCase):
             commands.append(cmd)
             if "--test-report" in cmd:
                 Path(cmd[cmd.index("--test-report") + 1]).write_text(json.dumps({
-                    "test_ids": [f"test.{i}" for i in range(1234)], "module_duration_seconds": {"test": 1.234}}))
+                    "test_ids": [f"test.{i}" for i in range(1234)], "module_duration_seconds": module_durations}))
             return 1234
 
         with tempfile.TemporaryDirectory() as directory, \
@@ -341,6 +343,22 @@ class VerifierShardTests(unittest.TestCase):
                               "unit_tests", "api_contract", "api_tests"]), (code, names))
         code, names, _, _ = self.run_main("--skip-evidence-recheck", "--shard", "2/3")
         self.assertEqual((0, ["unit_tests"]), (code, names))
+
+    def test_invalid_module_durations_do_not_change_a_passing_gate(self):
+        malformed = (
+            [1.0], {"test": True}, {"test": "1"}, {"test": -1.0},
+            {"test": float("nan")}, {"test": float("1e309")},
+            {"test": 10 ** 400}, {"": 1.0}, {"test": 1.0, "other": None},
+        )
+        for module_durations in malformed:
+            with self.subTest(durations=module_durations):
+                code, names, _, report = self.run_main("--shard", "2/3",
+                                                       module_durations=module_durations)
+                self.assertEqual((0, ["unit_tests"]), (code, names))
+                result = report["gates"][0]["result"]
+                self.assertEqual(1234, result["tests_ran"])
+                self.assertEqual([f"test.{i}" for i in range(1234)], result["test_ids"])
+                self.assertNotIn("module_duration_seconds", result.keys())
 
     def test_bad_shard_is_refused_before_any_gate_runs(self):
         with patch.object(verify_release, "run_report_gate") as gate, patch.object(sys, "stderr", io.StringIO()):
