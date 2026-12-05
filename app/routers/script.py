@@ -128,11 +128,13 @@ from alexandria_alignment import (
 from epub_package import (EpubAmbiguousResourceError,
                           EpubMissingSpineResourceError, EpubResourceResolver,
                           EpubXmlEncodingError, get_declared_manifest_paths,
+                          get_decoded_epub_fragment,
                           get_epub_package, get_epub_resource_key,
                           get_spine_index_by_key,
                           is_html_document, is_linear_spine_item,
                           is_navigation_document, is_ncx_document,
-                          parse_epub_xml, split_epub_href)
+                          parse_epub_xhtml_chapter, parse_epub_xml,
+                          split_epub_href, split_epub_navigation_href)
 from epub_publication import get_epub_publication_candidate, get_epub_publication_origin
 from epub_extraction_report import EpubExtractionReport
 from project_scope_files import capture_scope_file
@@ -1082,16 +1084,17 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     return cut.visible
 
 
-def _resolve_epub_href(base_path, href):
+def _resolve_epub_href(base_path, href, *, epub3_navigation=False):
     """Resolve an internal EPUB href to a ZIP path and optional fragment."""
-    parsed = split_epub_href(href)
-    if parsed is None:
-        # An unbalanced IPv6 bracket (`http://[`) cannot be split, so it
-        # cannot name an internal EPUB member: treat it like any other
-        # external reference (#2377). ``split_epub_href`` is the one copy of
-        # that decision, shared with read-aloud and publication review.
-        return None, None
-    if parsed.scheme or parsed.netloc or (not parsed.path and not parsed.fragment):
+    if epub3_navigation:
+        try:
+            parsed = split_epub_navigation_href(href, allow_query=True)
+        except ValueError:
+            # Navigation is advisory. The caller reports an unsupported target.
+            return None, None
+    else:
+        parsed = split_epub_href(href)
+    if parsed is None or parsed.scheme or parsed.netloc or (not parsed.path and not parsed.fragment):
         return None, None
     decoded_path = unquote(parsed.path)
     if not decoded_path:
@@ -1101,7 +1104,8 @@ def _resolve_epub_href(base_path, href):
     else:
         path = posixpath.normpath(posixpath.join(
             posixpath.dirname(base_path), decoded_path))
-    return path, unquote(parsed.fragment) or None
+    fragment = parsed.fragment if epub3_navigation else unquote(parsed.fragment)
+    return path, fragment or None
 
 
 def _resolve_navigation_target_and_record_ambiguity(
@@ -1132,6 +1136,7 @@ def _resolve_navigation_target_and_record_ambiguity(
 
 def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
                            spine_index_by_key=None, read_member=None):
+    """Return None for no selected TOC, or its usable title locations (possibly empty)."""
     if resolver is None:
         resolver = EpubResourceResolver(
             zf.namelist(),
@@ -1158,7 +1163,11 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
         try:
             # archive admitted by validate_epub_archive.
             raw = (read_member or zf.read)(nav_member)
-            root = parse_epub_xml(raw, nav_member)
+            # The nav is XHTML, so a valid Shift_JIS or other multi-byte
+            # declaration takes the chapter parser's shared decode (#2451).
+            # Strict: an undecodable byte is malformed navigation, never a
+            # replacement character in a chapter label.
+            root = parse_epub_xhtml_chapter(raw, nav_member, errors='strict')
         except (EpubMarkupRefusal, KeyError, ET.ParseError,
                 EpubXmlEncodingError):
             # Navigation is advisory, in the spine or out of it (#2461's rule;
@@ -1178,37 +1187,44 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
             if 'toc' not in nav_type.split():
                 continue
             entries = []
+            selected = False
             for link in nav.iter():
                 if link.tag.rsplit('}', 1)[-1] != 'a':
                     continue
                 label = ' '.join(''.join(link.itertext()).split())
                 href = link.get('href')
-                path, fragment = _resolve_epub_href(nav_member, href or '')
+                path, fragment = _resolve_epub_href(
+                    nav_member, href or '', epub3_navigation=True)
                 if label and path:
-                    resolved_target, target_recovered, ambiguous = (
+                    # Select the same TOC as before even if every anchor is
+                    # undecodable. Switching to NCX here would change the narration.
+                    selected = True
+                    resolved_target, target_recovered, _ = (
                         _resolve_navigation_target_and_record_ambiguity(
                             resolver, path, spine_index_by_key=spine_index_by_key,
                             report=report, resource=nav_member, href=href,
                             label=label))
-                    if ambiguous:
-                        # Keep main's unresolved table-of-contents entry so
-                        # navigation-source selection and text stay unchanged.
-                        entries.append((path, fragment, label))
-                        continue
                     if resolved_target is not None:
                         if target_recovered and report is not None:
                             report.apply_resource_recovery(
                                 context='navigation_target', href=path,
                                 member=resolved_target)
                         path = resolved_target
+                    if fragment is not None:
+                        fragment = get_decoded_epub_fragment(fragment)
+                        if fragment is None:
+                            if report is not None:
+                                report.apply_row('navigation_link', resource=nav_member, href=href,
+                                                 label=label, reason='unsupported_target')
+                            continue
                     entries.append((path, fragment, label))
                 elif report is not None:
                     report.apply_row('navigation_link', resource=nav_member, href=href, label=label,
                                      reason='missing_href' if not href else 'empty_label' if not label else 'unsupported_target')
-            if entries:
+            if selected:
                 return entries, decisions + [(nav_member, 'selected_epub3_navigation')]
         decisions.append((nav_member, 'no_usable_toc_entries'))
-    return [], decisions
+    return None, decisions
 
 
 def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=None,
@@ -1523,7 +1539,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         toc_entries, navigation = _get_epub3_toc_entries(
             zf, manifest, resolver=resolver, report=report,
             spine_index_by_key=spine_index_by_key)
-        if not toc_entries:
+        if toc_entries is None:
             toc_entries, fallback = _get_epub2_toc_entries(
                 zf, opf, opf_ns, manifest, resolver=resolver, report=report,
                 spine_index_by_key=spine_index_by_key)

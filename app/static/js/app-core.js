@@ -1613,6 +1613,63 @@
         // from /api/config's response on load and after a successful save.
         let currentIsRemote = false;
         let failoverIsRemote = false;   // server-computed: llm_failover on AND the other profile is remote
+        // #2119: the server decides whether a saved No removes the GPU lock.
+        // Install the notice with the form, before workbench starts its config GET.
+        const llmGpuPlacement = {
+            endpoints: {}, edits: {local: 0, remote: 0}, baseline: {},
+            applySaved(config, baseline) {
+                if (baseline) { this.baseline = baseline; }
+                this.endpoints = {};
+                // A status-only GET may describe another tab's save. Keep just
+                // the destinations for which the server actually issued a notice.
+                if (config && config.llm_mode === this.baseline.mode) {
+                    for (const mode of ['local', 'remote']) {
+                        const profile = config['llm_' + mode];
+                        if (config.llm_local_address_marked_off_gpu?.[mode] === true
+                                && profile?.on_this_gpu === false && (profile.transport ?? 'http') === 'http'
+                                && typeof profile.base_url === 'string') {
+                            this.endpoints[mode] = getLlmPlacementEndpoint(profile.base_url);
+                        }
+                    }
+                }
+                renderLlmGpuPlacementNotice();
+            }
+        };
+        window.llmGpuPlacement = llmGpuPlacement;
+
+        // Save trims HTTP addresses and supplies /v1. Compare destination
+        // identity in that form even when the input keeps its original spelling.
+        function getLlmPlacementEndpoint(url) {
+            // Match Python str.strip() in _normalize_openai_base_url.
+            const whitespace = /[\p{White_Space}\u001c-\u001f]/u;
+            let start = 0;
+            let end = url.length;
+            while (start < end && whitespace.test(url[start])) { start++; }
+            while (start < end && whitespace.test(url[end - 1])) { end--; }
+            const endpoint = url.slice(start, end).replace(/\/+$/, '');
+            return endpoint && !endpoint.endsWith('/v1') ? endpoint + '/v1' : endpoint;
+        }
+
+        function renderLlmGpuPlacementNotice() {
+            const notice = document.querySelector('#llm-gpu-placement-notice');
+            if (!notice) { return; }
+            const mode = document.querySelector('#llm-mode').value;
+            notice.hidden = !(llmGpuPlacement.edits[mode] === llmGpuPlacement.baseline[mode]
+                && document.querySelector('#llm-on-this-gpu').value === 'false'
+                && document.querySelector('#llm-transport').value === 'http'
+                && llmGpuPlacement.endpoints[mode] === getLlmPlacementEndpoint(document.querySelector('#llm-url').value));
+        }
+
+        function onLlmGpuPlacementEdit(event) {
+            if (event.target.matches('#llm-url, #llm-on-this-gpu, #llm-transport')) {
+                llmGpuPlacement.edits[document.querySelector('#llm-mode').value]++;
+            }
+            renderLlmGpuPlacementNotice();
+        }
+
+        document.querySelector('#config-form').addEventListener('input', onLlmGpuPlacementEdit);
+        document.querySelector('#config-form').addEventListener('change', onLlmGpuPlacementEdit);
+
         let promptPresets = [];
         let activePromptPreset = 'michel2_full';
         let configSavePending = false;
@@ -1930,6 +1987,7 @@
             if (configSavePending) { throw new Error('Wait for the current configuration save to finish.'); }
             window.invalidateSetupPreview?.();
             configSavePending = true;
+            const submittedPlacement = {mode: payload.llm_mode, ...window.llmGpuPlacement?.edits};
             const controls = Array.from(document.getElementById('config-form')?.querySelectorAll?.('[data-config-save-action]') || [])
                 .map(button => ({button, disabled: button.disabled}));
             controls.forEach(({button}) => { button.disabled = true; });
@@ -1942,8 +2000,10 @@
             try {
                 await API.post('/api/config', payload);
                 if (status) { status.textContent = t('setup.config.saved', 'Configuration saved.'); }
-                renderReviewLabelsOnlyPointer();
                 try {
+                    // The mode and edit counts belong to the submitted form.
+                    window.llmGpuPlacement?.applySaved(null, submittedPlacement);
+                    renderReviewLabelsOnlyPointer();
                     if (onSaved) { await onSaved(); }
                 } catch (error) {
                     console.debug('Configuration saved, but saved UI feedback failed', error);
@@ -1974,7 +2034,13 @@
             const payload = buildConfigPayload(workers);
             payload.prompts = {...payload.prompts, ...overrides.prompts};
             if (overrides.prompt_presets) { payload.prompt_presets = overrides.prompt_presets; }
-            await saveConfigPayload(payload, onSaved);
+            await saveConfigPayload(payload, async () => {
+                // The preset callback owns the editor. The full Setup payload also
+                // saved both LLM profiles, so refresh their server-reported status.
+                savedConfigPromptSnapshot = null;
+                try { await onSaved(); }
+                finally { await refreshSavedConfigFeedback(true); }
+            });
         }
 
         async function reloadPromptPresets(activeName, savedConfig = null, editorSnapshot = getPromptPresetEditorSnapshot('attribution')) {
@@ -1994,6 +2060,7 @@
             if (savedConfigRefreshPending && !afterSave) { return; }
             const request = ++savedConfigRefreshRequest;
             const promptSnapshot = savedConfigPromptSnapshot;
+            const placementBaseline = window.llmGpuPlacement?.baseline;
             const status = document.getElementById('config-refresh-status');
             const retry = document.getElementById('config-refresh-retry');
             savedConfigRefreshPending = true;
@@ -2007,8 +2074,11 @@
                 failoverIsRemote = !!config.failover_is_remote;
                 savedLlmMode = config.llm_mode;
                 renderActiveLlmModeBadge();
+                if (placementBaseline === window.llmGpuPlacement?.baseline) {
+                    window.llmGpuPlacement?.applySaved(config);
+                }
                 renderConfigWarnings(config);
-                const refreshed = await reloadPromptPresets(undefined, config, promptSnapshot);
+                const refreshed = promptSnapshot === null || await reloadPromptPresets(undefined, config, promptSnapshot);
                 if (request !== savedConfigRefreshRequest) { return; }
                 status.textContent = refreshed ? ''
                     : t('setup.config.saved-but-edits-kept', 'Configuration saved. Your later prompt edits were kept, so the saved preset list was not reloaded. Review your edits before saving again.');
@@ -2495,6 +2565,7 @@
         async function loadConfig() {
             const request = {};
             loadConfig.request = request;
+            const placementBaseline = window.llmGpuPlacement?.baseline;
             const isCurrent = () => loadConfig.request === request;
             const getDraftSnapshot = () => JSON.stringify(Array.from(document.getElementById('config-form').elements || [])
                 .filter(field => !['button', 'submit', 'reset'].includes(field.type))
@@ -2513,6 +2584,9 @@
                 }
                 const config = await API.get('/api/config');
                 if (!isCurrent()) { return; }
+                // A full load replaces the form. Keep a submitted draft while the
+                // write is pending, or if a newer save already acknowledged it.
+                if (placementBaseline && (configSavePending || placementBaseline !== window.llmGpuPlacement.baseline)) { return; }
                 if (snapshot !== getDraftSnapshot()) { showKeptDraft(); return; }
                 legacyChunkSize = 3000;
                 document.getElementById('max-tokens').value = 4096;
@@ -2535,6 +2609,7 @@
                 document.getElementById('llm-ssh').value = config.llm_remote_ssh || '';
                 populateLlmInputs(currentLlmMode);
                 onLlmModeChange(true);
+                window.llmGpuPlacement?.applySaved(config, {mode: currentLlmMode, ...window.llmGpuPlacement.edits});
                 document.getElementById('tts-mode').value = config.tts.mode || 'local';
                 document.getElementById('tts-url').value = config.tts.url || 'http://127.0.0.1:7860';
                 document.getElementById('tts-external-urls').value = (config.tts.external_urls || []).join('\n');

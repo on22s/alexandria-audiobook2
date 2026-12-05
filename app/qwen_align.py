@@ -1203,16 +1203,39 @@ _COMPANY_CLAUSE_BREAK = re.compile(r"[,;:.!?。！？…—–\n]")
 _COMPANY_CLAUSE_COORDINATOR = re.compile(r"(?:and|but|or)\b\s*", re.I)
 _COMPANY_SUBJECT_START = re.compile(
     rf"\b(?:[A-Z]|(?i:and|but|or|{_RANK_SPECIFIER}|{_COMPANY_PREPOSITION}|he|she|we|they|you)\b|{_RANK_PLURAL_NOUN}|{_COMPANY_FINITE})")
-# A complete introductory PP can precede a new determiner or pronoun
-# ("in June the trustees"). A proper name alone may still finish the PP.
+# An introductory PP must finish its own noun phrase before the subject.
+# "During the morning Mara voted" supplies two heads, "during early May"
+# supplies one. A verb or another preposition cannot finish the first phrase.
 _COMPANY_PERSONAL_SUBJECT = r"(?:(?i:he|she|we|they|you)|I)"
-_COMPANY_FRONTED_PP = (rf"(?i:{_COMPANY_PREPOSITION})\s+(?:{_RANK_DETERMINER}\s+)?"
-                      rf"(?:{_COMPANY_NOUN_WORD}\s+){{1,3}}(?=(?i:{_RANK_SPECIFIER})\b|{_COMPANY_PERSONAL_SUBJECT}\b)")
-_COMPANY_SUBJECT_NOUN = rf"(?!{_COMPANY_FINITE}){_RANK_HEAD}"
-_COMPANY_INTERRUPTED_SUBJECT = re.compile(
-    rf"(?:{_COMPANY_FRONTED_PP})?(?:(?i:{_RANK_SPECIFIER})\s+(?:{_COMPANY_ADVERB}{_RANK_ATTRIBUTE}\s+){{0,2}}"
-    rf"(?:{_COMPANY_SUBJECT_NOUN}\s+){{0,2}}{_COMPANY_SUBJECT_NOUN}|{_COMPANY_PERSONAL_SUBJECT}|"
-    rf"(?!(?i:{_COMPANY_PREPOSITION})\b){_COMPANY_PROPER_SUBJECT}|{_RANK_PLURAL_NOUN})(?:{_COMPANY_QUALIFIER}){{0,2}}\s*")
+_COMPANY_SUBJECT_NOUN = rf"(?!{_COMPANY_FINITE}|{_COMPANY_PREPOSITION}\b){_RANK_HEAD}"
+_COMPANY_SUBJECT_NOMINAL = (rf"(?:{_COMPANY_ADVERB}{_RANK_ATTRIBUTE}\s+){{0,2}}"
+                            rf"(?:{_COMPANY_SUBJECT_NOUN}\s+){{0,2}}{_COMPANY_SUBJECT_NOUN}")
+_COMPANY_FRONTED_PP = re.compile(
+    rf"(?i:{_COMPANY_PREPOSITION})\s+(?:(?:{_RANK_DETERMINER}\s+)?"
+    rf"(?:(?:{_COMPANY_SUBJECT_NOUN}|{_COMPANY_NAME_WORD})\s+){{1,3}}"
+    rf"(?=(?i:{_RANK_SPECIFIER})\b|{_COMPANY_PERSONAL_SUBJECT}\b)|"
+    rf"(?:{_RANK_DETERMINER}\s+{_COMPANY_SUBJECT_NOMINAL}|(?i:{_RANK_TIME_HEAD}|dawn|dusk|noon|midnight))\s+"
+    rf"(?={_COMPANY_NAME_WORD}))")
+_COMPANY_FRONTED_ADVERB = re.compile(rf"(?i:{_RANK_CLAUSE_ADVERB}|yesterday|today|tomorrow|earlier)\s+")
+_COMPANY_SUBJECT_OWNER = rf"(?:['’]s|(?<=s)['’])\s+{_COMPANY_SUBJECT_NOMINAL}"
+_COMPANY_INTERRUPTED_MEMBER = re.compile(
+    rf"(?:(?i:{_RANK_SPECIFIER})\s+{_COMPANY_SUBJECT_NOMINAL}|{_COMPANY_PERSONAL_SUBJECT}|"
+    rf"(?!(?i:{_COMPANY_PREPOSITION})\b){_COMPANY_PROPER_SUBJECT}|{_RANK_PLURAL_NOUN})"
+    rf"(?:{_COMPANY_SUBJECT_OWNER})?(?:{_COMPANY_QUALIFIER}){{0,2}}")
+_COMPANY_SHARED_DETERMINER = re.compile(rf"(?i:{_RANK_DETERMINER})\s+")
+_COMPANY_BARE_MEMBER = re.compile(_COMPANY_SUBJECT_NOMINAL)
+_COMPANY_SUBJECT_JOIN = re.compile(r"\s+(?:and|or)\s+")
+_COMPANY_BOTH = re.compile(r"^(?i:both)\s+")
+_COMPANY_SUBJECT_PRONOUNS = ("I", "he", "she", "we", "they")
+# "Sold both [name] And [noun]" leaves an object slot open across the aside.
+# In "both sold [name]" and "sold both sets to [name]" it does not.
+_COMPANY_OBJECT_ATTRIBUTES = rf"(?:{_COMPANY_ADVERB}{_RANK_ATTRIBUTE}\s+){{0,2}}"
+_COMPANY_PAIRED_OBJECT = re.compile(
+    rf"\b(?:(?!(?i:{_RANK_PERSONAL_OBJECT})\b)[A-Za-z]+\s+both\s+(?:the\s+{_COMPANY_OBJECT_ATTRIBUTES})?|"
+    # Without an article, "both newly registered" can be the predicate of a
+    # plural subject. Only consume the participle when a lexical verb governs it.
+    rf"(?!(?i:{_COMPANY_AUX_STEM})\b){_COMPANY_GOVERNOR}\s+both\s+{_COMPANY_OBJECT_ATTRIBUTES})"
+    rf"(?:{_COMPANY_NAME_WORD}\s+)*{_COMPANY_NAME_WORD}\Z")
 
 
 def _has_interrupted_company_subject(text, left, close):
@@ -1230,7 +1253,21 @@ def _has_interrupted_company_subject(text, left, close):
         return False
     coordinator = _COMPANY_CLAUSE_COORDINATOR.match(text, start.start(), end)
     onset = coordinator.end() if coordinator else start.start()
-    return _COMPANY_INTERRUPTED_SUBJECT.fullmatch(text, onset, end) is not None
+    adverb = _COMPANY_FRONTED_ADVERB.match(text, onset, end)
+    if adverb:
+        onset = adverb.end()
+    preamble = _COMPANY_FRONTED_PP.match(text, onset, end)
+    if preamble:
+        onset = preamble.end()
+    subject = text[onset:end].strip()
+    members = _COMPANY_SUBJECT_JOIN.split(subject)
+    if len(members) > 1:
+        members[0] = _COMPANY_BOTH.sub("", members[0], count=1)
+    if not _COMPANY_INTERRUPTED_MEMBER.fullmatch(members[0]):
+        return False
+    shared = _COMPANY_SHARED_DETERMINER.match(members[0])
+    return all(_COMPANY_INTERRUPTED_MEMBER.fullmatch(member)
+               or (shared and _COMPANY_BARE_MEMBER.fullmatch(member)) for member in members[1:])
 
 
 def _is_company_opening_mark(char):
@@ -1269,23 +1306,27 @@ def _is_terminal_company_suffix(text, start, starter, policy):
         return True
     end = starter.end()
     limit = end + 256
+    left = max(0, start - 256)
+    # A subject pronoun cannot be the second object of "both", so it still
+    # starts a clause. Anything else after "And" can complete the pair.
+    paired = _COMPANY_PAIRED_OBJECT.search(text, left, start + 1)
     aside = _COMPANY_AND_ASIDE.match(text, end, limit)
     if aside:
         # The aside can modify either coordinated object. Look for the
         # subject and its predicate after the matching delimiter.
         end = aside.end()
         next_word = _NEXT_WORD.match(text, end, limit)
-        if next_word and next_word[1] in ("I", "he", "she", "we", "they"):
+        if next_word and next_word[1] in _COMPANY_SUBJECT_PRONOUNS:
             return True
-        if _COMPANY_ASIDE_CLAUSE.match(text, end, limit):
+        if not paired and _COMPANY_ASIDE_CLAUSE.match(text, end, limit):
             return True
     else:
         next_word = _NEXT_WORD.match(text, end)
-        if next_word and (next_word[1].islower() or next_word[1] == "I"):
+        if next_word and (next_word[1] in _COMPANY_SUBJECT_PRONOUNS
+                          or (not paired and next_word[1].islower())):
             return True
-    if not _COMPANY_AND_SUBJECT.match(text, end, limit):
+    if paired or not _COMPANY_AND_SUBJECT.match(text, end, limit):
         return False
-    left = max(0, start - 256)
     governor = _COMPANY_AS_OBJECT.search(text, left, start + 1)
     if not governor:
         return False

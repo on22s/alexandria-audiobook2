@@ -3757,6 +3757,7 @@
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_explicit_stop_after_company_abbreviation_at_the_default_tts_budget"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_hard_caps_hold_for_sentence_and_fallback_cuts"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_inline_clock_and_company_abbreviations_stay_together"
+    , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_interrupted_subjects_and_paired_objects_at_the_tts_budget"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_last_sentence_boundary_is_used_instead_of_the_last_space"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_legacy_cut_ignores_punctuation_past_the_cap"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_legacy_profile_reproduces_the_pre_sentence_cuts"
@@ -6446,6 +6447,16 @@
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_a_navigation_document_missing_from_the_archive_is_not_a_spine_refusal"
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_a_navigation_only_book_names_the_skipped_navigation_document"
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_a_navigation_only_refusal_uses_the_single_extraction_pass"
+    , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_shift_jis_declaration_keeps_the_shared_refusals"
+    , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_shift_jis_navigation_document_supplies_its_chapter_labels"
+    , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_control_bytes_refuse_even_when_another_fragment_byte_is_undecodable"
+    , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_optional_fragment_selects_only_its_own_anchor_in_import_and_export"
+    , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_readaloud_aligns_the_labels_a_shift_jis_nav_inserts"
+    , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_retained_navigation_recovers_path_independently_of_optional_anchor"
+    , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_shift_jis_targets_and_fragments_resolve_like_utf8"
+    , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_undecodable_anchors_do_not_switch_the_selected_navigation_source"
+    , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_undecodable_shift_jis_navigation_is_malformed_not_repaired"
+    , "tests.test_epub_navigation_document.ShiftJisNavigationUploadTests.test_an_uploaded_shift_jis_navigation_book_keeps_its_labels"
   ]
   , "test_epub_non_linear_spine": [
     "tests.test_epub_non_linear_spine.EpubNonLinearSpineTests.test_a_missing_non_linear_member_still_refuses"
@@ -9449,6 +9460,21 @@
     , "tests.test_llm_gpu_placement_2134.RemoteLoopbackPlacementTests.test_local_loopback_explicit_false_is_honoured"
     , "tests.test_llm_gpu_placement_2134.RemoteLoopbackPlacementTests.test_remote_loopback_without_flag_is_on_this_gpu"
     , "tests.test_llm_gpu_placement_2134.RemoteLoopbackPlacementTests.test_remote_loopback_without_flag_serializes_with_audio"
+  ]
+  , "test_llm_gpu_placement_notice_2119": [
+    "tests.test_llm_gpu_placement_notice_2119.AdmissionUnchangedTests.test_controls_keep_their_admission_and_carry_no_notice"
+    , "tests.test_llm_gpu_placement_notice_2119.AdmissionUnchangedTests.test_risky_mix_is_still_admitted_and_is_the_one_flagged"
+    , "tests.test_llm_gpu_placement_notice_2119.AdmissionUnchangedTests.test_tunnel_and_cpu_server_saves_stay_valid_and_admitted"
+    , "tests.test_llm_gpu_placement_notice_2119.ConfigRouteTests.test_get_config_controls_and_legacy_mirror"
+    , "tests.test_llm_gpu_placement_notice_2119.ConfigRouteTests.test_get_config_reports_each_profile"
+    , "tests.test_llm_gpu_placement_notice_2119.ConfigRouteTests.test_notice_uses_hydrated_active_profile_in_both_modes"
+    , "tests.test_llm_gpu_placement_notice_2119.NoticePredicateTests.test_every_local_spelling_fires_and_remote_controls_do_not"
+    , "tests.test_llm_gpu_placement_notice_2119.NoticePredicateTests.test_manual_yes_auto_and_malformed_profiles_do_not_fire"
+    , "tests.test_llm_gpu_placement_notice_2119.NoticePredicateTests.test_notice_fires_exactly_when_the_explicit_no_removes_the_lock"
+    , "tests.test_llm_gpu_placement_notice_2119.SetupNoticeJsTests.test_config_can_finish_loading_before_the_settings_script"
+    , "tests.test_llm_gpu_placement_notice_2119.SetupNoticeJsTests.test_notice_follows_saved_answer_and_hides_on_edit"
+    , "tests.test_llm_gpu_placement_notice_2119.SetupNoticeJsTests.test_notice_markup_is_outside_the_collapsed_options"
+    , "tests.test_llm_gpu_placement_notice_2119.SetupNoticeJsTests.test_preset_save_and_read_only_retry_follow_the_acknowledged_profile"
   ]
   , "test_llm_profile_admission": [
     "tests.test_llm_profile_admission.LlmProfileAdmissionTests.test_cpu_primary_cannot_bypass_gpu_owned_secondary_headroom"
@@ -20432,6 +20458,7 @@
     , "tests.test_unit_test_sharding.CiArtifactSelectionTests.test_stale_failed_duplicate_is_replaced_on_partial_retry"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_a_broken_test_file_fails_exactly_one_shard"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_equals_form_works_and_bad_specs_exit_nonzero_with_a_message"
+    , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_module_seconds_sum_test_intervals_even_when_output_is_buffered"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_receipt_records_only_executed_shard_tests"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_shards_partition_the_run_and_unsharded_runs_everything"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_with_the_real_head_start_the_shards_still_cover_every_test_once"
@@ -20447,6 +20474,7 @@
     , "tests.test_unit_test_sharding.SuiteFilteringTests.test_a_module_that_fails_to_import_is_kept_not_dropped"
     , "tests.test_unit_test_sharding.SuiteFilteringTests.test_every_test_lands_in_exactly_one_shard_in_original_order"
     , "tests.test_unit_test_sharding.VerifierShardTests.test_bad_shard_is_refused_before_any_gate_runs"
+    , "tests.test_unit_test_sharding.VerifierShardTests.test_invalid_module_durations_do_not_change_a_passing_gate"
     , "tests.test_unit_test_sharding.VerifierShardTests.test_unsharded_and_first_shard_run_every_gate_later_shards_only_the_unit_gate"
     , "tests.test_unit_test_sharding.VerifierShardTests.test_validator_returns_the_count_and_keeps_its_floor_and_skip_rule"
   ]

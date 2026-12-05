@@ -478,6 +478,52 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                 self.assertEqual(len(prefix) if terminal else None, get_sentence_chunk_cut(text, 500))
                 self.assertEqual([text[:expected], text[expected:]], chunk_texts(text, 500))
 
+    def test_interrupted_subjects_and_paired_objects_at_the_tts_budget(self):
+        next_clause = "And Vera has filed the report."
+        label = "And Partners has filed the report."
+        bells = "And, after the auction, the brass bells chimed during the rehearsal."
+        instrument = "And — after the auction — the brass bells chimed with iron rods."
+        cases = (
+            ("Mara Quinn and Eli Morse, after lunch, finally registered Linden Co.", next_clause, True),
+            ("The board and its advisers, after lunch, finally registered Linden Co.", next_clause, True),
+            ("My brother and sister — after lunch — finally registered Linden Co.", next_clause, True),
+            ("The committee’s advisers, after lunch, finally registered Linden Co.", next_clause, True),
+            ("The directors’ legal advisers, after lunch, finally registered Linden Co.", next_clause, True),
+            ("Yesterday the board, after lunch, finally registered Linden Co.", next_clause, True),
+            ("During the morning Mara Quinn, after lunch, finally registered Linden Co.", next_clause, True),
+            ("Between Mara and Eli, after lunch, newly registered Linden Co.", label, False),
+            ("During the visit to Mara Quinn, after lunch, newly registered Linden Co.", label, False),
+            ("After the chair met the advisers, after lunch, newly registered Linden Co.", label, False),
+            ("The board summoned Mara and Eli, after lunch, newly registered Linden Co.", label, False),
+            ("They sold both Linden Co.", instrument, False),
+            ("The board owns both North Linden Co.", instrument, False),
+            ("They sold both the newly formed Linden Co.", instrument, False),
+            ("They sold both newly registered Linden Co.", instrument, False),
+            ("Buy both Linden Co.", instrument, False),
+            ("They had both newly registered Linden Co.", bells, True),
+            ("The clerks both newly registered Linden Co.", bells, True),
+            ("They sold Linden Co.", bells, True),
+            ("They both sold Linden Co.", bells, True),
+            ("They sold both sets to Linden Co.", bells, True),
+            ("They sold both North and South Linden Co.", bells, True),
+            # A subject pronoun cannot complete the pair, so it starts a clause.
+            ("They sold both Linden Co.", "And, after the auction, we counted the bells.", True),
+            ("They sold both Linden Co.", "And we counted the bells.", True),
+            ("They sold both Linden Co.", "And the brass bells from the old chapel.", False),
+        )
+        for left, right, terminal in cases:
+            # Put a competing sentence end before the subject. A false refusal
+            # then chooses that earlier stop, as it does in a full paragraph.
+            prior = "We checked the forms. " * 16
+            address = "The parcel number was "
+            prior += address + "3" * (477 - len(prior + address + left)) + ". "
+            source = prior + left + " " + right + " The auditors met the following morning."
+            with self.subTest(left=left, right=right):
+                cut = 480 if terminal else len(prior)
+                self.assertEqual(480, len(prior + left + " "))
+                self.assertEqual(cut, get_sentence_chunk_cut(source, 500))
+                self.assertEqual([source[:cut], source[cut:]], chunk_texts(source, 500))
+
     def test_explicit_stop_after_company_abbreviation_at_the_default_tts_budget(self):
         for label, stop, following in (
                 ("At daybreak, they hired Vale Co.", "!", "And Sons stocked the other brands."),

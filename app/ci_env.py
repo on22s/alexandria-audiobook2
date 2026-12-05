@@ -10,6 +10,7 @@ import sys
 import time
 
 from skip_registry import get_shard_verdict
+from unit_test_sharding import get_test_module_key
 from utils import atomic_json_write
 
 # CI now installs every ML import required for CPU structural checks.
@@ -85,6 +86,7 @@ def main(argv=None):
     result_holder = [None]
     completed = 0
     active_test = None
+    module_seconds = {}
     clock = time.monotonic
     started = clock()
     last_published = 0.0
@@ -128,6 +130,8 @@ def main(argv=None):
             'skip_ids': skip_ids,
             'skip_reasons': skip_reasons,
             'active_test': active_test,
+            'module_duration_seconds': {module: round(seconds, 3)
+                                        for module, seconds in module_seconds.items()},
             'duration_seconds': round(clock() - started, 3),
         }
         atomic_json_write(payload, str(receipt_path), allow_nonatomic_fallback=False)
@@ -144,9 +148,15 @@ def main(argv=None):
             super().startTest(test)
             active_test = test.id()
             publish(force=len(test_ids) == 1)
+            if receipt_path is not None:
+                self.test_started = clock()
 
         def stopTest(self, test):
             nonlocal completed, active_test
+            if receipt_path is not None:
+                elapsed = clock() - self.test_started
+                module = get_test_module_key(test)
+                module_seconds[module] = module_seconds.get(module, 0.0) + elapsed
             super().stopTest(test)
             completed += 1
             active_test = None

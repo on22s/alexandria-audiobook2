@@ -62,7 +62,9 @@ from alexandria_alignment import (
 )
 from epub_package import (EpubAmbiguousResourceError,
                           EpubMissingSpineResourceError, EpubResourceResolver,
-                          EpubXmlEncodingError, get_declared_manifest_paths,
+                          EpubXmlEncodingError, check_epub_raw_uri,
+                          get_declared_manifest_paths,
+                          get_decoded_epub_fragment,
                           get_epub_declaration_refusal,
                           get_epub_encoding_refusal, get_epub_package,
                           get_epub_resource_key, get_normalized_media_type,
@@ -70,7 +72,7 @@ from epub_package import (EpubAmbiguousResourceError,
                           is_html_document, is_linear_spine_item,
                           is_navigation_document, is_ncx_document,
                           parse_epub_xhtml_chapter, parse_epub_xml,
-                          split_epub_href)
+                          split_epub_href, split_epub_navigation_href)
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -136,49 +138,32 @@ def _is_excluded_tag(tag, excluded_tags):
 # characters and malformed percent escapes are not (RSC-020) and fail
 # closed rather than being silently ``unquote``-tolerated.
 
-_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
-_RAW_URI_FORBIDDEN = frozenset(' "<>\\^`{|}')
-
-
-def _check_raw_uri(raw, what):
-    if not isinstance(raw, str):
-        raise ValueError(f"Invalid URI in {what}: {raw!r}")
-    for ch in raw:
-        code = ord(ch)
-        if code < 0x20 or code == 0x7F or ch in _RAW_URI_FORBIDDEN:
-            raise ValueError(f"Invalid URI in {what}: {raw!r}")
-    i = 0
-    while i < len(raw):
-        if raw[i] == "%":
-            if i + 2 >= len(raw) or raw[i + 1] not in _HEX_DIGITS or raw[i + 2] not in _HEX_DIGITS:
-                raise ValueError(f"Invalid percent escape in {what}: {raw!r}")
-            i += 3
-        else:
-            i += 1
-
-
 def _decode_uri_path(raw, what):
-    _check_raw_uri(raw, what)
+    check_epub_raw_uri(raw, what)
     try:
         decoded = unquote(raw, errors="strict")
     except (UnicodeDecodeError, ValueError) as error:
         raise ValueError(f"Invalid URI in {what}: {raw!r}") from error
-    if "\\" in decoded or any(ord(c) < 0x20 or ord(c) == 0x7F for c in decoded):
+    if "\\" in decoded:
         raise ValueError(f"Invalid URI in {what}: {raw!r}")
     return decoded
 
 
-def _decode_uri_fragment(raw, what):
+def _decode_uri_fragment(raw, what, *, optional=False):
     if isinstance(raw, str) and "#" in raw:
         raise ValueError(f"Invalid URI in {what}: {raw!r}")
-    _check_raw_uri(raw, what)
-    try:
-        decoded = unquote(raw, errors="strict")
-    except (UnicodeDecodeError, ValueError) as error:
-        raise ValueError(f"Invalid URI in {what}: {raw!r}") from error
-    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in decoded):
+    check_epub_raw_uri(raw, what)
+    decoded = get_decoded_epub_fragment(raw)
+    if decoded is None:
+        if optional:
+            return None
         raise ValueError(f"Invalid URI in {what}: {raw!r}")
     return decoded
+
+
+def _decode_nav_href_fragment(href):
+    # urlsplit strips tabs and line endings, including XML character references.
+    return _decode_uri_fragment(href.partition('#')[2], "nav href", optional=True)
 
 
 def _encode_uri_path(decoded_path):
@@ -375,10 +360,12 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                 if item['path'] not in member_index:
                     continue
                 try:
-                    # size-bounded archive member.
-                    root = parse_epub_xml(_read_archive_member_bounded(
+                    # size-bounded archive member. The same strict nav parse
+                    # as the importer (#2451), so a Shift_JIS nav supplies
+                    # the labels extraction inserted into the script.
+                    root = parse_epub_xhtml_chapter(_read_archive_member_bounded(
                         archive, item['path'], _get_retained_xml_limit(),
-                        member_index=member_index), item['path'])
+                        member_index=member_index), item['path'], errors='strict')
                 except (EpubMarkupRefusal, ET.ParseError, EpubXmlEncodingError):
                     # Navigation is advisory, in the spine or out of it
                     # (#2461's rule; review gate 2 MEDIUM-1): a nav member the
@@ -396,9 +383,10 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                             continue
                         label = ' '.join(''.join(link.itertext()).split())
                         href = link.get('href') or ''
-                        parsed = split_epub_href(href)
-                        if (not label or parsed is None or parsed.scheme
-                                or parsed.netloc or parsed.query):
+                        if not label:
+                            continue
+                        parsed = split_epub_navigation_href(href)
+                        if parsed is None:
                             continue
                         base = PurePosixPath(item['path']).parent
                         target = _resolve_uri_path(parsed.path, str(base), "nav href")
@@ -409,8 +397,12 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                             target, context='navigation target',
                             spine_index=spine_index_by_key.get(
                                 get_epub_resource_key(target)))
+                        fragment = _decode_nav_href_fragment(href)
+                        if fragment is None:
+                            # Dropping just the fragment would move the title to the chapter start.
+                            continue
                         toc.append({"path": resolved_target if resolved_target is not None else target,
-                                    "fragment": _decode_uri_fragment(parsed.fragment, "nav href") or None,
+                                    "fragment": fragment or None,
                                     "label": label})
                     return (opf_path, package, namespace, manifest, spine,
                             {"title": title, "author": author, "language": language or "und",
@@ -516,7 +508,7 @@ def _get_extraction_toc_targets(archive_bytes, manifest, opf_path):
         entries, _ = _get_epub3_toc_entries(archive, manifest, resolver=resolver,
                                             read_member=read_member)
     targets = {}
-    for path, fragment, label in entries:
+    for path, fragment, label in entries or ():
         targets.setdefault(path, []).append((fragment, label))
     return targets
 
@@ -2478,9 +2470,8 @@ def validate_epub_readaloud(archive_bytes):
                 for a in el.iter():
                     if _local(a.tag) == 'a' and (a.get('href') or ''):
                         href = a.get('href') or ''
-                        parsed = split_epub_href(href)
-                        if (parsed is None or parsed.scheme or parsed.netloc
-                                or parsed.query):
+                        parsed = split_epub_navigation_href(href)
+                        if parsed is None:
                             raise ValueError("Built EPUB nav link is external.")
                         target = _resolve_uri_path(parsed.path,
                                                    str(PurePosixPath(nav_path).parent),
@@ -2785,18 +2776,18 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver):
             if _local(link.tag) != 'a':
                 continue
             href = link.get('href') or ''
-            parsed = split_epub_href(href)
-            if (not href or parsed is None or parsed.scheme
-                    or parsed.netloc or parsed.query or not parsed.path):
+            parsed = split_epub_navigation_href(href)
+            if parsed is None or not parsed.path:
                 continue
-            try:
-                target = _resolve_uri_path(parsed.path, nav_dir, "nav href")
-                fragment = _decode_uri_fragment(parsed.fragment, "nav href") or None
-            except ValueError:
-                continue
+            target = _resolve_uri_path(parsed.path, nav_dir, "nav href")
             resolved, recovered = resolver.resolve(target, context='navigation target')
+            fragment = _decode_nav_href_fragment(href)
             if recovered and resolved is not None:
-                link.set('href', _nav_links_href(resolved, fragment, nav_dir))
+                repaired = _nav_links_href(resolved, fragment, nav_dir)
+                if fragment is None:
+                    # Repair only the chapter path. The original fragment has no UTF-8 spelling.
+                    repaired += '#' + parsed.fragment
+                link.set('href', repaired)
                 changed = True
     if not changed:
         return nav_bytes

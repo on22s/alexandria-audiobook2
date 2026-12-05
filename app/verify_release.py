@@ -153,7 +153,16 @@ def run_report_command(*args, **kwargs):
 
 def run_unit_test_report(label, command, app_dir, *, workers=None, report_dir=None,
                          timeout=None, serial_on_low_disk=False):
-    """Record executed identities alongside the independently checked count."""
+    """Record executed identities alongside the independently checked count.
+
+    module_duration_seconds sums elapsed startTest/stopTest intervals per module,
+    rounded once to milliseconds. Each interval includes the individual test's
+    setup, body, teardown, cleanups and result reporting inside those callbacks.
+    Discovery, class/module fixtures and receipt writes outside the interval
+    contribute only to the broader gate duration. In-progress ci_env receipts
+    contain partial totals for stopped tests. This path forwards the totals
+    after the gate succeeds. Older receipts omit them.
+    """
     if workers is not None:
         from local_unit_shards import run_local_unit_tests
         result = run_local_unit_tests(Path(app_dir).parent, workers=workers, report_dir=report_dir,
@@ -173,12 +182,20 @@ def run_unit_test_report(label, command, app_dir, *, workers=None, report_dir=No
             report_kwargs["timeout"] = timeout
         count = run_report_command(label, command + ["--test-report", str(receipt)],
                                    app_dir, **report_kwargs)
-        ids = json.loads(receipt.read_text(encoding="utf-8")).get("test_ids")
+        payload = json.loads(receipt.read_text(encoding="utf-8"))
+        ids = payload.get("test_ids")
         if (not isinstance(ids, list) or len(ids) != count
                 or any(not isinstance(identifier, str) or not identifier for identifier in ids)
                 or len(set(ids)) != len(ids)):
             raise ValueError("Unit-test receipt identities do not match the executed count")
-        return {"tests_ran": count, "test_ids": ids}
+        result = {"tests_ran": count, "test_ids": ids}
+        durations = payload.get("module_duration_seconds")
+        if isinstance(durations, dict) and all(
+            module and type(seconds) in (int, float) and 0 <= seconds <= sys.float_info.max
+            for module, seconds in durations.items()
+        ):
+            result["module_duration_seconds"] = durations
+        return result
 
 
 def get_python_paths(repo_dir):
