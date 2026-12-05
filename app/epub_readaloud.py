@@ -184,6 +184,15 @@ def _decode_uri_fragment(raw, what, *, optional=False):
     return decoded
 
 
+def _split_local_nav_href(href):
+    parsed = split_epub_href(href)
+    if parsed is None or parsed.scheme or parsed.netloc or parsed.query:
+        return None
+    # Check the original spelling before using any normalized component.
+    _check_raw_uri(href, "nav href")
+    return parsed
+
+
 def _decode_nav_href_fragment(href):
     # urlsplit strips tabs and line endings, including XML character references.
     return _decode_uri_fragment(href.partition('#')[2], "nav href", optional=True)
@@ -406,9 +415,10 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                             continue
                         label = ' '.join(''.join(link.itertext()).split())
                         href = link.get('href') or ''
-                        parsed = split_epub_href(href)
-                        if (not label or parsed is None or parsed.scheme
-                                or parsed.netloc or parsed.query):
+                        if not label:
+                            continue
+                        parsed = _split_local_nav_href(href)
+                        if parsed is None:
                             continue
                         base = PurePosixPath(item['path']).parent
                         target = _resolve_uri_path(parsed.path, str(base), "nav href")
@@ -2492,9 +2502,8 @@ def validate_epub_readaloud(archive_bytes):
                 for a in el.iter():
                     if _local(a.tag) == 'a' and (a.get('href') or ''):
                         href = a.get('href') or ''
-                        parsed = split_epub_href(href)
-                        if (parsed is None or parsed.scheme or parsed.netloc
-                                or parsed.query):
+                        parsed = _split_local_nav_href(href)
+                        if parsed is None:
                             raise ValueError("Built EPUB nav link is external.")
                         target = _resolve_uri_path(parsed.path,
                                                    str(PurePosixPath(nav_path).parent),
@@ -2799,9 +2808,8 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver):
             if _local(link.tag) != 'a':
                 continue
             href = link.get('href') or ''
-            parsed = split_epub_href(href)
-            if (not href or parsed is None or parsed.scheme
-                    or parsed.netloc or parsed.query or not parsed.path):
+            parsed = _split_local_nav_href(href)
+            if parsed is None or not parsed.path:
                 continue
             target = _resolve_uri_path(parsed.path, nav_dir, "nav href")
             resolved, recovered = resolver.resolve(target, context='navigation target')
