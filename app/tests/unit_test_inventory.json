@@ -20433,6 +20433,7 @@
     , "tests.test_unit_test_sharding.CiArtifactSelectionTests.test_stale_failed_duplicate_is_replaced_on_partial_retry"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_a_broken_test_file_fails_exactly_one_shard"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_equals_form_works_and_bad_specs_exit_nonzero_with_a_message"
+    , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_module_seconds_sum_test_intervals_even_when_output_is_buffered"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_receipt_records_only_executed_shard_tests"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_shards_partition_the_run_and_unsharded_runs_everything"
     , "tests.test_unit_test_sharding.CiEnvCommandLineTests.test_with_the_real_head_start_the_shards_still_cover_every_test_once"
@@ -20448,6 +20449,7 @@
     , "tests.test_unit_test_sharding.SuiteFilteringTests.test_a_module_that_fails_to_import_is_kept_not_dropped"
     , "tests.test_unit_test_sharding.SuiteFilteringTests.test_every_test_lands_in_exactly_one_shard_in_original_order"
     , "tests.test_unit_test_sharding.VerifierShardTests.test_bad_shard_is_refused_before_any_gate_runs"
+    , "tests.test_unit_test_sharding.VerifierShardTests.test_invalid_module_durations_do_not_change_a_passing_gate"
     , "tests.test_unit_test_sharding.VerifierShardTests.test_unsharded_and_first_shard_run_every_gate_later_shards_only_the_unit_gate"
     , "tests.test_unit_test_sharding.VerifierShardTests.test_validator_returns_the_count_and_keeps_its_floor_and_skip_rule"
   ]
