@@ -4,7 +4,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 import re
 import sys
 import unicodedata
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 import xml.etree.ElementTree as ET
 
 # ``alexandria_alignment`` lives at the repository root. Make this module
@@ -218,6 +218,14 @@ def split_epub_href(href):
     try:
         return urlsplit(href)
     except (TypeError, ValueError):
+        return None
+
+
+def get_decoded_epub_fragment(raw):
+    """Decode percent-encoded UTF-8. Empty means chapter start, None is unusable."""
+    try:
+        return unquote(raw, errors='strict')
+    except UnicodeDecodeError:
         return None
 
 

@@ -22,8 +22,9 @@ from epub_package import (EpubMissingSpineResourceError,
 from epub_readaloud import build_epub_readaloud, validate_epub_readaloud
 from routers import script
 from routers.script import extract_epub_text
-from tests.test_epub_readaloud import (_make_source_epub, _replace_declaration,
+from tests.test_epub_readaloud import (_make_source_epub, _put_member, _replace_declaration,
                                        _script_entries)
+from tests.test_epub_readaloud_title_prefix import _build, _clips
 
 
 CHAPTERS = 'A Cold Morning\n\nStory begins.\n\nThe Bridge\n\nStory ends.'
@@ -468,7 +469,7 @@ JAPANESE_CHAPTERS = '第一章\n\nStory begins.\n\n第二章\n\nStory ends.'
 UNLABELLED_CHAPTERS = 'Story begins.\n\nStory ends.'
 
 
-def japanese_nav(encoding, *, declaration=None, first_href='one.xhtml'):
+def japanese_nav(encoding, *, declaration=None, first_href='one.xhtml', second_href='two.xhtml'):
     """EPUB 3 nav whose ordered list holds Japanese labels, in ``encoding``."""
     if declaration is None:
         declaration = f'<?xml version="1.0" encoding="{encoding}"?>'
@@ -477,7 +478,7 @@ def japanese_nav(encoding, *, declaration=None, first_href='one.xhtml'):
             'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目次</title></head>'
             '<body><nav epub:type="toc"><ol>'
             f'<li><a href="{first_href}">第一章</a></li>'
-            '<li><a href="two.xhtml">第二章</a></li>'
+            f'<li><a href="{second_href}">第二章</a></li>'
             '</ol></nav></body></html>').encode(encoding)
 
 
@@ -523,6 +524,65 @@ class ShiftJisNavigationTests(unittest.TestCase):
         self.assertEqual([('one.xhtml', 'part 1', '第一章'), ('two.xhtml', None, '第二章')],
                          entries['shift_jis'])
         self.assertEqual(entries['utf-8'], entries['shift_jis'])
+
+    def test_optional_fragment_selects_only_its_own_anchor_in_import_and_export(self):
+        def clock(ms):
+            return f'00:00:{ms // 1000:02d}.{ms % 1000:03d}'
+
+        bodies = ['Story begins.', 'Snow falls.', 'Story ends.']
+        # Replacement decoding, decoding as Shift_JIS, and dropping the
+        # fragment would each find a real (but wrong) position in this book.
+        one = ('<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+               '<p><span id="�"><span id="��">Story begins.</span></span></p>\n\n'
+               '<p><span id="雪">Snow falls.</span></p></body></html>')
+        two = ('<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+               '<p><span id="月">Story ends.</span></p></body></html>')
+        for encoding in ('utf-8', 'shift_jis'):
+            for suffix, title_index in (('', 0), ('#%EF%BF%BD', 0), ('#%E9%9B%AA', 1),
+                                        ('#%FF', None), ('#%90%E1', None)):
+                with self.subTest(encoding=encoding, suffix=suffix):
+                    raw = navigation_epub(nav_body=japanese_nav(
+                        encoding, first_href='one.xhtml' + suffix, second_href='two.xhtml#%E6%9C%88'))
+                    raw = _put_member(_put_member(raw, 'one.xhtml', one), 'two.xhtml', two)
+                    expected = [*bodies[:2], '第二章', bodies[2]]
+                    if title_index is not None:
+                        expected.insert(title_index, '第一章')
+                    text, _ = extract(raw)
+                    self.assertEqual(expected, text.split('\n\n'))
+                    for qwen in (False, True):
+                        for rows in (bodies, text.split('\n\n')):
+                            output, report = _build(raw, rows, qwen=qwen)
+                            # Both links remain in the retained navigation document.
+                            self.assertEqual(2, report['toc_entries'])
+                            clips = []
+                            for name in ('one', 'two'):
+                                chapter_clips, _ = _clips(output, name + '.smil', name + '.xhtml')
+                                clips.extend(chapter_clips)
+                            # Each body has 0.500 s of tokens in a 0.550 s chunk.
+                            # A standalone spoken title shifts later bodies by 0.400 s.
+                            starts = {None: (0, 650, 1700), 0: (400, 1050, 2100),
+                                      1: (0, 1050, 2100)}
+                            start_ms = (0, 650, 1300) if rows == bodies else starts[title_index]
+                            self.assertEqual(
+                                [(body, clock(ms), clock(ms + (500 if qwen else 550)))
+                                 for body, ms in zip(bodies, start_ms)],
+                                [clip[1:] for clip in clips])
+                        if title_index is None:
+                            with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
+                                _build(raw, ['第一章', *expected], qwen=qwen)
+
+    def test_undecodable_anchors_do_not_switch_the_selected_navigation_source(self):
+        for encoding in ('utf-8', 'shift_jis'):
+            raw = navigation_epub(nav_body=japanese_nav(
+                encoding, first_href='one.xhtml#%FF', second_href='two.xhtml#%90%E1'),
+                include_ncx=True)
+            text, report = extract(raw)
+            with self.subTest(encoding=encoding):
+                self.assertEqual(UNLABELLED_CHAPTERS, text)
+                self.assertEqual([('nav.xhtml', 'selected_epub3_navigation')],
+                                 navigation_sources(report))
+                for qwen in (False, True):
+                    _build(raw, text.split('\n\n'), qwen=qwen)
 
     def test_undecodable_shift_jis_navigation_is_malformed_not_repaired(self):
         # 0xA0 is unassigned in Shift_JIS and 0x81 0x20 is a lead byte with an

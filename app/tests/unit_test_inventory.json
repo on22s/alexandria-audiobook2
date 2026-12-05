@@ -6435,8 +6435,10 @@
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_a_navigation_only_refusal_uses_the_single_extraction_pass"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_shift_jis_declaration_keeps_the_shared_refusals"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_shift_jis_navigation_document_supplies_its_chapter_labels"
+    , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_optional_fragment_selects_only_its_own_anchor_in_import_and_export"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_readaloud_aligns_the_labels_a_shift_jis_nav_inserts"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_shift_jis_targets_and_fragments_resolve_like_utf8"
+    , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_undecodable_anchors_do_not_switch_the_selected_navigation_source"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_undecodable_shift_jis_navigation_is_malformed_not_repaired"
     , "tests.test_epub_navigation_document.ShiftJisNavigationUploadTests.test_an_uploaded_shift_jis_navigation_book_keeps_its_labels"
   ]

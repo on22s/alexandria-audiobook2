@@ -63,6 +63,7 @@ from alexandria_alignment import (
 from epub_package import (EpubAmbiguousResourceError,
                           EpubMissingSpineResourceError, EpubResourceResolver,
                           EpubXmlEncodingError, get_declared_manifest_paths,
+                          get_decoded_epub_fragment,
                           get_epub_declaration_refusal,
                           get_epub_encoding_refusal, get_epub_package,
                           get_epub_resource_key, get_normalized_media_type,
@@ -168,14 +169,15 @@ def _decode_uri_path(raw, what):
     return decoded
 
 
-def _decode_uri_fragment(raw, what):
+def _decode_uri_fragment(raw, what, *, optional=False):
     if isinstance(raw, str) and "#" in raw:
         raise ValueError(f"Invalid URI in {what}: {raw!r}")
     _check_raw_uri(raw, what)
-    try:
-        decoded = unquote(raw, errors="strict")
-    except (UnicodeDecodeError, ValueError) as error:
-        raise ValueError(f"Invalid URI in {what}: {raw!r}") from error
+    decoded = get_decoded_epub_fragment(raw)
+    if decoded is None:
+        if optional:
+            return None
+        raise ValueError(f"Invalid URI in {what}: {raw!r}")
     if any(ord(c) < 0x20 or ord(c) == 0x7F for c in decoded):
         raise ValueError(f"Invalid URI in {what}: {raw!r}")
     return decoded
@@ -411,8 +413,12 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                             target, context='navigation target',
                             spine_index=spine_index_by_key.get(
                                 get_epub_resource_key(target)))
+                        fragment = _decode_uri_fragment(parsed.fragment, "nav href", optional=True)
+                        if fragment is None:
+                            # Dropping just the fragment would move the title to the chapter start.
+                            continue
                         toc.append({"path": resolved_target if resolved_target is not None else target,
-                                    "fragment": _decode_uri_fragment(parsed.fragment, "nav href") or None,
+                                    "fragment": fragment or None,
                                     "label": label})
                     return (opf_path, package, namespace, manifest, spine,
                             {"title": title, "author": author, "language": language or "und",
@@ -518,7 +524,7 @@ def _get_extraction_toc_targets(archive_bytes, manifest, opf_path):
         entries, _ = _get_epub3_toc_entries(archive, manifest, resolver=resolver,
                                             read_member=read_member)
     targets = {}
-    for path, fragment, label in entries:
+    for path, fragment, label in entries or ():
         targets.setdefault(path, []).append((fragment, label))
     return targets
 
