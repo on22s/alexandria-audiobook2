@@ -1640,7 +1640,13 @@
         // Save trims HTTP addresses and supplies /v1. Compare destination
         // identity in that form even when the input keeps its original spelling.
         function getLlmPlacementEndpoint(url) {
-            const endpoint = url.trim().replace(/\/+$/, '');
+            // Match Python str.strip() in _normalize_openai_base_url.
+            const whitespace = /[\p{White_Space}\u001c-\u001f]/u;
+            let start = 0;
+            let end = url.length;
+            while (start < end && whitespace.test(url[start])) { start++; }
+            while (start < end && whitespace.test(url[end - 1])) { end--; }
+            const endpoint = url.slice(start, end).replace(/\/+$/, '');
             return endpoint && !endpoint.endsWith('/v1') ? endpoint + '/v1' : endpoint;
         }
 

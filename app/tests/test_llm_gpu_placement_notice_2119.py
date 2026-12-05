@@ -238,6 +238,14 @@ assert.strictEqual(notice.hidden,true,'later unsaved edit is not described as sa
 // retry of the same refresh keeps that baseline.
 placement.applySaved(null,baseline());placement.applySaved(answer(true));assert.strictEqual(notice.hidden,false,'saved No on a local address shows after Save');
 placement.applySaved(answer(true));assert.strictEqual(notice.hidden,false,'refresh retry keeps the save baseline');
+for(const whitespace of ['\u0085','\u001c','\u001d','\u001e','\u001f','\u00a0','\u3000']){
+ el('llm-url').value=whitespace+url+whitespace;
+ placement.applySaved(answer(true));
+ assert.strictEqual(notice.hidden,false,'matches the server after stripping U+'+whitespace.charCodeAt(0).toString(16));
+}
+el('llm-url').value=url+'\ufeff';placement.applySaved(answer(true));
+assert.strictEqual(notice.hidden,true,'server strip preserves U+FEFF');
+el('llm-url').value=url;
 fire('llm-url');placement.applySaved(answer(true));assert.strictEqual(notice.hidden,true,'retry after an edit stays hidden');
 // Corrected to Auto/Yes and saved: server says no.
 placement.applySaved(null,baseline());placement.applySaved(answer(false));assert.strictEqual(notice.hidden,true);
