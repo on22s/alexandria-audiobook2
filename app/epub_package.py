@@ -4,7 +4,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 import re
 import sys
 import unicodedata
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 import xml.etree.ElementTree as ET
 
 # ``alexandria_alignment`` lives at the repository root. Make this module
@@ -37,12 +37,12 @@ _XML_WHITESPACE = re.compile(r'[ \t\n\f\r]+')
 # refused before parsing by the one unusable-codec decision
 # (:func:`alexandria_alignment.is_unusable_epub_codec`), not caught here. All
 # mean the same thing - the declaration cannot be honoured - and every reader
-# here except the read-aloud chapter parser treats such a document as
-# malformed. The multi-byte class is a valid text codec, so
-# :func:`parse_epub_xhtml_chapter` retries exactly that class through the
-# shared chapter decode (#2450). The ValueError is matched by its exact
-# message; ValueError is also the channel for unrelated failures, and an
-# unfixed declaration class must not be mistaken for one.
+# here except the read-aloud chapter parser and the two EPUB 3 navigation
+# readers (#2451) treats such a document as malformed. The multi-byte class
+# is a valid text codec, so :func:`parse_epub_xhtml_chapter` retries exactly
+# that class through the shared chapter decode (#2450). The ValueError is
+# matched by its exact message; ValueError is also the channel for unrelated
+# failures, and an unfixed declaration class must not be mistaken for one.
 _EXPAT_MULTIBYTE_REFUSAL = 'multi-byte encodings are not supported'
 
 # ``xml.parsers.expat`` code 17 is ``XML_ERROR_XML_DECL``: a declaration that is
@@ -156,7 +156,7 @@ def parse_epub_xml(raw, resource=None):
         raise
 
 
-def parse_epub_xhtml_chapter(raw, resource=None):
+def parse_epub_xhtml_chapter(raw, resource=None, *, errors='replace'):
     """Parse bounded XHTML chapter markup under its declared text codec.
 
     Expat streams only ASCII-compatible encodings, so :func:`parse_epub_xml`
@@ -164,8 +164,9 @@ def parse_epub_xhtml_chapter(raw, resource=None):
     ``utf-7`` chapter with the multi-byte refusal, and with the same refusal a
     BOM-carrying UTF-16 chapter whose declaration spells the codec ``utf_16``.
     Text extraction already decodes every chapter with
-    :func:`alexandria_alignment.decode_epub_markup`; this read-aloud-only parser
-    asks that same shared decision and hands Expat UTF-8.
+    :func:`alexandria_alignment.decode_epub_markup`; this parser (read-aloud
+    chapters and, since #2451, EPUB 3 navigation documents) asks that same
+    shared decision and hands Expat UTF-8.
 
     Every earlier refusal keeps its behavior. The first parse is
     :func:`parse_epub_xml` unchanged, so a malformed document, an unusable or
@@ -175,6 +176,11 @@ def parse_epub_xhtml_chapter(raw, resource=None):
     original declaration refusal is re-raised so callers keep their documented
     malformed-input outcome. :func:`split_epub_href`, resource resolution and
     every size bound stay with the caller.
+
+    ``errors`` is passed to that decode. Narrated chapters keep the default
+    replacement behavior; the EPUB 3 navigation reader passes ``'strict'`` so
+    an undecodable byte refuses the document instead of becoming a U+FFFD in
+    a chapter label (#2451).
     """
     try:
         return parse_epub_xml(raw, resource)
@@ -182,7 +188,7 @@ def parse_epub_xhtml_chapter(raw, resource=None):
         if str(error) != _EXPAT_MULTIBYTE_REFUSAL:
             raise
         try:
-            text = decode_epub_markup(raw, resource=resource)
+            text = decode_epub_markup(raw, resource=resource, errors=errors)
             # A decoded lone surrogate is not XML text and cannot be encoded
             # as UTF-8; it is malformed input, not an unhandled UnicodeError.
             markup = encode_epub_markup_as_utf8(text)
@@ -212,6 +218,52 @@ def split_epub_href(href):
     try:
         return urlsplit(href)
     except (TypeError, ValueError):
+        return None
+
+
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+_RAW_URI_FORBIDDEN = frozenset(' "<>\\^`{|}')
+
+
+def check_epub_raw_uri(raw, what):
+    if not isinstance(raw, str):
+        raise ValueError(f"Invalid URI in {what}: {raw!r}")
+    for ch in raw:
+        code = ord(ch)
+        if code < 0x20 or code == 0x7F or ch in _RAW_URI_FORBIDDEN:
+            raise ValueError(f"Invalid URI in {what}: {raw!r}")
+    i = 0
+    while i < len(raw):
+        if raw[i] == "%":
+            if i + 2 >= len(raw) or raw[i + 1] not in _HEX_DIGITS or raw[i + 2] not in _HEX_DIGITS:
+                raise ValueError(f"Invalid percent escape in {what}: {raw!r}")
+            byte = int(raw[i + 1:i + 3], 16)
+            if byte < 0x20 or byte == 0x7F:
+                raise ValueError(f"Invalid URI in {what}: {raw!r}")
+            i += 3
+        else:
+            i += 1
+
+
+def split_epub_navigation_href(href, *, allow_query=False):
+    """Split a local EPUB 3 TOC link and validate its original spelling.
+
+    Text extraction historically ignores a local link's query when looking up
+    its archive member. Retained read-aloud navigation rejects queries.
+    """
+    parsed = split_epub_href(href)
+    if parsed is None or parsed.scheme or parsed.netloc or (parsed.query and not allow_query):
+        return None
+    # Check the original spelling before using any normalized component.
+    check_epub_raw_uri(href, "nav href")
+    return parsed
+
+
+def get_decoded_epub_fragment(raw):
+    """Decode percent-encoded UTF-8. Empty means chapter start, None is unusable."""
+    try:
+        return unquote(raw, errors='strict')
+    except UnicodeDecodeError:
         return None
 
 
