@@ -3393,6 +3393,14 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     '', raw_document=twin, toc_links=[], media_type='text/html')))
             self.assertRegex(str(alignment.get_epub_markup_refusal(
                 payload, 'OEBPS/ch1.xhtml')), r'is not valid ascii')
+            # Round 6: textarea is the other RCDATA element. Its "<!--" is
+            # text, so the "</textarea>" ends it and the rest is narrated.
+            twin = make_epub('', raw_document=(
+                '<?xml version="1.0" encoding="utf-8"?>' + self._narrated_doc(
+                    body='<p>A<textarea><!-- </textarea> 表紙 --></p>')).encode(
+                        'utf-8'), toc_links=[], media_type='text/html')
+            self.assertIn('表紙', extract_epub_text('synthetic.epub',
+                                                  archive_bytes=twin))
             # Round 5: XHTML extraction tokenizes its cut text in the default
             # mode, where textarea is not raw text on such a stdlib, so a
             # textarea whose close hides in a PI narrates nothing there.
