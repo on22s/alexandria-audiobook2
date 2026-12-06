@@ -49,9 +49,13 @@ class GpuOwnerDeathTests(unittest.TestCase):
             worker_code = worker_code.replace("import json,os,pathlib,subprocess,sys,time;", "import json,os,pathlib,signal,subprocess,sys,time; signal.signal(signal.SIGTERM,lambda *_: pathlib.Path(sys.argv[3]+'.parentterm').write_text('term'));")
         env = isolated_env(self.tmp.name, ALLOW_DIRTY_TREE="1", GPU_NOTIFY="0",
                            PATH=str(provider) + os.pathsep + os.environ["PATH"])
+        # Bash cannot trap a signal that was ignored when it started, so a runner
+        # under nohup would hand the wrapper an untrappable SIGHUP (#2669). Start
+        # the wrapper with the default disposition, as a terminal session does.
         owner = subprocess.Popen(["bash", GPU_JOB, "owner-death", sys.executable, "-c", worker_code,
                                   child_code, str(pids_path), str(ready)], env=env,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                                 preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL))
         unrelated = subprocess.Popen([sys.executable, "-c", "import time;time.sleep(30)"])
         pids = []
         try:

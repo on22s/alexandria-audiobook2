@@ -328,11 +328,12 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                 self.assertEqual(first_end, qwen_align.split_sentences(
                     text, accept_ambiguous_starts=True)[0][1])
 
-    def test_company_suffix_before_and_is_never_a_tts_cut(self):
+    def test_company_suffix_before_and_is_never_a_sentence_cut(self):
         # #2546: whether the words after "Co. And" start a new clause or
-        # finish the company name is not decided. The junction is never cut,
-        # for any suffix, for "And", "and" or "&", and after an explicit stop.
-        # A real sentence end there ends its chunk early; that is the cost.
+        # finish the company name is not decided. The junction never ends a
+        # sentence, for any suffix, for "And", "and" or "&", and after an
+        # explicit stop. A real sentence end there ends its chunk early; that
+        # is the cost.
         self.assertEqual(500, MAX_CHUNK_CHARS)
         rights = ("{} Sons supplied copper wire by the crate.",
                   "{} then we left before anyone noticed.")
@@ -340,7 +341,7 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
             for mode in ("stop", "nostop"):
                 prior, source = place_at_tts_cap(left, right, mode)
                 with self.subTest(left=left, right=right, mode=mode):
-                    self.assertNotIn(480, [end for _start, end in qwen_align.split_sentences(
+                    self.assertNotIn(len(prior + left), [end for _start, end in qwen_align.split_sentences(
                         source, accept_ambiguous_starts=True)])
                     if mode == "stop":
                         # The previous sentence end in the window takes the cut.
@@ -354,10 +355,23 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                     self.assertEqual([source[:cut].replace("&", "and"), source[cut:].replace("&", "and")],
                                      chunk_texts(source, 500))
 
+    def test_bounded_word_cut_can_still_land_at_the_company_and_junction(self):
+        # The rule above governs sentence ends only. With no sentence end in
+        # the window and "And" crossing the cap, the last space before the cap
+        # is the junction itself, as on main.
+        text = "we checked the forms, " * 21 + "x" * 14 + " They hired Vale Co. And Sons left."
+        junction = text.index("And")
+        self.assertEqual(497, junction)
+        self.assertIsNone(get_sentence_chunk_cut(text, 500))
+        self.assertEqual([text[:junction], text[junction:]], chunk_texts(text, 500))
+
     def test_neighbours_of_the_company_and_junction_still_cut(self):
         # Paired controls for the rule above, in the same two layouts: another
         # word before "And", another word after the suffix, or a name that
-        # only starts with "And".
+        # only starts with "And". The refusal reads only the word directly
+        # after the suffix, and only "and" or "&" (#2658): a later "and", an
+        # "Or", or an opening quote after an explicit stop still cut. The
+        # stop and the quote both end the name, as after "Ward!".
         for left, right in (
                 ("They hired Vale Ward.", "And then we left before anyone noticed."),
                 ("They hired Vale Ward!", "And then we left before anyone noticed."),
@@ -368,7 +382,11 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                 ("They hired Vale Inc.!", "The door closed before anyone noticed."),
                 ("They hired Vale Ltd.", "Then we left before anyone noticed."),
                 ("They hired Vale Co.!", "Andrea left before anyone noticed."),
-                ("They hired Vale Corp.?", "Anders left before anyone noticed.")):
+                ("They hired Vale Corp.?", "Anders left before anyone noticed."),
+                ("They hired Vale Co.", "Then the clerk and the crew left before dawn."),
+                ("They hired Vale Co.!", "Or else we left before anyone noticed."),
+                ("They hired Vale Co.!", "“And Sons left,” he said before anyone noticed."),
+                ("They hired Vale Ward!", "“And Sons left,” he said before anyone noticed.")):
             for mode in ("stop", "nostop"):
                 prior, source = place_at_tts_cap(left, right, mode)
                 with self.subTest(left=left, right=right, mode=mode):

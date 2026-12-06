@@ -304,30 +304,37 @@ class ResolutionTests(unittest.TestCase):
 
 
 class NicknameEvidenceTests(unittest.TestCase):
-    @given(st.sampled_from(NICKNAME_GROUPS))
-    def test_a_line_naming_both_speakers_is_evidence(self, group):
-        _script, a, b, _c, _d = group
-        line = f"{a} and {b} met."
-        self.assertEqual([line], get_cooccurrence((a, b), line))
+    # These walk every group: a sample of 216 groups missed a change that broke
+    # one script's names (#2671). The full walk takes a few hundredths of a second.
 
-    @given(st.sampled_from(NICKNAME_GROUPS), st.booleans(),
-           st.sampled_from(("{0} met.", "{0} met {0} again.")))
-    def test_a_line_naming_one_speaker_is_not_evidence(self, group, first, template):
+    def test_a_line_naming_both_speakers_is_evidence(self):
+        for group in NICKNAME_GROUPS:
+            _script, a, b, _c, _d = group
+            line = f"{a} and {b} met."
+            with self.subTest(group=group):
+                self.assertEqual([line], get_cooccurrence((a, b), line))
+
+    def test_a_line_naming_one_speaker_is_not_evidence(self):
         # Co-occurrence needs two different speakers; one named twice is still one.
-        _script, a, b, _c, _d = group
-        self.assertEqual([], get_cooccurrence((a, b), template.format(a if first else b)))
+        for group in NICKNAME_GROUPS:
+            _script, a, b, _c, _d = group
+            for speaker in (a, b):
+                for template in ("{0} met.", "{0} met {0} again."):
+                    with self.subTest(group=group, speaker=speaker, template=template):
+                        self.assertEqual([], get_cooccurrence((a, b), template.format(speaker)))
 
-    @given(st.sampled_from(TESTED_NICKNAME_GROUPS))
-    def test_a_line_naming_neither_speaker_is_not_evidence(self, group):
+    def test_a_line_naming_neither_speaker_is_not_evidence(self):
         # OPEN_2666_GROUPS are excluded; OpenBugTests keeps them failing on purpose.
-        _script, a, b, c, d = group
-        self.assertEqual([], get_cooccurrence((a, b), f"{c} and {d} met."))
+        for group in TESTED_NICKNAME_GROUPS:
+            _script, a, b, c, d = group
+            with self.subTest(group=group):
+                self.assertEqual([], get_cooccurrence((a, b), f"{c} and {d} met."))
 
 
 class CompanyJunctionTests(unittest.TestCase):
     @given(st.sampled_from(COMPANY_BASES), st.sampled_from(COMPANY_SUFFIXES),
            st.sampled_from(("And", "and", "&")), st.sampled_from(("stop", "nostop")))
-    def test_a_company_suffix_before_and_is_never_a_tts_cut(self, base, suffix, joiner, mode):
+    def test_a_company_suffix_before_and_is_never_a_sentence_cut(self, base, suffix, joiner, mode):
         # #2546 with names from many scripts in place of "Vale". The junction
         # sits at offset 480 under the default 500-character cap.
         left = f"They hired {base} {suffix}"
@@ -335,7 +342,7 @@ class CompanyJunctionTests(unittest.TestCase):
                                          mode)
         ends = [end for _start, end in qwen_align.split_sentences(
             source, accept_ambiguous_starts=True)]
-        self.assertNotIn(480, ends)
+        self.assertNotIn(len(prior + left), ends)
         # The earlier sentence end takes the cut, or the bounded word cut when
         # the window has none. TTS text reads "&" as "and".
         cut = len(prior) if mode == "stop" else source.rindex(" ", 0, 500) + 1
@@ -389,15 +396,23 @@ class GeneratorTests(unittest.TestCase):
             self.assertEqual(0, self.run_main("--check"))
 
     def test_the_fixture_is_written_with_lf_line_ends_on_every_platform(self):
+        # Write as Windows does: text mode with no newline argument turns "\n"
+        # into "\r\n". .gitattributes keeps the committed fixture LF on checkout.
+        real_write_text = Path.write_text
+
+        def write_text_as_windows(path, data, encoding=None, errors=None, newline=None):
+            data = data.replace("\n", "\r\n" if newline is None else newline or "\n")
+            return real_write_text(path, data, encoding=encoding, errors=errors, newline="")
+
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "faker_names.json"
             with mock.patch.object(self.generator, "build_fixture", return_value=FIXTURE), \
                     mock.patch.object(self.generator, "FIXTURE", target), \
-                    mock.patch.object(Path, "write_text", autospec=True,
-                                      side_effect=Path.write_text) as write_text:
+                    mock.patch.object(Path, "write_text", write_text_as_windows):
                 self.assertEqual(0, self.run_main())
-            self.assertEqual(FIXTURE_PATH.read_bytes(), target.read_bytes())
-        self.assertEqual("\n", write_text.call_args.kwargs.get("newline"))
+            written = target.read_bytes()
+        self.assertNotIn(b"\r", written)
+        self.assertEqual(FIXTURE_PATH.read_bytes(), written)
 
 
 class ProfileTests(unittest.TestCase):
@@ -407,10 +422,7 @@ class ProfileTests(unittest.TestCase):
             "IdentityKeyTests.test_re_encodings_and_case_share_one_key",
             "ResolutionTests.test_every_spelling_of_a_label_resolves_to_it",
             "ResolutionTests.test_find_splits_groups_each_name_with_its_other_spelling",
-            "NicknameEvidenceTests.test_a_line_naming_both_speakers_is_evidence",
-            "NicknameEvidenceTests.test_a_line_naming_one_speaker_is_not_evidence",
-            "NicknameEvidenceTests.test_a_line_naming_neither_speaker_is_not_evidence",
-            "CompanyJunctionTests.test_a_company_suffix_before_and_is_never_a_tts_cut",
+            "CompanyJunctionTests.test_a_company_suffix_before_and_is_never_a_sentence_cut",
             "CompanyJunctionTests.test_a_company_suffix_before_a_sentence_starter_ends_the_sentence",
         }, set(configured))
         for name, active in configured.items():

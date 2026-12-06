@@ -62,6 +62,9 @@ RESULTS_INDEX.md                                text eol=lf
 results_index.csv                               text eol=lf
 LEGACY_ATTRIBUTION_AUDIT_2026-08-05.md            text eol=lf
 ab_test_runtime/evidence/**/fixtures/**/*.json    text eol=lf
+# tools/generate_faker_names.py writes this fixture with LF on every platform,
+# and a test compares its bytes with a fresh write (#2671).
+app/tests/fixtures/faker_names.json               text eol=lf
 
 # The CPU-speaker Windows archive is frozen evidence: verify.py hashes 32 files
 # byte-for-byte against SHA256SUMS.json. With core.autocrlf=true a checkout
