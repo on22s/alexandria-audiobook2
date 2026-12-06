@@ -656,6 +656,89 @@ class ParseGateChunkTests(unittest.TestCase):
             with self.subTest(cleared=where):
                 self.assertEqual(({"speech"}, []), (labels, reasons))
 
+    def test_a_condition_or_hedge_never_forces_speech_in_the_emission_frame(self):
+        # #2625 round 33. The attached-condition test matched the "if" of "as if"
+        # and "even if", a "whether ... or" adjunct and a trailing hedge, dropped
+        # the emission and forced speech. The comma rule saw one comma segment
+        # only. Every such path now abstains in the fresh policy, parser or not:
+        # none of these words denies the emission.
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        leads = (
+            # M1: no comma after the lead word.
+            "As if on cue the brass radio played a warning.",
+            "Almost as if on cue the brass radio played a warning.",
+            "Just then, as if on cue the brass radio played a warning.",
+            "As if on cue the loudspeaker announced a warning.",
+            "The brass radio played a warning as if on cue.",
+            "The brass radio played a warning as if nobody were listening.",
+            "The brass radio played a warning even if nobody listened.",
+            "Even if nobody listened the brass radio played a warning.",
+            "Whether by chance or design the brass radio played a warning.",
+            "The brass radio was still playing as if nothing had happened.",
+            # L1: a trailing hedge, with or without its comma.
+            "The brass radio played a warning, if the log is right.",
+            "The brass radio played a warning if the log is right.",
+            "The brass radio played a warning, unless the log lies.",
+            "The brass radio played a warning, only if the ledger is right.",
+            # A real condition or inversion shares the words. Speech was right here,
+            # and is the cost of the rule.
+            "If the brass radio played a warning, nobody noticed.",
+            "Had the brass radio played a warning, nobody would have noticed.",
+            "The brass radio played a warning only if the gate was open.",
+            # L2: any comma material between the device and its verb.
+            "The brass radio, old, dented and rusty, played a warning.",
+            "The brass radio, as the clerk said, as if in reply, played a warning.",
+            "The brass radio, as the sun appeared, and as the men argued, played a warning.",
+            "The old loudspeaker, rusty, dented, half broken, announced a delay.",
+            # The same rule reaches a device that is not the subject: a lost decision.
+            "Beside the radio, the clerk, tired, played a game.",
+            # Nit N2: the comma rule reads the whole narration, not its opening.
+            "The clerk walked slowly along the quiet corridor past the doors. The brass radio, as if in reply, "
+            "played a warning.")
+        for lead in leads:
+            for missing in (False, True):
+                for where, labels, reasons in self.get_labels(f"{lead} {CARD}", missing=missing):
+                    with self.subTest(lead=lead, where=where, missing=missing):
+                        self.assertEqual(({"speech", "narration"}, [frame]), (labels, reasons))
+        # Nit N1: the bracketed qualifier inside the emission is the second aside.
+        for lead in ("The brass radio (as the clerk claimed) was muted, the old radio (as the crowd protested) "
+                     "played a warning.",
+                     "The old radio (as the crowd protested) played a warning, the brass radio (as the clerk "
+                     "claimed) was muted."):
+            for where, labels, reasons in self.get_labels(f"{lead} {CARD}"):
+                with self.subTest(two_asides=lead, where=where):
+                    self.assertEqual(({"speech", "narration"}, [frame]), (labels, reasons))
+        # Paired controls. A comma twin asserts the emission and records nothing; a
+        # negated emission is denied, not qualified, so speech stays decided.
+        for lead, expected in (("As if on cue, the brass radio played a warning.", ({"speech", "narration"}, [])),
+                               ("The brass radio played a warning, even if nobody listened.",
+                                ({"speech", "narration"}, [])),
+                               ("Whether by chance or design, the brass radio played a warning.",
+                                ({"speech", "narration"}, [])),
+                               ("The brass radio played a warning as though on cue.", ({"speech", "narration"}, [])),
+                               ("The brass radio played a warning, as the sun rose.", ({"speech", "narration"}, [])),
+                               ("No radio played a warning.", ({"speech"}, [])),
+                               ("Neither the clerk nor the radio played a warning.", ({"speech"}, [])),
+                               ("Beside the radio, the clerk waited.", ({"speech"}, []))):
+            for missing in (False, True):
+                for where, labels, reasons in self.get_labels(f"{lead} {CARD}", missing=missing):
+                    with self.subTest(control=lead, where=where, missing=missing):
+                        self.assertEqual(expected, (labels, reasons))
+        # Saved grammars keep forcing speech on the leads they always forced, so archives replay.
+        for lead in ("As if on cue the brass radio played a warning.",
+                     "The brass radio played a warning, if the log is right.",
+                     "If the brass radio played a warning, nobody noticed.",
+                     "The brass radio, old, dented and rusty, played a warning."):
+            source = f"{lead} {CARD} {QUOTE} {HEARD}"
+            narrated = [{"type": "NARRATOR", "text": source}]
+            for policy in (pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES, pq.MATRIX_REPORT_AUTO_QUOTE_ROLES,
+                           pq.TIMED_QUALIFIER_AUTO_QUOTE_ROLES):
+                saved = list(worker.iter_chunk_quote_analyses([source], auto_quote_roles=policy))[0]
+                params = LLMGenParams(segmentation="auto", auto_quote_roles=policy)
+                with self.subTest(saved=lead, policy=policy):
+                    self.assertNotIn("auto_quote_abstentions", saved)
+                    self.assertFalse(worker.validate_segment_for_params(source, narrated, params, saved)["passed"])
+
 
 class ParseGatePolicyTests(unittest.TestCase):
     def test_the_requirements_pin_the_parser_the_policy_records(self):

@@ -4711,9 +4711,9 @@ def _blank_auto_spans(text, spans):
 # Masked asides leave whitespace between the words of a host predicate.
 _AUTO_HOST_EMISSION = re.compile(_AUTO_COMPETING_UTTERANCE.pattern.replace(" ", r"\s+"), re.I)
 _AUTO_HOST_SILENCE = re.compile(_AUTO_SILENT_SOURCE.pattern.replace(" ", r"\s+"), re.I)
-# A comma aside between a device and its emission verb.
+# Comma-delimited material, of any length, between a device and its emission verb.
 _AUTO_COMMA_INTERRUPTED_EMISSION = re.compile(
-    _AUTO_COMPETING_UTTERANCE.pattern.replace(r")\s+", r"),[^,.;:!?]*,\s+", 1), re.I)
+    _AUTO_COMPETING_UTTERANCE.pattern.replace(r")\s+", r"),(?:[^,.;:!?]*,)+\s+", 1), re.I)
 _AUTO_DEVICE_ABSENCE_TAIL = re.compile(r"\s+(?:was|is)\s+audible\b", re.I)
 
 
@@ -4789,10 +4789,15 @@ def _is_auto_unasserted_emission(clause, event, *, source, qualifier_policy):
     # (including one introduced directly after a comma) governs this event.
     tail = _AUTO_DATE_COMPLEMENT.split(clause[event.end():], 1)[0]
     continuation, comma, following = tail.partition(",")
-    return bool(_AUTO_NEGATIVE_DEVICE.search(before)
-                or _AUTO_DEVICE_CONDITION.search(before) or (comma and re.match(r"\s*had\s+", before, re.I))
-                or re.search(r"\b(?:if|unless)\b", continuation, re.I)
-                or re.match(r"\s*(?:only\s+)?(?:if|unless)\b", following, re.I))
+    conditional = bool(_AUTO_DEVICE_CONDITION.search(before) or (comma and re.match(r"\s*had\s+", before, re.I))
+                       or re.search(r"\b(?:if|unless)\b", continuation, re.I)
+                       or re.match(r"\s*(?:only\s+)?(?:if|unless)\b", following, re.I))
+    if conditional and qualifier_policy is True:
+        # "as if on cue", "even if nobody listened", ", if the log is right" and
+        # a real condition share these words. None denies the emission, so the
+        # fresh policy never lets one force speech (#2625 round 33).
+        raise AutoQuoteRoleAbstention(EMISSION_FRAME_QUALIFIER)
+    return bool(_AUTO_NEGATIVE_DEVICE.search(before) or conditional)
 
 
 _AUTO_QUALIFIER_OPENER = re.compile(

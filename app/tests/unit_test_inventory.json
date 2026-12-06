@@ -12894,7 +12894,8 @@
     , "tests.test_quote_gate_telemetry.QuoteGateTelemetryTest.test_the_report_always_carries_the_field"
   ]
   , "test_quote_role_parse_gate": [
-    "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_a_qualifier_never_forces_speech_in_the_emission_frame"
+    "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_a_condition_or_hedge_never_forces_speech_in_the_emission_frame"
+    , "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_a_qualifier_never_forces_speech_in_the_emission_frame"
     , "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_an_abstention_leaves_the_quote_to_pass_2_and_is_recorded"
     , "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_an_agreed_clause_keeps_the_rules_decision"
     , "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_naming_participle_subject_abstains_in_both_quote_styles_and_across_a_seam"

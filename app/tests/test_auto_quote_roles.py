@@ -429,7 +429,6 @@ class AutoQuoteRoleTests(unittest.TestCase):
         unlisted = ("By noon (the brass radio repeated a warning today), no radio was audible. ",
                     "Neither radio (both were offline) played a warning. ",
                     "Neither the bell nor the brass radio (both were offline) played a warning. ",
-                    "Had the brass radio (which was tested) played a warning, the crew would have heard. ",
                     radio + "During the rehearsal that the harbor keeper planned earlier, no radio was audible today,"
                     " then the keeper nodded. ",
                     radio + "The brass radio was turned (as nobody watched) off before the reading. ",
@@ -448,7 +447,11 @@ class AutoQuoteRoleTests(unittest.TestCase):
                           "As reported yesterday, the brass radio played a warning. ",
                           "As rumored weeks ago, the brass radio played a warning. ",
                           "The brass radio was [as reported yesterday] still playing a warning today. ",
-                          "The brass radio was [as rumored weeks ago] still playing a warning today. ")
+                          "The brass radio was [as rumored weeks ago] still playing a warning today. ",
+                          # A condition on the emission itself is no exception: "if" and "had" do
+                          # not deny it, so these lose a speech decision to Pass 2 (#2625 round 33).
+                          "Had the brass radio (which was tested) played a warning, the crew would have heard. ",
+                          "If the brass radio [which was offline] played a warning, the trial would fail. ")
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,
                      worker.REPORT_SUBJECT_QUOTE_CUT_PLAN, worker.REPORT_SUBJECT_NATIVE_QUOTE_PLAN,
                      worker.MATRIX_REPORT_QUOTE_CUT_PLAN, worker.MATRIX_REPORT_NATIVE_QUOTE_PLAN,
