@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import qwen_align
-from project import (MIN_SENTENCE_CHUNK_CHARS, SENTENCE_CUT_LOOKAHEAD,
+from project import (MAX_CHUNK_CHARS, MIN_SENTENCE_CHUNK_CHARS, SENTENCE_CUT_LOOKAHEAD,
                      get_legacy_chunk_cut, get_sentence_chunk_cut, group_into_chunks)
 
 
@@ -16,6 +16,33 @@ def chunk_texts(text, max_chars, **kwargs):
 
 LONG_SENTENCE = ("The long road went on past the hills and the river " * 25
                  + "at last.")
+
+
+def junction_rows(rights):
+    """Every company suffix before every "And" form, plain and after a stop."""
+    for suffix in ("Co.", "Inc.", "Ltd.", "Corp.", "co.", "CORP."):
+        for stop, opening in (("", ""), ("!", ""), ("?", ""), ("?!", ""),
+                              ("”", "“"), ("?”", "“")):
+            for joiner in ("And", "and", "&", "AND"):
+                for right in rights:
+                    yield f"They hired {opening}Vale {suffix}{stop}", right.format(joiner)
+
+
+def place_at_tts_cap(left, right, mode):
+    """Return (prior, source) where ``left`` ends at 480 under the 500 cap.
+
+    ``stop`` puts an earlier sentence end at ``len(prior)``; ``nostop`` leaves
+    no sentence end before ``left``.
+    """
+    if mode == "stop":
+        prior = "We checked the forms. " * 18
+        prior += "3" * (480 - len(prior + left + " ") - 2) + ". "
+    else:
+        size = 477 - len(left)
+        prior = ("Then we counted, " + "we checked the forms, " * 30)[:size].rstrip(", ")
+        prior += "y" * (size - len(prior)) + "; "
+    assert len(prior + left + " ") == 480
+    return prior, prior + left + " " + right + " The auditors met the following morning."
 
 
 class SentenceChunkBoundaryTests(unittest.TestCase):
@@ -266,6 +293,212 @@ class SentenceChunkBoundaryTests(unittest.TestCase):
                     self.assertEqual(expected, chunk_texts(
                         text, limit, terminal_abbreviations=False))
                     self.assertNotEqual(expected, chunk_texts(text, limit))
+
+    def test_company_suffix_before_and_keeps_the_company_name_together(self):
+        # #2546: "And" opens sentences, but after a company suffix it usually
+        # continues the name. Main cut after "Vale Co." although the budget
+        # had room for "Vale Co. And Sons".
+        for suffix in ("Co.", "Inc.", "Ltd.", "Corp."):
+            text = f"They hired Vale {suffix} And Sons for a job. Then the door closed."
+            name_end = text.index(" job.") + len(" job.")
+            limit = name_end - 4
+            with self.subTest(suffix=suffix):
+                self.assertEqual([(0, name_end), (name_end, len(text))],
+                                 qwen_align.split_sentences(
+                                     text, accept_ambiguous_starts=True))
+                self.assertIsNone(get_sentence_chunk_cut(text, limit))
+                self.assertEqual([text[:limit], text[limit:]],
+                                 chunk_texts(text, limit))
+        self.assertEqual(["They hired Vale Co. And Sons for a ",
+                          "job. Then the door closed."], chunk_texts(
+            "They hired Vale Co. And Sons for a job. Then the door closed.", 35))
+        # A real sentence after the suffix still ends it at the same budget.
+        self.assertEqual(20, get_sentence_chunk_cut(
+            "They hired Vale Co. The door closed.", 35))
+        self.assertEqual(["They hired Vale Co. ", "The door closed."], chunk_texts(
+            "They hired Vale Co. The door closed.", 35))
+        # A clause after "Co. And" is not split off either (see below).
+        for clause in ("And then the door closed.", "And we left immediately."):
+            self.assertIsNone(get_sentence_chunk_cut("They hired Vale Co. " + clause, 30))
+        self.assertIsNone(get_sentence_chunk_cut("They hired Vale Co. And Partners today.", 31))
+        # The other ambiguous and terminal abbreviations keep "And".
+        for text, first_end in (("He said no. And then left.", 11),
+                                ("She left at 5 p.m. And then rain.", 18)):
+            with self.subTest(text=text):
+                self.assertEqual(first_end, qwen_align.split_sentences(
+                    text, accept_ambiguous_starts=True)[0][1])
+
+    def test_company_suffix_before_and_is_never_a_tts_cut(self):
+        # #2546: whether the words after "Co. And" start a new clause or
+        # finish the company name is not decided. The junction is never cut,
+        # for any suffix, for "And", "and" or "&", and after an explicit stop.
+        # A real sentence end there ends its chunk early; that is the cost.
+        self.assertEqual(500, MAX_CHUNK_CHARS)
+        rights = ("{} Sons supplied copper wire by the crate.",
+                  "{} then we left before anyone noticed.")
+        for left, right in junction_rows(rights):
+            for mode in ("stop", "nostop"):
+                prior, source = place_at_tts_cap(left, right, mode)
+                with self.subTest(left=left, right=right, mode=mode):
+                    self.assertNotIn(480, [end for _start, end in qwen_align.split_sentences(
+                        source, accept_ambiguous_starts=True)])
+                    if mode == "stop":
+                        # The previous sentence end in the window takes the cut.
+                        self.assertEqual(len(prior), get_sentence_chunk_cut(source, 500))
+                        cut = len(prior)
+                    else:
+                        # No sentence end in the window: the bounded word cut.
+                        self.assertIsNone(get_sentence_chunk_cut(source, 500))
+                        cut = source.rindex(" ", 0, 500) + 1
+                    # TTS text reads "&" as "and"; the cut is on the source.
+                    self.assertEqual([source[:cut].replace("&", "and"), source[cut:].replace("&", "and")],
+                                     chunk_texts(source, 500))
+
+    def test_neighbours_of_the_company_and_junction_still_cut(self):
+        # Paired controls for the rule above, in the same two layouts: another
+        # word before "And", another word after the suffix, or a name that
+        # only starts with "And".
+        for left, right in (
+                ("They hired Vale Ward.", "And then we left before anyone noticed."),
+                ("They hired Vale Ward!", "And then we left before anyone noticed."),
+                ("They hired the Co-op.", "And then we left before anyone noticed."),
+                ("She left at 5 p.m.", "And then we left before anyone noticed."),
+                ("He said no.", "And then we left before anyone noticed."),
+                ("They hired Vale Co.", "The door closed before anyone noticed."),
+                ("They hired Vale Inc.!", "The door closed before anyone noticed."),
+                ("They hired Vale Ltd.", "Then we left before anyone noticed."),
+                ("They hired Vale Co.!", "Andrea left before anyone noticed."),
+                ("They hired Vale Corp.?", "Anders left before anyone noticed.")):
+            for mode in ("stop", "nostop"):
+                prior, source = place_at_tts_cap(left, right, mode)
+                with self.subTest(left=left, right=right, mode=mode):
+                    self.assertEqual(480, get_sentence_chunk_cut(source, 500))
+                    self.assertEqual([source[:480], source[480:]], chunk_texts(source, 500))
+
+    def test_company_suffix_after_an_opening_mark_is_not_promoted(self):
+        # #2546: an opening quote or bracket is not the name a suffix follows.
+        for text in ("“Co. The door closed.”", "(Co. The door closed.)",
+                     "‘Inc. The door closed.’", '"Ltd. The door closed."',
+                     "'Corp. The door closed.'", "[Co. The door closed.]",
+                     "«Co. The door closed.»", "“ Co. The door closed.”",
+                     "He said “Co. The door closed.”",
+                     "She wrote (Inc. The door closed.)"):
+            with self.subTest(text=text):
+                self.assertEqual([(0, len(text))], qwen_align.split_sentences(
+                    text, accept_ambiguous_starts=True))
+        # Paired controls: a name inside the mark, or punctuation that is not
+        # an opening mark, still lets the suffix end its sentence.
+        for text, first_end in (("“Vale Co. The door closed.”", 9),
+                                ("(Vale Co. The door closed.)", 9),
+                                ("Acme, Inc. The door closed.", 10),
+                                ("Vale & Co. The door closed.", 10),
+                                ("Vale Co. Ltd. The door closed.", 13)):
+            with self.subTest(text=text):
+                self.assertEqual(first_end, qwen_align.split_sentences(
+                    text, accept_ambiguous_starts=True)[0][1])
+
+    def test_explicit_stop_after_company_abbreviation_at_the_default_tts_budget(self):
+        for label, stop, following in (
+                ("At daybreak, they hired Vale Co.", "!", "The clerk stocked the other brands."),
+                ("At daybreak, they hired Vale Co.", "?", "May refused to answer the question."),
+                ("【Co.", "?", "The clerk rejected that abbreviation.】"),
+                ('"Ltd.', '?!"', "Nobody recognized the abbreviation on the label."),
+                ("(Inc.", "!)", "someone had corrected the spelling in the ledger.")):
+            left = "clerk " * 77 + label + stop + " "
+            text = left + following + " The council reconvened the following morning."
+            with self.subTest(label=label, stop=stop):
+                self.assertEqual(len(left), get_sentence_chunk_cut(text, 500))
+                self.assertEqual([left, text[len(left):]], chunk_texts(text, 500))
+
+    def test_closed_company_label_and_terminal_question_at_the_default_tts_budget(self):
+        for opening, closing, stop in (("“", "”", "?"), ("(", ")", "?"), ("「", "」", "！？")):
+            left = "count " * 75 + f"They printed {opening}Co.{stop}{closing} "
+            for following, terminal in (
+                    ("labels for the items in the archive.", False),
+                    ("labels had already arrived from the archive.", True),
+                    ("The labels had already arrived from the archive.", True)):
+                text = left + following + " The council reconvened the following morning."
+                with self.subTest(opening=opening, following=following):
+                    cut = len(left) if terminal else text.rindex(" ", 0, 500) + 1
+                    self.assertEqual(len(left) if terminal else None, get_sentence_chunk_cut(text, 500))
+                    self.assertEqual([text[:cut], text[cut:]], chunk_texts(text, 500))
+
+        # Here the material before the label ends in a determiner. The
+        # predicate after the label belongs to the surrounding sentence.
+        left = "count " * 75 + "They said the “Vale Co.?” "
+        text = left + "labels had already arrived before noon. The council reconvened."
+        cut = text.rindex(" ", 0, 500) + 1
+        self.assertIsNone(get_sentence_chunk_cut(text, 500))
+        self.assertEqual([text[:cut], text[cut:]], chunk_texts(text, 500))
+
+    def test_open_bracket_and_enclosed_name_at_the_default_tts_budget(self):
+        prefix = "clerk " * 75
+        for opening, closing in (("[", "]"), ("【", "】"), ("《", "》"), ("〔", "〕")):
+            for name in ("", "Vale "):
+                left = prefix + opening + name + "Co. "
+                text = left + "The clerk entered every parcel into the ledger before noon." + closing
+                with self.subTest(opening=opening, name=name):
+                    cut = len(left) if name else text.rindex(" ", 0, 500) + 1
+                    self.assertEqual(len(left) if name else None,
+                                     get_sentence_chunk_cut(text, 500))
+                    self.assertEqual([text[:cut], text[cut:]], chunk_texts(text, 500))
+
+    def test_quoted_company_suffix_at_a_chunk_start_is_not_a_tiny_chunk(self):
+        # #2546: main sent "“Co. " to TTS as a chunk of its own. The quoted
+        # and bracketed forms now take the same bounded cut as the bare one.
+        bare = "Co. The door closed behind the old clerk. Then rain fell."
+        self.assertEqual(["Co. The door closed behind the old ",
+                          "clerk. Then rain fell."], chunk_texts(bare, 39))
+        for opening, closing in (("“", "”"), ("(", ")")):
+            text = (f"{opening}Co. The door closed behind the old clerk."
+                    f"{closing} Then rain fell.")
+            with self.subTest(opening=opening):
+                self.assertEqual([f"{opening}Co. The door closed behind the old ",
+                                  f"clerk.{closing} Then rain fell."],
+                                 chunk_texts(text, 40))
+                for limit in range(8, len(text) + 1):
+                    # The sentence cut never lands after the bare suffix.
+                    self.assertNotEqual(5, get_sentence_chunk_cut(text, limit))
+                    pieces = chunk_texts(text, limit)
+                    self.assertLessEqual(max(map(len, pieces)), limit)
+                    self.assertEqual(text.split(), " ".join(pieces).split())
+
+    def test_pre_2546_profile_reproduces_the_2543_company_cuts(self):
+        # Pieces saved by main before #2546 (68bd895). The historical profile
+        # reproduces them exactly; current grouping does not.
+        cases = {
+            ("They hired Vale Co. And Sons for a job. Then the door closed.", 35):
+                ["They hired Vale Co. ", "And Sons for a job. ",
+                 "Then the door closed."],
+            ("“Co. The door closed behind the old clerk.” Then rain fell.", 40):
+                ["“Co. ", "The door closed behind the old clerk.” ",
+                 "Then rain fell."],
+            ("(Co. The door closed behind the old clerk.) Then rain fell.", 40):
+                ["(Co. ", "The door closed behind the old clerk.) ",
+                 "Then rain fell."],
+        }
+        legacy = qwen_align.TTS_UNGUARDED_COMPANY_SUFFIXES
+        for (text, limit), expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(expected, chunk_texts(
+                    text, limit, terminal_abbreviations=legacy))
+                self.assertNotEqual(expected, chunk_texts(text, limit))
+        # Controls the #2546 guards do not touch are identical in both.
+        for text, limit in (("They hired Vale Co. The door closed.", 35),
+                            ("“Vale Co. The door closed behind the clerk.” Then rain.", 40),
+                            ("She left at 5 p.m. The door closed.", 18)):
+            with self.subTest(text=text):
+                self.assertEqual(chunk_texts(text, limit), chunk_texts(
+                    text, limit, terminal_abbreviations=legacy))
+
+    def test_terminal_abbreviation_policy_rejects_unknown_values(self):
+        for value in ("unguarded", "", None, 1, 0):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    qwen_align.split_sentences(
+                        "They hired Vale Co. The door closed.",
+                        accept_ambiguous_starts=True,
+                        accept_terminal_abbreviations=value)
 
     def test_boundary_scan_is_bounded_per_piece_not_the_whole_suffix(self):
         lengths = []
