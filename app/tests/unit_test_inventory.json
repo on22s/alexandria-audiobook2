@@ -12856,12 +12856,12 @@
     , "tests.test_quote_gate_telemetry.QuoteGateTelemetryTest.test_the_report_always_carries_the_field"
   ]
   , "test_quote_role_parse_gate": [
-    "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_an_abstention_leaves_the_quote_to_pass_2_and_is_recorded"
+    "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_a_qualifier_never_forces_speech_in_the_emission_frame"
+    , "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_an_abstention_leaves_the_quote_to_pass_2_and_is_recorded"
     , "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_an_agreed_clause_keeps_the_rules_decision"
     , "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_naming_participle_subject_abstains_in_both_quote_styles_and_across_a_seam"
     , "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_round_30_subjects_and_unlisted_verbs_leave_both_labels_open"
     , "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_round_31_leads_leave_both_labels_open"
-    , "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_the_emission_frame_keeps_the_shorter_report_list"
     , "tests.test_quote_role_parse_gate.ParseGateChunkTests.test_the_job_log_and_manifest_name_each_abstention"
     , "tests.test_quote_role_parse_gate.ParseGateClauseTests.test_a_decision_without_a_rules_verb_is_never_agreement"
     , "tests.test_quote_role_parse_gate.ParseGateClauseTests.test_a_lead_that_can_name_the_source_does_not_decide_alone"

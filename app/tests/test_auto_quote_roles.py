@@ -436,6 +436,19 @@ class AutoQuoteRoleTests(unittest.TestCase):
                     radio + "The brass radio was turned (as the dispute ended) off before the reading. ",
                     # A bracketed aside with no verb the rules name is never an agreement (#2625 round 31).
                     radio + "As the clerk guessed [the answer] a moment earlier, the brass radio was turned off. ")
+        # A qualifier that would mark the device's own emission unasserted never
+        # forces speech in the fresh policy: Pass 2 decides (#2625 round 32).
+        emission_frame = ("The brass radio was (as the clerk guessed) still playing a warning today. ",
+                          "The brass radio was (as the clerk disputed) still playing a warning today. ",
+                          "The brass radio was (as the clerk guessed just then) still playing a warning today. ",
+                          "As the clerk guessed a minute earlier, the brass radio played a warning. ",
+                          "As the very widely disputed account suggested just then, the brass radio played a warning. ",
+                          "As the archivist we suspected of fraud suggested just then, the brass radio played a warning. ",
+                          "As the much disputed report on the desk suggested just then, the brass radio played a warning. ",
+                          "As reported yesterday, the brass radio played a warning. ",
+                          "As rumored weeks ago, the brass radio played a warning. ",
+                          "The brass radio was [as reported yesterday] still playing a warning today. ",
+                          "The brass radio was [as rumored weeks ago] still playing a warning today. ")
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,
                      worker.REPORT_SUBJECT_QUOTE_CUT_PLAN, worker.REPORT_SUBJECT_NATIVE_QUOTE_PLAN,
                      worker.MATRIX_REPORT_QUOTE_CUT_PLAN, worker.MATRIX_REPORT_NATIVE_QUOTE_PLAN,
@@ -641,7 +654,8 @@ class AutoQuoteRoleTests(unittest.TestCase):
                     ))
             for lead, expected in expected_cases:
                 left = policy is True and lead[:-len(card)] in unlisted
-                if left:
+                framed = policy is True and lead[:-len(card)] in emission_frame
+                if left or framed:
                     expected = both
                 # One chunk, then the same text across a cut before the quotation.
                 for chunks, index in (([f"{lead} {quoted} {heard}"], 0), ([lead, f"{quoted} {heard}"], 1)):
@@ -649,9 +663,9 @@ class AutoQuoteRoleTests(unittest.TestCase):
                     source = chunks[index]
                     voiced = ([narrator(lead)] if index == 0 else []) + [spoken(body), narrator(heard)]
                     with self.subTest(plan=plan, lead=lead[:70], length=len(lead) + 1, chunks=len(chunks)):
-                        if left:
-                            self.assertIn("no_rules_verb", [item["reason"] for item in
-                                                            analysis.get("auto_quote_abstentions", ())])
+                        if left or framed:
+                            self.assertIn("no_rules_verb" if left else "emission_frame_qualifier",
+                                          [item["reason"] for item in analysis.get("auto_quote_abstentions", ())])
                         self.assertEqual("SPOKEN" in expected, worker.validate_segment_for_params(
                             source, voiced, params, analysis)["passed"])
                         self.assertEqual("NARRATOR" in expected, worker.validate_segment_for_params(

@@ -4711,6 +4711,9 @@ def _blank_auto_spans(text, spans):
 # Masked asides leave whitespace between the words of a host predicate.
 _AUTO_HOST_EMISSION = re.compile(_AUTO_COMPETING_UTTERANCE.pattern.replace(" ", r"\s+"), re.I)
 _AUTO_HOST_SILENCE = re.compile(_AUTO_SILENT_SOURCE.pattern.replace(" ", r"\s+"), re.I)
+# A comma aside between a device and its emission verb.
+_AUTO_COMMA_INTERRUPTED_EMISSION = re.compile(
+    _AUTO_COMPETING_UTTERANCE.pattern.replace(r")\s+", r"),[^,.;:!?]*,\s+", 1), re.I)
 _AUTO_DEVICE_ABSENCE_TAIL = re.compile(r"\s+(?:was|is)\s+audible\b", re.I)
 
 
@@ -4760,10 +4763,8 @@ def _get_auto_fronted_report_span(clause, predicate_start):
         return None
     start = clause.rfind(",", 0, comma) + 1
     opener = clause[start:comma].strip()
-    # Deliberately the shorter list in every policy (#2625). Here a qualifier
-    # marks the device's own emission unasserted and so forces speech, and
-    # the fresh list's public verbs include intransitives whose temporal
-    # reading ("as the crowd protested, the radio played") asserts it.
+    # The shorter list in every policy, so saved grammars replay unchanged.
+    # The fresh policy never lets this span force speech (#2625 round 32).
     if re.match(r"as\s+", opener, re.I) and _AUTO_QUALIFIER_VERB.search(opener):
         return start, comma
     return None
@@ -4773,6 +4774,8 @@ def _is_auto_unasserted_emission(clause, event, *, source, qualifier_policy):
     if qualifier_policy in _AUTO_TIMED_QUALIFIER_POLICIES:
         front = _get_auto_fronted_report_span(clause, event.start())
         if front and _is_auto_predicate_qualifier(source[front[0]:front[1]], qualifier_policy=qualifier_policy):
+            if qualifier_policy is True:
+                raise AutoQuoteRoleAbstention(EMISSION_FRAME_QUALIFIER)
             return True
     # A fronted adjunct can itself name a real event ("if during the trial
     # which the radio announced, ..."). The condition governs its main predicate.
@@ -4803,9 +4806,10 @@ _AUTO_QUALIFIER_EQUATIVE_AS = re.compile(
     r"as\s+(?!far\s+as\b|the\b|an?\b|this\b|that\b|these\b|those\b|"
     r"my\b|your\b|his\b|her\b|its\b|our\b|their\b|"
     r"was\b|were\b|is\b|are\b|had\b|has\b|have\b)[\w'-]+\s+as\b", re.I)
-# "as Tom as well as Harrow believed": the second "as" opens the coordinator
-# "as well as", so "Tom" is the first conjunct of a subject, not an equative head.
-_AUTO_QUALIFIER_AS_COORDINATOR = re.compile(r"\s+(?:well|much)\s+as\b", re.I)
+# "as Tom as well as Harrow believed", "as Tom as well believed": the second
+# "as" opens "as well" or "as much" rather than the standard of a comparison,
+# so "Tom" is (part of) a subject, not an equative head.
+_AUTO_QUALIFIER_AS_COORDINATOR = re.compile(r"\s+(?:well|much)\b", re.I)
 _AUTO_QUALIFIER_STRANDED_PREP = re.compile(r"\s+(?:at|to|of|on|upon|about|for|against|with|over|by)\b", re.I)
 # "as for", "as to" and "as against" set a topic or a contrast. The source
 # group can name where the host claim came from, as "according to" does
@@ -5047,6 +5051,13 @@ class AutoQuoteRoleAbstention(Exception):
         self.reason = reason
 
 
+# Recorded when a qualifier, aside or fronted clause would mark a device's own
+# emission unasserted. The fresh policy never lets that force speech: a
+# temporal or manner reading ("as the sun appeared", "as if in reply")
+# asserts the emission, and neither the rules nor the parse can tell (#2625).
+EMISSION_FRAME_QUALIFIER = "emission_frame_qualifier"
+
+
 def _is_auto_predicate_qualifier(inner, *, qualifier_policy=False):
     """Whether this aside qualifies the host claim rather than describing its subject.
 
@@ -5263,6 +5274,9 @@ def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, jo
                 qualifiers = [start for start, stop in children
                               if _is_auto_predicate_qualifier(prior[offset + start + 1:offset + stop - 1],
                                                               qualifier_policy=qualifier_policy)]
+                if qualifier_policy is True and any(match.start() < start < end for end, kind, match in events
+                                                    if kind == "emission" for start in qualifiers):
+                    raise AutoQuoteRoleAbstention(EMISSION_FRAME_QUALIFIER)
                 events = [(end, kind, match) for end, kind, match in events
                           if not any(match.start() < start < end for start in qualifiers)
                           and not (kind == "emission" and _is_auto_unasserted_emission(
@@ -5306,6 +5320,10 @@ def _has_competing_auto_utterance(prior, confirmation, *, bind_events=True, bind
     ``aside_spans`` (the current policy) evaluates each complete aside in its
     own span; ``main_clause`` (main_clause_v1) deleted asides instead.
     """
+    if qualifier_policy is True and _AUTO_COMMA_INTERRUPTED_EMISSION.search(prior):
+        # "The radio, as the sun rose, played": the aside hides the emission
+        # from the patterns below, which would force speech (#2625 round 32).
+        raise AutoQuoteRoleAbstention(EMISSION_FRAME_QUALIFIER)
     heard = _AUTO_SOURCE_PLACE.search(confirmation)
     active = set()
     # Keep a timing subordinator on its own clause so a report inside
