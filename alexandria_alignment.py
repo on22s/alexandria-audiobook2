@@ -905,6 +905,7 @@ def _is_xml_character(character):
 # tell it from a literal U+FFFD and see where it sits (#2449). U+FDD0 is a
 # noncharacter; a member that holds it literally is decided as narrated.
 _DECODE_DAMAGE_MARK = '\ufdd0'
+_DECODE_DAMAGE_MARK_UTF8 = _DECODE_DAMAGE_MARK.encode('utf-8')
 _DECODE_DAMAGE_ERRORS = 'alexandria-epub-decode-damage'
 
 
@@ -1205,6 +1206,10 @@ def _is_decode_damage_narrated_by_load_epub(markup, data):
         return False
     chapter = epub.EpubHtml(content=data)
     chapter.book = epub.EpubBook()
+    content = chapter.get_content()
+    if _DECODE_DAMAGE_MARK_UTF8 not in content and b'&#' not in content:
+        # html.parser makes the mark only from itself or a numeric reference.
+        return False
     return _DECODE_DAMAGE_MARK in _get_epub_item_text(chapter)
 
 
