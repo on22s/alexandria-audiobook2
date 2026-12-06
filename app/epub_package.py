@@ -370,6 +370,16 @@ def is_ncx_document(media_type):
     return get_normalized_media_type(media_type) == NCX_MEDIA_TYPE
 
 
+def split_xml_tokens(value):
+    """Return the tokens of an XML token-list attribute such as ``properties``.
+
+    Tokens are separated by XML whitespace (:data:`_XML_WHITESPACE`), never by
+    NBSP or other Unicode spaces. One rule for the manifest ``properties`` and
+    the nav ``epub:type`` lists (Rule 15).
+    """
+    return _XML_WHITESPACE.split(value or '')
+
+
 def is_navigation_document(properties):
     """Return whether a manifest ``properties`` value names the EPUB nav doc.
 
@@ -381,7 +391,7 @@ def is_navigation_document(properties):
     1.0 attribute value. Non-XML spaces such as NBSP do not separate tokens.
     One rule for extraction and read-aloud (Rule 15).
     """
-    return 'nav' in _XML_WHITESPACE.split(properties or '')
+    return 'nav' in split_xml_tokens(properties)
 
 
 def is_linear_spine_item(itemref):
