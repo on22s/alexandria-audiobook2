@@ -754,7 +754,7 @@ def _get_embedded_nul_refusal(resource=None):
 
 
 def _get_truncated_utf16_refusal(resource=None):
-    """Return the named refusal for a whole BOM-less UTF-16 member cut short.
+    """Return the named refusal for a whole UTF-16 member cut short.
 
     :func:`_decode_utf16_text` tolerates a partial trailing code unit because
     the streaming SVG probe hands the decision a fixed-size slice. A whole
@@ -762,13 +762,32 @@ def _get_truncated_utf16_refusal(resource=None):
     lone surrogate) is genuinely malformed, not sliced, so it is named instead
     of silently losing its last byte (review 6 NIT-2). ``origin/main``
     narrated NULs from such a chapter at extraction and refused the read-along
-    as malformed, so no clean reading is lost.
+    as malformed, so no clean reading is lost. The strict retained-export
+    decode gives a BOM-first or signature-first member the same name
+    (:func:`_is_truncated_utf16`, #2471).
     """
     message = ('EPUB resource is truncated UTF-16: its final character is '
                'incomplete')
     if resource:
         return EpubMarkupRefusal(f'{message}: {resource!r}')
     return EpubMarkupRefusal(f'{message}.')
+
+
+def _is_truncated_utf16(raw, encoding):
+    """Return whether a whole UTF-16 member decodes only once its tail is cut.
+
+    The strict retained-export decode of a member read as UTF-16 by its BOM or
+    ``<\\0``/``\\0<`` signature fails on an odd final byte or a trailing lone
+    surrogate. That is the same incomplete final character the BOM-less branch
+    refuses as truncated UTF-16, so it gets the same name instead of being
+    copied raw and refused later for the NULs of a UTF-8 reading (#2471). A
+    malformed code unit before the end is not truncation and stays a codec
+    error. The tolerant decode used by extraction is unchanged.
+    """
+    if codecs.lookup(encoding).name not in ('utf-16', 'utf-16-le', 'utf-16-be'):
+        return False
+    decoded = _decode_utf16_text(raw, encoding)
+    return decoded is not None and decoded[1] > 0
 
 
 def _get_control_character_refusal(codepoint, resource=None):
@@ -900,8 +919,10 @@ def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
     if declared_usable:
         try:
             return raw.decode(encoding, errors=errors), True, False
-        except UnicodeDecodeError:
+        except UnicodeDecodeError as error:
             if errors == 'strict':
+                if _is_truncated_utf16(raw, encoding):
+                    raise _get_truncated_utf16_refusal(resource) from error
                 raise
         except (LookupError, ValueError, UnicodeError):
             pass

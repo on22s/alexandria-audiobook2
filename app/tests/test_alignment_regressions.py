@@ -1,3 +1,4 @@
+import codecs
 import importlib.util
 import io
 import json
@@ -590,6 +591,45 @@ class AlignmentCliRegressionTests(unittest.TestCase):
                                  loaded.count('Story begins.'))
                 self.assertEqual(extracted.count('Story ends.'),
                                  loaded.count('Story ends.'))
+
+    def test_epub_loader_reads_the_spine_past_a_non_utf8_navigation_document(self):
+        # #2471: ebooklib parses the nav document from its raw bytes, so a
+        # UTF-16 or UTF-32 nav, or a truncated one, matched no toc XPath and
+        # read_epub raised IndexError before load_epub reached the spine
+        # (6f9121beb). The tolerant reader from #2371 covers these encodings
+        # too; load_epub narrates the chapters and never the nav labels.
+        from tests.test_epub_navigation_document import navigation_epub
+
+        nav = ('<html xmlns="http://www.w3.org/1999/xhtml" '
+               'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head>'
+               '<body><nav epub:type="toc"><ol>'
+               '<li><a href="one.xhtml">A Cold Morning</a></li>'
+               '<li><a href="two.xhtml">The Bridge</a></li>'
+               '</ol></nav></body></html>')
+        rows = (
+            ('utf-8 control', nav.encode('utf-8')),
+            ('utf-16le bom', codecs.BOM_UTF16_LE + nav.encode('utf-16-le')),
+            ('utf-16be bom', codecs.BOM_UTF16_BE + nav.encode('utf-16-be')),
+            ('bom-less utf-16le after tabs', ('\t' * 8 + nav).encode('utf-16-le')),
+            ('bom-less utf-16be after a space', (' ' + nav).encode('utf-16-be')),
+            ('utf-32', nav.encode('utf-32')),
+            ('truncated bom-less utf-16le',
+             ('\t' * 8 + nav).encode('utf-16-le') + b'\x00'),
+        )
+        for label, payload in rows:
+            for nav_in_spine in (True, False):
+                with self.subTest(case=label, nav_in_spine=nav_in_spine):
+                    raw = navigation_epub(nav_body=payload, nav_in_spine=nav_in_spine)
+                    with tempfile.TemporaryDirectory() as tmp:
+                        path = Path(tmp) / 'nav.epub'
+                        path.write_bytes(raw)
+                        loaded = alignment.load_epub(str(path))
+                    self.assertIn('Story begins.', loaded)
+                    self.assertIn('Story ends.', loaded)
+                    self.assertLess(loaded.index('Story begins.'),
+                                    loaded.index('Story ends.'))
+                    self.assertNotIn('A Cold Morning', loaded)
+                    self.assertNotIn('\x00', loaded)
 
     def test_epub_preflight_counts_decompressed_bytes_not_only_zip_headers(self):
         class UnderreportedMember:
