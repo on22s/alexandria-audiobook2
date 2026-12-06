@@ -9,24 +9,31 @@ from ``fixtures/faker_names.json``, which ``tools/generate_faker_names.py`` drew
 once from a pinned Faker. They are synthetic, not book text. The suite never
 imports Faker, so a Faker release cannot change what these tests see.
 
-Two properties exclude a known open bug. ``OpenBugTests`` checks that each
-excluded case still fails, so the exclusion is removed when the bug is fixed:
+Two open bugs are excluded case by case, never by whole name or whole script.
+``OpenBugTests`` checks that EACH excluded case still fails, so a fix for one
+name or one script turns it red and that case's exclusion has to go:
 
 * #2665: a dotless ``ı`` (Turkish, Azerbaijani) changes the identity key when
-  the name is uppercased.
+  the name is uppercased. Only the ``upper`` and ``swapcase`` spellings of
+  those names are excluded; the names stay in every property.
 * #2666: ``find_nicknames`` cuts abugida names at vowel signs, so unrelated
-  lines count as name co-occurrence.
+  lines count as name co-occurrence. The groups that fail today are frozen in
+  ``OPEN_2666_GROUPS``; every other group, Tamil and Thai included, is tested.
 
 Deterministic and bounded for CI: ``tests/hypothesis_profile.py``.
 """
 import contextlib
+import importlib.util
 import io
 import itertools
 import json
 import sys
+import tempfile
+import types
 import unicodedata
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from hypothesis import assume, given, strategies as st
 
@@ -36,12 +43,14 @@ import find_nicknames
 import qwen_align
 from repair_voice_config import find_splits
 from silent_word_characters import remove_silent_word_characters
-from speaker_identity import (_CANDRABINDU_ANUSVARA, _identity_key, get_normalized_speaker_label,
-                              resolve_speaker_label)
+from speaker_identity import (_CANDRABINDU_ANUSVARA, _identity_key, _is_identity_mark,
+                              get_normalized_speaker_label, resolve_speaker_label)
 
-FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "faker_names.json")
-                     .read_text(encoding="utf-8"))
+REPO = Path(__file__).resolve().parent.parent.parent
+FIXTURE_PATH = Path(__file__).parent / "fixtures" / "faker_names.json"
+FIXTURE = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
 NAMES = FIXTURE["names"]
+ALL_NAMES = sorted({name for pool in NAMES.values() for name in pool})
 COMPANY_BASES = FIXTURE["company_bases"]
 
 # Unicode name prefixes of the letters each pool must be written in.
@@ -55,17 +64,36 @@ SCRIPT_LETTERS = {
     "hangul": ("HANGUL",),
 }
 
-# #2665: excluded from the key and resolve properties until it is fixed.
+# #2665: these spellings of a name with a dotless ı get another identity key.
 DOTLESS_I = "ı"
-KEY_NAMES = sorted({name for pool in NAMES.values() for name in pool if DOTLESS_I not in name})
+OPEN_2665_KEY_SPELLINGS = frozenset({"upper", "swapcase"})
+OPEN_2665_RESOLVE_SPELLINGS = frozenset({"upper"})
 
-# #2666: scripts whose names find_nicknames splits at vowel signs.
-NICKNAME_SPLIT_SCRIPTS = frozenset({"devanagari", "bengali", "gujarati", "oriya", "tamil",
-                                    "sinhala", "thai"})
+# #2666: (script, speaker a, speaker b, name c, name d) groups for which the line
+# "c and d met." counts as co-occurrence of a and b today. Frozen from the
+# fixture; OpenBugTests fails as soon as any one of them stops failing.
+OPEN_2666_GROUPS = frozenset({
+    ('bengali', 'অভি তালুকদার', 'সুরভি খান', 'মিলা আলি', 'মোস্তাফিজ'),
+    ('devanagari', 'अमृता', 'आनन्दा डी’सोउज़ाजी', 'अमोल', 'अवन्ती चतुर्वेदीजी'),
+    ('devanagari', 'अमृता', 'इन्द्र', 'अवन्ती चतुर्वेदीजी', 'आनन्दा डी’सोउज़ाजी'),
+    ('gujarati', 'અંકિતા ચૌધરી', 'દિનેશ', 'ગુપ્તા', 'મુકેશ'),
+    ('gujarati', 'અંકિતા ચૌધરી', 'શર્મા', 'દિનેશ', 'મુકેશ'),
+    ('gujarati', 'અંકિતા ચૌધરી', 'શ્રી માન શેખર પટેલ', 'મુકેશ', 'શર્મા'),
+    ('gujarati', 'ગુપ્તા', 'મુકેશ', 'શ્રી માન શેખર પટેલ', 'શ્વેતા'),
+    ('oriya', 'ଗୌତମ', 'ପ୍ରିୟଦର୍ଶୀ ଘଡ଼େଇ', 'ବିଭୂତିଭୂଷଣ', 'ଶ୍ରୀ ଅଖିଳ ଗମାଙ୍ଗ'),
+    ('oriya', 'ଗୌତମ', 'ସତ୍ୟନାରାୟଣ', 'ଶ୍ରୀ ଅଖିଳ ଗମାଙ୍ଗ', 'ସାମନ୍ତରାୟ'),
+    ('oriya', 'ଚକ୍ରବର୍ତ୍ତୀ', 'ଶ୍ରୀ ଅଖିଳ ଗମାଙ୍ଗ', 'ପ୍ରିୟଦର୍ଶୀ ଘଡ଼େଇ', 'ବିଭୂତିଭୂଷଣ'),
+    ('oriya', 'ଚକ୍ରବର୍ତ୍ତୀ', 'ସତ୍ୟନାରାୟଣ', 'ବିଭୂତିଭୂଷଣ', 'ଶ୍ରୀ ଅଖିଳ ଗମାଙ୍ଗ'),
+    ('sinhala', 'ඉන්දිකා', 'මියුරු', 'සමරවීර', 'සශිකා හෙට්ටිආරච්චි'),
+})
 
 _ANUSVARA_TO_CANDRABINDU = {}
 for _candrabindu, _anusvara in _CANDRABINDU_ANUSVARA.items():
     _ANUSVARA_TO_CANDRABINDU.setdefault(_anusvara, _candrabindu)
+
+
+def is_open_2665(name, spelling, open_spellings):
+    return DOTLESS_I in name and spelling in open_spellings
 
 
 def get_whole_tokens(name):
@@ -82,10 +110,26 @@ def get_whole_tokens(name):
     return tokens
 
 
+def get_key_variants(name):
+    """Re-encodings and case changes of ``name`` that must keep its identity key."""
+    variants = {"lower": name.lower(), "upper": name.upper(), "casefold": name.casefold(),
+                "title": name.title(), "swapcase": name.swapcase(),
+                "NFD": unicodedata.normalize("NFD", name), "NFC": unicodedata.normalize("NFC", name)}
+    if unicodedata.normalize("NFKC", name) == variants["NFC"]:
+        variants["NFKC"] = unicodedata.normalize("NFKC", name)
+    return variants
+
+
 def get_name_variants(name):
-    """Spellings of ``name`` that must resolve to it: re-encodings, case, nasal signs, accents."""
+    """Spellings of ``name`` that must resolve to it: re-encodings, case, mark order,
+    nasal signs, accents."""
     variants = {"NFD": unicodedata.normalize("NFD", name), "upper": name.upper(),
                 "lower": name.lower()}
+    # Thai, Lao and Indic marks can be typed in either order after a letter;
+    # speaker_identity sorts each run so both orders are one speaker.
+    reordered = get_reversed_mark_runs(name)
+    if reordered != unicodedata.normalize("NFC", name):
+        variants["mark order"] = reordered
     nasal = "".join(_ANUSVARA_TO_CANDRABINDU.get(char, _CANDRABINDU_ANUSVARA.get(char, char))
                     for char in name)
     if nasal != name:
@@ -97,6 +141,20 @@ def get_name_variants(name):
             char for char in unicodedata.normalize("NFD", name)
             if unicodedata.category(char) != "Mn")
     return variants
+
+
+def get_reversed_mark_runs(name):
+    """``name`` with each run of identity marks typed in the reverse order."""
+    out, run = [], []
+    for char in unicodedata.normalize("NFC", name):
+        if _is_identity_mark(char):
+            run.append(char)
+            continue
+        out.extend(reversed(run))
+        out.append(char)
+        run = []
+    out.extend(reversed(run))
+    return "".join(out)
 
 
 def get_cooccurrence(speakers, line):
@@ -129,7 +187,16 @@ def build_nickname_groups(per_script=12):
 
 
 NICKNAME_GROUPS = build_nickname_groups()
+TESTED_NICKNAME_GROUPS = [group for group in NICKNAME_GROUPS if group not in OPEN_2666_GROUPS]
 COMPANY_SUFFIXES = ("Co.", "Inc.", "Ltd.", "Corp.")  # "Bros." is a known leftover: #2658
+
+
+def load_generator():
+    spec = importlib.util.spec_from_file_location(
+        "generate_faker_names_under_test", REPO / "tools" / "generate_faker_names.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class FixtureTests(unittest.TestCase):
@@ -145,55 +212,82 @@ class FixtureTests(unittest.TestCase):
         self.assertTrue(any(len(unicodedata.normalize("NFD", name)) > len(name)
                             for name in NAMES["latin_diacritic"]))
 
+    def test_no_two_names_share_an_identity_key(self):
+        # The pinned draw holds no intended fold such as José/Jose, so a key
+        # that merges any two of these names over-folds: it would make two
+        # people one speaker. This is what catches a key that collapses names.
+        by_key = {}
+        for name in ALL_NAMES:
+            by_key.setdefault(_identity_key(name), []).append(name)
+        self.assertEqual([], [names for names in by_key.values() if len(names) > 1])
+
     def test_nickname_groups_cover_every_script(self):
-        self.assertEqual(set(NAMES), {group[0] for group in NICKNAME_GROUPS})
+        # Every script, Tamil and Thai included, keeps groups in the tested set.
+        self.assertEqual(set(NAMES), {group[0] for group in TESTED_NICKNAME_GROUPS})
 
 
 class OpenBugTests(unittest.TestCase):
-    """The excluded cases still fail. When one of these fails, drop its exclusion."""
+    """Each excluded case still fails. When one passes, drop that case's exclusion."""
 
-    def test_2665_dotless_i_still_changes_the_key_when_uppercased(self):
-        dotless = [name for pool in NAMES.values() for name in pool if DOTLESS_I in name]
+    def test_2665_each_excluded_dotless_i_spelling_still_fails(self):
+        dotless = [name for name in ALL_NAMES if DOTLESS_I in name]
         self.assertTrue(dotless)
         for name in dotless:
-            with self.subTest(name=name):
-                self.assertNotEqual(_identity_key(name), _identity_key(name.upper()))
+            key_variants = get_key_variants(name)
+            for spelling in sorted(OPEN_2665_KEY_SPELLINGS):
+                with self.subTest(name=name, key_spelling=spelling):
+                    self.assertNotEqual(_identity_key(name), _identity_key(key_variants[spelling]))
+            name_variants = get_name_variants(name)
+            for spelling in sorted(OPEN_2665_RESOLVE_SPELLINGS):
+                with self.subTest(name=name, resolve_spelling=spelling):
+                    self.assertNotEqual(name, resolve_speaker_label(name_variants[spelling], [name]))
 
-    def test_2666_abugida_names_still_fabricate_cooccurrence(self):
-        failing = {group[0] for group in NICKNAME_GROUPS
-                   if get_cooccurrence(group[1:3], f"{group[3]} and {group[4]} met.")}
-        self.assertTrue(failing)
-        self.assertLessEqual(failing, NICKNAME_SPLIT_SCRIPTS)
+    def test_2666_each_frozen_group_still_fabricates_cooccurrence(self):
+        # A group missing from NICKNAME_GROUPS means the fixture or the grouping
+        # changed: refreeze OPEN_2666_GROUPS from the failing groups.
+        self.assertTrue(OPEN_2666_GROUPS)
+        self.assertLessEqual(OPEN_2666_GROUPS, set(NICKNAME_GROUPS))
+        for group in sorted(OPEN_2666_GROUPS):
+            with self.subTest(group=group):
+                self.assertTrue(get_cooccurrence(group[1:3], f"{group[3]} and {group[4]} met."))
 
 
 class IdentityKeyTests(unittest.TestCase):
-    @given(st.sampled_from(KEY_NAMES))
+    @given(st.sampled_from(ALL_NAMES))
     def test_re_encodings_and_case_share_one_key(self, name):
         expected = _identity_key(name)
-        variants = [name.lower(), name.upper(), name.casefold(), name.title(), name.swapcase(),
-                    unicodedata.normalize("NFD", name), unicodedata.normalize("NFC", name)]
-        if unicodedata.normalize("NFKC", name) == unicodedata.normalize("NFC", name):
-            variants.append(unicodedata.normalize("NFKC", name))
-        for variant in variants:
-            self.assertEqual(expected, _identity_key(variant), repr(variant))
+        for spelling, variant in get_key_variants(name).items():
+            if is_open_2665(name, spelling, OPEN_2665_KEY_SPELLINGS):
+                continue
+            self.assertEqual(expected, _identity_key(variant), f"{spelling}: {variant!r}")
 
 
 class ResolutionTests(unittest.TestCase):
-    @given(st.lists(st.sampled_from(KEY_NAMES), min_size=2, max_size=6, unique=True))
-    def test_every_spelling_of_a_label_resolves_to_it(self, labels):
-        keys = [_identity_key(label) for label in labels]
-        for label in labels:
-            if keys.count(_identity_key(label)) != 1:
-                continue  # an intended fold (José/Jose): main's key decides, see speaker_identity
-            self.assertEqual(label, resolve_speaker_label(label, labels))
-            for kind, variant in get_name_variants(label).items():
-                self.assertEqual(label, resolve_speaker_label(variant, labels),
-                                 f"{kind}: {variant!r}")
+    def test_every_spelling_of_every_fixture_name_resolves_to_it(self):
+        # The property below draws a few label sets; this walks every name, so
+        # the rare spellings (mark order, nasal sign) are always reached.
+        spellings = set()
+        for name in ALL_NAMES:
+            for spelling, variant in get_name_variants(name).items():
+                if is_open_2665(name, spelling, OPEN_2665_RESOLVE_SPELLINGS):
+                    continue
+                spellings.add(spelling)
+                with self.subTest(name=name, spelling=spelling):
+                    self.assertEqual(name, resolve_speaker_label(variant, [name]))
+        self.assertLessEqual({"mark order", "nasal sign", "accents dropped"}, spellings)
 
-    @given(st.lists(st.sampled_from(KEY_NAMES), min_size=1, max_size=6, unique=True))
+    @given(st.lists(st.sampled_from(ALL_NAMES), min_size=2, max_size=6, unique=True))
+    def test_every_spelling_of_a_label_resolves_to_it(self, labels):
+        for label in labels:
+            self.assertEqual(label, resolve_speaker_label(label, labels))
+            for spelling, variant in get_name_variants(label).items():
+                if is_open_2665(label, spelling, OPEN_2665_RESOLVE_SPELLINGS):
+                    continue
+                self.assertEqual(label, resolve_speaker_label(variant, labels),
+                                 f"{spelling}: {variant!r}")
+
+    @given(st.lists(st.sampled_from(ALL_NAMES), min_size=1, max_size=6, unique=True))
     def test_find_splits_groups_each_name_with_its_other_spelling(self, names):
-        keys = [_identity_key(name) for name in names]
-        names = [name for name, key in zip(names, keys) if keys.count(key) == 1]
         config, expected = {}, []
         for index, name in enumerate(names):
             config[name] = {"type": "custom", "voice": f"voice-{index}-a"}
@@ -216,10 +310,16 @@ class NicknameEvidenceTests(unittest.TestCase):
         line = f"{a} and {b} met."
         self.assertEqual([line], get_cooccurrence((a, b), line))
 
-    @given(st.sampled_from([group for group in NICKNAME_GROUPS
-                            if group[0] not in NICKNAME_SPLIT_SCRIPTS]))
+    @given(st.sampled_from(NICKNAME_GROUPS), st.booleans(),
+           st.sampled_from(("{0} met.", "{0} met {0} again.")))
+    def test_a_line_naming_one_speaker_is_not_evidence(self, group, first, template):
+        # Co-occurrence needs two different speakers; one named twice is still one.
+        _script, a, b, _c, _d = group
+        self.assertEqual([], get_cooccurrence((a, b), template.format(a if first else b)))
+
+    @given(st.sampled_from(TESTED_NICKNAME_GROUPS))
     def test_a_line_naming_neither_speaker_is_not_evidence(self, group):
-        # #2666 scripts are excluded; OpenBugTests keeps them failing on purpose.
+        # OPEN_2666_GROUPS are excluded; OpenBugTests keeps them failing on purpose.
         _script, a, b, c, d = group
         self.assertEqual([], get_cooccurrence((a, b), f"{c} and {d} met."))
 
@@ -241,6 +341,64 @@ class CompanyJunctionTests(unittest.TestCase):
         cut = len(prior) if mode == "stop" else source.rindex(" ", 0, 500) + 1
         self.assertEqual(source[:cut].replace("&", "and"), chunk_texts(source, 500)[0])
 
+    @given(st.sampled_from(COMPANY_BASES), st.sampled_from(COMPANY_SUFFIXES))
+    def test_a_company_suffix_before_a_sentence_starter_ends_the_sentence(self, base, suffix):
+        # #2495: the same suffixes do end a TTS sentence when a new one starts.
+        left = f"They hired {base} {suffix}"
+        ends = [end for _start, end in qwen_align.split_sentences(
+            f"{left} The crew left at dawn.", accept_ambiguous_starts=True)]
+        self.assertIn(len(left), ends)
+
+
+class GeneratorTests(unittest.TestCase):
+    """tools/generate_faker_names.py, run without Faker: these tests never import it."""
+
+    def setUp(self):
+        self.generator = load_generator()
+        self.output = io.StringIO()
+
+    def run_main(self, *argv):
+        with contextlib.redirect_stdout(self.output), contextlib.redirect_stderr(self.output):
+            return self.generator.main(list(argv))
+
+    def test_the_pin_is_a_fixture_requirement_that_ci_does_not_install(self):
+        self.assertEqual(REPO / "app" / "requirements-fixtures.txt", self.generator.REQUIREMENTS)
+        self.assertEqual(FIXTURE["faker"], self.generator.get_pinned_version())
+        test_requirements = (REPO / "app" / "requirements-test.txt").read_text(encoding="utf-8")
+        self.assertNotRegex(test_requirements, r"(?im)^\s*faker\b")
+        for workflow in sorted((REPO / ".github" / "workflows").glob("*.yml")):
+            with self.subTest(workflow=workflow.name):
+                self.assertNotIn("requirements-fixtures", workflow.read_text(encoding="utf-8"))
+
+    def test_a_wrong_faker_version_has_its_own_exit_code(self):
+        fake = types.ModuleType("faker")
+        fake.VERSION, fake.Faker = "0.0.0", object
+        with mock.patch.dict(sys.modules, {"faker": fake}):
+            self.assertEqual(self.generator.EXIT_WRONG_FAKER, self.run_main("--check"))
+        self.assertIn("0.0.0", self.output.getvalue())
+
+    def test_a_missing_faker_has_the_wrong_faker_exit_code(self):
+        with mock.patch.dict(sys.modules, {"faker": None}):
+            self.assertEqual(self.generator.EXIT_WRONG_FAKER, self.run_main("--check"))
+
+    def test_a_stale_fixture_exits_1_and_a_current_one_0(self):
+        self.assertEqual((1, 3), (self.generator.EXIT_STALE, self.generator.EXIT_WRONG_FAKER))
+        with mock.patch.object(self.generator, "build_fixture", return_value=dict(FIXTURE, seed=0)):
+            self.assertEqual(self.generator.EXIT_STALE, self.run_main("--check"))
+        with mock.patch.object(self.generator, "build_fixture", return_value=FIXTURE):
+            self.assertEqual(0, self.run_main("--check"))
+
+    def test_the_fixture_is_written_with_lf_line_ends_on_every_platform(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "faker_names.json"
+            with mock.patch.object(self.generator, "build_fixture", return_value=FIXTURE), \
+                    mock.patch.object(self.generator, "FIXTURE", target), \
+                    mock.patch.object(Path, "write_text", autospec=True,
+                                      side_effect=Path.write_text) as write_text:
+                self.assertEqual(0, self.run_main())
+            self.assertEqual(FIXTURE_PATH.read_bytes(), target.read_bytes())
+        self.assertEqual("\n", write_text.call_args.kwargs.get("newline"))
+
 
 class ProfileTests(unittest.TestCase):
     def test_this_modules_property_tests_use_the_bounded_profile(self):
@@ -250,8 +408,10 @@ class ProfileTests(unittest.TestCase):
             "ResolutionTests.test_every_spelling_of_a_label_resolves_to_it",
             "ResolutionTests.test_find_splits_groups_each_name_with_its_other_spelling",
             "NicknameEvidenceTests.test_a_line_naming_both_speakers_is_evidence",
+            "NicknameEvidenceTests.test_a_line_naming_one_speaker_is_not_evidence",
             "NicknameEvidenceTests.test_a_line_naming_neither_speaker_is_not_evidence",
             "CompanyJunctionTests.test_a_company_suffix_before_and_is_never_a_tts_cut",
+            "CompanyJunctionTests.test_a_company_suffix_before_a_sentence_starter_ends_the_sentence",
         }, set(configured))
         for name, active in configured.items():
             self.assertIs(hypothesis_profile.ACTIVE_SETTINGS, active, name)

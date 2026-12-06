@@ -12708,16 +12708,25 @@
     , "tests.test_property_dialogue_spans.WellFormedDialogueTests.test_the_two_functions_agree_which_text_is_spoken"
   ]
   , "test_property_faker_names": [
-    "tests.test_property_faker_names.CompanyJunctionTests.test_a_company_suffix_before_and_is_never_a_tts_cut"
+    "tests.test_property_faker_names.CompanyJunctionTests.test_a_company_suffix_before_a_sentence_starter_ends_the_sentence"
+    , "tests.test_property_faker_names.CompanyJunctionTests.test_a_company_suffix_before_and_is_never_a_tts_cut"
     , "tests.test_property_faker_names.FixtureTests.test_each_pool_is_written_in_its_script"
     , "tests.test_property_faker_names.FixtureTests.test_nickname_groups_cover_every_script"
+    , "tests.test_property_faker_names.FixtureTests.test_no_two_names_share_an_identity_key"
+    , "tests.test_property_faker_names.GeneratorTests.test_a_missing_faker_has_the_wrong_faker_exit_code"
+    , "tests.test_property_faker_names.GeneratorTests.test_a_stale_fixture_exits_1_and_a_current_one_0"
+    , "tests.test_property_faker_names.GeneratorTests.test_a_wrong_faker_version_has_its_own_exit_code"
+    , "tests.test_property_faker_names.GeneratorTests.test_the_fixture_is_written_with_lf_line_ends_on_every_platform"
+    , "tests.test_property_faker_names.GeneratorTests.test_the_pin_is_a_fixture_requirement_that_ci_does_not_install"
     , "tests.test_property_faker_names.IdentityKeyTests.test_re_encodings_and_case_share_one_key"
     , "tests.test_property_faker_names.NicknameEvidenceTests.test_a_line_naming_both_speakers_is_evidence"
     , "tests.test_property_faker_names.NicknameEvidenceTests.test_a_line_naming_neither_speaker_is_not_evidence"
-    , "tests.test_property_faker_names.OpenBugTests.test_2665_dotless_i_still_changes_the_key_when_uppercased"
-    , "tests.test_property_faker_names.OpenBugTests.test_2666_abugida_names_still_fabricate_cooccurrence"
+    , "tests.test_property_faker_names.NicknameEvidenceTests.test_a_line_naming_one_speaker_is_not_evidence"
+    , "tests.test_property_faker_names.OpenBugTests.test_2665_each_excluded_dotless_i_spelling_still_fails"
+    , "tests.test_property_faker_names.OpenBugTests.test_2666_each_frozen_group_still_fabricates_cooccurrence"
     , "tests.test_property_faker_names.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
     , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_a_label_resolves_to_it"
+    , "tests.test_property_faker_names.ResolutionTests.test_every_spelling_of_every_fixture_name_resolves_to_it"
     , "tests.test_property_faker_names.ResolutionTests.test_find_splits_groups_each_name_with_its_other_spelling"
   ]
   , "test_property_recovery_boundaries": [
