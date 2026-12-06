@@ -2201,5 +2201,217 @@ class IncompleteDuplicateManifestIdTests(unittest.TestCase):
         self.assertNotIn('', manifest)
 
 
+
+def _nav_with_type(epub_type, *, tag='nav'):
+    """The source nav with its toc element's tag and epub:type replaced."""
+    with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as archive:
+        nav = archive.read('OEBPS/nav.xhtml').decode('utf-8')
+    return nav.replace('<nav epub:type="toc">', f'<{tag} epub:type="{epub_type}">').replace(
+        '</nav>', f'</{tag}>')
+
+
+def _set_built_member(built, name, data):
+    return _put_member(built, name, data)
+
+
+class TocNavTokenListTests(unittest.TestCase):
+    """#2652: epub:type is a token list; every toc-nav reader agrees."""
+
+    ACCEPTED = ('toc', 'landmarks toc', 'toc landmarks', 'landmarks  toc ',
+                'landmarks\ttoc')
+    REFUSED = ('landmarks', 'tocx', 'TOC', 'toc-list', 'page-list', '')
+
+    def _build(self, raw):
+        return build_epub_readaloud(
+            retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+            audio_filename='audiobook.mp3', script_entries=_script_entries())
+
+    def test_a_toc_token_in_a_list_exports_and_validates(self):
+        for epub_type in self.ACCEPTED:
+            with self.subTest(epub_type=epub_type):
+                raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml',
+                                  _nav_with_type(epub_type).encode('utf-8'))
+                built, report = self._build(raw)
+                self.assertEqual(2, report['toc_entries'])
+                result = validate_epub_readaloud(built)
+                self.assertEqual(2, result['toc_links'])
+                self.assertEqual(2, result['labelled_toc_entries'])
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    nav = ET.fromstring(archive.read('OEBPS/nav.xhtml'))
+                nav_el = next(el for el in nav.iter() if er._local(el.tag) == 'nav')
+                # The retained nav keeps the book's own token list (an XML
+                # parser reads a tab in an attribute value as a space).
+                self.assertEqual(epub_type.split(),
+                                 nav_el.get('{http://www.idpf.org/2007/ops}type').split())
+
+    def test_a_nav_without_a_toc_token_is_still_refused(self):
+        # Paired negative control: only the whole ``toc`` token names the
+        # table of contents. Case, prefixes and other nav types stay refused,
+        # and a non-nav element typed toc is not the toc nav.
+        rows = [(value, 'nav') for value in self.REFUSED] + [('toc', 'section')]
+        for epub_type, tag in rows:
+            with self.subTest(epub_type=epub_type, tag=tag):
+                raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml',
+                                  _nav_with_type(epub_type, tag=tag).encode('utf-8'))
+                with self.assertRaisesRegex(
+                        ValueError, '^Built EPUB nav document has no epub:type toc nav element\\.$'):
+                    self._build(raw)
+
+    def test_the_output_validator_reads_the_built_nav_by_token(self):
+        built, _report = self._build(_make_source_epub())
+        for epub_type in self.ACCEPTED:
+            with self.subTest(accepted=epub_type):
+                changed = _set_built_member(built, 'OEBPS/nav.xhtml',
+                                            _nav_with_type(epub_type).encode('utf-8'))
+                self.assertEqual(2, validate_epub_readaloud(changed)['toc_links'])
+        for epub_type in self.REFUSED:
+            with self.subTest(refused=epub_type):
+                changed = _set_built_member(built, 'OEBPS/nav.xhtml',
+                                            _nav_with_type(epub_type).encode('utf-8'))
+                with self.assertRaisesRegex(ValueError, 'no epub:type toc nav element'):
+                    validate_epub_readaloud(changed)
+
+    def test_every_toc_nav_reader_agrees(self):
+        # Rule 15: the spine reader's toc, the case-recovery link repair and
+        # the output validator answer "is this the toc nav?" the same way.
+        built, _report = self._build(_make_source_epub())
+        resolver = er.EpubResourceResolver(['OEBPS/ch1.xhtml', 'OEBPS/ch2.xhtml'])
+        for epub_type in self.ACCEPTED + self.REFUSED:
+            with self.subTest(epub_type=epub_type):
+                nav = _nav_with_type(epub_type)
+                source = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml', nav.encode('utf-8'))
+                spine_toc = bool(get_spine_documents(source)[-1]['toc'])
+                cased = nav.replace('href="ch1.xhtml"', 'href="CH1.xhtml"').encode('utf-8')
+                repaired = er._repair_recovered_nav_links(cased, 'OEBPS/nav.xhtml', resolver)
+                repair_reads = b'href="ch1.xhtml"' in repaired
+                try:
+                    validate_epub_readaloud(_set_built_member(
+                        built, 'OEBPS/nav.xhtml', nav.encode('utf-8')))
+                    validator_reads = True
+                except ValueError:
+                    validator_reads = False
+                self.assertEqual(epub_type in self.ACCEPTED, spine_toc)
+                self.assertEqual(spine_toc, repair_reads)
+                self.assertEqual(spine_toc, validator_reads)
+
+
+def _with_head_meta(markup, meta):
+    head_end = markup.index('</title>') + len('</title>')
+    return markup[:head_end] + meta + markup[head_end:]
+
+
+def _declared(markup, encoding):
+    assert markup.startswith('<?xml version="1.0"?>')
+    return markup.replace('<?xml version="1.0"?>',
+                          f'<?xml version="1.0" encoding="{encoding}"?>', 1)
+
+
+class ReencodedMetaCharsetTests(unittest.TestCase):
+    """#2651: a document written as UTF-8 declares UTF-8 everywhere it says."""
+
+    def _build_member(self, name, payload):
+        raw = _put_member(_make_source_epub(), name, payload)
+        built, report = build_epub_readaloud(
+            retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+            audio_filename='audiobook.mp3', script_entries=_script_entries())
+        validate_epub_readaloud(built)
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            return archive.read(name), report
+
+    def _source(self, name):
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as archive:
+            return archive.read(name).decode('utf-8')
+
+    def test_a_reencoded_document_exports_like_its_utf8_twin(self):
+        # The same document written in its own codec and in UTF-8 must build
+        # identical bytes: the XML declaration and every <meta> encoding
+        # declaration say UTF-8, and nothing else in the markup moves.
+        meta_charset = '<meta charset="{}"/>'
+        http_equiv = ('<meta http-equiv="Content-Type" '
+                      'content="application/xhtml+xml; charset={}"/>')
+        http_equiv_upper = ("<meta content='text/html;charset={}' "
+                            "http-equiv='content-type'/>")
+        rows = (
+            ('retained nav, utf-16 BOM, meta charset', 'OEBPS/nav.xhtml',
+             meta_charset, 'utf-16', 'utf-16', 'utf-16'),
+            ('retained nav, utf-16 BOM, http-equiv', 'OEBPS/nav.xhtml',
+             http_equiv, 'utf-16', 'utf-16', 'utf-16'),
+            ('retained nav, shift_jis, http-equiv reordered', 'OEBPS/nav.xhtml',
+             http_equiv_upper, 'shift_jis', 'Shift_JIS', 'shift_jis'),
+            ('retained nav, utf-16 BOM, capitalised charset parameter',
+             'OEBPS/nav.xhtml', http_equiv.replace('charset=', 'Charset='),
+             'utf-16', 'utf-16', 'utf-16'),
+            ('narrated chapter, utf-16 BOM, meta charset', 'OEBPS/ch1.xhtml',
+             meta_charset, 'utf-16', 'UTF-16', 'utf-16'),
+            ('narrated chapter, utf-16 BOM, http-equiv', 'OEBPS/ch1.xhtml',
+             http_equiv, 'utf-16', 'utf-16', 'utf-16'),
+        )
+        for label, name, meta, declared, label_in_meta, codec in rows:
+            with self.subTest(case=label):
+                source = self._source(name)
+                control, control_report = self._build_member(
+                    name, _declared(_with_head_meta(source, meta.format('utf-8')),
+                                    'utf-8').encode('utf-8'))
+                legacy = _declared(_with_head_meta(source, meta.format(label_in_meta)),
+                                   declared)
+                output, report = self._build_member(name, legacy.encode(codec))
+                self.assertNotIn(b'\x00', output)
+                self.assertNotIn(label_in_meta.lower().encode('ascii'), output.lower())
+                self.assertEqual(control, output)
+                self.assertEqual(control_report['spine_documents'], report['spine_documents'])
+                self.assertEqual(control_report['toc_entries'], report['toc_entries'])
+
+    def test_declarations_that_already_match_or_are_not_encodings_are_unchanged(self):
+        # Paired negative controls: a UTF-8 declaration keeps its own spelling,
+        # and text that only looks like a charset is not a declaration.
+        source = self._source('OEBPS/nav.xhtml')
+        unchanged = (
+            '<meta charset="UTF-8"/>',
+            "<meta charset='utf8'/>",
+            '<meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>',
+            '<meta name="description" content="charset=utf-16"/>',
+            '<meta http-equiv="refresh" content="5; charset=utf-16"/>',
+            '<!-- <meta charset="utf-16"/> -->',
+            '<meta name="charset" content="utf-16"/>',
+            '<![CDATA[<meta charset="utf-16"/>]]>',
+            '<script>&lt;meta charset="utf-16"/&gt;</script>',
+        )
+        for meta in unchanged:
+            with self.subTest(meta=meta):
+                nav = _with_head_meta(source, meta)
+                output, _report = self._build_member('OEBPS/nav.xhtml', nav.encode('utf-8'))
+                self.assertEqual(nav.encode('utf-8'),
+                                 output.replace(b'\n<!DOCTYPE html>', b'', 1))
+                # The same page re-encoded from UTF-16 keeps those bytes too.
+                output, _report = self._build_member(
+                    'OEBPS/nav.xhtml', _declared(nav, 'utf-16').encode('utf-16'))
+                self.assertEqual(_declared(nav, 'utf-8').encode('utf-8'),
+                                 output.replace(b'\n<!DOCTYPE html>', b'', 1))
+
+    def test_unterminated_markup_is_scanned_once(self):
+        # A malformed page cannot make the rewrite quadratic: an unterminated
+        # comment, CDATA section or processing instruction ends the scan
+        # instead of being retried from every later position.
+        import time
+        for opener in ('<!--', '<![CDATA[', '<?'):
+            with self.subTest(opener=opener):
+                text = opener * 30000 + '<meta charset="utf-16"/>'
+                started = time.perf_counter()
+                self.assertEqual(text, er._normalize_meta_charset_to_utf8(text))
+                self.assertLess(time.perf_counter() - started, 5.0)
+
+    def test_an_undecodable_retained_page_keeps_its_bytes_and_refusal(self):
+        # The normaliser never touches a member the shared decoder refuses:
+        # the validator still names the malformed copy (#2503 contract).
+        nav = _with_head_meta(self._source('OEBPS/nav.xhtml'), '<meta charset="bogus"/>')
+        payload = _declared(nav, 'bogus').encode('utf-8').replace(b'Nav</title>',
+                                                                  b'Nav\xff</title>')
+        raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml', payload)
+        with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
+            build_epub_readaloud(
+                retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                audio_filename='audiobook.mp3', script_entries=_script_entries())
+
+
 if __name__ == "__main__":
     unittest.main()

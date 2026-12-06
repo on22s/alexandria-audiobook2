@@ -161,6 +161,20 @@ def _decode_uri_fragment(raw, what, *, optional=False):
     return decoded
 
 
+def is_toc_navigation(element):
+    """Return whether ``element`` is the EPUB 3 ``toc`` nav.
+
+    ``epub:type`` is a whitespace-separated token list, so
+    ``epub:type="landmarks toc"`` names the toc (#2652); ``TOC``, ``tocx``
+    and a non-nav element do not. One rule for the spine reader, the nav-link
+    repair and the output validator (Rule 15).
+    """
+    if _local(element.tag) != 'nav':
+        return False
+    epub_type = element.get('{%s}type' % OPS_NS) or element.get('epub:type') or ''
+    return 'toc' in epub_type.split()
+
+
 def _decode_nav_href_fragment(href):
     # urlsplit strips tabs and line endings, including XML character references.
     return _decode_uri_fragment(href.partition('#')[2], "nav href", optional=True)
@@ -373,10 +387,7 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                     # the table of contents.
                     continue
                 for nav in root.iter():
-                    if nav.tag.rsplit('}', 1)[-1] != 'nav':
-                        continue
-                    nav_type = nav.get('{%s}type' % OPS_NS) or nav.get('epub:type') or ''
-                    if 'toc' not in nav_type.split():
+                    if not is_toc_navigation(nav):
                         continue
                     for link in nav.iter():
                         if link.tag.rsplit('}', 1)[-1] != 'a':
@@ -1465,6 +1476,48 @@ def _clone_atom(source, emitted_ids):
     return clone
 
 
+# Comments, CDATA sections and processing instructions are matched whole so
+# only a real ``<meta>`` start tag is rewritten. An unterminated one runs to
+# the end of the text, which keeps the scan linear on malformed input.
+_META_OR_SKIPPED_RE = re.compile(
+    r'<!--.*?(?:-->|\Z)|<!\[CDATA\[.*?(?:\]\]>|\Z)|<\?.*?(?:\?>|\Z)'
+    r'|<meta((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|\'[^\']*\'))*)\s*/?>', re.DOTALL)
+_META_ATTR_RE = re.compile(r'([^\s=/>]+)\s*=\s*(["\'])(.*?)\2', re.DOTALL)
+_CONTENT_CHARSET_RE = re.compile(r'(\bcharset\s*=\s*)([^\s;"\']+)', re.IGNORECASE)
+
+
+def _normalize_meta_charset_to_utf8(text):
+    """Point every ``<meta>`` encoding declaration at UTF-8 (#2651).
+
+    Read-aloud writes every XHTML document as UTF-8. The XML declaration is
+    rewritten by :func:`encode_epub_markup_as_utf8` or written fresh, but a
+    ``<meta charset>`` or ``http-equiv="Content-Type"`` ``content`` charset
+    still named the source codec. Only a label other than ``utf-8``/``utf8``
+    is replaced, in place, so every other byte of the markup is kept.
+    """
+    def utf8(label):
+        return label if label.strip().lower() in ('utf-8', 'utf8') else 'utf-8'
+
+    def rewrite(match):
+        if match.group(1) is None:
+            return match.group(0)
+        found = {m.group(1).lower(): m for m in _META_ATTR_RE.finditer(match.group(1))}
+        http_equiv = found.get('http-equiv')
+        if 'charset' in found:
+            value = found['charset']
+            new = utf8(value.group(3))
+        elif http_equiv and http_equiv.group(3).strip().lower() == 'content-type' \
+                and 'content' in found:
+            value = found['content']
+            new = _CONTENT_CHARSET_RE.sub(lambda m: m.group(1) + utf8(m.group(2)),
+                                          value.group(3))
+        else:
+            return match.group(0)
+        whole, offset = match.group(0), match.start(1) - match.start()
+        return whole[:offset + value.start(3)] + new + whole[offset + value.end(3):]
+    return _META_OR_SKIPPED_RE.sub(rewrite, text)
+
+
 def _normalize_retained_xhtml(raw, path):
     """Return retained XHTML bytes as UTF-8 with a matching declaration.
 
@@ -1476,7 +1529,8 @@ def _normalize_retained_xhtml(raw, path):
     but the built EPUB's XHTML validation re-parses
     every manifest XHTML item with Expat and refused it (#2503). The shared
     chapter decoder reads the same codecs as extraction and
-    :func:`encode_epub_markup_as_utf8` rewrites only the declaration, so
+    :func:`encode_epub_markup_as_utf8` rewrites only the declaration (and
+    :func:`_normalize_meta_charset_to_utf8` a ``<meta>`` charset, #2651), so
     references, ids, namespaces, hidden attributes and markup are preserved.
     Decode strictly so invalid bytes do not become replacement characters.
     A member the decoder cannot read keeps its original bytes; the output
@@ -1488,7 +1542,8 @@ def _normalize_retained_xhtml(raw, path):
     """
     try:
         return encode_epub_markup_as_utf8(
-            decode_epub_markup(raw, resource=path, errors='strict'),
+            _normalize_meta_charset_to_utf8(
+                decode_epub_markup(raw, resource=path, errors='strict')),
             preserve_declaration_limit=True)
     except EpubMarkupRefusal:
         raise
@@ -2494,8 +2549,7 @@ def validate_epub_readaloud(archive_bytes):
         labelled_toc_entries = 0
         toc_found = False
         for el in nav_root.iter():
-            if _local(el.tag) == 'nav' and (
-                    el.get('{%s}type' % OPS_NS) == 'toc'):
+            if is_toc_navigation(el):
                 toc_found = True
                 for a in el.iter():
                     if _local(a.tag) == 'a' and (a.get('href') or ''):
@@ -2797,10 +2851,7 @@ def _repair_recovered_nav_links(nav_bytes, nav_path, resolver):
     nav_dir = '' if nav_dir == '.' else nav_dir
     changed = False
     for el in root.iter():
-        if _local(el.tag) != 'nav':
-            continue
-        nav_type = el.get('{%s}type' % OPS_NS) or el.get('epub:type') or ''
-        if 'toc' not in nav_type.split():
+        if not is_toc_navigation(el):
             continue
         for link in el.iter():
             if _local(link.tag) != 'a':
@@ -3146,7 +3197,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                     segment["element"].set('id', frag)
                 assigned.add(frag)
                 row["fragment"] = frag
-        xml_body = ET.tostring(root, encoding="unicode")
+        xml_body = _normalize_meta_charset_to_utf8(ET.tostring(root, encoding="unicode"))
         xhtml_bytes = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + xml_body).encode("utf-8")
         modified_xhtml[spine_item["path"]] = xhtml_bytes
         smil_name = PurePosixPath(spine_item["path"]).with_suffix('.smil').as_posix()
