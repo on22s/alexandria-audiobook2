@@ -165,6 +165,7 @@
     , "tests.test_adapter_id_aliases.AdapterIdAliasTests.test_waiting_snapshot_reads_rename_published_under_the_same_root_lock"
     , "tests.test_adapter_id_aliases.SuggestionCastMemberFoldTests.test_members_saved_apart_refuse_suggestions"
     , "tests.test_adapter_id_aliases.SuggestionCastMemberFoldTests.test_only_unset_does_not_count_a_stored_member_twice"
+    , "tests.test_adapter_id_aliases.SuggestionCastMemberFoldTests.test_only_unset_treats_members_saved_apart_as_already_counted"
     , "tests.test_adapter_id_aliases.SuggestionCastMemberFoldTests.test_suggestion_reports_the_stored_member_key"
   ]
   , "test_adapter_listening_controls": [

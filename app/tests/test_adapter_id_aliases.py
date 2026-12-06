@@ -1221,3 +1221,12 @@ class SuggestionCastMemberFoldTests(unittest.TestCase):
             self._suggest(members, {}, only_unset=False)
         self.assertEqual(409, refused.exception.status_code)
         self.assertIn("'STRAUSS', 'Strauß'", refused.exception.detail)
+
+    def test_only_unset_treats_members_saved_apart_as_already_counted(self):
+        # STRAUSS is already set, so it is not suggested; its doubled members are counted once each.
+        members = {'strauß': {'name': 'Strauß', 'config': {'adapter_id': 'raw_a'}},
+                   'strauss': {'name': 'STRAUSS', 'config': {'adapter_id': 'raw_a'}}}
+        result = self._suggest(members, {'STRAUSS': {'type': 'lora', 'adapter_id': 'raw_a'}}, only_unset=True)
+        self.assertEqual(['Hero'], sorted(result['suggestions']))
+        usage = next(usage for usage in result['adapter_usage'].values() if 'Strauß' in usage['characters'])
+        self.assertEqual((2, ['Strauß', 'STRAUSS']), (usage['character_count'], usage['characters']))
