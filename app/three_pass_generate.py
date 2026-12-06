@@ -1834,6 +1834,28 @@ def is_single_quote_split_unvouched(analysis):
                 or analysis.get("uncertain_single_quoted_speech"))
 
 
+def has_quote_boundaries(analysis):
+    """True when the marks split the chunk at a boundary the segment gate can
+    check: more than one region, or a quote open at either edge. Without one
+    "quotes" mode keeps the marks' split `quote_forced`."""
+    return bool(not analysis.get("unverified_dash")
+                and (len(analysis["regions"]) > 1 or analysis.get("initial_depth")
+                     or analysis.get("final_depth")))
+
+
+def is_marks_split_unvouched(analysis):
+    """True when Skip may not save the marks' own split of a failed chunk
+    (#2700), whatever the quote controls say: "quotes" mode keeps it
+    `quote_forced` because of what the marks themselves show. Either the
+    single-quoted speech is unvouched (an exact displayed object excepted: the
+    gate pins that partition), or the analysis dropped a closing mark it could
+    not pair and found no boundary, so the speech before it is narrated."""
+    if is_single_quote_split_unvouched(analysis):
+        return not analysis.get("exact_displayed_object")
+    return not has_quote_boundaries(analysis) and any(
+        repair.get("code") == "ignored_unmatched_close_quote" for repair in analysis.get("repairs") or ())
+
+
 def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
                            unquoted_must_be_narrator=True, *, title_context=True, auto_quote_roles=True):
     """-> (entries, resolution) when the chunk's quote marks settle pass 1
@@ -1893,8 +1915,7 @@ def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
     if mode == "lexical":
         analysis = classify_lexical_quote_regions(chunk, analysis, title_context=title_context)
     regions = analysis["regions"]
-    if (not analysis.get("unverified_dash")
-            and (len(regions) > 1 or analysis.get("initial_depth") or analysis.get("final_depth"))):
+    if has_quote_boundaries(analysis):
         quality = validate_segment_quality(
             chunk, regions, quote_analysis=analysis,
             quoted_must_be_spoken=quoted_must_be_spoken,
