@@ -662,7 +662,8 @@ class BatchWorkerConfigTests(unittest.TestCase):
                             self.assertIs(type(config.data['tts']['parallel_workers']), int)
                             self.assertEqual(validated, config.data['tts']['parallel_workers'])
                         generate = Mock(return_value={'completed': [0], 'failed': [], 'cancelled': 0})
-                        manager = SimpleNamespace(load_chunks=lambda: [{'uid': 'fixture'}], **{method: generate})
+                        manager = SimpleNamespace(load_chunks=lambda: [{'uid': 'fixture'}],
+                                                  get_voice_config_for_update=lambda: {}, **{method: generate})
                         state = {'audio': {'running': False}}
                         with patch.object(editor, 'CONFIG_PATH', str(path)), \
                              patch.object(editor, 'project_manager', manager), \

@@ -11,6 +11,21 @@ MAX_SCOPE_VOICE_MAPPING_BYTES = 8 * 1024**2
 from tts import get_chunk_voice_inputs
 from timeline_anchors import (TIMELINE_KEYS, build_uid_index, resolve_timeline_anchors,
                               resolve_timeline_index)
+from delivery_clips import get_delivery_line_index, get_validated_delivery_lines
+
+
+def _get_rebased_delivery_lines(lines, uid_index, chunk_start):
+    """Per-line clip assignments move with their rows; removed rows lose theirs."""
+    try:
+        points = get_validated_delivery_lines(lines)
+    except ValueError as exc:
+        raise ValueError('Voice timeline needs inspection before changing source scope.') from exc
+    rebased = []
+    for point in points:
+        index = get_delivery_line_index(point, uid_index)
+        if index is not None and index >= chunk_start:
+            rebased.append(dict(point, from_index=index - chunk_start))
+    return rebased
 
 
 def get_scope_voice_plan(voices, chunks, chunk_start):
@@ -55,6 +70,9 @@ def get_scope_voice_plan(voices, chunks, chunk_start):
             rebuilt.extend(dict(point, from_index=index - chunk_start)
                            for index, point in ordered if index > chunk_start)
             data[key] = rebuilt
+        if data.get('delivery_lines') is not None:
+            data['delivery_lines'] = _get_rebased_delivery_lines(
+                data['delivery_lines'], full_uid_index, chunk_start)
     after_uid_index = {row['uid']: index for index, row in enumerate(retained)
                        if isinstance(row.get('uid'), str) and row.get('uid')}
     before_voices = resolve_timeline_anchors(voices, uid_index=full_uid_index)

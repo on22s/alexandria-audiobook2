@@ -41,7 +41,8 @@ from core import (
 from voice_manifest import get_resolved_adapter_id_mapping
 from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting_marks_path,
                             get_catalog_voice, get_voice_clone_config, get_voice_lifecycle)
-from routers.voices import _apply_book_voice_update, _voice_asset_summary
+from routers.voices import _apply_book_voice_update, _refuse_reserved_delivery_version, _voice_asset_summary
+from delivery_clips import is_delivery_version_id
 from book_state_transaction import ensure_book_state, get_book_snapshot, get_book_snapshot_token
 from utils import atomic_json_write, file_lock, is_generic_speaker, safe_load_json, secure_filename
 
@@ -250,8 +251,12 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
                 cfg[field] = assignment[field]
         cfg = get_portable_voice_config(cfg)   # entries saved before this rule may still carry them
         cfg.pop("ready", None)
+        if any(is_delivery_version_id(version_id) for version_id in cfg.get("versions") or {}):
+            # Only a hand-edited library reaches this; version saves refuse it too.
+            _refuse_reserved_delivery_version()
         # Preserve the current character's book-specific parts: its alias,
-        # ready flag, character-state versions and voice/style timelines.
+        # ready flag, character-state versions, voice/style timelines and
+        # delivery-clip lines.
         current = result_config.get(char) if isinstance(result_config.get(char), dict) else {}
         if current.get("alias_of"):
             cfg["alias_of"] = current["alias_of"]
@@ -259,6 +264,8 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
             cfg["ready"] = True
         if "style_timeline" in current:
             cfg["style_timeline"] = copy.deepcopy(current["style_timeline"])
+        if "delivery_lines" in current:
+            cfg["delivery_lines"] = copy.deepcopy(current["delivery_lines"])
         own_states = {key: value for key, value in (current.get("versions") or {}).items()
                       if isinstance(value, dict) and "persona_state" in value}
         if own_states:
