@@ -278,6 +278,86 @@ class VerifierShardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "skipped"):
             verify_release.validate_unittest_output("Ran 600 tests in 1.0s\n\nOK (skipped=2)\n")
 
+    def test_unit_floor_scales_with_the_shard_count_and_keeps_500_unsharded(self):
+        """#2667: one shard of N must meet ceil(500 / N); an unsharded run keeps 500."""
+        self.assertEqual(500, verify_release.get_unit_test_floor())
+        self.assertEqual(500, verify_release.get_unit_test_floor(1))
+        self.assertEqual(84, verify_release.get_unit_test_floor(6))  # CI's 6-way split
+        self.assertEqual(72, verify_release.get_unit_test_floor(7))
+        self.assertEqual(21, verify_release.get_unit_test_floor(24))
+        for count in (0, -6, True, 6.0, "6", None):
+            with self.subTest(count=count), self.assertRaises(ValueError):
+                verify_release.get_unit_test_floor(count)
+
+    def test_validator_refuses_a_vanished_suite_against_the_shards_own_floor(self):
+        cases = (
+            ((16, 24), 474, None),
+            ((16, 24), 21, None),
+            ((16, 24), 20, "ran only 20 tests in shard 16/24, under the 21 floor"),
+            ((16, 24), 0, "ran only 0 tests in shard 16/24, under the 21 floor"),
+            ((1, 6), 84, None),
+            ((6, 6), 83, "ran only 83 tests in shard 6/6, under the 84 floor"),
+            ((1, 1), 499, "ran only 499 tests in shard 1/1, under the 500 floor"),
+            (None, 500, None),
+            (None, 499, "ran only 499 tests, under the 500 floor"),
+            (None, 0, "ran only 0 tests, under the 500 floor"),
+        )
+        for shard, ran, error in cases:
+            output = f"Ran {ran} tests in 1.0s\n\nOK\n"
+            for value in (output, io.StringIO(output)):
+                with self.subTest(shard=shard, ran=ran, streaming=not isinstance(value, str)):
+                    if error is None:
+                        self.assertEqual(ran, verify_release.validate_unittest_output(value, shard=shard))
+                    else:
+                        with self.assertRaisesRegex(ValueError, re.escape(error)
+                                                    + r".*the suite is not being found.*tests/__init__\.py"):
+                            verify_release.validate_unittest_output(value, shard=shard)
+
+    def run_unit_gate_end_to_end(self, args, ran):
+        """main() through the real run_command; only the unit child is a stand-in that prints `ran`."""
+        real_run_command = verify_release.run_command
+        child = ("import json, sys; n = int(sys.argv[2]); "
+                 "json.dump({'test_ids': [f't.{i}' for i in range(n)]}, open(sys.argv[1], 'w')); "
+                 "print(f'Ran {n} tests in 1.0s'); print(); print('OK')")
+
+        def command(label, cmd, cwd, **kwargs):
+            if "--test-report" not in cmd:
+                return None
+            receipt = cmd[cmd.index("--test-report") + 1]
+            return real_run_command(label, [sys.executable, "-c", child, receipt, str(ran)], cwd, **kwargs)
+
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(verify_release, "compile_python_files", return_value=None), \
+             patch.object(verify_release, "run_command", side_effect=command), \
+             patch.object(verify_release, "run_api_suite", return_value={}), \
+             patch.object(sys, "stdout", io.StringIO()), patch.object(sys, "stderr", io.StringIO()):
+            path = Path(directory) / "report.json"
+            code = verify_release.main([*args, "--skip-evidence-recheck", "--json-report", str(path)])
+            report = json.loads(path.read_text(encoding="utf-8"))
+        return code, report
+
+    def test_a_small_passing_shard_is_accepted_and_a_vanished_one_refused_end_to_end(self):
+        """#2667: `ready.sh --shard 16/24` ran 474 tests, all passed, and was refused under 500."""
+        for args, ran, floor in ((("--shard", "16/24"), 474, None), (("--shard", "16/24"), 21, None),
+                                 (("--shard", "16/24"), 20, "shard 16/24, under the 21 floor"),
+                                 (("--shard", "16/24"), 0, "shard 16/24, under the 21 floor"),
+                                 (("--shard", "2/6"), 84, None),
+                                 (("--shard", "2/6"), 83, "shard 2/6, under the 84 floor"),
+                                 (("--shard", "1/6"), 0, "shard 1/6, under the 84 floor"),
+                                 ((), 500, None), ((), 499, "tests, under the 500 floor"),
+                                 ((), 0, "tests, under the 500 floor")):
+            with self.subTest(args=args, ran=ran):
+                code, report = self.run_unit_gate_end_to_end(args, ran)
+                unit = [gate for gate in report["gates"] if gate["name"] == "unit_tests"]
+                if floor is None:
+                    self.assertEqual((0, "passed"), (code, report["status"]))
+                    self.assertEqual(ran, unit[0]["result"]["tests_ran"])
+                else:
+                    self.assertEqual((1, "failed", "unit_tests"),
+                                     (code, report["status"], report["failure"]["gate"]))
+                    self.assertIn(f"ran only {ran} tests", report["failure"]["message"])
+                    self.assertIn(floor, report["failure"]["message"])
+
     def run_main(self, *args, module_durations=None):
         names, commands = [], []
         if module_durations is None:
