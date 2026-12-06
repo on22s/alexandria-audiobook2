@@ -706,6 +706,81 @@ def _first_visible_body(root):
     return saw_body, None, False
 
 
+def _get_flow_segments(start, root, saw_body, legacy_bodyless_root):
+    """Segments read-aloud maps for ``start``'s subtree (see get_xhtml_segments)."""
+    segments = []
+
+    def _emit(el):
+        text = _visible_text(el, _EXCLUDE_METADATA)
+        if not text:
+            return
+        segments.append({"fragment": el.get('id') or None, "text": text, "element": el})
+
+    def _process(el):
+        tag = _local(el.tag)
+        if _is_excluded_tag(el.tag, _EXCLUDE_METADATA) or _is_hidden_element(el):
+            return
+        if tag == 'html':
+            # Chunk timing can use the legacy root fragment when head text
+            # alone selected it. Keep metadata out of the fragment text.
+            excluded = _EXCLUDE if legacy_bodyless_root else _EXCLUDE_METADATA
+            if el is root and not saw_body and _has_direct_text(el, excluded):
+                _emit(el)
+                head = el.find(_XHTML_HEAD)
+                if segments and head is not None and not _is_hidden_element(head):
+                    title = head.find(f'{{{XHTML_NS}}}title')
+                    if title is not None and not _is_hidden_element(title):
+                        segments[-1]["bodyless_title"] = _visible_text(title)
+                return
+            for child in el:
+                _process(child)
+            return
+        if tag in _BLOCK or tag in _CONTAINER:
+            if _has_direct_text(el, _EXCLUDE_METADATA):
+                _emit(el)
+                return
+            if tag in _BLOCK and not _has_block_descendant(el):
+                _emit(el)
+                return
+            for child in el:
+                _process(child)
+            return
+        for child in el:
+            _process(child)
+
+    _process(start)
+    return segments
+
+
+def _get_chapter_segments(root, legacy_bodyless_root=False):
+    """Return read-aloud's segments for ``root`` and whether a head body supplied them.
+
+    This is the one head-body decision (Rule 15): text extraction asks
+    :func:`is_head_body_chapter`, which calls this, so both sides choose the
+    same chapter text (#2561).
+    """
+    saw_body, body, body_in_head = _first_visible_body(root)
+    if saw_body and body is None:
+        # Bodies exist, but every one sits inside a hidden subtree. There is
+        # no visible segment root, so there is nothing to narrate.
+        return [], False
+    segments = _get_flow_segments(root, root, saw_body, legacy_bodyless_root)
+    if body_in_head and not any(get_spoken_words(segment["text"]) for segment in segments):
+        # Older books can place their only body inside a head element.
+        # Ornaments outside it carry no timing and do not replace it.
+        return _get_flow_segments(body, root, saw_body, legacy_bodyless_root), True
+    return segments, False
+
+
+def is_head_body_chapter(root):
+    """Whether read-aloud narrates only the visible body inside ``root``'s head.
+
+    ``root`` is a parsed chapter whose hidden attributes apply. Raises
+    ``RecursionError`` for a document too deeply nested to segment.
+    """
+    return _get_chapter_segments(root)[1]
+
+
 def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML_BYTES,
                        *, media_type=None, declared_paths=None, package_path=None,
                        legacy_bodyless_root=False):
@@ -798,58 +873,8 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
             seen_ids.add(element_id)
     if _is_hidden_element(root):
         return root, [], ""
-    saw_body, body, body_in_head = _first_visible_body(root)
-    if saw_body and body is None:
-        # Bodies exist, but every one sits inside a hidden subtree. There is
-        # no visible segment root, so there is nothing to narrate.
-        return root, [], ""
-    segments = []
-
-    def _emit(el):
-        text = _visible_text(el, _EXCLUDE_METADATA)
-        if not text:
-            return
-        segments.append({"fragment": el.get('id') or None, "text": text, "element": el})
-
-    def _process(el):
-        tag = _local(el.tag)
-        if _is_excluded_tag(el.tag, _EXCLUDE_METADATA) or _is_hidden_element(el):
-            return
-        if tag == 'html':
-            # Chunk timing can use the legacy root fragment when head text
-            # alone selected it. Keep metadata out of the fragment text.
-            excluded = _EXCLUDE if legacy_bodyless_root else _EXCLUDE_METADATA
-            if el is root and not saw_body and _has_direct_text(el, excluded):
-                _emit(el)
-                head = el.find(_XHTML_HEAD)
-                if segments and head is not None and not _is_hidden_element(head):
-                    title = head.find(f'{{{XHTML_NS}}}title')
-                    if title is not None and not _is_hidden_element(title):
-                        segments[-1]["bodyless_title"] = _visible_text(title)
-                return
-            for child in el:
-                _process(child)
-            return
-        if tag in _BLOCK or tag in _CONTAINER:
-            if _has_direct_text(el, _EXCLUDE_METADATA):
-                _emit(el)
-                return
-            if tag in _BLOCK and not _has_block_descendant(el):
-                _emit(el)
-                return
-            for child in el:
-                _process(child)
-            return
-        for child in el:
-            _process(child)
-
     try:
-        _process(root)
-        if body_in_head and not any(get_spoken_words(segment["text"]) for segment in segments):
-            # Older books can place their only body inside a head element.
-            # Ornaments outside it carry no timing and do not replace it.
-            segments.clear()
-            _process(body)
+        segments, _head_body = _get_chapter_segments(root, legacy_bodyless_root)
     except RecursionError as error:
         raise ValueError(f"Spine document is too deeply nested to segment: {path}") from error
     full_text = "\n".join(segment["text"] for segment in segments)

@@ -13,7 +13,10 @@ hidden subtrees (`target_in_hidden_subtree`), duplicate navigation,
 duplicate-anchor first-occurrence behavior, title insertion/suppression decisions,
 omitted HTML `hidden` content in well-formed XHTML (`hidden_content` rows
 recording omitted element counts and first element location, never the hidden
-text), recovered case/NFC-mismatched resources (`resource_recovery` rows naming
+text), text inside the `<head>` of well-formed XHTML that is not spoken
+(`omitted_content` rows with reason `xhtml_head_not_spoken`, whether the
+chapter is a body inside the head, and the first line; never the text),
+recovered case/NFC-mismatched resources (`resource_recovery` rows naming
 the declared href, the member read and the contexts that fit the report budget),
 duplicate ZIP member names (`duplicate_archive_member`), and skipped
 missing/non-HTML/empty resources.
