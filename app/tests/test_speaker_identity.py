@@ -2203,7 +2203,9 @@ class DotlessIIdentityTests(unittest.TestCase):
                 self.assertEqual("ibrahim", _identity_key(spelling))
         self.assertEqual("ii", get_case_folded("ii\u0307\u0307"))
         self.assertEqual(get_case_folded("ii\u0307\u0307"), get_case_folded(get_case_folded("ii\u0307\u0307")))
-        for first, second in (("İlker", "Ilkay"), ("İbrahim", "Ïbrahim"), ("İbrahim", "Abrahim")):
+        # Only the dot on `i` goes: a dot above another letter stays.
+        for first, second in (("İlker", "Ilkay"), ("İbrahim", "Ïbrahim"), ("İbrahim", "Abrahim"),
+                              ("Z\u0307ofia", "Zofia"), ("Żofia", "Zofia")):
             with self.subTest(first=first, second=second):
                 self.assertNotEqual(get_case_folded(first), get_case_folded(second))
 
