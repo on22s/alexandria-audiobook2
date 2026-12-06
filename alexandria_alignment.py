@@ -916,20 +916,39 @@ def _mark_decode_damage(error):
 codecs.register_error(_DECODE_DAMAGE_ERRORS, _mark_decode_damage)
 
 
+# An HTML parser ends ``<!DOCTYPE`` and ``<?`` at their first ``>`` and reads
+# what follows as text, up to the next tag opener (#2449).
+_HTML_TOKEN_EDGE = re.compile(rb'>|<[A-Za-z!?/]')
+
+
 def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
     """Return whether a replacement the decode made reaches narrated text.
 
-    No reader narrates markup (tags, attributes, comments, processing
-    instructions, the declaration) or the ``title``, ``script`` and ``style``
-    of an XHTML ``head``: extraction skips those tags and, for well-formed
-    XHTML, the whole head (#2561), read-aloud never maps the head, and
-    ``load_epub`` narrates the body. Any other character data or CDATA can be
-    narrated by some reader (a ``text/html`` chapter's other head text, a nav
-    or NCX label, an OPF title), and so can an entity value. The walk must be
-    over the readers' own ``text``: when the marked decode, its marks put
-    back, is not that text (a literal mark in the document) or the structure
-    cannot be resolved (malformed XML), the damage is decided as narrated, so
-    every reader refuses the member exactly as before.
+    "Narrated" is the union of what extraction, ``load_epub`` and read-aloud
+    (spine text and SMIL-synced export) narrate for either manifest media
+    type, measured on each shape's UTF-8 twin (#2449 round 3). No reader
+    narrates, so damage there reads as before:
+
+    * markup: tags, attributes, comments, the XML declaration, and an entity
+      value that narrated character data never references;
+    * an unprefixed ``script`` or ``style`` in any namespace, anywhere, with
+      everything inside it (every reader skips the local name; a prefixed
+      ``x:style`` is narrated by extraction and ``load_epub``);
+    * an unprefixed ``title`` inside an unprefixed ``head`` that is in the
+      XHTML namespace, or in a document whose root is not: extraction and
+      ``load_epub`` skip ``title``, and read-aloud refuses a non-XHTML root
+      and excludes only the XHTML head. A ``title`` elsewhere, a prefixed
+      ``h:head``/``h:title`` and another namespace's head under an XHTML root
+      (bodyless pages) are narrated by some reader, so they count.
+
+    Everything else counts: other character data or CDATA (a ``text/html``
+    chapter narrates head text and hidden text), a reference from it to a
+    damaged entity, a referenced damaged parameter entity, and text an HTML
+    parser reads after the first ``>`` of a processing instruction or inside
+    a ``DOCTYPE``. The walk must be over the readers' own ``text``: when the
+    marked decode, its marks put back, is not that text (a literal mark in
+    the document) or the structure cannot be resolved (malformed XML), the
+    damage counts as narrated, so every reader refuses the member.
     """
     marked = codecs.getincrementaldecoder(encoding)(
         _DECODE_DAMAGE_ERRORS).decode(data, final=not partial)
@@ -937,36 +956,64 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
     if restored != (text[:len(restored)] if partial else text):
         return True
     parser = expat.ParserCreate(encoding='utf-8')
-    parser.DefaultHandler = lambda _data: None  # no entity expansion
-    stack = [('outside', None)]  # (head state, default namespace)
-    narrated = []
+    stack = [('spoken', None)]  # (state, default namespace)
+    root_is_xhtml, entities, doctype, narrated = [], {}, [], []
+
+    def is_damaged(key, seen=()):
+        value = entities.get(key)
+        return value is not None and key not in seen and (
+            _DECODE_DAMAGE_MARK in value or any(
+                is_damaged('&' + name, (*seen, key))
+                for name in re.findall(r'&([^\s&#;]+);', value)))
 
     def start_element(name, attrs):
         state, namespace = stack[-1]
         namespace = attrs.get('xmlns', namespace)
-        if namespace == _XHTML_NS and state == 'outside' and name == 'head':
-            state = 'head'
-        elif (namespace == _XHTML_NS and state == 'head'
-              and name in ('title', 'script', 'style')):
-            state = 'unspoken'
+        if not root_is_xhtml:
+            prefix = name.rpartition(':')[0]
+            root_is_xhtml.append(_XHTML_NS == (
+                attrs.get('xmlns:' + prefix) if prefix else namespace))
+        if state != 'unspoken':
+            if name in _NONSPOKEN_TAGS:
+                state = 'unspoken'
+            elif name == 'head' and (namespace == _XHTML_NS
+                                     or not root_is_xhtml[0]):
+                state = 'head'
+            elif name == 'title' and state == 'head':
+                state = 'unspoken'
         stack.append((state, namespace))
 
-    def character_data(value):
-        if _DECODE_DAMAGE_MARK in value and stack[-1][0] != 'unspoken':
-            narrated.append(True)
-
-    def entity_decl(_name, _parameter, value, *_rest):
-        if value and _DECODE_DAMAGE_MARK in value:
-            narrated.append(True)
+    def note(value, damaged):
+        if damaged and stack[-1][0] != 'unspoken':
+            narrated.append(value)
 
     parser.StartElementHandler = start_element
     parser.EndElementHandler = lambda _name: stack.pop()
-    parser.CharacterDataHandler = character_data
-    parser.EntityDeclHandler = entity_decl
+    parser.CharacterDataHandler = lambda value: note(
+        value, _DECODE_DAMAGE_MARK in value)
+    # No entity is expanded: a reference arrives here, and counts when it is
+    # in narrated text (or is a parameter entity) and its value is damaged.
+    parser.DefaultHandler = lambda value: note(value, value[:1] in '&%' and (
+        value[-1:] == ';' and is_damaged(value[:-1])))
+    parser.EntityDeclHandler = lambda name, parameter, value, *_rest: (
+        entities.__setitem__(('%' if parameter else '&') + name, value))
+    parser.ProcessingInstructionHandler = lambda _target, value: note(
+        value, _DECODE_DAMAGE_MARK in value.partition('>')[2])
+    parser.StartDoctypeDeclHandler = lambda *_args: doctype.append(
+        document.find(b'<!DOCTYPE'))  # Expat's index is past the external id
+    parser.EndDoctypeDeclHandler = lambda: doctype.append(
+        parser.CurrentByteIndex)
     try:
-        parser.Parse(marked.encode('utf-8'), not partial)
+        document = marked.encode('utf-8')
+        parser.Parse(document, not partial)
     except (expat.ExpatError, UnicodeEncodeError):
         return True
+    if doctype:
+        region = document[doctype[0]:(doctype + [None])[1]]
+        for found in re.finditer(re.escape(_DECODE_DAMAGE_MARK.encode('utf-8')),
+                                 region):
+            if _HTML_TOKEN_EDGE.findall(region, 0, found.start())[-1:] == [b'>']:
+                return True
     return bool(narrated)
 
 
@@ -1160,9 +1207,10 @@ def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
     if declared_usable and not bomless_utf16 and '\ufffd' in text:
         # The tolerant decode replaced bytes its codec cannot decode, or the
         # document holds a literal U+FFFD. Only a replacement that reaches
-        # narrated text is refused (#2449); one confined to the head's title
-        # or to markup reads as before. A bounded slice may end inside a
-        # character, so its tail is not decided here.
+        # narrated text is refused (#2449); one confined to text no reader
+        # narrates (:func:`_has_narrated_decode_damage`) reads as before. A
+        # bounded slice may end inside a character, so its tail is not decided
+        # here.
         encoding = _decode_head_encoding(data)[0]
         try:
             codecs.getincrementaldecoder(encoding)().decode(
@@ -1239,7 +1287,7 @@ def decode_epub_markup(raw, *, resource=None, errors='replace'):
     ``errors='strict'`` to reject malformed declarations and undecodable bytes.
     Extraction and narrated chapters use the default ``errors='replace'``,
     but a replacement the decode made in narrated text is refused by name
-    (#2449); one confined to the head's title or to markup is returned, and a
+    (#2449); one confined to text no reader narrates is returned, and a
     literal U+FFFD in the document is kept. When the declaration
     names an
     unusable codec the bytes are read as strict UTF-8 and the declaration is
@@ -1756,7 +1804,7 @@ def strip_hidden_xml(content):
     ``saw_visible_element``). Return ``None`` for an unusable declaration,
     an EPUB decode refusal (including bytes a usable codec cannot decode in
     narrated text, #2449), or an XML walk refusal. A usable codec may still
-    insert U+FFFD in the head's title or in markup, and those substitutions
+    insert U+FFFD in text no reader narrates, and those substitutions
     can appear in a successful cut. Strings go directly to
     :func:`cut_xml_subtrees`.
     """
@@ -2129,8 +2177,8 @@ def load_epub(path: str | BinaryIO) -> str:
                     # cut if the literal document is invalid XML (#2409). An
                     # unusable declaration already decoded as strict UTF-8, so
                     # it needs no retry (#2514). A replacement in narrated text
-                    # is refused above (#2449); one in the head's title or in
-                    # markup still reaches this retry.
+                    # is refused above (#2449); one in text no reader
+                    # narrates still reaches this retry.
                     try:
                         literal_text = content.decode('utf-8-sig')
                     except UnicodeDecodeError:

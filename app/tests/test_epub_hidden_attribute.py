@@ -2977,24 +2977,64 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
 
     def test_decode_damage_outside_narrated_text_reads_as_before(self):
         # #2449 owner decision (2026-12-06): a page whose only decode damage
-        # sits in text no reader narrates - the head's title, script or
-        # style, an attribute, a comment - is not refused. Every reader
+        # sits in text no reader narrates is not refused. Every reader
         # narrates exactly what its UTF-8-declared twin narrates, as on main.
+        # Round 3 measured each shape's twin with extraction, load_epub and
+        # read-aloud (spine and export) for both media types; none narrates
+        # the damaged text.
+        xhtml = ' xmlns="http://www.w3.org/1999/xhtml"'
+        damaged = '表紙 Café'
+        entity = f'<!DOCTYPE html [<!ENTITY e "{damaged}">]>'
         places = {
-            'title': {'title': '表紙 Café'},
-            'attribute': {'attr': '表紙 Café'},
-            'comment': {'comment': '表紙 Café'},
-            'head style': {'head': '<style>p { content: "表紙 Café" }</style>'},
-            'head script': {'head': '<script>var x = "表紙 Café";</script>'},
-            'title, attribute and comment': {
-                'title': '表紙', 'attr': '補助', 'comment': '第一章'},
+            'title': self._narrated_doc(title=damaged),
+            'attribute': self._narrated_doc(attr=damaged),
+            'comment': self._narrated_doc(comment=damaged),
+            'head style': self._narrated_doc(
+                head=f'<style>p {{ content: "{damaged}" }}</style>'),
+            'head script': self._narrated_doc(
+                head=f'<script>var x = "{damaged}";</script>'),
+            'title, attribute and comment': self._narrated_doc(
+                title='表紙', attr='補助', comment='第一章'),
+            # Round 3 (score 1 M1): script and style anywhere, in any
+            # namespace; a head title whatever the namespace when the root is
+            # not XHTML; an entity that narrated text never references.
+            'body style': self._narrated_doc(
+                body=f'<style>p {{ content: "{damaged}" }}</style>'),
+            'body script': self._narrated_doc(
+                body=f'<script>var x = "{damaged}";</script>'),
+            'style holding an element': self._narrated_doc(
+                body=f'<style><b>{damaged}</b></style>'),
+            'SVG style': self._narrated_doc(
+                body='<svg xmlns="http://www.w3.org/2000/svg"><style>'
+                     f'/* {damaged} */</style></svg>'),
+            'head without the XHTML namespace': self._narrated_doc(
+                title=damaged).replace(xhtml, ''),
+            'head in another namespace': self._narrated_doc(
+                title=damaged).replace(xhtml, ' xmlns="urn:x"'),
+            'XHTML title in a head outside the XHTML namespace': self._narrated_doc(
+                ).replace(xhtml, '').replace(
+                '<title>T</title>', f'<title{xhtml}>{damaged}</title>'),
+            'title in another namespace in the XHTML head': self._narrated_doc(
+                ).replace('<title>T</title>',
+                          f'<title xmlns="urn:x">{damaged}</title>'),
+            'entity referenced only from the title': entity + self._narrated_doc(
+                title='&e;'),
+            'entity never referenced': entity + self._narrated_doc(),
+            # An HTML parser reads past the first ">" of a PI or DOCTYPE, but
+            # not here: no ">" precedes the damage, or it is in the title.
+            'processing instruction': self._narrated_doc(
+                body=f'<?note {damaged}?>'),
+            'processing instruction in the title': self._narrated_doc(
+                title=f'T<?note a>{damaged}?>'),
+            'second entity never referenced': (
+                f'<!DOCTYPE html [<!ENTITY a "x"><!ENTITY e "{damaged}">]>'
+                + self._narrated_doc()),
         }
 
         def declare(codec, pad=''):
             return f'<?xml version="1.0"{pad} encoding="{codec}"?>'
 
-        for place, parts in places.items():
-            doc = self._narrated_doc(**parts)
+        for place, doc in places.items():
             twin = (declare('utf-8') + doc).encode('utf-8')
             twin_raw = make_epub('', raw_document=twin, toc_links=[])
             twin_text = extract_epub_text('synthetic.epub', archive_bytes=twin_raw)
@@ -3044,51 +3084,172 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
 
     def test_decode_damage_that_reaches_narrated_text_is_refused(self):
         # #2449: damage anywhere a reader can narrate refuses the page in
-        # every reader. Besides body text that covers CDATA, a title outside
-        # the head, head text outside title/script/style (a text/html
-        # chapter's extraction narrates it), an entity value, a head that
-        # is not the XHTML head, and a document whose structure cannot be
-        # read (the decision cannot place the damage, so it refuses).
+        # every reader, for both manifest media types. Round 3 measured each
+        # shape's UTF-8 twin: a title outside the head and an SVG title
+        # (read-aloud), head text and hidden text (a text/html chapter's
+        # extraction and load_epub), a prefixed head, title or style (extraction,
+        # load_epub), STYLE in capitals and another namespace's head under an
+        # XHTML root (read-aloud), an entity referenced from body text
+        # (read-aloud), and an HTML parser's text after the first ">" of a
+        # processing instruction or DOCTYPE (text/html extraction and
+        # load_epub). A document whose structure cannot be read is refused
+        # because the decision cannot place the damage.
+        xhtml = 'http://www.w3.org/1999/xhtml'
         rows = {
             'body text': self._narrated_doc(body='<p>Café.</p>'),
             'CDATA': self._narrated_doc(body='<p><![CDATA[Café]]></p>'),
             'title in the body': self._narrated_doc(body='<title>表紙</title>'),
+            'SVG title': self._narrated_doc(
+                body='<svg xmlns="http://www.w3.org/2000/svg"><title>表紙</title>'
+                     '</svg>'),
             'head text outside title': self._narrated_doc(head='<meta/>表紙'),
             'head paragraph': self._narrated_doc(head='<p>表紙</p>'),
-            'entity value': ('<!DOCTYPE html [<!ENTITY e "Café">]>'
-                             + self._narrated_doc(body='<p>&e;</p>')),
-            'head without the XHTML namespace': self._narrated_doc(
-                title='表紙').replace(' xmlns="http://www.w3.org/1999/xhtml"', ''),
-            'XHTML title in a head outside the XHTML namespace': self._narrated_doc(
-                ).replace(' xmlns="http://www.w3.org/1999/xhtml"', '').replace(
-                '<title>T</title>',
-                '<title xmlns="http://www.w3.org/1999/xhtml">表紙</title>'),
+            'hidden body text': self._narrated_doc(body='<p hidden="">表紙</p>'),
             'prefixed head': self._narrated_doc().replace(
                 '<head><title>T</title></head>',
-                '<h:head xmlns:h="http://www.w3.org/1999/xhtml"><h:title>表紙'
-                '</h:title></h:head>'),
+                f'<h:head xmlns:h="{xhtml}"><h:title>表紙</h:title></h:head>'),
+            'prefixed title in the head': self._narrated_doc().replace(
+                '<title>T</title>', f'<h:title xmlns:h="{xhtml}">表紙</h:title>'),
+            'prefixed style':self._narrated_doc(
+                body='<x:style xmlns:x="urn:x">表紙</x:style>'),
+            'STYLE in capitals': self._narrated_doc(body='<STYLE>表紙</STYLE>'),
+            'another namespace head under an XHTML root, no body': (
+                f'<html xmlns="{xhtml}"><head xmlns="urn:x"><title>表紙</title>'
+                '</head><p>Hello there.</p></html>'),
+            'unprefixed head under a prefixed XHTML root, no body': (
+                f'<h:html xmlns:h="{xhtml}"><head><title>表紙</title></head>'
+                '<h:p>Hello there.</h:p></h:html>'),
+            'another namespace head inside the body':self._narrated_doc(
+                body='<head xmlns="urn:x"><title>表紙</title></head>'),
+            'entity value': ('<!DOCTYPE html [<!ENTITY e "Café">]>'
+                             + self._narrated_doc(body='<p>&e;</p>')),
+            'entity referenced through another entity': (
+                '<!DOCTYPE html [<!ENTITY e "Café"><!ENTITY f "&e;">]>'
+                + self._narrated_doc(body='<p>&f;</p>')),
+            'entity holding markup': ('<!DOCTYPE html [<!ENTITY e "<b>表紙</b>">]>'
+                                      + self._narrated_doc(title='&e;')),
+            'processing instruction with ">"': self._narrated_doc(
+                body='<?note a>表紙?>'),
+            'DOCTYPE comment with ">"': ('<!DOCTYPE html [<!-- a > 表紙 -->]>'
+                                         + self._narrated_doc()),
+            'DOCTYPE system id with ">"': ('<!DOCTYPE html SYSTEM "a>表紙">'
+                                           + self._narrated_doc()),
+            'entity value with "< " after ">"': (
+                '<!DOCTYPE html [<!ENTITY e "a>b< 表紙">]>' + self._narrated_doc()),
             'malformed document': self._narrated_doc(
                 title='表紙', body='<p>Unclosed.'),
         }
         kind = r"is not valid ascii: it contains bytes ascii cannot decode"
         for label, doc in rows.items():
             payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode('utf-8')
-            raw = make_epub('', raw_document=payload, toc_links=[])
             with self.subTest(case=label, site='decision'):
                 self.assertRegex(str(alignment.get_epub_markup_refusal(
                     payload, 'OEBPS/ch1.xhtml')), kind + r": 'OEBPS/ch1\.xhtml'$")
             with self.subTest(case=label, site='tolerant decode'):
                 with self.assertRaisesRegex(alignment.EpubMarkupRefusal, kind):
                     alignment.decode_epub_markup(payload, resource='OEBPS/ch1.xhtml')
-            with self.subTest(case=label, site='extraction'):
+            for media_type in ('application/xhtml+xml', 'text/html'):
+                raw = make_epub('', raw_document=payload, toc_links=[],
+                                media_type=media_type)
+                with self.subTest(case=label, media_type=media_type, site='extraction'):
+                    with self.assertRaisesRegex(ValueError, kind):
+                        extract_epub_text('synthetic.epub', archive_bytes=raw)
+                with self.subTest(case=label, media_type=media_type, site='load_epub'):
+                    with self.assertRaisesRegex(ValueError, kind):
+                        _load_bytes(raw)
+                with self.subTest(case=label, media_type=media_type,
+                                  site='readaloud_spine'):
+                    with self.assertRaisesRegex(ValueError, kind):
+                        get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        # Navigation labels and the OPF title become narrated text too.
+        package = {
+            'nav label': ('OEBPS/nav.xhtml',
+                          f'<html xmlns="{xhtml}"><head><title>Nav</title></head>'
+                          '<body><nav><ol><li><a href="ch1.xhtml">{}</a></li></ol>'
+                          '</nav></body></html>'),
+            'NCX label': ('OEBPS/toc.ncx',
+                          '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" '
+                          'version="2005-1"><head/><docTitle><text>Book</text>'
+                          '</docTitle><navMap><navPoint id="n1"><navLabel><text>{}'
+                          '</text></navLabel><content src="ch1.xhtml"/></navPoint>'
+                          '</navMap></ncx>'),
+            'OPF title': ('OEBPS/content.opf',
+                          '<package xmlns="http://www.idpf.org/2007/opf" '
+                          'version="3.0"><metadata xmlns:dc="http://purl.org/dc/'
+                          'elements/1.1/"><dc:title>{}</dc:title></metadata>'
+                          '</package>'),
+        }
+        for label, (resource, template) in package.items():
+            with self.subTest(case=label):
+                damaged = ('<?xml version="1.0" encoding="ascii"?>'
+                           + template.format('表紙')).encode('utf-8')
+                twin = damaged.replace(b'"ascii"', b'"utf-8"')
+                self.assertRegex(str(alignment.get_epub_markup_refusal(
+                    damaged, resource)), kind)
+                self.assertIsNone(alignment.get_epub_markup_refusal(twin, resource))
+
+    def test_decode_damage_the_decision_does_not_place_is_refused(self):
+        # #2449 round 3: shapes whose UTF-8 twin no reader narrates, but whose
+        # damage the decision deliberately does not place, so they are
+        # refused as before. Another namespace's head beside an XHTML body is
+        # narrated by read-aloud once the page has no body, which the walk
+        # cannot know at the head; a prefixed head keeps every head title
+        # prefixed or not on the narrated side; a parameter entity that is
+        # referenced defines declarations the walk does not expand; HEAD in
+        # capitals is not the head. These are conservative, not narrated.
+        xhtml = 'http://www.w3.org/1999/xhtml'
+        rows = {
+            'another namespace head beside an XHTML body': self._narrated_doc(
+                title='表紙').replace('<head>', '<head xmlns="urn:x">'),
+            'prefixed head, unprefixed title': self._narrated_doc(
+                title='表紙').replace('<head>', f'<h:head xmlns:h="{xhtml}">')
+                .replace('</head>', '</h:head>'),
+            'referenced parameter entity': (
+                '<!DOCTYPE html [<!ENTITY % p "<!ENTITY e \'表紙\'>"> %p;]>'
+                + self._narrated_doc()),
+            'HEAD in capitals': self._narrated_doc(title='表紙').replace(
+                '<head>', '<HEAD>').replace('</head>', '</HEAD>'),
+        }
+        for label, doc in rows.items():
+            with self.subTest(case=label):
+                payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode(
+                    'utf-8')
+                twin = payload.replace(b'"ascii"', b'"utf-8"')
+                self.assertRegex(str(alignment.get_epub_markup_refusal(
+                    payload, 'OEBPS/ch1.xhtml')), r'is not valid ascii')
+                self.assertEqual('Hello there.\n\nAfter.', extract_epub_text(
+                    'synthetic.epub', archive_bytes=make_epub(
+                        '', raw_document=twin, toc_links=[])))
+
+    def test_title_damage_in_markup_expat_cannot_parse_is_refused(self):
+        # #2449 round 3 (score 1 N2), kept on purpose: a text/html chapter
+        # that Expat cannot parse (an HTML entity with no DTD) is refused for
+        # damage only in its title, although main imported it through the
+        # HTML parser. The decision is one function of the member bytes,
+        # shared by readers that do not know the media type (read-aloud's
+        # spine and retained readers), so it cannot switch to HTML structure
+        # for text/html alone without the readers disagreeing on one page;
+        # and doing it for every page would read unparseable XHTML. Its
+        # UTF-8 twin still imports, so only the damage is refused.
+        doc = self._narrated_doc(title='表紙', body='<p>A&nbsp;B</p>')
+        payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode('utf-8')
+        twin = payload.replace(b'"ascii"', b'"utf-8"')
+        kind = r"is not valid ascii: it contains bytes ascii cannot decode"
+        self.assertRegex(str(alignment.get_epub_markup_refusal(
+            payload, 'OEBPS/ch1.xhtml')), kind)
+        for media_type in ('text/html', 'application/xhtml+xml'):
+            with self.subTest(media_type=media_type):
                 with self.assertRaisesRegex(ValueError, kind):
-                    extract_epub_text('synthetic.epub', archive_bytes=raw)
-            with self.subTest(case=label, site='load_epub'):
+                    extract_epub_text('synthetic.epub', archive_bytes=make_epub(
+                        '', raw_document=payload, toc_links=[],
+                        media_type=media_type))
                 with self.assertRaisesRegex(ValueError, kind):
-                    _load_bytes(raw)
-            with self.subTest(case=label, site='readaloud_spine'):
-                with self.assertRaisesRegex(ValueError, kind):
-                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                    _load_bytes(make_epub('', raw_document=payload, toc_links=[],
+                                          media_type=media_type))
+        self.assertIsNone(alignment.get_epub_markup_refusal(twin, 'OEBPS/ch1.xhtml'))
+        self.assertEqual('Hello there.\n\nA B\n\nAfter.', extract_epub_text(
+            'synthetic.epub', archive_bytes=make_epub(
+                '', raw_document=twin, toc_links=[], media_type='text/html')))
 
     def test_a_literal_replacement_neither_excuses_nor_condemns_decode_damage(self):
         # #2449: only replacements the decode made are placed. A literal
