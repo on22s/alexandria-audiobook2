@@ -6397,6 +6397,7 @@
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_an_unusable_declaration_with_malformed_markup_keeps_the_refusal"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_ascii_declared_utf8_bytes_are_refused_where_the_literal_retry_applied"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_bytes_the_declared_or_default_codec_cannot_decode_are_refused"
+    , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_decode_damage_in_a_member_utf8_cannot_hold_is_refused"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_decode_damage_is_refused_exactly_when_the_twin_is_narrated"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_decode_damage_outside_narrated_text_reads_as_before"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_decode_damage_that_reaches_narrated_text_is_refused"

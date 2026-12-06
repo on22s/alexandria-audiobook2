@@ -3412,6 +3412,22 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             self.assertIsNone(alignment.get_epub_markup_refusal(
                 payload, 'OEBPS/ch1.xhtml'))
 
+    def test_decode_damage_in_a_member_utf8_cannot_hold_is_refused(self):
+        # #2449 round 6: UTF-7 decodes "+2AA-" to a lone surrogate. XHTML
+        # extraction cannot encode it as UTF-8 and refuses even the clean
+        # twin, and the decision cannot see the media type, so damage in a
+        # comment is refused too, as round 5's Expat walk did.
+        doc = ('<?xml version="1.0" encoding="utf-7"?><html xmlns="'
+               'http://www.w3.org/1999/xhtml"><head><title>T</title></head>'
+               '<body><p>A +2AA- b</p><!-- {} --></body></html>')
+        self.assertRegex(str(alignment.get_epub_markup_refusal(
+            doc.format('\x80').encode('latin-1'), 'OEBPS/ch1.xhtml')),
+            r'is not valid utf-7')
+        twin = make_epub('', raw_document=doc.format('c').encode('latin-1'),
+                         toc_links=[])
+        with self.assertRaisesRegex(ValueError, 'cannot be encoded as UTF-8'):
+            extract_epub_text('synthetic.epub', archive_bytes=twin)
+
     def test_xhtml_extraction_is_decided_from_its_cut_on_any_tokenizer(self):
         # #2449 round 6 (score 4 N1): XHTML extraction tokenizes a chapter
         # that may open a skipped element only after its XML cut. On a stdlib
