@@ -86,7 +86,8 @@ from tts import (get_configured_narrator_spelling, get_voice_config_key, is_narr
                  ExportCancelled, ensure_audio_export_active, get_pause_duration_ms)
 from timeline_anchors import TIMELINE_KEYS, get_style_timeline_index, resolve_timeline_anchors
 from delivery_clips import (DELIVERY_VIEW_FIELDS, get_delivery_clip_problems,
-                            get_delivery_clip_refusal, get_delivery_clip_views)
+                            get_delivery_clip_refusal, get_delivery_clip_views,
+                            get_orphaned_delivery_lines)
 import voice_drift
 
 
@@ -576,6 +577,15 @@ def _get_editor_delivery_clip_views(chunks):
         return {}
 
 
+def _get_editor_delivery_clip_orphans(chunks):
+    """{voice: count} of clip assignments whose line is gone; never silent."""
+    try:
+        return get_orphaned_delivery_lines(project_manager.get_voice_config_for_update(), chunks)
+    except (ValueError, OSError, RecursionError):
+        # Voice data is optional for reviewing lines.
+        return {}
+
+
 def _is_clone_delivery(voices, chunk, index):
     if not voices:
         return False
@@ -938,10 +948,12 @@ def _get_editor_quality_sync(expected_book_token):
             outlier_error = str(exc)
         rows = get_editor_review_facts(view.chunks, project_manager.get_chunk_audio_path,
                                       expected_book_token, voice_config=voices)
+        delivery_clip_orphans = _get_editor_delivery_clip_orphans(view.chunks)
     chunks = view.cast.ensure_chunk_views(view.chunks)
     snapshot = view.polls.ensure_snapshot(chunks, identity, None)
     return {'book_token': snapshot['book_token'], 'revision': snapshot['revision'],
-            'outlier_labels': OUTLIER_LABELS, 'outlier_error': outlier_error, 'rows': rows}
+            'outlier_labels': OUTLIER_LABELS, 'outlier_error': outlier_error, 'rows': rows,
+            'delivery_clip_orphans': delivery_clip_orphans}
 
 
 _DELETED_CHUNK_UNDO_TTL_SECONDS = 1800

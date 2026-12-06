@@ -13,6 +13,11 @@ identity already binds. Without ``delivery_lines`` nothing changes.
 An assignment that cannot be used is never rendered neutral silently: the
 resolver leaves it out and ``get_delivery_clip_problems`` names the line so
 generation refuses it (Rule 8).
+
+A clip belongs to its line, not to a position. Unlike a timeline point, an
+assignment whose uid is missing from a non-empty whole-book uid index applies
+to no line (``get_delivery_line_index``); ``get_orphaned_delivery_lines``
+counts those so the editor can show them.
 """
 import copy
 import hashlib
@@ -27,6 +32,7 @@ DELIVERY_VERSION_PREFIX = "delivery:"
 DELIVERY_CLIP_DIRS = ("designed_voices", "clone_voices")
 MAX_DELIVERY_LINES = 500
 DELIVERY_VIEW_FIELDS = ("delivery_clip", "delivery_clip_problem", "delivery_clip_suggestion")
+RESERVED_VERSION_DETAIL = "Version ids starting with delivery: are reserved for delivery clips"
 
 _KEYWORDS = (("whisper", ("whisper", "hush")),
              ("shout", ("shout", "yell", "scream", "bellow", "roar")))
@@ -67,19 +73,46 @@ class _LinePlan(NamedTuple):
     problems: dict   # index -> (clip, reason)
 
 
-def _get_line_assignments(lines, uid_index):
-    """-> {index: clip-or-reason}; the last point naming a line wins."""
-    assignments = {}
-    if not isinstance(lines, list):
-        return assignments
+def is_delivery_version_id(version_id):
+    """True for a version id reserved for the resolver's clip versions."""
+    return isinstance(version_id, str) and version_id.startswith(DELIVERY_VERSION_PREFIX)
+
+
+def get_validated_delivery_lines(lines):
+    """-> stored ``delivery_lines`` as a list, or ValueError when malformed.
+
+    The one check for stored assignments: the save route, the scope rebase
+    and generation all refuse what it refuses (Rule 15). None means none.
+    """
+    if lines is None:
+        return []
+    if not isinstance(lines, list) or any(not isinstance(point, dict) for point in lines):
+        raise ValueError("delivery_lines must be a list of points")
     for point in lines:
-        if not isinstance(point, dict):
-            continue
-        try:
-            index = resolve_timeline_index(point, uid_index)
-        except (TypeError, ValueError):
-            continue
-        assignments[index] = point.get("clip")
+        get_style_timeline_index(point)
+    return lines
+
+
+def get_delivery_line_index(point, uid_index):
+    """-> the line one assignment applies to, or None when its line is gone.
+
+    A point whose uid is absent from a non-empty whole-book uid index applies
+    to no line. A point without a uid keeps its recorded index.
+    """
+    index = resolve_timeline_index(point, uid_index)
+    uid = point.get("from_uid")
+    if isinstance(uid, str) and uid and uid_index and uid not in uid_index:
+        return None
+    return index
+
+
+def _get_line_assignments(lines, uid_index):
+    """-> {index: clip}; the last point naming a line wins. ValueError when malformed."""
+    assignments = {}
+    for point in get_validated_delivery_lines(lines):
+        index = get_delivery_line_index(point, uid_index)
+        if index is not None:
+            assignments[index] = point.get("clip")
     return assignments
 
 
@@ -97,9 +130,8 @@ def _get_clip_reason(name, entry, clip, index):
     record = clips.get(clip) if isinstance(clips, dict) else None
     if record is None:
         return "clip_missing", voice
-    if (not isinstance(record, dict) or not isinstance(record.get("ref_audio"), str)
-            or not record["ref_audio"] or not isinstance(record.get("ref_text"), str)
-            or not record["ref_text"]):
+    if not isinstance(record, dict) or any(not isinstance(record.get(key), str) or not record[key]
+                                           for key in ("ref_audio", "ref_text", "sha256")):
         return "clip_invalid", voice
     if record.get("for_ref_audio") != voice.get("ref_audio"):
         return "clip_stale", voice
@@ -206,8 +238,11 @@ def _get_memo_sha256(value, digests):
 
 
 def _get_asset_reason(record, voice, digests):
-    if _get_memo_sha256(record["ref_audio"], digests) is None:
+    digest = _get_memo_sha256(record["ref_audio"], digests)
+    if digest is None:
         return "file_missing"
+    if digest != record["sha256"]:
+        return "clip_changed"
     reference = _get_memo_sha256(voice.get("ref_audio"), digests)
     return None if reference is not None and reference == record.get("for_ref_sha256") else "reference_changed"
 
@@ -242,7 +277,15 @@ def _iter_delivery_lines(voice_config, chunks, indices):
     for name, entry in voice_config.items():
         if not isinstance(entry, dict) or "delivery_lines" not in entry:
             continue
-        plan = _get_line_plan(name, timed[name], entry["delivery_lines"], uid_index)
+        try:
+            plan = _get_line_plan(name, timed[name], entry["delivery_lines"], uid_index)
+        except ValueError:
+            # Malformed storage: refuse every line this voice speaks (Rule 8).
+            for index, row in enumerate(chunks):
+                if ((wanted is None or index in wanted) and isinstance(row, dict)
+                        and _get_speaker_reason(name, row, voice_config) is None):
+                    yield index, name, None, "lines_invalid"
+            continue
         rows = sorted({*plan.applied, *plan.problems})
         for index in rows:
             if not 0 <= index < len(chunks) or (wanted is not None and index not in wanted):
@@ -277,15 +320,18 @@ _REASON_TEXT = {
     "clip_invalid": "the clip record is incomplete",
     "clip_stale": "the clip was made for a different reference",
     "voice_invalid": "the voice timeline is malformed",
+    "lines_invalid": "the saved delivery clip assignments are malformed",
     "speaker_mismatch": "the line is not spoken by this voice",
     "file_missing": "the clip file is missing",
+    "clip_changed": "the clip file changed after it was registered",
     "reference_changed": "the voice's reference audio changed after the clip was made",
 }
 
 
 def get_delivery_clip_refusal(problems):
     """One message naming every refused line (Rule 8)."""
-    parts = [f"chunk {index} ({problem['speaker']} {problem['clip']}: {_REASON_TEXT[problem['reason']]})"
+    parts = [f"chunk {index} ({' '.join(filter(None, (problem['speaker'], problem['clip'])))}: "
+             f"{_REASON_TEXT[problem['reason']]})"
              for index in sorted(problems) for problem in problems[index]]
     return ("Delivery clips cannot be used on " + "; ".join(parts)
             + ". Fix the clip or clear these assignments, then generate again.")
@@ -307,6 +353,30 @@ def get_delivery_clip_views(voice_config, chunks):
     if clipped:
         _add_suggestions(views, voice_config, chunks, clipped)
     return views
+
+
+def get_orphaned_delivery_lines(voice_config, chunks):
+    """-> {voice name: count} of assignments that apply to no line of the book.
+
+    Their line was deleted or regenerated with a new uid, or the recorded
+    index is past the end. Malformed storage is reported per line instead.
+    """
+    counts = {}
+    if not isinstance(voice_config, dict) or not isinstance(chunks, list):
+        return counts
+    uid_index = build_uid_index(chunks)
+    for name, entry in voice_config.items():
+        if not isinstance(entry, dict):
+            continue
+        try:
+            lines = get_validated_delivery_lines(entry.get("delivery_lines"))
+        except ValueError:
+            continue
+        indices = [get_delivery_line_index(point, uid_index) for point in lines]
+        count = sum(1 for index in indices if index is None or index >= len(chunks))
+        if count:
+            counts[name] = count
+    return counts
 
 
 def _has_clips(entry):
@@ -354,7 +424,11 @@ def get_delivery_clip_record(voice, ref_audio, ref_text):
     if len(parts) != 2 or parts[0] not in DELIVERY_CLIP_DIRS:
         raise ValueError("A delivery clip must be a file directly inside designed_voices/ or clone_voices/.")
     from tts import _resolve_asset_path
-    if not os.path.isfile(_resolve_asset_path("/".join(parts))):
+    # _resolve_asset_path refuses a real path outside the data root.
+    path = _resolve_asset_path("/".join(parts))
+    if os.path.islink(path):
+        raise ValueError("A delivery clip must not be a symbolic link.")
+    if not os.path.isfile(path):
         raise ValueError("The delivery clip file does not exist.")
     try:
         reference = get_voice_asset_sha256(voice["ref_audio"])

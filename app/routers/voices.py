@@ -64,8 +64,9 @@ from voice_manifest import get_adapter_id_alias_map, get_adapter_manifest_rows, 
 from tts import (VERSION_OVERLAY_EXCLUDED, get_style_timeline_index, get_version_fields,
                  get_voice_alias, get_voice_config_for_version, resolve_narrator_voice_config,
                  validate_ensemble_members, voice_category, voice_is_set)
-from delivery_clips import (DELIVERY_CLIP_NAMES, DELIVERY_VERSION_PREFIX, MAX_DELIVERY_LINES,
-                            get_delivery_clip_record)
+from delivery_clips import (DELIVERY_CLIP_NAMES, MAX_DELIVERY_LINES, RESERVED_VERSION_DETAIL,
+                            get_delivery_clip_record, get_delivery_line_index,
+                            get_validated_delivery_lines, is_delivery_version_id)
 from timeline_anchors import (TIMELINE_KEYS, TIMELINE_VIEW_FIELDS, ambiguous_uids, build_uid_index, delete_style_points,
                               canonical_point_payload,
                               get_anchor_uid, get_timeline_index_spelling, replace_style_point,
@@ -519,8 +520,8 @@ def get_validated_voice_changes(speaker, before, after, *, check_timeline=False,
             raise HTTPException(status_code=409, detail="Character-state identity is set by persona generation; reload voices")
         if STATE_VERSION_ID.fullmatch(version_id) and "persona_state" not in version and version_id not in old_versions:
             raise HTTPException(status_code=422, detail="Version ids of the form state_<id> are reserved for character states")
-        if version_id.startswith(DELIVERY_VERSION_PREFIX) and version_id not in old_versions:
-            raise HTTPException(status_code=422, detail="Version ids starting with delivery: are reserved for delivery clips")
+        if is_delivery_version_id(version_id) and version_id not in old_versions:
+            raise HTTPException(status_code=422, detail=RESERVED_VERSION_DETAIL)
     # Only seeds this save writes are checked: a legacy invalid seed already
     # stored (e.g. by a voice-library apply) must not refuse every later save.
     seed_configs = [(after, before)] + [(version, old_versions.get(version_id) or {})
@@ -1481,14 +1482,12 @@ class DeliveryLinesRequest(BaseModel):
 
 
 def _get_stored_delivery_lines(entry):
-    lines = entry.get("delivery_lines")
-    if lines is None:
-        return []
-    if not isinstance(lines, list) or any(not isinstance(point, dict) for point in lines):
+    try:
+        return get_validated_delivery_lines(entry.get("delivery_lines"))
+    except ValueError as exc:
         raise HTTPException(status_code=409, detail=(
             "The saved delivery clip assignments are malformed. "
-            "Restore the voice configuration before editing."))
-    return lines
+            "Restore the voice configuration before editing.")) from exc
 
 
 @router.post("/api/voices/{speaker}/delivery_lines")
@@ -1509,7 +1508,9 @@ async def save_delivery_lines(speaker: str, request: DeliveryLinesRequest):
             index, uid = validate_write_anchor(chunks, item.from_index, _request_anchor_uid(item))
             if uid is None and chunks is not None and 0 <= index < len(chunks):
                 uid = _ensure_timeline_uid(chunks[index])
-            lines = [point for point in lines if _get_delivery_line_index(point, uid_index) != index]
+            # An assignment whose line is gone matches no index and stays stored:
+            # undoing the deletion restores the uid, and with it the clip.
+            lines = [point for point in lines if get_delivery_line_index(point, uid_index) != index]
             if item.clip is not None:
                 lines.append({**({"from_uid": uid} if uid else {}), "from_index": index, "clip": item.clip})
         if len(lines) > max(MAX_DELIVERY_LINES, len(stored)):
@@ -1525,13 +1526,6 @@ async def save_delivery_lines(speaker: str, request: DeliveryLinesRequest):
     except ValueError as exc:
         _refuse_timeline_write_conflict(exc)
     return {"status": "saved", "speaker": speaker, "delivery_lines": entry.get("delivery_lines", [])}
-
-
-def _get_delivery_line_index(point, uid_index):
-    try:
-        return resolve_timeline_index(point, uid_index)
-    except (TypeError, ValueError):
-        return None
 
 
 class DeliveryClipRequest(BaseModel):

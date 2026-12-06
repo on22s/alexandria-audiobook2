@@ -11,19 +11,19 @@ MAX_SCOPE_VOICE_MAPPING_BYTES = 8 * 1024**2
 from tts import get_chunk_voice_inputs
 from timeline_anchors import (TIMELINE_KEYS, build_uid_index, resolve_timeline_anchors,
                               resolve_timeline_index)
+from delivery_clips import get_delivery_line_index, get_validated_delivery_lines
 
 
 def _get_rebased_delivery_lines(lines, uid_index, chunk_start):
     """Per-line clip assignments move with their rows; removed rows lose theirs."""
-    if not isinstance(lines, list) or any(not isinstance(point, dict) for point in lines):
-        raise ValueError('Voice timeline needs inspection before changing source scope.')
+    try:
+        points = get_validated_delivery_lines(lines)
+    except ValueError as exc:
+        raise ValueError('Voice timeline needs inspection before changing source scope.') from exc
     rebased = []
-    for point in lines:
-        try:
-            index = resolve_timeline_index(point, uid_index)
-        except (TypeError, ValueError) as exc:
-            raise ValueError('Voice timeline needs inspection before changing source scope.') from exc
-        if index >= chunk_start:
+    for point in points:
+        index = get_delivery_line_index(point, uid_index)
+        if index is not None and index >= chunk_start:
             rebased.append(dict(point, from_index=index - chunk_start))
     return rebased
 

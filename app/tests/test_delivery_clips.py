@@ -21,12 +21,14 @@ from fastapi.testclient import TestClient
 import delivery_clips
 from delivery_clips import (MAX_DELIVERY_LINES, get_delivery_clip_problems, get_delivery_clip_record,
                             get_delivery_clip_refusal, get_delivery_clip_suggestion,
-                            get_delivery_clip_views, resolve_delivery_clips)
+                            get_delivery_clip_views, get_orphaned_delivery_lines,
+                            resolve_delivery_clips)
 from project import ProjectManager
 from take_publication import get_receipt_voice_digest, get_take_voice_identity
-from timeline_anchors import resolve_timeline_anchors
+from timeline_anchors import build_uid_index, full_uid_index_context, resolve_timeline_anchors
 import tts
 from tts import get_chunk_render_voice_selection, get_chunk_voice_inputs
+from tests.test_support import create_test_symlink_or_skip
 
 
 NEUTRAL = "designed_voices/alice.wav"
@@ -36,8 +38,9 @@ TEEN = "designed_voices/alice_teen.wav"
 TEEN_WHISPER = "designed_voices/alice_teen__whisper.wav"
 
 
-def clip(ref_audio, for_ref=NEUTRAL, text="A soft synthetic sample.", for_sha="0" * 64):
-    return {"ref_audio": ref_audio, "ref_text": text, "for_ref_audio": for_ref, "for_ref_sha256": for_sha}
+def clip(ref_audio, for_ref=NEUTRAL, text="A soft synthetic sample.", for_sha="0" * 64, sha="1" * 64):
+    return {"ref_audio": ref_audio, "ref_text": text, "sha256": sha,
+            "for_ref_audio": for_ref, "for_ref_sha256": for_sha}
 
 
 def rows(count, speaker="ALICE"):
@@ -208,19 +211,35 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual("speaker_mismatch", get_delivery_clip_problems(voices, book, [1])[1][0]["reason"])
 
     def test_unknown_clip_unknown_uid_and_ambiguous_uid(self):
-        # Plan test 7 (negative).
+        # Plan test 7, as amended for delivery_lines by the owner (F2): a clip
+        # belongs to its line, so an unknown or ambiguous uid applies to no line.
         book = rows(6)
         voices = {"ALICE": alice(delivery_lines=[line(1, "sigh", uid="u1")])}
         resolved = resolve_timeline_anchors(voices, book)
         self.assertEqual(NEUTRAL, ref_at(resolved, book, 1)["ref_audio"])
         self.assertEqual("unknown_clip", get_delivery_clip_problems(voices, book, [1])[1][0]["reason"])
         orphan = {"ALICE": alice(delivery_lines=[line(4, uid="gone")])}
-        self.assertEqual(WHISPER, ref_at(resolve_timeline_anchors(orphan, book), book, 4)["ref_audio"])
+        self.assertEqual([NEUTRAL] * 6, [ref_at(resolve_timeline_anchors(orphan, book), book, i)["ref_audio"]
+                                         for i in range(6)])
+        self.assertEqual({}, get_delivery_clip_problems(orphan, book))
+        self.assertEqual({"ALICE": 1}, get_orphaned_delivery_lines(orphan, book))
         twice = rows(6)
         twice[5]["uid"] = "u0"  # u0 now names two lines: not resolvable
         ambiguous = {"ALICE": alice(delivery_lines=[line(3, uid="u0")])}
         resolved = resolve_timeline_anchors(ambiguous, twice)
-        self.assertEqual([WHISPER, NEUTRAL, NEUTRAL], [ref_at(resolved, twice, i)["ref_audio"] for i in (3, 0, 5)])
+        self.assertEqual([NEUTRAL] * 3, [ref_at(resolved, twice, i)["ref_audio"] for i in (3, 0, 5)])
+        self.assertEqual({"ALICE": 1}, get_orphaned_delivery_lines(ambiguous, twice))
+
+    def test_points_without_a_uid_keep_the_recorded_index(self):
+        # A book without uids has no other anchor: the index fallback stays.
+        book = [{key: value for key, value in row.items() if key != "uid"} for row in rows(4)]
+        voices = {"ALICE": alice(delivery_lines=[line(2)])}
+        resolved = resolve_timeline_anchors(voices, book)
+        self.assertEqual([NEUTRAL, NEUTRAL, WHISPER, NEUTRAL], [ref_at(resolved, book, i)["ref_audio"] for i in range(4)])
+        # With uids present, a point that never had one still uses its index.
+        self.assertEqual(WHISPER, ref_at(resolve_timeline_anchors(voices, rows(4)), rows(4), 2)["ref_audio"])
+        self.assertEqual({}, get_orphaned_delivery_lines(voices, rows(4)))
+        self.assertEqual({"ALICE": 1}, get_orphaned_delivery_lines(voices, rows(2)))  # past the end
 
     def test_unmatched_delivery_suggests_nothing_and_stays_neutral(self):
         # Plan test 8 (negative): a suggestion never assigns.
@@ -294,8 +313,14 @@ def bind_clips(voices):
     bound = copy.deepcopy(voices)
     for entry in [bound["ALICE"], *(bound["ALICE"].get("versions") or {}).values()]:
         for record in (entry.get("delivery_clips") or {}).values():
+            record["sha256"] = delivery_clips.get_voice_asset_sha256(record["ref_audio"])
             record["for_ref_sha256"] = delivery_clips.get_voice_asset_sha256(record["for_ref_audio"])
     return bound
+
+
+MALFORMED_LINES = ({"1": "whisper"}, "u1", [None], ["whisper@1"],
+                   [{"from_index": "one", "clip": "whisper"}], [{"from_index": -1, "clip": "whisper"}],
+                   [{"from_index": 1.5, "clip": "whisper"}])
 
 
 class PreflightTests(unittest.TestCase):
@@ -317,6 +342,48 @@ class PreflightTests(unittest.TestCase):
             message = get_delivery_clip_refusal(problems)
             self.assertIn("chunk 1 (ALICE whisper", message)
             self.assertIn("chunk 2 (ALICE shout", message)
+
+    def test_a_rewritten_clip_or_a_record_without_its_digest_is_refused(self):
+        # F1: the clip's own sha256 binds the bytes it was registered with.
+        with delivery_book({}, ["ALICE"] * 3) as (root, manager):
+            voices = bind_clips({"ALICE": alice(delivery_lines=[line(1, uid="u1")])})
+            book = manager.load_chunks()
+            self.assertEqual({}, get_delivery_clip_problems(voices, book))
+            for label, data in (("other bytes", b"wh1sper"), ("the neutral reference's bytes", b"neutral")):
+                with self.subTest(label):
+                    (root / WHISPER).write_bytes(data)
+                    self.assertEqual({1: [{"speaker": "ALICE", "clip": "whisper", "reason": "clip_changed"}]},
+                                     get_delivery_clip_problems(voices, book))
+                    self.assertIn("the clip file changed", get_delivery_clip_refusal(
+                        get_delivery_clip_problems(voices, book)))
+            (root / WHISPER).write_bytes(b"whisper")
+            self.assertEqual({}, get_delivery_clip_problems(voices, book))
+            for value in (None, "", 7):
+                unsigned = copy.deepcopy(voices)
+                record = unsigned["ALICE"]["delivery_clips"]["whisper"]
+                record.pop("sha256") if value is None else record.update(sha256=value)
+                with self.subTest(sha256=value):
+                    self.assertEqual("clip_invalid", get_delivery_clip_problems(unsigned, book)[1][0]["reason"])
+                    self.assertEqual(NEUTRAL, ref_at(resolve_timeline_anchors(unsigned, book), book, 1)["ref_audio"])
+
+    def test_malformed_stored_lines_refuse_that_voice_s_lines(self):
+        # F3: generation refuses what the save route and scope rebase refuse.
+        book = rows(4)
+        book[2]["speaker"] = "BOB"
+        for lines in MALFORMED_LINES:
+            voices = {"ALICE": alice(delivery_lines=lines), "BOB": {"type": "custom", "voice": "Ryan"}}
+            with self.subTest(lines=lines):
+                problem = {"speaker": "ALICE", "clip": None, "reason": "lines_invalid"}
+                self.assertEqual({0: [problem], 1: [problem], 3: [problem]}, get_delivery_clip_problems(voices, book))
+                self.assertEqual({}, get_delivery_clip_problems(voices, book, [2]))
+                self.assertEqual({3: {"delivery_clip_problem": problem}},
+                                 {i: v for i, v in get_delivery_clip_views(voices, book).items() if i == 3})
+                self.assertIn("chunk 3 (ALICE: the saved delivery clip assignments are malformed)",
+                              get_delivery_clip_refusal(get_delivery_clip_problems(voices, book, [3])))
+                resolved = resolve_timeline_anchors(voices, book)
+                self.assertNotIn("delivery_lines", resolved["ALICE"])
+                self.assertEqual(NEUTRAL, ref_at(resolved, book, 1)["ref_audio"])
+        self.assertEqual({}, get_delivery_clip_problems({"ALICE": alice(delivery_lines=None)}, book))
 
     def test_clip_deleted_after_preflight_fails_the_row_as_missing_asset(self):
         # Plan test 10, second half: the engine never falls back to neutral.
@@ -361,16 +428,116 @@ class GenerationRouteTests(unittest.TestCase):
                     bind_clips({"ALICE": alice(delivery_lines=[line(1, uid="u1")])})))
                 response = client.post("/api/chunks/1/generate")
                 self.assertEqual(200, response.status_code, response.text)
+                for label, config, detail in (
+                        ("clip rewritten", None, "chunk 1 (ALICE whisper: the clip file changed"),
+                        ("malformed lines", {"ALICE": alice(delivery_lines={"1": "whisper"})},
+                         "chunk 1 (ALICE: the saved delivery clip assignments are malformed)")):
+                    schedule.reset_mock()
+                    if config is None:
+                        (root / WHISPER).write_bytes(b"neutral")
+                    else:
+                        (root / WHISPER).write_bytes(b"whisper")
+                        Path(manager.voice_config_path).write_text(json.dumps(config))
+                    for route, body in (("/api/generate_batch", {"indices": [0, 1]}),
+                                        ("/api/generate_batch_fast", {"indices": [1]}),
+                                        ("/api/chunks/1/generate", None)):
+                        with self.subTest(label, route=route):
+                            response = client.post(route, json=body)
+                            self.assertEqual(409, response.status_code, response.text)
+                            self.assertIn(detail, response.json()["detail"])
+                            schedule.assert_not_called()
                 Path(manager.voice_config_path).write_text("{")  # unreadable: admission as before
                 response = client.post("/api/generate_batch", json={"indices": [1]})
                 self.assertEqual(200, response.status_code, response.text)
 
 
+class OrphanedAssignmentTests(unittest.TestCase):
+    """F2: a clip belongs to its line. Owner decision, 2026-12-06."""
+
+    def test_deleting_an_assigned_line_moves_its_clip_nowhere(self):
+        for label, speakers in (("same speaker next", ["ALICE", "ALICE", "ALICE", "ALICE", "ALICE"]),
+                                ("other speaker next", ["ALICE", "ALICE", "ALICE", "BOB", "ALICE"])):
+            with self.subTest(label), delivery_book({}, speakers, done=True) as (root, manager):
+                voices = bind_clips({"ALICE": alice(delivery_lines=[line(2, uid="u2")]),
+                                     "BOB": {"type": "custom", "voice": "Ryan", "seed": 7}})
+                Path(manager.voice_config_path).write_text(json.dumps(voices))
+                before = manager.load_chunks()
+                deleted, after = manager.delete_chunk(2, expected_uid="u2")
+                self.assertEqual(["u0", "u1", "u3", "u4"], [row["uid"] for row in after])
+                # No other row loses its audio, and none is refused.
+                self.assertEqual([(row["status"], row["audio_path"]) for row in before if row["uid"] != "u2"],
+                                 [(row["status"], row["audio_path"]) for row in manager.load_chunks()])
+                self.assertEqual({}, get_delivery_clip_problems(voices, after))
+                resolved = resolve_timeline_anchors(voices, after)
+                self.assertEqual(NEUTRAL, ref_at(resolved, after, 0)["ref_audio"])
+                self.assertEqual(NEUTRAL, ref_at(resolved, after, 3)["ref_audio"])
+                if speakers[3] == "ALICE":
+                    self.assertEqual(NEUTRAL, ref_at(resolved, after, 2)["ref_audio"])
+                else:
+                    self.assertEqual(ref_at(resolve_timeline_anchors(voices, before), before, 3),
+                                     ref_at(resolved, after, 2))
+                self.assertEqual({"ALICE": 1}, get_orphaned_delivery_lines(voices, after))
+                # The assignment stays stored, so undoing the deletion restores the clip.
+                restored = manager.restore_chunk(2, deleted)
+                self.assertEqual(WHISPER, ref_at(resolve_timeline_anchors(voices, restored), restored, 2)["ref_audio"])
+                self.assertEqual("done", manager.load_chunks()[2]["status"])
+                self.assertEqual({}, get_orphaned_delivery_lines(voices, restored))
+
+    def test_a_moved_or_rewritten_line_that_keeps_its_uid_keeps_its_clip(self):
+        with delivery_book({}, ["ALICE"] * 4) as (root, manager):
+            voices = bind_clips({"ALICE": alice(delivery_lines=[line(2, uid="u2")])})
+            Path(manager.voice_config_path).write_text(json.dumps(voices))
+            manager.insert_chunk(0)
+            manager.update_chunk(3, {"text": "Synthetic line two, regenerated."})
+            book = manager.load_chunks()
+            self.assertEqual("u2", book[3]["uid"])
+            resolved = resolve_timeline_anchors(voices, book)
+            self.assertEqual([NEUTRAL, NEUTRAL, NEUTRAL, WHISPER, NEUTRAL],
+                             [ref_at(resolved, book, i)["ref_audio"] for i in range(5)])
+            self.assertEqual({}, get_delivery_clip_problems(voices, book))
+            self.assertEqual({}, get_orphaned_delivery_lines(voices, book))
+
+    def test_sparse_batches_resolve_against_the_bound_whole_book_index(self):
+        book = rows(6)
+        # u3 now sits at index 3; the stale recorded index is 1.
+        voices = {"ALICE": alice(delivery_lines=[line(1, uid="u3")])}
+        batch = [{**book[i], "index": i} for i in (1, 3)]
+        with full_uid_index_context(build_uid_index(book)):
+            resolved = resolve_timeline_anchors(voices, batch, sparse=True)
+        self.assertEqual(WHISPER, ref_at(resolved, book, 3)["ref_audio"])
+        self.assertEqual(NEUTRAL, ref_at(resolved, book, 1)["ref_audio"])
+        self.assertEqual(NEUTRAL, ref_at(resolved, book, 4)["ref_audio"])
+        # Unbound, a batch that lacks the anchor row never lands the clip on the
+        # row at the stale index.
+        alone = resolve_timeline_anchors(voices, [batch[0]], sparse=True)
+        self.assertEqual(NEUTRAL, ref_at(alone, book, 1)["ref_audio"])
+
+    def test_the_editor_review_reports_orphaned_assignments(self):
+        from routers import editor
+        with delivery_book({}, ["ALICE"] * 3) as (root, manager):
+            voices = bind_clips({"ALICE": alice(delivery_lines=[line(1, uid="u1"), line(5, uid="gone")])})
+            Path(manager.voice_config_path).write_text(json.dumps(voices))
+            app = FastAPI(); app.include_router(editor.router)
+            with patch.object(editor, "project_manager", manager), \
+                    patch.object(editor, "SCRIPT_PATH", str(root / "annotated_script.json")), TestClient(app) as client:
+                token = client.get("/api/chunks/status").json()["book_token"]
+                response = client.get("/api/chunks/quality", params={"expected_book_token": token})
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual({"ALICE": 1}, response.json()["delivery_clip_orphans"])
+                Path(manager.voice_config_path).write_text(json.dumps({"ALICE": alice()}))
+                response = client.get("/api/chunks/quality", params={"expected_book_token": token})
+                self.assertEqual({}, response.json()["delivery_clip_orphans"])
+
+
+def voice_client(stack):
+    from routers import voices as voice_routes
+    app = FastAPI(); app.include_router(voice_routes.router)
+    return stack.enter_context(TestClient(app)), voice_routes._ensure_voice_snapshot()["book_token"]
+
+
 class VoiceRouteTests(unittest.TestCase):
     def client(self, stack):
-        from routers import voices as voice_routes
-        app = FastAPI(); app.include_router(voice_routes.router)
-        return stack.enter_context(TestClient(app)), voice_routes._ensure_voice_snapshot()["book_token"]
+        return voice_client(stack)
 
     def test_saving_and_clearing_an_assignment_invalidates_exactly_that_line(self):
         # Plan test 9.
@@ -425,6 +592,18 @@ class VoiceRouteTests(unittest.TestCase):
             self.assertEqual(200, response.status_code, response.text)
             self.assertEqual(MAX_DELIVERY_LINES, len(json.loads(config.read_text())["ALICE"]["delivery_lines"]))
 
+    def test_saving_a_line_keeps_an_orphan_recorded_at_the_same_index(self):
+        # F2: an orphan applies to no line, so a new assignment never replaces it.
+        with delivery_book({}, ["ALICE"] * 3) as (root, manager), ExitStack() as stack:
+            config = Path(manager.voice_config_path)
+            config.write_text(json.dumps({"ALICE": alice(delivery_lines=[line(1, "shout", uid="gone")])}))
+            client, token = self.client(stack)
+            response = client.post("/api/voices/ALICE/delivery_lines", json={
+                "book_token": token, "lines": [{"from_index": 1, "from_uid": "u1", "clip": "whisper"}]})
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual([line(1, "shout", uid="gone"), {"from_uid": "u1", "from_index": 1, "clip": "whisper"}],
+                             json.loads(config.read_text())["ALICE"]["delivery_lines"])
+
     def test_assignment_backfills_a_missing_line_uid_and_refuses_malformed_storage(self):
         with delivery_book({}, ["ALICE"] * 3) as (root, manager), ExitStack() as stack:
             config = Path(manager.voice_config_path)
@@ -440,12 +619,15 @@ class VoiceRouteTests(unittest.TestCase):
             self.assertTrue(uid)
             self.assertEqual([{"from_uid": uid, "from_index": 1, "clip": "shout"}],
                              json.loads(config.read_text())["ALICE"]["delivery_lines"])
-            config.write_text(json.dumps({"ALICE": alice(delivery_lines={"from_index": 1})}))
-            original = config.read_bytes()
-            response = client.post("/api/voices/ALICE/delivery_lines", json={
-                "book_token": token, "lines": [{"from_index": 1, "clip": None}]})
-            self.assertEqual(409, response.status_code, response.text)
-            self.assertEqual(original, config.read_bytes())
+            for lines in MALFORMED_LINES:
+                with self.subTest(lines=lines):
+                    config.write_text(json.dumps({"ALICE": alice(delivery_lines=lines)}))
+                    original = config.read_bytes()
+                    response = client.post("/api/voices/ALICE/delivery_lines", json={
+                        "book_token": token, "lines": [{"from_index": 1, "clip": None}]})
+                    self.assertEqual(409, response.status_code, response.text)
+                    self.assertIn("assignments are malformed", response.json()["detail"])
+                    self.assertEqual(original, config.read_bytes())
 
     def test_register_clip_route_binds_the_current_reference(self):
         with delivery_book({}, ["ALICE", "BOB"]) as (root, manager), ExitStack() as stack:
@@ -560,10 +742,22 @@ class TakeAndPortabilityTests(unittest.TestCase):
         self.assertNotIn("delivery_lines", _apply_cast_mapping(library, "Cast", {"ALICE": "Lead"},
                                                                {"ALICE": alice()})[0]["ALICE"])
         self.assertEqual([line(1, uid="u1")], current["ALICE"]["delivery_lines"])
+        from fastapi import HTTPException
+        forged = copy.deepcopy(library)
+        forged["casts"]["Cast"]["members"]["Lead"]["config"]["versions"] = {
+            "delivery:whisper:": {"type": "clone", "ref_audio": "designed_voices/other.wav"}}
+        with self.assertRaises(HTTPException) as refused:
+            _apply_cast_mapping(forged, "Cast", {"ALICE": "Lead"}, current)
+        self.assertEqual(422, refused.exception.status_code)
+        self.assertIn("reserved for delivery clips", refused.exception.detail)
+        self.assertEqual(entry, current["ALICE"])
         book = rows(6)
         voices = {"ALICE": alice(delivery_lines=[line(1, uid="u1"), line(4, uid="u4"), line(2, uid="u2")])}
         plan = get_scope_voice_plan(voices, book, 2)
         self.assertEqual([line(2, uid="u4"), line(0, uid="u2")], plan["voices"]["ALICE"]["delivery_lines"])
+        orphaned = {"ALICE": alice(delivery_lines=[line(3, uid="gone"), line(4, uid="u4")])}
+        self.assertEqual([line(2, uid="u4")],
+                         get_scope_voice_plan(orphaned, book, 2)["voices"]["ALICE"]["delivery_lines"])
         self.assertEqual(WHISPER, plan["retained"][0]["effective_voices"]["ALICE"]["ref_audio"])
         self.assertEqual(NEUTRAL, plan["retained"][1]["effective_voices"]["ALICE"]["ref_audio"])
 
@@ -627,7 +821,7 @@ class PollSnapshotTests(unittest.TestCase):
 class ScopeRebaseTests(unittest.TestCase):
     def test_malformed_delivery_lines_refuse_a_scope_change(self):
         from project_scope_voices import get_scope_voice_plan
-        for lines in ("u1", [None], [{"from_index": "late", "clip": "whisper"}]):
+        for lines in MALFORMED_LINES:
             with self.subTest(lines=lines), self.assertRaisesRegex(ValueError, "needs inspection"):
                 get_scope_voice_plan({"ALICE": alice(delivery_lines=lines)}, rows(4), 1)
 
@@ -642,6 +836,8 @@ class ClipRecordTests(unittest.TestCase):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_bytes(b"clip")
             for bad_voice, path in (({"type": "custom"}, WHISPER), ({"type": "clone"}, WHISPER),
+                                    ({"type": "custom", "voice": "Ryan", "ref_audio": NEUTRAL}, WHISPER),
+                                    ({"type": "design", "ref_audio": NEUTRAL, "ref_text": "Plain."}, WHISPER),
                                     (voice, "designed_voices"), (voice, "designed_voices/.."),
                                     (voice, "designed_voices/sub/x.wav"), (voice, "lora_models/x.wav")):
                 with self.subTest(voice=bad_voice.get("type"), path=path), self.assertRaises(ValueError):
@@ -650,6 +846,32 @@ class ClipRecordTests(unittest.TestCase):
             for path in ("clone_voices/missing.wav", "clone_voices/folder.wav"):
                 with self.subTest(path=path), self.assertRaisesRegex(ValueError, "does not exist"):
                     get_delivery_clip_record(voice, path, "Soft.")
+
+    def test_record_refuses_a_symbolic_link(self):
+        # F4: a link inside the data root is refused, and one leading out of it
+        # never resolves.
+        with delivery_book({}, ["ALICE"]) as (root, manager), tempfile.TemporaryDirectory() as outside:
+            (Path(outside) / "x.wav").write_bytes(b"outside")
+            links = {"designed_voices/inside.wav": root / WHISPER,
+                     "designed_voices/outside.wav": Path(outside) / "x.wav"}
+            for name, target in links.items():
+                create_test_symlink_or_skip(root / name, target)
+            self.assertTrue((root / "designed_voices/outside.wav").is_file())
+            for name, message in (("designed_voices/inside.wav", "symbolic link"),
+                                  ("designed_voices/outside.wav", "escapes its data root")):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, message):
+                    get_delivery_clip_record(alice(), name, "Soft.")
+            config = Path(manager.voice_config_path)
+            config.write_text(json.dumps({"ALICE": {k: v for k, v in alice().items() if k != "delivery_clips"}}))
+            original = config.read_bytes()
+            with ExitStack() as stack:
+                client, token = voice_client(stack)
+                for name in links:
+                    with self.subTest(route=name):
+                        response = client.post("/api/voices/ALICE/delivery_clips/whisper", json={
+                            "book_token": token, "ref_audio": name, "ref_text": "Soft."})
+                        self.assertEqual(422, response.status_code, response.text)
+            self.assertEqual(original, config.read_bytes())
 
 
 if __name__ == "__main__":
