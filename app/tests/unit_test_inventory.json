@@ -20503,9 +20503,12 @@
     , "tests.test_unit_test_sharding.SuiteFilteringTests.test_a_module_is_never_split_across_shards"
     , "tests.test_unit_test_sharding.SuiteFilteringTests.test_a_module_that_fails_to_import_is_kept_not_dropped"
     , "tests.test_unit_test_sharding.SuiteFilteringTests.test_every_test_lands_in_exactly_one_shard_in_original_order"
+    , "tests.test_unit_test_sharding.VerifierShardTests.test_a_small_passing_shard_is_accepted_and_a_vanished_one_refused_end_to_end"
     , "tests.test_unit_test_sharding.VerifierShardTests.test_bad_shard_is_refused_before_any_gate_runs"
     , "tests.test_unit_test_sharding.VerifierShardTests.test_invalid_module_durations_do_not_change_a_passing_gate"
+    , "tests.test_unit_test_sharding.VerifierShardTests.test_unit_floor_scales_with_the_shard_count_and_keeps_500_unsharded"
     , "tests.test_unit_test_sharding.VerifierShardTests.test_unsharded_and_first_shard_run_every_gate_later_shards_only_the_unit_gate"
+    , "tests.test_unit_test_sharding.VerifierShardTests.test_validator_refuses_a_vanished_suite_against_the_shards_own_floor"
     , "tests.test_unit_test_sharding.VerifierShardTests.test_validator_returns_the_count_and_keeps_its_floor_and_skip_rule"
   ]
   , "test_unseen_books_reporting": [
