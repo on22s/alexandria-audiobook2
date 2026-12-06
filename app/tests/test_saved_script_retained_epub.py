@@ -1273,9 +1273,10 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
             reads = []
             real_language = epub_readaloud.get_epub_language_from_path
 
-            def record(path, *args, **kwargs):
-                reads.append(str(path))
-                return real_language(path, *args, **kwargs)
+            def record(source, *args, **kwargs):
+                # The language is parsed from the verified bytes (#2679).
+                reads.append(hashlib.sha256(source.getvalue()).hexdigest())
+                return real_language(source, *args, **kwargs)
 
             uploads = Path(core.UPLOADS_DIR)
             canonical = self.only_retained_upload(root)
@@ -1300,7 +1301,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                     with self.assertRaises(HTTPException) as caught:
                         editor._require_readaloud_timing_current(receipt)
                 self.assertNotIn("malformed", caught.exception.detail)
-                self.assertEqual([str(canonical)], reads)
+                self.assertEqual([hashlib.sha256(canonical.read_bytes()).hexdigest()], reads)
                 # Wrong canonical bytes fall back to the renamed good copy;
                 # trusting the binding would read the wrong language.
                 (uploads / "one.source.epub").unlink()
@@ -1310,7 +1311,141 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as caught:
                     editor._require_readaloud_timing_current(receipt)
                 self.assertNotIn("malformed", caught.exception.detail)
-                self.assertEqual([str(uploads / "renamed.source.epub")], reads)
+                self.assertEqual([hashlib.sha256(epub_bytes).hexdigest()], reads)
+
+    def test_timing_language_reads_the_hashed_bytes_not_a_later_swap(self):
+        """A retained EPUB replaced after its hash cannot steer the language (#2679)."""
+        import io
+        import zipfile
+
+        def with_opf(epub_bytes, *, language=None, corrupt=False):
+            output = io.BytesIO()
+            with zipfile.ZipFile(io.BytesIO(epub_bytes)) as source, \
+                    zipfile.ZipFile(output, "w") as target:
+                for info in source.infolist():
+                    payload = source.read(info)
+                    if info.filename == "OEBPS/content.opf" and language:
+                        payload = payload.replace(b"<dc:language>en<",
+                                                  b"<dc:language>%s<" % language.encode())
+                    target.writestr(info, payload, compress_type=(
+                        zipfile.ZIP_DEFLATED if info.filename == "OEBPS/content.opf"
+                        else info.compress_type))
+            changed = bytearray(output.getvalue())
+            if corrupt:
+                with zipfile.ZipFile(io.BytesIO(bytes(changed))) as archive:
+                    info = archive.getinfo("OEBPS/content.opf")
+                start = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+                changed[start:start + info.compress_size] = b"\xff" * info.compress_size
+            return bytes(changed)
+
+        with self.fixture() as (root, api, epub_bytes):
+            self.upload_and_load(api, root, epub_bytes)
+            self.bind_saved_script(root)
+            self.render_chunks(root)
+            receipt = dict(self.build_readaloud(root), timing_mode="qwen",
+                           timing_device="cpu", timing_language="English")
+            capability = {"devices": [{"device": "cpu"}], "device": "cpu",
+                          "dtype": "float16", "languages": ["English", "French"]}
+            policy = {"timing_mode": "qwen", "device": "cpu"}
+            canonical = self.only_retained_upload(root)
+            real_verify = readalong_export.get_verified_retained_epub
+            for label, replacement in (
+                    ("corrupt deflate", with_opf(epub_bytes, corrupt=True)),
+                    ("other language", with_opf(epub_bytes, language="fr"))):
+                with self.subTest(label):
+                    def verify_then_swap(*args, **kwargs):
+                        verified = real_verify(*args, **kwargs)
+                        staged = canonical.with_name(canonical.name + ".swap")
+                        staged.write_bytes(replacement)
+                        os.replace(staged, canonical)
+                        return verified
+
+                    with self.editor_data_dir(root), \
+                            patch.object(editor, "_get_readaloud_timing_preference",
+                                         return_value={"timing_mode": "auto",
+                                                       "timing_device": "auto",
+                                                       "timing_language": None}), \
+                            patch("qwen_runtime.get_qwen_capability",
+                                  return_value=capability), \
+                            patch("qwen_runtime.get_qwen_device_policy",
+                                  return_value=policy), \
+                            patch("qwen_runtime.get_qwen_model_candidates",
+                                  return_value=[]), \
+                            patch.object(readalong_export, "get_verified_retained_epub",
+                                         side_effect=verify_then_swap):
+                        with self.assertRaises(HTTPException) as caught:
+                            editor._require_readaloud_timing_current(receipt)
+                    # The language gate passed on the verified English bytes;
+                    # the next gate (no model in this fixture) is what refuses.
+                    self.assertEqual(409, caught.exception.status_code)
+                    self.assertIn("Qwen model is unavailable", caught.exception.detail)
+                    canonical.write_bytes(epub_bytes)
+
+    def test_download_refuses_nonregular_artifacts_at_the_route(self):
+        """Nonregular read-aloud artifacts are refused at the route, never served or hung on."""
+        import shutil
+        import sys
+        with self.fixture() as (root, api, epub_bytes):
+            self.upload_and_load(api, root, epub_bytes)
+            self.bind_saved_script(root)
+            self.render_chunks(root)
+            download = FastAPI()
+            download.include_router(editor.router)
+
+            def get():
+                async def go():
+                    transport = httpx.ASGITransport(app=download, raise_app_exceptions=False)
+                    async with httpx.AsyncClient(transport=transport,
+                                                 base_url="http://fixture") as client:
+                        return await asyncio.wait_for(client.get("/api/readaloud_epub"), 30)
+                with self.editor_data_dir(root):
+                    return asyncio.run(go())
+
+            def make(kind, path, kept):
+                if kind == "symlink":
+                    os.symlink(kept, path)
+                elif kind == "fifo":
+                    os.mkfifo(path)
+                elif kind == "directory":
+                    path.mkdir()
+                else:
+                    os.link(kept, path)
+
+            kinds = ["directory", "hardlink"]
+            if hasattr(os, "mkfifo"):
+                kinds.append("fifo")
+            if sys.platform != "win32":
+                kinds.append("symlink")
+            for name in ("readaloud.epub", "readaloud.receipt.json", "cloned_audiobook.mp3"):
+                # Any replacement also drifts the artifact's bound identity, so
+                # each artifact starts from a fresh build that is served.
+                self.build_readaloud(root)
+                served = get()
+                self.assertEqual(200, served.status_code, served.text)
+                path = root / name
+                self.assertTrue(path.is_file(), name)
+                kept = root / (name + ".kept")
+                shutil.copy2(path, kept)
+                path.unlink()
+                for kind in kinds:
+                    with self.subTest(artifact=name, kind=kind):
+                        make(kind, path, kept)
+                        try:
+                            response = get()
+                        finally:
+                            if path.is_dir() and not path.is_symlink():
+                                path.rmdir()
+                            else:
+                                path.unlink()
+                        if (name, kind) == ("cloned_audiobook.mp3", "hardlink"):
+                            # Exported audio admits backup hardlinks on purpose;
+                            # its bytes are still hashed against the receipt.
+                            self.assertEqual(200, response.status_code, response.text[:200])
+                            self.assertEqual(served.content, response.content)
+                        else:
+                            self.assertEqual(409, response.status_code, response.text[:200])
+                            self.assertNotEqual(served.content, response.content)
+                os.replace(kept, path)
 
     def test_timing_missing_receipt_digest_does_not_repeat_rebuild(self):
         """A receipt without the digest gets one rebuild instruction, not two."""
