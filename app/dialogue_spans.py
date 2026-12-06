@@ -1345,6 +1345,7 @@ def _has_measured_word_before(text, position):
 MIN_CONVENTION_PAIRS = 5
 
 _CLOSE_FOLLOW = r"[\s,.;:!?…]"
+_CLOSE_FOLLOW_RE = re.compile(_CLOSE_FOLLOW)
 
 
 def _count_guillemet_shapes(text, opener, closer):
@@ -1459,42 +1460,128 @@ def _is_followed_like_closer(text, position):
     following = position + 1
     if following >= len(text):
         return True
-    return (re.match(_CLOSE_FOLLOW, text[following]) is not None
+    return (_CLOSE_FOLLOW_RE.match(text, following) is not None
             and not _is_glued_opener_shaped(text, position))
 
 
-def _is_line_reopening(text, position, opener, line_breaks):
+def _get_line(text, line_breaks, index):
+    """-> (start, end) of line `index` without its trailing spaces, or None."""
+    if index < 0 or index > len(line_breaks):
+        return None
+    start = 0
+    if index:
+        previous = line_breaks[index - 1]
+        start = previous + (2 if text.startswith("\r\n", previous) else 1)
+    end = line_breaks[index] if index < len(line_breaks) else len(text)
+    while end > start and text[end - 1] in " \t":
+        end -= 1
+    return start, end
+
+
+def _is_open_line(text, line, opener, marks):
+    """Is the last quote mark on `line` this opener, left unclosed?"""
+    if line is None:
+        return False
+    last = _previous_mark(marks, line[1])
+    return (last >= line[0] and text[last] == opener
+            and not (opener in _SELF_PAIRED and _is_followed_like_closer(text, last)))
+
+
+def _is_line_reopening(text, position, opener, line_breaks, marks):
     """Does the mark at `position` re-open a speech left open on the line above?
 
     One paragraph per line prints a multi-paragraph speech, or quoted verse, as
     lines that each begin with the opener and leave it unclosed (`“First
     para.\\n“Second para,”`). So a line-start opener re-opens when the line
-    above ends in sentence or clause punctuation and its last quote mark is
-    this same opener. A line that ends mid-sentence (`«Hello\\n«Bye»`) or whose
+    above leaves this same opener open and ends in sentence or clause
+    punctuation. A line that ends mid-sentence (`«Hello\\n«Bye»`) or whose
     last mark closes (`“Hi" she said.\\n"Wait,"`) leaves no speech open (#2507).
-    `line_breaks` holds the sorted start offset of every `LINE_BREAK`.
+    Verse need not punctuate its lines, so a run of three opened lines re-opens
+    too: one lost closer opens a run of one. A straight last mark must not be
+    shaped like a closer; a distinct opener is never its own closer, so OCR
+    padding after it (`“ First`) changes nothing. `line_breaks` and `marks`
+    hold the sorted offsets of every `LINE_BREAK` and every paired quote mark.
     """
     line_break = position
     while line_break > 0 and text[line_break - 1] in " \t":
         line_break -= 1
     if line_break == 0 or text[line_break - 1] not in "\r\n":
         return False
-    line_break -= 1
-    if text[line_break] == "\n" and line_break and text[line_break - 1] == "\r":
-        line_break -= 1
-    index = bisect_left(line_breaks, line_break)
-    line_start = 0
-    if index:
-        previous = line_breaks[index - 1]
-        line_start = previous + (2 if text.startswith("\r\n", previous) else 1)
-    end = line_break
-    while end > line_start and text[end - 1] in " \t":
-        end -= 1
-    if end == line_start or text[end - 1] not in _SENTENCE_ENDS + _CLAUSE_SEPARATORS:
+    index = bisect_right(line_breaks, line_break - 1)
+    above = _get_line(text, line_breaks, index - 1)
+    if not _is_open_line(text, above, opener, marks):
         return False
-    last = max(text.rfind(mark, line_start, end) for mark in _PAIRED_MARKS)
-    return (last != -1 and text[last] == opener
-            and not _is_followed_like_closer(text, last))
+    if text[above[1] - 1] in _SENTENCE_ENDS + _CLAUSE_SEPARATORS:
+        return True
+    if (text.startswith(opener, _skip_spaces(text, above[0]))
+            and _is_open_line(text, _get_line(text, line_breaks, index - 2),
+                              opener, marks)):
+        return True
+    below = _get_line(text, line_breaks, index + 1)
+    return (below is not None
+            and text.startswith(opener, _skip_spaces(text, below[0]))
+            and _is_open_line(text, _get_line(text, line_breaks, index),
+                              opener, marks))
+
+
+def _is_shifted_straight_pair(text, start, end, mark, following, previous):
+    """Does this straight pair across a line break run closer to opener?
+
+    One misread mark shifts parity, so the pair would run from a closer
+    (`“Hi" she said.\\n`) to the opener of a later speech (`\\n"Wait,"`). OCR
+    spacing also misshapes the marks of a real wrapped speech (`said:" Hello`,
+    `friend, "and`, `said," Hello ... friend,"and`), so the shape of the pair
+    is not enough: a mark outside it must agree (#2507). A closer-shaped start
+    shifts when the nearest earlier mark (`previous`) is another convention's
+    opener that it closes. An opener-shaped end shifts when the `following`
+    mark closes. Either offset is -1 when there is none.
+    """
+    if (start and not text[start - 1].isspace()
+            and _is_followed_like_closer(text, start)
+            and previous != -1 and text[previous] != mark
+            and text[previous] in QUOTE_OPENERS):
+        return True
+    return (_is_opener_shaped(text, end)
+            and not _is_followed_like_closer(text, end)
+            and following != -1 and _is_followed_like_closer(text, following))
+
+
+def _previous_mark(marks, position):
+    """-> offset of the last paired quote mark before `position`, or -1.
+
+    `marks` holds the sorted offset of every `_PAIRED_MARKS` character.
+    """
+    index = bisect_left(marks, position)
+    return marks[index - 1] if index else -1
+
+
+def _get_offsets(find):
+    """-> every offset `find(search_from)` returns, scanning forward from 0."""
+    found, at = [], find(0)
+    while at != -1:
+        found.append(at)
+        at = find(at + 1)
+    return found
+
+
+def _get_closed_openers(openers, closers, breaks):
+    """-> the openers whose own closer follows the same-kind quotes nested inside.
+
+    Matched like brackets: a closer closes the latest open opener, and every
+    narration break (`breaks`) drops the openers left open before it. An
+    opener with no closer of its own (`«Hi\\nthen «Bye»`) is not in the set.
+    """
+    closed, stack = set(), []
+    events = sorted([(at, 1) for at in openers] + [(at, 2) for at in closers]
+                    + [(at, 0) for at in breaks])
+    for at, kind in events:
+        if kind == 0:
+            stack.clear()
+        elif kind == 1:
+            stack.append(at)
+        elif stack:
+            closed.add(stack.pop())
+    return closed
 
 
 def _skip_spaces(text, index):
@@ -1510,6 +1597,8 @@ for _pair_opener, _pair_closer in PAIRED:
 # Every mark a convention pairs, so a measurement can end with a different
 # quote character than the inch mark that opened it (`6" and 8”`, `6" and 8»`).
 _PAIRED_MARKS = frozenset(mark for pair in PAIRED for mark in pair)
+_PAIRED_MARK_RE = re.compile("[" + re.escape("".join(sorted(_PAIRED_MARKS))) + "]")
+_SELF_PAIRED = frozenset(opener for opener, closer in PAIRED if opener == closer)
 
 
 def _closer_marks(opener):
@@ -1904,7 +1993,7 @@ def _paired_spans(text):
     german_ranges = []
     used_de = set()  # a `„` consumed by one closer convention is not reused
     guillemet_opener = get_guillemet_direction(text)[0]
-    breaks = starts = line_breaks = None
+    breaks = starts = line_breaks = marks = None
     masks = {}
     # `“` closes „…“, opens “…”, or acts as an inch mark. Resolve each
     # occurrence once through the shared classifier, then skip non-openers when
@@ -1931,6 +2020,13 @@ def _paired_spans(text):
         if line_breaks is None:
             line_breaks = [match.start() for match in re.finditer(LINE_BREAK, text)]
         return line_breaks
+
+    def get_marks():
+        """-> sorted offsets of every paired quote mark in `text`, built lazily."""
+        nonlocal marks
+        if marks is None:
+            marks = [match.start() for match in _PAIRED_MARK_RE.finditer(text)]
+        return marks
 
     def narration_breaks(opener):
         """-> offsets of the breaks this opener does NOT re-open."""
@@ -1984,7 +2080,7 @@ def _paired_spans(text):
                 if (positions[candidate_index] not in paragraph_starts
                         and not _is_line_reopening(
                             text, positions[candidate_index], opener,
-                            get_line_breaks())):
+                            get_line_breaks(), get_marks())):
                     last = candidate_index
 
             index = 0
@@ -2010,16 +2106,11 @@ def _paired_spans(text):
                     index += 1
                     continue
                 if (_next_break(get_line_breaks(), start, end) != -1
-                        and ((start and not text[start - 1].isspace()
-                              and _is_followed_like_closer(text, start))
-                             or (_is_opener_shaped(text, end)
-                                 and not _is_followed_like_closer(text, end)))):
-                    # One misread mark shifts parity, so the pair would run
-                    # from a closer (`“Hi" she said.\n`) to the opener of a
-                    # later speech (`\n"Wait,"`). Across a line break, refuse
-                    # a pair whose start is shaped like a closer or whose end
-                    # is shaped like an opener; a wrapped speech is neither,
-                    # however its reply begins (`—"5 dollars\nplease,"`) (#2507).
+                        and _is_shifted_straight_pair(
+                            text, start, end, opener,
+                            positions[candidate_index + 1]
+                            if candidate_index + 1 < len(positions) else -1,
+                            _previous_mark(get_marks(), start))):
                     index += 1
                     continue
                 spans.append((start + 1, end))
@@ -2064,7 +2155,7 @@ def _paired_spans(text):
                 return candidate
 
             position = next_opener(0)
-            end, bad_breaks, line_opener = 0, None, 0
+            end, bad_breaks, line_opener, closed = 0, None, 0, None
             while position != -1:
                 # Rejected openers can share one distant closer. Cache that
                 # forward search and inspect offsets without copying every
@@ -2090,18 +2181,31 @@ def _paired_spans(text):
                     if next_nl != -1:
                         # An unclosed opener may not pair across a line break
                         # past a new opener on a later line (`«Hi\n«Bye»`);
-                        # a reopening of the same speech stays allowed (#2507).
+                        # a reopening of the same speech stays allowed, and so
+                        # does a quote nested inside one that closes after it
+                        # (`«le mot\nn'est pas «courir»,» dit-elle`), so the
+                        # result does not depend on where the line wraps (#2507).
                         if line_opener != -1 and line_opener <= next_nl:
                             paragraph_starts = prepare()[1]
                             line_opener = next_any_opener(next_nl + 1)
                             while line_opener != -1 and (
                                     line_opener in paragraph_starts
                                     or _is_line_reopening(text, line_opener, opener,
-                                                       get_line_breaks())):
+                                                       get_line_breaks(), get_marks())):
                                 line_opener = next_any_opener(line_opener + 1)
                         if line_opener != -1 and line_opener < end:
-                            position = next_opener(position + 1)
-                            continue
+                            if closed is None:
+                                paragraph_starts = prepare()[1]
+                                closed = _get_closed_openers(
+                                    [at for at in _get_offsets(next_any_opener)
+                                     if at not in paragraph_starts
+                                     and not _is_line_reopening(
+                                         text, at, opener, get_line_breaks(),
+                                         get_marks())],
+                                    _get_offsets(next_closer), bad_breaks)
+                            if position not in closed:
+                                position = next_opener(position + 1)
+                                continue
                     spans.append((position + 1, end))
                     if opener == "„":
                         used_de.add(position)
