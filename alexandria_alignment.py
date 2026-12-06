@@ -921,10 +921,24 @@ codecs.register_error(_DECODE_DAMAGE_ERRORS, _mark_decode_damage)
 # ``_HTMLTextExtractor.SKIP_TAGS`` and ``load_epub``'s
 # :func:`_extract_bs4_visible_text`. The tags extraction's ``text/html`` mode
 # adds to the tokenizer's raw-text elements (``_HTMLTextExtractor.RCDATA_TAGS``,
-# ``html_rcdata=True``). The extractor lives in the router, which this root
-# module cannot import, so a test pins both to it (#2449).
-_HTML_SKIPPED_TAGS = frozenset({'script', 'style', 'title'})
-_HTML_RCDATA_TAGS = ('textarea', 'title')
+# ``html_rcdata=True``). The extractor in the router imports both from here,
+# so the decision and the readers share one copy (#2449, Rule 15).
+HTML_SKIPPED_TAGS = frozenset({'script', 'style', 'title'})
+HTML_RCDATA_TAGS = frozenset({'title', 'textarea'})
+# XHTML extraction's DOCTYPE hint (``doctype_hazard`` in the router's
+# ``_omit_xml_ignored_subtrees``, built from the same skip set): an internal
+# subset, or an identifier that could open a skipped element, makes its cut
+# drop the whole prolog. A test pins the two to each other.
+_SKIP_OPEN_RE = re.compile(
+    r'<(?:' + '|'.join(sorted(HTML_SKIPPED_TAGS)) + r')(?=[\t\n\r\f />]|$)',
+    re.IGNORECASE | re.ASCII)
+
+
+def _is_extraction_doctype_hazard(name, system_id, public_id,
+                                  has_internal_subset):
+    return has_internal_subset or any(
+        _SKIP_OPEN_RE.search(value or '')
+        for value in (name, system_id, public_id))
 # ``ruby_text``'s tag names, which both extraction and read-aloud use (pinned
 # by the same test). A reading that holds a decode mark is not kana, so
 # ``ruby_text`` never narrates it, and ``rp`` text is never narrated.
@@ -955,10 +969,10 @@ class _ExtractionDamageScan(HTMLParser):
             self.reading = True
         elif tag == _RUBY_FALLBACK_TAG and self.ruby:
             self.fallback += 1
-        self.skipped += tag in _HTML_SKIPPED_TAGS
+        self.skipped += tag in HTML_SKIPPED_TAGS
 
     def handle_endtag(self, tag):
-        if tag in _HTML_SKIPPED_TAGS and self.skipped:
+        if tag in HTML_SKIPPED_TAGS and self.skipped:
             self.skipped -= 1
         if not self.ruby:
             return
@@ -985,8 +999,9 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
 
     * the HTML readers' tokenizers: extraction's stdlib ``HTMLParser`` in its
       XHTML mode and its ``text/html`` mode (``html_rcdata``), and
-      ``load_epub``'s ``BeautifulSoup`` ``html.parser`` tree read by
-      :func:`_extract_bs4_visible_text`. A mark in text they emit outside
+      ``load_epub``'s own reading (:func:`_get_epub_item_text`) as a generic
+      item and as an ebooklib ``EpubHtml`` chapter, whose lxml re-parse
+      tokenizes as HTML5 does. A mark in text they emit outside
       ``script``, ``style``, ``title``, ``rp`` and a ruby's ``rt`` reading
       counts. These parsers end a processing instruction or ``DOCTYPE`` at
       its first ``>``, end a raw-text or RCDATA element at the first
@@ -1024,14 +1039,17 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
     restored = marked.replace(_DECODE_DAMAGE_MARK, '\ufffd')
     if restored != (text[:len(restored)] if partial else text):
         return True
-    for raw_text in ((), _HTML_RCDATA_TAGS):
+    for raw_text in ((), tuple(sorted(HTML_RCDATA_TAGS))):
         scan = _ExtractionDamageScan(raw_text)
         scan.feed(marked)
         scan.close()
         if scan.narrated:
             return True
-    if EPUB_AVAILABLE and _DECODE_DAMAGE_MARK in _extract_bs4_visible_text(
-            BeautifulSoup(marked, 'html.parser')):
+    try:
+        encoded = marked.encode('utf-8')
+    except UnicodeEncodeError:
+        return True  # the walk below cannot read it either
+    if EPUB_AVAILABLE and _is_decode_damage_narrated_by_load_epub(marked, encoded):
         return True
     parser = expat.ParserCreate(encoding='utf-8')
     stack = [('spoken', None, '')]  # (state, default namespace, local name)
@@ -1101,31 +1119,25 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
     parser.EntityDeclHandler = lambda name, parameter, value, *_rest: (
         entities.__setitem__(('%' if parameter else '&') + name, value))
     try:
-        parser.Parse(marked.encode('utf-8'), not partial)
-    except (expat.ExpatError, UnicodeEncodeError):
+        parser.Parse(encoded, not partial)
+    except expat.ExpatError:
         return True
     if narrated or partial:
         return bool(narrated)
     # XHTML extraction's own input: the text its XML cut leaves
-    # (``_omit_xml_ignored_subtrees``), with or without the prolog it drops
-    # for some DOCTYPEs, and a body inside the head that it may extract
-    # alone. Extraction decides those from hints the decision cannot see, so
-    # every variant is scanned (#2449).
-    doctypes = []
-
-    def note_doctype(*_doctype):
-        doctypes.append(True)
-        return False
-
+    # (``_omit_xml_ignored_subtrees``), with the prolog dropped when
+    # extraction's DOCTYPE hint says so, and a body inside the head that it
+    # may extract alone, which it decides from text the decision cannot see,
+    # so that variant is scanned too (#2449).
     def cut(**options):
-        return cut_xml_subtrees(marked, skip_tags=_HTML_SKIPPED_TAGS,
+        return cut_xml_subtrees(marked, skip_tags=HTML_SKIPPED_TAGS,
                                 omit_processing_instructions=True,
-                                omit_xhtml_head=True, **options)
+                                omit_xhtml_head=True,
+                                doctype_hazard=_is_extraction_doctype_hazard,
+                                **options)
 
     try:
-        cuts = [cut(doctype_hazard=note_doctype)]
-        if doctypes:
-            cuts.append(cut(doctype_hazard=lambda *_doctype: True))
+        cuts = [cut()]
         if cuts[0].head_body_start is not None:
             cuts.append(cut(keep_subtree_at=cuts[0].head_body_start))
     except ValueError:
@@ -1144,10 +1156,34 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
         hidden = strip_hidden_xml(marked)
         if (hidden is not None and hidden.saw_hidden
                 and hidden.saw_visible_element
-                and _DECODE_DAMAGE_MARK in _extract_bs4_visible_text(
-                    BeautifulSoup(hidden.visible, 'html.parser'))):
+                and _is_decode_damage_narrated_by_load_epub(
+                    hidden.visible, _utf8_markup(hidden.visible))):
             return True
     return False
+
+
+def _is_decode_damage_narrated_by_load_epub(markup, data):
+    """Return whether ``load_epub`` narrates a decode mark in ``markup``.
+
+    ``load_epub`` reads a chapter as the item ebooklib makes for it
+    (:func:`_get_epub_item_text`). A generic item (``text/html``) hands its
+    bytes to ``html.parser``. An ``EpubHtml`` chapter first re-parses its
+    bytes, here ``data``, with lxml, whose HTML5 tokenizer ends a comment at
+    ``<!-->`` where ``html.parser`` and Expat read on, and rebuilds the body.
+    The decision cannot see which item it is, so both count (#2449).
+    """
+    if _DECODE_DAMAGE_MARK in _extract_bs4_visible_text(
+            BeautifulSoup(markup, 'html.parser')):
+        return True
+    chapter = epub.EpubHtml(content=data)
+    chapter.book = epub.EpubBook()
+    return _DECODE_DAMAGE_MARK in _get_epub_item_text(chapter)
+
+
+def _get_epub_item_text(item):
+    """Return the text ``load_epub`` narrates for one spine item."""
+    return _extract_bs4_visible_text(
+        BeautifulSoup(item.get_content(), 'html.parser'))
 
 
 def _get_epub_markup_structure_refusal(raw, resource=None, *, reading):
@@ -1984,7 +2020,7 @@ def _extract_bs4_visible_text(soup) -> str:
                 chunks.append(str(node))
             continue
         name = getattr(node, 'name', None)
-        if not isinstance(name, str) or name.lower() in _HTML_SKIPPED_TAGS:
+        if not isinstance(name, str) or name.lower() in HTML_SKIPPED_TAGS:
             continue
         stack.extend(reversed(getattr(node, 'contents', None) or ()))
     return ' '.join(chunks)
@@ -2339,10 +2375,9 @@ def load_epub(path: str | BinaryIO) -> str:
                 original_content = item.content
                 try:
                     item.content = _utf8_markup(visible_xml)
-                    soup = BeautifulSoup(item.get_content(), 'html.parser')
+                    text = _get_epub_item_text(item)
                 finally:
                     item.content = original_content
-                text = _extract_bs4_visible_text(soup)
             else:
                 # The walker found no start tag outside the hidden subtrees (a
                 # hidden root, or a document that was empty apart from them).
@@ -2352,8 +2387,7 @@ def load_epub(path: str | BinaryIO) -> str:
                 # make lxml log a decode warning.
                 text = ''
         else:
-            soup = BeautifulSoup(item.get_content(), 'html.parser')
-            text = _extract_bs4_visible_text(soup)
+            text = _get_epub_item_text(item)
         if not (item_hidden and hidden_text_removed
                 and not visible_text_remains):
             # A document is entirely hidden only when hidden omission actually

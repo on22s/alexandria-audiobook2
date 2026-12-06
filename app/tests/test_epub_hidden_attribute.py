@@ -3309,14 +3309,19 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 self.assertIsNone(alignment.get_epub_markup_refusal(twin, resource))
 
     def test_the_decision_skips_what_the_html_extractor_skips(self):
-        # #2449 round 4: the decision runs extraction's tokenizer itself, but
-        # the extractor lives in the router, which the root alignment module
-        # cannot import. Its skip set and text/html raw-text tags are
-        # therefore held twice; this pins the copy to the extractor.
-        self.assertEqual(script._HTMLTextExtractor.SKIP_TAGS,
-                         alignment._HTML_SKIPPED_TAGS)
-        self.assertEqual(script._HTMLTextExtractor.RCDATA_TAGS,
-                         frozenset(alignment._HTML_RCDATA_TAGS))
+        # #2449: the decision runs extraction's tokenizer itself. The
+        # extractor takes its skip set and text/html raw-text tags from the
+        # alignment module (round 6, Rule 15). The root module cannot import
+        # the router or ruby_text, so the ruby names and the pattern behind
+        # extraction's DOCTYPE hint are held twice; this pins those copies.
+        self.assertIs(alignment.HTML_SKIPPED_TAGS,
+                      script._HTMLTextExtractor.SKIP_TAGS)
+        self.assertIs(alignment.HTML_RCDATA_TAGS,
+                      script._HTMLTextExtractor.RCDATA_TAGS)
+        self.assertEqual(
+            (script._POTENTIAL_SKIP_OPEN_RE.pattern,
+             script._POTENTIAL_SKIP_OPEN_RE.flags),
+            (alignment._SKIP_OPEN_RE.pattern, alignment._SKIP_OPEN_RE.flags))
         import ruby_text
         self.assertEqual(
             (ruby_text.RUBY_TAG, ruby_text.RUBY_READING_TAG,
@@ -3500,6 +3505,13 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 extraction),
             'a DOCTYPE extraction drops opens a comment': (
                 '<!DOCTYPE html SYSTEM "a><!--<style">' + commentless, extraction),
+            # Round 6 (score 4 L-C): extraction drops the prolog for an
+            # internal subset too, and keeps it otherwise; a kept prolog's
+            # comment swallows the xmp's text, so no reader narrates it.
+            'an internal subset extraction drops opens a comment': (
+                '<!DOCTYPE html [<!ENTITY z "a><!--">]>' + commentless, extraction),
+            'a DOCTYPE extraction keeps opens a comment': (
+                '<!DOCTYPE html SYSTEM "a><!--<b">' + commentless, set()),
             'a body inside the head, after a PI comment': (head_body.format(
                 x=xhtml, inner='<xmp><!-- 表紙 --></xmp>', after='').replace(
                 '<body>', '<?x a> <!-- ?><body>'), extraction),
@@ -3584,12 +3596,32 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 body='<p>A <ruby>表紙<rt>表紙</rt></ruby> b.</p>'),
                 every_html | read_aloud),
         }
+        # Round 6 (score 4 M-C): load_epub reads an XHTML chapter through
+        # ebooklib, whose lxml tokenizes as HTML5 does and ends a comment
+        # that starts "<!-->" or "<!--->" at once, so the rest is narrated.
+        # html.parser and Expat read one comment there.
+        for label, where in (
+                ('in the body', '{}'), ('in a p', '<p>Ok {} end.</p>'),
+                ('in a span in a p', '<p>Ok <span>{}</span> end.</p>'),
+                ('in a prefixed style', '<x:style xmlns:x="urn:x">{}</x:style>'),
+                ('in a prefixed script',
+                 '<p>A<x:script xmlns:x="urn:x">{}</x:script></p>'),
+                ('in an svg', '<svg xmlns="http://www.w3.org/2000/svg"><text>s'
+                              '</text>{}</svg>'),
+                ('in a table', '<table><tr><td>c</td></tr>{}</table>')):
+            rows[f'a comment that starts "<!-->" {label}'] = (self._narrated_doc(
+                body=where.format('<!--> 表紙 -->')), load_epub)
+        rows['a comment that starts "<!--->" in the body'] = (self._narrated_doc(
+            body='<!---> 表紙 -->'), load_epub)
+        for label, head in (('in the head', '<!--> 表紙 -->'),
+                            ('in the head title', '')):
+            rows[f'a comment that starts "<!-->" {label}'] = (self._narrated_doc(
+                head=head, title='T<!--> 表紙 -->' if not head else 'T'), set())
         # Conservative: refused although no reader narrates the twin. The
         # decision counts text inside an element nested in a reading (a block
         # there is narrated by read-aloud), any head text outside a title,
-        # a title in a body inside the head (read-aloud narrates that body
-        # only when the rest of the page says nothing), and both prologs a
-        # DOCTYPE can leave (it cannot see extraction's DOCTYPE hint).
+        # and a title in a body inside the head (read-aloud narrates that body
+        # only when the rest of the page says nothing).
         conservative = {
             'element inside a reading': self._narrated_doc(
                 body='<p>A <ruby>Kan<rt><span>表紙</span></rt></ruby> b.</p>'),
@@ -3598,8 +3630,6 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'title in a body inside the head, before the real body': (
                 head_body.format(x=xhtml, inner='<title>表紙</title>',
                                  after='<body><p>After.</p></body>')),
-            'a DOCTYPE extraction keeps opens a comment': (
-                '<!DOCTYPE html SYSTEM "a><!--<b">' + commentless),
         }
         for label, doc in [*((label, doc) for label, (doc, _) in rows.items()),
                            *conservative.items()]:
