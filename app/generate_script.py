@@ -2070,8 +2070,6 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                         attempt_record["quality_metrics"] = quality.get("metrics", {})
                     retry_feedback = _build_retry_feedback_message(quality)
                     metrics = quality.get("metrics", {})
-                    completion_tokens = (getattr(usage, "completion_tokens", None)
-                                         if usage else None)
                     retry_policy = get_quality_retry_policy(
                         finish_reason, completion_tokens, effective_max, quality)
                     if retry_policy == "retry_same_budget" and is_severe_chunk_truncation(quality):
