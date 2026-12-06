@@ -4670,6 +4670,37 @@ def _has_past_auto_event_date(clause, mention):
     return bool(_AUTO_PAST_DAY.search(before) or _AUTO_PAST_DAY.search(after))
 
 
+def _reject_auto_qualified_event_date(clause, mention, source):
+    """Abstain when a date that makes an emission past belongs to a qualifier.
+
+    "The radio played a warning, as the clerk said yesterday" dates the
+    report, not the emission, and dropping the emission as past would force
+    speech. A bare date ("Yesterday, the radio played") or one inside the
+    emission's own words dates the emission. The fresh policy reads every
+    other segment that carries the date with the gate (#2625 round 33).
+    """
+    subject = _AUTO_DEVICE_MODIFIERS.search(clause[:mention.start()])
+    head = subject.start() if subject else mention.start()
+    # The same dates _has_past_auto_event_date reads, at their clause offsets.
+    before = re.sub(r"\bwhich\b[^,]*,", lambda relative: " " * len(relative[0]), clause[:head], flags=re.I)
+    after = " " * mention.end() + _AUTO_DATE_COMPLEMENT.split(clause[mention.end():], maxsplit=1)[0]
+    for following, text in ((False, before), (True, after)):
+        for day in _AUTO_PAST_DAY.finditer(text):
+            start = text.rfind(",", 0, day.start()) + 1
+            end = text.find(",", day.end())
+            end = len(text) if end < 0 else end
+            if following and start <= mention.end():
+                # In the emission's own segment, only a clause opened by a
+                # qualifier or adjunct lead can carry another predicate's date.
+                lead = _AUTO_QUALIFIER_SEGMENT_LEAD.search(text, mention.end(), day.start())
+                if lead is None:
+                    continue
+                start = lead.start()
+            segment = source[start:end].strip(" \t\r\n,.;:!?")
+            if not _AUTO_PAST_DAY.fullmatch(segment) and _is_auto_predicate_qualifier(segment, qualifier_policy=True):
+                raise AutoQuoteRoleAbstention(EMISSION_FRAME_QUALIFIER)
+
+
 _AUTO_ASIDE_CLOSERS = {"(": ")", "[": "]"}
 # A dash aside must close inside its own sentence.
 _AUTO_DASH_ASIDE = re.compile(r"—[^—.!?;\n]*—")
@@ -4827,6 +4858,8 @@ _AUTO_QUALIFIER_NON_COMMENT_LEAD = re.compile(
 _AUTO_QUALIFIER_FRONTED_ADJUNCT = re.compile(
     r"(?:as|when|whenever|while|whilst|after|before|until|till|since|once|"
     r"because|although|though|even)\b", re.I)
+_AUTO_QUALIFIER_SEGMENT_LEAD = re.compile(
+    rf"\b(?:{_AUTO_QUALIFIER_OPENER.pattern}|{_AUTO_QUALIFIER_FRONTED_ADJUNCT.pattern})", re.I)
 _AUTO_QUALIFIER_HEAD_SUBORDINATOR = re.compile(
     r"\b(?:when|whenever|while|whilst|before|after|until|till|since|because|"
     r"although|though|if|unless|whether|whereas)\b", re.I)
@@ -5365,7 +5398,10 @@ def _has_competing_auto_utterance(prior, confirmation, *, bind_events=True, bind
                         and place["room"].casefold() != heard["room"].casefold()):
                     continue
                 if local_dates:
-                    past = _has_past_auto_event_date(dating, event) or bool(host and host[2] and host[1] and not dated)
+                    past = _has_past_auto_event_date(dating, event)
+                    if past and qualifier_policy is True:
+                        _reject_auto_qualified_event_date(dating, event, source)
+                    past = past or bool(host and host[2] and host[1] and not dated)
                 active.add((_get_auto_device_identity(clause[:event.start()], event["owner"]), past))
                 continue
             state = mention

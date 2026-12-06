@@ -700,6 +700,35 @@ class ParseGateChunkTests(unittest.TestCase):
                 for where, labels, reasons in self.get_labels(f"{lead} {CARD}", missing=missing):
                     with self.subTest(lead=lead, where=where, missing=missing):
                         self.assertEqual(({"speech", "narration"}, [frame]), (labels, reasons))
+        # A qualifier's own date ("as the clerk said yesterday") made the emission
+        # past, and today's confirmation then dropped it. The gate reads the segment
+        # that carries the date; a verb path needs the parser.
+        for lead, missing_reason in (
+                ("The brass radio played a warning, as the clerk said yesterday.", "parser_unavailable"),
+                ("The brass radio played a warning, the clerk claimed yesterday.", "parser_unavailable"),
+                ("The brass radio played a warning, according to yesterday's log.", frame),
+                ("The brass radio played a warning according to yesterday's log.", frame),
+                ("The brass radio played a warning, or so the log said last night.", frame),
+                ("As if it were yesterday, the brass radio played a warning.", frame),
+                # A dated adverbial the rules name no verb for: a lost decision.
+                ("Yesterday morning, the brass radio played a warning.", "parser_unavailable")):
+            for missing in (False, True):
+                expected = missing_reason if missing else frame
+                if lead.startswith("Yesterday morning") and not missing:
+                    expected = "no_rules_verb"
+                for where, labels, reasons in self.get_labels(f"{lead} {CARD}", missing=missing):
+                    with self.subTest(dated=lead, where=where, missing=missing):
+                        self.assertEqual(({"speech", "narration"}, [expected]), (labels, reasons))
+        # The emission's own date still makes it past, so speech stays decided.
+        for lead in ("Yesterday, the brass radio played a warning.",
+                     "The brass radio played a warning yesterday.",
+                     "When the sun rose yesterday, the brass radio played a warning.",
+                     "The brass radio played a warning last night, as the clerk said.",
+                     "The brass radio played a warning before the clerk arrived yesterday."):
+            for missing in (False, True):
+                for where, labels, reasons in self.get_labels(f"{lead} {CARD}", missing=missing):
+                    with self.subTest(own_date=lead, where=where, missing=missing):
+                        self.assertEqual(({"speech"}, []), (labels, reasons))
         # Nit N1: the bracketed qualifier inside the emission is the second aside.
         for lead in ("The brass radio (as the clerk claimed) was muted, the old radio (as the crowd protested) "
                      "played a warning.",
@@ -728,7 +757,8 @@ class ParseGateChunkTests(unittest.TestCase):
         for lead in ("As if on cue the brass radio played a warning.",
                      "The brass radio played a warning, if the log is right.",
                      "If the brass radio played a warning, nobody noticed.",
-                     "The brass radio, old, dented and rusty, played a warning."):
+                     "The brass radio, old, dented and rusty, played a warning.",
+                     "The brass radio played a warning, according to yesterday's log."):
             source = f"{lead} {CARD} {QUOTE} {HEARD}"
             narrated = [{"type": "NARRATOR", "text": source}]
             for policy in (pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES, pq.MATRIX_REPORT_AUTO_QUOTE_ROLES,
