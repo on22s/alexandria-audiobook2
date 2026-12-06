@@ -89,6 +89,20 @@ class CastingApiTests(unittest.TestCase):
                 self.assertEqual(code, response.status_code, response.text)
                 self.assertEqual(before, self.library.read_bytes())
 
+    def test_catalog_member_finds_a_member_stored_under_mains_key(self):
+        # #2665: `Strauß` saved on main is stored as `strauß`; `STRAUSS` is the same speaker.
+        for stored, name in (({'strauß': {'name': 'Strauß'}}, 'STRAUSS'),
+                             ({'kılıç': {'name': 'Kılıç'}, 'kiliç': {'name': 'KILIÇ'}}, 'Kiliç')):
+            with self.subTest(name=name):
+                self.library.write_text(json.dumps({'favorites': [], 'shared': {},
+                                                    'casts': {'Collection': {'members': stored}}}))
+                before = self.library.read_bytes()
+                response = self.client.post('/api/voice_library/catalog_member', json={
+                    'cast': 'Collection', 'voice_id': 'persona/dh_1/abel_1', 'name': name})
+                self.assertEqual(409, response.status_code, response.text)
+                self.assertEqual(before, self.library.read_bytes())
+        self.assertIn("'KILIÇ', 'Kılıç'", response.json()['detail'])
+
     def test_library_lists_voices_and_only_their_marks(self):
         self.marks.write_text(json.dumps({'persona/dh_1/abel_1': {'status': 'shortlist'},
                                           'persona/gone/voice': {'status': 'reject'}}), encoding='utf-8')

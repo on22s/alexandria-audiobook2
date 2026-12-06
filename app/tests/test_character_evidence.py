@@ -197,6 +197,32 @@ class TestAliases(unittest.TestCase):
     def test_no_alias_map_is_safe(self):
         self.assertEqual(aliases_for("Subaru", None), set())
 
+    def test_aliases_for_and_intervening_checks_fold_dotless_i(self):
+        import character_evidence as ce
+
+        for query, lower_name, canonical, pronoun, expected_gender in (
+            ("AYŞE", "Ayşe", "Ayşe Hanım", "herself", "female"),
+            ("KILIÇ", "Kılıç", "Kılıç Bey", "himself", "male"),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual({canonical}, aliases_for(query, {lower_name: canonical}))
+                self.assertEqual(set(), aliases_for("KALIÇ", {lower_name: canonical}))
+                narration = " ".join([f"{lower_name} told {lower_name} to calm {pronoun}."] * 3)
+                gender, _, ev = gender_from_narration(narration, query, roster=[lower_name, "Can"])
+                self.assertEqual(expected_gender, gender)
+                self.assertEqual(3, ev["total"])
+                alias_narration = " ".join([f"{canonical} told {lower_name} to calm {pronoun}."] * 3)
+                gender, _, ev = gender_from_narration(
+                    alias_narration, query, aliases={lower_name: canonical},
+                    roster=[lower_name, canonical, "Can"])
+                self.assertEqual(expected_gender, gender)
+                self.assertGreaterEqual(ev["total"], 3)
+                masc, fem = ce._count(f"{lower_name} told {lower_name} to calm {pronoun}.",
+                                      query, others=[lower_name])
+                self.assertEqual((0, 1) if expected_gender == "female" else (1, 0), (masc, fem))
+        self.assertFalse(ce._has_unknown_name("saw Kil", "Kıl"))
+        self.assertTrue(ce._has_unknown_name("saw Can", "Kıl"))
+
 
 class TestNarrationText(unittest.TestCase):
 

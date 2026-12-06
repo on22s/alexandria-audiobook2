@@ -1736,6 +1736,7 @@
   "error.upload.unsupported_format": "Supported source formats are TXT, Markdown, EPUB and confirmed single-book DOCX.",
   "error.voice.alias_resolution": "Could not resolve the voice alias. {reason}",
   "error.voice.busy": "Book or voices are busy; please try again.",
+  "error.voice.cast_members_one_speaker": "These cast members are now one speaker: {members}. Delete the ones you do not want from the cast, then try again.",
   "error.voice.config_busy": "Voice config is busy (locked by another operation); please try again.",
   "error.voice.design.inputs_changed": "The description or sample text changed since the preview. Generate a matching preview.",
   "error.voice.design.invalid_preview_file": "Invalid preview file",

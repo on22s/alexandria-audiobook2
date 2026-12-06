@@ -18,6 +18,8 @@ from speaker_identity import (build_speaker_consistency_report,
                               stabilize_speaker_identities,
                               _CANDRABINDU_ANUSVARA, _IDENTITY_MARK_SCRIPTS,
                               _get_alias_roots, _identity_key,
+                              get_case_folded,
+                              _main_identity_key,
                               _is_extended_person_name, _is_identity_mark,
                               _OPTIONAL_IDENTITY_MARKS, _uncertain_candidates)
 
@@ -1374,8 +1376,6 @@ class PrecomposedOptionalAccentTests(unittest.TestCase):
             ("Latin slashed o", "Søren", "Soren"),
             ("Latin d with stroke", "Đorđe", "Dorde"),
             ("Latin l with stroke", "Łukasz", "Lukasz"),
-            ("Turkish dotless i", "Irmak", "ırmak"),
-            ("Turkish dotless vs dotted", "ı", "i"),
         ]
         for label, first, second in distinct_pairs:
             with self.subTest(label=label):
@@ -1384,6 +1384,12 @@ class PrecomposedOptionalAccentTests(unittest.TestCase):
         self.assertEqual(_identity_key("ガ"), _identity_key("カ\u3099"))
         # Dotted Turkish İ still folds with plain I/i (existing casefold fold).
         self.assertEqual(_identity_key("İbrahim"), _identity_key("Ibrahim"))
+        # Dotless ı folds with I/i as well. This replaces the earlier pin that
+        # kept them apart: `"ırmak".upper()` is `IRMAK`, so that pin split a
+        # name from its own upper case (#2665). The owner decided on 2026-12-06
+        # to merge ı with i, so `Kılıç`, `KILIÇ` and `Kiliç` are one speaker.
+        self.assertEqual(_identity_key("Irmak"), _identity_key("ırmak"))
+        self.assertEqual(_identity_key("ı"), _identity_key("i"))
         # Non-composing marks keep folding as before.
         self.assertEqual(_identity_key("q\u0301"), _identity_key("q"))
 
@@ -2132,6 +2138,117 @@ class UnifiedSpeakerEmptinessTests(unittest.TestCase):
                     })
         self.assertEqual("ALICE", tts.get_voice_alias({"alias_of": "ALICE"}))
         self.assertEqual("ALICE", speaker_traits.get_entry_speaker({"speaker": " ALICE "}))
+
+
+class DotlessIIdentityTests(unittest.TestCase):
+    """#2665: Turkish/Azerbaijani dotless `ı` folds like its upper case `I`.
+
+    Synthetic names. `"Kılıç".upper()` is `KILIÇ`, and `cast_list` upper-cases
+    every cast name, so before the fix the two spellings were two speakers.
+    """
+
+    def test_a_name_and_its_upper_case_share_both_keys(self):
+        for name in ("Kılıç", "Işık", "Yıldız Aydın"):
+            for variant in (name.upper(), name.swapcase()):
+                with self.subTest(name=name, variant=variant):
+                    self.assertEqual(_identity_key(name), _identity_key(variant))
+                    self.assertEqual(_main_identity_key(name), _main_identity_key(variant))
+
+    def test_the_upper_case_spelling_is_one_speaker_and_resolves(self):
+        out = stabilize_speaker_identities(
+            [{"speaker": "Kılıç", "text": "one"}, {"speaker": "KILIÇ", "text": "two"}],
+            established_speakers=["Kılıç"])
+        self.assertEqual(["Kılıç"], out["speakers"])
+        self.assertEqual(["Kılıç", "Kılıç"], [e["speaker"] for e in out["entries"]])
+        self.assertEqual("KILIÇ", resolve_speaker_label("Kılıç", ["KILIÇ"]))
+        self.assertEqual("Kılıç", resolve_speaker_label("KILIÇ", ["Kılıç"]))
+
+    def test_dotted_and_dotless_spellings_join_because_upper_case_already_did(self):
+        # KILIÇ and Kiliç shared main's key before the fix, so Kılıç joining
+        # KILIÇ joins Kiliç too; the documented consequence.
+        self.assertEqual(_identity_key("Kiliç"), _identity_key("Kılıç"))
+        self.assertEqual(_identity_key("KILIÇ"), _identity_key("Kiliç"))
+
+    def test_different_names_with_i_letters_stay_apart(self):
+        for first, second in (("Kılıç", "Kalıç"), ("Işık", "Işın"), ("Iris", "Irma"),
+                              ("Ian", "Ivan"), ("Ivy", "Eve"), ("İlker", "Ilkay")):
+            with self.subTest(first=first, second=second):
+                self.assertNotEqual(_identity_key(first), _identity_key(second))
+                self.assertIsNone(resolve_speaker_label(first, [second]))
+
+    def test_english_and_latin_i_names_keep_their_keys(self):
+        for name, key in (("Iris", "iris"), ("IRIS", "iris"), ("ian", "ian"),
+                          ("İbrahim", "ibrahim"), ("Ibrahim", "ibrahim"), ("Isaac", "isaac")):
+            with self.subTest(name=name):
+                self.assertEqual(key, _identity_key(name))
+
+    def test_only_dotless_i_folds_differently_from_casefold(self):
+        changed = [hex(code) for code in range(0x110000)
+                   if get_case_folded(chr(code)) != chr(code).casefold()]
+        self.assertEqual(["0x131"], changed)
+
+    def test_an_upper_case_group_label_is_the_same_group(self):
+        self.assertTrue(is_speaker_merge_allowed("KILIÇ AND AYŞE", "Kılıç and Ayşe"))
+        self.assertTrue(is_speaker_merge_allowed("Kılıç and Ayşe", "KILIÇ AND AYŞE"))
+        self.assertFalse(is_speaker_merge_allowed("KALIÇ AND AYŞE", "Kılıç and Ayşe"))
+
+    def test_an_upper_case_first_name_extends_to_the_full_name(self):
+        self.assertTrue(_is_extended_person_name("Kılıç", "KILIÇ Aydın"))
+        self.assertFalse(_is_extended_person_name("Kalıç", "KILIÇ Aydın"))
+
+    def test_a_split_upper_case_name_is_joined_when_the_prose_writes_it_with_dotless_i(self):
+        # The repair only joins ASCII-lettered labels, which `KIRAN` (the upper
+        # case of `Kıran`) is.
+        out = stabilize_speaker_identities([
+            {"speaker": "K IRAN", "text": "Kıran geldi."},
+            {"speaker": "NARRATOR", "text": "Kıran sustu."}])
+        self.assertEqual("KIRAN", out["entries"][0]["speaker"])
+        out = stabilize_speaker_identities([
+            {"speaker": "K ARAN", "text": "Kıran geldi."},
+            {"speaker": "NARRATOR", "text": "Kıran sustu."}])
+        self.assertEqual("K ARAN", out["entries"][0]["speaker"])
+
+    def test_saved_voice_config_and_registry_with_dotless_i_pair_match_uppercase_control(self):
+        # Saved data holding both spellings (for example from before #2665) must
+        # keep every exact assignment and fail loudly on ambiguous third spellings
+        # or conflicting alias targets, matching the existing Ayşe/AYŞE policy.
+        import repair_voice_config
+        import tts
+
+        for lower_name, upper_name, ambiguous_spellings in (
+            ("Ayşe", "AYŞE", ("ayşe", "AyŞe")),
+            ("Kılıç", "KILIÇ", ("kılıç", "Kiliç", "KİLİÇ")),
+        ):
+            with self.subTest(pair=(lower_name, upper_name)):
+                cfg = {
+                    lower_name: {"type": "custom", "voice": "A"},
+                    upper_name: {"type": "custom", "voice": "B"},
+                }
+                self.assertEqual(lower_name, tts.get_voice_config_key(lower_name, cfg))
+                self.assertEqual(upper_name, tts.get_voice_config_key(upper_name, cfg))
+                self.assertEqual(lower_name, tts.get_resolved_speaker(lower_name, cfg))
+                self.assertEqual(upper_name, tts.get_resolved_speaker(upper_name, cfg))
+                self.assertEqual("A", tts.get_custom_voice_request(cfg, lower_name, "").voice)
+                self.assertEqual("B", tts.get_custom_voice_request(cfg, upper_name, "").voice)
+                for third in ambiguous_spellings:
+                    self.assertNotIn(third, cfg)
+                    self.assertEqual(third, tts.get_voice_config_key(third, cfg))
+                    self.assertEqual(third, tts.get_resolved_speaker(third, cfg))
+                    self.assertIsNone(tts.get_custom_voice_request(cfg, third, ""))
+                splits = repair_voice_config.find_splits(
+                    cfg, {}, {lower_name: 5, upper_name: 3})
+                self.assertEqual(1, len(splits))
+                self.assertEqual({lower_name, upper_name}, set(splits[0]["keys"]))
+                with self.assertRaisesRegex(ValueError, "conflicting normalized targets"):
+                    get_validated_alias_graph({lower_name: "Ahmet", upper_name: "Mehmet"})
+                entries = [
+                    {"speaker": lower_name, "text": "Bir."},
+                    {"speaker": upper_name, "text": "İki."},
+                ]
+                stabilized = stabilize_speaker_identities(
+                    entries, established_speakers=[lower_name, upper_name])
+                self.assertEqual([lower_name, lower_name],
+                                 [row["speaker"] for row in stabilized["entries"]])
 
 
 if __name__ == "__main__":

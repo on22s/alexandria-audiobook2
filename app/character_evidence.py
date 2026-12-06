@@ -61,6 +61,8 @@ correct answer for them rather than a failure.
 """
 import re
 
+from speaker_identity import get_case_folded
+
 BODY_PARTS = ("head|face|eyes|eye|hand|hands|shoulder|shoulders|arm|arms|"
               "chest|mouth|lips|hair|body|voice|feet|foot|back|finger|fingers|"
               "neck|throat|cheek|cheeks|brow|fist|fists|knees|legs|leg")
@@ -116,10 +118,10 @@ def _has_unknown_name(span, name):
     Sentence-initial words are exempt because every sentence starts capitalised
     and treating those as names would block essentially everything.
     """
-    target = {p.casefold() for p in str(name).split()}
+    target = {get_case_folded(p) for p in str(name).split()}
     for match in _CAP_TOKEN.finditer(span):
         token = match.group(1)
-        low = token.casefold()
+        low = get_case_folded(token)
         if low in target or low in _NOT_NAMES:
             continue
         return True
@@ -142,8 +144,9 @@ def _count(narration, name, others=(), window_reflexive=REFLEXIVE_WINDOW,
     are left to `others` catching the second name, and to the majority
     threshold when it does not.
     """
+    folded_name = get_case_folded(str(name))
     others_re = "|".join(re.escape(o) for o in others if o and
-                         o.casefold() != str(name).casefold())
+                         get_case_folded(str(o)) != folded_name)
     blocked = re.compile(rf"\b(?:{others_re})\b", re.I) if others_re else None
 
     def tally(window, tail):
@@ -181,7 +184,8 @@ def gender_from_narration(narration, name, min_evidence=MIN_EVIDENCE,
     # Every OTHER known character blocks a match that would have to reach past
     # them. Without a roster this degrades to the old proximity behaviour, so
     # callers should pass one.
-    others = [o for o in (roster or []) if o and o not in names]
+    folded_names = {get_case_folded(str(n)) for n in names}
+    others = [o for o in (roster or []) if o and get_case_folded(str(o)) not in folded_names]
     masc = fem = 0
     for candidate in names:
         m, f = _count(narration, candidate, others)
@@ -214,16 +218,17 @@ def aliases_for(name, aliases):
     # spellings of the query missed any stored key whose casing matched none of
     # them: aliases_for('SUBARU', {'Subaru': 'NATSUKI SUBARU'}) returned an
     # empty set, so a character's evidence was not pooled across spellings.
-    folded = {str(k).casefold(): str(v) for k, v in aliases.items()}
-    target = folded.get(str(name).casefold(), str(name)).casefold()
+    folded = {get_case_folded(str(k)): str(v) for k, v in aliases.items()}
+    folded_name = get_case_folded(str(name))
+    target = get_case_folded(folded.get(folded_name, str(name)))
     out = {target}
     for alias, canonical in folded.items():
-        if canonical.casefold() == target:
+        if get_case_folded(canonical) == target:
             out.add(alias)
     # Return the ORIGINAL spellings, since they are what the narration uses.
     originals = {str(k) for k in aliases} | {str(v) for v in aliases.values()}
     return {o for o in originals
-            if o.casefold() in out and o.casefold() != str(name).casefold()}
+            if get_case_folded(o) in out and get_case_folded(o) != folded_name}
 
 
 def narration_text(entries, narrator_names=("NARRATOR",)):
