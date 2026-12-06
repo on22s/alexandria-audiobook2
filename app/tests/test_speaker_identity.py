@@ -1383,8 +1383,10 @@ class PrecomposedOptionalAccentTests(unittest.TestCase):
         self.assertEqual(_identity_key("ガ"), _identity_key("カ\u3099"))
         # Dotted Turkish İ still folds with plain I/i (existing casefold fold).
         self.assertEqual(_identity_key("İbrahim"), _identity_key("Ibrahim"))
-        # Dotless ı folds with I/i as well (#2665): `"ırmak".upper()` is `IRMAK`,
-        # so keeping `Irmak`/`ırmak` apart split a name from its own upper case.
+        # Dotless ı folds with I/i as well. This replaces the earlier pin that
+        # kept them apart: `"ırmak".upper()` is `IRMAK`, so that pin split a
+        # name from its own upper case (#2665). The owner decided on 2026-12-06
+        # to merge ı with i, so `Kılıç`, `KILIÇ` and `Kiliç` are one speaker.
         self.assertEqual(_identity_key("Irmak"), _identity_key("ırmak"))
         self.assertEqual(_identity_key("ı"), _identity_key("i"))
         # Non-composing marks keep folding as before.
