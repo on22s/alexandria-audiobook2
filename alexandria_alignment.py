@@ -554,17 +554,25 @@ def _is_utf16_text_character(character):
     including U+000B, keep the refusal that removes the NUL-interleaved
     misreading (#2448). A leading form feed is still refused as UTF-32, because
     the document-opening check strips only XML ``S`` before ``<``; tolerating
-    it there would reintroduce NUL narration (review 4 N3).
+    it there would reintroduce NUL narration (review 4 N3). An unpaired
+    surrogate, which only a ``surrogatepass`` reading holds, is never text
+    (#2654).
     """
     codepoint = ord(character)
     if codepoint == 0x00:
         return False
     if codepoint < 0x20 and codepoint not in _UTF16_TEXT_C0_CHARACTERS:
         return False
-    return True
+    return not 0xD800 <= codepoint <= 0xDFFF
 
 
-def _decode_utf16_text(raw, encoding):
+def _get_forbidden_codepoint(text):
+    """Return the first character :func:`_is_utf16_text_character` rejects."""
+    return next((ord(character) for character in text
+                 if not _is_utf16_text_character(character)), None)
+
+
+def _decode_utf16_text(raw, encoding, errors='strict'):
     """Decode ``raw`` as UTF-16 text, tolerating a partial trailing unit.
 
     The streaming SVG probe hands the markup decision a fixed-size slice, so
@@ -575,13 +583,14 @@ def _decode_utf16_text(raw, encoding):
     UTF-16 text in ``encoding``. The whole-member caller
     (:func:`_decode_bomless_utf16_markup_text`) refuses a non-zero
     ``trimmed_bytes`` (review 6 NIT-2); only the streaming slice may use it.
+    ``errors='surrogatepass'`` keeps a lone surrogate as its code point.
     """
     for trim in range(_UTF16_PARTIAL_TRAILING_BYTES + 1):
         candidate = raw[:len(raw) - trim] if trim else raw
         if len(candidate) % 2:
             continue
         try:
-            return candidate.decode(encoding), trim
+            return candidate.decode(encoding, errors), trim
         except UnicodeDecodeError:
             continue
     return None
@@ -601,10 +610,14 @@ def _read_utf16_markup(raw):
     ``text`` has a leading BOM removed, ``forbidden_codepoint`` is the first
     character :func:`_is_utf16_text_character` rejects (``None`` when the text
     is compatible), and only one byte order can open a document, so the first
-    match is the whole answer.
+    match is the whole answer. A member with a lone surrogate before its end
+    is still read, keeping the surrogate, so it is named for that surrogate
+    rather than for the U+0000 of a UTF-8 misreading or for UTF-32 (#2654,
+    #2655); a strict reading, tail trim included, always wins.
     """
     for encoding in ('utf-16-le', 'utf-16-be'):
-        decoded = _decode_utf16_text(raw, encoding)
+        decoded = (_decode_utf16_text(raw, encoding)
+                   or _decode_utf16_text(raw, encoding, 'surrogatepass'))
         if decoded is None:
             continue
         text, trimmed = decoded
@@ -612,10 +625,7 @@ def _read_utf16_markup(raw):
             text = text[1:]
         if not text.lstrip(' \t\r\n').startswith('<'):
             continue
-        forbidden = next(
-            (ord(character) for character in text
-             if not _is_utf16_text_character(character)), None)
-        return encoding, text, trimmed, forbidden
+        return encoding, text, trimmed, _get_forbidden_codepoint(text)
     return None
 
 
@@ -706,6 +716,15 @@ def _is_utf32_markup(raw, *, reading):
     (:func:`_read_utf16_markup`), so the ambiguity check does not decode the
     member a second time (review 7 NIT-E). ``_UNSET`` means the caller had no
     UTF-16 reading, so there is no UTF-16 evidence and the stride decides.
+
+    A reading with a forbidden character is UTF-32 noise only if that
+    character lies in the bytes the stride read: UTF-32 read as UTF-16 shows
+    U+0000 (or U+0001..U+0010) as its second character. A BOM-less member
+    whose reading is text there is UTF-16 with a forbidden character of its
+    own, which the caller names (#2655). It is refused either way. A
+    ``<\\0``/``\\0<`` signature member is decoded by its signature, so for it
+    this answer decides whether it is read at all; it keeps the rule that
+    any forbidden character means UTF-32.
     """
     data = bytes(raw)
     if data[:4] in _UTF32_SIGNATURES:
@@ -719,7 +738,10 @@ def _is_utf32_markup(raw, *, reading):
     # _UNSET is no UTF-16 evidence, so the stride alone decides (review 9 NIT-4).
     if reading is None or reading is _UNSET:
         return True
-    return reading[3] is not None
+    if reading[3] is None or data.startswith((b'<\x00', b'\x00<')):
+        return reading[3] is not None
+    return _get_forbidden_codepoint(
+        reading[1][:2 * _UTF32_STRIDE_UNITS]) is not None
 
 
 def _get_utf32_refusal(resource=None):
@@ -766,7 +788,7 @@ def _get_truncated_utf16_refusal(resource=None):
     narrated NULs from such a chapter at extraction and refused the read-along
     as malformed, so no clean reading is lost. The strict retained-export
     decode gives a BOM-first or signature-first member the same name
-    (:func:`_is_truncated_utf16`, #2471).
+    (:func:`_get_utf16_decode_refusal`, #2471).
     """
     message = ('EPUB resource is truncated UTF-16: its final character is '
                'incomplete')
@@ -775,21 +797,38 @@ def _get_truncated_utf16_refusal(resource=None):
     return EpubMarkupRefusal(f'{message}.')
 
 
-def _is_truncated_utf16(raw, encoding):
-    """Return whether a whole UTF-16 member decodes only once its tail is cut.
+def _get_unpaired_surrogate_refusal(resource=None):
+    """Return the named refusal for UTF-16 markup with an unpaired surrogate.
+
+    A lone surrogate before the end of a UTF-16 member is not truncation and
+    is no character at all, so it is named for itself, not for the U+0000 of
+    a UTF-8 misreading or for UTF-32 (#2654, #2655).
+    """
+    message = ('EPUB resource is not well-formed: it contains an unpaired '
+               'UTF-16 surrogate, which XML 1.0 does not allow')
+    if resource:
+        return EpubMarkupRefusal(f'{message}: {resource!r}')
+    return EpubMarkupRefusal(f'{message}.')
+
+
+def _get_utf16_decode_refusal(raw, encoding, resource=None):
+    """Name why a whole member's strict UTF-16 decode failed, or ``None``.
 
     The strict retained-export decode of a member read as UTF-16 by its BOM or
     ``<\\0``/``\\0<`` signature fails on an odd final byte or a trailing lone
     surrogate. That is the same incomplete final character the BOM-less branch
     refuses as truncated UTF-16, so it gets the same name instead of being
-    copied raw and refused later for the NULs of a UTF-8 reading (#2471). A
-    malformed code unit before the end is not truncation and stays a codec
-    error. The tolerant decode used by extraction is unchanged.
+    copied raw and refused later for the NULs of a UTF-8 reading (#2471). Any
+    other strict UTF-16 failure is a lone surrogate before the end, so it is
+    the unpaired-surrogate refusal (#2654). ``None`` for a codec that is not
+    UTF-16. The tolerant decode used by extraction is unchanged.
     """
     if codecs.lookup(encoding).name not in ('utf-16', 'utf-16-le', 'utf-16-be'):
-        return False
+        return None
     decoded = _decode_utf16_text(raw, encoding)
-    return decoded is not None and decoded[1] > 0
+    if decoded is not None and decoded[1] > 0:
+        return _get_truncated_utf16_refusal(resource)
+    return _get_unpaired_surrogate_refusal(resource)
 
 
 def _get_control_character_refusal(codepoint, resource=None):
@@ -862,14 +901,19 @@ def _get_utf16_control_refusal(reading, resource=None):
     U+000B in the decoded UTF-8 text at all (the NULs of the wrong reading are
     what the caller sees). When the member did decode as UTF-16 markup except
     for a forbidden control, name that control instead (review 7 NIT-D). A
-    real U+0000 keeps the embedded-NUL name, and ``_UNSET``/``None`` mean there
-    is no reading to name.
+    real U+0000 keeps the embedded-NUL name, a lone surrogate is the
+    unpaired-surrogate refusal (#2654), and ``_UNSET``/``None`` mean there is
+    no reading to name.
     """
     if reading is _UNSET or reading is None:
         return None
     codepoint = reading[3]
-    if codepoint is None or codepoint == 0x00:
+    if codepoint is None:
         return None
+    if codepoint == 0x00:
+        return _get_embedded_nul_refusal(resource)
+    if 0xD800 <= codepoint <= 0xDFFF:
+        return _get_unpaired_surrogate_refusal(resource)
     return _get_control_character_refusal(codepoint, resource)
 
 
@@ -923,8 +967,14 @@ def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
             return raw.decode(encoding, errors=errors), True, False
         except UnicodeDecodeError as error:
             if errors == 'strict':
-                if _is_truncated_utf16(raw, encoding):
-                    raise _get_truncated_utf16_refusal(resource) from error
+                # A UTF-16 member is named for its tail or its surrogate. A
+                # BOM-less UTF-16 member read here as UTF-8 is named for the
+                # character its UTF-16 reading forbids (#2654, #2655).
+                refusal = _get_utf16_decode_refusal(raw, encoding, resource)
+                if refusal is None:
+                    refusal = _get_utf16_control_refusal(reading, resource)
+                if refusal is not None:
+                    raise refusal from error
                 raise
         except (LookupError, ValueError, UnicodeError):
             pass
@@ -983,6 +1033,14 @@ def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
         if control is not None:
             raise control
         raise _get_embedded_nul_refusal(resource)
+    if errors == 'strict':
+        # Retained export and the nav readers' fallback: the XML parse after
+        # this decode refuses these controls anyway, so name the control and
+        # the member here instead of "Built EPUB XHTML is malformed." (#2654).
+        # Extraction's tolerant decode is unchanged.
+        codepoint = _get_forbidden_codepoint(text)
+        if codepoint is not None:
+            raise _get_control_character_refusal(codepoint, resource)
     return text, declared_usable, bomless_utf16
 
 
