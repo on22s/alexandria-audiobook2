@@ -6257,6 +6257,9 @@ class QuoteLineBreakRepairTests(unittest.TestCase):
              ["O the moon is high,{nl}“And the sea is wide,{nl}“And I am alone."]),
             ("„Erster Absatz.{nl}„Zweiter Absatz,“ sagte er.",
              ["Erster Absatz.{nl}„Zweiter Absatz,"]),
+            # Trailing and leading spaces around the break do not hide the reopening.
+            ("“First para. \t{nl}  “Second para,” he said.",
+             ["First para. \t{nl}  “Second para,"]),
         ]
         for nl in self.LINE_BREAKS:
             for template, expected in cases:
@@ -6277,6 +6280,10 @@ class QuoteLineBreakRepairTests(unittest.TestCase):
             ('“He said hello" she replied.{nl}"Wait," he said.', ["Wait,"]),
             ('"He said hello” she replied.{nl}"Wait," he said.', ["Wait,"]),
             ('"Hello," she said.{nl}"Wait," he said.', ["Hello,", "Wait,"]),
+            # The line above ends inside another mark's quotation, not this one.
+            ("“Hello «there.{nl}“Goodbye” she said.", ["Goodbye"]),
+            ("«Hello “there.{nl}«Goodbye» she said.", ["Goodbye"]),
+            ('"Hello «there.{nl}"Goodbye," she said.', ["Goodbye,"]),
         ]
         for nl in self.LINE_BREAKS:
             for template, expected in cases:
@@ -6312,6 +6319,8 @@ class QuoteLineBreakRepairTests(unittest.TestCase):
             ('He turned to her and said, "\nI have been thinking," he said. "Come?"',
              ["I have been thinking,", "Come?"]),
             ('"I have been thinking\n", he said. "Come?"', ["I have been thinking", "Come?"]),
+            # A mark at the start of the text has nothing before it to close.
+            ('" Hello there\nmy friend," he said.', ["Hello there\nmy friend,"]),
         ]
         for source, expected in cases:
             with self.subTest(source=source):
