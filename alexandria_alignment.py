@@ -939,6 +939,21 @@ def _is_extraction_doctype_hazard(name, system_id, public_id,
     return has_internal_subset or any(
         _SKIP_OPEN_RE.search(value or '')
         for value in (name, system_id, public_id))
+
+
+# The router's ``_POTENTIAL_HEAD_OPEN_RE``, pinned by the same test.
+_HEAD_OPEN_RE = re.compile(r'<(?:[^\s<>/:!?="\']+:)?head(?=[\t\n\r />])')
+
+
+def _is_xhtml_extraction_cut(text):
+    """Return whether XHTML extraction cuts a well-formed chapter first.
+
+    ``extract_epub_text`` runs its XML cut only when the text may open a
+    skipped element, hold a ``hidden`` attribute or open a head; otherwise
+    its tokenizer reads the chapter as it is.
+    """
+    return bool(_SKIP_OPEN_RE.search(text) or 'hidden' in text
+                or _HEAD_OPEN_RE.search(text))
 # ``ruby_text``'s tag names, which both extraction and read-aloud use (pinned
 # by the same test). A reading that holds a decode mark is not kana, so
 # ``ruby_text`` never narrates it, and ``rp`` text is never narrated.
@@ -1006,11 +1021,13 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
       counts. These parsers end a processing instruction or ``DOCTYPE`` at
       its first ``>``, end a raw-text or RCDATA element at the first
       ``</name``, and open a tag only on a letter, so text an XML parser calls
-      markup can be narrated. XHTML extraction runs the same tokenizer over
-      the document left after its XML cut (``cut_xml_subtrees``: PIs, hidden
-      subtrees, skipped elements and the XHTML head removed), where a close
+      markup can be narrated. When a whole chapter may hold something its XML
+      cut removes (:func:`_is_xhtml_extraction_cut`), XHTML extraction runs
+      the same tokenizer over the document left after that cut
+      (``cut_xml_subtrees``: PIs, hidden subtrees, skipped elements and the
+      XHTML head removed) instead of the document itself, where a close
       tag the cut removed no longer ends a raw-text element, so that text is
-      scanned too, and so is the text ``load_epub``'s hidden cut
+      scanned, and so is the text ``load_epub``'s hidden cut
       (:func:`strip_hidden_xml`) leaves. The decision cannot see the media
       type, so damage only a ``text/html`` reader narrates also refuses an
       XHTML chapter.
@@ -1039,7 +1056,12 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
     restored = marked.replace(_DECODE_DAMAGE_MARK, '\ufffd')
     if restored != (text[:len(restored)] if partial else text):
         return True
+    # A whole XHTML chapter that may hold something extraction's XML cut
+    # removes is tokenized only after that cut (step 5 below), never as is.
+    xhtml_cut = not partial and _is_xhtml_extraction_cut(marked)
     for raw_text in ((), tuple(sorted(HTML_RCDATA_TAGS))):
+        if xhtml_cut and not raw_text:
+            continue
         scan = _ExtractionDamageScan(raw_text)
         scan.feed(marked)
         scan.close()
@@ -1049,7 +1071,15 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
         encoded = marked.encode('utf-8')
     except UnicodeEncodeError:
         return True  # the walk below cannot read it either
-    if EPUB_AVAILABLE and _is_decode_damage_narrated_by_load_epub(marked, encoded):
+    # load_epub cuts the hidden elements from an XHTML chapter before
+    # ebooklib re-parses it (step 6 below). A hidden attribute is always
+    # spelled out.
+    hidden = (strip_hidden_xml(marked) if EPUB_AVAILABLE and 'hidden' in marked
+              else None)
+    if hidden is not None and not hidden.saw_hidden:
+        hidden = None
+    if EPUB_AVAILABLE and _is_decode_damage_narrated_by_load_epub(
+            marked, None if hidden is not None else encoded):
         return True
     parser = expat.ParserCreate(encoding='utf-8')
     stack = [('spoken', None, '')]  # (state, default namespace, local name)
@@ -1124,7 +1154,7 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
         return True
     if narrated or partial:
         return bool(narrated)
-    # XHTML extraction's own input: the text its XML cut leaves
+    # XHTML extraction's own input when it cuts: the text its XML cut leaves
     # (``_omit_xml_ignored_subtrees``), with the prolog dropped when
     # extraction's DOCTYPE hint says so, and a body inside the head that it
     # may extract alone, which it decides from text the decision cannot see,
@@ -1137,29 +1167,23 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
                                 **options)
 
     try:
-        cuts = [cut()]
-        if cuts[0].head_body_start is not None:
+        cuts = [cut()] if xhtml_cut else []
+        if cuts and cuts[0].head_body_start is not None:
             cuts.append(cut(keep_subtree_at=cuts[0].head_body_start))
     except ValueError:
         return True  # extraction refuses what it cannot cut
     for kept in cuts:
-        if kept.omitted:
-            # Feed only, as extraction does: it never flushes a raw-text
-            # element left open at the end.
-            scan = _ExtractionDamageScan(())
-            scan.feed(kept.visible)
-            if scan.narrated:
-                return True
-    # load_epub's own input for an XHTML chapter with hidden elements: what
-    # its hidden cut leaves. A hidden attribute is always spelled out.
-    if EPUB_AVAILABLE and 'hidden' in marked:
-        hidden = strip_hidden_xml(marked)
-        if (hidden is not None and hidden.saw_hidden
-                and hidden.saw_visible_element
-                and _is_decode_damage_narrated_by_load_epub(
-                    hidden.visible, _utf8_markup(hidden.visible))):
+        # Feed only, as extraction does: it never flushes a raw-text
+        # element left open at the end.
+        scan = _ExtractionDamageScan(())
+        scan.feed(kept.visible)
+        if scan.narrated:
             return True
-    return False
+    # load_epub's own input for an XHTML chapter with hidden elements: what
+    # its hidden cut leaves.
+    return bool(hidden is not None and hidden.saw_visible_element
+                and _is_decode_damage_narrated_by_load_epub(
+                    hidden.visible, _utf8_markup(hidden.visible)))
 
 
 def _is_decode_damage_narrated_by_load_epub(markup, data):
@@ -1171,10 +1195,14 @@ def _is_decode_damage_narrated_by_load_epub(markup, data):
     bytes, here ``data``, with lxml, whose HTML5 tokenizer ends a comment at
     ``<!-->`` where ``html.parser`` and Expat read on, and rebuilds the body.
     The decision cannot see which item it is, so both count (#2449).
+    ``data`` is ``None`` when ``load_epub`` would re-parse its hidden cut
+    instead.
     """
     if _DECODE_DAMAGE_MARK in _extract_bs4_visible_text(
             BeautifulSoup(markup, 'html.parser')):
         return True
+    if data is None:
+        return False
     chapter = epub.EpubHtml(content=data)
     chapter.book = epub.EpubBook()
     return _DECODE_DAMAGE_MARK in _get_epub_item_text(chapter)

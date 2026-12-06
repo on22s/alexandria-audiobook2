@@ -158,6 +158,16 @@ def _normalised(text):
     return ' '.join(text.split())
 
 
+def _is_legacy_tokenizer():
+    """Whether html.parser is the 3.10.11 one (Windows CI), not 3.10.20+.
+
+    The older tokenizer treats only script and style as raw text, so xmp,
+    iframe, noembed and noframes hold markup there (#2449 score 4 N1, N2).
+    """
+    from html.parser import HTMLParser
+    return 'xmp' not in HTMLParser.CDATA_CONTENT_ELEMENTS
+
+
 def _three_paths(raw):
     """Return (extraction text, read-aloud segment texts, load text)."""
     extracted = extract_epub_text('synthetic.epub', archive_bytes=raw)
@@ -3259,9 +3269,23 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 rows[f'{where} {element} comment hiding </{element}>'] = (
                     self._narrated_doc(**{where: (
                         f'<{element}><!-- </{element}> 表紙 --></{element}>')}))
+        # On 3.10.11's tokenizer those elements are not raw text, so a close
+        # tag the cut removed ends nothing and no reader narrates these twins
+        # (measured with that release's html.parser); the hidden span rows
+        # stay narrated by load_epub's lxml, which reads xmp as raw text.
+        legacy_reads = {f'{element} whose close hides in a {label}'
+                        for element in ('xmp', 'iframe', 'noembed', 'noframes')
+                        for label in ('processing instruction', 'style comment',
+                                      'processing instruction, then an attribute')}
         kind = r"is not valid ascii: it contains bytes ascii cannot decode"
         for label, doc in rows.items():
             payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode('utf-8')
+            if label in legacy_reads and _is_legacy_tokenizer():
+                with self.subTest(case=label, site='legacy tokenizer'):
+                    self.assertEqual(set(), self._twin_narrators(doc))
+                    self.assertIsNone(alignment.get_epub_markup_refusal(
+                        payload, 'OEBPS/ch1.xhtml'))
+                continue
             with self.subTest(case=label, site='decision'):
                 self.assertRegex(str(alignment.get_epub_markup_refusal(
                     payload, 'OEBPS/ch1.xhtml')), kind + r": 'OEBPS/ch1\.xhtml'$")
@@ -3312,16 +3336,17 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # #2449: the decision runs extraction's tokenizer itself. The
         # extractor takes its skip set and text/html raw-text tags from the
         # alignment module (round 6, Rule 15). The root module cannot import
-        # the router or ruby_text, so the ruby names and the pattern behind
-        # extraction's DOCTYPE hint are held twice; this pins those copies.
+        # the router or ruby_text, so the ruby names and the patterns behind
+        # extraction's DOCTYPE and cut hints are held twice; this pins them.
         self.assertIs(alignment.HTML_SKIPPED_TAGS,
                       script._HTMLTextExtractor.SKIP_TAGS)
         self.assertIs(alignment.HTML_RCDATA_TAGS,
                       script._HTMLTextExtractor.RCDATA_TAGS)
-        self.assertEqual(
-            (script._POTENTIAL_SKIP_OPEN_RE.pattern,
-             script._POTENTIAL_SKIP_OPEN_RE.flags),
-            (alignment._SKIP_OPEN_RE.pattern, alignment._SKIP_OPEN_RE.flags))
+        for router, decision in (
+                (script._POTENTIAL_SKIP_OPEN_RE, alignment._SKIP_OPEN_RE),
+                (script._POTENTIAL_HEAD_OPEN_RE, alignment._HEAD_OPEN_RE)):
+            self.assertEqual((router.pattern, router.flags),
+                             (decision.pattern, decision.flags))
         import ruby_text
         self.assertEqual(
             (ruby_text.RUBY_TAG, ruby_text.RUBY_READING_TAG,
@@ -3329,18 +3354,26 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             (alignment._RUBY_TAG, alignment._RUBY_READING_TAG,
              alignment._RUBY_FALLBACK_TAG))
 
-    def test_the_stdlib_tokenizer_keeps_the_raw_text_elements_these_tests_assume(self):
-        # #2449 round 5 (score 3 N3): the decision and every HTML reader use
-        # the running stdlib's HTMLParser, so they agree whatever it does.
-        # But the rows above that hide markup in xmp, iframe, noembed and
-        # noframes only discriminate on a stdlib that treats those as raw
-        # text (3.10.20 and CI's 3.10 do). Fail here, not silently there.
+    def test_the_stdlib_tokenizer_is_one_these_tests_were_measured_on(self):
+        # #2449 round 5 (score 3 N3), round 6 (score 4 N2): the decision and
+        # every HTML reader use the running stdlib's HTMLParser, so they agree
+        # whatever it does. The rows above that hide markup in xmp, iframe,
+        # noembed and noframes were measured on two tokenizers: 3.10.20 and
+        # 3.10.22 (Linux CI), which treat those as raw text and title and
+        # textarea as RCDATA, and 3.10.11 (Windows CI), which treats only
+        # script and style as raw text (_is_legacy_tokenizer). Fail here on
+        # any other, not silently there.
         from html.parser import HTMLParser
-        self.assertLessEqual(
-            {'script', 'style', 'xmp', 'iframe', 'noembed', 'noframes'},
-            set(HTMLParser.CDATA_CONTENT_ELEMENTS),
-            'html.parser no longer treats these as raw text: re-measure the '
-            '#2449 xmp/iframe/noembed/noframes rows before trusting them')
+        raw_text = set(HTMLParser.CDATA_CONTENT_ELEMENTS)
+        rcdata = set(getattr(HTMLParser, 'RCDATA_CONTENT_ELEMENTS', ()))
+        if _is_legacy_tokenizer():
+            self.assertEqual(({'script', 'style'}, set()), (raw_text, rcdata))
+        else:
+            self.assertLessEqual(
+                {'script', 'style', 'xmp', 'iframe', 'noembed', 'noframes'},
+                raw_text, 'html.parser changed its raw-text elements: re-measure '
+                'the #2449 xmp/iframe/noembed/noframes rows')
+            self.assertEqual({'textarea', 'title'}, rcdata)
 
     def test_the_decision_follows_text_html_extraction_on_any_tokenizer(self):
         # #2449 round 4: text/html extraction adds title and textarea to the
@@ -3371,6 +3404,28 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             self.assertIsNone(alignment.get_epub_markup_refusal(
                 payload, 'OEBPS/ch1.xhtml'))
 
+    def test_xhtml_extraction_is_decided_from_its_cut_on_any_tokenizer(self):
+        # #2449 round 6 (score 4 N1): XHTML extraction tokenizes a chapter
+        # that may open a skipped element only after its XML cut. On a stdlib
+        # whose tokenizer reads title as markup (3.10.11, Windows), the page
+        # itself would end the title's "skipped" state at the "</style>" in a
+        # PI, open no ruby, and narrate the reading; the cut removes the title
+        # first, and no reader narrates the twin.
+        from html.parser import HTMLParser
+        doc = self._narrated_doc(body='<p>A<title><?x a><ruby> ?><?y a></style>'
+                                      '<rt>Zq 表紙</rt> ?></title> b</p>')
+        payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode('utf-8')
+        for raw_text, rcdata in ((HTMLParser.CDATA_CONTENT_ELEMENTS,
+                                  getattr(HTMLParser, 'RCDATA_CONTENT_ELEMENTS', ())),
+                                 (('script', 'style'), ())):
+            with self.subTest(raw_text=raw_text), \
+                    mock.patch.object(HTMLParser, 'CDATA_CONTENT_ELEMENTS', raw_text), \
+                    mock.patch.object(HTMLParser, 'RCDATA_CONTENT_ELEMENTS', rcdata,
+                                      create=True):
+                self.assertEqual(set(), self._twin_narrators(doc))
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    payload, 'OEBPS/ch1.xhtml'))
+
     def test_each_reader_step_of_the_decision_stands_without_load_epub(self):
         # #2449 round 4: load_epub's step (bs4) narrates script, style, xmp
         # and CDATA the way the other readers do, so it can hide a broken
@@ -3381,8 +3436,10 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         rows = {
             'style comment hiding </style>': (self._narrated_doc(
                 body='<style><!-- </style> 表紙 --></style>'), True),
+            # On 3.10.11's tokenizer xmp holds markup, so only load_epub's
+            # lxml narrates this comment there.
             'xmp holding a comment': (self._narrated_doc(
-                body='<xmp><!-- 表紙 --></xmp>'), True),
+                body='<xmp><!-- 表紙 --></xmp>'), not _is_legacy_tokenizer()),
             'CDATA': (self._narrated_doc(body='<p><![CDATA[表紙]]></p>'), True),
             'title': (self._narrated_doc(title='表紙'), False),
         }
@@ -3613,6 +3670,9 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 body=where.format('<!--> 表紙 -->')), load_epub)
         rows['a comment that starts "<!--->" in the body'] = (self._narrated_doc(
             body='<!---> 表紙 -->'), load_epub)
+        # load_epub re-parses an XHTML chapter's hidden cut, not the chapter.
+        rows['a comment that starts "<!-->" in a hidden span'] = (self._narrated_doc(
+            body='<p>A <span hidden="hidden"><!--> 表紙 --></span> b.</p>'), set())
         for label, head in (('in the head', '<!--> 表紙 -->'),
                             ('in the head title', '')):
             rows[f'a comment that starts "<!-->" {label}'] = (self._narrated_doc(
@@ -3631,9 +3691,21 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 head_body.format(x=xhtml, inner='<title>表紙</title>',
                                  after='<body><p>After.</p></body>')),
         }
+        # 3.10.11's tokenizer reads markup inside xmp (round 6, N2): measured
+        # with that release's html.parser, these twins narrate as follows.
+        legacy = {
+            'xmp close hidden in a PI': set(),
+            'xmp close in a hidden comment': load_epub,
+            'xmp close in a style comment': set(),
+            'a DOCTYPE extraction drops opens a comment': set(),
+            'an internal subset extraction drops opens a comment': set(),
+            'a body inside the head, after a PI comment': set(),
+            'xmp close in a hidden comment and in a PI': set(),
+        } if _is_legacy_tokenizer() else {}
         for label, doc in [*((label, doc) for label, (doc, _) in rows.items()),
                            *conservative.items()]:
-            expected = set() if label in conservative else rows[label][1]
+            expected = set() if label in conservative else legacy.get(
+                label, rows[label][1])
             payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode('utf-8')
             twin = payload.replace(b'"ascii"', b'"utf-8"')
             with self.subTest(case=label, site='twin'):
