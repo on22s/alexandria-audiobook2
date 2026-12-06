@@ -1981,6 +1981,7 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         api = FastAPI()
+        api.add_exception_handler(core_module.AppError, core_module.handle_app_error)
         api.include_router(voice_library_module.router)
         with tempfile.TemporaryDirectory() as tmp, TestClient(api) as client:
             config = Path(tmp) / "voice_config.json"
@@ -2051,7 +2052,9 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
                                      self._match(path, [original]))
 
     def test_members_saved_apart_before_the_upgrade_refuse_instead_of_choosing(self):
-        for pair in (("Kılıç", "KILIÇ"), ("Strauß", "STRAUSS"), ("ſam", "Sam")):
+        # Members are named in stored-key order.
+        for pair, named in ((("Kılıç", "KILIÇ"), "'KILIÇ', 'Kılıç'"), (("Strauß", "STRAUSS"), "'STRAUSS', 'Strauß'"),
+                            (("ſam", "Sam"), "'Sam', 'ſam'")):
             with self.subTest(pair=pair), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "voice_library.json"
                 self._write_main_library(path, pair + ("Hero",), "book1")
@@ -2060,8 +2063,9 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
                     response = self._save(path, "book2", [spelling, "Hero"])
                     self.assertEqual(409, response.status_code, response.text)
                     detail = response.json()["detail"]
-                    self.assertIn(repr(pair[0]), detail)
-                    self.assertIn(repr(pair[1]), detail)
+                    self.assertEqual("error.voice.cast_members_one_speaker", response.json()["message_key"])
+                    self.assertEqual({"members": named}, response.json()["message_values"])
+                    self.assertIn(named, detail)
                     self.assertEqual(before, path.read_bytes())
                 with self.assertRaises(voice_library_module.HTTPException) as refused:
                     self._match(path, [pair[0]])
@@ -2069,7 +2073,7 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
                 self.assertIn(repr(pair[1]), refused.exception.detail)
                 # Only the doubled speaker refuses; other characters still match.
                 self.assertEqual({"Hero": ("hero", True, "Hero book1")}, self._match(path, ["Hero"]))
-                with self.assertRaises(ValueError):
+                with self.assertRaises(core_module.AppError):
                     core_module.get_stored_member_key(
                         json.loads(before)["casts"]["series"]["members"],
                         core_module.get_cast_member_key(pair[0], None))

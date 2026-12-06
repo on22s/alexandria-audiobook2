@@ -267,15 +267,15 @@ def get_cast_member_identity(key: str) -> str:
 def get_stored_member_key(pool: dict, key: str) -> str:
     """Return the key of the one member of `pool` that is the same speaker as
     `key`, or `key` itself when there is none. Several such members (saved
-    apart before #2665 merged their spellings) raise ValueError naming them,
-    because choosing one would silently drop the other's voice."""
+    apart before #2665 merged their spellings) are refused with a 409 that
+    names them, because choosing one would silently drop the other's voice."""
     identity = get_cast_member_identity(key)
     found = sorted(k for k in pool if get_cast_member_identity(k) == identity)
     if len(found) > 1:
-        raise ValueError(
-            "These voice library members are now one speaker: "
-            + ", ".join(repr(pool[k].get("name", k)) for k in found)
-            + ". Delete the ones you do not want in the Voice Library, then try again.")
+        members = ", ".join(repr(pool[k].get("name", k)) for k in found)
+        raise AppError(409, f"These cast members are now one speaker: {members}. "
+                            "Delete the ones you do not want from the cast, then try again.",
+                       key="error.voice.cast_members_one_speaker", values={"members": members})
     return found[0] if found else key
 
 

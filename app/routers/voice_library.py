@@ -172,11 +172,8 @@ def _build_match_proposals(counts: Dict[str, int], pool: dict) -> List[dict]:
                     best, best_score, best_label = cand, score, label
         match = None
         if best and best_score >= 0.6:
-            try:
-                get_stored_member_key({k: c for k, c in pool.items() if c["source"] == best["source"]},
-                                      best["key"])
-            except ValueError as error:
-                raise HTTPException(status_code=409, detail=str(error)) from error
+            get_stored_member_key({k: c for k, c in pool.items() if c["source"] == best["source"]},
+                                  best["key"])
             match = {
                 "key": best["key"], "name": best["name"], "source": best["source"],
                 "type": best["type"], "score": round(best_score, 3),
@@ -456,11 +453,7 @@ def save_catalog_member(request: CatalogMemberRequest):
         if config is None:
             raise HTTPException(status_code=409, detail="This voice has no preview audio to clone from.")
         members = lib["casts"][cast_name].setdefault("members", {})
-        try:
-            stored = get_stored_member_key(members, key)
-        except ValueError as error:
-            raise HTTPException(status_code=409, detail=str(error)) from error
-        if stored in members:
+        if get_stored_member_key(members, key) in members:
             raise HTTPException(status_code=409, detail="That member name is already in the collection; choose another name.")
         members[key] = _make_library_entry(name, config, 0, voice['book_id'])
         return {"cast": cast_name, "key": key, "name": name}
@@ -558,10 +551,7 @@ def _save_voice_library_sync(request):
                          and identity not in cast_specific)
             pool = (get_cast_storage_pool(lib, cast_name, char) if is_shared
                     else lib["casts"][cast_name].setdefault("members", {}))
-            try:
-                key = get_stored_member_key(pool, key)
-            except ValueError as e:
-                raise HTTPException(status_code=409, detail=str(e))
+            key = get_stored_member_key(pool, key)
             pool[key] = _make_library_entry(char, config, counts.get(char, 0), book_id,
                                             existing=pool.get(key))
             saved["shared" if is_shared else "cast"].append(char)

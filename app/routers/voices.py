@@ -3176,13 +3176,10 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
         except ValueError:
             member_key = None
         if member_key and cast_name:
-            try:
-                for pool in (lib["casts"][cast_name].get("members", {}), lib.get("shared", {})):
-                    if get_stored_member_key(pool, member_key) in pool:
-                        member_key = get_stored_member_key(pool, member_key)
-                        break
-            except ValueError as error:
-                raise HTTPException(status_code=409, detail=str(error)) from error
+            for pool in (lib["casts"][cast_name].get("members", {}), lib.get("shared", {})):
+                if get_stored_member_key(pool, member_key) in pool:
+                    member_key = get_stored_member_key(pool, member_key)
+                    break
         characters[speaker] = {
             "profile": profile,
             "voice_matching_profile": get_voice_matching_profile(profile, cfg),
@@ -3209,7 +3206,7 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
             adapter_id = identities.get(os.path.normcase(adapter_id), adapter_id)
             try:
                 key = get_stored_member_key(cast_members, get_cast_member_key(name, book_id))
-            except ValueError:
+            except (ValueError, HTTPException):
                 continue  # no key, or several members already are this speaker
             if key in cast_members:
                 continue
@@ -3538,10 +3535,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                         except ValueError as e:
                             raise HTTPException(status_code=400, detail=str(e))
                         members = get_cast_storage_pool(lib, cast_name, character)
-                        try:
-                            key = get_stored_member_key(members, key)
-                        except ValueError as e:
-                            raise HTTPException(status_code=409, detail=str(e))
+                        key = get_stored_member_key(members, key)
                         casting = {
                             "priority": suggestion.get("priority"),
                             "suggestion_reason": (suggestion.get("reason") or "")[:240],
