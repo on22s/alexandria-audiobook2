@@ -6562,8 +6562,10 @@ class QuoteLineBreakOcrAndNestingTests(unittest.TestCase):
 
     def test_straight_parity_votes_read_the_marks_around_the_pair(self):
         for source, expected in (
-            # A straight speech nested in an unclosed curly one still pairs.
+            # A straight speech nested in an unclosed curly one still pairs,
+            # glued to its intro or not.
             ('“He said, "Hello there\nfriend," and left.', ["Hello there\nfriend,"]),
+            ('“He said:"Hello there\nfriend," and left.', ["Hello there\nfriend,"]),
             # An opener-shaped end with no later mark has nothing to agree.
             ('He said, "Hello there\nfriend, "and left.', ["Hello there\nfriend,"]),
             # A mark that ends the text closes.
