@@ -1531,14 +1531,15 @@ def _is_shifted_straight_pair(text, start, end, mark, following, previous):
     (`“Hi" she said.\\n`) to the opener of a later speech (`\\n"Wait,"`). OCR
     spacing also misshapes the marks of a real wrapped speech (`said:" Hello`,
     `friend, "and`, `said," Hello ... friend,"and`), so the shape of the pair
-    is not enough: a mark outside it must agree (#2507). A start followed like
-    a closer shifts when the nearest earlier mark (`previous`) is another
-    convention's opener that it closes. An opener-shaped end shifts when the
+    is not enough: a mark outside it must agree (#2507). A closer-shaped start
+    shifts when the nearest earlier mark (`previous`) is another convention's
+    opener that it closes. An opener-shaped end shifts when the
     `following` mark, the next one that could close, closes. Either offset is
     -1 when there is none.
     """
     if (previous != -1 and text[previous] != mark
             and text[previous] in QUOTE_OPENERS
+            and not text[start - 1].isspace()
             and _is_followed_like_closer(text, start)):
         return True
     return (_is_opener_shaped(text, end)

@@ -6570,9 +6570,9 @@ class QuoteLineBreakOcrAndNestingTests(unittest.TestCase):
             ('"He said hello” she replied.\n"Wait,"', ["Wait,"]),
             # The mark after the end skips a reopening mark, as an end does.
             ('"He said hello” she replied.\n"Wait,\n"Go," he said.', ['Wait,\n"Go,']),
-            # A padded closer of a curly speech is followed like a closer.
-            ('“He said hello " she replied.\n“Second line" he said.\n"Third," she said.',
-             ["Third,"]),
+            # A padded straight opener nested in an unclosed curly speech has no
+            # text before it, so it is not closer-shaped, padded or not.
+            ('“He said, " Hello there\nfriend," and left.', ["Hello there\nfriend,"]),
         ):
             with self.subTest(source=source):
                 self.assertEqual(expected, _spoken_texts(source))
