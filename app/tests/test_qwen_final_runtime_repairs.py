@@ -1,7 +1,8 @@
 """Final #1844 runtime repairs: lease handoff and bounded punctuation planning.
 
 No model or GPU is used. Descriptor tests capture the actual launch contract;
-the planner cost assertion counts index comparisons rather than elapsed time.
+the planner cost assertions count index comparisons and executed bytecode
+rather than elapsed time.
 """
 import builtins
 import io
@@ -427,6 +428,156 @@ class FinalOwnedCaptureCancellationTests(unittest.TestCase):
         self.assertTrue(processes[0].stderr.closed)
 
 
+class OwnedWorkerCancellationTests(unittest.TestCase):
+    """#1874 F2: a stop failure must not turn a cancelled worker into a failed one."""
+
+    def _workers(self, tmp):
+        import audio_channel_preview
+        import word_timing
+        job = Path(tmp) / 'job.json'
+        job.write_text('{}')
+        result = Path(tmp) / 'result.json'
+        return (
+            ('qwen alignment', qr,
+             lambda command, cancel, timeout: qr.run_qwen_alignment(
+                 command, job, result, cancel, timeout=timeout)),
+            ('word timing', word_timing,
+             lambda command, cancel, timeout: word_timing.run_timing_command(
+                 command, cancel, timeout=timeout)),
+            ('channel preview', audio_channel_preview,
+             lambda command, cancel, timeout: audio_channel_preview.run_preview_decode(
+                 command, cancel)),
+        )
+
+    def _run(self, worker, module, *, cancel=True, stop_error=None, close_error=None,
+             timeout=20):
+        import subprocess_ownership as owned
+        processes, stops = [], []
+        native_start, native_stop = module.start_owned_subprocess, owned.stop_owned_subprocess
+
+        def start(*args, **kwargs):
+            process = native_start(*args, **kwargs)
+            processes.append(process)
+            control = getattr(process, '_alexandria_control', None)
+            if close_error is not None and control is not None:
+                def close():
+                    control.close()
+                    raise close_error
+                process._alexandria_control = types.SimpleNamespace(
+                    close=close, sendall=control.sendall)
+            return process
+
+        def stop(process, *args, **kwargs):
+            native_stop(process, *args, **kwargs)  # the physical stop still happens
+            stops.append(process)
+            if stop_error is not None:
+                raise stop_error
+
+        command = [sys.executable, '-c', 'import time; time.sleep(30)']
+        with patch.object(module, 'start_owned_subprocess', side_effect=start), \
+                patch.object(owned, 'stop_owned_subprocess', side_effect=stop), \
+                patch.object(module, 'stop_owned_subprocess', side_effect=stop, create=True):
+            with self.assertRaises(BaseException) as caught:
+                worker(command, lambda: bool(cancel and processes), timeout)
+        self.assertEqual(1, len(processes))
+        self.assertEqual(processes, stops)
+        self.assertIsNotNone(processes[0].poll(), 'the child must be stopped and reaped')
+        self.assertFalse(owned.is_subprocess_tree_running(processes[0]))
+        return caught.exception
+
+    def test_stop_failure_keeps_cancellation_primary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for label, module, worker in self._workers(tmp):
+                with self.subTest(label):
+                    failure = OSError(1, 'controlled stop failure')
+                    error = self._run(worker, module, stop_error=failure)
+                    self.assertIsInstance(error, ValueError)
+                    self.assertIn('cancelled', str(error).lower())
+                    self.assertIs(failure, error.__cause__)
+
+    def test_clean_cancellation_is_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for label, module, worker in self._workers(tmp):
+                with self.subTest(label):
+                    error = self._run(worker, module)
+                    self.assertIsInstance(error, ValueError)
+                    self.assertIn('cancelled', str(error).lower())
+                    self.assertIsNone(error.__cause__)
+
+    def test_stop_failure_still_replaces_a_timeout(self):
+        # Only cancellation outranks a stop failure, as in run_owned_capture.
+        with tempfile.TemporaryDirectory() as tmp:
+            for label, module, worker in self._workers(tmp)[:2]:
+                with self.subTest(label):
+                    failure = OSError(1, 'controlled stop failure')
+                    error = self._run(worker, module, cancel=False, stop_error=failure,
+                                      timeout=.3)
+                    self.assertIs(failure, error)
+                    self.assertIn('timed out', str(error.__context__))
+
+    def test_owner_close_failure_stays_primary_for_lease_retention(self):
+        # core retains the Windows owner and its leases only when this error
+        # reaches it, so a cancellation must never hide it.
+        from windows_subprocess_owner import WindowsOwnerCleanupError
+        with tempfile.TemporaryDirectory() as tmp:
+            for label, module, worker in self._workers(tmp):
+                with self.subTest(label):
+                    failure = WindowsOwnerCleanupError.__new__(WindowsOwnerCleanupError)
+                    OSError.__init__(failure, 5, 'controlled owner cleanup failure')
+                    error = self._run(worker, module, stop_error=OSError(1, 'stop failure'),
+                                      close_error=failure)
+                    self.assertIs(failure, error)
+                    chain, link = [], error.__context__
+                    while link is not None and len(chain) < 5:
+                        chain.append(link)
+                        link = link.__context__
+                    self.assertTrue(any('cancelled' in str(item).lower() for item in chain))
+
+    def test_natural_exit_still_closes_the_owner_control(self):
+        import audio_channel_preview
+        import word_timing
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp) / 'job.json'
+            job.write_text('{}')
+            exits = [sys.executable, '-c', "import sys; sys.stdout.buffer.write(b'\\0\\0' * 8)"]
+            for label, module, worker in (
+                    ('qwen alignment', qr, lambda: qr.run_qwen_alignment(
+                        exits, job, Path(tmp) / 'result.json', lambda: False, timeout=20)),
+                    ('word timing', word_timing,
+                     lambda: word_timing.run_timing_command(exits, lambda: False, timeout=20)),
+                    ('channel preview', audio_channel_preview,
+                     lambda: audio_channel_preview.run_preview_decode(exits, lambda: False))):
+                with self.subTest(label):
+                    closed, native_start = [], module.start_owned_subprocess
+
+                    def start(*args, **kwargs):
+                        process = native_start(*args, **kwargs)
+                        control = process._alexandria_control
+                        process._alexandria_control = types.SimpleNamespace(
+                            close=lambda: (closed.append(process), control.close()),
+                            sendall=control.sendall)
+                        return process
+
+                    with patch.object(module, 'start_owned_subprocess', side_effect=start):
+                        try:
+                            worker()
+                        except ValueError:
+                            pass  # Qwen refuses the missing result after the child exits.
+                    self.assertEqual(1, len(closed), 'the owner control must close on a natural exit')
+                    self.assertIsNotNone(closed[0].poll())
+
+    def test_capture_without_callback_or_timeout_completes_naturally(self):
+        import subprocess_ownership as owned
+        command = [sys.executable, '-c',
+                   "import sys, time; time.sleep(1.5); print('done'); sys.exit(3)"]
+        with patch.object(owned, 'stop_owned_subprocess') as stop:
+            result = owned.run_owned_capture(command, timeout=None)
+        stop.assert_not_called()
+        self.assertEqual(3, result.returncode)
+        self.assertEqual(b'done\r\n' if os.name == 'nt' else b'done\n', result.stdout)
+        self.assertEqual(b'', result.stderr)
+
+
 class FinalPunctuationPlannerTests(unittest.TestCase):
     def test_punctuation_fold_does_not_rescan_all_spoken_candidates(self):
         text = 'w. ! ' * 32
@@ -459,6 +610,43 @@ class FinalPunctuationPlannerTests(unittest.TestCase):
         self.assertEqual(len(text), windows[-1]['char_end'])
         for previous, current in zip(windows, windows[1:]):
             self.assertEqual(previous['char_end'], current['char_start'])
+
+    def test_planner_work_grows_linearly_whatever_the_fold_compares(self):
+        # The index monitor above misses a rescan keyed on character offsets
+        # (#1874 F4). Count every bytecode qwen_align executes instead, so any
+        # quadratic fold shows up whatever values it compares.
+        def planner_opcodes(pairs):
+            text = 'w. ! ' * pairs
+            ranges = qa.cover_ranges(text, qa.split_sentences(text))
+            sentences = [dict(start=start, end=end, words=qa.count_units(text[start:end]))
+                         for start, end in ranges]
+            count = [0]
+
+            def local(frame, event, arg):
+                if event == 'opcode':
+                    count[0] += 1
+                return local
+
+            def tracer(frame, event, arg):
+                if frame.f_code.co_filename != qa.__file__:
+                    return None
+                frame.f_trace_opcodes = True
+                return local
+
+            previous = sys.gettrace()
+            sys.settrace(tracer)
+            try:
+                qa.get_aligner_windows(60.0, sentences, text=text)
+            finally:
+                sys.settrace(previous)
+            return count[0]
+
+        small, large = planner_opcodes(16), planner_opcodes(128)
+        self.assertGreater(small, 0, 'cost instrumentation must observe planner work')
+        # Eight times the input runs about 7.3 times the bytecode when linear;
+        # a quadratic fold makes it at least 18 times.
+        self.assertLessEqual(large, 12 * small,
+                             'planning work grows faster than the number of sentences')
 
 
 if __name__ == '__main__':

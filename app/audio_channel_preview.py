@@ -7,7 +7,8 @@ import time
 import wave
 
 from audio_channels import get_validated_audio_channel_filter, get_audio_channel_count
-from subprocess_ownership import run_owned_capture, start_owned_subprocess, stop_owned_subprocess
+from subprocess_ownership import (OwnedSubprocessCancelled, release_owned_subprocess,
+                                  run_owned_capture, start_owned_subprocess)
 
 PREVIEW_SECONDS = 10
 PREVIEW_RATE = 24000
@@ -22,7 +23,7 @@ def run_preview_decode(command, cancel_check=None):
             process = start_owned_subprocess(command, stdout=output, stderr=errors, start_new_session=True)
             while True:
                 if cancel_check and cancel_check():
-                    raise ValueError('Preview cancelled.')
+                    raise OwnedSubprocessCancelled('Preview cancelled.')
                 if time.monotonic() - started > 60:
                     raise ValueError('Audio preview timed out.')
                 try:
@@ -36,16 +37,11 @@ def run_preview_decode(command, cancel_check=None):
             pcm = output.read(PREVIEW_SECONDS * PREVIEW_RATE * 2 + 1)
             if not pcm or len(pcm) > PREVIEW_SECONDS * PREVIEW_RATE * 2 or len(pcm) % 2:
                 raise ValueError('Invalid audio preview length.')
-            return pcm
-        finally:
-            if process is not None:
-                try:
-                    if process.poll() is None:
-                        stop_owned_subprocess(process, timeout=1)
-                finally:
-                    control = getattr(process, '_alexandria_control', None)
-                    if control is not None:
-                        control.close()
+        except BaseException as error:
+            release_owned_subprocess(process, error)
+            raise
+        release_owned_subprocess(process)
+        return pcm
 
 
 def render_audio_channel_preview(path, channel, cancel_check=None):

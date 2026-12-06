@@ -11,7 +11,8 @@ import subprocess
 import time
 import wave
 
-from subprocess_ownership import start_owned_subprocess, stop_owned_subprocess
+from subprocess_ownership import (OwnedSubprocessCancelled, release_owned_subprocess,
+                                  start_owned_subprocess)
 from silent_word_characters import remove_silent_word_characters_with_offsets
 from whisper_cpp_runtime import get_coalesced_whisper_cpp_segments
 
@@ -101,7 +102,7 @@ def run_timing_command(command, cancel_check, timeout=180, *, task_lease_fd=None
                                          stderr=subprocess.DEVNULL, start_new_session=True, **options)
         while True:
             if cancel_check():
-                raise ValueError('Word timing cancelled.')
+                raise OwnedSubprocessCancelled('Word timing cancelled.')
             if time.monotonic() - started >= timeout:
                 raise ValueError('Word timing timed out.')
             try:
@@ -110,18 +111,13 @@ def run_timing_command(command, cancel_check, timeout=180, *, task_lease_fd=None
             except subprocess.TimeoutExpired:
                 continue
         if cancel_check():
-            raise ValueError('Word timing cancelled.')
+            raise OwnedSubprocessCancelled('Word timing cancelled.')
         if status:
             raise ValueError(f'The word-timing provider failed with exit code {status}.')
-    finally:
-        if process is not None:
-            try:
-                if process.poll() is None:
-                    stop_owned_subprocess(process, timeout=1)
-            finally:
-                control = getattr(process, '_alexandria_control', None)
-                if control is not None:
-                    control.close()
+    except BaseException as error:
+        release_owned_subprocess(process, error)
+        raise
+    release_owned_subprocess(process)
 
 
 def decode_asr_audio(audio_path, cancel_check, directory, *, command=None, decoder='ffmpeg'):
