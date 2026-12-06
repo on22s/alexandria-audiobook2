@@ -16,6 +16,7 @@ import sys
 import json
 import re
 import time
+import unicodedata
 import argparse
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
@@ -25,10 +26,12 @@ from generate_script import LLMGenParams, call_llm_for_object, ensure_run_reques
 from utils import safe_load_json, file_lock, atomic_json_write, extract_json_object, warn_unparseable_llm_json, get_runtime_data_dir, get_app_config_path
 from llm_bench import ensure_cached_or_benchmarked_concurrency
 from lmstudio_settings import ensure_ideal_settings, get_active_llm_config, TokenBudgetError
-from silent_word_characters import remove_silent_word_characters
+from silent_word_characters import (ZERO_WIDTH_JOINER, ZERO_WIDTH_NON_JOINER,
+                                    remove_silent_word_characters)
 
 # Reuse the group/narrator guards so we never propose collapsing two characters.
 from speaker_identity import (get_normalized_speaker_label,
+                              is_abugida_character,
                               is_speaker_merge_allowed,
                               get_validated_alias_graph,
                               get_safe_alias_proposals)
@@ -77,11 +80,33 @@ def _entry_text(e):
     return (e.get("text") or "").strip()
 
 
+def _mask_abugida_marks(text):
+    """`text` with each abugida mark, and a ZWJ/ZWNJ after an abugida character, as `a`.
+
+    `\\w` does not match combining marks, so a Devanagari, Bengali, Thai, ...
+    name was cut at every vowel sign and virama and its fragments matched inside
+    other words (#2666). Masking keeps those marks inside their word for the
+    token and word-boundary tests; the result has the same length, so its spans
+    index `text`. Other scripts' marks, ZWNJ in Persian among them, are unchanged.
+    """
+    masked, previous = [], ""
+    for char in text:
+        if ((unicodedata.category(char) in ("Mn", "Mc") and is_abugida_character(char))
+                or (char in (ZERO_WIDTH_JOINER, ZERO_WIDTH_NON_JOINER)
+                    and is_abugida_character(previous))):
+            masked.append("a")
+        else:
+            masked.append(char)
+        previous = char
+    return "".join(masked)
+
+
 def _name_tokens(name):
     """Lowercased word tokens of a name, ignoring parenthetical qualifiers and short stopwords."""
     base = re.sub(r"\(.*?\)", " ", name)  # drop "(INTERNAL)" etc.
-    toks = re.findall(r"[^\W\d_]+(?:'[^\W\d_]*)*",
-                      remove_silent_word_characters(base).lower())
+    low = remove_silent_word_characters(base).lower()
+    toks = [low[m.start():m.end()] for m in re.finditer(
+        r"[^\W\d_]+(?:'[^\W\d_]*)*", _mask_abugida_marks(low))]
     return [t for t in toks if (len(t) >= 3 or not t.isascii())
             and t not in {"the", "and", "voice", "echo"}]
 
@@ -128,14 +153,15 @@ def collect_context(entries, max_per_speaker=6, max_cooccur=300):
         if not txt or len(txt) > 600:
             continue
         low = remove_silent_word_characters(txt).lower()
+        masked = _mask_abugida_marks(low)
         hits = set()
-        for start in word_starts.finditer(low):
+        for start in word_starts.finditer(masked):
             node = token_tree
             for offset in range(start.start(), len(low)):
                 node = node.get(low[offset])
                 if node is None:
                     break
-                following = low[offset + 1:offset + 2]
+                following = masked[offset + 1:offset + 2]
                 if None in node and (not following or not (following.isalnum() or following == "_")):
                     hits.add(node[None])
             if len(hits) >= 2:

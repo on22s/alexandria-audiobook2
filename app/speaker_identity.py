@@ -21,6 +21,10 @@ Limits
   Belarusian `ў` onto `у`, which are separate letters rather than optional
   accents in those alphabets.
   Accented letters in every other script keep their key.
+- Dotless `ı` folds onto `i` in both keys (#2665), so `Kılıç`, `KILIÇ` and
+  `Kiliç` are one speaker. Python upper-cases `ı` and `i` to the same `I`, and
+  `KILIÇ`/`Kiliç` already shared main's key, so the two lower-case spellings
+  cannot be kept apart without splitting a name from its own upper case.
 - Roster pairs that already shared a key before #2378 (case, punctuation and
   spacing variants such as `Mrs Harville`/`Mrs. Harville`) still canonicalise
   onto the first roster spelling exactly as they did. A key the accent fold
@@ -408,9 +412,9 @@ def stabilize_speaker_identities(entries, established_speakers=None):
     # text says "Rudeus" 123 times and "R udeus" never. Without that corroboration
     # nothing is joined: "J SMITH" is a person, not a typo, and guessing would
     # invent a character.
-    prose = remove_silent_word_characters(" ".join(
+    prose = _fold_case(remove_silent_word_characters(" ".join(
         str(e.get("text") or "") for e in repaired
-        if isinstance(e, dict))).casefold()
+        if isinstance(e, dict))))
     for entry in repaired:
         if not isinstance(entry, dict):
             continue
@@ -418,7 +422,7 @@ def stabilize_speaker_identities(entries, established_speakers=None):
         if _identity_key(name) in roster or not re.fullmatch(r"[A-Za-z]\s[A-Za-z]{2,}", name):
             continue
         joined = remove_silent_word_characters(name.replace(" ", ""))
-        if re.search(r"(?<!\w)" + re.escape(joined.casefold()) + r"(?!\w)", prose):
+        if re.search(r"(?<!\w)" + re.escape(_fold_case(joined)) + r"(?!\w)", prose):
             entry["speaker"] = joined
             changes.append({"type": "speaker_split_repair",
                             "before": name, "after": joined})
@@ -583,7 +587,31 @@ def _is_identity_mark(char):
     name = unicodedata.name(char, "")
     if any(word in name for word in _OPTIONAL_IDENTITY_MARKS):
         return False
+    return is_abugida_character(char)
+
+
+@functools.lru_cache(maxsize=4096)
+def is_abugida_character(char):
+    """True for a letter or mark of one of `_IDENTITY_MARK_SCRIPTS`.
+
+    The one list of scripts whose combining marks belong to the letter before
+    them: `_is_identity_mark` keeps their required marks in the key, and
+    `find_nicknames` keeps every one of their marks inside a name word (#2666).
+    """
+    name = unicodedata.name(char, "")
     return any(name.startswith(script + " ") for script in _IDENTITY_MARK_SCRIPTS)
+
+
+def _fold_case(text):
+    """Casefold, with the Turkish/Azerbaijani dotless `ı` folded onto `i` (#2665).
+
+    `casefold` turns `I` into `i` and `İ` into `i` plus a dot that the key drops,
+    but leaves `ı` alone, so `Kılıç` and its upper case `KILIÇ` folded apart.
+    Every comparison of two speaker spellings folds case through this one
+    function. Names that differ only by `ı`/`i` now share a key; they already
+    did whenever either was written in upper case.
+    """
+    return text.casefold().replace("\u0131", "i")
 
 
 _OPTIONAL_ACCENT_SCRIPTS = ("LATIN ", "GREEK ", "CYRILLIC ")
@@ -605,7 +633,7 @@ def _fold_optional_accent(char):
 
 
 def _identity_key_impl(value, *, fold_optional_accents):
-    normalized = unicodedata.normalize("NFC", str(value or "")).casefold()
+    normalized = _fold_case(unicodedata.normalize("NFC", str(value or "")))
     key = []
     marks = []
     for char in normalized:
@@ -864,9 +892,9 @@ def _uncertain_candidates(speaker, canonicals, identity_keys=None):
 def _is_extended_person_name(first, second):
     relation_words = {"mother", "father", "sister", "brother", "daughter", "son"}
     first_words = re.findall(r"[\w]+",
-                             remove_silent_word_characters(first).casefold(), re.UNICODE)
+                             _fold_case(remove_silent_word_characters(first)), re.UNICODE)
     second_words = re.findall(r"[\w]+",
-                              remove_silent_word_characters(second).casefold(), re.UNICODE)
+                              _fold_case(remove_silent_word_characters(second)), re.UNICODE)
     shorter, longer = sorted((first_words, second_words), key=len)
     return (len(shorter) == 1 and len(longer) == 2 and shorter[0] == longer[0]
             and not any(word.isdigit() or word in relation_words for word in longer))
@@ -900,9 +928,9 @@ def is_speaker_merge_allowed(variant, canonical):
         return False
     if is_group_speaker_label(variant) or is_group_speaker_label(canonical):
         first = get_normalized_speaker_label(
-            unicodedata.normalize("NFC", variant).casefold())
+            _fold_case(unicodedata.normalize("NFC", variant)))
         second = get_normalized_speaker_label(
-            unicodedata.normalize("NFC", canonical).casefold())
+            _fold_case(unicodedata.normalize("NFC", canonical)))
         return first == second
     return True
 
