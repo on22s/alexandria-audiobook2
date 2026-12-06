@@ -3673,6 +3673,25 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # load_epub re-parses an XHTML chapter's hidden cut, not the chapter.
         rows['a comment that starts "<!-->" in a hidden span'] = (self._narrated_doc(
             body='<p>A <span hidden="hidden"><!--> 表紙 --></span> b.</p>'), set())
+        rows['a comment that starts "<!-->" beside a hidden span'] = (self._narrated_doc(
+            body='<p>A <span hidden="hidden">x</span> b.</p><!--> 表紙 -->'), load_epub)
+        # Round 6 (score 4 N1): XHTML extraction cuts only a chapter that may
+        # open a skipped element, hold "hidden" or open a head; otherwise it
+        # tokenizes the chapter as it is, where the PI still ends the xmp.
+        bare = (f'<html xmlns="{xhtml}">{{head}}<body><p>Hello there.</p>{{inner}}'
+                '</body></html>')
+        for label, head, inner, narrators in (
+                ('xmp close hidden in a PI, no head', '',
+                 '<xmp><?x </xmp> ?><!-- 表紙 --></xmp>', set()),
+                ('xmp close hidden in a PI, a head without a title',
+                 '<head><meta name="a" content="b"/></head>',
+                 '<xmp><?x </xmp> ?><!-- 表紙 --></xmp>', extraction),
+                ('xmp close in a style comment, no head', '',
+                 '<xmp><style><!-- </xmp> --></style><!-- 表紙 --></xmp>', extraction),
+                ('xmp close in a hidden comment and in a PI, no head', '',
+                 '<xmp><span hidden="hidden"><!-- </xmp> --></span>'
+                 '<?x </xmp> ?><!-- 表紙 --></xmp>', extraction)):
+            rows[label] = (bare.format(head=head, inner=inner), narrators)
         for label, head in (('in the head', '<!--> 表紙 -->'),
                             ('in the head title', '')):
             rows[f'a comment that starts "<!-->" {label}'] = (self._narrated_doc(
@@ -3701,6 +3720,9 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'an internal subset extraction drops opens a comment': set(),
             'a body inside the head, after a PI comment': set(),
             'xmp close in a hidden comment and in a PI': set(),
+            'xmp close hidden in a PI, a head without a title': set(),
+            'xmp close in a style comment, no head': set(),
+            'xmp close in a hidden comment and in a PI, no head': set(),
         } if _is_legacy_tokenizer() else {}
         for label, doc in [*((label, doc) for label, (doc, _) in rows.items()),
                            *conservative.items()]:
