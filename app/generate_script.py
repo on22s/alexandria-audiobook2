@@ -3,6 +3,7 @@ from bisect import bisect_left
 from functools import partial
 import hashlib
 import uuid
+from typing import Literal
 from chunk_status_journal import is_active_script_output, remove_chunk_snapshot
 from generation_checkpoint_shards import (GenerationCheckpointShards,
     load_generation_shard_checkpoint, remove_generation_shard_checkpoint)
@@ -1086,6 +1087,9 @@ class LLMGenParams:
     # Experimental compact request instructions, separate from ordinary Pass 1.
     compact_system_prompt: str | None = None
     compact_user_prompt_template: str | None = None
+    # Derived from the issuing plan on replay. compare=False: review receipts
+    # compare params, and review never sets it (#2625).
+    auto_quote_roles: bool | Literal["mixed_v1", "grounded_v1", "attached_v1", "governing_v1", "clause_v1", "reading_v1", "bound_v1", "reader_event_v1", "adjacent_v1"] = field(default=True, compare=False)
 
 
 
@@ -2070,8 +2074,6 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                         attempt_record["quality_metrics"] = quality.get("metrics", {})
                     retry_feedback = _build_retry_feedback_message(quality)
                     metrics = quality.get("metrics", {})
-                    completion_tokens = (getattr(usage, "completion_tokens", None)
-                                         if usage else None)
                     retry_policy = get_quality_retry_policy(
                         finish_reason, completion_tokens, effective_max, quality)
                     if retry_policy == "retry_same_budget" and is_severe_chunk_truncation(quality):
