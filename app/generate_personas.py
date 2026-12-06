@@ -30,7 +30,8 @@ from persona_validation import (DESIGN_COUNT_MAX, validate_persona_payload, get_
 from speaker_traits import (find_state_target, get_entry_speaker, get_persona_state_targets, get_persona_state_entries,
                             get_state_spoken_lines,
                             get_state_version_identity, is_narrator_label, is_state_version_current)
-from speaker_identity import (is_speaker_merge_allowed, resolve_speaker_label, get_speaker_label_index,
+from speaker_identity import (get_case_folded, is_speaker_merge_allowed, resolve_speaker_label,
+                              get_speaker_label_index,
                               get_normalized_speaker_label, get_validated_alias_graph,
                               get_safe_alias_proposals, resolve_alias_source,
                               get_main_speaker_identity_key, get_speaker_identity_key)
@@ -63,7 +64,7 @@ def normalize_speaker_name(name, strip_honorifics=True):
     """
     if not isinstance(name, str):
         return ""
-    s = unicodedata.normalize("NFC", name.strip().lower())
+    s = get_case_folded(unicodedata.normalize("NFC", name.strip()))
     if strip_honorifics:
         s = HONORIFIC_RE.sub('', s)
     s = ''.join(c for c in s if c.isalnum() or c.isspace()
@@ -77,7 +78,7 @@ def get_exact_alias_match(speaker, existing_names):
     if not speaker:
         return None
     allowed = [name for name in existing_names
-               if speaker.strip().casefold() == name.strip().casefold()
+               if get_case_folded(speaker.strip()) == get_case_folded(name.strip())
                or is_speaker_merge_allowed(speaker, name)]
     return resolve_speaker_label(speaker, allowed)
 
@@ -203,7 +204,7 @@ def _resolve_to_canonical(raw_name: str, allowed: list, threshold=0.4) -> str | 
     # books that need it, which is most of them.
     keep = honorifics_are_distinguishing(allowed)
     allowed = [name for name in allowed
-               if raw_name.strip().casefold() == name.strip().casefold()
+               if get_case_folded(raw_name.strip()) == get_case_folded(name.strip())
                or is_speaker_merge_allowed(raw_name, name)]
     norm = lambda n: normalize_speaker_name(n, strip_honorifics=not keep)
 
@@ -655,13 +656,13 @@ def _as_list(value):
     return []
 
 
-def _unique_extend(existing, values, limit=80):
+def _unique_extend(existing, values, limit=80, *, key_fn=str.lower):
     existing = list(existing[:max(0, limit)])
-    seen = {str(v).strip().lower() for v in existing if str(v).strip()}
+    seen = {key_fn(str(v).strip()) for v in existing if str(v).strip()}
     for value in _as_list(values):
         if len(existing) >= limit:
             break
-        key = value.lower()
+        key = key_fn(value)
         if key not in seen:
             existing.append(value)
             seen.add(key)
@@ -715,7 +716,7 @@ def _load_character_ref(ref_dir, speaker):
 def _append_character_ref(ref_dir, speaker, batch_number, character_data):
     ref = _load_character_ref(ref_dir, speaker)
     ref["name"] = ref.get("name") or speaker
-    ref["aliases"] = _unique_extend(ref.get("aliases", []), character_data.get("aliases", []))
+    ref["aliases"] = _unique_extend(ref.get("aliases", []), character_data.get("aliases", []), key_fn=get_case_folded)
     ref["features"] = _unique_extend(ref.get("features", []), character_data.get("features", []), limit=120)
     ref["personality"] = _unique_extend(ref.get("personality", []), character_data.get("personality", []), limit=120)
     ref["voice_clues"] = _unique_extend(ref.get("voice_clues", []), character_data.get("voice_clues", []), limit=120)

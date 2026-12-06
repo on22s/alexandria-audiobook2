@@ -3,7 +3,7 @@
 import copy
 
 from script_preflight import is_possible_misattributed_narration
-from speaker_identity import get_normalized_speaker_label
+from speaker_identity import get_case_folded, get_normalized_speaker_label
 
 
 def build_speaker_review(entries):
@@ -15,7 +15,7 @@ def build_speaker_review(entries):
         text = str(entry.get("text") or "").strip()
         if not is_possible_misattributed_narration(text, speaker):
             continue
-        starts_in_third_person = text.casefold().startswith(speaker.casefold() + " ")
+        starts_in_third_person = get_case_folded(text).startswith(get_case_folded(speaker) + " ")
         candidates.append({
             "entry_number": index + 1,
             "current_speaker": speaker,

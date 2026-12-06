@@ -1081,3 +1081,35 @@ class ReviewNewSpeakerSplitTests(unittest.TestCase):
         self.assertEqual({'source_span': [71, 72], 'speaker': 'TOMAS', 'text': '"…"',
                           'instruct': 'Silent, tense pause.',
                           'speaker_age_group': 'young_adult'}, output[1])
+
+    def test_case_only_relabel_and_donor_lookup_fold_dotless_i(self):
+        for orig, new in (('Ayşe', 'AYŞE'), ('Kılıç', 'KILIÇ'), ('AYŞE', 'Ayşe'), ('KILIÇ', 'Kılıç')):
+            with self.subTest(mode='same_speaker', orig=orig, new=new):
+                original = {'speaker': orig, 'text': 'Merhaba.',
+                            'speaker_gender': 'female', 'speaker_age_group': 'adult'}
+                later = {'speaker': orig, 'text': 'Yıllar sonra.',
+                         'speaker_gender': 'female', 'speaker_age_group': 'elder'}
+                entry = {**original, 'speaker': new}
+                bound, warn = review.get_review_speaker_bound_entry(
+                    entry, [original], [], [original, later])
+                self.assertIsNone(warn)
+                self.assertEqual('female', bound['speaker_gender'])
+                self.assertEqual('adult', bound['speaker_age_group'])
+            with self.subTest(mode='donor_lookup', orig=orig, new=new):
+                donor = {'speaker': orig, 'text': 'Merhaba.',
+                         'speaker_gender': 'female', 'speaker_age_group': 'adult'}
+                other = {'speaker': 'Can', 'text': 'Selam.',
+                         'speaker_gender': 'male', 'speaker_age_group': 'young_adult'}
+                entry = {**other, 'speaker': new}
+                bound, warn = review.get_review_speaker_bound_entry(
+                    entry, [other], [donor], [other, donor])
+                self.assertIsNone(warn)
+                self.assertEqual('female', bound['speaker_gender'])
+                self.assertEqual('adult', bound['speaker_age_group'])
+        unrelated = {'speaker': 'Kılıç', 'text': 'Merhaba.',
+                     'speaker_gender': 'female', 'speaker_age_group': 'adult'}
+        bound, warn = review.get_review_speaker_bound_entry(
+            {**unrelated, 'speaker': 'Kalıç'}, [unrelated], [], [unrelated])
+        self.assertEqual('review_speaker_metadata_unresolved', warn['code'])
+        self.assertNotIn('speaker_gender', bound)
+        self.assertNotIn('speaker_age_group', bound)

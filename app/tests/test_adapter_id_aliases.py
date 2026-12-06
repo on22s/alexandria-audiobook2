@@ -1160,3 +1160,73 @@ class AdapterIdAliasTests(unittest.TestCase):
                 result=await asyncio.wait_for(task,3)
                 self.assertEqual(['raw_a','raw_b','stable'],[row['id'] for row in result])
             asyncio.run(exercise())
+
+
+class SuggestionCastMemberFoldTests(unittest.TestCase):
+    """#2665: suggestions find a library member stored under main's lower() key."""
+
+    def _suggest(self, members, voice_config, only_unset):
+        import json
+        import tempfile
+        from pathlib import Path
+        from contextlib import ExitStack
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from routers import voices
+        from adapter_naming_transaction import lock_adapter_naming
+        from tests.test_adapter_naming_transaction import NamingTransactionTests, subject
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            root = Path(tmp)
+            models, _ = NamingTransactionTests().fixture(root)
+            args = SimpleNamespace(manifest=str(models / 'manifest.json'), models_dir=str(models),
+                                   verify=False, overwrite=False, apply=True)
+            with lock_adapter_naming(str(models), args.manifest):
+                self.assertEqual(0, subject._run_naming(args))
+            script = root / 'script.json'
+            script.write_text(json.dumps([{'speaker': 'Hero', 'text': 'known line'},
+                                          {'speaker': 'STRAUSS', 'text': 'another line'}]))
+            config = root / 'voices.json'
+            config.write_text(json.dumps(voice_config))
+            lib = {'shared': {}, 'favorites': [], 'casts': {'series': {'members': members}}}
+            for name, value in (('LORA_MODELS_DIR', str(models)), ('LORA_MODELS_MANIFEST', str(models / 'manifest.json')),
+                                ('SCRIPT_PATH', str(script)), ('VOICE_CONFIG_PATH', str(config))):
+                stack.enter_context(patch.object(voices, name, value))
+            stack.enter_context(patch.object(voices, '_load_builtin_lora_manifest', return_value=[]))
+            stack.enter_context(patch.object(voices, '_load_voice_library', return_value=lib))
+            stack.enter_context(patch.object(voices, 'get_active_book_id', return_value='book'))
+            stack.enter_context(patch.object(voices, '_script_line_counts', return_value={'Hero': 1, 'STRAUSS': 1}))
+            stack.enter_context(patch.object(voices, '_make_llm_client',
+                                             side_effect=RuntimeError('CPU fixture uses heuristic fallback')))
+            return voices._suggest_voices_impl(voices.SuggestVoicesRequest(cast='series', only_unset=only_unset))
+
+    def test_suggestion_reports_the_stored_member_key(self):
+        members = {'hero': {'name': 'Hero', 'config': {'adapter_id': 'raw_a'}, 'line_count': 3},
+                   'strauß': {'name': 'Strauß', 'config': {'adapter_id': 'raw_a'}, 'line_count': 3}}
+        result = self._suggest(members, {}, only_unset=False)
+        self.assertEqual('strauß', result['suggestions']['STRAUSS']['cast_member_key'])
+        self.assertEqual('hero', result['suggestions']['Hero']['cast_member_key'])
+
+    def test_only_unset_does_not_count_a_stored_member_twice(self):
+        members = {'hero': {'name': 'Hero', 'config': {'adapter_id': 'raw_a'}, 'line_count': 3},
+                   'strauß': {'name': 'Strauß', 'config': {'adapter_id': 'raw_a'}, 'line_count': 3}}
+        result = self._suggest(members, {'STRAUSS': {'type': 'lora', 'adapter_id': 'raw_a'}}, only_unset=True)
+        # The two members only: STRAUSS is the stored `strauß`, not a third character.
+        self.assertEqual([2], [usage['character_count'] for usage in result['adapter_usage'].values()])
+
+    def test_members_saved_apart_refuse_suggestions(self):
+        from routers import voices
+        members = {'strauß': {'name': 'Strauß', 'config': {'adapter_id': 'raw_a'}},
+                   'strauss': {'name': 'STRAUSS', 'config': {'adapter_id': 'raw_a'}}}
+        with self.assertRaises(voices.HTTPException) as refused:
+            self._suggest(members, {}, only_unset=False)
+        self.assertEqual(409, refused.exception.status_code)
+        self.assertIn("'STRAUSS', 'Strauß'", refused.exception.detail)
+
+    def test_only_unset_treats_members_saved_apart_as_already_counted(self):
+        # STRAUSS is already set, so it is not suggested; its doubled members are counted once each.
+        members = {'strauß': {'name': 'Strauß', 'config': {'adapter_id': 'raw_a'}},
+                   'strauss': {'name': 'STRAUSS', 'config': {'adapter_id': 'raw_a'}}}
+        result = self._suggest(members, {'STRAUSS': {'type': 'lora', 'adapter_id': 'raw_a'}}, only_unset=True)
+        self.assertEqual(['Hero'], sorted(result['suggestions']))
+        usage = next(usage for usage in result['adapter_usage'].values() if 'Strauß' in usage['characters'])
+        self.assertEqual((2, ['Strauß', 'STRAUSS']), (usage['character_count'], usage['characters']))
