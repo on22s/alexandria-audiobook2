@@ -892,6 +892,29 @@ class VoicesTests(unittest.TestCase):
         self.assertEqual(core_module.get_member_labels({"name": "Holo"}), ["Holo"])
         self.assertEqual(core_module.add_known_label(["Holo"], "Man 1"), ["Holo"])
 
+    def test_voice_library_folds_dotless_i_consistently_with_speaker_identity(self):
+        for lower_name, upper_name in (("Ayşe", "AYŞE"), ("Kılıç", "KILIÇ")):
+            with self.subTest(pair=(lower_name, upper_name)):
+                self.assertEqual(1.0, voice_library_module._name_similarity(lower_name, upper_name))
+                self.assertEqual(
+                    core_module.get_cast_member_key(lower_name, None),
+                    core_module.get_cast_member_key(upper_name, None),
+                )
+                self.assertEqual([lower_name], core_module.add_known_label([lower_name], upper_name))
+                member_key = core_module.get_cast_member_key(lower_name, None)
+                lib = {"shared": {}, "casts": {"series": {"members": {
+                    member_key: {"name": lower_name, "config": {"type": "lora", "adapter_id": "v1"}}
+                }}}}
+                pool = voice_library_module._cast_match_pool(lib, "series", "b2", aliases={})
+                match = voice_library_module._build_match_proposals({upper_name: 4}, pool)[0]["match"]
+                self.assertEqual((member_key, 1.0, True, "name"),
+                                 (match["key"], match["score"], match["exact"], match["via"]))
+        self.assertNotEqual(
+            core_module.get_cast_member_key("Kılıç", None),
+            core_module.get_cast_member_key("Kalıç", None),
+        )
+        self.assertLess(voice_library_module._name_similarity("Kılıç", "Kalıç"), 0.999)
+
     def test_stale_suggestion_is_rejected(self):
         with patch.object(voices_module, "_build_lora_candidates", return_value=[]), \
              patch.object(voices_module, "_script_line_counts", return_value={"Narrator": 2}), \

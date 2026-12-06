@@ -30,7 +30,8 @@ from silent_word_characters import (ZERO_WIDTH_JOINER, ZERO_WIDTH_NON_JOINER,
                                     remove_silent_word_characters)
 
 # Reuse the group/narrator guards so we never propose collapsing two characters.
-from speaker_identity import (get_normalized_speaker_label,
+from speaker_identity import (get_case_folded,
+                              get_normalized_speaker_label,
                               is_abugida_character,
                               is_speaker_merge_allowed,
                               get_validated_alias_graph,
@@ -88,7 +89,7 @@ def _fold_name_words(text):
     name, as they are one identity key. Elsewhere it stays, so a Persian ZWNJ
     still separates words here exactly as before.
     """
-    text = remove_silent_word_characters(text).lower()
+    text = get_case_folded(remove_silent_word_characters(text))
     if ZERO_WIDTH_JOINER not in text and ZERO_WIDTH_NON_JOINER not in text:
         return text
     kept = []
@@ -317,9 +318,9 @@ def find_nicknames(client, model_name, entries, existing_aliases=None,
     # from another book in the series is dead weight - and with a multi-book shared
     # registry (--append across a whole batch) that dead weight is what was blowing
     # the context budget below, since it's otherwise dumped into every chunk uncounted.
-    speaker_set = {sp.strip().lower() for sp in speakers}
+    speaker_set = {get_case_folded(sp.strip()) for sp in speakers}
     existing_aliases = {k: v for k, v in (existing_aliases or {}).items()
-                        if k.strip().lower() in speaker_set}
+                        if get_case_folded(k.strip()) in speaker_set}
     budget = _prompt_char_budget(context_length, max_tokens, len(NICKNAME_SYSTEM_PROMPT))
 
     def get_prompt(roster, snapshot, ev_lines):

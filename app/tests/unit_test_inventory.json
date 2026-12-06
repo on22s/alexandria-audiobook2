@@ -1900,6 +1900,7 @@
     , "tests.test_benchmark_runner.BenchmarkRunnerTests.test_thunder_target_fails_loudly_when_endpoint_is_unconfigured"
     , "tests.test_benchmark_runner.BenchmarkRunnerTests.test_thunder_target_uses_remote_profile_and_status"
     , "tests.test_benchmark_runner.BenchmarkRunnerTests.test_tts_fixture_drift_is_rejected_before_worker"
+    , "tests.test_benchmark_runner.NicknameBenchmarkFoldingTests.test_run_nickname_case_matches_dotless_i_evidence_labels"
     , "tests.test_benchmark_runner.NicknameEmptyGoldScoringTests.test_known_negative_positive_and_false_positive_cases_preserve_raw_results"
     , "tests.test_benchmark_runner.PersonaEmptyFixtureTests.test_actual_remote_worker_rejects_hash_valid_empty_fixture"
     , "tests.test_benchmark_runner.PersonaEmptyFixtureTests.test_builder_and_runner_share_speaker_validation"
@@ -3367,6 +3368,7 @@
     , "tests.test_character_evidence.TestAbstention.test_mixed_evidence_is_unknown_not_forced"
     , "tests.test_character_evidence.TestAbstention.test_thin_evidence_is_unknown"
     , "tests.test_character_evidence.TestAliases.test_alias_lookup_is_case_insensitive_and_bidirectional"
+    , "tests.test_character_evidence.TestAliases.test_aliases_for_and_intervening_checks_fold_dotless_i"
     , "tests.test_character_evidence.TestAliases.test_evidence_is_pooled_across_spellings"
     , "tests.test_character_evidence.TestAliases.test_no_alias_map_is_safe"
     , "tests.test_character_evidence.TestGrammaticalBinding.test_another_characters_body_part_does_not_leak"
@@ -7928,6 +7930,7 @@
     , "tests.test_generate_personas.PersonaProtectedGroupTests.test_review_and_nickname_share_group_policy_and_preserve_same_group_spelling"
     , "tests.test_generate_personas.PersonaReferenceGenerationOwnershipTests.test_failed_new_run_does_not_delete_a_saved_reference"
     , "tests.test_generate_personas.PersonaReferenceGenerationOwnershipTests.test_parallel_runs_and_failed_restart_preserve_legacy_and_saved_generations"
+    , "tests.test_generate_personas.PersonaReferenceGenerationOwnershipTests.test_persona_name_matching_and_alias_dedup_fold_dotless_i"
     , "tests.test_generate_personas.PersonaWindowsReferenceTests.test_preview_and_compiled_reference_use_portable_windows_paths"
     , "tests.test_generate_personas.RealRosterShapeTest.test_a_case_variant_roster_is_not_treated_as_ambiguous"
     , "tests.test_generate_personas.RealRosterShapeTest.test_a_roster_loaded_from_a_config_shaped_dict"
@@ -10939,7 +10942,9 @@
     , "tests.test_nickname_regressions.AbugidaNameWordTests.test_a_name_never_ends_before_a_vowel_sign"
     , "tests.test_nickname_regressions.AbugidaNameWordTests.test_a_word_never_starts_after_a_vowel_sign"
     , "tests.test_nickname_regressions.AbugidaNameWordTests.test_an_abugida_name_matches_with_and_without_a_joiner"
+    , "tests.test_nickname_regressions.AbugidaNameWordTests.test_dotless_i_cooccurrence_matches_case_variants"
     , "tests.test_nickname_regressions.AbugidaNameWordTests.test_each_fixture_abugida_keeps_vowel_signs_inside_the_name"
+    , "tests.test_nickname_regressions.AbugidaNameWordTests.test_existing_alias_snapshot_keeps_dotless_i_case_variants"
     , "tests.test_nickname_regressions.AbugidaNameWordTests.test_other_scripts_tokenise_as_before"
     , "tests.test_nickname_regressions.AbugidaNameWordTests.test_the_issue_example_is_no_longer_cooccurrence"
     , "tests.test_nickname_regressions.AbugidaNameWordTests.test_zwj_and_zwnj_stay_inside_an_abugida_name"
@@ -15279,6 +15284,7 @@
   ]
   , "test_review_source_binding": [
     "tests.test_review_source_binding.ReviewNewSpeakerSplitTests.test_annotationless_and_clearing_replies_still_report_unresolved_metadata"
+    , "tests.test_review_source_binding.ReviewNewSpeakerSplitTests.test_case_only_relabel_and_donor_lookup_fold_dotless_i"
     , "tests.test_review_source_binding.ReviewNewSpeakerSplitTests.test_cli_publishes_the_new_speaker_split_with_its_explicit_annotations"
     , "tests.test_review_source_binding.ReviewNewSpeakerSplitTests.test_explicit_annotations_do_not_inherit_the_previous_speakers_traits"
     , "tests.test_review_source_binding.ReviewNewSpeakerSplitTests.test_explicit_values_still_win_over_a_known_speaker_donor"
@@ -17663,6 +17669,7 @@
     , "tests.test_speaker_identity.DotlessIIdentityTests.test_dotted_and_dotless_spellings_join_because_upper_case_already_did"
     , "tests.test_speaker_identity.DotlessIIdentityTests.test_english_and_latin_i_names_keep_their_keys"
     , "tests.test_speaker_identity.DotlessIIdentityTests.test_only_dotless_i_folds_differently_from_casefold"
+    , "tests.test_speaker_identity.DotlessIIdentityTests.test_saved_voice_config_and_registry_with_dotless_i_pair_match_uppercase_control"
     , "tests.test_speaker_identity.DotlessIIdentityTests.test_the_upper_case_spelling_is_one_speaker_and_resolves"
     , "tests.test_speaker_identity.FinishedScriptRepairTest.test_a_split_name_is_rejoined_when_the_prose_confirms_it"
     , "tests.test_speaker_identity.FinishedScriptRepairTest.test_a_two_word_name_is_not_glued_together"
@@ -17760,7 +17767,8 @@
     , "tests.test_speaker_repair_publication.SpeakerRepairPublicationTests.test_voice_removal_failure_restores_script_voices_checkpoints_and_backup_ownership"
   ]
   , "test_speaker_repair_transaction": [
-    "tests.test_speaker_repair_transaction.SpeakerRepairTransactionTests.test_fresh_preview_changes_only_selected_speaker_and_preserves_exact_backup"
+    "tests.test_speaker_repair_transaction.SpeakerRepairTransactionTests.test_build_speaker_review_folds_dotless_i_for_third_person_lead"
+    , "tests.test_speaker_repair_transaction.SpeakerRepairTransactionTests.test_fresh_preview_changes_only_selected_speaker_and_preserves_exact_backup"
     , "tests.test_speaker_repair_transaction.SpeakerRepairTransactionTests.test_missing_token_refuses_before_backup_or_write"
     , "tests.test_speaker_repair_transaction.SpeakerRepairTransactionTests.test_text_changes_same_speaker_insertions_and_other_rows_refuse_old_preview"
   ]
@@ -21542,6 +21550,7 @@
     , "tests.test_voices_regressions.VoicesTests.test_voice_candidate_can_be_deleted_and_clears_active_selection"
     , "tests.test_voices_regressions.VoicesTests.test_voice_candidate_favorite_round_trips"
     , "tests.test_voices_regressions.VoicesTests.test_voice_config_rejects_empty_ensemble_before_save"
+    , "tests.test_voices_regressions.VoicesTests.test_voice_library_folds_dotless_i_consistently_with_speaker_identity"
     , "tests.test_voices_regressions.VoicesTests.test_voice_library_mutations_hold_lock_across_load_and_save"
     , "tests.test_voices_regressions.VoicesTests.test_voice_suggestion_honors_max_lines"
     , "tests.test_voices_regressions.VoicesTests.test_voice_version_rejects_unknown_speaker"

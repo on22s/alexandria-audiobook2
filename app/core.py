@@ -30,7 +30,7 @@ from fastapi import HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 
 from character_evidence import aliases_for
-from speaker_identity import get_normalized_speaker_label, is_speaker_merge_allowed
+from speaker_identity import get_case_folded, get_normalized_speaker_label, is_speaker_merge_allowed
 from audio_generation_owner import (AUDIO_GENERATION_CANCELLED, AudioGenerationCancelled, AudioGenerationOwner,
                                     ensure_audio_generation_owner, get_audio_generation_owner)
 from project import ProjectManager
@@ -253,8 +253,8 @@ CAST_MAJOR_LINE_THRESHOLD = 25
 
 
 def _norm_name(name: str) -> str:
-    """Normalize a character name for matching: lowercase, trimmed, collapsed spaces."""
-    return re.sub(r"\s+", " ", (name or "").strip().lower())
+    """Normalize a character name for matching: case-folded, trimmed, collapsed spaces."""
+    return re.sub(r"\s+", " ", get_case_folded((name or "").strip()))
 
 
 def add_known_label(known_as, name: str) -> list:

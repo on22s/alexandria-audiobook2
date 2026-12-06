@@ -18,6 +18,7 @@ from speaker_identity import (build_speaker_consistency_report,
                               stabilize_speaker_identities,
                               _CANDRABINDU_ANUSVARA, _IDENTITY_MARK_SCRIPTS,
                               _fold_case, _get_alias_roots, _identity_key,
+                              get_case_folded,
                               _main_identity_key,
                               _is_extended_person_name, _is_identity_mark,
                               _OPTIONAL_IDENTITY_MARKS, _uncertain_candidates)
@@ -2182,8 +2183,9 @@ class DotlessIIdentityTests(unittest.TestCase):
                 self.assertEqual(key, _identity_key(name))
 
     def test_only_dotless_i_folds_differently_from_casefold(self):
+        self.assertIs(get_case_folded, _fold_case)
         changed = [hex(code) for code in range(0x110000)
-                   if _fold_case(chr(code)) != chr(code).casefold()]
+                   if get_case_folded(chr(code)) != chr(code).casefold()]
         self.assertEqual(["0x131"], changed)
 
     def test_an_upper_case_group_label_is_the_same_group(self):
@@ -2206,6 +2208,48 @@ class DotlessIIdentityTests(unittest.TestCase):
             {"speaker": "K ARAN", "text": "Kıran geldi."},
             {"speaker": "NARRATOR", "text": "Kıran sustu."}])
         self.assertEqual("K ARAN", out["entries"][0]["speaker"])
+
+    def test_saved_voice_config_and_registry_with_dotless_i_pair_match_uppercase_control(self):
+        # Saved data holding both spellings (for example from before #2665) must
+        # keep every exact assignment and fail loudly on ambiguous third spellings
+        # or conflicting alias targets, matching the existing Ayşe/AYŞE policy.
+        import repair_voice_config
+        import tts
+
+        for lower_name, upper_name, ambiguous_spellings in (
+            ("Ayşe", "AYŞE", ("ayşe", "AyŞe")),
+            ("Kılıç", "KILIÇ", ("kılıç", "Kiliç", "KİLİÇ")),
+        ):
+            with self.subTest(pair=(lower_name, upper_name)):
+                cfg = {
+                    lower_name: {"type": "custom", "voice": "A"},
+                    upper_name: {"type": "custom", "voice": "B"},
+                }
+                self.assertEqual(lower_name, tts.get_voice_config_key(lower_name, cfg))
+                self.assertEqual(upper_name, tts.get_voice_config_key(upper_name, cfg))
+                self.assertEqual(lower_name, tts.get_resolved_speaker(lower_name, cfg))
+                self.assertEqual(upper_name, tts.get_resolved_speaker(upper_name, cfg))
+                self.assertEqual("A", tts.get_custom_voice_request(cfg, lower_name, "").voice)
+                self.assertEqual("B", tts.get_custom_voice_request(cfg, upper_name, "").voice)
+                for third in ambiguous_spellings:
+                    self.assertNotIn(third, cfg)
+                    self.assertEqual(third, tts.get_voice_config_key(third, cfg))
+                    self.assertEqual(third, tts.get_resolved_speaker(third, cfg))
+                    self.assertIsNone(tts.get_custom_voice_request(cfg, third, ""))
+                splits = repair_voice_config.find_splits(
+                    cfg, {}, {lower_name: 5, upper_name: 3})
+                self.assertEqual(1, len(splits))
+                self.assertEqual({lower_name, upper_name}, set(splits[0]["keys"]))
+                with self.assertRaisesRegex(ValueError, "conflicting normalized targets"):
+                    get_validated_alias_graph({lower_name: "Ahmet", upper_name: "Mehmet"})
+                entries = [
+                    {"speaker": lower_name, "text": "Bir."},
+                    {"speaker": upper_name, "text": "İki."},
+                ]
+                stabilized = stabilize_speaker_identities(
+                    entries, established_speakers=[lower_name, upper_name])
+                self.assertEqual([lower_name, lower_name],
+                                 [row["speaker"] for row in stabilized["entries"]])
 
 
 if __name__ == "__main__":

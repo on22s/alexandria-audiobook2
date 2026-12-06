@@ -665,5 +665,26 @@ class RemoteTrainingCleanupTests(unittest.TestCase):
                 cleanup.assert_not_called()
 
 
+class NicknameBenchmarkFoldingTests(unittest.TestCase):
+    def test_run_nickname_case_matches_dotless_i_evidence_labels(self):
+        for expected_key, evidence_key, target, expected_cov in (
+            ("AYŞE", "Ayşe", "Ayşe Hanım", 1.0),
+            ("KILIÇ", "Kılıç", "Kılıç Bey", 1.0),
+            ("KILIÇ", "Kalıç", "Kılıç Bey", 0.0),
+        ):
+            with self.subTest(expected_key=expected_key, evidence_key=evidence_key):
+                fixture = {
+                    "id": "dotless",
+                    "entries": [{"speaker": expected_key, "text": "Merhaba."}],
+                    "existing_aliases": {},
+                    "expected_aliases": {expected_key: target},
+                }
+                with patch.object(benchmark_runner, "find_nicknames",
+                                  return_value=({expected_key: target}, {evidence_key: "narration"})):
+                    result = benchmark_runner._run_nickname_case(fixture, 1, None, "model", 4096, 1)
+                self.assertEqual(expected_cov, result["quality"]["evidence_coverage"])
+                self.assertEqual(expected_cov == 1.0, result["quality"]["passed"])
+
+
 if __name__ == "__main__":
     unittest.main()

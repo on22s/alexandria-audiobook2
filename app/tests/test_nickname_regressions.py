@@ -705,6 +705,46 @@ class AbugidaNameWordTests(unittest.TestCase):
         self.assertEqual(["Jose\u0301 and Zoe met."],
                          self.cooccur(("Jose\u0301", "Zoe\u0308"), "Jose\u0301 and Zoe met."))
 
+    def test_dotless_i_cooccurrence_matches_case_variants(self):
+        for pair, prose, expected in (
+            (("Ayşe", "Can"), "AYŞE ve Can geldi.", True),
+            (("AYŞE", "Can"), "Ayşe ve Can geldi.", True),
+            (("Kılıç", "Can"), "KILIÇ ve Can geldi.", True),
+            (("KILIÇ", "Can"), "Kılıç ve Can geldi.", True),
+            (("Kalıç", "Can"), "KILIÇ ve Can geldi.", False),
+        ):
+            with self.subTest(pair=pair, prose=prose):
+                self.assertEqual([prose] if expected else [], self.cooccur(pair, prose))
+
+    def test_existing_alias_snapshot_keeps_dotless_i_case_variants(self):
+        for speaker, existing_key, target in (
+            ("Ayşe", "AYŞE", "Ayşe Hanım"),
+            ("Kılıç", "KILIÇ", "Kılıç Bey"),
+        ):
+            with self.subTest(speaker=speaker, existing_key=existing_key):
+                prompts = []
+                def create(**kwargs):
+                    prompts.append(kwargs["messages"][1]["content"])
+                    return SimpleNamespace(choices=[SimpleNamespace(
+                        message=SimpleNamespace(content='{"aliases":{},"evidence":{}}'),
+                        finish_reason="stop")], usage=None)
+                client = SimpleNamespace(chat=SimpleNamespace(
+                    completions=SimpleNamespace(create=Mock(side_effect=create))))
+                entries = [
+                    {"speaker": speaker, "text": "Merhaba."},
+                    {"speaker": "Can", "text": "Selam."},
+                ]
+                with tempfile.TemporaryDirectory() as tmp, \
+                     patch.object(generate_script, "get_response_log_path",
+                                  return_value=str(Path(tmp, "response.log"))), \
+                     redirect_stdout(io.StringIO()):
+                    find_nicknames.find_nicknames(
+                        client, "model", entries,
+                        existing_aliases={existing_key: target, "Kalıç": "Kalıç Bey"})
+                self.assertEqual(1, len(prompts))
+                self.assertIn(f'"{existing_key}": "{target}"', prompts[0])
+                self.assertNotIn("Kalıç", prompts[0])
+
 
 if __name__ == "__main__":
     unittest.main()

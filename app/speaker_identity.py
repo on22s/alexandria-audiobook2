@@ -422,6 +422,8 @@ def stabilize_speaker_identities(entries, established_speakers=None):
         if _identity_key(name) in roster or not re.fullmatch(r"[A-Za-z]\s[A-Za-z]{2,}", name):
             continue
         joined = remove_silent_word_characters(name.replace(" ", ""))
+        # `joined` is ASCII by the regex above, so folding it is a no-op kept
+        # for symmetry with the folded `prose`.
         if re.search(r"(?<!\w)" + re.escape(_fold_case(joined)) + r"(?!\w)", prose):
             entry["speaker"] = joined
             changes.append({"type": "speaker_split_repair",
@@ -602,16 +604,18 @@ def is_abugida_character(char):
     return any(name.startswith(script + " ") for script in _IDENTITY_MARK_SCRIPTS)
 
 
-def _fold_case(text):
+def get_case_folded(text):
     """Casefold, with the Turkish/Azerbaijani dotless `ı` folded onto `i` (#2665).
 
     `casefold` turns `I` into `i` and `İ` into `i` plus a dot that the key drops,
     but leaves `ı` alone, so `Kılıç` and its upper case `KILIÇ` folded apart.
-    Every comparison of two speaker spellings folds case through this one
-    function. Names that differ only by `ı`/`i` now share a key; they already
-    did whenever either was written in upper case.
+    Shared by speaker-name comparisons across the app so names differing only
+    by `ı`/`i` match everywhere they share an identity key.
     """
     return text.casefold().replace("\u0131", "i")
+
+
+_fold_case = get_case_folded
 
 
 _OPTIONAL_ACCENT_SCRIPTS = ("LATIN ", "GREEK ", "CYRILLIC ")
