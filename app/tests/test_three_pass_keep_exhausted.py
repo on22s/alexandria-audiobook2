@@ -119,7 +119,9 @@ class KeepExhaustedAnswerTests(unittest.TestCase):
         self.assertNotEqual(fp("fail"), fp("fallback"))
 
     def test_whole_book_completes_and_the_manifest_counts_the_kept_line(self):
-        source = 'The workers of Coketown, generically called "the Hands," lived there.'
+        # An unmarked quoted nickname stays SPOKEN under Auto's quote convention,
+        # so Pass 2 sees it, answers NARRATOR (spoken_not_named), retries, and keeps it.
+        source = 'The workers of Coketown, "the Hands," lived there.'
         client, calls = _client_always(
             attribution=[{"n": 0, "speaker": "NARRATOR"}],
             instruct=[{"n": 0, "instruct": "Plain."}, {"n": 1, "instruct": "Plain."},
@@ -132,7 +134,8 @@ class KeepExhaustedAnswerTests(unittest.TestCase):
                     client, "m", source,
                     LLMGenParams(max_tokens=500, temperature=0.0, segmentation="auto"),
                     chunk_size=6000, on_exhaustion="keep", output_path=out_path)
-            manifest = json.load(open(tp.three_pass_manifest_path(out_path)))
+            with open(tp.three_pass_manifest_path(out_path), encoding="utf-8") as fh:
+                manifest = json.load(fh)
         hands = [e for e in entries if e["text"] == "the Hands,"]
         self.assertEqual(1, len(hands))
         self.assertEqual(["spoken_not_named"], hands[0]["attribution_unchecked"])
@@ -142,6 +145,83 @@ class KeepExhaustedAnswerTests(unittest.TestCase):
         # complete script, while its checkpoint/manifest/partial evidence stay.
         self.assertEqual("incomplete", manifest["status"])
         self.assertIsNotNone(tp.get_three_pass_publication_blocker(manifest))
+
+    def test_generically_called_nickname_is_narration_under_auto(self):
+        """#2625: 'generically called \"the Hands,\"' is a naming quote, so Auto
+        requires NARRATOR in Pass 1 and never sends it to Pass 2 as speech."""
+        source = 'The workers of Coketown, generically called "the Hands," lived there.'
+        params = LLMGenParams(max_tokens=500, temperature=0.0, segmentation="auto")
+        analysis = list(tp.iter_chunk_quote_analyses([source], auto_quote_roles=True))[0]
+        spoken_rows = [{"type": "NARRATOR", "text": "The workers of Coketown, generically called"},
+                       {"type": "SPOKEN", "text": "the Hands,"},
+                       {"type": "NARRATOR", "text": "lived there."}]
+        narrated_rows = [{"type": "NARRATOR", "text": source}]
+        self.assertFalse(tp.validate_segment_for_params(source, spoken_rows, params, analysis)["passed"])
+        self.assertTrue(tp.validate_segment_for_params(source, narrated_rows, params, analysis)["passed"])
+        client, calls = _client_always(
+            attribution=[],
+            segment=narrated_rows,
+            instruct=[{"n": 0, "instruct": "Plain."}])
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = os.path.join(tmp, "book.json")
+            with contextlib.redirect_stdout(io.StringIO()):
+                entries = tp.run_three_pass(
+                    client, "m", source, params,
+                    chunk_size=6000, on_exhaustion="keep", output_path=out_path)
+            with open(tp.three_pass_manifest_path(out_path), encoding="utf-8") as fh:
+                manifest = json.load(fh)
+        self.assertEqual([{"speaker": "NARRATOR", "text": source}],
+                         [{"speaker": e["speaker"], "text": e["text"]} for e in entries])
+        self.assertEqual(0, calls["attribute"])
+        self.assertEqual(0, manifest["passes"]["attribute"]["unchecked_entries"])
+        self.assertEqual("complete", manifest["status"])
+        self.assertIsNone(tp.get_three_pass_publication_blocker(manifest))
+
+    def test_naming_quotes_and_calling_out_speech_pairs(self):
+        """#2625: naming quotes ('called', 'so-called') stay narration or go to the
+        model, while calling-out speech ('He called ...', 'she called out ...') stays spoken."""
+        params = LLMGenParams(segmentation="auto")
+        naming_cases = (
+            ("The old mill is called ", "the Grinder", " by the locals."),
+            ("The workers of Coketown, generically called ", "the Hands,", " lived there."),
+            ("His so-called ", "experts", " left him at the gate."),
+            ("The iron bridge was called ", "the Spine", " for years."),
+            ("The village, known as ", "the Hollow,", " sat in the valley."),
+        )
+        calling_out_cases = (
+            ("He called ", "Come here!", " across the yard.", True),
+            ("The sergeant called ", "Halt!", " and the column stopped.", True),
+            ("She called out ", "Wait!", " from the stair.", False),
+            ("She called out, ", "Wait!", " from the stair.", False),
+            ("", "Wait!", " she called out from the stair.", False),
+        )
+        for opener, closer in (('"', '"'), ("“", "”"), ("‘", "’")):
+            for lead, body, tail in naming_cases:
+                quoted = opener + body + closer
+                source = lead + quoted + tail
+                voiced = [{"type": "NARRATOR", "text": lead.strip()},
+                          {"type": "SPOKEN", "text": body},
+                          {"type": "NARRATOR", "text": tail.strip()}]
+                with self.subTest(kind="naming", source=source):
+                    analysis = list(tp.iter_chunk_quote_analyses([source], auto_quote_roles=True))[0]
+                    self.assertTrue(tp.validate_segment_for_params(
+                        source, [{"type": "NARRATOR", "text": source}], params, analysis)["passed"])
+                    self.assertFalse(tp.validate_segment_for_params(
+                        source, voiced, params, analysis)["passed"])
+            for lead, body, tail, forced_in_single in calling_out_cases:
+                quoted = opener + body + closer
+                source = lead + quoted + tail
+                voiced = (([{"type": "NARRATOR", "text": lead.strip()}] if lead.strip() else [])
+                          + [{"type": "SPOKEN", "text": body}]
+                          + ([{"type": "NARRATOR", "text": tail.strip()}] if tail.strip() else []))
+                with self.subTest(kind="calling_out", source=source):
+                    analysis = list(tp.iter_chunk_quote_analyses([source], auto_quote_roles=True))[0]
+                    self.assertTrue(tp.validate_segment_for_params(
+                        source, voiced, params, analysis)["passed"])
+                    if opener in ('"', "“") or forced_in_single:
+                        self.assertFalse(tp.validate_segment_for_params(
+                            source, [{"type": "NARRATOR", "text": source}], params, analysis)["passed"])
 
 
 
