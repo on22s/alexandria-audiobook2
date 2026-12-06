@@ -1825,6 +1825,15 @@ def _report_quote_gate_not_met(quality):
           f"unverified ({sorted({f.get('code') for f in quality['findings']})})")
 
 
+def is_single_quote_split_unvouched(analysis):
+    """True when the chunk holds single-quoted speech the analysis did not
+    adopt, or a single-quote range it could not resolve. Its regions may then
+    call real speech narration, so "quotes" mode keeps them `quote_forced`
+    (#2331 review 2/3) and Skip refuses to save them (#2700)."""
+    return bool(analysis.get("unadopted_single_quote_spans")
+                or analysis.get("uncertain_single_quoted_speech"))
+
+
 def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
                            unquoted_must_be_narrator=True, *, title_context=True, auto_quote_roles=True):
     """-> (entries, resolution) when the chunk's quote marks settle pass 1
@@ -1862,8 +1871,7 @@ def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
         # mode there is no model to ask; below it keeps the analysis split but
         # does not certify a chunk it cannot vouch for.
         return None, None
-    if mode == "quotes" and (analysis.get("unadopted_single_quote_spans")
-                             or analysis.get("uncertain_single_quoted_speech")):
+    if mode == "quotes" and is_single_quote_split_unvouched(analysis):
         # The analysis can certify only the spans that nest a paired quote; it
         # leaves sibling single-quoted speeches in its NARRATOR text. Returning
         # those regions as `quote_presegmented` would certify a split that calls
