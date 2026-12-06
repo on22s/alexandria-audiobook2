@@ -18,9 +18,10 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from core import AppError, handle_app_error
 import delivery_clips
-from delivery_clips import (MAX_DELIVERY_LINES, get_delivery_clip_problems, get_delivery_clip_record,
-                            get_delivery_clip_refusal, get_delivery_clip_suggestion,
+from delivery_clips import (MAX_DELIVERY_LINES, DeliveryClipRecordError, get_delivery_clip_problems,
+                            get_delivery_clip_record, get_delivery_clip_refused_lines, get_delivery_clip_suggestion,
                             get_delivery_clip_views, get_orphaned_delivery_lines,
                             resolve_delivery_clips)
 from project import ProjectManager
@@ -339,7 +340,7 @@ class PreflightTests(unittest.TestCase):
             problems = get_delivery_clip_problems(voices, book)
             self.assertEqual({1, 2}, set(problems))
             self.assertEqual({"reference_changed"}, {p[0]["reason"] for p in problems.values()})
-            message = get_delivery_clip_refusal(problems)
+            message = get_delivery_clip_refused_lines(problems)
             self.assertIn("chunk 1 (ALICE whisper", message)
             self.assertIn("chunk 2 (ALICE shout", message)
 
@@ -354,7 +355,7 @@ class PreflightTests(unittest.TestCase):
                     (root / WHISPER).write_bytes(data)
                     self.assertEqual({1: [{"speaker": "ALICE", "clip": "whisper", "reason": "clip_changed"}]},
                                      get_delivery_clip_problems(voices, book))
-                    self.assertIn("the clip file changed", get_delivery_clip_refusal(
+                    self.assertIn("the clip file changed", get_delivery_clip_refused_lines(
                         get_delivery_clip_problems(voices, book)))
             (root / WHISPER).write_bytes(b"whisper")
             self.assertEqual({}, get_delivery_clip_problems(voices, book))
@@ -379,7 +380,7 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual({3: {"delivery_clip_problem": problem}},
                                  {i: v for i, v in get_delivery_clip_views(voices, book).items() if i == 3})
                 self.assertIn("chunk 3 (ALICE: the saved delivery clip assignments are malformed)",
-                              get_delivery_clip_refusal(get_delivery_clip_problems(voices, book, [3])))
+                              get_delivery_clip_refused_lines(get_delivery_clip_problems(voices, book, [3])))
                 resolved = resolve_timeline_anchors(voices, book)
                 self.assertNotIn("delivery_lines", resolved["ALICE"])
                 self.assertEqual(NEUTRAL, ref_at(resolved, book, 1)["ref_audio"])
@@ -408,6 +409,7 @@ class GenerationRouteTests(unittest.TestCase):
             Path(manager.voice_config_path).write_text(json.dumps(
                 {"ALICE": alice(delivery_lines=[line(1, uid="u1")])}))  # digest never recorded
             app = FastAPI(); app.include_router(editor.router)
+            app.add_exception_handler(AppError, handle_app_error)
             with patch.object(editor, "project_manager", manager), \
                     patch.object(editor, "check_global_gpu_lock"), \
                     patch.object(editor, "load_app_config", return_value={}), \
@@ -420,7 +422,12 @@ class GenerationRouteTests(unittest.TestCase):
                     with self.subTest(route=route):
                         response = client.post(route, json=body)
                         self.assertEqual(409, response.status_code, response.text)
-                        self.assertIn("chunk 1 (ALICE whisper", response.json()["detail"])
+                        body = response.json()
+                        self.assertEqual("error.generation.delivery_clips_unusable", body["message_key"])
+                        lines = "chunk 1 (ALICE whisper: the clip file changed after it was registered)"
+                        self.assertEqual(lines, body["message_values"]["lines"])
+                        self.assertEqual(f"Delivery clips cannot be used on {lines}. Fix the clip or clear "
+                                         "these assignments, then generate again.", body["detail"])
                         schedule.assert_not_called()
                 response = client.post("/api/generate_batch", json={"indices": [0, 2]})
                 self.assertEqual(200, response.status_code, response.text)
@@ -445,6 +452,7 @@ class GenerationRouteTests(unittest.TestCase):
                             response = client.post(route, json=body)
                             self.assertEqual(409, response.status_code, response.text)
                             self.assertIn(detail, response.json()["detail"])
+                            self.assertIn(detail, response.json()["message_values"]["lines"])
                             schedule.assert_not_called()
                 Path(manager.voice_config_path).write_text("{")  # unreadable: admission as before
                 response = client.post("/api/generate_batch", json={"indices": [1]})
@@ -532,6 +540,7 @@ class OrphanedAssignmentTests(unittest.TestCase):
 def voice_client(stack):
     from routers import voices as voice_routes
     app = FastAPI(); app.include_router(voice_routes.router)
+    app.add_exception_handler(AppError, handle_app_error)
     return stack.enter_context(TestClient(app)), voice_routes._ensure_voice_snapshot()["book_token"]
 
 
@@ -587,6 +596,9 @@ class VoiceRouteTests(unittest.TestCase):
             response = client.post("/api/voices/ALICE/delivery_lines", json={
                 "book_token": token, "lines": [{"from_index": 1, "clip": "whisper"}]})
             self.assertEqual(422, response.status_code, response.text)
+            self.assertEqual({"detail": f"A voice can have up to {MAX_DELIVERY_LINES} delivery clip lines.",
+                              "message_key": "error.voice.delivery_lines_limit",
+                              "message_values": {"limit": MAX_DELIVERY_LINES}}, response.json())
             response = client.post("/api/voices/ALICE/delivery_lines", json={
                 "book_token": token, "lines": [{"from_index": 1, "clip": None}]})
             self.assertEqual(200, response.status_code, response.text)
@@ -627,6 +639,7 @@ class VoiceRouteTests(unittest.TestCase):
                         "book_token": token, "lines": [{"from_index": 1, "clip": None}]})
                     self.assertEqual(409, response.status_code, response.text)
                     self.assertIn("assignments are malformed", response.json()["detail"])
+                    self.assertEqual("error.voice.delivery_lines_malformed", response.json()["message_key"])
                     self.assertEqual(original, config.read_bytes())
 
     def test_register_clip_route_binds_the_current_reference(self):
@@ -652,18 +665,36 @@ class VoiceRouteTests(unittest.TestCase):
             self.assertEqual(TEEN, saved["versions"]["teen"]["delivery_clips"]["whisper"]["for_ref_audio"])
             self.assertEqual(NEUTRAL, saved["delivery_clips"]["whisper"]["for_ref_audio"])
             original = config.read_bytes()
-            for speaker, clip_name, body, status in (
-                    ("ALICE", "sigh", {"ref_audio": WHISPER}, 422),
-                    ("ALICE", "whisper", {"ref_audio": "../alice__whisper.wav"}, 422),
-                    ("ALICE", "whisper", {"ref_audio": "designed_voices/sub/x.wav"}, 422),
-                    ("ALICE", "whisper", {"ref_audio": "lora_models/alice.wav"}, 422),
-                    ("ALICE", "whisper", {"ref_audio": "designed_voices/absent.wav"}, 422),
-                    ("ALICE", "whisper", {"ref_audio": WHISPER, "version_id": "missing"}, 404),
-                    ("BOB", "whisper", {"ref_audio": WHISPER}, 422)):
+            path_key = "error.voice.delivery_clip_path"
+            for speaker, clip_name, body, status, key in (
+                    ("ALICE", "sigh", {"ref_audio": WHISPER}, 422, None),
+                    ("ALICE", "whisper", {"ref_audio": "../alice__whisper.wav"}, 422, path_key),
+                    ("ALICE", "whisper", {"ref_audio": "designed_voices/.."}, 422, path_key),
+                    ("ALICE", "whisper", {"ref_audio": "designed_voices/sub/x.wav"}, 422, path_key),
+                    ("ALICE", "whisper", {"ref_audio": "lora_models/alice.wav"}, 422, path_key),
+                    ("ALICE", "whisper", {"ref_audio": "designed_voices/absent.wav"}, 422,
+                     "error.voice.delivery_clip_missing"),
+                    ("ALICE", "whisper", {"ref_audio": WHISPER, "version_id": "missing"}, 404,
+                     "error.voice.version_not_found"),
+                    ("BOB", "whisper", {"ref_audio": WHISPER}, 422, "error.voice.delivery_clip_not_clone")):
                 with self.subTest(speaker=speaker, body=body):
                     response = client.post(f"/api/voices/{speaker}/delivery_clips/{clip_name}", json={
                         "book_token": token, "ref_text": "Soft.", **body})
                     self.assertEqual(status, response.status_code, response.text)
+                    self.assertEqual(key, response.json().get("message_key"))
+            real_digest = delivery_clips.get_voice_asset_sha256
+            for unreadable, key in ((NEUTRAL, "error.voice.delivery_clip_reference_unreadable"),
+                                    (WHISPER, "error.voice.delivery_clip_unreadable")):
+                def digest(path, unreadable=unreadable):
+                    if path == unreadable:
+                        raise OSError("synthetic read failure")
+                    return real_digest(path)
+                with self.subTest(unreadable=unreadable), \
+                        patch.object(delivery_clips, "get_voice_asset_sha256", side_effect=digest):
+                    response = client.post("/api/voices/ALICE/delivery_clips/whisper", json={
+                        "book_token": token, "ref_text": "Soft.", "ref_audio": WHISPER})
+                    self.assertEqual(422, response.status_code, response.text)
+                    self.assertEqual(key, response.json()["message_key"])
             self.assertEqual(original, config.read_bytes())
 
     def test_bulk_save_neither_drops_nor_accepts_client_delivery_keys(self):
@@ -695,12 +726,14 @@ class VoiceRouteTests(unittest.TestCase):
             response = client.post("/api/voices/ALICE/versions", json={
                 "book_token": token, "version_id": "delivery:whisper:", "config": {"type": "clone"}})
             self.assertEqual(422, response.status_code, response.text)
+            self.assertEqual("error.voice.delivery_version_reserved", response.json()["message_key"])
             from routers import voices as voice_routes
             snapshot = voice_routes._ensure_voice_snapshot()
             response = client.post("/api/voice_config/save", json={
                 "revision": snapshot["revision"], "book_token": snapshot["book_token"],
                 "voices": {"ALICE": {"versions": {"delivery:shout:": {"type": "clone"}}}}})
             self.assertEqual(422, response.status_code, response.text)
+            self.assertEqual("error.voice.delivery_version_reserved", response.json()["message_key"])
             self.assertEqual(original, config.read_bytes())
             response = client.post("/api/voices/ALICE/versions", json={
                 "book_token": token, "version_id": "adult"})
@@ -750,6 +783,7 @@ class TakeAndPortabilityTests(unittest.TestCase):
             _apply_cast_mapping(forged, "Cast", {"ALICE": "Lead"}, current)
         self.assertEqual(422, refused.exception.status_code)
         self.assertIn("reserved for delivery clips", refused.exception.detail)
+        self.assertEqual("error.voice.delivery_version_reserved", refused.exception.message_key)
         self.assertEqual(entry, current["ALICE"])
         book = rows(6)
         voices = {"ALICE": alice(delivery_lines=[line(1, uid="u1"), line(4, uid="u4"), line(2, uid="u2")])}
@@ -840,12 +874,15 @@ class ClipRecordTests(unittest.TestCase):
                                     ({"type": "design", "ref_audio": NEUTRAL, "ref_text": "Plain."}, WHISPER),
                                     (voice, "designed_voices"), (voice, "designed_voices/.."),
                                     (voice, "designed_voices/sub/x.wav"), (voice, "lora_models/x.wav")):
-                with self.subTest(voice=bad_voice.get("type"), path=path), self.assertRaises(ValueError):
+                with self.subTest(voice=bad_voice.get("type"), path=path), \
+                        self.assertRaises(DeliveryClipRecordError) as refused:
                     get_delivery_clip_record(bad_voice, path, "Soft.")
+                self.assertEqual("not_clone" if bad_voice is not voice else "path", refused.exception.reason)
             (root / "clone_voices" / "folder.wav").mkdir(parents=True)
             for path in ("clone_voices/missing.wav", "clone_voices/folder.wav"):
-                with self.subTest(path=path), self.assertRaisesRegex(ValueError, "does not exist"):
+                with self.subTest(path=path), self.assertRaises(DeliveryClipRecordError) as refused:
                     get_delivery_clip_record(voice, path, "Soft.")
+                self.assertEqual("file_missing", refused.exception.reason)
 
     def test_record_refuses_a_symbolic_link(self):
         # F4: a link inside the data root is refused, and one leading out of it
@@ -857,10 +894,11 @@ class ClipRecordTests(unittest.TestCase):
             for name, target in links.items():
                 create_test_symlink_or_skip(root / name, target)
             self.assertTrue((root / "designed_voices/outside.wav").is_file())
-            for name, message in (("designed_voices/inside.wav", "symbolic link"),
-                                  ("designed_voices/outside.wav", "escapes its data root")):
-                with self.subTest(name=name), self.assertRaisesRegex(ValueError, message):
+            reasons = {"designed_voices/inside.wav": "symlink", "designed_voices/outside.wav": "path"}
+            for name, reason in reasons.items():
+                with self.subTest(name=name), self.assertRaises(DeliveryClipRecordError) as refused:
                     get_delivery_clip_record(alice(), name, "Soft.")
+                self.assertEqual(reason, refused.exception.reason)
             config = Path(manager.voice_config_path)
             config.write_text(json.dumps({"ALICE": {k: v for k, v in alice().items() if k != "delivery_clips"}}))
             original = config.read_bytes()
@@ -871,6 +909,7 @@ class ClipRecordTests(unittest.TestCase):
                         response = client.post("/api/voices/ALICE/delivery_clips/whisper", json={
                             "book_token": token, "ref_audio": name, "ref_text": "Soft."})
                         self.assertEqual(422, response.status_code, response.text)
+                        self.assertEqual(f"error.voice.delivery_clip_{reasons[name]}", response.json()["message_key"])
             self.assertEqual(original, config.read_bytes())
 
 

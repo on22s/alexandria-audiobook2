@@ -6626,5 +6626,16 @@
   "error.voice.timeline_point_limit": "La línea de tiempo de voz puede contener hasta 50 puntos de cambio nuevos.",
   "error.voice.timeline_point_object": "Los puntos de cambio nuevos deben ser objetos.",
   "error.voice.timeline_null_speaker": "Solo se puede guardar como nulo un personaje que ya esté sin configurar.",
-  "error.voice.timeline_null_clear": "Usa una lista vacía para borrar los cambios de voz."
+  "error.voice.timeline_null_clear": "Usa una lista vacía para borrar los cambios de voz.",
+  "error.generation.delivery_clips_unusable": "No se pueden usar clips de actuación en {lines}. Corrige el clip o borra estas asignaciones y vuelve a generar.",
+  "error.voice.delivery_clip_missing": "El archivo del clip de actuación no existe.",
+  "error.voice.delivery_clip_not_clone": "Los clips de actuación necesitan una voz clonada con una grabación de referencia.",
+  "error.voice.delivery_clip_path": "Un clip de actuación debe ser un archivo ubicado directamente en designed_voices/ o clone_voices/.",
+  "error.voice.delivery_clip_reference_unreadable": "No se pudo leer la grabación de referencia de la voz.",
+  "error.voice.delivery_clip_symlink": "Un clip de actuación no puede ser un enlace simbólico.",
+  "error.voice.delivery_clip_unreadable": "No se pudo leer el archivo del clip de actuación.",
+  "error.voice.delivery_lines_limit": "Una voz puede tener hasta {limit} líneas con clip de actuación.",
+  "error.voice.delivery_lines_malformed": "Las asignaciones guardadas de clips de actuación tienen un formato incorrecto. Restaura la configuración de voces antes de editarlas.",
+  "error.voice.delivery_version_reserved": "Los ID de versión que empiezan por delivery: están reservados para los clips de actuación.",
+  "error.voice.version_not_found": "No se encontró la versión de voz."
 }

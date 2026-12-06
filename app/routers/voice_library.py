@@ -39,8 +39,8 @@ from core import (
 from voice_manifest import get_resolved_adapter_id_mapping
 from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting_marks_path,
                             get_catalog_voice, get_voice_clone_config, get_voice_lifecycle)
-from routers.voices import _apply_book_voice_update, _voice_asset_summary
-from delivery_clips import RESERVED_VERSION_DETAIL, is_delivery_version_id
+from routers.voices import _apply_book_voice_update, _refuse_reserved_delivery_version, _voice_asset_summary
+from delivery_clips import is_delivery_version_id
 from book_state_transaction import ensure_book_state, get_book_snapshot, get_book_snapshot_token
 from utils import atomic_json_write, file_lock, is_generic_speaker, safe_load_json, secure_filename
 
@@ -246,7 +246,7 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
         cfg.pop("ready", None)
         if any(is_delivery_version_id(version_id) for version_id in cfg.get("versions") or {}):
             # Only a hand-edited library reaches this; version saves refuse it too.
-            raise HTTPException(status_code=422, detail=RESERVED_VERSION_DETAIL)
+            _refuse_reserved_delivery_version()
         # Preserve the current character's book-specific parts: its alias,
         # ready flag, character-state versions, voice/style timelines and
         # delivery-clip lines.

@@ -86,7 +86,7 @@ from tts import (get_configured_narrator_spelling, get_voice_config_key, is_narr
                  ExportCancelled, ensure_audio_export_active, get_pause_duration_ms)
 from timeline_anchors import TIMELINE_KEYS, get_style_timeline_index, resolve_timeline_anchors
 from delivery_clips import (DELIVERY_VIEW_FIELDS, get_delivery_clip_problems,
-                            get_delivery_clip_refusal, get_delivery_clip_views,
+                            get_delivery_clip_refused_lines, get_delivery_clip_views,
                             get_orphaned_delivery_lines)
 import voice_drift
 
@@ -1038,7 +1038,10 @@ def _refuse_unusable_delivery_clips(chunks, selected):
         return
     problems = get_delivery_clip_problems(voices, chunks, selected)
     if problems:
-        raise HTTPException(status_code=409, detail=get_delivery_clip_refusal(problems))
+        lines = get_delivery_clip_refused_lines(problems)
+        raise AppError(409, f"Delivery clips cannot be used on {lines}. "
+                            "Fix the clip or clear these assignments, then generate again.",
+                       key="error.generation.delivery_clips_unusable", values={"lines": lines})
 
 
 def apply_chunk_update(index, updates, expected_book_token, expected_uid):

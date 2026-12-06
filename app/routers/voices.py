@@ -64,7 +64,7 @@ from voice_manifest import get_adapter_id_alias_map, get_adapter_manifest_rows, 
 from tts import (VERSION_OVERLAY_EXCLUDED, get_style_timeline_index, get_version_fields,
                  get_voice_alias, get_voice_config_for_version, resolve_narrator_voice_config,
                  validate_ensemble_members, voice_category, voice_is_set)
-from delivery_clips import (DELIVERY_CLIP_NAMES, MAX_DELIVERY_LINES, RESERVED_VERSION_DETAIL,
+from delivery_clips import (DELIVERY_CLIP_NAMES, MAX_DELIVERY_LINES, DeliveryClipRecordError,
                             get_delivery_clip_record, get_delivery_line_index,
                             get_validated_delivery_lines, is_delivery_version_id)
 from timeline_anchors import (TIMELINE_KEYS, TIMELINE_VIEW_FIELDS, ambiguous_uids, build_uid_index, delete_style_points,
@@ -495,6 +495,12 @@ def _get_lora_adapter_id(config, *, status_code=422):
     return adapter_id
 
 
+def _refuse_reserved_delivery_version():
+    """The one refusal for a saved version id in the delivery: namespace."""
+    raise AppError(422, "Version ids starting with delivery: are reserved for delivery clips",
+                   key="error.voice.delivery_version_reserved")
+
+
 def get_validated_voice_changes(speaker, before, after, *, check_timeline=False, allow_state_removal=False,
                                 trusted_states=(), timeline_chunks=None):
     """Validate state invariants for every public voice-config write path.
@@ -521,7 +527,7 @@ def get_validated_voice_changes(speaker, before, after, *, check_timeline=False,
         if STATE_VERSION_ID.fullmatch(version_id) and "persona_state" not in version and version_id not in old_versions:
             raise HTTPException(status_code=422, detail="Version ids of the form state_<id> are reserved for character states")
         if is_delivery_version_id(version_id) and version_id not in old_versions:
-            raise HTTPException(status_code=422, detail=RESERVED_VERSION_DETAIL)
+            _refuse_reserved_delivery_version()
     # Only seeds this save writes are checked: a legacy invalid seed already
     # stored (e.g. by a voice-library apply) must not refuse every later save.
     seed_configs = [(after, before)] + [(version, old_versions.get(version_id) or {})
@@ -1485,9 +1491,9 @@ def _get_stored_delivery_lines(entry):
     try:
         return get_validated_delivery_lines(entry.get("delivery_lines"))
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=(
-            "The saved delivery clip assignments are malformed. "
-            "Restore the voice configuration before editing.")) from exc
+        raise AppError(409, "The saved delivery clip assignments are malformed. "
+                            "Restore the voice configuration before editing.",
+                       key="error.voice.delivery_lines_malformed") from exc
 
 
 @router.post("/api/voices/{speaker}/delivery_lines")
@@ -1514,8 +1520,8 @@ async def save_delivery_lines(speaker: str, request: DeliveryLinesRequest):
             if item.clip is not None:
                 lines.append({**({"from_uid": uid} if uid else {}), "from_index": index, "clip": item.clip})
         if len(lines) > max(MAX_DELIVERY_LINES, len(stored)):
-            raise HTTPException(status_code=422, detail=(
-                f"A voice can have up to {MAX_DELIVERY_LINES} delivery clip lines."))
+            raise AppError(422, f"A voice can have up to {MAX_DELIVERY_LINES} delivery clip lines.",
+                           key="error.voice.delivery_lines_limit", values={"limit": MAX_DELIVERY_LINES})
         if lines:
             current["delivery_lines"] = lines
         else:
@@ -1535,6 +1541,27 @@ class DeliveryClipRequest(BaseModel):
     ref_text: str = Field(min_length=1, max_length=2000)
 
 
+def _refuse_delivery_clip_record(exc):
+    """One keyed 422 per reason get_delivery_clip_record refuses a clip file."""
+    if exc.reason == "not_clone":
+        raise AppError(422, "Delivery clips need a clone voice with a reference recording.",
+                       key="error.voice.delivery_clip_not_clone") from exc
+    if exc.reason == "path":
+        raise AppError(422, "A delivery clip must be a file directly inside designed_voices/ or clone_voices/.",
+                       key="error.voice.delivery_clip_path") from exc
+    if exc.reason == "symlink":
+        raise AppError(422, "A delivery clip must not be a symbolic link.",
+                       key="error.voice.delivery_clip_symlink") from exc
+    if exc.reason == "file_missing":
+        raise AppError(422, "The delivery clip file does not exist.",
+                       key="error.voice.delivery_clip_missing") from exc
+    if exc.reason == "reference_unreadable":
+        raise AppError(422, "The voice's reference recording could not be read.",
+                       key="error.voice.delivery_clip_reference_unreadable") from exc
+    raise AppError(422, "The delivery clip file could not be read.",
+                   key="error.voice.delivery_clip_unreadable") from exc
+
+
 @router.post("/api/voices/{speaker}/delivery_clips/{clip}")
 async def register_delivery_clip(speaker: str, clip: DeliveryClipName, request: DeliveryClipRequest):
     """Register an existing clip file for a clone voice (or one of its versions).
@@ -1549,12 +1576,12 @@ async def register_delivery_clip(speaker: str, clip: DeliveryClipName, request: 
         else:
             target = _require_versions_dict(speaker, after).get(request.version_id)
             if not isinstance(target, dict):
-                raise HTTPException(status_code=404, detail="Voice version not found")
+                raise AppError(404, "Voice version not found", key="error.voice.version_not_found")
             voice = get_voice_config_for_version(after, request.version_id)
         try:
             record = get_delivery_clip_record(voice, request.ref_audio, request.ref_text)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except DeliveryClipRecordError as exc:
+            _refuse_delivery_clip_record(exc)
         clips = target.get("delivery_clips")
         target["delivery_clips"] = {**(clips if isinstance(clips, dict) else {}), clip: record}
         get_validated_voice_changes(speaker, entry, after)

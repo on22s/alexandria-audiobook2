@@ -32,7 +32,6 @@ DELIVERY_VERSION_PREFIX = "delivery:"
 DELIVERY_CLIP_DIRS = ("designed_voices", "clone_voices")
 MAX_DELIVERY_LINES = 500
 DELIVERY_VIEW_FIELDS = ("delivery_clip", "delivery_clip_problem", "delivery_clip_suggestion")
-RESERVED_VERSION_DETAIL = "Version ids starting with delivery: are reserved for delivery clips"
 
 _KEYWORDS = (("whisper", ("whisper", "hush")),
              ("shout", ("shout", "yell", "scream", "bellow", "roar")))
@@ -328,13 +327,11 @@ _REASON_TEXT = {
 }
 
 
-def get_delivery_clip_refusal(problems):
-    """One message naming every refused line (Rule 8)."""
-    parts = [f"chunk {index} ({' '.join(filter(None, (problem['speaker'], problem['clip'])))}: "
-             f"{_REASON_TEXT[problem['reason']]})"
-             for index in sorted(problems) for problem in problems[index]]
-    return ("Delivery clips cannot be used on " + "; ".join(parts)
-            + ". Fix the clip or clear these assignments, then generate again.")
+def get_delivery_clip_refused_lines(problems):
+    """-> one text naming every refused line and why, for the refusal (Rule 8)."""
+    return "; ".join(f"chunk {index} ({' '.join(filter(None, (problem['speaker'], problem['clip'])))}: "
+                     f"{_REASON_TEXT[problem['reason']]})"
+                     for index in sorted(problems) for problem in problems[index])
 
 
 def get_delivery_clip_views(voice_config, chunks):
@@ -411,32 +408,46 @@ def _add_suggestions(views, voice_config, chunks, clipped):
             views.setdefault(index, {})["delivery_clip_suggestion"] = suggestion
 
 
+class DeliveryClipRecordError(ValueError):
+    """Why a clip file cannot be registered. The route turns ``reason`` into
+    its keyed refusal, so the English text lives at that one raise site."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
 def get_delivery_clip_record(voice, ref_audio, ref_text):
     """-> the stored record for a clip file registered against one clone voice.
 
     The clip must be a file directly inside designed_voices/ or clone_voices/,
-    the same depth as an ordinary reference.
+    the same depth as an ordinary reference. Refusals raise
+    ``DeliveryClipRecordError`` with reason not_clone, path, symlink,
+    file_missing, reference_unreadable or clip_unreadable.
     """
     from tts import voice_category
     if voice_category(voice) != "clone" or not isinstance(voice.get("ref_audio"), str) or not voice["ref_audio"]:
-        raise ValueError("Delivery clips need a clone voice with a reference recording.")
+        raise DeliveryClipRecordError("not_clone")
     parts = ref_audio.replace("\\", "/").split("/")
     if len(parts) != 2 or parts[0] not in DELIVERY_CLIP_DIRS:
-        raise ValueError("A delivery clip must be a file directly inside designed_voices/ or clone_voices/.")
+        raise DeliveryClipRecordError("path")
     from tts import _resolve_asset_path
-    # _resolve_asset_path refuses a real path outside the data root.
-    path = _resolve_asset_path("/".join(parts))
+    try:
+        # Refuses a traversing name and a real path outside the data root.
+        path = _resolve_asset_path("/".join(parts))
+    except ValueError as exc:
+        raise DeliveryClipRecordError("path") from exc
     if os.path.islink(path):
-        raise ValueError("A delivery clip must not be a symbolic link.")
+        raise DeliveryClipRecordError("symlink")
     if not os.path.isfile(path):
-        raise ValueError("The delivery clip file does not exist.")
+        raise DeliveryClipRecordError("file_missing")
     try:
         reference = get_voice_asset_sha256(voice["ref_audio"])
     except (OSError, ValueError) as exc:
-        raise ValueError("The voice's reference recording could not be read.") from exc
+        raise DeliveryClipRecordError("reference_unreadable") from exc
     try:
         digest = get_voice_asset_sha256("/".join(parts))
     except (OSError, ValueError) as exc:
-        raise ValueError("The delivery clip file could not be read.") from exc
+        raise DeliveryClipRecordError("clip_unreadable") from exc
     return {"ref_audio": "/".join(parts), "ref_text": ref_text, "sha256": digest,
             "for_ref_audio": voice["ref_audio"], "for_ref_sha256": reference, "source": "register"}

@@ -6626,5 +6626,16 @@
   "error.voice.timeline_point_limit": "语音时间轴最多可包含 50 个新的变更点。",
   "error.voice.timeline_point_object": "新的语音变更点必须是对象。",
   "error.voice.timeline_null_speaker": "只有尚未配置语音的角色才能保存为空值。",
-  "error.voice.timeline_null_clear": "请使用空列表清除语音变更点。"
+  "error.voice.timeline_null_clear": "请使用空列表清除语音变更点。",
+  "error.generation.delivery_clips_unusable": "以下行无法使用演绎片段：{lines}。请修复片段或清除这些分配，然后重新生成。",
+  "error.voice.delivery_clip_missing": "演绎片段文件不存在。",
+  "error.voice.delivery_clip_not_clone": "演绎片段需要带参考录音的克隆声音。",
+  "error.voice.delivery_clip_path": "演绎片段必须是直接位于 designed_voices/ 或 clone_voices/ 中的文件。",
+  "error.voice.delivery_clip_reference_unreadable": "无法读取该声音的参考录音。",
+  "error.voice.delivery_clip_symlink": "演绎片段不能是符号链接。",
+  "error.voice.delivery_clip_unreadable": "无法读取演绎片段文件。",
+  "error.voice.delivery_lines_limit": "一个声音最多可以有 {limit} 行演绎片段分配。",
+  "error.voice.delivery_lines_malformed": "已保存的演绎片段分配格式有误。编辑前请恢复语音配置。",
+  "error.voice.delivery_version_reserved": "以 delivery: 开头的版本 ID 保留给演绎片段使用。",
+  "error.voice.version_not_found": "未找到声音版本。"
 }
