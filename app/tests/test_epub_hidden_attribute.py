@@ -2450,6 +2450,30 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     ValueError, r'contains U\+0000.*OEBPS/pic\.svg'):
                 _svg_has_text(io.BytesIO(doc), resource='OEBPS/pic.svg')
 
+    def test_a_control_inside_the_utf16_leading_whitespace_keeps_main_name(self):
+        # #2662 item 3, kept on purpose (score 2 N3): a control character
+        # inside a BOM-less UTF-16 member's leading whitespace run is not
+        # XML whitespace, so the member has no UTF-16 reading to name. It is
+        # refused as on main: as UTF-32 when the run fills the stride's
+        # eight characters, and for the U+0000 of the UTF-8 misreading when
+        # the control is the whole lead.
+        template = ('<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                    '<title>T</title></head><body><p>Cafe.</p></body></html>')
+        utf32 = r'is UTF-32 encoded'
+        nul = r'contains U\+0000'
+        for name, lead, kind in (
+                ('vt inside an eight-tab lead', '\t' * 3 + '\x0b' + '\t' * 4, utf32),
+                ('soh ending an eight-tab lead', '\t' * 7 + '\x01', utf32),
+                ('vt as the whole lead', '\x0b', nul)):
+            for codec in ('utf-16-le', 'utf-16-be'):
+                doc = (lead + template).encode(codec)
+                with self.subTest(case=name, codec=codec, site='decision'):
+                    self.assertRegex(str(alignment.get_epub_markup_refusal(
+                        doc, 'OEBPS/ch1.xhtml')), kind + r".*'OEBPS/ch1\.xhtml'$")
+                with self.subTest(case=name, codec=codec, site='extraction'):
+                    with self.assertRaisesRegex(ValueError, kind):
+                        script.get_epub_xhtml_text(doc, resource='OEBPS/ch1.xhtml')
+
     def test_a_bomless_utf16_member_with_leading_whitespace_reads(self):
         # Review 5 B1 (blocker rev5): a BOM-less UTF-16 chapter with leading
         # XML whitespace and no declaration has no BOM, no ``<\0``/``\0<``
@@ -3029,6 +3053,18 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'second entity never referenced': (
                 f'<!DOCTYPE html [<!ENTITY a "x"><!ENTITY e "{damaged}">]>'
                 + self._narrated_doc()),
+            # Round 4 (score 2 L1, M-A): no reader narrates an attribute
+            # value, even through an entity. The HTML tokenizer ends a
+            # raw-text element only at its own close tag, and a comment or
+            # the title after a PI's ">" is still not text.
+            'entity referenced only from an attribute': entity + self._narrated_doc(
+                attr='&e;'),
+            'style comment holding a close tag of another name': self._narrated_doc(
+                body=f'<style><!-- </stylex> {damaged} --></style>'),
+            'comment after a processing instruction ">"': self._narrated_doc(
+                body=f'<?note a><!-- {damaged} -->?>'),
+            'title after a processing instruction ">"': self._narrated_doc(
+                body=f'<?note a><title>{damaged}</title>?>'),
         }
 
         def declare(codec, pad=''):
@@ -3094,6 +3130,21 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # processing instruction or DOCTYPE (text/html extraction and
         # load_epub). A document whose structure cannot be read is refused
         # because the decision cannot place the damage.
+        #
+        # Round 4 (score 2 M-A, L1): the HTML readers' own tokenizer decides
+        # what is text. It ends a raw-text element (script, style, xmp,
+        # iframe, noembed, noframes) or an RCDATA element (textarea, and
+        # title in text/html) at the first literal close tag, even inside a
+        # comment, PI or CDATA; keeps markup inside textarea, xmp, iframe,
+        # noembed, noframes and plaintext as text; opens a tag only on a
+        # letter; and load_epub narrates CDATA the tokenizer finds after a
+        # PI's or DOCTYPE's first ">". Each clean twin is narrated there.
+        #
+        # The decision cannot see the media type, so a shape only a text/html
+        # reader narrates (the hidden close tags, the head title forms, the
+        # PI and DOCTYPE ">" rows) refuses an XHTML chapter too, where no
+        # reader narrates it. That is the accepted trade-off (score 2 N2),
+        # the same union as head text.
         xhtml = 'http://www.w3.org/1999/xhtml'
         rows = {
             'body text': self._narrated_doc(body='<p>Café.</p>'),
@@ -3138,7 +3189,51 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 '<!DOCTYPE html [<!ENTITY e "a>b< 表紙">]>' + self._narrated_doc()),
             'malformed document': self._narrated_doc(
                 title='表紙', body='<p>Unclosed.'),
+            'textarea holding a comment': self._narrated_doc(
+                body='<p><textarea><!-- 表紙 --></textarea></p>'),
+            'textarea holding a processing instruction': self._narrated_doc(
+                body='<p><textarea><?x 表紙?></textarea></p>'),
+            'xmp holding a processing instruction': self._narrated_doc(
+                body='<xmp><?x 表紙?></xmp>'),
+            'plaintext holding a comment': self._narrated_doc(
+                body='<plaintext><!-- 表紙 --></plaintext>'),
+            'attribute of an element named _x': self._narrated_doc(
+                body='<p>A <_x a="表紙"/> c</p>'),
+            'attribute of an element named with a colon first': self._narrated_doc(
+                body='<p>A <:x a="表紙"/> c</p>'),
+            'attribute of _x in the head': self._narrated_doc(
+                head='<_x a="表紙"/>'),
+            'style CDATA hiding </style>': self._narrated_doc(
+                body='<style><![CDATA[ </style> 表紙 ]]></style>'),
+            'head style CDATA hiding </style>': self._narrated_doc(
+                head='<style><![CDATA[ </style> 表紙 ]]></style>'),
+            'style processing instruction hiding </style>': self._narrated_doc(
+                body='<style><?x </style> 表紙 ?></style>'),
+            'style comment hiding </STYLE>': self._narrated_doc(
+                body='<style><!-- </STYLE> 表紙 --></style>'),
+            'head title comment hiding </title>': self._narrated_doc(
+                title='T<!-- </title> 表紙 -->'),
+            'head title CDATA hiding </title>': self._narrated_doc(
+                title='T<![CDATA[ </title> 表紙 ]]>'),
+            'head title processing instruction hiding </title>': self._narrated_doc(
+                title='T<?x </title> 表紙 ?>'),
+            'entity whose value references a damaged entity second': (
+                '<!DOCTYPE html [<!ENTITY ok "x"><!ENTITY e "表紙">'
+                '<!ENTITY f "&ok; &e;">]>' + self._narrated_doc(body='<p>&f;</p>')),
+            'template text': self._narrated_doc(body='<template>表紙</template>'),
+            'CDATA after a processing instruction ">"': self._narrated_doc(
+                body='<?note a><![CDATA[表紙]]>?>'),
+            'CDATA after a DOCTYPE system id ">"': (
+                '<!DOCTYPE html SYSTEM "a><![CDATA[表紙]]>">' + self._narrated_doc()),
         }
+        for element in ('xmp', 'iframe', 'noembed', 'noframes'):
+            rows[f'{element} holding a comment'] = self._narrated_doc(
+                body=f'<{element}><!-- 表紙 --></{element}>')
+        for element in ('style', 'script'):
+            for where in ('body', 'head'):
+                rows[f'{where} {element} comment hiding </{element}>'] = (
+                    self._narrated_doc(**{where: (
+                        f'<{element}><!-- </{element}> 表紙 --></{element}>')}))
         kind = r"is not valid ascii: it contains bytes ascii cannot decode"
         for label, doc in rows.items():
             payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode('utf-8')
@@ -3188,6 +3283,70 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     damaged, resource)), kind)
                 self.assertIsNone(alignment.get_epub_markup_refusal(twin, resource))
 
+    def test_the_decision_skips_what_the_html_extractor_skips(self):
+        # #2449 round 4: the decision runs extraction's tokenizer itself, but
+        # the extractor lives in the router, which the root alignment module
+        # cannot import. Its skip set and text/html raw-text tags are
+        # therefore held twice; this pins the copy to the extractor.
+        self.assertEqual(script._HTMLTextExtractor.SKIP_TAGS,
+                         alignment._HTML_SKIPPED_TAGS)
+        self.assertEqual(script._HTMLTextExtractor.RCDATA_TAGS,
+                         frozenset(alignment._HTML_RCDATA_TAGS))
+
+    def test_the_decision_follows_text_html_extraction_on_any_tokenizer(self):
+        # #2449 round 4: text/html extraction adds title and textarea to the
+        # tokenizer's raw-text elements (``html_rcdata``), so a "</title>"
+        # inside a head title's comment ends the title and the rest is
+        # narrated. A stdlib without RCDATA title support (older patch
+        # releases) parses the same comment as a comment in the default
+        # mode, so only the text/html mode finds the narrated damage there.
+        from html.parser import HTMLParser
+        doc = self._narrated_doc(title='T<!-- </title> 表紙 -->')
+        payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode('utf-8')
+        twin = payload.replace(b'"ascii"', b'"utf-8"')
+        with mock.patch.object(HTMLParser, 'RCDATA_CONTENT_ELEMENTS', (),
+                               create=True):
+            self.assertIn('表紙', extract_epub_text(
+                'synthetic.epub', archive_bytes=make_epub(
+                    '', raw_document=twin, toc_links=[], media_type='text/html')))
+            self.assertRegex(str(alignment.get_epub_markup_refusal(
+                payload, 'OEBPS/ch1.xhtml')), r'is not valid ascii')
+
+    def test_each_reader_step_of_the_decision_stands_without_load_epub(self):
+        # #2449 round 4: load_epub's step (bs4) narrates script, style, xmp
+        # and CDATA the way the other readers do, so it can hide a broken
+        # extraction scan or Expat walk. Without it, extraction's own
+        # tokenizer must still refuse a style comment that hides "</style>"
+        # and markup inside xmp, and the Expat walk must still refuse CDATA,
+        # which read-aloud narrates. Title damage still reads.
+        rows = {
+            'style comment hiding </style>': (self._narrated_doc(
+                body='<style><!-- </style> 表紙 --></style>'), True),
+            'xmp holding a comment': (self._narrated_doc(
+                body='<xmp><!-- 表紙 --></xmp>'), True),
+            'CDATA': (self._narrated_doc(body='<p><![CDATA[表紙]]></p>'), True),
+            'title': (self._narrated_doc(title='表紙'), False),
+        }
+        with mock.patch.object(alignment, 'EPUB_AVAILABLE', False):
+            for label, (doc, refused) in rows.items():
+                payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode(
+                    'utf-8')
+                with self.subTest(case=label):
+                    refusal = alignment.get_epub_markup_refusal(
+                        payload, 'OEBPS/ch1.xhtml')
+                    if refused:
+                        self.assertRegex(str(refusal), r'is not valid ascii')
+                    else:
+                        self.assertIsNone(refusal)
+            # A bounded slice that ends inside the xmp comment, after the
+            # damage, refuses like its whole member: the scan flushes what
+            # the tokenizer still holds for the open xmp.
+            payload = ('<?xml version="1.0" encoding="ascii"?>'
+                       + rows['xmp holding a comment'][0]).encode('utf-8')
+            cut = payload.index('表紙'.encode('utf-8')) + len('表紙'.encode('utf-8'))
+            self.assertRegex(str(alignment.get_epub_markup_refusal(
+                payload[:cut], 'pic.xhtml', partial=True)), r'is not valid ascii')
+
     def test_decode_damage_the_decision_does_not_place_is_refused(self):
         # #2449 round 3: shapes whose UTF-8 twin no reader narrates, but whose
         # damage the decision deliberately does not place, so they are
@@ -3209,6 +3368,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 + self._narrated_doc()),
             'HEAD in capitals': self._narrated_doc(title='表紙').replace(
                 '<head>', '<HEAD>').replace('</head>', '</HEAD>'),
+            # Round 4: head text counts because a text/html reader narrates
+            # it, but there it narrates the reference "&e;", not its value.
+            'damaged entity referenced from head text': (
+                '<!DOCTYPE html [<!ENTITY e "表紙">]>'
+                + self._narrated_doc(head='&e;')),
         }
         for label, doc in rows.items():
             with self.subTest(case=label):

@@ -33,6 +33,7 @@ import posixpath
 import zipfile
 import unicodedata
 import xml.parsers.expat as expat
+from html.parser import HTMLParser
 from pathlib import Path
 from collections import Counter
 from typing import BinaryIO, NamedTuple
@@ -916,48 +917,95 @@ def _mark_decode_damage(error):
 codecs.register_error(_DECODE_DAMAGE_ERRORS, _mark_decode_damage)
 
 
-# An HTML parser ends ``<!DOCTYPE`` and ``<?`` at their first ``>`` and reads
-# what follows as text, up to the next tag opener (#2449).
-_HTML_TOKEN_EDGE = re.compile(rb'>|<[A-Za-z!?/]')
+# What the HTML readers skip with everything inside it: extraction's
+# ``_HTMLTextExtractor.SKIP_TAGS`` and ``load_epub``'s
+# :func:`_extract_bs4_visible_text`. The tags extraction's ``text/html`` mode
+# adds to the tokenizer's raw-text elements (``_HTMLTextExtractor.RCDATA_TAGS``,
+# ``html_rcdata=True``). The extractor lives in the router, which this root
+# module cannot import, so a test pins both to it (#2449).
+_HTML_SKIPPED_TAGS = frozenset({'script', 'style', 'title'})
+_HTML_RCDATA_TAGS = ('textarea', 'title')
+
+
+class _ExtractionDamageScan(HTMLParser):
+    """Record whether a decode mark reaches text extraction narrates.
+
+    Extraction's tokenizer (the stdlib ``HTMLParser`` that
+    ``_HTMLTextExtractor`` subclasses, with ``raw_text`` added as
+    ``html_rcdata`` adds it) decides what is text; this class only applies
+    extraction's skip: data inside a skipped element, counted open and closed
+    as the extractor counts them, is not narrated (#2449).
+    """
+
+    def __init__(self, raw_text):
+        super().__init__()
+        self.CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + raw_text
+        self.skipped = 0
+        self.narrated = False
+
+    def handle_starttag(self, tag, attrs):
+        self.skipped += tag in _HTML_SKIPPED_TAGS
+
+    def handle_endtag(self, tag):
+        if tag in _HTML_SKIPPED_TAGS and self.skipped:
+            self.skipped -= 1
+
+    def handle_data(self, data):
+        if not self.skipped and _DECODE_DAMAGE_MARK in data:
+            self.narrated = True
 
 
 def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
     """Return whether a replacement the decode made reaches narrated text.
 
-    "Narrated" is the union of what extraction, ``load_epub`` and read-aloud
-    (spine text and SMIL-synced export) narrate for either manifest media
-    type, measured on each shape's UTF-8 twin (#2449 round 3). No reader
-    narrates, so damage there reads as before:
+    "Narrated" is the union over the readers and both manifest media types,
+    decided by each reader's own parser run over the decode with every
+    replacement marked (#2449):
 
-    * markup: tags, attributes, comments, the XML declaration, and an entity
-      value that narrated character data never references;
-    * an unprefixed ``script`` or ``style`` in any namespace, anywhere, with
-      everything inside it (every reader skips the local name; a prefixed
-      ``x:style`` is narrated by extraction and ``load_epub``);
-    * an unprefixed ``title`` inside an unprefixed ``head`` that is in the
-      XHTML namespace, or in a document whose root is not: extraction and
-      ``load_epub`` skip ``title``, and read-aloud refuses a non-XHTML root
-      and excludes only the XHTML head. A ``title`` elsewhere, a prefixed
-      ``h:head``/``h:title`` and another namespace's head under an XHTML root
-      (bodyless pages) are narrated by some reader, so they count.
+    * the HTML readers' tokenizers: extraction's stdlib ``HTMLParser`` in its
+      XHTML mode and its ``text/html`` mode (``html_rcdata``), and
+      ``load_epub``'s ``BeautifulSoup`` ``html.parser`` tree read by
+      :func:`_extract_bs4_visible_text`. A mark in text they emit outside
+      ``script``, ``style`` and ``title`` counts. These parsers end a
+      processing instruction or ``DOCTYPE`` at its first ``>``, end a
+      raw-text or RCDATA element at the first ``</name``, and open a tag
+      only on a letter, so text an XML parser calls markup can be narrated.
+      The decision cannot see the media type, so damage only a ``text/html``
+      reader narrates also refuses an XHTML chapter.
+    * read-aloud's XML structure, walked with Expat. No reader narrates
+      markup (tags, attributes, comments, PIs, declarations), an entity value
+      that narrated character data never references, an unprefixed
+      ``script`` or ``style`` in any namespace with everything inside it, or
+      an unprefixed ``title`` inside an unprefixed ``head`` that is in the
+      XHTML namespace or in a document whose root is not: read-aloud refuses
+      a non-XHTML root and excludes only the XHTML head. A ``title``
+      elsewhere, a prefixed ``h:head``/``h:title`` and another namespace's
+      head under an XHTML root (bodyless pages) are narrated by read-aloud.
+      Other character data or CDATA counts, and so do a reference from it to
+      a damaged entity and a referenced damaged parameter entity.
 
-    Everything else counts: other character data or CDATA (a ``text/html``
-    chapter narrates head text and hidden text), a reference from it to a
-    damaged entity, a referenced damaged parameter entity, and text an HTML
-    parser reads after the first ``>`` of a processing instruction or inside
-    a ``DOCTYPE``. The walk must be over the readers' own ``text``: when the
-    marked decode, its marks put back, is not that text (a literal mark in
-    the document) or the structure cannot be resolved (malformed XML), the
-    damage counts as narrated, so every reader refuses the member.
+    The walk must be over the readers' own ``text``: when the marked decode,
+    its marks put back, is not that text (a literal mark in the document) or
+    the structure cannot be resolved (malformed XML), the damage counts as
+    narrated, so every reader refuses the member.
     """
     marked = codecs.getincrementaldecoder(encoding)(
         _DECODE_DAMAGE_ERRORS).decode(data, final=not partial)
-    restored = marked.replace(_DECODE_DAMAGE_MARK, '\ufffd')
+    restored = marked.replace(_DECODE_DAMAGE_MARK, '�')
     if restored != (text[:len(restored)] if partial else text):
+        return True
+    for raw_text in ((), _HTML_RCDATA_TAGS):
+        scan = _ExtractionDamageScan(raw_text)
+        scan.feed(marked)
+        scan.close()
+        if scan.narrated:
+            return True
+    if EPUB_AVAILABLE and _DECODE_DAMAGE_MARK in _extract_bs4_visible_text(
+            BeautifulSoup(marked, 'html.parser')):
         return True
     parser = expat.ParserCreate(encoding='utf-8')
     stack = [('spoken', None)]  # (state, default namespace)
-    root_is_xhtml, entities, doctype, narrated = [], {}, [], []
+    root_is_xhtml, entities, narrated = [], {}, []
 
     def is_damaged(key, seen=()):
         value = entities.get(key)
@@ -997,23 +1045,10 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
         value[-1:] == ';' and is_damaged(value[:-1])))
     parser.EntityDeclHandler = lambda name, parameter, value, *_rest: (
         entities.__setitem__(('%' if parameter else '&') + name, value))
-    parser.ProcessingInstructionHandler = lambda _target, value: note(
-        value, _DECODE_DAMAGE_MARK in value.partition('>')[2])
-    parser.StartDoctypeDeclHandler = lambda *_args: doctype.append(
-        document.find(b'<!DOCTYPE'))  # Expat's index is past the external id
-    parser.EndDoctypeDeclHandler = lambda: doctype.append(
-        parser.CurrentByteIndex)
     try:
-        document = marked.encode('utf-8')
-        parser.Parse(document, not partial)
+        parser.Parse(marked.encode('utf-8'), not partial)
     except (expat.ExpatError, UnicodeEncodeError):
         return True
-    if doctype:
-        region = document[doctype[0]:(doctype + [None])[1]]
-        for found in re.finditer(re.escape(_DECODE_DAMAGE_MARK.encode('utf-8')),
-                                 region):
-            if _HTML_TOKEN_EDGE.findall(region, 0, found.start())[-1:] == [b'>']:
-                return True
     return bool(narrated)
 
 
@@ -1851,7 +1886,7 @@ def _extract_bs4_visible_text(soup) -> str:
                 chunks.append(str(node))
             continue
         name = getattr(node, 'name', None)
-        if not isinstance(name, str) or name.lower() in ('script', 'style', 'title'):
+        if not isinstance(name, str) or name.lower() in _HTML_SKIPPED_TAGS:
             continue
         stack.extend(reversed(getattr(node, 'contents', None) or ()))
     return ' '.join(chunks)
