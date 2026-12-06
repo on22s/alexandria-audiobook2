@@ -1442,8 +1442,9 @@ def get_verified_retained_epub(source_txt, expected_sha256, cancel_check=None, *
     supplies a candidate: the bytes read from it must hash to one of
     ``expected_sha256``, and anything missing, unreadable or mismatching falls
     through to the origin-gated scan. ``read_bytes`` returns the exact verified
-    bytes for the build, which must never re-read the retained file; the
-    Editor streams the same version-fenced hash instead.
+    bytes for callers that parse them (the build and the Editor's EPUB-language
+    check), which must never re-read the retained file; the Editor's download
+    provenance check streams the same version-fenced hash instead.
 
     ``uploads_dir`` is required: it is the one folder the fallback scan and the
     recovery wording use, so a caller that forgets it fails loudly (#2355 N-a).

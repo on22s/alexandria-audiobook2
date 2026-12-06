@@ -17,8 +17,8 @@ import sys
 import time
 from pathlib import Path
 
-from subprocess_ownership import (run_owned_capture, start_owned_subprocess,
-                                  stop_owned_subprocess)
+from subprocess_ownership import (OwnedSubprocessCancelled, release_owned_subprocess,
+                                  run_owned_capture, start_owned_subprocess)
 from windows_subprocess_owner import WindowsOwnerCleanupError
 
 MODEL_NAME = "Qwen3-ForcedAligner-0.6B"
@@ -990,7 +990,7 @@ def run_qwen_alignment_full(command, job_path, result_path, cancel_check,
             start_new_session=True, env=env, **options)
         while True:
             if cancel_check():
-                raise ValueError("Qwen alignment cancelled.")
+                raise OwnedSubprocessCancelled("Qwen alignment cancelled.")
             if time.monotonic() - started >= timeout:
                 raise ValueError("Qwen alignment timed out.")
             try:
@@ -999,21 +999,16 @@ def run_qwen_alignment_full(command, job_path, result_path, cancel_check,
             except subprocess.TimeoutExpired:
                 continue
         if cancel_check():
-            raise ValueError("Qwen alignment cancelled.")
+            raise OwnedSubprocessCancelled("Qwen alignment cancelled.")
         if status:
             message = _read_worker_error(result_path)
             if message:
                 raise ValueError("Qwen alignment failed: %s" % message)
             raise ValueError("Qwen alignment worker failed with exit code %s." % status)
-    finally:
-        if process is not None:
-            try:
-                if process.poll() is None:
-                    stop_owned_subprocess(process, timeout=1)
-            finally:
-                control = getattr(process, "_alexandria_control", None)
-                if control is not None:
-                    control.close()
+    except BaseException as error:
+        release_owned_subprocess(process, error)
+        raise
+    release_owned_subprocess(process)
     return _read_worker_result(result_path, max_result_bytes)
 
 
