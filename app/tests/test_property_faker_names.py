@@ -334,7 +334,7 @@ class NicknameEvidenceTests(unittest.TestCase):
 class CompanyJunctionTests(unittest.TestCase):
     @given(st.sampled_from(COMPANY_BASES), st.sampled_from(COMPANY_SUFFIXES),
            st.sampled_from(("And", "and", "&")), st.sampled_from(("stop", "nostop")))
-    def test_a_company_suffix_before_and_is_never_a_tts_cut(self, base, suffix, joiner, mode):
+    def test_a_company_suffix_before_and_is_never_a_sentence_cut(self, base, suffix, joiner, mode):
         # #2546 with names from many scripts in place of "Vale". The junction
         # sits at offset 480 under the default 500-character cap.
         left = f"They hired {base} {suffix}"
@@ -342,7 +342,7 @@ class CompanyJunctionTests(unittest.TestCase):
                                          mode)
         ends = [end for _start, end in qwen_align.split_sentences(
             source, accept_ambiguous_starts=True)]
-        self.assertNotIn(480, ends)
+        self.assertNotIn(len(prior + left), ends)
         # The earlier sentence end takes the cut, or the bounded word cut when
         # the window has none. TTS text reads "&" as "and".
         cut = len(prior) if mode == "stop" else source.rindex(" ", 0, 500) + 1
@@ -422,7 +422,7 @@ class ProfileTests(unittest.TestCase):
             "IdentityKeyTests.test_re_encodings_and_case_share_one_key",
             "ResolutionTests.test_every_spelling_of_a_label_resolves_to_it",
             "ResolutionTests.test_find_splits_groups_each_name_with_its_other_spelling",
-            "CompanyJunctionTests.test_a_company_suffix_before_and_is_never_a_tts_cut",
+            "CompanyJunctionTests.test_a_company_suffix_before_and_is_never_a_sentence_cut",
             "CompanyJunctionTests.test_a_company_suffix_before_a_sentence_starter_ends_the_sentence",
         }, set(configured))
         for name, active in configured.items():
