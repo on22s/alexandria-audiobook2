@@ -6015,7 +6015,7 @@ class OcrMismatchedQuoteLineBreakTests(unittest.TestCase):
                     self.assertNotIn("thing up", covered)
 
     def test_unclosed_straight_opener_does_not_pair_with_next_lines_opener(self):
-        for nl in ("\n", "\r"):
+        for nl in ("\n", "\r\n", "\r"):
             cases = [
                 (f'"He said hello” she replied.{nl}"Wait," he said.', ["Wait,"]),
                 (f'"He said hello{nl}Then she said "Wait," and left.', ["Wait,"]),
@@ -6038,7 +6038,7 @@ class OcrMismatchedQuoteLineBreakTests(unittest.TestCase):
         )
         for opener, closer in distinct_pairs:
             for damage in ("", '"'):
-                for nl in ("\n", "\r"):
+                for nl in ("\n", "\r\n", "\r"):
                     cases = [
                         (f"{opener}Hello{damage}{nl}Then she said {opener}Goodbye{closer} and left.",
                          ["Goodbye"]),
@@ -6190,3 +6190,179 @@ class OcrMismatchedQuoteLineBreakTests(unittest.TestCase):
                 self.assertEqual(["real"], [value[a:b] for a, b in spans])
                 self.assertEqual(0, measured.copied_characters)
                 self.assertLessEqual(measured.search_extent, 12 * len(value))
+
+
+def _spoken_texts(source):
+    return [source[a:b] for a, b in spoken_spans(source, "paired_quotes")]
+
+
+class QuoteLineBreakRepairTests(unittest.TestCase):
+    """#2507 repair: wrapped speech, reopened lines and CRLF read like main or better."""
+
+    LINE_BREAKS = ("\n", "\r\n", "\r")
+
+    def test_wrapped_straight_speech_keeps_every_glued_opener_shape(self):
+        # Round 1 refused a line-crossing pair unless its opener was preceded by
+        # a space or glued to a letter, so these speeches were lost and the
+        # narration after them was voiced (score1 Medium 1).
+        shapes = [
+            ('He said—"5 dollars{nl}please," and left. "OK," she said.', "5 dollars{nl}please,"),
+            ('The clerk said:"10 o\'clock{nl}sharp," and left. "OK," she said.', "10 o'clock{nl}sharp,"),
+            ('Dijo—"¿Vienes{nl}conmigo?" y salió. "Sí," dijo ella.', "¿Vienes{nl}conmigo?"),
+            ('He said—"[inaudible] and{nl}then," and left. "OK," she said.', "[inaudible] and{nl}then,"),
+            ('He said—"—and then{nl}nothing," and left. "OK," she said.', "—and then{nl}nothing,"),
+            ('He said ("(quietly) and{nl}then," and left. "OK," she said.', "(quietly) and{nl}then,"),
+            ('He said"Hello there my{nl}friend," and left. "OK," she said.', "Hello there my{nl}friend,"),
+            ('He said—"...and then{nl}nothing," and left. "OK," she said.', "...and then{nl}nothing,"),
+        ]
+        for nl in self.LINE_BREAKS:
+            for template, speech in shapes:
+                source = template.format(nl=nl)
+                with self.subTest(source=source):
+                    spoken = _spoken_texts(source)
+                    self.assertEqual(speech.format(nl=nl), spoken[0])
+                    self.assertEqual(2, len(spoken))
+                    self.assertFalse(any("and left" in span or "y salió" in span
+                                         for span in spoken))
+
+    def test_glued_opener_matrix_matches_a_hard_wrap_at_every_word(self):
+        # The scorer's generator failed 60 of 60 per shape; this is its matrix,
+        # wrapped at every word boundary of the speech instead of at random.
+        words = ["the", "man", "went", "home", "and", "said", "nothing"]
+        for intro in (" ", "—", ":", "("):
+            for lead in ("", "Oh, ", "5 ", "10 ", "¿", "—", "[", "(", "'Tis ", "..."):
+                for wrap_at in range(1, len(words)):
+                    body = (lead + " ".join(words[:wrap_at]) + "\n"
+                            + " ".join(words[wrap_at:]) + ",")
+                    tail = ")" if intro == "(" else ""
+                    source = (f"The rain fell{'.' if intro == ' ' else ''}{intro}\"{body}\"{tail}"
+                              " he said. \"Fine,\" she said.")
+                    with self.subTest(source=source):
+                        self.assertEqual([body, "Fine,"], _spoken_texts(source))
+
+    def test_a_reopening_line_continues_the_speech(self):
+        # One paragraph per line prints a multi-paragraph speech or quoted
+        # verse as lines that each reopen the quotation (score1 Low 1).
+        cases = [
+            ("“First para.{nl}“Second para,” he said. Then “Hi,” she said.",
+             ["First para.{nl}“Second para,", "Hi,"]),
+            ("«First para.{nl}«Second para,» he said. Then «Hi,» she said.",
+             ["First para.{nl}«Second para,", "Hi,"]),
+            ('"First para.{nl}"Second para," he said. Then "Hi," she said.',
+             ['First para.{nl}"Second para,', "Hi,"]),
+            ("She sang:{nl}“O the moon is high,{nl}“And the sea is wide,{nl}“And I am alone.”{nl}"
+             "Then she stopped.",
+             ["O the moon is high,{nl}“And the sea is wide,{nl}“And I am alone."]),
+            ("She sang: “O the moon is high,{nl}“And the sea is wide,{nl}“And I am alone.”",
+             ["O the moon is high,{nl}“And the sea is wide,{nl}“And I am alone."]),
+            ("„Erster Absatz.{nl}„Zweiter Absatz,“ sagte er.",
+             ["Erster Absatz.{nl}„Zweiter Absatz,"]),
+        ]
+        for nl in self.LINE_BREAKS:
+            for template, expected in cases:
+                source = template.format(nl=nl)
+                with self.subTest(source=source):
+                    self.assertEqual([span.format(nl=nl) for span in expected],
+                                     _spoken_texts(source))
+
+    def test_a_line_that_closes_or_breaks_off_starts_a_new_speech(self):
+        # The #2507 shapes stay fixed: the line above must END open, in
+        # punctuation, with this same opener as its last quote mark.
+        cases = [
+            ("«Hello{nl}«Goodbye» she said.", ["Goodbye"]),
+            ('«Hello"{nl}«Goodbye» she said.', ["Goodbye"]),
+            ("«Hello” she said.{nl}«Goodbye» he said.", ["Goodbye"]),
+            ("«Hello.{nl}Then she spoke.{nl}«Goodbye» she said.", ["Goodbye"]),
+            ("«Hello.{nl}She said:{nl}«Goodbye» and left.", ["Goodbye"]),
+            ('“He said hello" she replied.{nl}"Wait," he said.', ["Wait,"]),
+            ('"He said hello” she replied.{nl}"Wait," he said.', ["Wait,"]),
+            ('"Hello," she said.{nl}"Wait," he said.', ["Hello,", "Wait,"]),
+        ]
+        for nl in self.LINE_BREAKS:
+            for template, expected in cases:
+                source = template.format(nl=nl)
+                with self.subTest(source=source):
+                    self.assertEqual(expected, _spoken_texts(source))
+
+    def test_crlf_is_one_line_break_not_a_blank_line(self):
+        cases = [
+            ("«Hello\r\n«Goodbye» she said.", ["Goodbye"]),
+            ('He turned. "I have been thinking about it\r\nand we should leave," he said. "Come?"',
+             ["I have been thinking about it\r\nand we should leave,", "Come?"]),
+            ("“Hello\r\nworld,” he said.", ["Hello\r\nworld,"]),
+            ('"He said hello” she replied.\r\n"Wait," he said.', ["Wait,"]),
+            ('"First para.\r\n\r\n"Second para." he said.', ['First para.\r\n\r\n"Second para.']),
+            ("“First para.\r\n \r\n“Second para.” he said.", ["First para.\r\n \r\n“Second para."]),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(expected, _spoken_texts(source))
+        blank = dialogue_spans.BLANK_LINE
+        for text in ("a\r\nb", "a\nb", "a\rb", "a\r\n \tb"):
+            with self.subTest(single=repr(text)):
+                self.assertIsNone(blank.search(text))
+        for text in ("a\r\n\r\nb", "a\n\nb", "a\r\rb", "a\r\n \t\r\nb", "a\n\r\nb", "a\r\r\nb"):
+            with self.subTest(blank=repr(text)):
+                self.assertIsNotNone(blank.search(text))
+
+    def test_a_quote_mark_at_the_wrap_point_still_pairs(self):
+        # score1 nit 2: both read as main does. A mark with a space before it
+        # is never closer-shaped, and `",` at a line start is a closer.
+        cases = [
+            ('He turned to her and said, "\nI have been thinking," he said. "Come?"',
+             ["I have been thinking,", "Come?"]),
+            ('"I have been thinking\n", he said. "Come?"', ["I have been thinking", "Come?"]),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(expected, _spoken_texts(source))
+
+    def test_kept_trade_offs_are_chosen_not_accidental(self):
+        # A reopening needs the line above to end in punctuation: that is the
+        # only thing telling `«Hello\n«Bye»` from a second paragraph. Verse
+        # without line-end punctuation therefore reads as new speeches, and a
+        # speech whose closer was lost after a full sentence still reopens.
+        self.assertEqual(
+            ["And I am alone."],
+            _spoken_texts("She sang:\n“O the moon is high\n“And the sea is wide\n“And I am alone.”"))
+        self.assertEqual(
+            ["Hello, she said.\n«Goodbye"],
+            _spoken_texts("«Hello, she said.\n«Goodbye» he said."))
+        # An opener glued to the narration on the next line is left to main's
+        # reading: refusing it would also refuse a closer glued to its tag.
+        self.assertEqual(["Hello\nworld!", "OK,"],
+                         _spoken_texts('"Hello\nworld!"he said. "OK," she said.'))
+        self.assertEqual(["He said hello\nShe said:"],
+                         _spoken_texts('"He said hello\nShe said:"Wait," and left.'))
+
+    def test_callers_voice_the_wrapped_speech_not_the_narration(self):
+        source = 'He said—"5 dollars\r\nplease," and left. "OK," she said.'
+        marked = mark_entries(
+            [{"speaker": "NARRATOR", "text": "He said—"},
+             {"speaker": "A", "text": "5 dollars please,"},
+             {"speaker": "NARRATOR", "text": "and left."},
+             {"speaker": "B", "text": "OK,"},
+             {"speaker": "NARRATOR", "text": "she said."}],
+            source, "paired_quotes",
+        )
+        self.assertEqual([False, True, False, True, False],
+                         [entry.get("spoken") for entry in marked])
+
+    def test_reopening_scans_stay_linear(self):
+        import time
+        for shape, unit, tail in (
+            ("curly_paragraph_chain", "“para.\n", "x”"),
+            ("guillemet_unclosed_chain", "«para\n", "«x»"),
+            ("straight_paragraph_chain", '"para.\n', 'x"'),
+            ("straight_closed_chain", '"para," he said.\n', ""),
+        ):
+            timings = []
+            for count in (4000, 8000):
+                source = unit * count + tail
+                started = time.monotonic()
+                _call_with_deadline(lambda: dialogue_spans._paired_spans(source),
+                                    f"reopening chain {shape}")
+                timings.append(time.monotonic() - started)
+            with self.subTest(shape=shape, timings=timings):
+                self.assertLess(timings[1], 1.0)
+                self.assertLess(timings[1], 4 * timings[0] + 0.05)
