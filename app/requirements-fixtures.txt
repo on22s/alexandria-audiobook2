@@ -1,0 +1,8 @@
+# Dev-time fixture generators only. NOT installed by CI, app/requirements.txt
+# (the Pinokio runtime) or app/requirements-test.txt: the tests read the
+# committed fixtures and never import these packages.
+#
+# Faker draws app/tests/fixtures/faker_names.json (tools/generate_faker_names.py).
+# The generator refuses any other version, because seeded output can change
+# between releases; bump this pin and regenerate in the same commit.
+Faker==40.54.0
