@@ -41,6 +41,7 @@ import xml.etree.ElementTree as ET
 from math import ceil
 from typing import Any, Dict, List, Literal, Optional
 from urllib.parse import unquote
+from xml.sax.saxutils import quoteattr
 
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
@@ -120,6 +121,7 @@ from alexandria_alignment import (
     EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
+    encode_epub_markup_as_utf8,
     validate_epub_manifest_ids,
     html_hidden_handling_applies,
     is_well_formed_xml,
@@ -975,10 +977,13 @@ _POTENTIAL_SKIP_OPEN_RE = re.compile(
 # unchanged when nothing is hidden. A plain substring test is linear and has
 # none of the backtracking memory a start-tag regex needs on a huge tag.
 _HIDDEN_MARKUP_HINT = 'hidden'
-# Conservative linear hint for a possible XHTML ``head`` element (#2561), in
-# the same spirit: any occurrence engages the well-formedness probe and the
-# XML pass, which decide by namespace and exact name.
-_HEAD_MARKUP_HINT = 'head'
+# Conservative linear hint for a possible XHTML ``head`` element (#2561): a
+# start tag named ``head``, optionally prefixed, never prose that merely
+# contains the word. It engages the well-formedness probe and the XML pass,
+# which decide by namespace and exact name. The prefix class excludes ``<``,
+# so the scans started at different ``<`` never overlap and the search is
+# linear.
+_POTENTIAL_HEAD_OPEN_RE = re.compile(r'<(?:[^\s<>/:!?="\']+:)?head(?=[\t\n\r />])')
 # HTML void elements omit no text of their own, so a hidden void element is
 # not counted as an omitted element in the extraction report.
 _XML_VOID_TAGS = frozenset({
@@ -1015,8 +1020,11 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     predicate :func:`html_hidden_handling_applies` answers it for the caller,
     and it is True only for well-formed ``application/xhtml+xml`` resources.
     ``omit_head`` omits every XHTML ``head`` the same way (#2561) and records
-    ``stats['head_body_start']``; ``keep_subtree_at`` returns only the subtree
-    starting at that offset (see :func:`alexandria_alignment.cut_xml_subtrees`).
+    ``stats['head_body_start']`` and ``stats['head_text_line']``;
+    ``keep_subtree_at`` returns only the subtree starting at that offset (see
+    :func:`alexandria_alignment.cut_xml_subtrees`). A requested anchor that
+    either drops is kept as an empty ``<a>`` where the dropped region was, so
+    a TOC target there resolves at the cut point, as it did before #2561.
     Nonspoken PIs outside ignored elements are omitted likewise,
     and a DOCTYPE whose internal subset or identifiers could carry literal
     skip markup makes the whole nonspoken prolog be omitted at the root
@@ -1059,6 +1067,13 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
         if anchor_ids and anchor_id in anchor_ids:
             stats['hidden_anchors'].add(anchor_id)
 
+    def keep_anchor(name, attrs):
+        # The anchor the extractor would have recorded for this element.
+        anchor_id = _get_anchor_id(name.lower(), attrs)
+        if anchor_id in anchor_ids:
+            return f'<a id={quoteattr(anchor_id)}></a>'
+        return None
+
     def doctype_hazard(name, system_id, public_id, has_internal_subset):
         return (has_internal_subset
                 or bool(_POTENTIAL_SKIP_OPEN_RE.search(name or ''))
@@ -1075,6 +1090,7 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
             on_element=track_hidden if stats is not None else None,
             omit_xhtml_head=omit_head,
             keep_subtree_at=keep_subtree_at,
+            relocate_element=keep_anchor if anchor_ids else None,
         )
     except UnicodeEncodeError as error:
         # A declared nonstandard codec can decode to lone surrogates
@@ -1092,6 +1108,7 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
             'as UTF-8') from error
     if stats is not None:
         stats['head_body_start'] = cut.head_body_start
+        stats['head_text_line'] = cut.dropped_text_line
     if not cut.omitted:
         return html_content
     return cut.visible
@@ -1417,6 +1434,32 @@ def get_epub_xhtml_text(data: bytes, *, resource=None) -> str:
     return decode_epub_markup(data, resource=resource)
 
 
+def _is_head_body_chapter(content, href, text):
+    """Whether only the body inside the XHTML head is the chapter (#2561).
+
+    Read-aloud's own decision (:func:`epub_readaloud.is_head_body_chapter`),
+    asked of the same decoded markup, so extraction and read-aloud choose the
+    same chapter text (Rule 15). Read-aloud refuses a document it cannot build
+    a tree for - an undefined entity such as ``&nbsp;`` under an external DTD,
+    which Expat's well-formedness probe accepts - or cannot segment, so there
+    is no decision to share. Extraction then keeps narrating the chapter with
+    the words test read-aloud applies: the head body is the chapter when the
+    rest of the extracted ``text`` says nothing.
+    """
+    from epub_readaloud import get_spoken_words, is_head_body_chapter
+    try:
+        root = parse_epub_xml(
+            encode_epub_markup_as_utf8(content, preserve_declaration_limit=True), href)
+        return is_head_body_chapter(root)
+    except (ET.ParseError, EpubXmlEncodingError, RecursionError):
+        return not get_spoken_words(text)
+
+
+def _get_new_xml_stats():
+    return {'hidden_elements': 0, 'first_hidden_location': None, 'hidden_anchors': set(),
+            'head_body_start': None, 'head_text_line': None, 'head_body_only': False}
+
+
 def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids):
     """Extract a spine resource and retain the positions used for TOC insertions."""
     # text/html RCDATA (<title>, <textarea>) keeps literal markup as
@@ -1435,8 +1478,7 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
         text, positions = extractor.get_text_with_anchor_positions()
         return text, positions, extractor.anchor_counts
 
-    xml_stats = {'hidden_elements': 0, 'first_hidden_location': None, 'hidden_anchors': set(),
-                 'head_body_start': None}
+    xml_stats = _get_new_xml_stats()
     html_content = get_epub_xhtml_text(html_bytes, resource=href)
     # XHTML resources are XML: omit true ignored subtrees via
     # the strict XML path (a malformed XHTML resource with a
@@ -1465,7 +1507,7 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
     omit_hidden = False
     if media_type == 'application/xhtml+xml':
         has_hidden = _HIDDEN_MARKUP_HINT in html_content
-        has_head = _HEAD_MARKUP_HINT in html_content
+        has_head = bool(_POTENTIAL_HEAD_OPEN_RE.search(html_content))
         xml_semantics = (has_hidden or has_head) and html_hidden_handling_applies(
             media_type, xml_well_formed=is_well_formed_xml(html_content))
         apply_head = has_head and xml_semantics
@@ -1479,15 +1521,16 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
         html_content = cut_content
     text, positions, anchor_counts = extract(html_content)
     head_body_start = xml_stats.pop('head_body_start')
-    if head_body_start is not None:
-        # Read-aloud's fallback (epub_readaloud.get_xhtml_segments): when
-        # nothing outside the head speaks and the first visible body sits
-        # inside a head, that body alone is the chapter. Same words test.
-        from epub_readaloud import get_spoken_words
-        if not get_spoken_words(text):
-            text, positions, anchor_counts = extract(_omit_xml_ignored_subtrees(
-                source, anchor_ids=anchor_ids, omit_hidden=omit_hidden, omit_head=True,
-                keep_subtree_at=head_body_start))
+    if head_body_start is not None and _is_head_body_chapter(source, href, text):
+        # Read-aloud's fallback (epub_readaloud.get_xhtml_segments): that body
+        # alone is the chapter. The second walk covers the whole document, so
+        # its hidden-content and dropped-text report replaces the first.
+        xml_stats = _get_new_xml_stats()
+        text, positions, anchor_counts = extract(_omit_xml_ignored_subtrees(
+            source, anchor_ids=anchor_ids, stats=xml_stats, omit_hidden=omit_hidden,
+            omit_head=True, keep_subtree_at=head_body_start))
+        del xml_stats['head_body_start']
+        xml_stats['head_body_only'] = True
     return text, positions, anchor_counts, xml_stats
 
 
@@ -1767,6 +1810,13 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                                      reason='html_hidden_attribute',
                                      omitted_elements=hidden_count,
                                      first_location=first_hidden_location)
+                if xml_stats['head_text_line'] is not None:
+                    # Text the XHTML head rule dropped (#2561); read-aloud
+                    # never maps it either.
+                    report.apply_row('omitted_content', resource=href, spine_index=spine_index,
+                                     reason='xhtml_head_not_spoken',
+                                     head_body_only=xml_stats['head_body_only'],
+                                     first_location=f"line {xml_stats['head_text_line']}")
                 resolved = list(anchor_positions.values())
                 report.apply_row('resource_policy', resource=href,
                                  reason='all_extracted_text_kept_including_before_first_target',
