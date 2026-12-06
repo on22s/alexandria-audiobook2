@@ -3,6 +3,10 @@ EbookLib==0.20
 beautifulsoup4==4.15.0
 # Property-based tests (app/tests/test_property_*.py). Not a runtime dependency.
 hypothesis==6.168.5
+# Generator for app/tests/fixtures/faker_names.json (tools/generate_faker_names.py).
+# Tests read the committed fixture and never import it; the generator refuses
+# any other version, because seeded output can change between releases.
+Faker==40.54.0
 uv==0.11.14
 httpx==0.28.1
 pyflakes==4.0.3
