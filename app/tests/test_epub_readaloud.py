@@ -1182,6 +1182,36 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
                 if label != 'nul':
                     self.assertNotIn('U+0000', str(caught.exception))
 
+    def test_a_decoding_refusal_names_an_auxiliary_page_in_the_export(self):
+        # #2471: the export re-raises the shared decode's refusal for every
+        # retained XHTML page, not only the nav. A UTF-32 or truncated UTF-16
+        # auxiliary page is named for its source bytes, never for the U+0000
+        # of a re-encoded copy.
+        base = _with_retained_pages(_make_source_epub(), 'utf-8')
+        with zipfile.ZipFile(io.BytesIO(base)) as archive:
+            page = archive.read('OEBPS/aux.xhtml').decode('utf-8')
+        body = page.split('?>', 1)[1]
+        rows = (
+            ('utf32', body.encode('utf-32'), r'is UTF-32 encoded'),
+            ('truncated-utf16le-bom-odd-byte',
+             codecs.BOM_UTF16_LE + body.encode('utf-16-le') + b'\x00',
+             r'is truncated UTF-16'),
+            ('truncated-utf16be-bom-lone-high-surrogate',
+             codecs.BOM_UTF16_BE + body.encode('utf-16-be') + b'\xd8\x3d',
+             r'is truncated UTF-16'),
+        )
+        for label, payload, kind in rows:
+            with self.subTest(case=label):
+                raw = _put_member(base, 'OEBPS/aux.xhtml', payload)
+                with self.assertRaisesRegex(
+                        alignment.EpubMarkupRefusal,
+                        kind + r".*'OEBPS/aux\.xhtml'") as caught:
+                    build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                        audio_filename='audiobook.mp3',
+                        script_entries=_script_entries())
+                self.assertNotIn('U+0000', str(caught.exception))
+
     def test_only_the_strict_decode_names_a_bom_first_truncated_utf16_member(self):
         # #2471 LOW: the retained export decodes strictly, so a BOM-first
         # UTF-16 member whose final code unit is incomplete is named for that,

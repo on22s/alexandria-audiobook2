@@ -6579,6 +6579,7 @@
     , "tests.test_epub_readaloud.UnknownDeclaredEncodingReaderTests.test_unreadable_retained_container_declarations_are_malformed"
     , "tests.test_epub_readaloud.UnknownDeclaredEncodingReaderTests.test_unreadable_spine_document_declarations_are_malformed"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_bomless_utf16_chapter_exports_like_origin_main"
+    , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_decoding_refusal_names_an_auxiliary_page_in_the_export"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_decoding_refusal_names_the_navigation_member_in_the_export"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_large_bom_first_utf16_svg_spine_item_exports"
     , "tests.test_epub_readaloud.Utf32MarkupRefusalReaderTests.test_a_legal_utf16_navigation_document_exports_like_its_utf8_twin"
