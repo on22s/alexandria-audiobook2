@@ -965,7 +965,7 @@ def _run_nickname_case(fixture, repetition, client, model_name, context_length, 
     recall = correct / len(expected) if expected else 1.0
     evidence_by_label = {get_case_folded(str(key).strip()): value
                          for key, value in evidence.items()}
-    evidence_coverage = (sum(bool(evidence_by_label.get(get_case_folded(str(key).strip())))
+    evidence_coverage = (sum(bool(evidence_by_label.get(get_case_folded(key)))
                              for key in expected) / len(expected) if expected else 1.0)
     quality = {"passed": precision == 1.0 and recall == 1.0
                and evidence_coverage == 1.0,

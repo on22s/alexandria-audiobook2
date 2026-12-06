@@ -671,6 +671,8 @@ class NicknameBenchmarkFoldingTests(unittest.TestCase):
             ("AYŞE", "Ayşe", "Ayşe Hanım", 1.0),
             ("KILIÇ", "Kılıç", "Kılıç Bey", 1.0),
             ("KILIÇ", "Kalıç", "Kılıç Bey", 0.0),
+            # Expected keys are compared as written, as on main: only evidence keys are stripped.
+            ("KILIÇ ", "Kılıç", "Kılıç Bey", 0.0),
         ):
             with self.subTest(expected_key=expected_key, evidence_key=evidence_key):
                 fixture = {

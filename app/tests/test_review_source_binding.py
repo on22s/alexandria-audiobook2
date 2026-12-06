@@ -1083,7 +1083,7 @@ class ReviewNewSpeakerSplitTests(unittest.TestCase):
                           'speaker_age_group': 'young_adult'}, output[1])
 
     def test_case_only_relabel_and_donor_lookup_fold_dotless_i(self):
-        for orig, new in (('Ayşe', 'AYŞE'), ('Kılıç', 'KILIÇ')):
+        for orig, new in (('Ayşe', 'AYŞE'), ('Kılıç', 'KILIÇ'), ('AYŞE', 'Ayşe'), ('KILIÇ', 'Kılıç')):
             with self.subTest(mode='same_speaker', orig=orig, new=new):
                 original = {'speaker': orig, 'text': 'Merhaba.',
                             'speaker_gender': 'female', 'speaker_age_group': 'adult'}

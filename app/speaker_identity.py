@@ -412,7 +412,7 @@ def stabilize_speaker_identities(entries, established_speakers=None):
     # text says "Rudeus" 123 times and "R udeus" never. Without that corroboration
     # nothing is joined: "J SMITH" is a person, not a typo, and guessing would
     # invent a character.
-    prose = _fold_case(remove_silent_word_characters(" ".join(
+    prose = get_case_folded(remove_silent_word_characters(" ".join(
         str(e.get("text") or "") for e in repaired
         if isinstance(e, dict))))
     for entry in repaired:
@@ -424,7 +424,7 @@ def stabilize_speaker_identities(entries, established_speakers=None):
         joined = remove_silent_word_characters(name.replace(" ", ""))
         # `joined` is ASCII by the regex above, so folding it is a no-op kept
         # for symmetry with the folded `prose`.
-        if re.search(r"(?<!\w)" + re.escape(_fold_case(joined)) + r"(?!\w)", prose):
+        if re.search(r"(?<!\w)" + re.escape(get_case_folded(joined)) + r"(?!\w)", prose):
             entry["speaker"] = joined
             changes.append({"type": "speaker_split_repair",
                             "before": name, "after": joined})
@@ -607,15 +607,15 @@ def is_abugida_character(char):
 def get_case_folded(text):
     """Casefold, with the Turkish/Azerbaijani dotless `ı` folded onto `i` (#2665).
 
-    `casefold` turns `I` into `i` and `İ` into `i` plus a dot that the key drops,
-    but leaves `ı` alone, so `Kılıç` and its upper case `KILIÇ` folded apart.
-    Shared by speaker-name comparisons across the app so names differing only
-    by `ı`/`i` match everywhere they share an identity key.
+    `casefold` turns `I` into `i` but leaves `ı` alone, so `Kılıç` and its upper
+    case `KILIÇ` folded apart. Shared by speaker-name comparisons across the app,
+    so names that differ only by case or by `ı`/`i` compare equal everywhere.
+
+    Dotted `İ` casefolds to `i` plus U+0307. This function keeps that dot; only
+    the identity key drops it. So `İbrahim` and `Ibrahim` share an identity key
+    but not a fold, and the comparisons that use this fold keep them apart.
     """
     return text.casefold().replace("\u0131", "i")
-
-
-_fold_case = get_case_folded
 
 
 _OPTIONAL_ACCENT_SCRIPTS = ("LATIN ", "GREEK ", "CYRILLIC ")
@@ -637,7 +637,7 @@ def _fold_optional_accent(char):
 
 
 def _identity_key_impl(value, *, fold_optional_accents):
-    normalized = _fold_case(unicodedata.normalize("NFC", str(value or "")))
+    normalized = get_case_folded(unicodedata.normalize("NFC", str(value or "")))
     key = []
     marks = []
     for char in normalized:
@@ -896,9 +896,9 @@ def _uncertain_candidates(speaker, canonicals, identity_keys=None):
 def _is_extended_person_name(first, second):
     relation_words = {"mother", "father", "sister", "brother", "daughter", "son"}
     first_words = re.findall(r"[\w]+",
-                             _fold_case(remove_silent_word_characters(first)), re.UNICODE)
+                             get_case_folded(remove_silent_word_characters(first)), re.UNICODE)
     second_words = re.findall(r"[\w]+",
-                              _fold_case(remove_silent_word_characters(second)), re.UNICODE)
+                              get_case_folded(remove_silent_word_characters(second)), re.UNICODE)
     shorter, longer = sorted((first_words, second_words), key=len)
     return (len(shorter) == 1 and len(longer) == 2 and shorter[0] == longer[0]
             and not any(word.isdigit() or word in relation_words for word in longer))
@@ -932,9 +932,9 @@ def is_speaker_merge_allowed(variant, canonical):
         return False
     if is_group_speaker_label(variant) or is_group_speaker_label(canonical):
         first = get_normalized_speaker_label(
-            _fold_case(unicodedata.normalize("NFC", variant)))
+            get_case_folded(unicodedata.normalize("NFC", variant)))
         second = get_normalized_speaker_label(
-            _fold_case(unicodedata.normalize("NFC", canonical)))
+            get_case_folded(unicodedata.normalize("NFC", canonical)))
         return first == second
     return True
 

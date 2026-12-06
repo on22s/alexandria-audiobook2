@@ -17,7 +17,7 @@ from speaker_identity import (build_speaker_consistency_report,
                               is_speaker_merge_allowed, resolve_speaker_label,
                               stabilize_speaker_identities,
                               _CANDRABINDU_ANUSVARA, _IDENTITY_MARK_SCRIPTS,
-                              _fold_case, _get_alias_roots, _identity_key,
+                              _get_alias_roots, _identity_key,
                               get_case_folded,
                               _main_identity_key,
                               _is_extended_person_name, _is_identity_mark,
@@ -2183,7 +2183,6 @@ class DotlessIIdentityTests(unittest.TestCase):
                 self.assertEqual(key, _identity_key(name))
 
     def test_only_dotless_i_folds_differently_from_casefold(self):
-        self.assertIs(get_case_folded, _fold_case)
         changed = [hex(code) for code in range(0x110000)
                    if get_case_folded(chr(code)) != chr(code).casefold()]
         self.assertEqual(["0x131"], changed)
