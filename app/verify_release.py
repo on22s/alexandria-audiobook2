@@ -44,7 +44,8 @@ def stop_process_group(process, interrupt=False, timeout=5):
         process.wait(timeout=timeout)
 
 
-def run_command(label, command, cwd, reject_unittest_skips=False, capture_output=True, timeout=None):
+def run_command(label, command, cwd, reject_unittest_skips=False, capture_output=True, timeout=None,
+                unittest_shard=None):
     if timeout is not None and (not isinstance(timeout, (int, float)) or isinstance(timeout, bool)
                                 or not math.isfinite(timeout) or timeout <= 0):
         raise ValueError(f"{label} timeout must be finite and positive")
@@ -138,8 +139,8 @@ def run_command(label, command, cwd, reject_unittest_skips=False, capture_output
         if reject_unittest_skips:
             if summary_stream is not None:
                 summary_stream.seek(0)
-                return validate_unittest_output(summary_stream)
-            return validate_unittest_output(combined)
+                return validate_unittest_output(summary_stream, shard=unittest_shard)
+            return validate_unittest_output(combined, shard=unittest_shard)
         return combined
 
 
@@ -152,7 +153,7 @@ def run_report_command(*args, **kwargs):
 
 
 def run_unit_test_report(label, command, app_dir, *, workers=None, report_dir=None,
-                         timeout=None, serial_on_low_disk=False):
+                         timeout=None, serial_on_low_disk=False, shard=None):
     """Record executed identities alongside the independently checked count.
 
     module_duration_seconds sums elapsed startTest/stopTest intervals per module,
@@ -167,7 +168,7 @@ def run_unit_test_report(label, command, app_dir, *, workers=None, report_dir=No
         from local_unit_shards import run_local_unit_tests
         result = run_local_unit_tests(Path(app_dir).parent, workers=workers, report_dir=report_dir,
                                       timeout=timeout, serial_on_low_disk=serial_on_low_disk,
-                                      minimum_tests=MINIMUM_UNIT_TESTS)
+                                      minimum_tests=get_unit_test_floor())
         if result['status'] != 'passed':
             error = RuntimeError(f"Local unit discovery failed: Ran {result['tests_ran']}; "
                                  f"failures={result['failures']}, errors={result['errors']}, "
@@ -180,6 +181,8 @@ def run_unit_test_report(label, command, app_dir, *, workers=None, report_dir=No
         report_kwargs = {"reject_unittest_skips": True}
         if timeout is not None:
             report_kwargs["timeout"] = timeout
+        if shard is not None:
+            report_kwargs["unittest_shard"] = shard
         count = run_report_command(label, command + ["--test-report", str(receipt)],
                                    app_dir, **report_kwargs)
         payload = json.loads(receipt.read_text(encoding="utf-8"))
@@ -276,7 +279,20 @@ def validate_api_summary(summary, full):
 MINIMUM_UNIT_TESTS = 500
 
 
-def validate_unittest_output(output):
+def get_unit_test_floor(shard_count=1):
+    """Return the fewest tests one discovery run may report: ceil(500 / N) for one of N shards.
+
+    One shard holds about 1/N of the suite, so a fixed 500 refused a small
+    shard whose tests all passed (#2667). Unsharded (N = 1) keeps exactly 500.
+    The local isolated runner applies this to its aggregate total, so it uses N = 1.
+    """
+    if type(shard_count) is not int or shard_count < 1:
+        raise ValueError("Unit shard count must be a positive integer")
+    return -(-MINIMUM_UNIT_TESTS // shard_count)
+
+
+def validate_unittest_output(output, shard=None):
+    """Return the final unittest count; `shard` is the (index, count) this run covered."""
     lines = io.StringIO(output) if isinstance(output, str) else output
     skipped = ran = None
     successful = False
@@ -298,10 +314,12 @@ def validate_unittest_output(output):
         raise ValueError(f"Unit tests reported {skipped.group(1)} skipped test(s)")
     if not ran or not successful:
         raise ValueError("Unit tests did not print a successful summary")
-    if int(ran.group(1)) < MINIMUM_UNIT_TESTS:
+    floor = get_unit_test_floor(shard[1] if shard is not None else 1)
+    if int(ran.group(1)) < floor:
+        where = f" in shard {shard[0]}/{shard[1]}" if shard is not None else ""
         raise ValueError(
-            f"Unit discovery ran only {ran.group(1)} tests, under the "
-            f"{MINIMUM_UNIT_TESTS} floor - the suite is not being found. "
+            f"Unit discovery ran only {ran.group(1)} tests{where}, under the "
+            f"{floor} floor - the suite is not being found. "
             "Check that app/tests/__init__.py still exists.")
     return int(ran.group(1))
 
@@ -414,7 +432,7 @@ def main(argv=None):
         unit_options = dict(workers=workers, report_dir=args.unit_report_dir,
                             timeout=args.unit_shard_timeout, serial_on_low_disk=args.serial_on_low_disk)
     elif shard is not None:
-        unit_options = dict(timeout=CI_UNIT_SHARD_TIMEOUT_SECONDS)
+        unit_options = dict(timeout=CI_UNIT_SHARD_TIMEOUT_SECONDS, shard=shard)
     runs_other_gates = shard is None or shard[0] == 1
     app_dir = Path(__file__).resolve().parent
     repo_dir = app_dir.parent
