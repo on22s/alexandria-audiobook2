@@ -10935,8 +10935,10 @@
     , "tests.test_nickname_batch.NicknameBatchTests.test_unicode_names_have_complete_evidence_tokens"
   ]
   , "test_nickname_regressions": [
-    "tests.test_nickname_regressions.AbugidaNameWordTests.test_a_name_never_ends_before_a_vowel_sign"
+    "tests.test_nickname_regressions.AbugidaNameWordTests.test_a_joiner_outside_an_abugida_still_separates_words"
+    , "tests.test_nickname_regressions.AbugidaNameWordTests.test_a_name_never_ends_before_a_vowel_sign"
     , "tests.test_nickname_regressions.AbugidaNameWordTests.test_a_word_never_starts_after_a_vowel_sign"
+    , "tests.test_nickname_regressions.AbugidaNameWordTests.test_an_abugida_name_matches_with_and_without_a_joiner"
     , "tests.test_nickname_regressions.AbugidaNameWordTests.test_each_fixture_abugida_keeps_vowel_signs_inside_the_name"
     , "tests.test_nickname_regressions.AbugidaNameWordTests.test_other_scripts_tokenise_as_before"
     , "tests.test_nickname_regressions.AbugidaNameWordTests.test_the_issue_example_is_no_longer_cooccurrence"

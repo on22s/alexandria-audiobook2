@@ -664,11 +664,34 @@ class AbugidaNameWordTests(unittest.TestCase):
                 self.assertEqual([line], self.cooccur((w["ra"], w["sa"]), line))
 
     def test_zwj_and_zwnj_stay_inside_an_abugida_name(self):
-        for name in ("क्\u200dष", "क्\u200cष"):
+        # A joiner only picks a glyph form, so the word is the same without it.
+        for name in ("क्\u200dष", "क्\u200cष", "क्\u200d\u200dष"):
             with self.subTest(name=repr(name)):
-                self.assertEqual([name], find_nicknames._name_tokens(name))
+                self.assertEqual(["क्ष"], find_nicknames._name_tokens(name))
         line = "क्ष क्\u200dषमा मिले।"
         self.assertEqual([], self.cooccur(("क्\u200dष", "मि"), line))
+
+    def test_an_abugida_name_matches_with_and_without_a_joiner(self):
+        # Devanagari kssa and Sinhala sri, typed with ZWJ or ZWNJ after the
+        # virama and without it: the identity key drops both joiners, so the
+        # nickname search must find either spelling of the name.
+        for joined, plain, other in (("क्{}ष", "क्ष", "मिले"), ("ශ්{}රී", "ශ්රී", "සමන්")):
+            for joiner in ("\u200d", "\u200c"):
+                name = joined.format(joiner)
+                with self.subTest(name=repr(name)):
+                    line = f"{plain} {other}."
+                    self.assertEqual([line], self.cooccur((name, other), line))
+                    line = f"{name} {other}."
+                    self.assertEqual([line], self.cooccur((plain, other), line))
+                    self.assertEqual([], self.cooccur((name, other), f"{plain}{other}."))
+
+    def test_a_joiner_outside_an_abugida_still_separates_words(self):
+        # Persian ZWNJ and a ZWJ after a Latin letter split words exactly as before.
+        self.assertEqual(["ann", "marie"], find_nicknames._name_tokens("Ann\u200dMarie"))
+        line = "می\u200cروم با سارا."
+        self.assertEqual([line], self.cooccur(("روم", "سارا"), line))
+        line = "Ann\u200dMarie met Zoe."
+        self.assertEqual([line], self.cooccur(("Marie", "Zoe"), line))
 
     def test_other_scripts_tokenise_as_before(self):
         # Marks of other scripts, ZWNJ in Persian, decomposed Latin accents and

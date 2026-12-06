@@ -80,31 +80,48 @@ def _entry_text(e):
     return (e.get("text") or "").strip()
 
 
+def _fold_name_words(text):
+    """Lower-case `text` for name matching, without the characters that change no word.
+
+    Besides soft hyphens and word joiners, a ZWJ or ZWNJ after an abugida
+    character goes: there it only picks a glyph form, so `क्‍ष` and `क्ष` are one
+    name, as they are one identity key. Elsewhere it stays, so a Persian ZWNJ
+    still separates words here exactly as before.
+    """
+    text = remove_silent_word_characters(text).lower()
+    if ZERO_WIDTH_JOINER not in text and ZERO_WIDTH_NON_JOINER not in text:
+        return text
+    kept = []
+    for char in text:
+        if (char in (ZERO_WIDTH_JOINER, ZERO_WIDTH_NON_JOINER)
+                and kept and is_abugida_character(kept[-1])):
+            continue
+        kept.append(char)
+    return "".join(kept)
+
+
 def _mask_abugida_marks(text):
-    """`text` with each abugida mark, and a ZWJ/ZWNJ after an abugida character, as `a`.
+    """`text` with each abugida mark as `a`.
 
     `\\w` does not match combining marks, so a Devanagari, Bengali, Thai, ...
     name was cut at every vowel sign and virama and its fragments matched inside
     other words (#2666). Masking keeps those marks inside their word for the
     token and word-boundary tests; the result has the same length, so its spans
-    index `text`. Other scripts' marks, ZWNJ in Persian among them, are unchanged.
+    index `text`. Other scripts' marks are unchanged.
     """
-    masked, previous = [], ""
+    masked = []
     for char in text:
-        if ((unicodedata.category(char) in ("Mn", "Mc") and is_abugida_character(char))
-                or (char in (ZERO_WIDTH_JOINER, ZERO_WIDTH_NON_JOINER)
-                    and is_abugida_character(previous))):
+        if unicodedata.category(char) in ("Mn", "Mc") and is_abugida_character(char):
             masked.append("a")
         else:
             masked.append(char)
-        previous = char
     return "".join(masked)
 
 
 def _name_tokens(name):
     """Lowercased word tokens of a name, ignoring parenthetical qualifiers and short stopwords."""
     base = re.sub(r"\(.*?\)", " ", name)  # drop "(INTERNAL)" etc.
-    low = remove_silent_word_characters(base).lower()
+    low = _fold_name_words(base)
     toks = [low[m.start():m.end()] for m in re.finditer(
         r"[^\W\d_]+(?:'[^\W\d_]*)*", _mask_abugida_marks(low))]
     return [t for t in toks if (len(t) >= 3 or not t.isascii())
@@ -152,7 +169,7 @@ def collect_context(entries, max_per_speaker=6, max_cooccur=300):
         txt = _entry_text(e)
         if not txt or len(txt) > 600:
             continue
-        low = remove_silent_word_characters(txt).lower()
+        low = _fold_name_words(txt)
         masked = _mask_abugida_marks(low)
         hits = set()
         for start in word_starts.finditer(masked):
