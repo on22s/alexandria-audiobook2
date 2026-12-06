@@ -3746,11 +3746,12 @@
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_ambiguous_no_and_etc_end_a_sentence_before_a_confident_start"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_ambiguous_starts_keep_names_numbers_decimals_and_acronyms_together"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_boundary_scan_is_bounded_per_piece_not_the_whole_suffix"
+    , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_bounded_word_cut_can_still_land_at_the_company_and_junction"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_chunk_budget_at_terminal_abbreviation_uses_the_sentence_cut"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_closed_company_label_and_terminal_question_at_the_default_tts_budget"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_commas_semicolons_and_colons_are_not_boundaries"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_company_suffix_after_an_opening_mark_is_not_promoted"
-    , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_company_suffix_before_and_is_never_a_tts_cut"
+    , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_company_suffix_before_and_is_never_a_sentence_cut"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_company_suffix_before_and_keeps_the_company_name_together"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_cut_includes_the_separator_after_the_current_sentence"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_explicit_stop_after_company_abbreviation_at_the_default_tts_budget"
@@ -12743,7 +12744,7 @@
   ]
   , "test_property_faker_names": [
     "tests.test_property_faker_names.CompanyJunctionTests.test_a_company_suffix_before_a_sentence_starter_ends_the_sentence"
-    , "tests.test_property_faker_names.CompanyJunctionTests.test_a_company_suffix_before_and_is_never_a_tts_cut"
+    , "tests.test_property_faker_names.CompanyJunctionTests.test_a_company_suffix_before_and_is_never_a_sentence_cut"
     , "tests.test_property_faker_names.FixtureTests.test_each_pool_is_written_in_its_script"
     , "tests.test_property_faker_names.FixtureTests.test_nickname_groups_cover_every_script"
     , "tests.test_property_faker_names.FixtureTests.test_no_two_names_share_an_identity_key"
