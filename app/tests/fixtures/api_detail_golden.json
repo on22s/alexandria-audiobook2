@@ -784,6 +784,7 @@
     "f'Recover pending LoRA checkpoint swaps before Voice Lab starts: {adapters}'",
     "f'Saved publication provenance requires review: {error}'",
     "f'Signal failed: {e}'",
+    "f'These cast members are now one speaker: {members}. Delete the ones you do not want from the cast, then try again.'",
     "f'Unknown built-in adapter: {adapter_id}'",
     "f'Unknown or unavailable LoRA adapter: {adapter_id}'",
     "f'Voice profiler is not ready: {detail}'",

@@ -1253,6 +1253,26 @@ class PersonaReferenceGenerationOwnershipTests(unittest.TestCase):
             for config in configs:
                 self.assertEqual(source.read_bytes(), (root / config["ALICE"]["ref_audio"]).read_bytes())
 
+    def test_persona_name_matching_and_alias_dedup_fold_dotless_i(self):
+        import generate_personas as personas
+
+        for lower_name, upper_name in (("Ayşe", "AYŞE"), ("Kılıç", "KILIÇ")):
+            with self.subTest(pair=(lower_name, upper_name)):
+                self.assertEqual(
+                    personas.normalize_speaker_name(lower_name),
+                    personas.normalize_speaker_name(upper_name),
+                )
+                self.assertEqual(lower_name, personas._resolve_to_canonical(upper_name, [lower_name]))
+                self.assertEqual(lower_name, personas.get_exact_alias_match(upper_name, [lower_name]))
+                self.assertTrue(personas.honorifics_are_distinguishing(
+                    [f"Mr. {lower_name}", f"Mrs. {upper_name}"]))
+                with tempfile.TemporaryDirectory() as tmp:
+                    personas._append_character_ref(tmp, lower_name, 1, {"aliases": [lower_name]})
+                    ref = personas._append_character_ref(tmp, lower_name, 2, {"aliases": [upper_name]})
+                    self.assertEqual([lower_name], ref["aliases"])
+        self.assertIsNone(personas._resolve_to_canonical("KALIÇ", ["Kılıç"]))
+        self.assertIsNone(personas.get_exact_alias_match("KALIÇ", ["Kılıç"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -76,3 +76,20 @@ class SpeakerRepairTransactionTests(unittest.TestCase):
             self.assertEqual(200, response.status_code, response.text)
             self.assertEqual([{**ROWS[0], "speaker": "NARRATOR"}, ROWS[1]], json.loads(script.read_bytes()))
             self.assertEqual(original, (root / response.json()["backup"]).read_bytes())
+
+    def test_build_speaker_review_folds_dotless_i_for_third_person_lead(self):
+        import speaker_repair
+
+        for speaker, text, expected_speaker, expected_reason in (
+            ("AYŞE", "Ayşe paused before she said hello.", "NARRATOR",
+             "entry_starts_with_current_speaker_in_third_person"),
+            ("KILIÇ", "Kılıç paused before he said hello.", "NARRATOR",
+             "entry_starts_with_current_speaker_in_third_person"),
+            ("KALIÇ", "Kılıç paused before he said hello.", None,
+             "possible_narration_in_character_entry"),
+        ):
+            with self.subTest(speaker=speaker):
+                candidates = speaker_repair.build_speaker_review([{"speaker": speaker, "text": text}])
+                self.assertEqual(1, len(candidates))
+                self.assertEqual(expected_speaker, candidates[0]["suggested_speaker"])
+                self.assertEqual(expected_reason, candidates[0]["reason"])

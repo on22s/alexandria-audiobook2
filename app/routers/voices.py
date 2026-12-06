@@ -54,6 +54,7 @@ from core import (
     get_cast_adapter_usage,
     get_cast_member_key,
     get_cast_storage_pool,
+    get_stored_member_key,
     get_trait_assignment_metadata,
     process_state,
     project_manager,
@@ -3306,6 +3307,11 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
             member_key = get_cast_member_key(speaker, book_id)
         except ValueError:
             member_key = None
+        if member_key and cast_name:
+            for pool in (lib["casts"][cast_name].get("members", {}), lib.get("shared", {})):
+                if get_stored_member_key(pool, member_key) in pool:
+                    member_key = get_stored_member_key(pool, member_key)
+                    break
         characters[speaker] = {
             "profile": profile,
             "voice_matching_profile": get_voice_matching_profile(profile, cfg),
@@ -3331,9 +3337,9 @@ def _suggest_voices_impl(request: SuggestVoicesRequest):
                 continue
             adapter_id = identities.get(os.path.normcase(adapter_id), adapter_id)
             try:
-                key = get_cast_member_key(name, book_id)
-            except ValueError:
-                continue
+                key = get_stored_member_key(cast_members, get_cast_member_key(name, book_id))
+            except (ValueError, HTTPException):
+                continue  # no key, or several members already are this speaker
             if key in cast_members:
                 continue
             item = usage.setdefault(adapter_id, {"character_count": 0, "total_lines": 0, "characters": []})
@@ -3661,6 +3667,7 @@ def _apply_voice_suggestions(suggestions: Dict[str, dict], cast_name: Optional[s
                         except ValueError as e:
                             raise HTTPException(status_code=400, detail=str(e))
                         members = get_cast_storage_pool(lib, cast_name, character)
+                        key = get_stored_member_key(members, key)
                         casting = {
                             "priority": suggestion.get("priority"),
                             "suggestion_reason": (suggestion.get("reason") or "")[:240],

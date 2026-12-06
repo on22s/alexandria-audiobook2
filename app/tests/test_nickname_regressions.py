@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import unicodedata
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -581,6 +582,168 @@ class NicknameAliasGraphSafetyTests(unittest.TestCase):
             self.assertEqual(human_bytes,path.read_bytes())
             self.assertEqual({},existing)
             assert_file_lock_released(str(path))
+
+
+def _abugida_words(script):
+    """Synthetic words built from one script's letters and vowel signs (#2666)."""
+    if script == "SINHALA":
+        letter = {"RA": "RAYANNA", "MA": "MAYANNA", "SA": "DANTAJA SAYANNA",
+                  "TA": "ALPAPRAANA TAYANNA", "PA": "ALPAPRAANA PAYANNA",
+                  "NA": "DANTAJA NAYANNA", "LA": "DANTAJA LAYANNA"}
+        sign = {"AA": "AELA-PILLA", "II": "DIGA IS-PILLA", "U": "KETTI PAA-PILLA",
+                "I": "KETTI IS-PILLA"}
+        get = lambda kind, key: unicodedata.lookup(
+            f"SINHALA {'LETTER' if kind == 'L' else 'VOWEL SIGN'} "
+            f"{letter[key] if kind == 'L' else sign[key]}")
+    elif script == "THAI":
+        letter = {"RA": "RO RUA", "MA": "MO MA", "SA": "SO SUA", "TA": "TO TAO",
+                  "PA": "PO PLA", "NA": "NO NU", "LA": "LO LING"}
+        sign = {"AA": "SARA I", "II": "SARA II", "U": "SARA U", "I": "SARA UE"}
+        get = lambda kind, key: unicodedata.lookup(
+            f"THAI CHARACTER {letter[key] if kind == 'L' else sign[key]}")
+    else:
+        get = lambda kind, key: unicodedata.lookup(
+            f"{script} {'LETTER' if kind == 'L' else 'VOWEL SIGN'} {key}")
+    word = lambda *parts: "".join(get(part[0], part[1:]) for part in parts)
+    return {
+        # speakers: RA-AA-MA and SA-II-TA-AA (like राम and सीता)
+        "a": word("LRA", "VAA", "LMA"), "b": word("LSA", "VII", "LTA", "VAA"),
+        # other words that start with the speakers' first letters, then a sign
+        "c": word("LRA", "VU", "LPA", "VAA"), "d": word("LSA", "VU", "LNA", "VI", "LLA"),
+        # a word whose tail after a sign is a whole other word
+        "pa": word("LPA", "VAA"), "nil": word("LNA", "VI", "LLA"),
+        "ra": word("LRA"), "sa": word("LSA"),
+    }
+
+
+ABUGIDA_SCRIPTS = ("DEVANAGARI", "BENGALI", "GUJARATI", "ORIYA", "TAMIL", "SINHALA", "THAI")
+
+
+class AbugidaNameWordTests(unittest.TestCase):
+    """#2666: a name in an abugida matches only whole words, signs included."""
+
+    @staticmethod
+    def cooccur(speakers, line):
+        entries = [{"speaker": speaker, "text": "Hello."} for speaker in speakers]
+        entries.append({"speaker": "NARRATOR", "text": line})
+        return find_nicknames.collect_context(entries)[2]
+
+    def test_the_issue_example_is_no_longer_cooccurrence(self):
+        self.assertEqual(["राम"], find_nicknames._name_tokens("राम"))
+        self.assertEqual(["सीता"], find_nicknames._name_tokens("सीता"))
+        self.assertEqual([], self.cooccur(("राम", "सीता"), "रूपा और सुनील बाज़ार गए।"))
+        self.assertEqual(["राम और सीता बाज़ार गए।"],
+                         self.cooccur(("राम", "सीता"), "राम और सीता बाज़ार गए।"))
+
+    def test_each_fixture_abugida_keeps_vowel_signs_inside_the_name(self):
+        for script in ABUGIDA_SCRIPTS:
+            w = _abugida_words(script)
+            with self.subTest(script=script):
+                self.assertEqual([w["a"]], find_nicknames._name_tokens(w["a"]))
+                self.assertEqual([w["b"]], find_nicknames._name_tokens(w["b"]))
+                self.assertEqual([], self.cooccur((w["a"], w["b"]), f"{w['c']} {w['d']}."))
+                both = f"{w['a']} {w['b']}."
+                self.assertEqual([both], self.cooccur((w["a"], w["b"]), both))
+                self.assertEqual([], self.cooccur((w["a"], w["b"]), f"{w['a']} {w['a']}."))
+
+    def test_a_word_never_starts_after_a_vowel_sign(self):
+        # `pa` and `nil` are whole speakers, but here they are only the tails of
+        # longer words after a vowel sign.
+        for script in ABUGIDA_SCRIPTS:
+            w = _abugida_words(script)
+            with self.subTest(script=script):
+                self.assertEqual([], self.cooccur((w["pa"], w["nil"]), f"{w['c']} {w['d']}."))
+
+    def test_a_name_never_ends_before_a_vowel_sign(self):
+        # One-letter speakers match their letter only when no sign follows it.
+        for script in ABUGIDA_SCRIPTS:
+            w = _abugida_words(script)
+            with self.subTest(script=script):
+                self.assertEqual([], self.cooccur((w["ra"], w["sa"]), f"{w['c']} {w['d']}."))
+                line = f"{w['ra']} {w['sa']}."
+                self.assertEqual([line], self.cooccur((w["ra"], w["sa"]), line))
+
+    def test_zwj_and_zwnj_stay_inside_an_abugida_name(self):
+        # A joiner only picks a glyph form, so the word is the same without it.
+        for name in ("क्\u200dष", "क्\u200cष", "क्\u200d\u200dष"):
+            with self.subTest(name=repr(name)):
+                self.assertEqual(["क्ष"], find_nicknames._name_tokens(name))
+        line = "क्ष क्\u200dषमा मिले।"
+        self.assertEqual([], self.cooccur(("क्\u200dष", "मि"), line))
+
+    def test_an_abugida_name_matches_with_and_without_a_joiner(self):
+        # Devanagari kssa and Sinhala sri, typed with ZWJ or ZWNJ after the
+        # virama and without it: the identity key drops both joiners, so the
+        # nickname search must find either spelling of the name.
+        for joined, plain, other in (("क्{}ष", "क्ष", "मिले"), ("ශ්{}රී", "ශ්රී", "සමන්")):
+            for joiner in ("\u200d", "\u200c"):
+                name = joined.format(joiner)
+                with self.subTest(name=repr(name)):
+                    line = f"{plain} {other}."
+                    self.assertEqual([line], self.cooccur((name, other), line))
+                    line = f"{name} {other}."
+                    self.assertEqual([line], self.cooccur((plain, other), line))
+                    self.assertEqual([], self.cooccur((name, other), f"{plain}{other}."))
+
+    def test_a_joiner_outside_an_abugida_still_separates_words(self):
+        # Persian ZWNJ and a ZWJ after a Latin letter split words exactly as before.
+        self.assertEqual(["ann", "marie"], find_nicknames._name_tokens("Ann\u200dMarie"))
+        line = "می\u200cروم با سارا."
+        self.assertEqual([line], self.cooccur(("روم", "سارا"), line))
+        line = "Ann\u200dMarie met Zoe."
+        self.assertEqual([line], self.cooccur(("Marie", "Zoe"), line))
+
+    def test_other_scripts_tokenise_as_before(self):
+        # Marks of other scripts, ZWNJ in Persian, decomposed Latin accents and
+        # CJK are unchanged: the masking only touches abugida characters.
+        for name, tokens in (("Jose\u0301", ["jose"]), ("Zoe\u0308 Ann", ["zoe", "ann"]),
+                             ("می\u200cروم", ["می", "روم"]), ("ИВАН\u0301", ["иван"]),
+                             ("田中 太郎", ["田中", "太郎"]), ("O'BRIEN", ["o'brien"]),
+                             ("ANN (INTERNAL)", ["ann"])):
+            with self.subTest(name=repr(name)):
+                self.assertEqual(tokens, find_nicknames._name_tokens(name))
+        self.assertEqual(["Jose\u0301 and Zoe met."],
+                         self.cooccur(("Jose\u0301", "Zoe\u0308"), "Jose\u0301 and Zoe met."))
+
+    def test_dotless_i_cooccurrence_matches_case_variants(self):
+        for pair, prose, expected in (
+            (("Ayşe", "Can"), "AYŞE ve Can geldi.", True),
+            (("AYŞE", "Can"), "Ayşe ve Can geldi.", True),
+            (("Kılıç", "Can"), "KILIÇ ve Can geldi.", True),
+            (("KILIÇ", "Can"), "Kılıç ve Can geldi.", True),
+            (("Kalıç", "Can"), "KILIÇ ve Can geldi.", False),
+        ):
+            with self.subTest(pair=pair, prose=prose):
+                self.assertEqual([prose] if expected else [], self.cooccur(pair, prose))
+
+    def test_existing_alias_snapshot_keeps_dotless_i_case_variants(self):
+        for speaker, existing_key, target in (
+            ("Ayşe", "AYŞE", "Ayşe Hanım"),
+            ("Kılıç", "KILIÇ", "Kılıç Bey"),
+        ):
+            with self.subTest(speaker=speaker, existing_key=existing_key):
+                prompts = []
+                def create(**kwargs):
+                    prompts.append(kwargs["messages"][1]["content"])
+                    return SimpleNamespace(choices=[SimpleNamespace(
+                        message=SimpleNamespace(content='{"aliases":{},"evidence":{}}'),
+                        finish_reason="stop")], usage=None)
+                client = SimpleNamespace(chat=SimpleNamespace(
+                    completions=SimpleNamespace(create=Mock(side_effect=create))))
+                entries = [
+                    {"speaker": speaker, "text": "Merhaba."},
+                    {"speaker": "Can", "text": "Selam."},
+                ]
+                with tempfile.TemporaryDirectory() as tmp, \
+                     patch.object(generate_script, "get_response_log_path",
+                                  return_value=str(Path(tmp, "response.log"))), \
+                     redirect_stdout(io.StringIO()):
+                    find_nicknames.find_nicknames(
+                        client, "model", entries,
+                        existing_aliases={existing_key: target, "Kalıç": "Kalıç Bey"})
+                self.assertEqual(1, len(prompts))
+                self.assertIn(f'"{existing_key}": "{target}"', prompts[0])
+                self.assertNotIn("Kalıç", prompts[0])
 
 
 if __name__ == "__main__":

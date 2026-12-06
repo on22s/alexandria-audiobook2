@@ -892,6 +892,30 @@ class VoicesTests(unittest.TestCase):
         self.assertEqual(core_module.get_member_labels({"name": "Holo"}), ["Holo"])
         self.assertEqual(core_module.add_known_label(["Holo"], "Man 1"), ["Holo"])
 
+    def test_voice_library_folds_dotless_i_consistently_with_speaker_identity(self):
+        for lower_name, upper_name in (("Ayşe", "AYŞE"), ("Kılıç", "KILIÇ")):
+            with self.subTest(pair=(lower_name, upper_name)):
+                self.assertEqual(1.0, voice_library_module._name_similarity(lower_name, upper_name))
+                # The stored key keeps main's lower() bytes; the speaker it names is shared.
+                self.assertEqual(
+                    core_module.get_cast_member_identity(core_module.get_cast_member_key(lower_name, None)),
+                    core_module.get_cast_member_identity(core_module.get_cast_member_key(upper_name, None)),
+                )
+                self.assertEqual([lower_name], core_module.add_known_label([lower_name], upper_name))
+                member_key = core_module.get_cast_member_key(lower_name, None)
+                lib = {"shared": {}, "casts": {"series": {"members": {
+                    member_key: {"name": lower_name, "config": {"type": "lora", "adapter_id": "v1"}}
+                }}}}
+                pool = voice_library_module._cast_match_pool(lib, "series", "b2", aliases={})
+                match = voice_library_module._build_match_proposals({upper_name: 4}, pool)[0]["match"]
+                self.assertEqual((member_key, 1.0, True, "name"),
+                                 (match["key"], match["score"], match["exact"], match["via"]))
+        self.assertNotEqual(
+            core_module.get_cast_member_identity(core_module.get_cast_member_key("Kılıç", None)),
+            core_module.get_cast_member_identity(core_module.get_cast_member_key("Kalıç", None)),
+        )
+        self.assertLess(voice_library_module._name_similarity("Kılıç", "Kalıç"), 0.999)
+
     def test_stale_suggestion_is_rejected(self):
         with patch.object(voices_module, "_build_lora_candidates", return_value=[]), \
              patch.object(voices_module, "_script_line_counts", return_value={"Narrator": 2}), \
@@ -1928,3 +1952,185 @@ class TranscriptContainerValidationTests(unittest.TestCase):
                     model.close.assert_called_once()
                     self.assertIsNone(enricher.llm)
                     self.assertEqual(original, source.read_bytes())
+
+
+class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
+    """#2665 changed how names compare, not the member keys on disk.
+
+    Every library here is written the way main wrote it, with `lower()` keys,
+    and then saved and matched through the real routes.
+    """
+    # The spelling saved before the upgrade, then the spellings used after it.
+    # Each pair differs from `lower()` under the shared fold: dotless i, Greek
+    # final sigma, sharp s and long s. `Hero` is the control.
+    NAMES = {"Kılıç": ("Kılıç", "KILIÇ", "Kiliç"), "Γιώργος": ("Γιώργος", "ΓΙΏΡΓΟΣ"),
+             "Strauß": ("Strauß", "STRAUSS"), "ſam": ("ſam", "Sam"), "Hero": ("Hero", "HERO")}
+
+    @staticmethod
+    def _main_key(name):
+        return " ".join(name.strip().lower().split())  # main's _norm_name
+
+    def _write_main_library(self, path, names, book_id):
+        members = {self._main_key(name): core_module._make_library_entry(
+            name, {"type": "custom", "voice": "Ryan", "description": f"{name} {book_id}"}, 3, book_id)
+            for name in names}
+        path.write_text(json.dumps({"favorites": [], "shared": {}, "casts": {"series": {"members": members}}}),
+                        encoding="utf-8")
+
+    def _save(self, path, book_id, names, shared=()):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        api = FastAPI()
+        api.add_exception_handler(core_module.AppError, core_module.handle_app_error)
+        api.include_router(voice_library_module.router)
+        with tempfile.TemporaryDirectory() as tmp, TestClient(api) as client:
+            config = Path(tmp) / "voice_config.json"
+            config.write_text(json.dumps({name: {"type": "custom", "voice": "Ryan", "description": f"{name} {book_id}"}
+                                          for name in names}), encoding="utf-8")
+            with patch.object(voice_library_module, "VOICE_CONFIG_PATH", str(config)), \
+                 patch.object(voice_library_module, "SCRIPT_PATH", str(Path(tmp) / "annotated_script.json")), \
+                 patch.object(voice_library_module, "VOICE_LIBRARY_PATH", str(path)), \
+                 patch.object(core_module, "VOICE_LIBRARY_PATH", str(path)), \
+                 patch.object(voice_library_module, "_script_line_counts", return_value={n: 3 for n in names}), \
+                 patch.object(voice_library_module, "get_active_book_id", return_value=book_id):
+                return client.post("/api/voice_library/save", json={"cast": "series", "characters": list(names),
+                                                                    "shared": list(shared)})
+
+    def _match(self, path, names):
+        lib = json.loads(path.read_text(encoding="utf-8"))
+        pool = voice_library_module._cast_match_pool(lib, "series", "book3", aliases={})
+        proposals = voice_library_module._build_match_proposals({name: 1 for name in names}, pool)
+        members = lib["casts"]["series"]["members"]
+        return {p["character"]: (p["match"]["key"], p["match"]["exact"],
+                                 members[p["match"]["key"]]["config"]["description"])
+                for p in proposals}
+
+    def test_member_keys_keep_mains_bytes(self):
+        for name, key in (("Kılıç", "kılıç"), ("KILIÇ", "kiliç"), ("Γιώργος", "γιώργος"),
+                          ("ΓΙΏΡΓΟΣ", "γιώργος"), ("Strauß", "strauß"), ("STRAUSS", "strauss"),
+                          ("ſam", "ſam"), ("  Hero   Two ", "hero two")):
+            with self.subTest(name=name):
+                self.assertEqual(key, core_module.get_cast_member_key(name, None))
+                self.assertEqual(self._main_key(name), core_module.get_cast_member_key(name, None))
+        self.assertEqual("man 1::Book-A", core_module.get_cast_member_key("Man 1", "Book-A"))
+
+    def test_three_books_resave_on_upgrade_and_book_three_gets_book_two(self):
+        # The scorer's repro: book 1 saved on main, book 2 on this tree, book 3 matched.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "voice_library.json"
+            self._write_main_library(path, self.NAMES, "book1")
+            main_keys = sorted(json.loads(path.read_text(encoding="utf-8"))["casts"]["series"]["members"])
+            response = self._save(path, "book2", list(self.NAMES))
+            self.assertEqual(200, response.status_code, response.text)
+            members = json.loads(path.read_text(encoding="utf-8"))["casts"]["series"]["members"]
+            self.assertEqual(main_keys, sorted(members))
+            for key, member in members.items():
+                self.assertEqual(["book1", "book2"], sorted(member["assignments"]), key)
+            spellings = [s for group in self.NAMES.values() for s in group]
+            for spelling, (key, exact, description) in self._match(path, spellings).items():
+                with self.subTest(spelling=spelling):
+                    original = next(n for n, group in self.NAMES.items() if spelling in group)
+                    self.assertEqual((self._main_key(original), True, f"{original} book2"),
+                                     (key, exact, description))
+
+    def test_saving_another_spelling_updates_the_stored_member(self):
+        for original, spellings in self.NAMES.items():
+            for spelling in spellings[1:]:
+                with self.subTest(spelling=spelling), tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "voice_library.json"
+                    self._write_main_library(path, [original], "book1")
+                    response = self._save(path, "book2", [spelling, "Νίκος"])
+                    self.assertEqual(200, response.status_code, response.text)
+                    members = json.loads(path.read_text(encoding="utf-8"))["casts"]["series"]["members"]
+                    # A new member is stored under main's key, not the fold `νίκοσ`.
+                    self.assertEqual(sorted([self._main_key(original), "νίκος"]), sorted(members))
+                    member = members[self._main_key(original)]
+                    self.assertEqual((spelling, f"{spelling} book2", ["book1", "book2"]),
+                                     (member["name"], member["config"]["description"],
+                                      sorted(member["assignments"])))
+                    self.assertEqual({original: (self._main_key(original), True, f"{spelling} book2")},
+                                     self._match(path, [original]))
+
+    def test_members_saved_apart_before_the_upgrade_refuse_instead_of_choosing(self):
+        # Members are named in stored-key order.
+        for pair, named in ((("Kılıç", "KILIÇ"), "'KILIÇ', 'Kılıç'"), (("Strauß", "STRAUSS"), "'STRAUSS', 'Strauß'"),
+                            (("ſam", "Sam"), "'Sam', 'ſam'")):
+            with self.subTest(pair=pair), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "voice_library.json"
+                self._write_main_library(path, pair + ("Hero",), "book1")
+                before = path.read_bytes()
+                for spelling in pair:
+                    response = self._save(path, "book2", [spelling, "Hero"])
+                    self.assertEqual(409, response.status_code, response.text)
+                    detail = response.json()["detail"]
+                    self.assertEqual("error.voice.cast_members_one_speaker", response.json()["message_key"])
+                    self.assertEqual({"members": named}, response.json()["message_values"])
+                    self.assertIn(named, detail)
+                    self.assertEqual(before, path.read_bytes())
+                with self.assertRaises(voice_library_module.HTTPException) as refused:
+                    self._match(path, [pair[0]])
+                self.assertEqual(409, refused.exception.status_code)
+                self.assertIn(repr(pair[1]), refused.exception.detail)
+                # Only the doubled speaker refuses; other characters still match.
+                self.assertEqual({"Hero": ("hero", True, "Hero book1")}, self._match(path, ["Hero"]))
+                with self.assertRaises(core_module.AppError):
+                    core_module.get_stored_member_key(
+                        json.loads(before)["casts"]["series"]["members"],
+                        core_module.get_cast_member_key(pair[0], None))
+
+    def test_cast_member_beats_the_shared_member_it_folds_to(self):
+        lib = {"shared": {"strauß": {"name": "Strauß", "config": {"type": "custom"}}},
+               "casts": {"series": {"members": {"strauss": {"name": "STRAUSS", "config": {"type": "lora"}}}}}}
+        pool = voice_library_module._cast_match_pool(lib, "series", "book3", aliases={})
+        self.assertEqual(["strauss"], sorted(pool))
+        match = voice_library_module._build_match_proposals({"Strauß": 1}, pool)[0]["match"]
+        self.assertEqual(("strauss", "cast", True), (match["key"], match["source"], match["exact"]))
+
+    def test_shared_choice_compares_the_fold(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "voice_library.json"
+            self._write_main_library(path, [], "book1")
+            response = self._save(path, "book2", ["Strauß"], shared=["STRAUSS"])
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual({"cast": [], "shared": ["Strauß"]}, response.json()["saved"])
+
+    def test_stored_member_lookup_folds_the_name_and_keeps_the_book_scope_exact(self):
+        lib = {"casts": {"series": {"members": {"strauß": {"name": "Strauß"}}}}}
+        self.assertEqual("strauß", core_module.get_stored_member_key(
+            lib["casts"]["series"]["members"], core_module.get_cast_member_key("STRAUSS", None)))
+        self.assertEqual("strauss", core_module.get_stored_member_key(
+            {"straus": {"name": "Straus"}}, core_module.get_cast_member_key("STRAUSS", None)))
+        self.assertEqual("man::b2", core_module.get_stored_member_key(
+            {"man::B2": {"name": "Man"}}, core_module.get_cast_member_key("Man", "b2")))
+
+    def test_applied_suggestion_updates_the_member_stored_under_mains_key(self):
+        candidate = {"adapter_id": "v1", "name": "V1", "type": "lora", "gender": "unknown", "description": ""}
+        for members, expected in (({"strauß": {"name": "Strauß", "config": {"type": "custom"}}}, ["strauß"]),
+                                  ({"strauß": {"name": "Strauß"}, "strauss": {"name": "STRAUSS"}}, 409)):
+            with self.subTest(members=sorted(members)), tempfile.TemporaryDirectory() as tmp:
+                voice_path = os.path.join(tmp, "voice_config.json")
+                library_path = Path(tmp) / "voice_library.json"
+                library_path.write_text(json.dumps({"shared": {}, "casts": {"series": {"members": members}}}),
+                                        encoding="utf-8")
+                before = library_path.read_bytes()
+                with patch.object(voices_module, "VOICE_CONFIG_PATH", voice_path), \
+                     patch.object(voices_module, "VOICE_LIBRARY_PATH", str(library_path)), \
+                     patch.object(core_module, "VOICE_LIBRARY_PATH", str(library_path)), \
+                     patch.object(voices_module, "get_active_book_id", return_value="book2"), \
+                     patch.object(voices_module, "_script_line_counts", return_value={"STRAUSS": 4}), \
+                     patch.object(voices_module, "_build_lora_candidates", return_value=[candidate]):
+                    try:
+                        voices_module._apply_voice_suggestions(
+                            {"STRAUSS": {"adapter_id": "v1", "book_id": "book2"}}, "series")
+                        status = None
+                    except voices_module.HTTPException as error:
+                        status = error.status_code
+                stored = json.loads(library_path.read_text(encoding="utf-8"))["casts"]["series"]["members"]
+                if expected == 409:
+                    self.assertEqual(409, status)
+                    self.assertEqual(before, library_path.read_bytes())
+                else:
+                    self.assertIsNone(status)
+                    self.assertEqual(expected, sorted(stored))
+                    self.assertEqual(("STRAUSS", "v1"), (stored["strauß"]["name"],
+                                                         stored["strauß"]["config"]["adapter_id"]))
