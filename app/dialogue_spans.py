@@ -800,6 +800,9 @@ QUOTE_OPENERS = "".join(dict.fromkeys(opener for opener, _closer in PAIRED))
 # carry a trailing space, which left the cross-paragraph refusal below silently
 # optional on exactly those books.
 BLANK_LINE = re.compile(r"(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)")
+# Any single line break (LF, CRLF or CR), used to keep a damaged or unclosed
+# mark from pairing across a line boundary into the next dialogue line (#2507).
+_LINE_BREAK = re.compile(r"[\r\n]")
 # One non-whitespace character. An unclosed opener whose paragraph body holds
 # none of these is not speech: there are no words to speak.
 _NON_WHITESPACE = re.compile(r"\S")
@@ -838,6 +841,14 @@ def _is_unbroken(breaks, position, end):
     """Does no narration break sit strictly inside this candidate pair?"""
     index = bisect_right(breaks, position)
     return index == len(breaks) or breaks[index] >= end - 1
+
+
+def _next_break(breaks, position, end):
+    """-> first break offset strictly inside `(position, end)`, or -1."""
+    index = bisect_right(breaks, position)
+    if index < len(breaks) and breaks[index] < end:
+        return breaks[index]
+    return -1
 
 
 _german_high_mark_cache = (None, None)
@@ -1841,7 +1852,7 @@ def _paired_spans(text):
     german_ranges = []
     used_de = set()  # a `„` consumed by one closer convention is not reused
     guillemet_opener = get_guillemet_direction(text)[0]
-    breaks = starts = None
+    breaks = starts = line_breaks = None
     masks = {}
     # `“` closes „…“, opens “…”, or acts as an inch mark. Resolve each
     # occurrence once through the shared classifier, then skip non-openers when
@@ -1861,6 +1872,13 @@ def _paired_spans(text):
             breaks = _paragraph_breaks(text)
             starts = {after for _at, after in breaks}
         return breaks, starts
+
+    def get_line_breaks():
+        """-> sorted offsets of every line break in `text`, built lazily."""
+        nonlocal line_breaks
+        if line_breaks is None:
+            line_breaks = [match.start() for match in _LINE_BREAK.finditer(text)]
+        return line_breaks
 
     def narration_breaks(opener):
         """-> offsets of the breaks this opener does NOT re-open."""
@@ -1906,7 +1924,6 @@ def _paired_spans(text):
             # the old inner scan restarted at every opener and was quadratic
             # on a straight-quote reprise chain.
             paragraph_starts = prepare()[1]
-            all_breaks = [at for at, _after in prepare()[0]]
             next_plain = [len(positions)] * len(positions)
             last = len(positions)
             for candidate_index in range(len(positions) - 1, -1, -1):
@@ -1928,14 +1945,19 @@ def _paired_spans(text):
                     # Every later mark crosses that same break too.
                     index += 1
                     continue
-                if (not _is_opener_shaped(text, start)
-                        and not _is_unbroken(all_breaks, start, end)):
-                    # A reprise break looks the same after a real opener and
-                    # after a stray mark in narration (`a " thing.\n\n"Go,"`).
-                    # Only an opener-shaped mark may carry a pair across one;
-                    # otherwise the narration up to the next speech is spoken.
-                    index += 1
-                    continue
+                if _next_break(get_line_breaks(), start, end) != -1:
+                    # A line break (blank or single newline) may not be crossed
+                    # by a non-opener-shaped stray/closer mark (`“Hi"\n"Wait,"`),
+                    # nor closed by a line-opening or word-opening mark on a
+                    # later line (`"Hi”\n"Wait,"`), while soft-wrapped speeches
+                    # and blank-line reprises still pair (#2507).
+                    if (not (_is_opener_shaped(text, start)
+                             or _is_glued_opener_shaped(text, start))
+                            or (_is_opener_shaped(text, end)
+                                and (text[end + 1].isalnum()
+                                     or text[end - 1] in "\r\n"))):
+                        index += 1
+                        continue
                 spans.append((start + 1, end))
                 index = candidate_index + 1
         else:
@@ -1948,12 +1970,17 @@ def _paired_spans(text):
             # says nothing about that, which is why no pair is exempt. A
             # rejected pair advances to the next opener, as the old bounded
             # regex did.
-            def next_opener(search_from):
+            def next_any_opener(search_from):
                 candidate = text.find(opener, search_from)
                 while candidate != -1 and (
-                        candidate in closes or candidate in inches
-                        or candidate in used_de):
+                        candidate in closes or candidate in inches):
                     candidate = text.find(opener, candidate + 1)
+                return candidate
+
+            def next_opener(search_from):
+                candidate = next_any_opener(search_from)
+                while candidate != -1 and candidate in used_de:
+                    candidate = next_any_opener(candidate + 1)
                 return candidate
 
             def next_closer(search_from):
@@ -1973,7 +2000,7 @@ def _paired_spans(text):
                 return candidate
 
             position = next_opener(0)
-            end, bad_breaks = 0, None
+            end, bad_breaks, line_opener = 0, None, 0
             while position != -1:
                 # Rejected openers can share one distant closer. Cache that
                 # forward search and inspect offsets without copying every
@@ -1995,6 +2022,19 @@ def _paired_spans(text):
                 if bad_breaks is None:
                     bad_breaks = narration_breaks(opener)
                 if position + 1 < end and _is_unbroken(bad_breaks, position, end):
+                    next_nl = _next_break(get_line_breaks(), position, end)
+                    if next_nl != -1:
+                        # An unclosed opener may not pair across a line break
+                        # past a new opener on a later line (`«Hi\n«Bye»`);
+                        # blank-line paragraph reopenings stay allowed (#2507).
+                        if line_opener != -1 and line_opener <= next_nl:
+                            paragraph_starts = prepare()[1]
+                            line_opener = next_any_opener(next_nl + 1)
+                            while line_opener != -1 and line_opener in paragraph_starts:
+                                line_opener = next_any_opener(line_opener + 1)
+                        if line_opener != -1 and line_opener < end:
+                            position = next_opener(position + 1)
+                            continue
                     spans.append((position + 1, end))
                     if opener == "„":
                         used_de.add(position)
