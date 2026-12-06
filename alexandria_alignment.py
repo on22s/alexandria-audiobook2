@@ -877,8 +877,9 @@ def _get_undecodable_refusal(encoding, resource=None):
     """Return the named refusal for bytes the member's codec cannot decode.
 
     A usable or absent declaration is honoured, so a member whose bytes do
-    not decode under it would be read with U+FFFD in place of every bad byte
-    and narrated (#2449). It is refused instead, like the strict UTF-8
+    not decode under it would be read with U+FFFD in place of every bad byte.
+    When one reaches narrated text (:func:`_has_narrated_decode_damage`,
+    #2449) the member is refused instead, like the strict UTF-8
     fallback for an unusable declaration (#2368). The message names the codec
     and the member, never the text.
     """
@@ -897,6 +898,76 @@ def _is_xml_character(character):
     codepoint = ord(character)
     return (codepoint in (0x09, 0x0A, 0x0D) or 0x20 <= codepoint <= 0xD7FF
             or 0xE000 <= codepoint <= 0xFFFD or codepoint >= 0x10000)
+
+
+# Stands in for each replacement a tolerant decode makes, so the decision can
+# tell it from a literal U+FFFD and see where it sits (#2449). U+FDD0 is a
+# noncharacter; a member that holds it literally is decided as narrated.
+_DECODE_DAMAGE_MARK = '\ufdd0'
+_DECODE_DAMAGE_ERRORS = 'alexandria-epub-decode-damage'
+
+
+def _mark_decode_damage(error):
+    if not isinstance(error, UnicodeDecodeError):
+        raise error
+    return _DECODE_DAMAGE_MARK, error.end
+
+
+codecs.register_error(_DECODE_DAMAGE_ERRORS, _mark_decode_damage)
+
+
+def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
+    """Return whether a replacement the decode made reaches narrated text.
+
+    No reader narrates markup (tags, attributes, comments, processing
+    instructions, the declaration) or the ``title``, ``script`` and ``style``
+    of an XHTML ``head``: extraction skips those tags and, for well-formed
+    XHTML, the whole head (#2561), read-aloud never maps the head, and
+    ``load_epub`` narrates the body. Any other character data or CDATA can be
+    narrated by some reader (a ``text/html`` chapter's other head text, a nav
+    or NCX label, an OPF title), and so can an entity value. The walk must be
+    over the readers' own ``text``: when the marked decode, its marks put
+    back, is not that text (a literal mark in the document) or the structure
+    cannot be resolved (malformed XML), the damage is decided as narrated, so
+    every reader refuses the member exactly as before.
+    """
+    marked = codecs.getincrementaldecoder(encoding)(
+        _DECODE_DAMAGE_ERRORS).decode(data, final=not partial)
+    restored = marked.replace(_DECODE_DAMAGE_MARK, '\ufffd')
+    if restored != (text[:len(restored)] if partial else text):
+        return True
+    parser = expat.ParserCreate(encoding='utf-8')
+    parser.DefaultHandler = lambda _data: None  # no entity expansion
+    stack = [('outside', None)]  # (head state, default namespace)
+    narrated = []
+
+    def start_element(name, attrs):
+        state, namespace = stack[-1]
+        namespace = attrs.get('xmlns', namespace)
+        if namespace == _XHTML_NS and state == 'outside' and name == 'head':
+            state = 'head'
+        elif (namespace == _XHTML_NS and state == 'head'
+              and name in ('title', 'script', 'style')):
+            state = 'unspoken'
+        stack.append((state, namespace))
+
+    def character_data(value):
+        if _DECODE_DAMAGE_MARK in value and stack[-1][0] != 'unspoken':
+            narrated.append(True)
+
+    def entity_decl(_name, _parameter, value, *_rest):
+        if value and _DECODE_DAMAGE_MARK in value:
+            narrated.append(True)
+
+    parser.StartElementHandler = start_element
+    parser.EndElementHandler = lambda _name: stack.pop()
+    parser.CharacterDataHandler = character_data
+    parser.EntityDeclHandler = entity_decl
+    try:
+        parser.Parse(marked.encode('utf-8'), not partial)
+    except (expat.ExpatError, UnicodeEncodeError):
+        return True
+    return bool(narrated)
 
 
 def _get_epub_markup_structure_refusal(raw, resource=None, *, reading):
@@ -986,7 +1057,7 @@ def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
     when the caller already has it (review 7 NIT-E). Every other item uses the
     declared codec or the BOM/declaration default. Extraction uses
     ``errors='replace'``, and :func:`_decode_epub_markup_checked` then refuses
-    any replacement the decode made (#2449). Strict retained export refuses
+    a replacement the decode made in narrated text (#2449). Strict retained export refuses
     undecodable bytes under a usable codec. A codec can pass the name
     lookup and still refuse the bytes (``punycode``); that is the same
     unusable declaration as an unknown name. In both cases the fallback reads
@@ -1088,17 +1159,20 @@ def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
         raise _get_embedded_nul_refusal(resource)
     if declared_usable and not bomless_utf16 and '\ufffd' in text:
         # The tolerant decode replaced bytes its codec cannot decode, or the
-        # document holds a literal U+FFFD. Only the first is refused (#2449):
-        # replacement characters must never reach narration. A bounded slice
-        # may end inside a character, so its tail is not decided here.
+        # document holds a literal U+FFFD. Only a replacement that reaches
+        # narrated text is refused (#2449); one confined to the head's title
+        # or to markup reads as before. A bounded slice may end inside a
+        # character, so its tail is not decided here.
         encoding = _decode_head_encoding(data)[0]
         try:
             codecs.getincrementaldecoder(encoding)().decode(
                 data, final=not partial)
         except UnicodeDecodeError as error:
-            refusal = (_get_utf16_decode_refusal(data, encoding, resource)
-                       or _get_undecodable_refusal(encoding, resource))
-            raise refusal from error
+            if _has_narrated_decode_damage(data, encoding, text,
+                                           partial=partial):
+                refusal = (_get_utf16_decode_refusal(data, encoding, resource)
+                           or _get_undecodable_refusal(encoding, resource))
+                raise refusal from error
     if errors == 'strict':
         # Retained export and the nav readers' fallback: the XML parse after
         # this decode refuses every character outside XML 1.0's ``Char``
@@ -1126,8 +1200,9 @@ def get_epub_markup_refusal(raw, resource=None, *, partial=False):
     ``partial`` is True only for the streaming probe's bounded slice, which
     may legitimately end mid code unit (review 6 NIT-2). All four refusals are
     illegal XML, and none may reach narration (#2448, review 4 L2). Bytes a
-    usable or absent declaration's codec cannot decode are refused by name too,
-    instead of being narrated as U+FFFD (#2449).
+    usable or absent declaration's codec cannot decode are refused by name too
+    when a replacement would reach narrated text, instead of being narrated as
+    U+FFFD (#2449).
     """
     try:
         _decode_epub_markup_checked(raw, resource, partial=partial)
@@ -1163,8 +1238,9 @@ def decode_epub_markup(raw, *, resource=None, errors='replace'):
     A ``str`` item is returned unchanged. Retained export requests
     ``errors='strict'`` to reject malformed declarations and undecodable bytes.
     Extraction and narrated chapters use the default ``errors='replace'``,
-    but a replacement the decode made is refused by name, never returned
-    (#2449); a literal U+FFFD in the document is kept. When the declaration
+    but a replacement the decode made in narrated text is refused by name
+    (#2449); one confined to the head's title or to markup is returned, and a
+    literal U+FFFD in the document is kept. When the declaration
     names an
     unusable codec the bytes are read as strict UTF-8 and the declaration is
     rewritten to match, so extraction never aborts on a broken declaration
@@ -1678,8 +1754,10 @@ def strip_hidden_xml(content):
     The cut carries the substituted document text and the hidden/skip answers
     (``saw_hidden``, ``hidden_text_removed``, ``visible_text_remains``,
     ``saw_visible_element``). Return ``None`` for an unusable declaration,
-    an EPUB decode refusal (including bytes a usable codec cannot decode,
-    #2449), or an XML walk refusal. Strings go directly to
+    an EPUB decode refusal (including bytes a usable codec cannot decode in
+    narrated text, #2449), or an XML walk refusal. A usable codec may still
+    insert U+FFFD in the head's title or in markup, and those substitutions
+    can appear in a successful cut. Strings go directly to
     :func:`cut_xml_subtrees`.
     """
     if not isinstance(content, str):
@@ -1995,9 +2073,10 @@ def load_epub(path: str | BinaryIO) -> str:
         # member read, so narrate the same text the extraction and read-along
         # readers see (review 5 B1). The hidden scan also uses that UTF-16 text.
         decoded_text = None
+        declared_usable = False
         bomless_utf16 = False
         try:
-            (decoded_text, _declared_usable,
+            (decoded_text, declared_usable,
              bomless_utf16) = _decode_epub_markup_checked(
                 content, item.get_name())
         except EpubMarkupRefusal:
@@ -2021,9 +2100,7 @@ def load_epub(path: str | BinaryIO) -> str:
             # HTML reserialization: that parser lowercases attribute names and
             # applies HTML implied-end rules, which would leak hidden text and
             # hide visible text (review gate 1, findings 1-2). The checked read
-            # supplies both a usable declaration's text (bytes it cannot
-            # decode are refused above, #2449, so an ASCII-declared chapter
-            # no longer needs the #2409 literal UTF-8 retry) and the strict-UTF-8
+            # supplies both a usable declaration's text and the strict-UTF-8
             # fallback for an unusable declaration (#2514): extraction removes
             # hidden markup from that same fallback text, so alignment must
             # too. A malformed fallback still returns no cut and keeps the
@@ -2045,6 +2122,35 @@ def load_epub(path: str | BinaryIO) -> str:
             # siblings, and origin/main narrated them.
             if hidden_scan.saw_visible_element:
                 visible_xml = hidden_scan.visible
+                if (declared_usable and '\ufffd' in visible_xml
+                        and codecs.lookup(_decode_head_encoding(content)[0]).name == 'ascii'):
+                    # The ASCII decode preserves markup syntax. Retry the
+                    # hidden cut for visible UTF-8 text, and keep the checked
+                    # cut if the literal document is invalid XML (#2409). An
+                    # unusable declaration already decoded as strict UTF-8, so
+                    # it needs no retry (#2514). A replacement in narrated text
+                    # is refused above (#2449); one in the head's title or in
+                    # markup still reaches this retry.
+                    try:
+                        literal_text = content.decode('utf-8-sig')
+                    except UnicodeDecodeError:
+                        pass
+                    else:
+                        literal_scan = strip_hidden_xml(literal_text)
+                        if literal_scan is not None and literal_scan.saw_hidden:
+                            visible_xml = literal_scan.visible
+                            # The accepted literal cut sees the text narration
+                            # keeps, so its answers decide whether any visible
+                            # text remains. The checked ASCII cut saw U+FFFD
+                            # for every non-ASCII byte; a literal NBSP is
+                            # non-whitespace there but whitespace here, and a
+                            # UTF-8-declared chapter with the same text
+                            # refuses (#2520). Invalid literal XML keeps the
+                            # checked cut and its answers (#2409).
+                            hidden_text_removed = (
+                                literal_scan.hidden_text_removed)
+                            visible_text_remains = (
+                                literal_scan.visible_text_remains)
                 # Feed ebooklib's own pipeline the hidden-free document so it
                 # sees exactly what a browser's XML tree shows. The
                 # declaration is normalized to UTF-8 because the substituted

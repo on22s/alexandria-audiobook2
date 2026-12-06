@@ -1408,6 +1408,58 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
                         audio_bytes=b'\xff\xfbx', audio_filename='audiobook.mp3',
                         script_entries=_script_entries())
 
+    def test_a_page_whose_only_decode_damage_is_in_its_title_exports_as_on_main(self):
+        # #2449 owner decision: decode damage confined to a head title does
+        # not refuse the page. A retained cover page with it fails the
+        # strict export exactly as on main (the reader parses the bytes
+        # itself), and a narrated chapter with it exports with the same SMIL
+        # as its UTF-8 twin: no replacement reaches narrated or SMIL-referenced
+        # text, and the title is re-encoded into the page as decoded.
+        from routers.script import extract_epub_text
+        base = _with_retained_pages(_make_source_epub(), 'utf-8')
+        with zipfile.ZipFile(io.BytesIO(base)) as archive:
+            cover = archive.read('OEBPS/cover.xhtml').decode('utf-8')
+            chapter = archive.read('OEBPS/ch1.xhtml').decode('utf-8')
+        cover_body = cover.split('?>', 1)[1]
+        for codec, message in (('ascii', 'Spine document is malformed'),
+                               ('utf-7', 'Built EPUB XHTML is malformed')):
+            payload = (f'<?xml version="1.0" encoding="{codec}"?>'
+                       + cover_body).encode('utf-8')
+            raw = _put_member(base, 'OEBPS/cover.xhtml', payload)
+            with self.subTest(page='cover', codec=codec):
+                self.assertIsNone(alignment.get_epub_markup_refusal(payload, 'OEBPS/cover.xhtml'))
+                self.assertNotIn('\ufffd', extract_epub_text('s.epub', archive_bytes=raw))
+                with self.assertRaisesRegex(ValueError, message) as caught:
+                    build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                        audio_filename='audiobook.mp3',
+                        script_entries=_script_entries())
+                self.assertNotIsInstance(caught.exception, alignment.EpubMarkupRefusal)
+        titled = chapter.split('?>', 1)[1].replace(
+            '<title>Chapter One</title>', '<title>第一章 Café</title>')
+
+        def build(payload):
+            built, _report = build_epub_readaloud(
+                retained_epub_bytes=_put_member(base, 'OEBPS/ch1.xhtml', payload),
+                audio_bytes=b'\xff\xfbx', audio_filename='audiobook.mp3',
+                script_entries=_script_entries())
+            validate_epub_readaloud(built)
+            with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                return {name: archive.read(name) for name in archive.namelist()}
+
+        twin = build(('<?xml version="1.0" encoding="utf-8"?>' + titled).encode('utf-8'))
+        damaged = build(('<?xml version="1.0" encoding="utf-7"?>' + titled).encode('utf-8'))
+        self.assertEqual(twin['OEBPS/ch1.smil'], damaged['OEBPS/ch1.smil'])
+        for name, data in damaged.items():
+            if name.endswith('.smil'):
+                self.assertNotIn('\ufffd'.encode('utf-8'), data, name)
+        page = damaged['OEBPS/ch1.xhtml'].decode('utf-8')
+        title = page.split('<title>', 1)[1].split('</title>', 1)[0]
+        self.assertIn('\ufffd', title)
+        self.assertNotIn('\ufffd', page.split('</head>', 1)[1])
+        self.assertEqual(twin['OEBPS/ch1.xhtml'].decode('utf-8').split('</head>', 1)[1],
+                         page.split('</head>', 1)[1])
+
     def test_a_legal_utf16_navigation_document_exports_like_its_utf8_twin(self):
         # #2471: the retained nav was copied as UTF-16 bytes under a UTF-8
         # declaration, so the output validator reparsed NUL-interleaved bytes

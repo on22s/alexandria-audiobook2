@@ -2964,6 +2964,278 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 r"contains an unpaired UTF-16 surrogate.*'x\.xhtml'"):
             alignment.decode_epub_markup(doc, resource='x.xhtml', errors='strict')
 
+    # -- #2449 round 2: refuse only when decode damage reaches narration --
+
+    _NARRATED_TEMPLATE = (
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>{title}</title>'
+        '{head}</head><body><p class="{attr}">Hello there.</p><!--{comment}-->'
+        '{body}<p>After.</p></body></html>')
+
+    def _narrated_doc(self, title='T', head='', attr='x', comment='x', body=''):
+        return self._NARRATED_TEMPLATE.format(
+            title=title, head=head, attr=attr, comment=comment, body=body)
+
+    def test_decode_damage_outside_narrated_text_reads_as_before(self):
+        # #2449 owner decision (2026-12-06): a page whose only decode damage
+        # sits in text no reader narrates - the head's title, script or
+        # style, an attribute, a comment - is not refused. Every reader
+        # narrates exactly what its UTF-8-declared twin narrates, as on main.
+        places = {
+            'title': {'title': '表紙 Café'},
+            'attribute': {'attr': '表紙 Café'},
+            'comment': {'comment': '表紙 Café'},
+            'head style': {'head': '<style>p { content: "表紙 Café" }</style>'},
+            'head script': {'head': '<script>var x = "表紙 Café";</script>'},
+            'title, attribute and comment': {
+                'title': '表紙', 'attr': '補助', 'comment': '第一章'},
+        }
+
+        def declare(codec, pad=''):
+            return f'<?xml version="1.0"{pad} encoding="{codec}"?>'
+
+        for place, parts in places.items():
+            doc = self._narrated_doc(**parts)
+            twin = (declare('utf-8') + doc).encode('utf-8')
+            twin_raw = make_epub('', raw_document=twin, toc_links=[])
+            twin_text = extract_epub_text('synthetic.epub', archive_bytes=twin_raw)
+            twin_loaded = _normalised(_load_bytes(twin_raw))
+            self.assertEqual('Hello there.\n\nAfter.', twin_text)
+            rows = [(f'{codec} over utf-8', (declare(codec) + doc).encode('utf-8'))
+                    for codec in ('ascii', 'US-ASCII', 'utf-7', 'euc-jp')]
+            rows.append(('padded ascii over utf-8',
+                         (declare('ascii', ' ' * 300) + doc).encode('utf-8')))
+            for label, payload in rows:
+                raw = make_epub('', raw_document=payload, toc_links=[])
+                with self.subTest(place=place, case=label, site='decision'):
+                    self.assertIsNone(alignment.get_epub_markup_refusal(
+                        payload, 'OEBPS/ch1.xhtml'))
+                with self.subTest(place=place, case=label, site='tolerant decode'):
+                    decoded = alignment.decode_epub_markup(
+                        payload, resource='OEBPS/ch1.xhtml')
+                    self.assertIn('\ufffd', decoded)
+                    self.assertIn('<p class="', decoded)
+                    self.assertIn('Hello there.', decoded)
+                with self.subTest(place=place, case=label, site='extraction'):
+                    self.assertEqual(twin_text, extract_epub_text(
+                        'synthetic.epub', archive_bytes=raw))
+                with self.subTest(place=place, case=label, site='load_epub'):
+                    self.assertEqual(twin_loaded, _normalised(_load_bytes(raw)))
+
+    def test_a_bom_utf16_lone_surrogate_outside_narrated_text_reads(self):
+        # #2449: the same rule for a BOM-first UTF-16 member: a lone surrogate
+        # in the head's title is decode damage no reader narrates.
+        # (load_epub narrates nothing for a BOM-first UTF-16 chapter, clean or
+        # not, through ebooklib; that is unchanged and compared to the twin.)
+        for place, parts in (('title', {'title': '第\ud83d章'}),
+                             ('attribute', {'attr': 'a\ude00b'})):
+            doc = self._narrated_doc(**parts)
+            for order, bom, codec in (('le', codecs.BOM_UTF16_LE, 'utf-16-le'),
+                                      ('be', codecs.BOM_UTF16_BE, 'utf-16-be')):
+                payload = bom + doc.encode(codec, 'surrogatepass')
+                raw = make_epub('', raw_document=payload, toc_links=[])
+                twin = make_epub('', raw_document=bom + self._narrated_doc().encode(
+                    codec), toc_links=[])
+                with self.subTest(place=place, order=order):
+                    self.assertIsNone(alignment.get_epub_markup_refusal(
+                        payload, 'OEBPS/ch1.xhtml'))
+                    self.assertEqual('Hello there.\n\nAfter.', extract_epub_text(
+                        'synthetic.epub', archive_bytes=raw))
+                    self.assertEqual(_load_bytes(twin), _load_bytes(raw))
+
+    def test_decode_damage_that_reaches_narrated_text_is_refused(self):
+        # #2449: damage anywhere a reader can narrate refuses the page in
+        # every reader. Besides body text that covers CDATA, a title outside
+        # the head, head text outside title/script/style (a text/html
+        # chapter's extraction narrates it), an entity value, a head that
+        # is not the XHTML head, and a document whose structure cannot be
+        # read (the decision cannot place the damage, so it refuses).
+        rows = {
+            'body text': self._narrated_doc(body='<p>Café.</p>'),
+            'CDATA': self._narrated_doc(body='<p><![CDATA[Café]]></p>'),
+            'title in the body': self._narrated_doc(body='<title>表紙</title>'),
+            'head text outside title': self._narrated_doc(head='<meta/>表紙'),
+            'head paragraph': self._narrated_doc(head='<p>表紙</p>'),
+            'entity value': ('<!DOCTYPE html [<!ENTITY e "Café">]>'
+                             + self._narrated_doc(body='<p>&e;</p>')),
+            'head without the XHTML namespace': self._narrated_doc(
+                title='表紙').replace(' xmlns="http://www.w3.org/1999/xhtml"', ''),
+            'XHTML title in a head outside the XHTML namespace': self._narrated_doc(
+                ).replace(' xmlns="http://www.w3.org/1999/xhtml"', '').replace(
+                '<title>T</title>',
+                '<title xmlns="http://www.w3.org/1999/xhtml">表紙</title>'),
+            'prefixed head': self._narrated_doc().replace(
+                '<head><title>T</title></head>',
+                '<h:head xmlns:h="http://www.w3.org/1999/xhtml"><h:title>表紙'
+                '</h:title></h:head>'),
+            'malformed document': self._narrated_doc(
+                title='表紙', body='<p>Unclosed.'),
+        }
+        kind = r"is not valid ascii: it contains bytes ascii cannot decode"
+        for label, doc in rows.items():
+            payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode('utf-8')
+            raw = make_epub('', raw_document=payload, toc_links=[])
+            with self.subTest(case=label, site='decision'):
+                self.assertRegex(str(alignment.get_epub_markup_refusal(
+                    payload, 'OEBPS/ch1.xhtml')), kind + r": 'OEBPS/ch1\.xhtml'$")
+            with self.subTest(case=label, site='tolerant decode'):
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal, kind):
+                    alignment.decode_epub_markup(payload, resource='OEBPS/ch1.xhtml')
+            with self.subTest(case=label, site='extraction'):
+                with self.assertRaisesRegex(ValueError, kind):
+                    extract_epub_text('synthetic.epub', archive_bytes=raw)
+            with self.subTest(case=label, site='load_epub'):
+                with self.assertRaisesRegex(ValueError, kind):
+                    _load_bytes(raw)
+            with self.subTest(case=label, site='readaloud_spine'):
+                with self.assertRaisesRegex(ValueError, kind):
+                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+
+    def test_a_literal_replacement_neither_excuses_nor_condemns_decode_damage(self):
+        # #2449: only replacements the decode made are placed. A literal
+        # U+FFFD in narrated text does not refuse a page whose decode damage
+        # is in its title, and a literal U+FFFD in the title does not excuse
+        # decode damage in narrated text.
+        bom, codec = codecs.BOM_UTF16_LE, 'utf-16-le'
+        reads = bom + self._narrated_doc(
+            title='a\ud83db', body='<p>Caf\ufffd.</p>').encode(codec, 'surrogatepass')
+        refused = bom + self._narrated_doc(
+            title='Caf\ufffd', body='<p>a\ud83db</p>').encode(codec, 'surrogatepass')
+        self.assertIsNone(alignment.get_epub_markup_refusal(reads, 'x.xhtml'))
+        self.assertEqual('Hello there.\n\nCaf\ufffd.\n\nAfter.', extract_epub_text(
+            'synthetic.epub',
+            archive_bytes=make_epub('', raw_document=reads, toc_links=[])))
+        self.assertRegex(str(alignment.get_epub_markup_refusal(refused, 'x.xhtml')),
+                         r"unpaired UTF-16 surrogate.*'x\.xhtml'")
+        # A literal U+FDD0 (the decision's own marker) cannot be told apart,
+        # so damage beside it is decided as narrated.
+        marked = bom + self._narrated_doc(
+            title='a\ud83db', body='<p>x\ufdd0y</p>').encode(codec, 'surrogatepass')
+        self.assertIsNotNone(alignment.get_epub_markup_refusal(marked, 'x.xhtml'))
+        # The same holds where nothing is narrated: a literal U+FDD0 beside
+        # title damage makes the title's marks ambiguous, so it refuses.
+        titled = bom + self._narrated_doc(
+            title='a\ud83db\ufdd0').encode(codec, 'surrogatepass')
+        self.assertIsNotNone(alignment.get_epub_markup_refusal(titled, 'x.xhtml'))
+
+    def test_a_literal_mark_character_without_decode_damage_reads(self):
+        # #2449 control: U+FDD0 is the decision's internal mark, but a
+        # document that holds it (and a literal U+FFFD) with no decode damage
+        # is never walked, whole or as a slice cut inside a character, so it
+        # reads exactly as on main.
+        doc = ('<?xml version="1.0" encoding="utf-8"?>' + self._narrated_doc(
+            body='<p>A\ufdd0B \ufffd 日本語</p>')).encode('utf-8')
+        self.assertIsNone(alignment.get_epub_markup_refusal(doc, 'x.xhtml'))
+        self.assertIn('A\ufdd0B \ufffd', alignment.decode_epub_markup(doc))
+        self.assertIn('A\ufdd0B \ufffd 日本語', extract_epub_text(
+            'synthetic.epub',
+            archive_bytes=make_epub('', raw_document=doc, toc_links=[])))
+        end = doc.index('日本語'.encode('utf-8'))
+        for cut in (end + 1, end + 2, end + 4):
+            with self.subTest(cut=cut):
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    doc[:cut], 'pic.xhtml', partial=True))
+
+    def test_a_bounded_slice_places_decode_damage_like_the_whole_member(self):
+        # #2449: the streaming probe's slice takes the same decision as the
+        # whole member: title damage reads at every cut, body damage refuses
+        # every cut that contains it and none that does not.
+        declaration = '<?xml version="1.0" encoding="ascii"?>'
+        title = (declaration + self._narrated_doc(title='表紙')).encode('utf-8')
+        body = (declaration + self._narrated_doc(body='<p>Café.</p>')).encode('utf-8')
+        first_bad = body.index('é'.encode('utf-8'))
+        for cut in range(len(declaration) + 8, len(title) + 1):
+            with self.subTest(case='title', cut=cut):
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    title[:cut], 'pic.xhtml', partial=True))
+        # A slice of a page with title damage may also end inside a body
+        # character; that cut is not damage either (UTF-16 code unit cut).
+        utf16 = codecs.BOM_UTF16_LE + self._narrated_doc(
+            title='a\ud83db', body='<p>日本 😀</p>').encode('utf-16-le', 'surrogatepass')
+        start = utf16.index('日'.encode('utf-16-le'))
+        for cut in range(start, len(utf16) - 20, 1):
+            with self.subTest(case='utf-16 title, body cut', cut=cut):
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    utf16[:cut], 'pic.xhtml', partial=True))
+        for cut in range(len(declaration) + 8, len(body) + 1):
+            with self.subTest(case='body', cut=cut):
+                refusal = alignment.get_epub_markup_refusal(
+                    body[:cut], 'pic.xhtml', partial=True)
+                if cut > first_bad:
+                    self.assertRegex(str(refusal), r'is not valid ascii')
+                else:
+                    self.assertIsNone(refusal)
+
+    def test_a_navigation_label_with_decode_damage_is_refused_and_its_title_is_not(self):
+        # #2449: TOC labels become chapter titles. On main a lone surrogate in
+        # a BOM-first UTF-16 nav label was read by Expat as a different
+        # character and inserted into the narration. Damage in a label now
+        # refuses the navigation document (extraction falls back as advisory
+        # and inserts no label); damage only in the nav's own title keeps it.
+        def nav(title, label):
+            return codecs.BOM_UTF16_LE + (
+                '<html xmlns="http://www.w3.org/1999/xhtml" '
+                'xmlns:epub="http://www.idpf.org/2007/ops">'
+                f'<head><title>{title}</title></head><body>'
+                '<nav epub:type="toc"><ol>'
+                f'<li><a href="ch1.xhtml">{label}</a></li>'
+                '</ol></nav></body></html>').encode('utf-16-le', 'surrogatepass')
+
+        chapter = ('<?xml version="1.0" encoding="utf-8"?>'
+                   + self._narrated_doc()).encode('utf-8')
+        kept = nav('目\ud83d次', 'Opening')
+        self.assertIsNone(alignment.get_epub_markup_refusal(kept, 'OEBPS/nav.xhtml'))
+        text, report = extract_epub_text(
+            'synthetic.epub', include_report=True,
+            archive_bytes=make_epub('', raw_document=chapter, nav_document=kept))
+        self.assertEqual('Opening\n\nHello there.\n\nAfter.', text)
+        self.assertNotIn('missing_or_malformed_navigation',
+                         {row.get('reason') for row in report['rows']})
+        for label in ('Op\ud83dening', '第\ud83d二章'):
+            with self.subTest(label=repr(label)):
+                refused = nav('Nav', label)
+                self.assertRegex(str(alignment.get_epub_markup_refusal(
+                    refused, 'OEBPS/nav.xhtml')),
+                    r"unpaired UTF-16 surrogate.*'OEBPS/nav\.xhtml'")
+                text, report = extract_epub_text(
+                    'synthetic.epub', include_report=True,
+                    archive_bytes=make_epub('', raw_document=chapter,
+                                            nav_document=refused))
+                self.assertEqual('Hello there.\n\nAfter.', text)
+                self.assertIn('missing_or_malformed_navigation',
+                              {row.get('reason') for row in report['rows']})
+
+    def test_the_ascii_literal_retry_runs_for_damage_outside_narration(self):
+        # #2409/#2520 safety net, restored (Rule 9): an ASCII-declared
+        # chapter whose UTF-8 bytes are only in its title still reaches
+        # load_epub's literal UTF-8 retry when it hides material, and it
+        # narrates exactly its UTF-8-declared twin.
+        doc = self._narrated_doc(title='表紙 Café',
+                                 body='<p hidden="">SECRET</p>')
+        twin = make_epub('', raw_document=(
+            '<?xml version="1.0" encoding="utf-8"?>' + doc).encode('utf-8'),
+            toc_links=[])
+        raw = make_epub('', raw_document=(
+            '<?xml version="1.0" encoding="ascii"?>' + doc).encode('utf-8'),
+            toc_links=[])
+        real = alignment.strip_hidden_xml
+        seen = []
+
+        def spy(content):
+            seen.append(content)
+            return real(content)
+
+        with mock.patch.object(alignment, 'strip_hidden_xml', side_effect=spy):
+            loaded = _load_bytes(raw)
+        self.assertEqual(_normalised(_load_bytes(twin)), _normalised(loaded))
+        self.assertEqual('Hello there. After.', _normalised(loaded))
+        self.assertNotIn('SECRET', loaded)
+        # The checked cut and then the literal UTF-8 retry (the nav document
+        # is scanned too; only the chapter's calls are counted).
+        seen = [content for content in seen if 'Hello there.' in content]
+        self.assertEqual(2, len(seen))
+        self.assertIn('\ufffd', seen[0])
+        self.assertIn('<title>表紙 Café</title>', seen[1])
+
 
 class HtmlHiddenReadaloudParityTests(unittest.TestCase):
     def _build_from_extracted_script(self, epub_bytes, *, qwen):
