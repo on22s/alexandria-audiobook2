@@ -163,6 +163,9 @@
     , "tests.test_adapter_id_aliases.AdapterIdAliasTests.test_ui_reserves_new_directory_against_naming_then_registers_worker_result"
     , "tests.test_adapter_id_aliases.AdapterIdAliasTests.test_ui_training_refuses_historical_and_deleted_registration_ids_before_scheduling"
     , "tests.test_adapter_id_aliases.AdapterIdAliasTests.test_waiting_snapshot_reads_rename_published_under_the_same_root_lock"
+    , "tests.test_adapter_id_aliases.SuggestionCastMemberFoldTests.test_members_saved_apart_refuse_suggestions"
+    , "tests.test_adapter_id_aliases.SuggestionCastMemberFoldTests.test_only_unset_does_not_count_a_stored_member_twice"
+    , "tests.test_adapter_id_aliases.SuggestionCastMemberFoldTests.test_suggestion_reports_the_stored_member_key"
   ]
   , "test_adapter_listening_controls": [
     "tests.test_adapter_listening_controls.ForeignClipTest.test_a_generated_control_is_found_only_at_the_foreign_path"
