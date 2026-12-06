@@ -1271,6 +1271,27 @@ class SpanTest(unittest.TestCase):
                     [(row["type"], row["text"]) for row in
                      analyze_outer_quote_regions(source)["regions"]])
 
+    def test_a_glued_empty_nested_pair_is_asked_the_german_pairing_question(self):
+        # #2474 (M08): `holds_nested_opener` excuses a nested `“` only when
+        # `can_close_german` says it cannot close the German speech. A `“`
+        # glued to `”` CAN close it (`„…“”`), so `“”` in the gap is a dropped
+        # closer, not a contained quotation, and the inch reading abstains.
+        # Asking "is the partner a `”`?" instead excuses it and keeps the
+        # inch; only this degenerate empty pair tells the two apart. The
+        # `“Mahagoni”` control must keep its inch under both readings.
+        for source, expected, inches in [
+                ('„Es ist 6“ Brett “” lang“ sagte er.', ['Es ist 6'], set()),
+                ('„Es ist 6“ Brett “Mahagoni” lang“ sagte er.',
+                 ['Es ist 6“ Brett “Mahagoni” lang'], {9}),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    inches, dialogue_spans.classify_german_high_marks(source)[2])
+                self.assertEqual(
+                    expected,
+                    [source[a:b] for a, b in
+                     spoken_spans(source, "paired_quotes")])
+
     def test_a_sentence_end_inside_a_paired_nested_quote_still_abstains(self):
         # Rev8 Low 1: pairing only excuses the nested opener. A sentence end
         # inside the paired quotation is still a sentence end in the gap, so
@@ -1342,13 +1363,54 @@ class SpanTest(unittest.TestCase):
     def test_polish_membership_check_ignores_an_inch_mark(self):
         # L6 (#2463 r1): the Polish `„…”` membership check consults the shared
         # classifier's inch set, so measurement text does not cancel a pair.
-        # The call site is unreachable without a non-inch `“` too, so this
-        # pins the helper's routing; the 63,000-case Polish differential is
-        # byte-identical to main and proves the public behaviour.
         self.assertFalse(dialogue_spans._has_non_inch_high_mark(
             'x6“y"', 1, 4, {2}))
         self.assertTrue(dialogue_spans._has_non_inch_high_mark(
             'x6“y6“z', 1, 6, {2}))
+
+    def test_an_inch_mark_does_not_cancel_a_nested_polish_pair(self):
+        # #2474 (M22): the call site IS reachable. A nested `„` whose `”`
+        # comes before the outer German closer leaves the outer `„` to the
+        # German pass, so the Polish pass sees the inner one; its only `“` is
+        # an inch mark, and the pair is kept. Searching for any `“` instead
+        # cancels it. A word in place of the digit makes that `“` a real
+        # English opener (`“ breit”`), which still cancels the Polish pair
+        # under both readings (control: no `(4, 23)`).
+        for source, pairs in [
+                ('„A „Es ist 6“ breit” sagte er“', [(1, 29), (4, 19)]),
+                ('„A „Es ist Sechs“ breit” sagte er“', [(1, 33), (17, 23)]),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    pairs, sorted(dialogue_spans._paired_spans(source)))
+        # Public surface: the kept pair is counted with the book's low-high
+        # pairs, so four German speeches stay speech beside one English one.
+        # Without it there are only four, under MIN_CONVENTION_PAIRS, and
+        # every German speech is dropped as a stray sign or title.
+        book = ('„X“ a.\n\n„Y“ b.\n\n„Z“ c.\n\n„A „Es ist 6“ breit” sagte er“'
+                '\n\n“Hi,” she said.')
+        self.assertEqual(
+            ['X', 'Y', 'Z', 'A „Es ist 6“ breit” sagte er', 'Hi,'],
+            [book[a:b] for a, b in spoken_spans(book, "paired_quotes")])
+
+    def test_a_pair_glued_to_a_polish_closer_casts_no_german_vote(self):
+        # #2474 (M21): `„6“”` reads as German `„…“` plus a stray `”` or as
+        # Polish `„…”` with a measurement inside, so it votes for neither.
+        # Tested on the vote itself, not through spans, where the Polish-pair
+        # collapse (#2473) hides it. Counting it as German turns each of
+        # these into a German win or tie. The control with a clear German
+        # pair must stay German, and an ambiguous pair alone must not decide.
+        for source, polish in [
+                ('„A” b. „Na 6“” e.', True),
+                ('„A” b. „C” d. „Na 6“” e. „Na 7“” f. '
+                 '„We leave at 6“.” he said.', True),
+                ('„A“ b. „Na 6“” e.', False),
+                ('„Na 6“” e.', False),
+        ]:
+            with self.subTest(source=source):
+                self.assertIs(
+                    polish,
+                    dialogue_spans.low_high_closes_with_polish_quote(source))
 
     def test_german_low_high_fast_path_and_cache_compute_the_same_roles(self):
         # L4 (#2463 r1, rev2 nit 5): the no-`„` fast path and the one-entry
@@ -2197,6 +2259,40 @@ class UnclosedOpenerTest(unittest.TestCase):
                 spans = get_other_speech_spans(text, "paired_quotes")
                 self.assertEqual([expected], [text[start:end] for start, end in spans])
                 self.assertIs(True, validate_spoken_spans(spans, text))
+
+    def test_membership_is_tested_against_the_merged_primary_pairs(self):
+        # #2420: both membership questions use the primary pairs merged into
+        # one range wherever they nest or overlap. In each case the mark sits
+        # inside the union but not inside the pair that starts last before
+        # it, so testing unmerged pairs reports it as other speech. The
+        # controls sit outside every pair and are still reported.
+        for text, expected in (
+                # an unclosed opener after a nested pair, inside the outer one
+                ("“Go «now» then 「wait” he said.", []),
+                # a secondary pair straddling two overlapping primary pairs
+                ("“Go ‘now «please” fast’ he» said.", []),
+                ("“Go «now» then” 「wait", ["wait"]),
+                ("“Go” he said ‘now’ fast.", ["now"])):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    expected,
+                    [text[start:end] for start, end in
+                     get_other_speech_spans(text, "paired_quotes")])
+
+    def test_only_whitespace_makes_an_unclosed_opener_body_empty(self):
+        # #2420: the no-body test is whitespace only. Characters that
+        # mark_entries' normalization removes (U+2060 WORD JOINER, U+00AD
+        # SOFT HYPHEN, a quote mark such as ＂) still yield a span, and so do
+        # the other zero-width characters, which normalization keeps.
+        for body, normalized_away in (("⁠", True), ("­", True),
+                                      ("＂", True), ("​", False),
+                                      ("‍", False), ("﻿", False)):
+            text = f"“A.” b. “{body}\n\nNext."
+            with self.subTest(body=hex(ord(body))):
+                self.assertEqual([(9, 10)],
+                                 get_other_speech_spans(text, "paired_quotes"))
+                self.assertIs(normalized_away,
+                              dialogue_spans._normalize(body) == "")
 
     def test_a_line_straddling_a_no_body_opener_keeps_mains_verdict(self):
         # Gate 1 (#2380 repair): mark_entries' overlap test is keyed on the
