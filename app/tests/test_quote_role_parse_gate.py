@@ -639,11 +639,17 @@ class ParseGateChunkTests(unittest.TestCase):
             for where, labels, reasons in self.get_labels(f"{lead} {CARD}"):
                 with self.subTest(control=lead, where=where):
                     self.assertEqual(({"speech", "narration"}, reasons_expected), (labels, reasons))
-        # In the silence frame a True reading only widens, so it is still decided there.
+        # In the silence frame a True reading only widens, so it is still decided there,
+        # fronted or bracketed, and nothing is recorded.
         for report in ("As the crowd protested", "As the man swore"):
             self.assertIs(True, get_gate_verdict(report.lower()))
             for where, labels, reasons in self.get_labels(f"{RADIO}{report} just then, the brass radio was turned off. {CARD}"):
                 with self.subTest(off=report, where=where):
+                    self.assertEqual(({"speech", "narration"}, []), (labels, reasons))
+        for lead in (f"{RADIO}The brass radio (as the clerk claimed) was turned off. {CARD}",
+                     f"{RADIO}The brass radio was turned (as the crowd protested) off. {CARD}"):
+            for where, labels, reasons in self.get_labels(lead):
+                with self.subTest(bracketed_off=lead, where=where):
                     self.assertEqual(({"speech", "narration"}, []), (labels, reasons))
         # Silence with no qualifier still clears the earlier emission: speech stays decided.
         for where, labels, reasons in self.get_labels(f"{RADIO}When the sun rose, the brass radio was turned off. {CARD}"):
