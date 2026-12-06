@@ -14,7 +14,8 @@ from english_noun_heads import (DEPICTION_OBJECT_NOUNS as _DEPICTION_OBJECT_NOUN
                                 HUMAN_ROLE_NOUNS as _HUMAN_ROLE_NOUNS,
                                 get_canonical_noun_head as _canonical_role_stem)
 from recall_core import tokens, ngrams, counter_recall
-from qwen_align import DOTTED_TITLE_PREFIXES, _SENTENCE_STARTERS
+from qwen_align import (CLOSERS as _SENTENCE_CLOSERS, DOTTED_TITLE_PREFIXES,
+                        TERMINATORS as _SENTENCE_TERMINATORS, _SENTENCE_STARTERS, split_sentences)
 from review_script import normalize_text
 from silent_word_characters import (SILENT_WORD_CHARACTERS,
                                     remove_silent_word_characters,
@@ -4702,13 +4703,63 @@ def _reject_auto_qualified_event_date(clause, mention, source):
 
 
 _AUTO_ASIDE_CLOSERS = {"(": ")", "[": "]"}
-# A dash aside must close inside its own sentence.
+# A dash aside must close inside its own sentence. Saved grammars recognise em
+# dashes only; the fresh policy also recognises ASCII "--" (common in Project
+# Gutenberg texts) and spaced en dashes without reading single hyphens
+# ("well-known") or unspaced ranges ("1914–1918") as asides (#2625 round 34).
 _AUTO_DASH_ASIDE = re.compile(r"—[^—.!?;\n]*—")
+_AUTO_FRESH_DASH_ASIDE = re.compile(
+    r"—[^—.!?;\n]*—"
+    r"|(?<!-)--(?:(?!(?<!-)--(?!-))[^.!?;\n])*?(?<!-)--(?!-)"
+    r"|(?<=\s)–(?=\s)(?:(?!(?<=\s)–(?=\s|[,.;:!?]|$))[^.!?;\n])*?(?<=\s)–(?=\s|[,.;:!?]|$)"
+)
 _AUTO_COMMA_RELATIVE = re.compile(r",\s*(?:which|who)\b[^,;.!?]*,", re.I)
 _AUTO_RELATIVE_ASIDE = re.compile(r"\s*(?:which|who|whom|whose|that|where|when)\b", re.I)
 
 
-def _get_auto_closed_asides(text):
+def _mask_auto_abbreviation_dots(text):
+    """Replace non-sentence-ending abbreviation periods with a same-length marker.
+
+    Delegates sentence boundaries to ``qwen_align.split_sentences`` (with
+    ``accept_ambiguous_starts=True``) so dotted titles, initials, acronyms and
+    decimals stay inside their aside or clause while real sentence stops
+    (including terminal ``no.`` / ``etc.`` before a starter) still split.
+    """
+    if "." not in text:
+        return text
+    boundary_dots = set()
+    for _start, end in split_sentences(text, accept_ambiguous_starts=True):
+        pos = end - 1
+        while pos >= 0 and text[pos] in _SENTENCE_CLOSERS:
+            pos -= 1
+        while pos >= 0 and text[pos] in _SENTENCE_TERMINATORS:
+            if text[pos] == ".":
+                boundary_dots.add(pos)
+            pos -= 1
+    chars = list(text)
+    changed = False
+    for idx, ch in enumerate(chars):
+        if ch != "." or idx in boundary_dots:
+            continue
+        next_ch = text[idx + 1] if idx + 1 < len(text) else ""
+        if (next_ch and next_ch.isalpha()
+                and not (idx >= 1 and text[idx - 1].isalpha()
+                         and (idx < 2 or not text[idx - 2].isalpha()))):
+            continue
+        chars[idx] = "\x00"
+        changed = True
+    return "".join(chars) if changed else text
+
+
+def _get_auto_aside_inner(text, start, stop):
+    """Strip the matched delimiter pair from one closed aside span."""
+    span = text[start:stop]
+    if span.startswith("--") and span.endswith("--") and len(span) >= 4:
+        return span[2:-2]
+    return span[1:-1]
+
+
+def _get_auto_closed_asides(text, *, fresh=False):
     """Return the outermost complete asides in ``text`` as (start, end) spans.
 
     Brackets must balance and match; an unclosed or mismatched one closes
@@ -4725,8 +4776,10 @@ def _get_auto_closed_asides(text):
                 spans.append((stack.pop()[1], index + 1))
             else:
                 stack.pop()
-    for pattern in (_AUTO_DASH_ASIDE, _AUTO_COMMA_RELATIVE):
-        host = _blank_auto_spans(text, spans)
+    masked = _mask_auto_abbreviation_dots(text) if fresh else text
+    patterns = (_AUTO_FRESH_DASH_ASIDE, _AUTO_COMMA_RELATIVE) if fresh else (_AUTO_DASH_ASIDE, _AUTO_COMMA_RELATIVE)
+    for pattern in patterns:
+        host = _blank_auto_spans(masked, spans)
         spans += [match.span() for match in pattern.finditer(host)]
     return sorted(spans)
 
@@ -4944,6 +4997,12 @@ _AUTO_REPORT_TIME = (
 )
 
 
+# Fresh policy builds its past-day tails from _AUTO_PAST_DAY (single source,
+# Rule 15) so a past date can never both date an emission and look like the
+# report verb's overt object (#2625 round 34). Saved grammars keep _AUTO_REPORT_TIME.
+_AUTO_FRESH_REPORT_TIME = rf"(?:{_AUTO_REPORT_TIME}|{_AUTO_PAST_DAY.pattern})"
+
+
 def _compile_auto_qualifier_tail(adjunct):
     return re.compile(
         rf"^(?:\s+to\s+(?:have\s+)?(?:know[ns]?|verif(?:y|ied)|confirm(?:ed)?|prov(?:e|ed|en)|"
@@ -4951,11 +5010,14 @@ def _compile_auto_qualifier_tail(adjunct):
         rf"(?:\s+{adjunct}){{0,2}}\s*$", re.I)
 
 
+_AUTO_TIMED_QUALIFIER_TAIL = _compile_auto_qualifier_tail(rf"(?:{_AUTO_REPORT_TIME}|{_AUTO_QUALIFIER_ADJUNCT_PIECE})")
 _AUTO_QUALIFIER_TAILS = {
     ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES: _compile_auto_qualifier_tail(_AUTO_QUALIFIER_ADJUNCT_PIECE),
-    True: _compile_auto_qualifier_tail(rf"(?:{_AUTO_REPORT_TIME}|{_AUTO_QUALIFIER_ADJUNCT_PIECE})"),
+    TIMED_QUALIFIER_AUTO_QUOTE_ROLES: _AUTO_TIMED_QUALIFIER_TAIL,
+    MATRIX_REPORT_AUTO_QUOTE_ROLES: _AUTO_TIMED_QUALIFIER_TAIL,
+    REPORT_SUBJECT_AUTO_QUOTE_ROLES: _AUTO_TIMED_QUALIFIER_TAIL,
+    True: _compile_auto_qualifier_tail(rf"(?:{_AUTO_FRESH_REPORT_TIME}|{_AUTO_QUALIFIER_ADJUNCT_PIECE})"),
 }
-_AUTO_QUALIFIER_TAILS[REPORT_SUBJECT_AUTO_QUOTE_ROLES] = _AUTO_QUALIFIER_TAILS[MATRIX_REPORT_AUTO_QUOTE_ROLES] = _AUTO_QUALIFIER_TAILS[TIMED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_QUALIFIER_TAILS[True]
 
 # Read the finite matrix predicate from the left. Once its subject and verb
 # are accounted for, the existing tail grammar decides whether its object
@@ -5106,7 +5168,7 @@ def _is_auto_predicate_qualifier(inner, *, qualifier_policy=False):
     if qualifier_policy is not True:
         return _get_auto_predicate_qualifier_reading(inner, qualifier_policy=qualifier_policy)[0]
     result, verb = _get_auto_predicate_qualifier_reading(
-        inner, qualifier_policy=REPORT_SUBJECT_AUTO_QUOTE_ROLES, report_verbs=_AUTO_FRESH_QUALIFIER_VERB)
+        inner, qualifier_policy=True, report_verbs=_AUTO_FRESH_QUALIFIER_VERB)
     if verb is not None:
         import quote_role_parser
         reason = quote_role_parser.get_report_verb_disagreement(
@@ -5123,7 +5185,7 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, repo
     or None when no report verb could decide the answer. report_verbs is the
     report list the clause is read with; saved grammars keep the default.
     """
-    nested = _get_auto_closed_asides(inner)
+    nested = _get_auto_closed_asides(inner, fresh=qualifier_policy is True)
     blanked = _blank_auto_spans(inner, nested)
     lead_trim = len(blanked) - len(blanked.lstrip())
     body = blanked.strip()
@@ -5202,7 +5264,7 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, repo
             stranded = stranded or bool(prep and allowed_tail.fullmatch(tail[prep.end():]))
             continue
         verb_end = lead_trim + clause_offset + match.end()
-        if any(start >= verb_end and not allowed_tail.fullmatch(" " + inner[start + 1:stop - 1].strip())
+        if any(start >= verb_end and not allowed_tail.fullmatch(" " + _get_auto_aside_inner(inner, start, stop).strip())
                for start, stop in nested):
             continue
         # A relative inside the subject does not negate the matrix verb.
@@ -5255,7 +5317,8 @@ def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, jo
     a date before that evidence may belong to the relative, so it dates no
     event.
     """
-    asides = _get_auto_closed_asides(prior)
+    fresh = qualifier_policy is True
+    asides = _get_auto_closed_asides(prior, fresh=fresh)
     if ordered:
         outer = []
         for span in asides:
@@ -5267,7 +5330,8 @@ def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, jo
     unasserted_starts = set()
     emission = _AUTO_HOST_EMISSION if joined else _AUTO_COMPETING_UTTERANCE
     silence = _AUTO_HOST_SILENCE if joined else _AUTO_SILENT_SOURCE
-    for match in _AUTO_ADJUNCT_RELATIVE.finditer(text):
+    scan = _mask_auto_abbreviation_dots(text) if fresh else text
+    for match in _AUTO_ADJUNCT_RELATIVE.finditer(scan):
         relative = text[match.end(1):match.end()]
         evidence = emission.search(relative) or silence.search(relative)
         suffix = text[match.end() + 1:].lstrip()
@@ -5279,20 +5343,24 @@ def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, jo
             if joined:
                 # Splitting the two predicates must retain the governing matrix
                 # ("claimed that during ...", "if during ...") of the second.
-                lead = re.split(boundary, text[:match.start()], flags=re.I)[-1]
+                lead_parts = re.split(boundary, scan[:match.start()], flags=re.I)
+                lead = text[match.start() - len(lead_parts[-1]):match.start()]
                 matrix = lead + suffix[:state.end()]
                 if not _is_auto_asserted_state(matrix, len(matrix), len(matrix), "", qualifier_policy=qualifier_policy):
                     unasserted_starts.add(match.end() + 1)
             text = text[:match.end()] + ";" + text[match.end() + 1:]
+            scan = scan[:match.end()] + ";" + scan[match.end() + 1:]
         if evidence:
             unclear += [day.span() for day in _AUTO_PAST_DAY.finditer(text, match.end(1), match.end(1) + evidence.start())]
         else:
             text = _blank_auto_spans(text, [(match.end(1), match.end())])
+            scan = _blank_auto_spans(scan, [(match.end(1), match.end())])
     dating = _blank_auto_spans(text, unclear)
     offset = 0
-    parts = re.split(f"({boundary})", text, flags=re.I)
-    for clause, terminator in zip(parts[::2], [*parts[1::2], ""]):
-        source = prior[offset:offset + len(clause)]
+    parts = re.split(f"({boundary})", scan, flags=re.I)
+    for part, terminator in zip(parts[::2], [*parts[1::2], ""]):
+        clause = text[offset:offset + len(part)]
+        source = prior[offset:offset + len(part)]
         clause_host = host
         if offset in unasserted_starts:
             clause_host = (False, bool(host and host[1]), bool(host and host[2]))
@@ -5310,8 +5378,9 @@ def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, jo
                 # Children still contribute their own events in source order.
                 # Only a qualifier interrupting this predicate governs its assertion.
                 qualifiers = [start for start, stop in children
-                              if _is_auto_predicate_qualifier(prior[offset + start + 1:offset + stop - 1],
-                                                              qualifier_policy=qualifier_policy)]
+                              if _is_auto_predicate_qualifier(
+                                  _get_auto_aside_inner(prior, offset + start, offset + stop),
+                                  qualifier_policy=qualifier_policy)]
                 if qualifier_policy is True and any(match.start() < start < end for end, kind, match in events
                                                     if kind == "emission" for start in qualifiers):
                     raise AutoQuoteRoleAbstention(EMISSION_FRAME_QUALIFIER)
@@ -5333,7 +5402,7 @@ def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, jo
                 yield clause, source, terminator, clause_host, dates, host is None and cursor == 0, mentions
             if local == len(clause):
                 break
-            inner = prior[offset + local + 1:offset + end - 1]
+            inner = _get_auto_aside_inner(prior, offset + local, offset + end)
             asserted = (clause_host is None or clause_host[0]) and _is_auto_asserted_state(
                 clause, local, local, terminator, qualifier_policy=qualifier_policy, source=source)
             if scoped and _AUTO_REPORT_CONTENT.search(clause[:local]):
@@ -5358,7 +5427,7 @@ def _has_competing_auto_utterance(prior, confirmation, *, bind_events=True, bind
     ``aside_spans`` (the current policy) evaluates each complete aside in its
     own span; ``main_clause`` (main_clause_v1) deleted asides instead.
     """
-    if qualifier_policy is True and _AUTO_COMMA_INTERRUPTED_EMISSION.search(prior):
+    if qualifier_policy is True and _AUTO_COMMA_INTERRUPTED_EMISSION.search(_mask_auto_abbreviation_dots(prior)):
         # "The radio, as the sun rose, played": the aside hides the emission
         # from the patterns below, which would force speech (#2625 round 32).
         raise AutoQuoteRoleAbstention(EMISSION_FRAME_QUALIFIER)
@@ -5371,7 +5440,14 @@ def _has_competing_auto_utterance(prior, confirmation, *, bind_events=True, bind
     if bind_events:
         # Separate a fronted concession from its main event. An ordinary
         # date adjunct ("Yesterday, the radio spoke") belongs to that event.
-        prior = re.sub(r"\balthough\b([^,.!?;]*),", r"although\1;", prior, flags=re.I)
+        if qualifier_policy is True:
+            masked = _mask_auto_abbreviation_dots(prior)
+            chars = list(prior)
+            for match in re.finditer(r"\balthough\b([^,.!?;]*),", masked, flags=re.I):
+                chars[match.end() - 1] = ";"
+            prior = "".join(chars)
+        else:
+            prior = re.sub(r"\balthough\b([^,.!?;]*),", r"although\1;", prior, flags=re.I)
         boundary += r"|\balthough\b"
     past_day = _AUTO_PAST_DAY if bind_states else re.compile(r"\byesterday\b", re.I)
     if main_clause:
