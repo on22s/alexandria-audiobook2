@@ -926,7 +926,7 @@ def _trusted_quotation_range(text, start, stop, high_mark_roles=((), ()), *, lim
 
 
 def _claim_crosses_source_boundary(span_start, span_stop, hard_boundaries,
-                                   quotation_ranges):
+                                   quotation_ranges, sentence_breaks=()):
     """Whether source tokens [start, stop) may not be claimed as one copy.
 
     `hard_boundaries` are the paragraph gaps no claim may cross.
@@ -946,12 +946,11 @@ def _claim_crosses_source_boundary(span_start, span_stop, hard_boundaries,
     A claim may contain several bodies, and does when the line it spells has
     narration around or between its quotations: `"go home," she said, "wait
     here."` is one source copy whose claim contains two bodies plus `she said`
-    (#2462 review 10 F1). What it may not do is consist of nothing but one
-    body after another: `"Go home!" "Go" "home!"` writes one line as adjacent
-    fragments, so the claim `Go home` over the last two bodies would make one
-    line look like three (#2462 gate 5 B1). That case is exactly a multi-body
-    claim whose bodies cover every claimed token, and it is the only one
-    rejected here.
+    (#2462 review 10 F1). Adjacent bodies with no narration between them are
+    separate fragments (`"Go home!" "Go" "home!"`, #2462 gate 5 B1) unless a
+    sentence end in `sentence_breaks` separates every adjacent pair of bodies,
+    making a complete adjacent-quote line such as `"Go home!" "Wait here."`
+    (#2510).
     """
     if hard_boundaries:
         index = bisect_right(hard_boundaries, span_start)
@@ -961,6 +960,7 @@ def _claim_crosses_source_boundary(span_start, span_stop, hard_boundaries,
         return False
     bodies = covered = 0
     covered_start = covered_stop = 0
+    adjacent_complete = True
     for begin, stop in quotation_ranges:
         if stop <= span_start:
             continue
@@ -970,15 +970,21 @@ def _claim_crosses_source_boundary(span_start, span_stop, hard_boundaries,
             if begin >= covered_start and stop <= covered_stop:
                 # Nested in a body already counted: one body, not two.
                 continue
+            if bodies and adjacent_complete:
+                gap = bisect_left(sentence_breaks, begin)
+                if not (gap < len(sentence_breaks)
+                        and sentence_breaks[gap] == begin):
+                    adjacent_complete = False
             bodies += 1
             covered += stop - begin
             covered_start, covered_stop = begin, stop
         elif not (begin <= span_start and span_stop <= stop):
             return True
     # Bodies that cover the whole claim are adjacent fragments of one written
-    # line, never a second copy. One body outside them - the line's narration -
-    # makes the claim a line again.
-    return bodies > 1 and covered == span_stop - span_start
+    # line unless a sentence end separates every adjacent body (#2510). One word
+    # outside them - the line's narration - also makes the claim a line again.
+    return (bodies > 1 and covered == span_stop - span_start
+            and not adjacent_complete)
 
 
 def find_contained_source_duplicates(entries, source_text, *, source_normalized=None):
@@ -1065,10 +1071,11 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
     normalized_source_changed = False
     source_run_gaps = source_run_paragraphs = None
     source_sentence_breaks = ()
+    source_numeric_breaks = ()
     source_hard_boundaries = None
     source_quotation_ranges = ()
     normalized_source_joinable = normalized_source_paragraphs = None
-    normalized_source_hard = None
+    normalized_source_hard = normalized_source_numeric_break = None
     digit_words_unemitted = None
     number_line_view = None
 
@@ -1204,6 +1211,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         spelling (see the group loop), the paragraph part never is.
         """
         nonlocal source_run_gaps, source_run_paragraphs, source_sentence_breaks
+        nonlocal source_numeric_breaks
         if source_run_gaps is not None:
             return
         matcher = match_boundary_copies
@@ -1221,18 +1229,29 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                 token_spans=token_spans)
         if tokens != source_tokens:
             source_run_gaps = source_run_paragraphs = []
+            source_numeric_breaks = ()
             return
         gaps = [True]
         paragraphs = [True]
-        for (_, previous_stop), (start, _stop) in zip(token_spans, token_spans[1:]):
+        numeric_breaks = []
+        for index, ((_, previous_stop), (start, _stop)) in enumerate(
+                zip(token_spans, token_spans[1:]), start=1):
             gap = comparison[previous_stop:start]
             gaps.append(_fused_run_gap_joins(gap))
             paragraphs.append(_gap_is_one_paragraph(gap))
+            # Punctuation between two digit tokens ("5-6", "5:30", "5/6",
+            # "5, 6") is a numeral separator, never word hyphenation (#2484).
+            if (tokens[index - 1][-1].isdigit() and tokens[index][0].isdigit()
+                    and not all(character.isspace()
+                                or unicodedata.category(character) == "Cf"
+                                for character in gap)):
+                numeric_breaks.append(index)
         source_run_gaps = gaps
         source_run_paragraphs = paragraphs
         source_sentence_breaks = tuple(
             index for index, (joins, one_paragraph) in
             enumerate(zip(gaps, paragraphs)) if one_paragraph and not joins)
+        source_numeric_breaks = tuple(numeric_breaks)
 
     def ensure_hard_source_boundaries():
         """Source tokens a mixed-spelling claim may not cross (#2462 gate 5 B1).
@@ -1263,13 +1282,20 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         paragraph_breaks = {index for index, one_paragraph
                             in enumerate(source_run_paragraphs) if not one_paragraph}
         matcher = match_boundary_copies
+        parsed_spans = (spoken_spans(source_text, "paired_quotes", strip_edges=False)
+                        if source_run_gaps and matcher is not None else [])
         positions = None
-        if source_run_gaps and matcher is not None:
-            positions = _comparison_offset_map(
-                source_text, matcher.source_comparison, "space")
+        if parsed_spans:
+            if (source_is_ascii
+                    and len(source_text) == len(matcher.source_comparison)
+                    and not _INTRAWORD_APOSTROPHE_VARIANT_RE.search(source_text)):
+                positions = range(len(source_text) + 1)
+            else:
+                positions = _comparison_offset_map(
+                    source_text, matcher.source_comparison, "space")
         if positions is None:
-            # Without the offset map a quotation body cannot be placed, so the
-            # paragraph list is the only boundary that can be trusted.
+            # Without the offset map or any quotation body, the paragraph list
+            # is the only boundary needed.
             source_hard_boundaries = tuple(sorted(paragraph_breaks))
             source_quotation_ranges = ()
             return
@@ -1282,8 +1308,6 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                            if "„" in source_text else ((), ()))
         quotation_spans = []
         ranges = []
-        parsed_spans = spoken_spans(source_text, "paired_quotes",
-                                    strip_edges=False)
         for index, (parsed_start, parsed_stop) in enumerate(parsed_spans):
             limit = parsed_spans[index + 1][0] - 1 if index + 1 < len(parsed_spans) else None
             trusted = _trusted_quotation_range(
@@ -1332,26 +1356,32 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         judges the run once its span is known (#2462 r9).
         """
         nonlocal normalized_source_joinable, normalized_source_paragraphs
-        nonlocal normalized_source_hard
+        nonlocal normalized_source_hard, normalized_source_numeric_break
         if normalized_source_joinable is not None:
             return
         ensure_source_run_gaps_and_paragraphs()
         ensure_hard_source_boundaries()
         if not source_run_gaps:
             normalized_source_joinable = normalized_source_paragraphs = []
-            normalized_source_hard = []
+            normalized_source_hard = normalized_source_numeric_break = []
             return
         if not normalized_source_changed:
             # Every normalized word is its original token, so the two gap
             # lists line up one to one.
+            hard_set = set(source_hard_boundaries)
+            numeric_set = set(source_numeric_breaks)
             normalized_source_joinable = list(source_run_gaps)
             normalized_source_paragraphs = list(source_run_paragraphs)
-            normalized_source_hard = [index in source_hard_boundaries
+            normalized_source_hard = [index in hard_set
                                       for index in range(len(normalized_source_tokens))]
+            normalized_source_numeric_break = [
+                index in numeric_set
+                for index in range(len(normalized_source_tokens))]
             return
         joinable = [True]
         paragraphs = [True]
         hard = [False]
+        numeric_break = [False]
         for index in range(1, len(normalized_source_tokens)):
             left = normalized_source_origins[index - 1]
             right = normalized_source_origins[index]
@@ -1359,6 +1389,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                 joinable.append(True)
                 paragraphs.append(True)
                 hard.append(False)
+                numeric_break.append(False)
             else:
                 span = range(left + 1, right + 1)
                 joinable.append(all(source_run_gaps[gap] for gap in span))
@@ -1367,9 +1398,14 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                 hard.append(
                     first < len(source_hard_boundaries)
                     and source_hard_boundaries[first] <= right)
+                first_num = bisect_right(source_numeric_breaks, left)
+                numeric_break.append(
+                    first_num < len(source_numeric_breaks)
+                    and source_numeric_breaks[first_num] <= right)
         normalized_source_joinable = joinable
         normalized_source_paragraphs = paragraphs
         normalized_source_hard = hard
+        normalized_source_numeric_break = numeric_break
 
     def claim_source_copies(phrase, tokens, positions, claimed, deferred, *,
                             origins=None):
@@ -2195,6 +2231,164 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             source_spans_truncated=capacity > len(group_spans),
         ))
 
+    def count_group_capacity(group, emitted_total, *, boundary_result=None):
+        """Count distinct source copies shared by every spelling in `group`.
+
+        ONE capacity rule for both single-needle and multi-needle groups
+        (#2484, #2485, #2510): boundary-insensitive matches, raw and
+        Cf-normalized word claims, the fused-run pass across non-sentence
+        separators, and deferred cross-sentence claims share one `claimed` set
+        of original source token positions so no copy is counted twice.
+        """
+        nonlocal match_boundary_copies
+        if boundary_result is None:
+            if match_boundary_copies is None:
+                match_boundary_copies = _build_boundary_insensitive_matcher(
+                    source_text, comparison_text=source_comparison_text)
+            boundary_result = match_boundary_copies(needles[group[0]])
+        capacity, counted_whole_tokens, boundary_claimed = boundary_result
+        ensure_source_tokens()
+        ensure_hard_source_boundaries()
+        claimed = set(boundary_claimed)
+        deferred = set()
+        line_sentence_offsets = None
+        common_word_boundaries = None
+
+        def get_line_sentence_offsets():
+            """Offsets of sentence marks inside an emitted line in this group."""
+            nonlocal line_sentence_offsets
+            if line_sentence_offsets is None:
+                line_sentence_offsets = set()
+                by_text = {}
+                for ident in group:
+                    for row in separate[ident]:
+                        text = str(entries[row].get("text") or "")
+                        offsets = by_text.get(text)
+                        if offsets is None:
+                            offsets = _emitted_sentence_offsets(text, output_boundaries)
+                            by_text[text] = offsets
+                        line_sentence_offsets.update(offsets)
+            return line_sentence_offsets
+
+        def get_common_emitted_word_boundaries():
+            """Key offsets where every emitted spelling keeps a word boundary."""
+            nonlocal common_word_boundaries
+            if common_word_boundaries is None:
+                for ident in group:
+                    words = _cf_as_space(needles[ident]).split()
+                    offsets = set()
+                    position = 0
+                    for word in words[:-1]:
+                        position += len(word)
+                        offsets.add(position)
+                    if common_word_boundaries is None:
+                        common_word_boundaries = offsets
+                    else:
+                        common_word_boundaries &= offsets
+                if common_word_boundaries is None:
+                    common_word_boundaries = set()
+            return common_word_boundaries
+
+        raw_phrases = [needles[ident].split() for ident in group]
+        normalized_phrases = [
+            (_cf_as_space(needles[ident]).split(), needles[ident].split())
+            for ident in group]
+        for phrase in raw_phrases:
+            count, credited = claim_source_copies(
+                phrase, source_tokens, source_positions, claimed, deferred)
+            capacity += count
+            claimed.update(credited)
+        ensure_normalized_source_tokens()
+        for normalized, raw in normalized_phrases:
+            if not normalized_source_changed and normalized == raw:
+                continue
+            count, credited = claim_source_copies(
+                normalized, normalized_source_tokens, normalized_source_positions,
+                claimed, deferred, origins=normalized_source_origins)
+            capacity += count
+            claimed.update(credited)
+        if emitted_total > capacity:
+            group_key = _boundary_insensitive_key(needles[group[0]])
+            key_length = len(group_key)
+            ensure_normalized_source_joinable()
+            if normalized_source_joinable:
+                normalized_tokens = normalized_source_tokens
+                normalized_origins = normalized_source_origins
+
+                starts = set()
+                for cut in range(1, key_length + 1):
+                    positions = normalized_source_positions.get(group_key[:cut])
+                    if positions:
+                        starts.update(positions)
+                for start in sorted(starts):
+                    length = len(normalized_tokens[start])
+                    stop = start + 1
+                    crossed_unemitted_sentence = False
+                    while length < key_length and stop < len(normalized_tokens):
+                        if normalized_source_hard[stop]:
+                            # A paragraph break is hard: no emitted mark
+                            # relaxes it (#2462 gate 5 B1).
+                            break
+                        if (normalized_source_numeric_break[stop]
+                                and length not in get_common_emitted_word_boundaries()):
+                            # Never fuse two digit tokens across numeral
+                            # punctuation such as "5-6" or "5:30" (#2484).
+                            break
+                        if not normalized_source_joinable[stop]:
+                            # A paragraph break is never crossed. A sentence
+                            # end is crossed directly where an emitted line
+                            # carries a mark at this offset, or deferred when
+                            # every emitted spelling keeps a word boundary
+                            # here without fusing across the dropped mark
+                            # (#2462 gate 3 B1, #2484, #2485).
+                            if not normalized_source_paragraphs[stop]:
+                                break
+                            if length in get_line_sentence_offsets():
+                                pass
+                            elif length in get_common_emitted_word_boundaries():
+                                crossed_unemitted_sentence = True
+                            else:
+                                break
+                        piece = normalized_tokens[stop]
+                        if (length + len(piece) > key_length
+                                or not group_key.startswith(piece, length)):
+                            break
+                        length += len(piece)
+                        stop += 1
+                    if length != key_length:
+                        continue
+                    span = range(normalized_origins[start],
+                                 normalized_origins[stop - 1] + 1)
+                    if any(index in claimed for index in span):
+                        continue
+                    if _claim_crosses_source_boundary(
+                            span.start, span.stop, source_hard_boundaries,
+                            source_quotation_ranges,
+                            () if crossed_unemitted_sentence else source_sentence_breaks):
+                        # The run may contain complete quotation bodies, but
+                        # not part of one, and not adjacent fragments unless
+                        # every adjacent pair ends a sentence the emitted line
+                        # itself keeps (#2462 r9 F1, gate 5 B1, #2510).
+                        continue
+                    if crossed_unemitted_sentence:
+                        deferred.add((span.start, span.stop))
+                        continue
+                    capacity += 1
+                    claimed.update(span)
+        # A sentence break can make the end of one source copy
+        # and the start of the next spell the same line. Credit the deferred
+        # match only if neither complete copy used its tokens. Among
+        # overlapping deferred matches, the earliest ending one leaves the
+        # most room for the next.
+        if emitted_total > capacity:
+            for start, stop in sorted(deferred, key=lambda span: (span[1], span[0])):
+                span = range(start, stop)
+                if any(index in claimed for index in span):
+                    continue
+                capacity += 1
+                claimed.update(span)
+        return capacity, counted_whole_tokens, claimed
+
     def emit_single(ident):
         """Emit the single-needle finding, raising capacity where the source supports it.
 
@@ -2214,7 +2408,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # count can raise capacity to the true number of source copies, never
         # above it, so a needle already within its per-view capacity cannot
         # become a finding because of it.
-        if all_emitted > capacity + added_capacity:
+        if all_emitted > capacity + added_capacity and all_emitted > 1:
             # ONE RULE: capacity is the number of non-overlapping source copies
             # that spell this line when a space, a U+200B and a ZWNJ are all
             # optional separators, so every output spelling of one line gets
@@ -2222,11 +2416,21 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             if match_boundary_copies is None:
                 match_boundary_copies = _build_boundary_insensitive_matcher(
                     source_text, comparison_text=source_comparison_text)
-            boundary_count, whole_tokens, claimed_indices = match_boundary_copies(needle)
+            boundary_result = match_boundary_copies(needle)
+            boundary_count, whole_tokens, claimed_indices = boundary_result
             if boundary_count > capacity:
                 capacity = boundary_count
                 counted_whole_tokens = whole_tokens
                 capacity_claimed = claimed_indices
+            if capacity and all_emitted > capacity + added_capacity:
+                # Reuse the same group-capacity rule for hyphenation and
+                # separator variants once at least one copy is proven (#2484).
+                group_capacity, group_whole, group_claimed = count_group_capacity(
+                    [ident], all_emitted, boundary_result=boundary_result)
+                if group_capacity > capacity:
+                    capacity = group_capacity
+                    counted_whole_tokens = group_whole
+                    capacity_claimed = group_claimed
         if (all_emitted > capacity + added_capacity
                 and not carriers[ident] and not re.search(r"\d", needle)
                 and get_digit_words_unemitted()):
@@ -2262,156 +2466,9 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         if len(group) == 1:
             emit_single(group[0])
             continue
-        if match_boundary_copies is None:
-            match_boundary_copies = _build_boundary_insensitive_matcher(
-                source_text, comparison_text=source_comparison_text)
-        capacity, counted_whole_tokens, boundary_claimed = match_boundary_copies(
-            needles[group[0]])
-        # Capacity is the UNION of the copies every spelling can claim, not the
-        # boundary-insensitive count alone: a punctuated literal copy ("Now
-        # here," beside "No-where,") sits outside that match while a needle's
-        # own words still occur, and gating this on the primary-key sum would
-        # drop it whenever the two sets are disjoint and the same size (#2353).
-        # Each claim spends original token positions so no other copy can use
-        # them. Raw and normalized matches across a sentence break wait
-        # until the fused pass has claimed the complete copies.
-        ensure_source_tokens()
-        ensure_hard_source_boundaries()
-        claimed = set(boundary_claimed)
-        deferred = set()
-        line_sentence_offsets = None
-
-        def get_line_sentence_offsets():
-            """Offsets of sentence marks inside an emitted line in this group."""
-            nonlocal line_sentence_offsets
-            if line_sentence_offsets is None:
-                line_sentence_offsets = set()
-                by_text = {}
-                for ident in group:
-                    for row in separate[ident]:
-                        text = str(entries[row].get("text") or "")
-                        offsets = by_text.get(text)
-                        if offsets is None:
-                            offsets = _emitted_sentence_offsets(text, output_boundaries)
-                            by_text[text] = offsets
-                        line_sentence_offsets.update(offsets)
-            return line_sentence_offsets
-
-        raw_phrases = [needles[ident].split() for ident in group]
-        normalized_phrases = [
-            (_cf_as_space(needles[ident]).split(), needles[ident].split())
-            for ident in group]
-        # Claim every spelling's raw words first, then add the copies the
-        # shared invisible-format-character view credits. Both passes share
-        # `claimed`, so normalizing can only widen coverage: a ZWNJ spelling
-        # claims the hyphen- or space-separated copy of its line. The normalized
-        # pass runs for every spelling even when its own words contain no Cf
-        # character, because the SOURCE copy may: both sides of the claim run
-        # through `_cf_as_space`, and every normalized source word maps back to
-        # the token it came from (#2462 gate B1). Neither pass may cross a
-        # paragraph break, and neither may split a recognized source quotation
-        # body: a phrase that straddles two quotations cannot reserve the tokens
-        # both real copies need, while a claim that contains complete bodies is
-        # still a copy of its line (#2462 gate 5 B1, r9 F1, review 10 F1).
-        #
-        # Run the claim for EVERY spelling, not only the ones whose raw words
-        # occur in the source. A ZWNJ spelling ("Go\u200chome") has a zero
-        # primary-key count while its normalized words still reach the space-
-        # and hyphen-separated copies, and skipping it would make the verdict
-        # depend on which spelling variant was emitted (#2462).
-        for phrase in raw_phrases:
-            count, credited = claim_source_copies(
-                phrase, source_tokens, source_positions, claimed, deferred)
-            capacity += count
-            claimed.update(credited)
-        ensure_normalized_source_tokens()
-        for normalized, raw in normalized_phrases:
-            # When neither side gained a word boundary, the normalized claim is
-            # the raw claim again: skip it rather than scan the same positions.
-            if not normalized_source_changed and normalized == raw:
-                continue
-            count, credited = claim_source_copies(
-                normalized, normalized_source_tokens, normalized_source_positions,
-                claimed, deferred, origins=normalized_source_origins)
-            capacity += count
-            claimed.update(credited)
-        # THIRD PASS: a run of unclaimed source words that joins to the group
-        # key. The two claims above can only reach a copy whose word sequence
-        # equals some emitted spelling's words, and the boundary matcher only
-        # fuses across whitespace or ZWNJ. A copy split by a hyphen, dash or
-        # comma that EVERY emitted spelling fuses at that spot therefore sat in
-        # the group by key while no pass counted it, so two faithful mixed
-        # spellings were summed against a capacity of one (#2462 gate B1).
-        # The one joinability rule is `_fused_run_gap_joins`: the run stays
-        # inside one paragraph and stops at a sentence end. The sentence part is
-        # relaxed at a key offset where an emitted spelling of the group itself
-        # carries a sentence mark, because then the mark divides the emitted
-        # line, not the copy ("Mr. Brown", "Stop. To-day"; gate 3 B1). The
-        # paragraph part is never relaxed. So "Now. Here" never becomes the line
-        # "Nowhere" unless the script emits that mark. One unclaimed run = one
-        # copy, and the shared `claimed` set means no copy is counted twice.
         emitted_total = sum(output_counts[i] for i in group)
-        if emitted_total > capacity:
-            group_key = _boundary_insensitive_key(needles[group[0]])
-            key_length = len(group_key)
-            ensure_normalized_source_joinable()
-            if normalized_source_joinable:
-                normalized_tokens = normalized_source_tokens
-                normalized_origins = normalized_source_origins
-
-                starts = set()
-                for cut in range(1, key_length + 1):
-                    positions = normalized_source_positions.get(group_key[:cut])
-                    if positions:
-                        starts.update(positions)
-                for start in sorted(starts):
-                    length = len(normalized_tokens[start])
-                    stop = start + 1
-                    while length < key_length and stop < len(normalized_tokens):
-                        if normalized_source_hard[stop]:
-                            # A paragraph break is hard: no emitted mark
-                            # relaxes it (#2462 gate 5 B1).
-                            break
-                        if not normalized_source_joinable[stop]:
-                            # The sentence part is relaxed only where the
-                            # emitted line carries a mark at this key offset;
-                            # a paragraph break is never crossed.
-                            if (not normalized_source_paragraphs[stop]
-                                    or length not in get_line_sentence_offsets()):
-                                break
-                        piece = normalized_tokens[stop]
-                        if (length + len(piece) > key_length
-                                or not group_key.startswith(piece, length)):
-                            break
-                        length += len(piece)
-                        stop += 1
-                    if length != key_length:
-                        continue
-                    span = range(normalized_origins[start],
-                                 normalized_origins[stop - 1] + 1)
-                    if any(index in claimed for index in span):
-                        continue
-                    if _claim_crosses_source_boundary(
-                            span.start, span.stop, source_hard_boundaries,
-                            source_quotation_ranges):
-                        # The run may contain one complete quotation body, but
-                        # not part of one, and not two (#2462 r9 F1, gate 5 B1).
-                        continue
-                    capacity += 1
-                    claimed.update(span)
-        # A sentence break can make the end of one source copy
-        # and the start of the next spell the same line. Credit the deferred
-        # raw or normalized match only if neither complete copy used its tokens.
-        # Among overlapping deferred matches, the earliest ending one leaves
-        # the most room for the next.
-        if emitted_total > capacity:
-            for start, stop in sorted(deferred, key=lambda span: (span[1], span[0])):
-                span = range(start, stop)
-                if any(index in claimed for index in span):
-                    continue
-                capacity += 1
-                claimed.update(span)
-        capacity_claimed = claimed
+        capacity, counted_whole_tokens, capacity_claimed = count_group_capacity(
+            group, emitted_total)
         if not capacity:
             # Neither a spelling-independent copy nor a contiguous primary-key
             # copy exists (a paragraph break separates the words, or the line
@@ -2584,6 +2641,58 @@ def get_seam_duplicate_candidates(source_text, entries, *, quote_analysis=None):
     return candidates
 
 
+def _narrator_texts_excluding_source_quotes(source_text, source_narration_text,
+                                            entries, narration):
+    """Strip source-excluded paired quotes from narration entries within budget.
+
+    When `role_specific` counts the source allowance on `source_narration_text`,
+    a quoted span excluded from narration in the source (such as `Exhibit "A"`)
+    must not also be counted as extra narration if a narrator row carried it
+    verbatim (#2558). Subtracting spoken-row occurrences first keeps any true
+    duplicate emitted in both a spoken row and a narrator row, or repeated twice
+    inside narration, counted and blocked.
+    """
+    def quoted_keys(text):
+        return Counter(
+            key for start, stop in spoken_spans(
+                str(text or ""), "paired_quotes", strip_edges=False)
+            if (key := _normalize_words(str(text or "")[start:stop]))
+        )
+
+    excluded = quoted_keys(source_text) - quoted_keys(source_narration_text)
+    if not excluded:
+        return None
+    for index, entry in enumerate(entries):
+        if not narration[index] and isinstance(entry, dict):
+            key = _normalize_words(entry.get("text"))
+            if key and excluded[key]:
+                excluded[key] -= 1
+    if not any(excluded.values()):
+        return None
+    filtered = []
+    for index, entry in enumerate(entries):
+        raw = entry.get("text") if isinstance(entry, dict) else ""
+        if not narration[index] or not isinstance(raw, str) or not raw:
+            filtered.append(_normalize_words(raw))
+            continue
+        spans = spoken_spans(raw, "paired_quotes", strip_edges=False)
+        if not spans:
+            filtered.append(_normalize_words(raw))
+            continue
+        parts = []
+        cursor = 0
+        for start, stop in spans:
+            key = _normalize_words(raw[start:stop])
+            if key and excluded[key] > 0:
+                excluded[key] -= 1
+                parts.append(raw[cursor:start])
+                parts.append(" ")
+                cursor = stop
+        parts.append(raw[cursor:])
+        filtered.append(_normalize_words("".join(parts)))
+    return filtered
+
+
 def find_seam_duplicate_narration(source_text, entries, *, quote_analysis=None,
                                   role_specific=True, source_narration_text=None,
                                   source_normalized=None, count_phrase=None):
@@ -2609,14 +2718,20 @@ def find_seam_duplicate_narration(source_text, entries, *, quote_analysis=None,
     """
     # Role-specific accounting is only sound when the run's quote policy
     # forces source and output roles to agree.
-    allowance_text = (source_narration_text if role_specific and source_narration_text is not None
-                      else source_text)
-    if (role_specific and source_narration_text is not None) or source_normalized is None:
+    use_narration_roles = role_specific and source_narration_text is not None
+    allowance_text = source_narration_text if use_narration_roles else source_text
+    if use_narration_roles or source_normalized is None:
         source_normalized = _normalize_words(allowance_text)
     count_phrase = count_phrase or get_source_phrase_counter(source_normalized)
-    texts = [_normalize_words(entry.get("text")) if isinstance(entry, dict) else ""
-             for entry in entries]
     narration = [_is_narration_row(entry) for entry in entries] if role_specific else [True] * len(entries)
+    texts = (
+        _narrator_texts_excluding_source_quotes(
+            source_text, source_narration_text, entries, narration)
+        if use_narration_roles else None
+    )
+    if texts is None:
+        texts = [_normalize_words(entry.get("text")) if isinstance(entry, dict) else ""
+                 for entry in entries]
     word_lists = [text.split() for text in texts]
     findings = []
     for phrase in get_seam_duplicate_candidates(source_text, entries,

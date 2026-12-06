@@ -17,6 +17,7 @@ import generate_script
 from routers import scripts_library
 from script_preflight import (audit_script, audit_unicode_text,
                               find_contained_source_duplicates,
+                              find_seam_duplicate_narration,
                               get_boundary_insensitive_counter,
                               _boundary_insensitive_key,
                               _build_number_spelling_digit_index,
@@ -2554,6 +2555,296 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                            _entry("Gohome.", "C3"), _entry(control_narration)]
         self.assertEqual([], self._duplicate_findings(control_entries, control))
 
+    def test_single_spelling_counts_hyphenation_variants_and_keeps_numeric_controls(self):
+        """Single-spelling path counts source hyphenation variants via the shared rule (#2484)."""
+        cases = (
+            ('"Mr. Abcd-ef," she said. "Mr. Ab cd ef," he said.', "Mr Ab cd ef."),
+            ('"Mr. Abcd-ef," she said. "Mr. Ab cd ef," he said.', "Mr. Ab cd ef."),
+            ('"To-day," she said. "Today," he said.', "Today."),
+            ('"Abcd-ef," she said. "Ab cd ef," he said.', "Abcdef."),
+        )
+        for source, line in cases:
+            with self.subTest(source=source, line=line):
+                faithful = [_entry(line, "C0"), _entry(line, "C1"),
+                            _entry("she said."), _entry("he said.")]
+                self.assertEqual([], self._duplicate_findings(faithful, source))
+                self.assertEqual([], [f for f in audit_script(faithful, source)["findings"]
+                                      if f["code"] == "contained_source_duplicate"])
+                self.assertEqual([], [f for f in validate_chunk_quality(source, faithful)["findings"]
+                                      if f["code"] == "source_unsupported_contained_duplicate"])
+
+                extra = faithful + [_entry(line, "C2")]
+                findings = self._duplicate_findings(extra, source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("blocking", findings[0]["severity"])
+                self.assertEqual(2, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(3, findings[0]["details"]["all_text_occurrences"])
+                self.assertEqual(0, findings[0]["details"]["unemitted_source_split_support"])
+                self.assertIn("source_unsupported_contained_duplicate",
+                              {f["code"] for f in validate_chunk_quality(source, extra)["findings"]})
+                self.assertIn("contained_source_duplicate",
+                              {f["code"] for f in audit_script(extra, source)["findings"]})
+
+        # Numeric-boundary negative controls: digit-punctuation pairs must not
+        # fuse into a single-number copy on the single-spelling path.
+        for source, line in (
+            ('The range is 5-6. "56," she said.', "56."),
+            ('At 5:30 he left. "530," she said.', "530."),
+            ('Ratio 5/6 held. "56," she said.', "56."),
+            ('Numbers 5, 6 fell. "56," she said.', "56."),
+            ('He paid 1,000 coins. "1000," she said.', "1000."),
+        ):
+            with self.subTest(numeric=source):
+                findings = self._duplicate_findings(
+                    [_entry(line, "C0"), _entry(line, "C1")], source)
+                self.assertEqual(1, len(findings))
+                self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+    def test_dropped_sentence_mark_controls_keep_word_boundary_and_fusion_separate(self):
+        """Dropped-mark capacity keeps faithful mark, word boundary, and fusion separate (#2485)."""
+        source = '"Stop. To-day," she said. "Stop. Today," he said.'
+        # Faithful mark and dropped mark preserving the word boundary both fit 2 copies.
+        for line in ("Stop. Today.", "Stop today."):
+            with self.subTest(line=line):
+                faithful = [_entry(line, "C0"), _entry(line, "C1"),
+                            _entry("she said."), _entry("he said.")]
+                self.assertEqual([], self._duplicate_findings(faithful, source))
+                extra = self._duplicate_findings(faithful + [_entry(line, "C2")], source)
+                self.assertEqual(1, len(extra))
+                self.assertEqual("blocking", extra[0]["severity"])
+                self.assertEqual(2, extra[0]["details"]["source_occurrences"])
+                self.assertEqual(3, extra[0]["details"]["all_text_occurrences"])
+
+        # Mixed spellings that keep the word boundary also catch a third emission.
+        mixed_source = '"Stop. To-day," she said. "Stop. To-day," he said.'
+        mixed_extra = self._duplicate_findings(
+            [_entry("Stop today.", "C0"), _entry("Stop to day.", "C1"),
+             _entry("Stop today.", "C2"), _entry("she said."), _entry("he said.")],
+            mixed_source)
+        self.assertEqual(1, len(mixed_extra))
+        self.assertEqual("blocking", mixed_extra[0]["severity"])
+        self.assertEqual(2, mixed_extra[0]["details"]["source_occurrences"])
+        self.assertEqual(3, mixed_extra[0]["details"]["all_text_occurrences"])
+
+        # Fusing across an omitted sentence mark remains refused (consistent
+        # with the pinned sentence-end invariants on main).
+        fused_omitted = self._duplicate_findings(
+            [_entry("Stop today.", "C0"), _entry("Stopto day.", "C1"),
+             _entry("she said."), _entry("he said.")], source)
+        self.assertEqual(1, len(fused_omitted))
+        self.assertEqual("blocking", fused_omitted[0]["severity"])
+        self.assertEqual(1, fused_omitted[0]["details"]["source_occurrences"])
+        self.assertEqual(2, fused_omitted[0]["details"]["all_text_occurrences"])
+
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Stoptoday.", "C0"), _entry("Stoptoday.", "C1"),
+             _entry("Stoptoday.", "C2"), _entry("she said."), _entry("he said.")],
+            mixed_source))
+
+        # A cross-sentence fused run at a common word boundary must be deferred
+        # behind a real same-sentence copy so boundary spans cannot double-count.
+        deferred_source = '"Ab ab," she said. A-b. A-b, a-b! A-b.'
+        deferred_findings = self._duplicate_findings(
+            [_entry("Ab ab.", "C0"), _entry("Ab ab.", "C1"),
+             _entry("Ab ab.", "C2"), _entry("she said.")],
+            deferred_source)
+        self.assertEqual(1, len(deferred_findings))
+        self.assertEqual("blocking", deferred_findings[0]["severity"])
+        self.assertEqual(2, deferred_findings[0]["details"]["source_occurrences"])
+        self.assertEqual(3, deferred_findings[0]["details"]["all_text_occurrences"])
+
+    def test_adjacent_full_quotations_count_as_a_source_copy_without_crediting_fragments(self):
+        """Adjacent complete-sentence quotations count as one copy; fragments stay rejected (#2510)."""
+        one_copy = '"Go home!" "Wait here."'
+        mixed_pair = [_entry("Go home! Wait here.", "C1"),
+                      _entry("Go\u200bhome! Wait here.", "C2")]
+        findings = self._duplicate_findings(mixed_pair, one_copy)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+        self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+        self.assertIn("source_unsupported_contained_duplicate",
+                      {f["code"] for f in validate_chunk_quality(one_copy, mixed_pair)["findings"]})
+        self.assertIn("contained_source_duplicate",
+                      {f["code"] for f in audit_script(mixed_pair, one_copy)["findings"]})
+
+        self.assertFalse(_claim_crosses_source_boundary(0, 4, (), ((0, 2), (2, 4)), (2,)))
+        self.assertTrue(_claim_crosses_source_boundary(0, 4, (), ((0, 2), (2, 4)), ()))
+        self.assertTrue(_claim_crosses_source_boundary(0, 4, (), ((0, 2), (2, 3), (3, 4)), (2,)))
+
+        two_copies = '"Go home!" "Wait here." "Go home!" "Wait here."'
+        self.assertEqual([], self._duplicate_findings(mixed_pair, two_copies))
+        third = self._duplicate_findings(
+            mixed_pair + [_entry("Go home! Wait here.", "C3")], two_copies)
+        self.assertEqual(1, len(third))
+        self.assertEqual("blocking", third[0]["severity"])
+        self.assertEqual(2, third[0]["details"]["source_occurrences"])
+        self.assertEqual(3, third[0]["details"]["all_text_occurrences"])
+
+        # Negative controls: adjacent fragments and bodies without an emitted
+        # sentence mark between them must stay rejected.
+        for fragment_source in ('"Go home!" "Go" "home!"', '"Go home!" "Go." "home!"'):
+            with self.subTest(source=fragment_source):
+                frag_findings = self._duplicate_findings(
+                    [_entry("Gohome.", "C1"), _entry("Go home.", "C2")], fragment_source)
+                self.assertEqual(1, len(frag_findings))
+                self.assertEqual("blocking", frag_findings[0]["severity"])
+                self.assertEqual(1, frag_findings[0]["details"]["source_occurrences"])
+                self.assertEqual(2, frag_findings[0]["details"]["all_text_occurrences"])
+
+        self.assertEqual([], self._duplicate_findings(
+            mixed_pair, '"Go home!" "Wait" "here."'))
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Go home wait here.", "C1"),
+             _entry("Go\u200bhome wait here.", "C2")],
+            one_copy))
+
+    def test_seam_duplicate_narration_excludes_source_excluded_quotes_symmetrically(self):
+        """Role-specific seam checks exclude source-excluded quotes from narrator counts (#2558)."""
+        from pass_quality import analyze_outer_quote_regions, validate_segment_quality
+
+        # Exact issue repro remains clean through validate_segment_quality.
+        exhibit_source = (
+            "\u2018Yes\u2019 she said, holding up 'Exhibit \u201cA\u201d' to the "
+            "jurors\u2019 faces. The staff put a second copy of the list on the "
+            "notice board before going home."
+        )
+        exhibit_entries = [
+            {"type": "SPOKEN", "text": "Yes"},
+            {"type": "NARRATOR",
+             "text": "she said, holding up 'Exhibit \u201cA\u201d' to the "
+                     "jurors\u2019 faces. The staff put a second copy of the "
+                     "list on the notice board before going home."},
+        ]
+        exhibit_report = validate_segment_quality(
+            exhibit_source, exhibit_entries,
+            quote_analysis=analyze_outer_quote_regions(exhibit_source))
+        self.assertTrue(exhibit_report["passed"], exhibit_report["findings"])
+        self.assertEqual([], find_seam_duplicate_narration(exhibit_source, exhibit_entries))
+
+        # Reachable asymmetry on HEAD: source_narration_text strips "A" as a
+        # SPOKEN region while the narrator row carries it verbatim.
+        placard_source = (
+            '"Yes," she said, pointing at the placard marked "A" beside the '
+            "door. The staff put a second copy of the list on the notice board "
+            "before going home."
+        )
+        placard_narration = (
+            "she said, pointing at the placard marked beside the door. The "
+            "staff put a second copy of the list on the notice board before "
+            "going home."
+        )
+        placard_entries = [
+            {"type": "SPOKEN", "text": "Yes,"},
+            {"type": "NARRATOR",
+             "text": 'she said, pointing at the placard marked "A" beside the '
+                     "door. The staff put a second copy of the list on the "
+                     "notice board before going home."},
+        ]
+        self.assertEqual([], find_seam_duplicate_narration(
+            placard_source, placard_entries, role_specific=True,
+            source_narration_text=placard_narration))
+        placard_report = validate_segment_quality(
+            placard_source, placard_entries,
+            quote_analysis=analyze_outer_quote_regions(placard_source))
+        self.assertNotIn("source_unsupported_duplicate",
+                         {f["code"] for f in placard_report["findings"]})
+
+        # Single-quoted nested double quote excluded from source narration.
+        plan_source = (
+            "\u2018Yes,\u2019 she said, reading 'Plan \u201cA\u201d' from the "
+            "page. The staff put a second copy of the list on the notice board "
+            "before going home."
+        )
+        plan_entries = [
+            {"type": "SPOKEN", "text": "Yes,"},
+            {"type": "NARRATOR",
+             "text": "she said, reading 'Plan \u201cA\u201d' from the page. "
+                     "The staff put a second copy of the list on the notice "
+                     "board before going home."},
+        ]
+        plan_report = validate_segment_quality(
+            plan_source, plan_entries,
+            quote_analysis=analyze_outer_quote_regions(plan_source))
+        self.assertNotIn("source_unsupported_duplicate",
+                         {f["code"] for f in plan_report["findings"]})
+
+        # Genuine repeats still block: repeated quoted term in narration,
+        # duplicated in both SPOKEN and NARRATOR, or repeated narration article.
+        for label, bad_entries in (
+            ("repeated_quoted_term", [
+                {"type": "SPOKEN", "text": "Yes,"},
+                {"type": "NARRATOR",
+                 "text": 'she said, pointing at the placard marked "A" "A" '
+                         "beside the door. The staff put a second copy of the "
+                         "list on the notice board before going home."},
+            ]),
+            ("spoken_plus_narrator_copy", [
+                {"type": "SPOKEN", "text": "Yes,"},
+                {"type": "SPOKEN", "text": "A"},
+                {"type": "NARRATOR",
+                 "text": 'she said, pointing at the placard marked "A" beside '
+                         "the door. The staff put a second copy of the list on "
+                         "the notice board before going home."},
+            ]),
+            ("repeated_narration_article", [
+                {"type": "SPOKEN", "text": "Yes,"},
+                {"type": "NARRATOR",
+                 "text": 'she said, pointing at the placard marked "A" beside '
+                         "the door. The staff put a a second copy of the list "
+                         "on the notice board before going home."},
+            ]),
+        ):
+            with self.subTest(case=label):
+                findings = find_seam_duplicate_narration(
+                    placard_source, bad_entries, role_specific=True,
+                    source_narration_text=placard_narration)
+                self.assertEqual(1, len(findings))
+                self.assertEqual("seam_duplicate_narration", findings[0]["code"])
+                self.assertEqual("a", findings[0]["details"]["phrase"])
+                self.assertEqual(1, findings[0]["details"]["source_occurrences"])
+                self.assertEqual(2, findings[0]["details"]["output_occurrences"])
+
+        # Quotes kept inside source_narration_text (lexical quotes in NARRATOR)
+        # must NOT be stripped from narrator rows under role_specific=True.
+        lexical_source = (
+            'They called him the \u201cSilver Knight\u201d. '
+            'He waited there quietly. A child whispered, "Go now."'
+        )
+        lexical_narration = (
+            'They called him the \u201cSilver Knight\u201d. '
+            'He waited there quietly. A child whispered,'
+        )
+        lexical_dup = find_seam_duplicate_narration(
+            lexical_source, [
+                {"type": "NARRATOR",
+                 "text": "They called him the \u201cSilver Knight\u201d."},
+                {"type": "NARRATOR",
+                 "text": "Silver Knight. He waited there quietly. A child whispered,"},
+                {"type": "SPOKEN", "text": "Go now."},
+            ], role_specific=True, source_narration_text=lexical_narration)
+        self.assertEqual(1, len(lexical_dup))
+        self.assertEqual("silver knight", lexical_dup[0]["details"]["phrase"])
+        self.assertEqual(1, lexical_dup[0]["details"]["source_occurrences"])
+        self.assertEqual(2, lexical_dup[0]["details"]["output_occurrences"])
+
+        # Permissive path (role_specific=False) keeps whole-source/whole-output counts.
+        self.assertEqual([], find_seam_duplicate_narration(
+            placard_source, placard_entries, role_specific=False,
+            source_narration_text=placard_narration))
+        permissive_dup = find_seam_duplicate_narration(
+            placard_source, [
+                {"type": "SPOKEN", "text": "Yes,"},
+                {"type": "NARRATOR",
+                 "text": 'she said, pointing at the placard marked "A" "A" '
+                         "beside the door. The staff put a second copy of the "
+                         "list on the notice board before going home."},
+            ], role_specific=False, source_narration_text=placard_narration)
+        self.assertEqual(1, len(permissive_dup))
+        self.assertEqual(2, permissive_dup[0]["details"]["source_occurrences"])
+        self.assertEqual(3, permissive_dup[0]["details"]["output_occurrences"])
+
     def test_spelling_key_treats_every_invisible_format_character_alike(self):
         """ONE normalizer for the key and copy claiming covers every Cf character (#2462)."""
         base = _boundary_insensitive_key("And then")
@@ -3179,16 +3470,19 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         for source, entries, line in cases:
             with self.subTest(line=line):
                 report = audit_script(entries, source)
-                duplicate = next(finding for finding in report["findings"]
-                                 if finding["code"] == "contained_source_duplicate")
-                self.assertEqual("manual_review", duplicate["severity"])
-                self.assertEqual(1, duplicate["details"]["unemitted_source_split_support"])
+                self.assertEqual([], [finding for finding in report["findings"]
+                                      if finding["code"] == "contained_source_duplicate"])
                 self.assertEqual(0, report["counts"]["blocking"])
                 self.assertTrue(generate_script.passes_final_generation_gate(
                     validate_chunk_quality(source, entries), report))
 
                 extra = entries + [_entry(line, "ANNA")]
                 blocked = audit_script(extra, source)
+                duplicate = next(finding for finding in blocked["findings"]
+                                 if finding["code"] == "contained_source_duplicate")
+                self.assertEqual("blocking", duplicate["severity"])
+                self.assertEqual(2, duplicate["details"]["source_occurrences"])
+                self.assertEqual(3, duplicate["details"]["all_text_occurrences"])
                 self.assertEqual(1, blocked["counts"]["blocking"])
                 self.assertFalse(generate_script.passes_final_generation_gate(
                     validate_chunk_quality(source, extra), blocked))
