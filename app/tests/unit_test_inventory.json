@@ -5508,6 +5508,7 @@
     , "tests.test_dialogue_spans.SpanTest.test_a_german_closer_is_not_mistaken_for_an_english_opener"
     , "tests.test_dialogue_spans.SpanTest.test_a_german_quote_in_an_english_book_is_not_given_a_voice"
     , "tests.test_dialogue_spans.SpanTest.test_a_german_speech_holding_an_inch_mark_keeps_full_speech"
+    , "tests.test_dialogue_spans.SpanTest.test_a_glued_empty_nested_pair_is_asked_the_german_pairing_question"
     , "tests.test_dialogue_spans.SpanTest.test_a_later_german_pair_does_not_merge_an_earlier_speech"
     , "tests.test_dialogue_spans.SpanTest.test_a_later_german_pair_does_not_reopen_the_reply_mark"
     , "tests.test_dialogue_spans.SpanTest.test_a_later_number_mark_behind_a_new_opener_cannot_close"
@@ -5518,6 +5519,7 @@
     , "tests.test_dialogue_spans.SpanTest.test_a_multi_paragraph_german_speech_keeps_mains_pairing"
     , "tests.test_dialogue_spans.SpanTest.test_a_multi_paragraph_speech_that_does_not_reopen_the_quote_is_refused"
     , "tests.test_dialogue_spans.SpanTest.test_a_pair_across_narration_is_refused_whatever_its_length"
+    , "tests.test_dialogue_spans.SpanTest.test_a_pair_glued_to_a_polish_closer_casts_no_german_vote"
     , "tests.test_dialogue_spans.SpanTest.test_a_paired_nested_english_quotation_keeps_the_inch"
     , "tests.test_dialogue_spans.SpanTest.test_a_paragraph_final_mark_is_a_reprise_closer_only_when_unbalanced"
     , "tests.test_dialogue_spans.SpanTest.test_a_printed_name_before_every_opening_mark_is_found"
@@ -5550,6 +5552,7 @@
     , "tests.test_dialogue_spans.SpanTest.test_an_english_reply_inside_brackets_does_not_hold_a_german_speech_open"
     , "tests.test_dialogue_spans.SpanTest.test_an_inch_mark_at_a_line_end_outside_speech_starts_no_span"
     , "tests.test_dialogue_spans.SpanTest.test_an_inch_mark_before_a_dialogue_paragraph_does_not_start_the_span"
+    , "tests.test_dialogue_spans.SpanTest.test_an_inch_mark_does_not_cancel_a_nested_polish_pair"
     , "tests.test_dialogue_spans.SpanTest.test_an_inch_mark_inside_speech_does_not_split_the_span"
     , "tests.test_dialogue_spans.SpanTest.test_an_orphan_closer_after_nesting_keeps_both_speeches"
     , "tests.test_dialogue_spans.SpanTest.test_an_orphan_closing_mark_does_not_swallow_narration"
@@ -5592,7 +5595,9 @@
     , "tests.test_dialogue_spans.UnclosedOpenerTest.test_an_unclosed_opener_with_a_body_still_yields_its_span"
     , "tests.test_dialogue_spans.UnclosedOpenerTest.test_every_unclosed_opener_with_no_body_yields_no_span"
     , "tests.test_dialogue_spans.UnclosedOpenerTest.test_mark_entries_matches_origin_main_on_straddling_lines"
+    , "tests.test_dialogue_spans.UnclosedOpenerTest.test_membership_is_tested_against_the_merged_primary_pairs"
     , "tests.test_dialogue_spans.UnclosedOpenerTest.test_non_empty_spans_are_byte_identical_to_origin_main"
+    , "tests.test_dialogue_spans.UnclosedOpenerTest.test_only_whitespace_makes_an_unclosed_opener_body_empty"
   ]
   , "test_direct_path_admission": [
     "tests.test_direct_path_admission.AdministratorAliasTests.test_administrator_alias_chain_is_followed"

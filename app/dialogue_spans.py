@@ -2576,12 +2576,7 @@ def spoken_spans(text, convention=None, weak_dash=None, *, strip_edges=True):
         raise ValueError(f"Unknown dialogue convention: {convention!r}")
     validate_spoken_spans(spans, text)
     spans.sort()
-    merged = []
-    for start, end in spans:
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-        else:
-            merged.append((start, end))
+    merged = _merge_sorted_ranges(spans)
     if convention == "paired_quotes" and strip_edges:
         # Speakable spans omit the whitespace just inside a delimiter, the
         # same characters `analyze_outer_quote_regions` leaves out of its
@@ -2597,7 +2592,18 @@ def spoken_spans(text, convention=None, weak_dash=None, *, strip_edges=True):
     return merged
 
 
-def _unclosed_opener_spans(text, pairs):
+def _merge_sorted_ranges(ranges):
+    """-> sorted `(start, end)` ranges with every touching or overlapping run joined."""
+    merged = []
+    for start, end in ranges:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _unclosed_opener_spans(text, pairs, inside_primary):
     """-> [(start, end)] for every unclosed opener, empty bodies included.
 
     The range runs from just after the mark to the end of its paragraph. A body
@@ -2605,15 +2611,16 @@ def _unclosed_opener_spans(text, pairs):
     that knows which openers are unclosed is also the place mark_entries asks
     about a line straddling such a mark. get_other_speech_spans drops those
     ranges because they are not speech.
+
+    `inside_primary(start, end)` is the caller's membership test against the
+    merged primary pairs, so the pairs are merged once per call (#2420).
     """
+    # An opening mark with no partner: speech to the end of its paragraph.
+    # Membership is one bisect into the merged pairs, not a scan of all of
+    # them per opener, which made well-formed books quadratic. The mark that
+    # CLOSES a real pair is skipped: `“` closes `„…“`, so without this every
+    # German speech ended in a phantom "unclosed opener".
     closed = {stop for _begin, stop in pairs}
-    merged = []
-    for begin, stop in pairs:
-        if merged and begin <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], stop))
-        else:
-            merged.append((begin, stop))
-    starts = [begin for begin, _stop in merged]
     spans = []
     # Openers are ordered: reuse this paragraph's end, including the absence
     # of another break, as _paired_spans does.
@@ -2625,8 +2632,7 @@ def _unclosed_opener_spans(text, pairs):
                 continue
             if match.start() in closed:
                 continue
-            index = bisect_right(starts, start) - 1
-            if index >= 0 and merged[index][1] >= start:
+            if inside_primary(start, start):
                 continue
             if paragraph_break is None or 0 <= paragraph_break < start:
                 paragraph_break = _next_blank_line(text, start)
@@ -2673,19 +2679,13 @@ def _other_speech_spans(text, convention, weak_dash=None):
     `spans` is what get_other_speech_spans returns. `no_body_opener_spans` are
     the unclosed opener ranges with no paragraph body: not speech, so not
     returned, but mark_entries still tests a line against them so a line that
-    straddles such a mark keeps main's verdict ("other convention", not
-    narration). `weak_dash` is the whole-book `--` decision, as in
-    `spoken_spans`.
+    straddles such a mark is still "other convention", not narration.
+    `weak_dash` is the whole-book `--` decision, as in `spoken_spans`.
     """
     if convention is None:
         return [], []
     pairs = sorted(_paired_spans(text))
-    merged = []
-    for begin, stop in pairs:
-        if merged and begin <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], stop))
-        else:
-            merged.append((begin, stop))
+    merged = _merge_sorted_ranges(pairs)
     starts = [begin for begin, _stop in merged]
 
     def inside_primary(start, end):
@@ -2720,20 +2720,17 @@ def _other_speech_spans(text, convention, weak_dash=None):
     if convention != "paired_quotes":
         spans += pairs
         return spans, []
-    # An opening mark with no partner: speech to the end of its paragraph.
-    # Membership is one bisect into the merged pairs, not a scan of all of
-    # them per opener, which made well-formed books quadratic. The mark that
-    # CLOSES a real pair is skipped: `“` closes `„…“`, so without this every
-    # German speech ended in a phantom "unclosed opener".
     no_body = []
-    for start, end in _unclosed_opener_spans(text, pairs):
+    for start, end in _unclosed_opener_spans(text, pairs, inside_primary):
         # An opener with no paragraph body is not speech. Without this an
         # opener at the end of the text, or immediately before a blank line,
         # comes back as the zero-length (start, start) range that
         # validate_spoken_spans refuses. Whitespace-only counts as empty.
         # Characters mark_entries' normalization removes that are not
-        # whitespace (zero-width marks, U+00AD, ＂) are not covered here, so a
-        # body made only of them still yields a span. The scan stops at the
+        # whitespace (U+2060 WORD JOINER, U+00AD SOFT HYPHEN, the QUOTE_MARKS
+        # such as ＂) are not covered here, so a body made only of them still
+        # yields a span; other zero-width characters (U+200B, U+200D, U+FEFF)
+        # are not removed by normalization at all. The scan stops at the
         # first non-whitespace character, so it costs nothing for ordinary
         # speech.
         (spans if _NON_WHITESPACE.search(text, start, end) else no_body).append(
@@ -2911,9 +2908,9 @@ def mark_entries(entries, source_text, convention=None, speaker_names=None):
     continued_weak = (_weak_dash_continuation_ranges(source_text)
                       if weak_dash else [])
     # A line that straddles an unclosed opener with no paragraph body is still
-    # "other convention", not narration: that was main's verdict, and this is a
-    # contract fix, not a change to what reaches the audio. Those ranges are
-    # no longer returned by get_other_speech_spans, so they are tested here.
+    # "other convention", not narration: #2380 changed what
+    # get_other_speech_spans returns, not what reaches the audio. Those ranges
+    # are not returned by get_other_speech_spans, so they are tested here.
     other_speech = other_speech + no_body_openers
     entries = list(entries)
     if speaker_names is None:
