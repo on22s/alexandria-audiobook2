@@ -3744,11 +3744,12 @@
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_ambiguous_no_and_etc_end_a_sentence_before_a_confident_start"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_ambiguous_starts_keep_names_numbers_decimals_and_acronyms_together"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_boundary_scan_is_bounded_per_piece_not_the_whole_suffix"
+    , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_bounded_word_cut_can_still_land_at_the_company_and_junction"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_chunk_budget_at_terminal_abbreviation_uses_the_sentence_cut"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_closed_company_label_and_terminal_question_at_the_default_tts_budget"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_commas_semicolons_and_colons_are_not_boundaries"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_company_suffix_after_an_opening_mark_is_not_promoted"
-    , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_company_suffix_before_and_is_never_a_tts_cut"
+    , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_company_suffix_before_and_is_never_a_sentence_cut"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_company_suffix_before_and_keeps_the_company_name_together"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_cut_includes_the_separator_after_the_current_sentence"
     , "tests.test_chunk_sentence_boundaries.SentenceChunkBoundaryTests.test_explicit_stop_after_company_abbreviation_at_the_default_tts_budget"
@@ -12753,7 +12754,7 @@
   ]
   , "test_property_faker_names": [
     "tests.test_property_faker_names.CompanyJunctionTests.test_a_company_suffix_before_a_sentence_starter_ends_the_sentence"
-    , "tests.test_property_faker_names.CompanyJunctionTests.test_a_company_suffix_before_and_is_never_a_tts_cut"
+    , "tests.test_property_faker_names.CompanyJunctionTests.test_a_company_suffix_before_and_is_never_a_sentence_cut"
     , "tests.test_property_faker_names.FixtureTests.test_each_pool_is_written_in_its_script"
     , "tests.test_property_faker_names.FixtureTests.test_nickname_groups_cover_every_script"
     , "tests.test_property_faker_names.FixtureTests.test_no_two_names_share_an_identity_key"
@@ -13011,6 +13012,7 @@
   ]
   , "test_qwen_final_epub_repairs": [
     "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_bounded_member_rejects_short_declared_payload"
+    , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_corrupt_deflate_metadata_has_malformed_value_error_contract"
     , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_corrupt_lzma_metadata_has_malformed_value_error_contract"
     , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_language_parser_has_value_error_contract"
     , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_language_path_requires_current_named_identity"
@@ -13023,6 +13025,7 @@
     , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_retained_bytes_and_hash_require_current_named_identity"
     , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_root_alias_member_refused_before_source_copy"
     , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_root_alias_member_refused_by_built_validator"
+    , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_spine_codec_failure_is_refused_at_upload_and_fails_the_build_loudly"
     , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_streamed_member_rejects_short_declared_payload"
     , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_streamed_zip64_member_roundtrip"
     , "tests.test_qwen_final_epub_repairs.FinalEpubAdmissionTests.test_unavailable_metadata_codec_diagnostic_is_bounded"
@@ -13052,8 +13055,15 @@
     , "tests.test_qwen_final_runtime_repairs.FinalOwnedCaptureCancellationTests.test_polling_deadline_preserves_original_timeout_and_partial_bytes"
     , "tests.test_qwen_final_runtime_repairs.FinalOwnedCaptureCancellationTests.test_prelaunch_callback_exception_does_not_start_child"
     , "tests.test_qwen_final_runtime_repairs.FinalOwnedCaptureCancellationTests.test_stop_failure_preserves_cancellation_and_still_stops"
+    , "tests.test_qwen_final_runtime_repairs.FinalPunctuationPlannerTests.test_planner_work_grows_linearly_whatever_the_fold_compares"
     , "tests.test_qwen_final_runtime_repairs.FinalPunctuationPlannerTests.test_punctuation_fold_does_not_rescan_all_spoken_candidates"
     , "tests.test_qwen_final_runtime_repairs.FinalWorkerBridgeTests.test_collector_retains_distinct_gpu_and_task_descriptors"
+    , "tests.test_qwen_final_runtime_repairs.OwnedWorkerCancellationTests.test_capture_without_callback_or_timeout_completes_naturally"
+    , "tests.test_qwen_final_runtime_repairs.OwnedWorkerCancellationTests.test_clean_cancellation_is_unchanged"
+    , "tests.test_qwen_final_runtime_repairs.OwnedWorkerCancellationTests.test_natural_exit_still_closes_the_owner_control"
+    , "tests.test_qwen_final_runtime_repairs.OwnedWorkerCancellationTests.test_owner_close_failure_stays_primary_for_lease_retention"
+    , "tests.test_qwen_final_runtime_repairs.OwnedWorkerCancellationTests.test_stop_failure_keeps_cancellation_primary"
+    , "tests.test_qwen_final_runtime_repairs.OwnedWorkerCancellationTests.test_stop_failure_still_replaces_a_timeout"
   ]
   , "test_qwen_final_ui_repairs": [
     "tests.test_qwen_final_ui_repairs.FinalUiRepairTests.test_actual_source_capture_cancellation_has_cancelled_terminal_contract"
@@ -13574,6 +13584,7 @@
     , "tests.test_readalong_timing_preference_reader.TimingPreferenceReadTests.test_missing_first_install_keeps_stable_default"
     , "tests.test_readalong_timing_preference_reader.TimingPreferenceReadTests.test_named_path_identity_change_at_eof_is_refused"
     , "tests.test_readalong_timing_preference_reader.TimingPreferenceReadTests.test_same_size_atomic_rename_during_read_is_refused"
+    , "tests.test_readalong_timing_preference_reader.TimingPreferenceReadTests.test_short_read_with_an_unchanged_version_is_refused"
     , "tests.test_readalong_timing_preference_reader.TimingPreferenceReadTests.test_truncation_during_read_is_refused"
   ]
   , "test_readaloud_build_log": [
@@ -15906,6 +15917,7 @@
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_direct_txt_missing_message_offers_the_identical_reupload"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_direct_txt_outside_uploads_scans_only_its_own_folder"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_download_missing_message_names_a_usable_recovery"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_download_refuses_nonregular_artifacts_at_the_route"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_download_refuses_unreadable_or_non_finite_state_and_keeps_the_artifact"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_download_site_uses_the_binding_and_gates_on_the_receipt"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_duplicate_identical_retained_epubs_still_refuse_ambiguity"
@@ -15931,6 +15943,7 @@
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_stale_active_digest_keeps_the_canonical_retained_epub"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_stale_active_digest_without_retained_bytes_names_the_active_binding"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_stale_provenance_message_is_consistent_with_the_recovery_advice"
+    , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_timing_language_reads_the_hashed_bytes_not_a_later_swap"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_timing_missing_receipt_digest_does_not_repeat_rebuild"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_timing_site_hash_gates_the_binding_candidate"
     , "tests.test_saved_script_retained_epub.SavedScriptRetainedEpubTests.test_unchanged_active_script_reattaches_and_keeps_rendered_audio"
