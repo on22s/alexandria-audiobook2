@@ -1977,7 +1977,7 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
         path.write_text(json.dumps({"favorites": [], "shared": {}, "casts": {"series": {"members": members}}}),
                         encoding="utf-8")
 
-    def _save(self, path, book_id, names):
+    def _save(self, path, book_id, names, shared=()):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         api = FastAPI()
@@ -1992,7 +1992,8 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
                  patch.object(core_module, "VOICE_LIBRARY_PATH", str(path)), \
                  patch.object(voice_library_module, "_script_line_counts", return_value={n: 3 for n in names}), \
                  patch.object(voice_library_module, "get_active_book_id", return_value=book_id):
-                return client.post("/api/voice_library/save", json={"cast": "series", "characters": list(names)})
+                return client.post("/api/voice_library/save", json={"cast": "series", "characters": list(names),
+                                                                    "shared": list(shared)})
 
     def _match(self, path, names):
         lib = json.loads(path.read_text(encoding="utf-8"))
@@ -2072,6 +2073,22 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
                     core_module.get_stored_member_key(
                         json.loads(before)["casts"]["series"]["members"],
                         core_module.get_cast_member_key(pair[0], None))
+
+    def test_cast_member_beats_the_shared_member_it_folds_to(self):
+        lib = {"shared": {"strauß": {"name": "Strauß", "config": {"type": "custom"}}},
+               "casts": {"series": {"members": {"strauss": {"name": "STRAUSS", "config": {"type": "lora"}}}}}}
+        pool = voice_library_module._cast_match_pool(lib, "series", "book3", aliases={})
+        self.assertEqual(["strauss"], sorted(pool))
+        match = voice_library_module._build_match_proposals({"Strauß": 1}, pool)[0]["match"]
+        self.assertEqual(("strauss", "cast", True), (match["key"], match["source"], match["exact"]))
+
+    def test_shared_choice_compares_the_fold(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "voice_library.json"
+            self._write_main_library(path, [], "book1")
+            response = self._save(path, "book2", ["Strauß"], shared=["STRAUSS"])
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual({"cast": [], "shared": ["Strauß"]}, response.json()["saved"])
 
     def test_stored_member_lookup_folds_the_name_and_keeps_the_book_scope_exact(self):
         lib = {"casts": {"series": {"members": {"strauß": {"name": "Strauß"}}}}}
