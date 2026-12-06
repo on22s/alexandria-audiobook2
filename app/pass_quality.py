@@ -4831,6 +4831,20 @@ _AUTO_QUALIFIER_VERB = re.compile(
     r"certif(?:y|ies|ied)|demonstrat(?:e|es|ed)|attest(?:s|ed)?)|"
     r"(?P<uncertain_adj>unconfirmed|unverified|uncertain|unclear|doubtful|questionable)"
     r")\b", re.I)
+# The fresh policy's report list (#2625): the reporting verbs above plus the
+# public verbs of Biber (1988), as listed in Nini's Multidimensional Analysis
+# Tagger, that report a statement without presupposing it and take no person
+# object. Factive (admit, disclose), commissive (promise, vow), predictive
+# (predict, forecast), person-object (warn, tell) and multi-sense (add,
+# repeat, reply, write) verbs are left out: Pass 2 still decides them.
+# Saved grammars keep _AUTO_QUALIFIER_VERB, so archived runs replay unchanged.
+_AUTO_PUBLIC_REPORT_VERB = (
+    r"affirm(?:s|ed)?|announc(?:e|es|ed)|assert(?:s|ed)?|boast(?:s|ed)?|comment(?:s|ed)?|"
+    r"complain(?:s|ed)?|contend(?:s|ed)?|declar(?:e|es|ed)|explain(?:s|ed)?|hint(?:s|ed)?|"
+    r"maintain(?:s|ed)?|mention(?:s|ed)?|proclaim(?:s|ed)?|protest(?:s|ed)?|remark(?:s|ed)?|"
+    r"stat(?:e|es|ed)|swear(?:s)?|swore|sworn|testif(?:y|ies|ied)")
+_AUTO_FRESH_QUALIFIER_VERB = re.compile(_AUTO_QUALIFIER_VERB.pattern.replace(
+    "(?P<report>", f"(?P<report>{_AUTO_PUBLIC_REPORT_VERB}|", 1), re.I)
 _AUTO_QUALIFIER_ADJUNCT_PIECE = (
     r"(?:"
     r"(?:earlier|later|then|now|once|still|already|recently|yesterday|today|tonight|"
@@ -5018,28 +5032,29 @@ class AutoQuoteRoleAbstention(Exception):
 def _is_auto_predicate_qualifier(inner, *, qualifier_policy=False):
     """Whether this aside qualifies the host claim rather than describing its subject.
 
-    The fresh policy (True) is report_subject_v1's grammar, accepted only when
-    a dependency parse picks the same matrix report verb. Otherwise it raises
-    AutoQuoteRoleAbstention.
+    The fresh policy (True) is report_subject_v1's grammar with the longer
+    report list, accepted only when a dependency parse picks the same matrix
+    report verb. Otherwise it raises AutoQuoteRoleAbstention.
     """
     if qualifier_policy is not True:
         return _get_auto_predicate_qualifier_reading(inner, qualifier_policy=qualifier_policy)[0]
     result, verb = _get_auto_predicate_qualifier_reading(
-        inner, qualifier_policy=REPORT_SUBJECT_AUTO_QUOTE_ROLES)
+        inner, qualifier_policy=REPORT_SUBJECT_AUTO_QUOTE_ROLES, report_verbs=_AUTO_FRESH_QUALIFIER_VERB)
     if verb is not None:
         import quote_role_parser
         reason = quote_role_parser.get_report_verb_disagreement(
-            *verb, report_verb_pattern=_AUTO_QUALIFIER_VERB)
+            *verb, report_verb_pattern=_AUTO_FRESH_QUALIFIER_VERB)
         if reason:
             raise AutoQuoteRoleAbstention(reason)
     return result
 
 
-def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False):
+def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, report_verbs=_AUTO_QUALIFIER_VERB):
     """Return (qualifies, verb) under one saved grammar.
 
     verb is (clause, start, end) for the matrix report verb the grammar chose,
-    or None when no report verb could decide the answer.
+    or None when no report verb could decide the answer. report_verbs is the
+    report list the clause is read with; saved grammars keep the default.
     """
     nested = _get_auto_closed_asides(inner)
     blanked = _blank_auto_spans(inner, nested)
@@ -5060,8 +5075,12 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False):
         return False, None
     if _AUTO_QUALIFIER_OPENER.match(body):
         return True, None
-    if _AUTO_QUALIFIER_AS_FAR_AS.match(body):
-        return bool(_AUTO_QUALIFIER_AS_FAR_EPISTEMIC.search(body)), None
+    if far := _AUTO_QUALIFIER_AS_FAR_AS.match(body):
+        if _AUTO_QUALIFIER_AS_FAR_EPISTEMIC.search(body):
+            return True, None
+        # "as far as the gate" and "as far as the clerk could judge" differ
+        # only by a verb the list lacks, so the rules name no verb (#2625).
+        return False, (body[far.end():].lstrip(), None, None)
     if (_EPISTEMIC_UNCERTAINTY_ADVERB_RE.fullmatch(body)
             or _UNASSERTED.fullmatch(body)
             or _AUTO_QUALIFIER_BARE_UNCERTAIN.fullmatch(body)):
@@ -5086,7 +5105,7 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False):
     stop = (_get_auto_matrix_report_end(clause, allowed_tail, subject_end)
             if qualifier_policy in _AUTO_MATRIX_REPORT_POLICIES else len(clause))
     examined = None
-    for match in _AUTO_QUALIFIER_VERB.finditer(clause, subject_end, stop):
+    for match in report_verbs.finditer(clause, subject_end, stop):
         head = clause[:match.start()]
         tail = clause[match.end():]
         if _AUTO_QUALIFIER_HEAD_SUBORDINATOR.search(head) or _AUTO_QUALIFIER_NOUN_PREFIX.search(head):
@@ -5120,20 +5139,20 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False):
         if match["factive"]:
             return negated, verb
     # Every report verb took an overt object, or a non-report governor bounded
-    # the search before any report verb was examined. Ask the parse to confirm
-    # that matrix verb. When the rules rejected every report-lexicon word without
-    # naming a non-report matrix verb (e.g. a head subordinator or noun prefix),
-    # still gate through the parse with start=None so rules never decide alone.
+    # the search before any report verb was examined. That governor has an
+    # overt clause after it, so it answers False whether or not it reports;
+    # the parse must confirm it is the matrix verb.
     if stop < len(clause):
         bound = re.search(r"\S+$", clause[:stop])
         if examined is not None or (
-                _AUTO_QUALIFIER_VERB.search(clause)
-                and not _AUTO_QUALIFIER_VERB.fullmatch(bound[0])):
+                report_verbs.search(clause)
+                and not report_verbs.fullmatch(bound[0])):
             return False, (clause, bound.start(), stop)
     if examined is None:
-        if _AUTO_QUALIFIER_VERB.search(clause):
-            return False, (clause, None, None)
-        return False, None
+        # The rules named no listed matrix verb: a head subordinator or noun
+        # prefix hid one, or the verb ("announced") is not on the list. No
+        # token can be compared, so the clause is left to Pass 2 (#2625).
+        return False, (clause, None, None)
     return False, examined
 
 

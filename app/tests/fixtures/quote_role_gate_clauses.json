@@ -608,7 +608,7 @@
    "shape": "generic-matrix",
    "clause": "as the archivist wrote Nola had surmised the cause just then",
    "label": false,
-   "gate": false
+   "gate": "abstain:disagree"
   },
   {
    "set": "fixture",
@@ -811,7 +811,7 @@
    "shape": "inner-report-mute",
    "clause": "the log quoted a rumor [the amber radio was muted by then]",
    "label": false,
-   "gate": false
+   "gate": "abstain:no_rules_verb"
   },
   {
    "set": "fixture",
@@ -895,7 +895,7 @@
    "shape": "reported-nested-state",
    "clause": "the clerk quoted a rumor [the amber radio was muted today]",
    "label": false,
-   "gate": false
+   "gate": "abstain:no_rules_verb"
   },
   {
    "set": "fixture",
@@ -1063,7 +1063,7 @@
    "shape": "mute-noun-dispute",
    "clause": "as the dispute ended",
    "label": false,
-   "gate": false
+   "gate": "abstain:no_rules_verb"
   },
   {
    "set": "fixture",

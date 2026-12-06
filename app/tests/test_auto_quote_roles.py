@@ -423,6 +423,17 @@ class AutoQuoteRoleTests(unittest.TestCase):
         unparsed = ("As the guide we never trusted disputed",
                     "as the guide we suspected before noon guessed just then",
                     "as the man we suspected after the hearing guessed just then")
+        # Each of these leads has an aside or continuation whose verb is not on
+        # the report list ("both were offline", "the crew would have heard"),
+        # which the fresh policy leaves to Pass 2 (#2625 round 30).
+        unlisted = ("By noon (the brass radio repeated a warning today), no radio was audible. ",
+                    "Neither radio (both were offline) played a warning. ",
+                    "Neither the bell nor the brass radio (both were offline) played a warning. ",
+                    "Had the brass radio (which was tested) played a warning, the crew would have heard. ",
+                    radio + "During the rehearsal that the harbor keeper planned earlier, no radio was audible today,"
+                    " then the keeper nodded. ",
+                    radio + "The brass radio was turned (as nobody watched) off before the reading. ",
+                    radio + "The brass radio was turned (as the dispute ended) off before the reading. ")
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,
                      worker.REPORT_SUBJECT_QUOTE_CUT_PLAN, worker.REPORT_SUBJECT_NATIVE_QUOTE_PLAN,
                      worker.MATRIX_REPORT_QUOTE_CUT_PLAN, worker.MATRIX_REPORT_NATIVE_QUOTE_PLAN,
@@ -627,12 +638,18 @@ class AutoQuoteRoleTests(unittest.TestCase):
                          gated(report, speech)),
                     ))
             for lead, expected in expected_cases:
+                left = policy is True and lead[:-len(card)] in unlisted
+                if left:
+                    expected = both
                 # One chunk, then the same text across a cut before the quotation.
                 for chunks, index in (([f"{lead} {quoted} {heard}"], 0), ([lead, f"{quoted} {heard}"], 1)):
                     analysis = list(worker.iter_chunk_quote_analyses(chunks, auto_quote_roles=policy))[index]
                     source = chunks[index]
                     voiced = ([narrator(lead)] if index == 0 else []) + [spoken(body), narrator(heard)]
                     with self.subTest(plan=plan, lead=lead[:70], length=len(lead) + 1, chunks=len(chunks)):
+                        if left:
+                            self.assertIn("no_rules_verb", [item["reason"] for item in
+                                                            analysis.get("auto_quote_abstentions", ())])
                         self.assertEqual("SPOKEN" in expected, worker.validate_segment_for_params(
                             source, voiced, params, analysis)["passed"])
                         self.assertEqual("NARRATOR" in expected, worker.validate_segment_for_params(
