@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import cast_list
 import three_pass_generate as tp
-from generate_script import LLMGenParams
+from generate_script import LLMGenParams, call_llm_for_entries
 from llm_request_budget import (get_packed_prompt_token_estimate,
                                 get_prompt_token_estimate,
                                 get_suspect_prompt_tokens)
@@ -61,6 +61,7 @@ class SuspectPromptTokensTest(unittest.TestCase):
         for usage in (None, NS(), NS(prompt_tokens=None), NS(prompt_tokens=0),
                       NS(prompt_tokens=True), NS(prompt_tokens=-100),
                       NS(prompt_tokens=100.5), NS(prompt_tokens="100"),
+                      NS(input_tokens=100), {"input_tokens": 100},
                       {"prompt_tokens": 0}, {}):
             with self.subTest(usage=usage):
                 self.assertIsNone(get_suspect_prompt_tokens(self.messages, usage))
@@ -219,6 +220,48 @@ class CastListTruncationTest(unittest.TestCase):
             self.assertEqual(100, provenance["usage"]["prompt_tokens"])
             self.assertIn("WARNING: server reported prompt_tokens=100", output.getvalue())
 
+    def test_warn_only_across_usage_shapes(self):
+        """Usage shape changes cast truncation warnings and provenance only."""
+        window = ("Alice walked to the harbour and waited for the ferry. " * 600)[:30000]
+        usages = {
+            "missing": None,
+            "honest": NS(prompt_tokens=len(window) // 4, completion_tokens=9),
+            "suspect": NS(prompt_tokens=100, completion_tokens=9),
+            "integral float": NS(prompt_tokens=100.0, completion_tokens=9),
+            "zero": NS(prompt_tokens=0, completion_tokens=9),
+            "negative": NS(prompt_tokens=-1, completion_tokens=9),
+            "bool": NS(prompt_tokens=True, completion_tokens=9),
+            "anthropic input_tokens only": {"input_tokens": 100},
+            "deepseek subset": {"prompt_tokens": 4000, "prompt_cache_hit_tokens": 3500},
+            "anthropic separate": NS(prompt_tokens=4000, cache_read_input_tokens=3500),
+            "dict suspect": {"prompt_tokens": 100, "completion_tokens": 9},
+        }
+        shaping = lambda record: {key: value for key, value in record.items()
+                                  if key not in ("usage", "prompt_tokens_suspect",
+                                                 "prompt_tokens_estimate")}
+        results = {}
+        for name, usage in usages.items():
+            client = _CastClient(self.reply, usage)
+            reports = []
+            cast, windows, dropped = cast_list.request_incremental_cast(
+                client, "m", window, 30000, 8000, report=reports.append)
+            results[name] = (cast, windows, dropped, client.requests, "\n".join(reports))
+        control_cast, control_windows, control_dropped, control_requests, _ = results["missing"]
+        self.assertEqual([{"name": "ALICE", "aliases": []}], control_cast)
+        self.assertEqual([], control_dropped)
+        self.assertEqual(1, len(control_requests))
+        for name, (cast, windows, dropped, requests, report_text) in results.items():
+            with self.subTest(usage=name):
+                self.assertEqual(control_cast, cast)
+                self.assertEqual(control_dropped, dropped)
+                self.assertEqual(len(control_requests), len(requests))
+                self.assertEqual([shaping(row) for row in control_windows],
+                                 [shaping(row) for row in windows])
+                expected = get_suspect_prompt_tokens(requests[0]["messages"], usages[name])
+                self.assertEqual(bool(expected),
+                                 "WARNING: server reported prompt_tokens" in report_text)
+                self.assertEqual(bool(expected), bool(windows[0].get("prompt_tokens_suspect")))
+
 
 class AttributeBatchTruncationWarningTest(unittest.TestCase):
 
@@ -335,6 +378,69 @@ class AttributeBatchTruncationWarningTest(unittest.TestCase):
         self.assertEqual(len(honest_attempts), len(suspect_attempts))
         self.assertNotIn("WARNING: server reported prompt_tokens", honest_output)
         self.assertIn("WARNING: server reported prompt_tokens=100", suspect_output)
+
+
+class QualityRetryUsageShapeTest(unittest.TestCase):
+
+    def run_quality_retry(self, usage):
+        sent_max_tokens = []
+        reply = json.dumps([{"speaker": "NARRATOR", "text": "Short reply."}])
+
+        def create(**kwargs):
+            sent_max_tokens.append(kwargs["max_tokens"])
+            return NS(choices=[NS(message=NS(content=reply), finish_reason="stop")],
+                      usage=usage)
+
+        client = NS(chat=NS(completions=NS(create=create)))
+
+        def validate(_entries):
+            return {
+                "passed": False,
+                "findings": [{"code": "low_source_token_recall"}],
+                "metrics": {"output_source_ratio": 0.4},
+            }
+
+        attempts = []
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("generate_script.get_response_log_path",
+                      return_value=os.path.join(directory, "response.log")), \
+                redirect_stdout(output):
+            result = call_llm_for_entries(
+                client, "m", "sys", "user",
+                LLMGenParams(max_tokens=500, hard_max_tokens=2000),
+                "probe.log", "CHUNK 1/1", max_retries=1,
+                validate_entries=validate, attempt_observer=attempts.append)
+        return result, sent_max_tokens, attempts, output.getvalue()
+
+    def test_dict_usage_near_limit_escalates_like_object(self):
+        for label, usage in (
+                ("object", NS(prompt_tokens=200, completion_tokens=460)),
+                ("dict", {"prompt_tokens": 200, "completion_tokens": 460}),
+                ("dict integral float", {"prompt_tokens": 200, "completion_tokens": 460.0})):
+            with self.subTest(usage=label):
+                result, sent_max_tokens, attempts, output = self.run_quality_retry(usage)
+                self.assertEqual([], result)
+                self.assertEqual([500, 750], sent_max_tokens)
+                self.assertEqual([460, 460], [record["completion_tokens"] for record in attempts])
+                self.assertIn("Increasing token budget after incomplete output: 500 -> 750",
+                              output)
+
+    def test_below_limit_and_malformed_usage_keep_budget(self):
+        for label, usage, expected_completion in (
+                ("object below limit", NS(prompt_tokens=200, completion_tokens=100), 100),
+                ("dict below limit", {"prompt_tokens": 200, "completion_tokens": 100}, 100),
+                ("object string", NS(prompt_tokens=200, completion_tokens="460"), None),
+                ("object bool", NS(prompt_tokens=200, completion_tokens=True), None),
+                ("dict bool", {"prompt_tokens": 200, "completion_tokens": True}, None),
+                ("missing", None, None)):
+            with self.subTest(usage=label):
+                result, sent_max_tokens, attempts, output = self.run_quality_retry(usage)
+                self.assertEqual([], result)
+                self.assertEqual([500, 500], sent_max_tokens)
+                self.assertEqual([expected_completion, expected_completion],
+                                 [record["completion_tokens"] for record in attempts])
+                self.assertIn("Retry policy: retry_same_budget", output)
 
 
 if __name__ == "__main__":
