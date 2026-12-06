@@ -159,6 +159,33 @@ class ParseGateClauseTests(unittest.TestCase):
         self.assertEqual(quote_role_parser.NO_RULES_VERB, quote_role_parser.get_report_verb_disagreement(
             "the dispute ended", None, None, report_verb_pattern=pq._AUTO_FRESH_QUALIFIER_VERB))
 
+    def test_a_parse_never_decides_that_an_aside_has_no_verb(self):
+        # Round 30 accepted the rules' False when neither parse had a verbal
+        # ROOT, but en_core_web_sm tags "figures", "bets", "wagers", "posits"
+        # and "ventures" as nouns, so those report clauses forced speech. With
+        # "as"/"so", with no lead, and inside "as far as" alike (#2625 round 31).
+        for clause in ("as the clerk figures", "as Mara figures", "as the clerk bets", "as the clerk bet",
+                       "as the clerk wagers today", "as the clerk posits", "as the clerk ventures",
+                       "so the clerk figures", "as the old porter figures today", "so Inez bets",
+                       "the clerk figures", "Mara figures", "the steward wagers", "the clerk posits",
+                       "as far as the clerk figures", "as far as Mara figures", "as far as the steward bets"):
+            with self.subTest(clause=clause):
+                self.assertIsNone(get_fresh_reading(clause)[1][1])
+                self.assertEqual("abstain:no_rules_verb", get_gate_verdict(clause))
+                with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual("abstain:parser_unavailable", get_gate_verdict(clause))
+        # Verbless asides cost a decision: the rules' False is right here, but
+        # nothing tells these from the clauses above without the parse's tags.
+        for clause in ("the old one", "the answer", "the tax figures", "as far as the gate", "as usual", "so far"):
+            with self.subTest(verbless=clause):
+                self.assertEqual("abstain:no_rules_verb", get_gate_verdict(clause))
+        # The parse is not asked: a start=None reading never reaches it.
+        with patch.object(quote_role_parser, "_get_matrix_verb_spans", side_effect=AssertionError("parsed")):
+            for clause in ("the clerk figures", "the answer"):
+                with self.subTest(unparsed=clause):
+                    self.assertEqual(quote_role_parser.NO_RULES_VERB, quote_role_parser.get_report_verb_disagreement(
+                        clause, None, None, report_verb_pattern=pq._AUTO_FRESH_QUALIFIER_VERB))
+
     def test_a_naming_participle_must_also_be_the_matrix_verb_with_as_kept(self):
         # Without "as", "the people called the Hands believed" parses as subject,
         # verb and object, so both checks once agreed on "called".
@@ -194,12 +221,14 @@ class ParseGateClauseTests(unittest.TestCase):
                 self.assertEqual("abstain:no_rules_verb", get_gate_verdict(clause))
                 with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual("abstain:parser_unavailable", get_gate_verdict(clause))
-        # With no verb in the bare or the "as" parse there is no report to miss.
-        # The last is an inherited known miss (label True, unchanged since round
-        # 27): "according to" opens a qualifier only at the start of the aside.
-        for clause in ("the answer", "the old one", "as far as the gate", "the answer according to Harrow"):
+        # A clause the rules read no verb in is never an agreement, verbless or
+        # not. "the answer according to Harrow" (label True) was a known wrong
+        # False through round 30: "according to" opens a qualifier only at the
+        # start of the aside. It is now left to Pass 2.
+        for clause in ("the answer", "the old one", "as far as the gate", "the answer according to Harrow",
+                       "per Harrow"):
             with self.subTest(verbless=clause):
-                self.assertIs(False, get_gate_verdict(clause))
+                self.assertEqual("abstain:no_rules_verb", get_gate_verdict(clause))
                 with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual("abstain:parser_unavailable", get_gate_verdict(clause))
         # Report verbs taken from the public-verb list are decided once the parse agrees.
@@ -248,11 +277,12 @@ class ParseGateClauseTests(unittest.TestCase):
     def test_lead_word_asides_are_decided_without_the_parser(self):
         # Nit kept: these asides are settled by a closed-class opening before any
         # subject or verb is read, so there is no matrix verb for a parse to
-        # confirm, and the subject-shape misreadings cannot reach them.
-        lead = re.compile(r"(?:according\s+to|(?:only\s+)?if|as\s+(?:soon|early|quickly)\s+as|as\s+of|"
+        # confirm, and the subject-shape misreadings cannot reach them. A lead
+        # that can also name the host's source is not among them (below).
+        lead = re.compile(r"(?:according\s+to|(?:only\s+)?if|as\s+(?:soon|early|quickly)\s+as|"
                           r"while|which|after|although|because)\b")
         decided = [case for case in CLAUSES if get_fresh_reading(case["clause"])[1] is None]
-        self.assertEqual(25, len(decided))
+        self.assertEqual(23, len(decided))
         with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
             unavailable = {case["clause"]: get_gate_verdict(case["clause"]) for case in decided}
         for case in decided:
@@ -263,8 +293,56 @@ class ParseGateClauseTests(unittest.TestCase):
         for clause, verdict in (("according to the woman called Harrow", True), ("or so the clerk claimed", True),
                                 ("as if the clerk knew", True), ("as far as the clerk knew", True),
                                 ("while the clerk suspected", False), ("as soon as the clerk suspected", False),
-                                ("as quick as a hare", False), ("as of noon", False), ("when the bell rang", False)):
+                                ("as quick as a hare", False), ("as for the clerk", False), ("as to the gate", False),
+                                ("as against the clerk", False), ("even though the clerk claimed", False),
+                                ("even if the clerk claimed", False), ("when the bell rang", False)):
             with self.subTest(clause=clause), parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
+                self.assertIs(verdict, get_gate_verdict(clause))
+
+    def test_a_lead_that_can_name_the_source_does_not_decide_alone(self):
+        # #2625 round 31. "as per the report" means "according to the report",
+        # and "as in", "as of", "as at", "as with" and "even (as)" can name the
+        # host's source too, while "as per usual" and "as of noon" do not: the
+        # lead word cannot tell them apart, so these abstain. So does "as Tom
+        # as well as Harrow believed", whose second "as" opens the coordinator
+        # "as well as" rather than closing an equative.
+        for clause in ("as per the report", "as per Harrow", "as per the clerk's account", "as per Inez",
+                       "as per usual", "as per instructions", "as in the report", "as in the old days",
+                       "as of today's report", "as of noon", "as at the last count", "as with the clerk's other claims",
+                       "even as the clerk suspected", "even the clerk claimed",
+                       "as Tom as well as Harrow believed", "as Tom as much as Harrow suspected",
+                       "as Inez as well as the porter guessed"):
+            with self.subTest(clause=clause):
+                self.assertIsNone(get_fresh_reading(clause)[1][1])
+                self.assertEqual("abstain:no_rules_verb", get_gate_verdict(clause))
+                with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual("abstain:parser_unavailable", get_gate_verdict(clause))
+                # Saved grammars keep their False, so archived runs replay unchanged.
+                for policy in (pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES, pq.MATRIX_REPORT_AUTO_QUOTE_ROLES,
+                               pq.TIMED_QUALIFIER_AUTO_QUOTE_ROLES, pq.ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES):
+                    self.assertIs(False, pq._is_auto_predicate_qualifier(clause, qualifier_policy=policy))
+        # A real equative and a coordinated subject read as a comment clause stay decided.
+        for clause, verdict in (("as quick as a hare", False), ("as fast as ever", False),
+                                ("as much as Harrow suspected", False), ("as the clerk as well as Harrow believed", True),
+                                ("as Tom and Harrow believed", True)):
+            with self.subTest(decided=clause):
+                self.assertIs(verdict, get_gate_verdict(clause))
+
+    def test_a_stranded_preposition_leaves_the_report_object_open(self):
+        # #2625 round 31: "hinted at" with nothing after the preposition reports
+        # the host; the rules read the preposition as an overt object and the
+        # parse agreed on the verb, so speech was forced. Now Pass 2 decides.
+        for clause in ("as the clerk hinted at", "as the clerk hinted at just then", "as the clerk testified to",
+                       "as the clerk complained of", "as the clerk argued for", "as the clerk insisted on"):
+            with self.subTest(clause=clause):
+                self.assertEqual("abstain:no_rules_verb", get_gate_verdict(clause))
+                self.assertIs(False, pq._is_auto_predicate_qualifier(
+                    clause, qualifier_policy=pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES))
+        # An object after the preposition is still overt; a dating adjunct is not an object.
+        for clause, verdict in (("as the clerk hinted at the cause", False), ("as the clerk argued for the plan", False),
+                                ("as the clerk complained about the noise", False),
+                                ("as the clerk testified to the court", True), ("as the clerk claimed at noon", True)):
+            with self.subTest(decided=clause):
                 self.assertIs(verdict, get_gate_verdict(clause))
 
     def test_blanked_aside_space_collapse_preserves_the_parse(self):
@@ -427,6 +505,88 @@ class ParseGateChunkTests(unittest.TestCase):
                             self.assertTrue(worker.validate_segment_for_params(src, voiced, params, analysis)["passed"])
                             self.assertTrue(worker.validate_segment_for_params(
                                 src, [{"type": "NARRATOR", "text": src}], params, analysis)["passed"])
+
+
+    def get_labels(self, lead, *, missing=False):
+        """Which voicings pass the segment gate, per quote style and with a seam before the quote."""
+        params = LLMGenParams(segmentation="auto", auto_quote_roles=True)
+        body = "Shut the east gate!"
+        for quoted in (f"“{body}”", f"‘{body}’"):
+            for chunks, index in (([f"{lead} {quoted} {HEARD}"], 0), ([lead, f"{quoted} {HEARD}"], 1)):
+                with contextlib.ExitStack() as stack:
+                    if missing:
+                        stack.enter_context(parser_load_failure())
+                        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                    analysis = list(worker.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))[index]
+                src = chunks[index]
+                voiced = (([{"type": "NARRATOR", "text": lead}] if index == 0 else [])
+                          + [{"type": "SPOKEN", "text": body}, {"type": "NARRATOR", "text": HEARD}])
+                labels = {label for label, segments in (("speech", voiced), ("narration", [{"type": "NARRATOR", "text": src}]))
+                          if worker.validate_segment_for_params(src, segments, params, analysis)["passed"]}
+                yield (quoted[0], index), labels, [a["reason"] for a in analysis.get("auto_quote_abstentions", [])]
+
+    def test_round_31_leads_leave_both_labels_open(self):
+        # Every one forced speech in round 30 (#2625 round 31 F1, F2, F3 and the
+        # stranded preposition), in both quote styles, across a seam, and with
+        # no parser.
+        for report in ("As Mara figures just then, the brass radio was turned off.",
+                       "As the clerk posits just then, the brass radio was turned off.",
+                       "The brass radio (the clerk figures) was turned off just then.",
+                       "The brass radio (Inez bet) was turned off just then.",
+                       "As far as the clerk figures just then, the brass radio was turned off.",
+                       "As per the report just then, the brass radio was turned off.",
+                       "As per Inez, the brass radio was turned off just then.",
+                       "As in the report, the brass radio was turned off just then.",
+                       "As Tom as well as Harrow believed just then, the brass radio was turned off.",
+                       "As the clerk hinted at just then, the brass radio was turned off.",
+                       # A fronted comment clause with no lead reached only a word list.
+                       "Mara figures just then, the brass radio was turned off.",
+                       "So the clerk wagers just then, the brass radio was turned off."):
+            for missing in (False, True):
+                for where, labels, reasons in self.get_labels(f"{RADIO}{report} {CARD}", missing=missing):
+                    with self.subTest(report=report, where=where, missing=missing):
+                        self.assertEqual({"speech", "narration"}, labels)
+                        self.assertEqual(["parser_unavailable" if missing else "no_rules_verb"], reasons)
+        # A verbless parenthetical or fronted adverbial now costs its decision too; Pass 2 decides.
+        for report in ("The brass radio (the old one) was turned off just then.",
+                       "Yesterday, the brass radio was turned off."):
+            for where, labels, reasons in self.get_labels(f"{RADIO}{report} {CARD}"):
+                with self.subTest(verbless=report, where=where):
+                    self.assertEqual(({"speech", "narration"}, ["no_rules_verb"]), (labels, reasons))
+        # Saved grammars never ask the gate, so their archived answer stands.
+        source = f"{RADIO}Mara figures just then, the brass radio was turned off. {CARD} {QUOTE} {HEARD}"
+        saved = list(worker.iter_chunk_quote_analyses([source], auto_quote_roles=worker.REPORT_SUBJECT_AUTO_QUOTE_ROLES))[0]
+        self.assertNotIn("auto_quote_abstentions", saved)
+        self.assertNotIn(None, [role for _, _, role in saved.get("auto_quote_spans", [])])
+        # A listed verb the word list misses: the fresh policy's gate agrees on
+        # "surmised" and leaves the host unasserted; saved grammars still force speech.
+        lead = f"{RADIO}The clerk surmised just then, the brass radio was turned off. {CARD}"
+        for where, labels, reasons in self.get_labels(lead):
+            with self.subTest(fronted=where):
+                self.assertEqual(({"speech", "narration"}, []), (labels, reasons))
+        source = f"{lead} {QUOTE} {HEARD}"
+        saved = list(worker.iter_chunk_quote_analyses([source], auto_quote_roles=worker.REPORT_SUBJECT_AUTO_QUOTE_ROLES))[0]
+        self.assertNotIn(None, [role for _, _, role in saved.get("auto_quote_spans", [])])
+
+    def test_the_emission_frame_keeps_the_shorter_report_list(self):
+        # N1/N2 kept (#2625 round 31). Where the device's own emission follows,
+        # a qualifier forces speech ("claimed"). The longer list's intransitive
+        # public verbs read as time there ("as the crowd protested, the radio
+        # played"), so they stay off it and both labels stay open.
+        played = " just then, the brass radio played a warning. "
+        for report, expected in (("As the clerk claimed", {"speech"}), ("As the clerk announced", {"speech", "narration"}),
+                                 ("As the crowd protested", {"speech", "narration"}),
+                                 ("As the man swore", {"speech", "narration"}),
+                                 ("As the clerk complained", {"speech", "narration"})):
+            for where, labels, reasons in self.get_labels(f"{report}{played}{CARD}"):
+                with self.subTest(report=report, where=where):
+                    self.assertEqual((expected, []), (labels, reasons))
+        # Elsewhere their qualifier reading only widens: True leaves both labels open.
+        for report in ("As the crowd protested", "As the man swore"):
+            self.assertIs(True, get_gate_verdict(report.lower()))
+            for where, labels, reasons in self.get_labels(f"{RADIO}{report} just then, the brass radio was turned off. {CARD}"):
+                with self.subTest(off=report, where=where):
+                    self.assertEqual(({"speech", "narration"}, []), (labels, reasons))
 
 
 class ParseGatePolicyTests(unittest.TestCase):

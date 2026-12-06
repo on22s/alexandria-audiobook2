@@ -4603,6 +4603,12 @@ def _is_auto_asserted_state(clause, start, end, terminator, *, qualifier_policy=
                 if _is_auto_predicate_qualifier(report, qualifier_policy=qualifier_policy):
                     return False
                 continue
+            # "Mara figures just then, the radio was turned off": a fronted
+            # comment clause needs no lead, and the word list below misses
+            # unlisted verbs. The fresh policy asks the gate too (#2625).
+            if qualifier_policy is True and _is_auto_predicate_qualifier(
+                    source[match.start():match.end()].strip(" \t\r\n,.;:!?"), qualifier_policy=True):
+                return False
             if _AUTO_UNASSERTED.search(seg):
                 return False
             matrix_parts.append(seg)
@@ -4754,6 +4760,10 @@ def _get_auto_fronted_report_span(clause, predicate_start):
         return None
     start = clause.rfind(",", 0, comma) + 1
     opener = clause[start:comma].strip()
+    # Deliberately the shorter list in every policy (#2625). Here a qualifier
+    # marks the device's own emission unasserted and so forces speech, and
+    # the fresh list's public verbs include intransitives whose temporal
+    # reading ("as the crowd protested, the radio played") asserts it.
     if re.match(r"as\s+", opener, re.I) and _AUTO_QUALIFIER_VERB.search(opener):
         return start, comma
     return None
@@ -4793,7 +4803,15 @@ _AUTO_QUALIFIER_EQUATIVE_AS = re.compile(
     r"as\s+(?!far\s+as\b|the\b|an?\b|this\b|that\b|these\b|those\b|"
     r"my\b|your\b|his\b|her\b|its\b|our\b|their\b|"
     r"was\b|were\b|is\b|are\b|had\b|has\b|have\b)[\w'-]+\s+as\b", re.I)
-_AUTO_QUALIFIER_PREP_AS = re.compile(r"as\s+(?:of|for|to|in|at|with|against|per)\b", re.I)
+# "as Tom as well as Harrow believed": the second "as" opens the coordinator
+# "as well as", so "Tom" is the first conjunct of a subject, not an equative head.
+_AUTO_QUALIFIER_AS_COORDINATOR = re.compile(r"\s+(?:well|much)\s+as\b", re.I)
+_AUTO_QUALIFIER_STRANDED_PREP = re.compile(r"\s+(?:at|to|of|on|upon|about|for|against|with|over|by)\b", re.I)
+# "as for", "as to" and "as against" set a topic or a contrast. The source
+# group can name where the host claim came from, as "according to" does
+# ("as per the report", "as in the clerk's account", "as of today's report",
+# "as with the clerk's other claims"), so its lead cannot decide alone (#2625).
+_AUTO_QUALIFIER_PREP_AS = re.compile(r"as\s+(?:(?P<source>per|in|of|at|with)|for|to|against)\b", re.I)
 _AUTO_QUALIFIER_NON_COMMENT_LEAD = re.compile(
     r"(?:which|who|whom|whose|that|where|when|whenever|wherever|while|whilst|"
     r"after|before|until|till|since|once|because|although|though|whereas|even)\b", re.I)
@@ -5085,8 +5103,14 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, repo
             or _UNASSERTED.fullmatch(body)
             or _AUTO_QUALIFIER_BARE_UNCERTAIN.fullmatch(body)):
         return True, None
-    if _AUTO_QUALIFIER_EQUATIVE_AS.match(body) or _AUTO_QUALIFIER_PREP_AS.match(body):
+    # A lead that can also attribute the host names no verb, so the saved
+    # grammars' False stands for them while the fresh policy abstains (#2625).
+    if equative := _AUTO_QUALIFIER_EQUATIVE_AS.match(body):
+        if _AUTO_QUALIFIER_AS_COORDINATOR.match(body, equative.end()):
+            return False, (body[2:].lstrip(), None, None)
         return False, None
+    if prep := _AUTO_QUALIFIER_PREP_AS.match(body):
+        return False, ((body[prep.end():].lstrip(), None, None) if prep["source"] else None)
     lead = re.match(r"(?P<kind>as|so)\s+", body, re.I)
     if lead:
         has_as = lead["kind"].casefold() == "as"
@@ -5094,6 +5118,12 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, repo
         clause = body[clause_offset:]
     else:
         if _AUTO_QUALIFIER_NON_COMMENT_LEAD.match(body):
+            # "even though" and "even if" are settled by their subordinator;
+            # "even as the clerk suspected" and "even the clerk claimed" can
+            # attribute the host, so the rules name no verb for them.
+            even = re.match(r"even\s+", body, re.I)
+            if even and not _AUTO_QUALIFIER_HEAD_SUBORDINATOR.match(body, even.end()):
+                return False, (body[even.end():], None, None)
             return False, None
         has_as = False
         clause_offset = 0
@@ -5105,6 +5135,7 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, repo
     stop = (_get_auto_matrix_report_end(clause, allowed_tail, subject_end)
             if qualifier_policy in _AUTO_MATRIX_REPORT_POLICIES else len(clause))
     examined = None
+    stranded = False
     for match in report_verbs.finditer(clause, subject_end, stop):
         head = clause[:match.start()]
         tail = clause[match.end():]
@@ -5116,6 +5147,10 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, repo
             # That embedded verb cannot supply the matrix report's missing object.
             if qualifier_policy in _AUTO_TIMED_QUALIFIER_POLICIES and _AUTO_COMPLEMENT_THAT.match(tail.lstrip()):
                 return False, verb
+            # "as the clerk hinted at": a stranded preposition leaves its
+            # object, which can be the host claim, unsaid rather than overt.
+            prep = _AUTO_QUALIFIER_STRANDED_PREP.match(tail)
+            stranded = stranded or bool(prep and allowed_tail.fullmatch(tail[prep.end():]))
             continue
         verb_end = lead_trim + clause_offset + match.end()
         if any(start >= verb_end and not allowed_tail.fullmatch(" " + inner[start + 1:stop - 1].strip())
@@ -5138,6 +5173,9 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, repo
             return not negated, verb
         if match["factive"]:
             return negated, verb
+    if stranded:
+        # The rules cannot tell that gap from an object, so they name no verb.
+        return False, (clause, None, None)
     # Every report verb took an overt object, or a non-report governor bounded
     # the search before any report verb was examined. That governor has an
     # overt clause after it, so it answers False whether or not it reports;

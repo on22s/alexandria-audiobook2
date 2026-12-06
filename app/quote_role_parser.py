@@ -49,7 +49,7 @@ def _ensure_parser():
                 print(f"Auto quote roles: the {MODEL_PACKAGE} parser is unavailable "
                       f"({type(exc).__name__}: {exc}). Every line whose quote role depends on the "
                       "verb of a reporting clause is left to Pass 2; only asides settled by their "
-                      "opening words (\"according to\", \"while\", \"as of\") are still decided.", flush=True)
+                      "opening words (\"according to\", \"while\", \"as soon as\") are still decided.", flush=True)
         return _loaded["nlp"]
 
 
@@ -113,10 +113,11 @@ def get_report_verb_disagreement(clause, start, end, *, report_verb_pattern=None
     """Return why the parse does not confirm clause[start:end] as the matrix report verb.
 
     None means the parse agrees with the rules. start is None when the rules
-    chose no matrix verb. No token can be compared, so that agrees only when
-    the clause holds no listed word and neither its bare nor its "as " parse
-    has any verb ("the answer"): a clause with a verb off the list is left to
-    Pass 2. The rules read clause as a comment clause ("as the clerk claimed") with
+    chose no matrix verb. No token can then be compared, so that is never an
+    agreement: it is NO_RULES_VERB. Asking the parse whether such a clause is
+    verbless would let its part-of-speech decide, and en_core_web_sm tags
+    report verbs such as "figures", "bets" and "posits" as nouns. The rules
+    read clause as a comment clause ("as the clerk claimed") with
     its lead removed. Without "as", "the people called the Hands believed"
     reads as subject, verb and object, so a token outside report_verb_pattern
     must also be the matrix verb of the "as " reading.
@@ -126,11 +127,7 @@ def get_report_verb_disagreement(clause, start, end, *, report_verb_pattern=None
     if _ensure_parser() is None:
         return PARSER_UNAVAILABLE
     if start is None:
-        if (report_verb_pattern is None or report_verb_pattern.search(clause)
-                or _get_matrix_verb_spans(_collapse_space(clause)[0])
-                or _get_matrix_verb_spans(_collapse_space("as " + clause)[0])):
-            return NO_RULES_VERB
-        return None
+        return NO_RULES_VERB
     reason = _get_token_disagreement(clause, start, end)
     if reason or (report_verb_pattern is not None and report_verb_pattern.fullmatch(clause[start:end].strip())):
         return reason

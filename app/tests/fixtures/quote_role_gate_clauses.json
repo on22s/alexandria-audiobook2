@@ -1210,14 +1210,14 @@
    "shape": "as-of-current-mute",
    "clause": "as of today's report",
    "label": false,
-   "gate": false
+   "gate": "abstain:no_rules_verb"
   },
   {
    "set": "fixture",
    "shape": "as-of-past-mute",
    "clause": "as of yesterday's report",
    "label": false,
-   "gate": false
+   "gate": "abstain:no_rules_verb"
   },
   {
    "set": "fixture",

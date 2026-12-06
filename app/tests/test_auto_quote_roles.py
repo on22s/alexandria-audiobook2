@@ -433,7 +433,9 @@ class AutoQuoteRoleTests(unittest.TestCase):
                     radio + "During the rehearsal that the harbor keeper planned earlier, no radio was audible today,"
                     " then the keeper nodded. ",
                     radio + "The brass radio was turned (as nobody watched) off before the reading. ",
-                    radio + "The brass radio was turned (as the dispute ended) off before the reading. ")
+                    radio + "The brass radio was turned (as the dispute ended) off before the reading. ",
+                    # A bracketed aside with no verb the rules name is never an agreement (#2625 round 31).
+                    radio + "As the clerk guessed [the answer] a moment earlier, the brass radio was turned off. ")
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,
                      worker.REPORT_SUBJECT_QUOTE_CUT_PLAN, worker.REPORT_SUBJECT_NATIVE_QUOTE_PLAN,
                      worker.MATRIX_REPORT_QUOTE_CUT_PLAN, worker.MATRIX_REPORT_NATIVE_QUOTE_PLAN,
