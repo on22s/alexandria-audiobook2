@@ -1234,10 +1234,25 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
                                             r"is truncated UTF-16.*'x\.xhtml'"):
                     alignment.decode_epub_markup(
                         payload, resource='x.xhtml', errors='strict')
+        # #2654: a lone surrogate before the end is not truncation either. The
+        # strict decode names it; extraction's tolerant decode still reads it
+        # as U+FFFD, exactly as before.
         middle = text.replace('Hi.', 'H\ud83di.')
+        for label, payload in (
+                ('le', codecs.BOM_UTF16_LE + middle.encode('utf-16-le', 'surrogatepass')),
+                ('be', codecs.BOM_UTF16_BE + middle.encode('utf-16-be', 'surrogatepass')),
+                ('le odd length',
+                 codecs.BOM_UTF16_LE + middle.encode('utf-16-le', 'surrogatepass') + b'\x00')):
+            with self.subTest(case=f'utf-16 lone surrogate mid-document {label}'):
+                self.assertIn('H�i.', alignment.decode_epub_markup(
+                    payload, resource='x.xhtml'))
+                self.assertIsNone(alignment.get_epub_markup_refusal(payload, 'x.xhtml'))
+                with self.assertRaisesRegex(
+                        alignment.EpubMarkupRefusal,
+                        r"contains an unpaired UTF-16 surrogate.*'x\.xhtml'"):
+                    alignment.decode_epub_markup(
+                        payload, resource='x.xhtml', errors='strict')
         not_truncated = (
-            ('utf-16 lone surrogate mid-document',
-             codecs.BOM_UTF16_LE + middle.encode('utf-16-le', 'surrogatepass')),
             # An incomplete final UTF-8 sequence is not UTF-16, whatever the
             # parity of the member's length.
             ('utf-8 cut sequence, even length', text.encode('utf-8') + b'\xc3'),
@@ -1251,6 +1266,81 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
         self.assertEqual(text, alignment.decode_epub_markup(
             codecs.BOM_UTF16_LE + text.encode('utf-16-le'), resource='x.xhtml',
             errors='strict'))
+
+    def test_a_retained_page_is_refused_in_the_export_for_what_it_contains(self):
+        # #2654: a BOM-first or ``<\0``-signature UTF-16 page with a lone
+        # surrogate mid-document was copied raw and refused for the U+0000 of
+        # that copy; one with U+000B failed as "Built EPUB XHTML is
+        # malformed." without naming the member. #2655: a BOM-less UTF-16 page
+        # led by eight tabs or four CRLFs with either was called UTF-32. Each
+        # is refused, as before, but for what the page holds and by member.
+        surrogate = r'contains an unpaired UTF-16 surrogate'
+        base = _with_retained_pages(_make_source_epub(), 'utf-8')
+        with zipfile.ZipFile(io.BytesIO(base)) as archive:
+            pages = {
+                'OEBPS/nav.xhtml': (archive.read('OEBPS/nav.xhtml').decode('utf-8'), '第一章'),
+                'OEBPS/aux.xhtml': (archive.read('OEBPS/aux.xhtml').decode('utf-8'), '補助'),
+            }
+
+        def build(raw):
+            built, _report = build_epub_readaloud(
+                retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                audio_filename='audiobook.mp3', script_entries=_script_entries())
+            validate_epub_readaloud(built)
+            return built
+
+        for member, (page, mark) in pages.items():
+            declared = page.replace('encoding="utf-8"', 'encoding="utf-16"', 1)
+            undeclared = page.split('?>', 1)[1]
+
+            def put(text, insert, mark=mark):
+                return text.replace(mark, mark[0] + insert + mark[1:], 1)
+
+            rows = (
+                ('bom-le high surrogate', codecs.BOM_UTF16_LE + put(declared, '\ud83d')
+                 .encode('utf-16-le', 'surrogatepass'), surrogate),
+                ('bom-be low surrogate', codecs.BOM_UTF16_BE + put(declared, '\ude00')
+                 .encode('utf-16-be', 'surrogatepass'), surrogate),
+                ('le signature high surrogate', put(declared, '\ud83d')
+                 .encode('utf-16-le', 'surrogatepass'), surrogate),
+                ('bom-le U+000B', codecs.BOM_UTF16_LE + put(declared, '\x0b')
+                 .encode('utf-16-le'), r'contains U\+000B'),
+                ('bom-be U+0001', codecs.BOM_UTF16_BE + put(declared, '\x01')
+                 .encode('utf-16-be'), r'contains U\+0001'),
+                ('utf-8 U+000B', put(page, '\x0b').encode('utf-8'), r'contains U\+000B'),
+                ('bom-less 8 tabs U+000B', ('\t' * 8 + put(undeclared, '\x0b'))
+                 .encode('utf-16-le'), r'contains U\+000B'),
+                ('bom-less 4 CRLFs high surrogate', ('\r\n' * 4 + put(undeclared, '\ud83d'))
+                 .encode('utf-16-le', 'surrogatepass'), surrogate),
+                ('bom-less 8 tabs U+0000', ('\t' * 8 + put(undeclared, '\x00'))
+                 .encode('utf-16-le'), r'contains U\+0000'),
+            )
+            for label, payload, kind in rows:
+                with self.subTest(member=member, case=label):
+                    with self.assertRaisesRegex(
+                            alignment.EpubMarkupRefusal,
+                            kind + f".*'{member}'") as caught:
+                        build(_put_member(base, member, payload))
+                    self.assertNotIn('UTF-32', str(caught.exception))
+                    if 'U+0000' not in label:
+                        self.assertNotIn('U+0000', str(caught.exception))
+            # Controls: the same shapes without the forbidden character build,
+            # and the page comes out as the UTF-8 twin's bytes.
+            expected = build(base)
+            with zipfile.ZipFile(io.BytesIO(expected)) as archive:
+                twin = archive.read(member)
+            for label, payload in (
+                    ('bom-le', codecs.BOM_UTF16_LE + declared.encode('utf-16-le')),
+                    ('le signature', declared.encode('utf-16-le')),
+                    ('bom-less 8 tabs', ('\t' * 8 + undeclared).encode('utf-16-le')),
+                    ('bom-less 4 CRLFs', ('\r\n' * 4 + undeclared).encode('utf-16-le'))):
+                with self.subTest(member=member, control=label):
+                    built = build(_put_member(base, member, payload))
+                    with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                        page_bytes = archive.read(member)
+                    self.assertNotIn(b'\x00', page_bytes)
+                    self.assertEqual(ET.tostring(ET.fromstring(twin)),
+                                     ET.tostring(ET.fromstring(page_bytes)))
 
     def test_a_legal_utf16_navigation_document_exports_like_its_utf8_twin(self):
         # #2471: the retained nav was copied as UTF-16 bytes under a UTF-8

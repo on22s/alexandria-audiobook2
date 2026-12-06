@@ -2237,6 +2237,98 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # The text rule itself accepts a form feed inside the document.
         self.assertTrue(alignment._is_utf16_text_character('\x0c'))
 
+    def test_whitespace_led_bomless_utf16_is_refused_for_its_content_not_utf32(self):
+        # #2655: eight tabs (or four CRLFs) of BOM-less UTF-16 make the four
+        # code units the UTF-32 stride inspects. A forbidden character later
+        # in the UTF-16 text used to tip the decision to UTF-32 at every
+        # reader. The member is UTF-16 and is refused for what it holds. A
+        # lone surrogate (#2654's shape, BOM-less) is named too, never for the
+        # U+0000 of the UTF-8 misreading.
+        template = ('<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                    '<title>T</title></head><body><p>Café.</p></body></html>')
+        surrogate = r'contains an unpaired UTF-16 surrogate'
+        rows = (
+            ('le-8tab-vt', '\t' * 8, 'utf-16-le', '\x0b', r'contains U\+000B'),
+            ('le-4crlf-vt', '\r\n' * 4, 'utf-16-le', '\x0b', r'contains U\+000B'),
+            ('le-8tab-soh', '\t' * 8, 'utf-16-le', '\x01', r'contains U\+0001'),
+            ('le-8tab-nul', '\t' * 8, 'utf-16-le', '\x00', r'contains U\+0000'),
+            ('le-8tab-high-surrogate', '\t' * 8, 'utf-16-le', '\ud83d', surrogate),
+            ('le-4crlf-low-surrogate', '\r\n' * 4, 'utf-16-le', '\ude00', surrogate),
+            ('le-1tab-high-surrogate', '\t', 'utf-16-le', '\ud83d', surrogate),
+            ('be-8tab-vt', '\t' * 8, 'utf-16-be', '\x0b', r'contains U\+000B'),
+            ('be-space-low-surrogate', ' ', 'utf-16-be', '\ude00', surrogate),
+        )
+        for name, lead, codec, insert, kind in rows:
+            doc = (lead + template.replace('Caf', 'Ca' + insert + 'f')).encode(
+                codec, 'surrogatepass')
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            with self.subTest(case=name, site='decision'):
+                message = str(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml'))
+                self.assertRegex(message, kind + r".*'OEBPS/ch1\.xhtml'")
+                self.assertNotIn('UTF-32', message)
+            with self.subTest(case=name, site='strict'):
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
+                                            kind + r".*'OEBPS/ch1\.xhtml'"):
+                    alignment.decode_epub_markup(
+                        doc, resource='OEBPS/ch1.xhtml', errors='strict')
+            with self.subTest(case=name, site='extraction'):
+                with self.assertRaisesRegex(
+                        ValueError, kind + r'.*OEBPS/ch1\.xhtml') as caught:
+                    extract_epub_text('synthetic.epub', archive_bytes=raw)
+                self.assertNotIn('UTF-32', str(caught.exception))
+            with self.subTest(case=name, site='load_epub'):
+                with self.assertRaisesRegex(ValueError, kind) as caught:
+                    _load_bytes(raw)
+                self.assertNotIn('UTF-32', str(caught.exception))
+            with self.subTest(case=name, site='readaloud_spine'):
+                with self.assertRaisesRegex(ValueError, kind):
+                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        # Controls. The same bytes without the forbidden character are legal
+        # UTF-16 and read as such.
+        for lead, codec in (('\t' * 8, 'utf-16-le'), ('\r\n' * 4, 'utf-16-le'),
+                            ('\t' * 8, 'utf-16-be')):
+            with self.subTest(case=f'legal {codec} {lead!r}'):
+                doc = (lead + template).encode(codec)
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml'))
+                self.assertIn('Café.', script.get_epub_xhtml_text(doc))
+        # Real UTF-32 stays UTF-32, whatever leads it, and so do bytes whose
+        # forbidden character lies inside the four code units the stride
+        # read: those bytes are a UTF-32 opening as much as a UTF-16 one. A
+        # ``<\0`` signature member is decoded by its signature, so for it the
+        # UTF-32 call decides whether it is read at all; it keeps main's rule.
+        still_utf32 = (
+            ('utf32-le', template.encode('utf-32-le')),
+            ('utf32-be', template.encode('utf-32-be')),
+            ('utf32-le-8tab', ('\t' * 8 + template).encode('utf-32-le')),
+            ('utf32-be-8tab', ('\t' * 8 + template).encode('utf-32-be')),
+            # The eighth character, the last one the stride read. A control
+            # before ``<`` would leave no UTF-16 reading at all, so the
+            # stride region is exercised only after the opening ``<``.
+            ('utf16-le-vt-last-inside-stride',
+             ('\t' * 6 + '<\x0b' + template[1:]).encode('utf-16-le')),
+            ('utf16-le-signature-stride-vt',
+             ('<' + '\t' * 7 + template.replace('Caf', 'Ca\x0bf'))
+             .encode('utf-16-le')),
+        )
+        for name, doc in still_utf32:
+            with self.subTest(case=name, site='control'):
+                self.assertIn('UTF-32', str(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml')))
+        # The ninth character is the first the stride did not read, so a
+        # forbidden character there is the UTF-16 document's own.
+        for name, insert, kind in (
+                ('vt-first-past-stride', '\x0b', r'contains U\+000B'),
+                ('surrogate-first-past-stride', '\ud83d', surrogate)):
+            doc = ('\t' * 6 + '<\t' + insert + template[1:]).encode(
+                'utf-16-le', 'surrogatepass')
+            with self.subTest(case=name, site='boundary'):
+                message = str(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml'))
+                self.assertRegex(message, kind)
+                self.assertNotIn('UTF-32', message)
+
     def test_a_utf16_document_starting_with_u0000_is_named_not_utf32(self):
         # N2 rev1: such a document is not well-formed XML (U+0000 is not a
         # legal XML character), so it stays refused, but the encoding named
