@@ -13,6 +13,21 @@ from timeline_anchors import (TIMELINE_KEYS, build_uid_index, resolve_timeline_a
                               resolve_timeline_index)
 
 
+def _get_rebased_delivery_lines(lines, uid_index, chunk_start):
+    """Per-line clip assignments move with their rows; removed rows lose theirs."""
+    if not isinstance(lines, list) or any(not isinstance(point, dict) for point in lines):
+        raise ValueError('Voice timeline needs inspection before changing source scope.')
+    rebased = []
+    for point in lines:
+        try:
+            index = resolve_timeline_index(point, uid_index)
+        except (TypeError, ValueError) as exc:
+            raise ValueError('Voice timeline needs inspection before changing source scope.') from exc
+        if index >= chunk_start:
+            rebased.append(dict(point, from_index=index - chunk_start))
+    return rebased
+
+
 def get_scope_voice_plan(voices, chunks, chunk_start):
     """Keep effective voice inputs at each retained row's new position.
 
@@ -55,6 +70,9 @@ def get_scope_voice_plan(voices, chunks, chunk_start):
             rebuilt.extend(dict(point, from_index=index - chunk_start)
                            for index, point in ordered if index > chunk_start)
             data[key] = rebuilt
+        if data.get('delivery_lines') is not None:
+            data['delivery_lines'] = _get_rebased_delivery_lines(
+                data['delivery_lines'], full_uid_index, chunk_start)
     after_uid_index = {row['uid']: index for index, row in enumerate(retained)
                        if isinstance(row.get('uid'), str) and row.get('uid')}
     before_voices = resolve_timeline_anchors(voices, uid_index=full_uid_index)

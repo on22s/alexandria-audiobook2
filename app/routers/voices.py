@@ -64,6 +64,8 @@ from voice_manifest import get_adapter_id_alias_map, get_adapter_manifest_rows, 
 from tts import (VERSION_OVERLAY_EXCLUDED, get_style_timeline_index, get_version_fields,
                  get_voice_alias, get_voice_config_for_version, resolve_narrator_voice_config,
                  validate_ensemble_members, voice_category, voice_is_set)
+from delivery_clips import (DELIVERY_CLIP_NAMES, DELIVERY_VERSION_PREFIX, MAX_DELIVERY_LINES,
+                            get_delivery_clip_record)
 from timeline_anchors import (TIMELINE_KEYS, TIMELINE_VIEW_FIELDS, ambiguous_uids, build_uid_index, delete_style_points,
                               canonical_point_payload,
                               get_anchor_uid, get_timeline_index_spelling, replace_style_point,
@@ -517,6 +519,8 @@ def get_validated_voice_changes(speaker, before, after, *, check_timeline=False,
             raise HTTPException(status_code=409, detail="Character-state identity is set by persona generation; reload voices")
         if STATE_VERSION_ID.fullmatch(version_id) and "persona_state" not in version and version_id not in old_versions:
             raise HTTPException(status_code=422, detail="Version ids of the form state_<id> are reserved for character states")
+        if version_id.startswith(DELIVERY_VERSION_PREFIX) and version_id not in old_versions:
+            raise HTTPException(status_code=422, detail="Version ids starting with delivery: are reserved for delivery clips")
     # Only seeds this save writes are checked: a legacy invalid seed already
     # stored (e.g. by a voice-library apply) must not refuse every later save.
     seed_configs = [(after, before)] + [(version, old_versions.get(version_id) or {})
@@ -855,7 +859,7 @@ async def save_voice_version(speaker: str, request: VoiceVersionRequest):
     def save_version(current):
         _versions = _require_versions_dict(speaker, current)
         config = dict(request.config or {key: value for key, value in current.items()
-                                         if key not in VERSION_OVERLAY_EXCLUDED})
+                                         if key not in VERSION_OVERLAY_EXCLUDED and key != "delivery_lines"})
         if config.get("type") not in {None, "custom", "clone", "design", "lora", "builtin_lora", "ensemble"}:
             raise HTTPException(status_code=422, detail="Unsupported voice version type")
         previous = _versions.get(request.version_id) or {}
@@ -1459,6 +1463,113 @@ async def clear_version_timeline(
     except _NoOpEcho:
         pass
     return {"status": "cleared", "speaker": speaker}
+
+
+DeliveryClipName = Literal[DELIVERY_CLIP_NAMES]
+
+
+class DeliveryLineItem(BaseModel):
+    from_index: int = Field(ge=0, le=2**53 - 1)
+    from_uid: Optional[str] = None
+    clip: Optional[DeliveryClipName] = None  # None clears the line
+
+
+class DeliveryLinesRequest(BaseModel):
+    book_token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    expected_chunks_revision: Optional[str] = Field(default=None, pattern=BOOK_TOKEN_PATTERN)
+    lines: List[DeliveryLineItem] = Field(min_length=1, max_length=50)
+
+
+def _get_stored_delivery_lines(entry):
+    lines = entry.get("delivery_lines")
+    if lines is None:
+        return []
+    if not isinstance(lines, list) or any(not isinstance(point, dict) for point in lines):
+        raise HTTPException(status_code=409, detail=(
+            "The saved delivery clip assignments are malformed. "
+            "Restore the voice configuration before editing."))
+    return lines
+
+
+@router.post("/api/voices/{speaker}/delivery_lines")
+async def save_delivery_lines(speaker: str, request: DeliveryLinesRequest):
+    """Assign a clone voice's delivery clip to lines, or clear lines (clip null).
+
+    A keyword match on Delivery only suggests; this stored choice decides.
+    Lines whose clip cannot be used are refused by generation, by name.
+    """
+    def save(current, chunks):
+        if (request.expected_chunks_revision is not None
+                and request.expected_chunks_revision != _get_timeline_chunks_revision(chunks or [])):
+            _refuse_timeline_write_conflict()
+        stored = _get_stored_delivery_lines(current)
+        uid_index = build_uid_index(chunks)
+        lines = list(stored)
+        for item in request.lines:
+            index, uid = validate_write_anchor(chunks, item.from_index, _request_anchor_uid(item))
+            if uid is None and chunks is not None and 0 <= index < len(chunks):
+                uid = _ensure_timeline_uid(chunks[index])
+            lines = [point for point in lines if _get_delivery_line_index(point, uid_index) != index]
+            if item.clip is not None:
+                lines.append({**({"from_uid": uid} if uid else {}), "from_index": index, "clip": item.clip})
+        if len(lines) > max(MAX_DELIVERY_LINES, len(stored)):
+            raise HTTPException(status_code=422, detail=(
+                f"A voice can have up to {MAX_DELIVERY_LINES} delivery clip lines."))
+        if lines:
+            current["delivery_lines"] = lines
+        else:
+            current.pop("delivery_lines", None)
+    try:
+        entry, _revision = await asyncio.to_thread(
+            _mutate_book_voice_entry, speaker, _TimelineMutation(save), request.book_token)
+    except ValueError as exc:
+        _refuse_timeline_write_conflict(exc)
+    return {"status": "saved", "speaker": speaker, "delivery_lines": entry.get("delivery_lines", [])}
+
+
+def _get_delivery_line_index(point, uid_index):
+    try:
+        return resolve_timeline_index(point, uid_index)
+    except (TypeError, ValueError):
+        return None
+
+
+class DeliveryClipRequest(BaseModel):
+    book_token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    version_id: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    ref_audio: str = Field(min_length=1, max_length=500)
+    ref_text: str = Field(min_length=1, max_length=2000)
+
+
+@router.post("/api/voices/{speaker}/delivery_clips/{clip}")
+async def register_delivery_clip(speaker: str, clip: DeliveryClipName, request: DeliveryClipRequest):
+    """Register an existing clip file for a clone voice (or one of its versions).
+
+    The record binds the clip to the voice's current neutral reference by path
+    and bytes, so a later reference change makes generation refuse its lines.
+    """
+    def register(entry):
+        after = copy.deepcopy(entry)
+        if request.version_id is None:
+            target, voice = after, after
+        else:
+            target = _require_versions_dict(speaker, after).get(request.version_id)
+            if not isinstance(target, dict):
+                raise HTTPException(status_code=404, detail="Voice version not found")
+            voice = get_voice_config_for_version(after, request.version_id)
+        try:
+            record = get_delivery_clip_record(voice, request.ref_audio, request.ref_text)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        clips = target.get("delivery_clips")
+        target["delivery_clips"] = {**(clips if isinstance(clips, dict) else {}), clip: record}
+        get_validated_voice_changes(speaker, entry, after)
+        entry.clear()
+        entry.update(after)
+    entry, revision = await asyncio.to_thread(_mutate_book_voice_entry, speaker, register, request.book_token)
+    target = entry if request.version_id is None else entry["versions"][request.version_id]
+    return {"status": "saved", "speaker": speaker, "clip": clip,
+            "delivery_clips": target["delivery_clips"], "revision": revision}
 
 
 @router.delete("/api/voices/{speaker}/style_timeline/{from_index}")

@@ -265,4 +265,5 @@ def resolve_timeline_anchors(voice_config, chunks=None, uid_index=None, *, spars
             if resolved is None:
                 resolved = copy.deepcopy(voice_config)
             resolved[name].update(changes)
-    return voice_config if resolved is None else resolved
+    from delivery_clips import resolve_delivery_clips
+    return resolve_delivery_clips(voice_config if resolved is None else resolved, mapping)
