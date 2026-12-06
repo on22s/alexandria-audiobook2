@@ -1137,25 +1137,157 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
         # #2478: the retained nav is parsed once by
         # _repair_recovered_nav_links before the output validator. A nav the
         # shared decode refuses must name the member, as every other reader
-        # does, instead of surfacing only the kind of markup.
+        # does, instead of surfacing only the kind of markup. #2471: the kind
+        # must describe the source bytes, not a re-encoded copy of them, so a
+        # UTF-32 or truncated UTF-16 nav is never reported as holding U+0000.
+        # Truncation is named with a BOM, with a ``<\0`` signature and with
+        # neither: a BOM-first nav used to be copied raw and refused for the
+        # NULs of the UTF-8 declaration prepended to it.
         with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as archive:
             nav = archive.read('OEBPS/nav.xhtml')
         nav_text = nav.decode('utf-8')
         rows = (
-            ('utf32', nav_text.encode('utf-32')),
-            ('nul', nav.replace(b'Chapter One', b'Chapter\x00One')),
+            ('utf32', nav_text.encode('utf-32'), r'is UTF-32 encoded'),
+            ('nul', nav.replace(b'Chapter One', b'Chapter\x00One'),
+             r'contains U\+0000'),
             ('truncated-utf16',
-             (('\t' * 8 + nav_text).encode('utf-16-le')) + b'\x00'),
+             (('\t' * 8 + nav_text).encode('utf-16-le')) + b'\x00',
+             r'is truncated UTF-16'),
+            ('truncated-utf16le-bom-odd-byte',
+             codecs.BOM_UTF16_LE + nav_text.encode('utf-16-le') + b'\x00',
+             r'is truncated UTF-16'),
+            ('truncated-utf16be-bom-dropped-byte',
+             codecs.BOM_UTF16_BE + nav_text.encode('utf-16-be')[:-1],
+             r'is truncated UTF-16'),
+            ('truncated-utf16le-bom-lone-high-surrogate',
+             codecs.BOM_UTF16_LE + nav_text.encode('utf-16-le') + b'\x3d\xd8',
+             r'is truncated UTF-16'),
+            ('truncated-utf16be-bom-lone-high-surrogate',
+             codecs.BOM_UTF16_BE + nav_text.encode('utf-16-be') + b'\xd8\x3d',
+             r'is truncated UTF-16'),
+            ('truncated-utf16le-signature',
+             nav_text.encode('utf-16-le') + b'\x00',
+             r'is truncated UTF-16'),
         )
-        for label, payload in rows:
+        for label, payload, kind in rows:
             with self.subTest(case=label):
                 raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml', payload)
                 with self.assertRaisesRegex(
-                        alignment.EpubMarkupRefusal, r"'OEBPS/nav\.xhtml'"):
+                        alignment.EpubMarkupRefusal,
+                        kind + r".*'OEBPS/nav\.xhtml'") as caught:
                     build_epub_readaloud(
                         retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
                         audio_filename='audiobook.mp3',
                         script_entries=_script_entries())
+                if label != 'nul':
+                    self.assertNotIn('U+0000', str(caught.exception))
+
+    def test_a_decoding_refusal_names_an_auxiliary_page_in_the_export(self):
+        # #2471: the export re-raises the shared decode's refusal for every
+        # retained XHTML page, not only the nav. A UTF-32 or truncated UTF-16
+        # auxiliary page is named for its source bytes, never for the U+0000
+        # of a re-encoded copy.
+        base = _with_retained_pages(_make_source_epub(), 'utf-8')
+        with zipfile.ZipFile(io.BytesIO(base)) as archive:
+            page = archive.read('OEBPS/aux.xhtml').decode('utf-8')
+        body = page.split('?>', 1)[1]
+        rows = (
+            ('utf32', body.encode('utf-32'), r'is UTF-32 encoded'),
+            ('truncated-utf16le-bom-odd-byte',
+             codecs.BOM_UTF16_LE + body.encode('utf-16-le') + b'\x00',
+             r'is truncated UTF-16'),
+            ('truncated-utf16be-bom-lone-high-surrogate',
+             codecs.BOM_UTF16_BE + body.encode('utf-16-be') + b'\xd8\x3d',
+             r'is truncated UTF-16'),
+        )
+        for label, payload, kind in rows:
+            with self.subTest(case=label):
+                raw = _put_member(base, 'OEBPS/aux.xhtml', payload)
+                with self.assertRaisesRegex(
+                        alignment.EpubMarkupRefusal,
+                        kind + r".*'OEBPS/aux\.xhtml'") as caught:
+                    build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                        audio_filename='audiobook.mp3',
+                        script_entries=_script_entries())
+                self.assertNotIn('U+0000', str(caught.exception))
+
+    def test_only_the_strict_decode_names_a_bom_first_truncated_utf16_member(self):
+        # #2471 LOW: the retained export decodes strictly, so a BOM-first
+        # UTF-16 member whose final code unit is incomplete is named for that,
+        # as the BOM-less shape already is. Extraction's tolerant decode is
+        # unchanged: it still reads the member, ending in U+FFFD. A malformed
+        # code unit before the end is not truncation and keeps the codec error.
+        text = '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Hi.</p></body></html>'
+        truncated = (
+            ('le-odd-byte', codecs.BOM_UTF16_LE + text.encode('utf-16-le') + b'\x00'),
+            ('be-dropped-byte', codecs.BOM_UTF16_BE + text.encode('utf-16-be')[:-1]),
+            ('le-lone-high-surrogate',
+             codecs.BOM_UTF16_LE + text.encode('utf-16-le') + b'\x3d\xd8'),
+        )
+        for label, payload in truncated:
+            with self.subTest(case=label):
+                tolerant = alignment.decode_epub_markup(payload, resource='x.xhtml')
+                self.assertTrue(tolerant.startswith(text[:-1]))
+                self.assertIsNone(alignment.get_epub_markup_refusal(payload, 'x.xhtml'))
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
+                                            r"is truncated UTF-16.*'x\.xhtml'"):
+                    alignment.decode_epub_markup(
+                        payload, resource='x.xhtml', errors='strict')
+        middle = text.replace('Hi.', 'H\ud83di.')
+        not_truncated = (
+            ('utf-16 lone surrogate mid-document',
+             codecs.BOM_UTF16_LE + middle.encode('utf-16-le', 'surrogatepass')),
+            # An incomplete final UTF-8 sequence is not UTF-16, whatever the
+            # parity of the member's length.
+            ('utf-8 cut sequence, even length', text.encode('utf-8') + b'\xc3'),
+            ('utf-8 cut sequence, odd length', text.encode('utf-8') + b' \xc3'),
+        )
+        for label, payload in not_truncated:
+            with self.subTest(case=label):
+                with self.assertRaises(UnicodeDecodeError):
+                    alignment.decode_epub_markup(
+                        payload, resource='x.xhtml', errors='strict')
+        self.assertEqual(text, alignment.decode_epub_markup(
+            codecs.BOM_UTF16_LE + text.encode('utf-16-le'), resource='x.xhtml',
+            errors='strict'))
+
+    def test_a_legal_utf16_navigation_document_exports_like_its_utf8_twin(self):
+        # #2471: the retained nav was copied as UTF-16 bytes under a UTF-8
+        # declaration, so the output validator reparsed NUL-interleaved bytes
+        # and refused a legal book. Each UTF-16 shape must build the same nav
+        # bytes as the same document written in UTF-8: declaration and bytes
+        # agree, and no NUL reaches the output.
+        with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as archive:
+            nav_text = archive.read('OEBPS/nav.xhtml').decode('utf-8')
+        self.assertTrue(nav_text.startswith('<?xml version="1.0"?>'))
+        undeclared = nav_text.split('?>', 1)[1]
+        rows = (
+            ('bom-first utf-16le', nav_text, codecs.BOM_UTF16_LE, 'utf-16-le'),
+            ('bom-first utf-16be', nav_text, codecs.BOM_UTF16_BE, 'utf-16-be'),
+            ('bom-less utf-16le after tabs', '\t' * 8 + undeclared, b'', 'utf-16-le'),
+            ('bom-less utf-16be after a space', ' ' + undeclared, b'', 'utf-16-be'),
+        )
+
+        def build_nav(payload):
+            raw = _put_member(_make_source_epub(), 'OEBPS/nav.xhtml', payload)
+            built, report = build_epub_readaloud(
+                retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                audio_filename='audiobook.mp3', script_entries=_script_entries())
+            validate_epub_readaloud(built)
+            with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                return archive.read('OEBPS/nav.xhtml'), report
+
+        for label, text, bom, codec in rows:
+            with self.subTest(case=label):
+                expected, control_report = build_nav(text.encode('utf-8'))
+                nav_bytes, report = build_nav(bom + text.encode(codec))
+                self.assertEqual(expected, nav_bytes)
+                self.assertNotIn(b'\x00', nav_bytes)
+                root = ET.fromstring(nav_bytes)
+                self.assertIn('Chapter One', ''.join(root.itertext()))
+                self.assertEqual(control_report['spine_documents'],
+                                 report['spine_documents'])
 
     def test_a_nul_bearing_or_truncated_advisory_navigation_drops_only_the_toc(self):
         # Review 7 MEDIUM-1: a stray NUL, an NCX NUL, a truncated BOM-less

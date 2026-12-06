@@ -1454,14 +1454,19 @@ def _normalize_retained_xhtml(raw, path):
     :func:`encode_epub_markup_as_utf8` rewrites only the declaration, so
     references, ids, namespaces, hidden attributes and markup are preserved.
     Decode strictly so invalid bytes do not become replacement characters.
-    A member the decoder refuses keeps its original bytes; the output
+    A member the decoder cannot read keeps its original bytes; the output
     validator then reports its existing malformed-XHTML refusal instead of
-    this copy changing the verification contract.
+    this copy changing the verification contract. A member the shared
+    decision refuses by name (UTF-32, U+0000, truncated UTF-16) fails here
+    with that name: the raw copy would gain a UTF-8 declaration from
+    :func:`_ensure_html5_doctype` and be named for that copy instead (#2471).
     """
     try:
         return encode_epub_markup_as_utf8(
             decode_epub_markup(raw, resource=path, errors='strict'),
             preserve_declaration_limit=True)
+    except EpubMarkupRefusal:
+        raise
     except ValueError:
         return raw
 
