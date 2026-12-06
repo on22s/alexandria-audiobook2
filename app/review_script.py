@@ -64,7 +64,8 @@ from lmstudio_settings import get_failover_llm_config
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_checkpoint_document
 from generation_checkpoint_shards import remove_generation_shard_checkpoint, get_generation_checkpoint_artifacts
 from utils import file_lock, atomic_json_write, safe_load_json, run_rocm_smi_json, get_runtime_data_dir, get_app_config_path
-from speaker_identity import (get_normalized_speaker_label,
+from speaker_identity import (get_case_folded,
+                              get_normalized_speaker_label,
                               resolve_alias_source,
                               resolve_speaker_label, get_validated_alias_map,
                               is_group_speaker_label as _is_group_label,
@@ -2846,13 +2847,13 @@ def get_review_speaker_bound_entry(entry, original_entries, reference_entries, b
     (#2036): they are the model's evidence, so the unresolved warning is only
     for a changed speaker that carries stale attributes and no explicit ones.
     """
-    target = entry['speaker'].strip().casefold()
-    if all(str(original.get('speaker', '')).strip().casefold() == target
+    target = get_case_folded(entry['speaker'].strip())
+    if all(get_case_folded(str(original.get('speaker', '')).strip()) == target
            for original in original_entries):
         return entry, None
     def matching(rows):
         return [row for row in rows
-                if str(row.get('speaker', '')).strip().casefold() == target]
+                if get_case_folded(str(row.get('speaker', '')).strip()) == target]
     donors = matching(reference_entries) or matching(batch_entries)
     states = [{key: copy.deepcopy(row[key]) for key in REVIEW_SPEAKER_FIELDS if key in row}
               for row in donors]
