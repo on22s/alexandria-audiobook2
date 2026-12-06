@@ -167,7 +167,7 @@ class AudioChannelTests(unittest.TestCase):
         process = MagicMock()
         process.poll.return_value = None
         with patch('audio_channel_preview.start_owned_subprocess', return_value=process), \
-                patch('audio_channel_preview.stop_owned_subprocess') as stop:
+                patch('subprocess_ownership.stop_owned_subprocess') as stop:
             with self.assertRaisesRegex(ValueError, 'cancelled'):
                 run_preview_decode(['fixture'], lambda: True)
         stop.assert_called_once_with(process, timeout=1)

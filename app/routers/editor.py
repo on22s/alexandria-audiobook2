@@ -2517,12 +2517,15 @@ def _require_readaloud_timing_current(receipt):
                 # resolve_saved_book_origin is lock-free; this runs outside the
                 # book lock. The download caller's identity/provenance fence
                 # re-checks book state afterwards and fails closed on a change.
-                retained_path, _retained_bytes = get_verified_retained_epub(
+                # Parse the hashed bytes, as the build does: reopening the
+                # path would read whatever replaced it after the hash (#2679).
+                _retained_path, retained_bytes = get_verified_retained_epub(
                     input_path, get_retained_epub_receipt_sha256(receipt),
-                    data_dir=DATA_DIR, uploads_dir=UPLOADS_DIR)
+                    data_dir=DATA_DIR, uploads_dir=UPLOADS_DIR, read_bytes=True)
+                from io import BytesIO
                 from epub_readaloud import get_epub_language_from_path
                 try:
-                    tag = get_epub_language_from_path(retained_path)
+                    tag = get_epub_language_from_path(BytesIO(retained_bytes))
                     if tag in ("", "und"):
                         raise ValueError("EPUB has no usable dc:language")
                     want_language = get_aligner_language_name(tag, capability.get("languages"))

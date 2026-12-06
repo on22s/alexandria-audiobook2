@@ -90,6 +90,18 @@ def _corrupt_lzma_metadata_member(raw, member):
     return bytes(changed)
 
 
+def _corrupt_deflate_member(raw, member):
+    """Mark one member as DEFLATE whose stream opens with a reserved block type."""
+    changed = bytearray(_with_compression_method(raw, member, zipfile.ZIP_DEFLATED))
+    with zipfile.ZipFile(io.BytesIO(changed)) as archive:
+        info = archive.getinfo(member)
+        local = info.header_offset
+    name_len, extra_len = struct.unpack_from("<HH", changed, local + 26)
+    payload = local + 30 + name_len + extra_len
+    changed[payload:payload + info.compress_size] = b"\xff" * info.compress_size
+    return bytes(changed)
+
+
 @contextmanager
 def _changed_named_identity(source, *, after_eof=True):
     """Model namespace replacement without claiming a physical OS race."""
@@ -237,6 +249,53 @@ class FinalEpubAdmissionTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, diagnostic) as caught:
                             er.get_epub_language_from_path(candidate)
                         self.assertIsInstance(caught.exception.__cause__, cause_type)
+
+    def test_corrupt_deflate_metadata_has_malformed_value_error_contract(self):
+        # #2679: zlib.error escaped both forms and became a 500 in the Editor.
+        import zlib
+        raw = _source_epub("<p>Echo.</p>")
+        for member in ("META-INF/container.xml", "OEBPS/content.opf"):
+            with self.subTest(member=member):
+                corrupt = _corrupt_deflate_member(raw, member)
+                with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
+                    source = Path(tmp) / "book.source.epub"
+                    source.write_bytes(corrupt)
+                    for candidate in (io.BytesIO(corrupt), source):
+                        with self.assertRaisesRegex(ValueError, "malformed") as caught:
+                            er.get_epub_language_from_path(candidate)
+                        self.assertIsInstance(caught.exception.__cause__, zlib.error)
+        # A valid DEFLATE archive still reads.
+        self.assertEqual("en", er.get_epub_language_from_path(io.BytesIO(raw)))
+
+    def test_spine_codec_failure_is_refused_at_upload_and_fails_the_build_loudly(self):
+        """The build keeps raw codec errors for spine members (#1874 N1).
+
+        Unreachable: upload validation decompresses every member and refuses
+        these archives, and the build reads only bytes hash-bound to an
+        accepted upload. Pin both halves so admitting one at upload, or the
+        build accepting one, cannot pass silently.
+        """
+        import lzma
+        import zlib
+        from alexandria_alignment import validate_epub_archive
+        raw = _source_epub("<p>One A two. B three.</p>")
+        entries = [{"index": 0, "prepared_text": "One A two. B three.",
+                    "start_frame": 0, "end_frame": 50, "sample_rate": 1000}]
+        member = "OEBPS/ch1.xhtml"
+        loud = (ValueError, NotImplementedError, zipfile.BadZipFile, zlib.error, lzma.LZMAError)
+        self.assertIsNone(validate_epub_archive("", archive_bytes=raw))
+        er.build_epub_readaloud(retained_epub_bytes=raw, audio_bytes=b"x",
+                                audio_filename="audiobook.mp3", script_entries=entries)
+        for label, blob in (("unsupported method", _with_compression_method(raw, member, 99)),
+                            ("corrupt deflate", _corrupt_deflate_member(raw, member)),
+                            ("corrupt lzma", _corrupt_lzma_metadata_member(raw, member))):
+            with self.subTest(label):
+                with self.assertRaises(loud):
+                    validate_epub_archive("", archive_bytes=blob)
+                with self.assertRaises(loud):
+                    er.build_epub_readaloud(retained_epub_bytes=blob, audio_bytes=b"x",
+                                            audio_filename="audiobook.mp3",
+                                            script_entries=entries)
 
     def test_unavailable_metadata_codec_diagnostic_is_bounded(self):
         raw = _source_epub("<p>Echo.</p>")

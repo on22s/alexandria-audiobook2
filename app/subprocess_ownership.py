@@ -196,14 +196,49 @@ def stop_owned_subprocess(process, interrupt=False, timeout=5, *, force_after_gr
             process.wait(timeout=timeout)
 
 
-class _OwnedCaptureCancelled(ValueError):
-    """The capture callback requested cancellation."""
+class OwnedSubprocessCancelled(ValueError):
+    """Cancellation of owned work; it outranks a later stop failure (#1874)."""
+
+
+@contextmanager
+def _keep_cancellation_primary(error):
+    """Raise a stop failure, unless it would replace a cancellation in flight.
+
+    A cancelled job must still be reported as cancelled, so the stop failure
+    becomes the cancellation's ``__cause__`` and stays visible.
+    """
+    try:
+        yield
+    except BaseException as cleanup_error:
+        if isinstance(error, OwnedSubprocessCancelled):
+            raise error from cleanup_error
+        raise
+
+
+def release_owned_subprocess(process, error=None):
+    """Stop a still-running owned worker, then close its owner control.
+
+    ``error`` is the exception in flight, if any. A stop failure keeps a
+    cancellation primary, as in run_owned_capture. The control is always
+    closed and its failure is never demoted: a Windows owner cleanup error
+    must reach the task runner, which retains the owner and its leases.
+    """
+    if process is None:
+        return
+    try:
+        with _keep_cancellation_primary(error):
+            if process.poll() is None:
+                stop_owned_subprocess(process, timeout=1)
+    finally:
+        control = getattr(process, '_alexandria_control', None)
+        if control is not None:
+            control.close()
 
 
 def run_owned_capture(command, *, timeout, cancel_check=None, **kwargs):
     """Capture a bounded command, stopping and reaping its owned descendants."""
     if cancel_check is not None and cancel_check():
-        raise _OwnedCaptureCancelled("Owned capture cancelled")
+        raise OwnedSubprocessCancelled("Owned capture cancelled")
     process = start_owned_subprocess(
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         start_new_session=(os.name == 'posix'),
@@ -217,7 +252,7 @@ def run_owned_capture(command, *, timeout, cancel_check=None, **kwargs):
                 deadline = None if timeout is None else time.monotonic() + timeout
                 while True:
                     if cancel_check():
-                        raise _OwnedCaptureCancelled("Owned capture cancelled")
+                        raise OwnedSubprocessCancelled("Owned capture cancelled")
                     remaining = None if deadline is None else deadline - time.monotonic()
                     try:
                         stdout, stderr = process.communicate(
@@ -229,12 +264,8 @@ def run_owned_capture(command, *, timeout, cancel_check=None, **kwargs):
                                 error.cmd, timeout, output=error.output,
                                 stderr=error.stderr) from error
         except BaseException as error:
-            try:
+            with _keep_cancellation_primary(error):
                 stop_owned_subprocess(process, timeout=1)
-            except BaseException as cleanup_error:
-                if isinstance(error, _OwnedCaptureCancelled):
-                    raise error from cleanup_error
-                raise
             raise
         return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     finally:

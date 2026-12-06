@@ -146,6 +146,29 @@ class TimingPreferenceReadTests(unittest.TestCase):
                     rexp.get_readaloud_timing_preference(tmp)
             self.assertTrue(state["truncated"])
 
+    def test_short_read_with_an_unchanged_version_is_refused(self):
+        # Truncated and re-extended mid-read, with mtime restored: on Windows
+        # st_ctime is the creation time, so the version can come back equal.
+        # Only the exact byte count catches the bytes the reader missed.
+        first, _second = _same_size_pair()
+        with tempfile.TemporaryDirectory() as tmp:
+            target, _ = _fixture(tmp, first)
+            real_read = os.read
+            state = {"short": False}
+
+            def read(descriptor, count):
+                if state["short"]:
+                    return b""
+                block = real_read(descriptor, count)
+                state["short"] = True
+                return block[:-1]
+
+            with patch.object(os, "read", side_effect=read):
+                with self.assertRaisesRegex(ValueError, "changed during read"):
+                    rexp.read_bounded_metadata_bytes(target)
+            self.assertTrue(state["short"])
+            self.assertEqual(first, rexp.read_bounded_metadata_bytes(target))
+
     def test_growth_during_read_is_refused(self):
         first, _second = _same_size_pair()
         with tempfile.TemporaryDirectory() as tmp:

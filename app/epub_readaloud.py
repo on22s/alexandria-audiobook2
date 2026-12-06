@@ -1792,15 +1792,17 @@ def get_epub_language_from_path(retained_path):
     never materialized. Returns the language tag or ''.
     """
     import zipfile as _zf
+    import zlib as _zlib
     import os as _os
     from contextlib import nullcontext
     try:
         import lzma as _lzma
         _malformed = (_zf.BadZipFile, ET.ParseError, RecursionError, KeyError,
-                      _lzma.LZMAError)
+                      _zlib.error, _lzma.LZMAError)
     except ImportError:
         # An absent stdlib codec is an unsupported-read error, not corruption.
-        _malformed = (_zf.BadZipFile, ET.ParseError, RecursionError, KeyError)
+        _malformed = (_zf.BadZipFile, ET.ParseError, RecursionError, KeyError,
+                      _zlib.error)
     if isinstance(retained_path, (str, _os.PathLike)):
         # Lazy import keeps the in-memory builder API free of an import cycle.
         from readalong_export import _open_retained_epub
