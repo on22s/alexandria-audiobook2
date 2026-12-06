@@ -182,9 +182,13 @@ def get_toc_navigation(root):
     """Return the nav document's table of contents, or ``None``.
 
     The first nav typed ``toc`` in document order is the table of contents,
-    as the importer and the spine reader read it. A later nav typed ``toc``
-    (non-conforming: EPUB 3.3 allows one) is advisory and is not checked by
-    the output validator, so it cannot refuse an export.
+    as the spine reader reads it. A later nav typed ``toc`` (non-conforming:
+    EPUB 3.3 allows one) is advisory and is neither checked nor counted by the
+    output validator, so it cannot refuse an export or inflate ``toc_entries``.
+    Conversely, an empty or link-less first ``toc`` nav (empty ``<ol>`` or
+    ``<a>`` without ``href``) refuses the export even when a valid ``toc`` nav
+    follows. Export and import pick differently here: import takes the first
+    ``toc`` nav with a usable link (import leftover).
     """
     return next((element for element in root.iter() if is_toc_navigation(element)), None)
 
@@ -1491,26 +1495,37 @@ def _clone_atom(source, emitted_ids):
 
 
 # Comments, CDATA sections and processing instructions are matched whole so
-# only a real ``<meta>`` start tag is rewritten. An unterminated one runs to
-# the end of the text, which keeps the scan linear on malformed input. A
-# prefixed ``<h:meta>`` is rewritten when ``h`` is bound to XHTML.
+# only real XHTML ``<meta>`` start tags are rewritten. An unterminated one runs
+# to the end of the text, which keeps the scan linear on malformed input. Start
+# and end tags track ``xmlns`` and ``xmlns:prefix`` scope so a declaration
+# inside a comment or a closed sibling cannot bind a prefix and an unprefixed
+# ``<meta>`` under a non-XHTML default namespace (such as ``<svg>``) stays put.
 _XML_NAME = r'[A-Za-z_][\w.\-]*'
+_XML_QNAME = _XML_NAME + r'(?::' + _XML_NAME + r')?'
 _META_OR_SKIPPED_RE = re.compile(
     r'<!--.*?(?:-->|\Z)|<!\[CDATA\[.*?(?:\]\]>|\Z)|<\?.*?(?:\?>|\Z)'
-    r'|<(?:(' + _XML_NAME + r'):)?meta'
-    r'((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|\'[^\']*\'))*)\s*/?>', re.DOTALL)
-_XHTML_PREFIX_RE = re.compile(
-    r'\bxmlns:(' + _XML_NAME + r')\s*=\s*(["\'])http://www\.w3\.org/1999/xhtml\2')
+    r'|</(' + _XML_QNAME + r')\s*>'
+    r'|<(' + _XML_QNAME + r')'
+    r'((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|\'[^\']*\'))*)\s*(/?)>', re.DOTALL)
 _META_ATTR_RE = re.compile(r'([^\s=/>]+)\s*=\s*(["\'])(.*?)\2', re.DOTALL)
 # One character of an attribute value as written: a reference or a character.
 _MARKUP_CHAR_RE = re.compile(r'&#?\w+;|.', re.DOTALL)
 _CHARSET_PARAMETER_RE = re.compile(r'charset[\t\n\f\r ]*=[\t\n\f\r ]*',
                                    re.IGNORECASE | re.ASCII)
 _ASCII_WHITESPACE = '\t\n\f\r '
+# WHATWG Encoding Standard labels for UTF-8; already-UTF-8 labels stay put.
+_UTF8_LABELS = frozenset({
+    'unicode-1-1-utf-8',
+    'unicode11utf8',
+    'unicode20utf8',
+    'utf-8',
+    'utf8',
+    'x-unicode20utf8',
+})
 
 
 def _is_utf8_label(label):
-    return label.strip(_ASCII_WHITESPACE).lower() in ('utf-8', 'utf8')
+    return label.strip(_ASCII_WHITESPACE).lower() in _UTF8_LABELS
 
 
 def _get_markup_char(written):
@@ -1519,6 +1534,14 @@ def _get_markup_char(written):
         return written
     char = unescape(written)
     return char if len(char) == 1 else '\ufffd'
+
+
+def _decode_markup_text(written):
+    """Decode XML/HTML character references one-for-one (Rule 15)."""
+    if '&' not in written:
+        return written
+    return ''.join(_get_markup_char(char.group())
+                   for char in _MARKUP_CHAR_RE.finditer(written))
 
 
 def _get_stale_content_charset_spans(written):
@@ -1566,38 +1589,108 @@ def _get_stale_content_charset_spans(written):
 
 
 def _normalize_meta_charset_to_utf8(text):
-    """Point every ``<meta>`` encoding declaration at UTF-8 (#2651).
+    """Point every XHTML ``<meta>`` encoding declaration at UTF-8 (#2651).
 
     Read-aloud writes every XHTML document as UTF-8. The XML declaration is
     rewritten by :func:`encode_epub_markup_as_utf8` or written fresh, but a
     ``<meta charset>`` or ``http-equiv="Content-Type"`` ``content`` charset
     still named the source codec. A meta carrying both has both rewritten.
-    Only a label other than ``utf-8``/``utf8`` is replaced, whole and in
-    place, so every other byte of the markup is kept.
+    Attribute values are reference-decoded through one rule
+    (:func:`_decode_markup_text`), and only labels outside WHATWG's UTF-8 set
+    are replaced, whole and in place, so every other byte of the markup stays.
     """
-    xhtml_prefixes = {match.group(1) for match in _XHTML_PREFIX_RE.finditer(text)}
+    # ``default_ns`` starts as None so a bare ``<meta/>`` snippet without an
+    # enclosing ``<html>`` still counts as XHTML, while an explicit
+    # ``xmlns="..."`` (including ``""``) scopes its subtree. Parallel flat
+    # stacks keep nested declarations strictly linear with no per-tag dict copy.
+    default_ns = None
+    prefixes = {}
+    tag_stack = []
+    ns_depths = []
+    ns_prev_defaults = []
+    ns_undo_counts = []
+    undo_prefixes = []
+    undo_prevs = []
+    edits = []
 
-    def rewrite(match):
-        prefix, attributes = match.group(1, 2)
-        if attributes is None or (prefix is not None and prefix not in xhtml_prefixes):
-            return match.group(0)
-        found = {m.group(1).lower(): m for m in _META_ATTR_RE.finditer(attributes)}
-        spans = []
-        if 'charset' in found and not _is_utf8_label(found['charset'].group(3)):
-            spans.append(found['charset'].span(3))
-        http_equiv = found.get('http-equiv')
-        if http_equiv and http_equiv.group(3).strip().lower() == 'content-type' \
-                and 'content' in found:
-            content = found['content']
-            spans.extend((content.start(3) + start, content.start(3) + end)
-                         for start, end in _get_stale_content_charset_spans(content.group(3)))
-        whole, offset = match.group(0), match.start(2) - match.start()
-        pieces, kept = [], 0
-        for start, end in sorted(spans):
-            pieces += [whole[kept:offset + start], 'utf-8']
-            kept = offset + end
-        return ''.join(pieces) + whole[kept:]
-    return _META_OR_SKIPPED_RE.sub(rewrite, text)
+    def pop_ns():
+        nonlocal default_ns
+        ns_depths.pop()
+        default_ns = ns_prev_defaults.pop()
+        for _ in range(ns_undo_counts.pop()):
+            prefix_name = undo_prefixes.pop()
+            previous = undo_prevs.pop()
+            if previous is None:
+                prefixes.pop(prefix_name, None)
+            else:
+                prefixes[prefix_name] = previous
+
+    for match in _META_OR_SKIPPED_RE.finditer(text):
+        end_tag, start_tag, attributes, self_closing = match.group(1, 2, 3, 4)
+        if end_tag is not None:
+            if tag_stack and tag_stack[-1] == end_tag:
+                depth = len(tag_stack)
+                tag_stack.pop()
+                if ns_depths and ns_depths[-1] == depth:
+                    pop_ns()
+            continue
+        if start_tag is None:
+            continue
+        depth = len(tag_stack) + 1
+        has_ns = False
+        found = None
+        if 'xmlns' in attributes:
+            found = list(_META_ATTR_RE.finditer(attributes))
+            prev_default_ns = default_ns
+            undo_count = 0
+            for attr in found:
+                name = attr.group(1)
+                if name == 'xmlns':
+                    default_ns = _decode_markup_text(attr.group(3))
+                    has_ns = True
+                elif name.startswith('xmlns:'):
+                    prefix_name = name[6:]
+                    undo_prefixes.append(prefix_name)
+                    undo_prevs.append(prefixes.get(prefix_name))
+                    prefixes[prefix_name] = _decode_markup_text(attr.group(3))
+                    undo_count += 1
+                    has_ns = True
+            if has_ns:
+                ns_depths.append(depth)
+                ns_prev_defaults.append(prev_default_ns)
+                ns_undo_counts.append(undo_count)
+        if not self_closing:
+            tag_stack.append(start_tag)
+        if ':' in start_tag:
+            prefix, local = start_tag.split(':', 1)
+            is_xhtml_meta = local == 'meta' and prefixes.get(prefix) == XHTML_NS
+        else:
+            is_xhtml_meta = start_tag == 'meta' and default_ns in (None, XHTML_NS)
+        if is_xhtml_meta:
+            if found is None:
+                found = list(_META_ATTR_RE.finditer(attributes))
+            attrs = {m.group(1).lower(): m for m in found}
+            attr_offset = match.start(3)
+            if 'charset' in attrs and not _is_utf8_label(
+                    _decode_markup_text(attrs['charset'].group(3))):
+                start, end = attrs['charset'].span(3)
+                edits.append((attr_offset + start, attr_offset + end))
+            http_equiv = attrs.get('http-equiv')
+            if http_equiv and _decode_markup_text(http_equiv.group(3)).strip(
+                    _ASCII_WHITESPACE).lower() == 'content-type' and 'content' in attrs:
+                content = attrs['content']
+                content_offset = attr_offset + content.start(3)
+                for start, end in _get_stale_content_charset_spans(content.group(3)):
+                    edits.append((content_offset + start, content_offset + end))
+        if self_closing and has_ns:
+            pop_ns()
+    if not edits:
+        return text
+    pieces, kept = [], 0
+    for start, end in sorted(edits):
+        pieces += [text[kept:start], 'utf-8']
+        kept = end
+    return ''.join(pieces) + text[kept:]
 
 
 def _normalize_retained_xhtml(raw, path):
