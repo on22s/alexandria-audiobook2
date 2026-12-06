@@ -155,6 +155,56 @@ class ScopePartitionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no longer match'):
             get_scope_partition(script, edited, 1)
 
+    def test_pre_2546_company_layout_survives_scope_and_delivery(self):
+        # #2546: layouts saved by main (68bd895) cut after "Vale Co." before
+        # "And" and after an opening-quote "“Co.". With null and absent
+        # spoken flags (#2541) both coalescing profiles stay candidates, and
+        # each saved layout must still match exactly.
+        from delivery_review import get_delivery_retry_chunks
+        from qwen_align import TTS_UNGUARDED_COMPANY_SUFFIXES
+
+        texts = {
+            'and': ('word ' * 95 + 'Vale Co. And Sons for a job. Then the door closed.',
+                    [484, 41], [499, 26]),
+            'quote': ('word ' * 93 + '“Co. The door closed behind the old clerk.” Then rain fell.',
+                      [470, 54], [497, 27]),
+        }
+        for name, (text, saved_lengths, current_lengths) in texts.items():
+            for spoken in ('absent', 'null'):
+                for coalesce in (True, False):
+                    first = {'speaker': 'NARRATOR', 'text': 'Rain fell.', 'instruct': ''}
+                    if spoken == 'null':
+                        first['spoken'] = None
+                    script = [first,
+                              {'speaker': 'NARRATOR', 'text': 'Wind rose.', 'instruct': ''},
+                              {'speaker': 'NARRATOR', 'text': text, 'instruct': ''}]
+                    saved = group_into_chunks(
+                        script, include_source_indices=True,
+                        coalesce_unlocated=coalesce,
+                        terminal_abbreviations=TTS_UNGUARDED_COMPANY_SUFFIXES)
+                    heads = [21] if coalesce or spoken == 'absent' else [10, 10]
+                    current = group_into_chunks(script, include_source_indices=True,
+                                                coalesce_unlocated=coalesce)
+                    with self.subTest(name=name, spoken=spoken, coalesce=coalesce):
+                        self.assertEqual(heads + saved_lengths,
+                                         [len(row['text']) for row in saved])
+                        self.assertEqual(heads + current_lengths,
+                                         [len(row['text']) for row in current])
+                        chunks = [{**row, 'id': i, 'uid': f'pre-2546-{i}', 'status': 'done',
+                                   'audio_path': f'{i}.wav'} for i, row in enumerate(saved)]
+                        before = copy.deepcopy((script, chunks))
+                        plan = get_scope_partition(script, chunks, 2)
+                        self.assertEqual(len(heads), plan['chunk_start'])
+                        self.assertEqual([[0], [0]], plan['source_entry_indices'])
+                        self.assertEqual(chunks, get_delivery_retry_chunks(script, script, chunks))
+                        self.assertEqual(before, (script, chunks))
+                        edited = copy.deepcopy(chunks)
+                        edited[-1]['text'] = 'Editor correction.'
+                        with self.assertRaisesRegex(ValueError, 'no longer match'):
+                            get_scope_partition(script, edited, 2)
+                        with self.assertRaisesRegex(ValueError, 'Editor text or delivery changed'):
+                            get_delivery_retry_chunks(script, script, edited)
+
     def test_long_entry_splits_keep_each_exact_source_owner(self):
         script, _ = self.fixture(); script[3]['text'] = 'Long synthetic sentence. ' * 100
         script, chunks = self.fixture(script)

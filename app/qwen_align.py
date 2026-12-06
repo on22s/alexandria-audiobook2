@@ -98,6 +98,9 @@ _TTS_AMBIGUOUS_ABBREVIATIONS = frozenset({"no", "etc"})
 # protections.
 _TTS_TIME_ABBREVIATIONS = frozenset({"a.m", "p.m"})
 _TTS_COMPANY_SUFFIXES = frozenset({"co", "inc", "ltd", "corp"})
+# The #2495 company rule as PR #2543 shipped it, without the #2546 guards.
+# Only grouping profiles use it, to reconstruct chunk layouts saved with it.
+TTS_UNGUARDED_COMPANY_SUFFIXES = "unguarded_company_suffixes"
 
 # Float rounding guard only: the aligner rounds times to milliseconds, so
 # a token ending exactly at the slice end is valid to within 5 ms.
@@ -154,13 +157,18 @@ def split_sentences(text, *, accept_ambiguous_starts=False,
     terminal uses in ``_TTS_TIME_ABBREVIATIONS`` and
     ``_TTS_COMPANY_SUFFIXES`` (#2495). It has no effect unless
     ``accept_ambiguous_starts`` is on, and ``False`` reproduces the #2465
-    policy for saved chunk layouts.
+    policy for saved chunk layouts. ``TTS_UNGUARDED_COMPANY_SUFFIXES``
+    reproduces the company-suffix rule saved before #2546.
 
     A versioned chunk planner can protect additional abbreviated titles
     without changing earlier layouts or alignment. When a rank boundary
     policy is selected, a configured title can end a sentence given that
     policy's evidence of a rank and a separate sentence starter.
     """
+    if (type(accept_terminal_abbreviations) is not bool
+            and accept_terminal_abbreviations != TTS_UNGUARDED_COMPANY_SUFFIXES):
+        raise ValueError("Unknown TTS terminal abbreviation policy: %r"
+                         % (accept_terminal_abbreviations,))
     length = len(text)
     if not text.strip():
         return []
@@ -178,7 +186,10 @@ def split_sentences(text, *, accept_ambiguous_starts=False,
             index += 1
             continue
         end = index + 1
+        explicit_stop = False
         while end < length and text[end] in TERMINATORS:
+            if text[end] in "!?！？":
+                explicit_stop = True
             end += 1
         while end < length and text[end] in CLOSERS:
             end += 1
@@ -188,7 +199,7 @@ def split_sentences(text, *, accept_ambiguous_starts=False,
                 and not (accept_ambiguous_starts
                          and _is_confident_tts_sentence_start(
                              text, index, end,
-                             accept_terminal_abbreviations)):
+                             accept_terminal_abbreviations, explicit_stop)):
             index = end
             continue
         if end >= length or text[end].isspace() or char in "。！？":
@@ -1061,7 +1072,7 @@ def _get_sentence_starter(text, end):
 
 
 def _is_confident_tts_sentence_start(text, dot_index, end,
-                                     accept_terminal_abbreviations=True):
+                                     accept_terminal_abbreviations, explicit_stop):
     """True when an ambiguous abbreviation reliably ends a TTS sentence (#2465).
 
     The explicit words in ``_TTS_AMBIGUOUS_ABBREVIATIONS`` always qualify before
@@ -1070,7 +1081,9 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
     suffixes (#2495) that follow a token, and to a clock mark only when a
     numeral precedes it. ``p.m.`` in ``5 p.m.`` is terminal, while an unclocked
     or lowercase inline ``p.m.`` gains no new TTS promotion. A suffix left at
-    the start of a bounded continuation is not promoted. ``St. John``,
+    the start of a bounded continuation, or after an opening quote or bracket,
+    is not promoted, nor is one before "And", "and" or "&", even after an
+    explicit stop: that junction is never cut (#2546). ``St. John``,
     ``No. 3``, ``Dr. Vale``, ``3.50`` and ``the U.S. Army`` all fail the word or
     opener test and keep the aligner's single-sentence read. A lowercase opener
     and every other abbreviation stay with the fallback bounded cut, which
@@ -1080,28 +1093,69 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
     while start >= 0 and (text[start].isalnum() or text[start] in ".-"):
         start -= 1
     word = text[start + 1:dot_index].strip(".").casefold()
+    if word in _TTS_COMPANY_SUFFIXES and accept_terminal_abbreviations:
+        if accept_terminal_abbreviations is True:
+            if _COMPANY_AND_JUNCTION.match(text, end):
+                return False
+            if explicit_stop:
+                return _is_terminal_company_stop(text, start, end)
+        return (_get_sentence_starter(text, end) is not None
+                and _is_terminal_company_suffix(text, start, accept_terminal_abbreviations))
     if word not in _TTS_AMBIGUOUS_ABBREVIATIONS:
-        terminal = accept_terminal_abbreviations and (
-            (word in _TTS_COMPANY_SUFFIXES
-             and _has_preceding_token(text, start))
-            or (word in _TTS_TIME_ABBREVIATIONS
-                and _follows_clock_value(text, start)))
-        if not terminal:
+        if not (accept_terminal_abbreviations and word in _TTS_TIME_ABBREVIATIONS
+                and _follows_clock_value(text, start)):
             return False
     return _get_sentence_starter(text, end) is not None
 
 
-def _has_preceding_token(text, start):
-    """True when an abbreviation follows text on the same line or above it.
+# A company suffix before "And", "and" or "&" never ends a TTS sentence
+# (#2546). Whether the words after it start a new clause or finish the name
+# ("Vale Co. And Partners") is not decided: the cut moves to an earlier
+# sentence end, or to the bounded word cut when the window has none.
+_COMPANY_AND_JUNCTION = re.compile(r"\s+(?:and\b|&)", re.I)
+_COMPANY_FINITE = (rf"(?:{_RANK_FINITE_PAST}|(?:out|over|under|with)(?:{_RANK_IRREGULAR_PAST})\b"
+                   r"|(?:is|are|was|were)\b)")
+_COMPANY_NAME_WORD = r"[A-Z][^\W_]*(?:[-’'][^\W_]+)*"
+_COMPANY_LABEL_OPEN = re.compile(rf"([^\w\s])\s*(?:{_COMPANY_NAME_WORD}\s+){{0,4}}\Z")
+_COMPANY_LABEL_DETERMINER = re.compile(rf"\b{_RANK_DETERMINER}\s+\Z", re.I)
+_COMPANY_AUX_STEM = (r"(?:has|have|had|am|is|are|was|were|do|does|did|will|would|can|could|"
+                     r"shall|should|may|might|must)")
+_COMPANY_COMMON_SUBJECT = rf"(?:{_RANK_SPECIFIED_NOUN}|[a-z]+|I)"
+_COMPANY_COMMON_CLAUSE = re.compile(
+    rf"\s+{_COMPANY_COMMON_SUBJECT}\s+(?:{_RANK_CLAUSE_ADVERB}\s+)?(?:{_COMPANY_FINITE}|{_COMPANY_AUX_STEM}\b)")
 
-    A company suffix cannot open a sentence or a chunk; requiring a preceding
-    token also keeps a suffix at the start of a bounded continuation from
-    becoming a tiny chunk of its own.
-    """
-    index = start
-    while index >= 0 and text[index].isspace():
-        index -= 1
-    return index >= 0
+
+def _is_company_opening_mark(char):
+    return char in ("'", '"') or unicodedata.category(char) in ("Ps", "Pi")
+
+
+def _is_terminal_company_stop(text, start, end):
+    """A question mark in a closed label can belong to an inline modifier."""
+    if text[end - 1] not in CLOSERS:
+        return True
+    limit = end + 256
+    following = _NEXT_WORD.match(text, end, limit)
+    if not following or not following[1].islower():
+        return True
+    left = max(0, start - 256)
+    label = _COMPANY_LABEL_OPEN.search(text, left, start + 1)
+    if not label or not _is_company_opening_mark(label[1]):
+        return True
+    # "the ‘Co.?’ labels had arrived" still needs the noun after the
+    # label. Without the article, "labels had arrived" can stand alone.
+    return (_COMPANY_LABEL_DETERMINER.search(text, left, label.start()) is None
+            and _COMPANY_COMMON_CLAUSE.match(text, end, limit) is not None)
+
+
+def _is_terminal_company_suffix(text, start, policy):
+    """Recognize a suffix following a name and preceding a new TTS sentence."""
+    while start >= 0 and text[start].isspace():
+        start -= 1
+    if start < 0:
+        return False
+    if policy == TTS_UNGUARDED_COMPANY_SUFFIXES:
+        return True
+    return not _is_company_opening_mark(text[start])
 
 
 def _follows_clock_value(text, start):
