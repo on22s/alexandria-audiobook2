@@ -694,16 +694,16 @@ class AbugidaNameWordTests(unittest.TestCase):
         self.assertEqual([line], self.cooccur(("Marie", "Zoe"), line))
 
     def test_other_scripts_tokenise_as_before(self):
-        # Marks of other scripts, ZWNJ in Persian, decomposed Latin accents and
-        # CJK are unchanged: the masking only touches abugida characters.
-        for name, tokens in (("Jose\u0301", ["jose"]), ("Zoe\u0308 Ann", ["zoe", "ann"]),
-                             ("می\u200cروم", ["می", "روم"]), ("ИВАН\u0301", ["иван"]),
+        # ZWNJ in Persian, a trailing mark with no composed form and CJK are
+        # unchanged: the masking only touches abugida characters. Decomposed
+        # accents are composed first now (#2705, see `OptionalMarkNameWordTests`).
+        for name, tokens in (("می\u200cروم", ["می", "روم"]), ("ИВАН\u0301", ["иван"]),
                              ("田中 太郎", ["田中", "太郎"]), ("O'BRIEN", ["o'brien"]),
                              ("ANN (INTERNAL)", ["ann"])):
             with self.subTest(name=repr(name)):
                 self.assertEqual(tokens, find_nicknames._name_tokens(name))
-        self.assertEqual(["Jose\u0301 and Zoe met."],
-                         self.cooccur(("Jose\u0301", "Zoe\u0308"), "Jose\u0301 and Zoe met."))
+        self.assertEqual(["Иван\u0301 и Анна."], self.cooccur(("ИВАН\u0301", "Анна"), "Иван\u0301 и Анна."))
+        self.assertEqual(["Иван и Анна."], self.cooccur(("ИВАН\u0301", "Анна"), "Иван и Анна."))
 
     def test_dotless_i_cooccurrence_matches_case_variants(self):
         for pair, prose, expected in (
@@ -744,6 +744,70 @@ class AbugidaNameWordTests(unittest.TestCase):
                 self.assertEqual(1, len(prompts))
                 self.assertIn(f'"{existing_key}": "{target}"', prompts[0])
                 self.assertNotIn("Kalıç", prompts[0])
+
+
+class OptionalMarkNameWordTests(unittest.TestCase):
+    """#2705: decomposed text and optional marks do not cut a name apart."""
+
+    cooccur = staticmethod(AbugidaNameWordTests.cooccur)
+
+    def test_vocalised_arabic_and_hebrew_names_are_one_word(self):
+        # Harakat and niqqud are optional, as in the identity key.
+        for name, plain in (("مُحَمَّد", "محمد"), ("دَاوُد", "داود"),
+                            ("דָּוִד", "דוד"), ("שָׂרָה", "שרה")):
+            with self.subTest(name=name):
+                self.assertEqual([plain], find_nicknames._name_tokens(name))
+                self.assertEqual([plain], find_nicknames._name_tokens(plain))
+
+    def test_vocalised_and_plain_spellings_match_each_other(self):
+        for speakers, line in ((("مُحَمَّد", "سارة"), "محمد و سارة."),
+                               (("محمد", "سارة"), "مُحَمَّد و سارة."),
+                               (("דָּוִד", "רות"), "דוד, רות."),
+                               (("דוד", "רות"), "דָּוִד, רוּת.")):
+            with self.subTest(line=line):
+                self.assertEqual([line], self.cooccur(speakers, line))
+
+    def test_a_vocalised_name_matches_only_whole_words(self):
+        # Main cut مُحَمَّد into one-letter words, so any word that starts with
+        # its first letter counted: مَدْرَسَة (school), and the other name مَحْمُود.
+        for speakers, line in ((("مُحَمَّد", "سارة"), "مَدْرَسَة و سارة."),
+                               (("مُحَمَّد", "سارة"), "مَحْمُود و سارة."),
+                               (("דָּוִד", "רות"), "דּוֹדָה, רוּת.")):
+            with self.subTest(line=line):
+                self.assertEqual([], self.cooccur(speakers, line))
+
+    def test_decomposed_text_matches_composed_names(self):
+        nfd = lambda text: unicodedata.normalize("NFD", text)
+        self.assertEqual(["josé"], find_nicknames._name_tokens(nfd("José")))
+        self.assertEqual(["josé"], find_nicknames._name_tokens("José"))
+        for speakers, line in ((("José", "María"), nfd("José y María.")),
+                               ((nfd("José"), nfd("María")), "José y María.")):
+            with self.subTest(line=line):
+                self.assertEqual([line], self.cooccur(speakers, line))
+        self.assertEqual([], self.cooccur(("José", "María"), nfd("Josefa y Mariana.")))
+        # A decomposed name now behaves as its composed form: `Zoë` never
+        # matched a plain `Zoe`, and its decomposed spelling no longer does.
+        self.assertEqual([], self.cooccur(("José", "Zoë"), "José and Zoe met."))
+        self.assertEqual([], self.cooccur((nfd("José"), nfd("Zoë")), "José and Zoe met."))
+
+    def test_dotted_capital_i_is_a_plain_i_in_a_name(self):
+        self.assertEqual(["ipek"], find_nicknames._name_tokens("İPEK"))
+        self.assertEqual(["ibrahim"], find_nicknames._name_tokens("İbrahim"))
+        self.assertEqual(["İpek ve Can geldi."], self.cooccur(("IPEK", "Can"), "İpek ve Can geldi."))
+        self.assertEqual(["Ipek ve Can geldi."], self.cooccur(("İPEK", "Can"), "Ipek ve Can geldi."))
+        self.assertEqual([], self.cooccur(("İPEK", "Can"), "Pek ve Can geldi."))
+        self.assertEqual([], self.cooccur(("İlker", "Can"), "Ilkay ve Can geldi."))
+
+    def test_an_atomic_chillu_matches_its_older_spelling(self):
+        atomic, older, other = ("\u0d30\u0d3e\u0d1c\u0d7b", "\u0d30\u0d3e\u0d1c\u0d28\u0d4d\u200d",
+                                "\u0d38\u0d40\u0d24")
+        self.assertEqual(find_nicknames._name_tokens(atomic), find_nicknames._name_tokens(older))
+        for speaker, written in ((atomic, older), (older, atomic)):
+            with self.subTest(speaker=repr(speaker)):
+                line = f"{written} {other}."
+                self.assertEqual([line], self.cooccur((speaker, other), line))
+        # A different chillu at the end is a different word.
+        self.assertEqual([], self.cooccur((atomic, other), "\u0d30\u0d3e\u0d1c\u0d7c " + other + "."))
 
 
 if __name__ == "__main__":
