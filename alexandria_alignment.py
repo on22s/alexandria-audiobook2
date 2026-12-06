@@ -925,6 +925,10 @@ codecs.register_error(_DECODE_DAMAGE_ERRORS, _mark_decode_damage)
 # module cannot import, so a test pins both to it (#2449).
 _HTML_SKIPPED_TAGS = frozenset({'script', 'style', 'title'})
 _HTML_RCDATA_TAGS = ('textarea', 'title')
+# ``ruby_text``'s tag names, which both extraction and read-aloud use (pinned
+# by the same test). A reading that holds a decode mark is not kana, so
+# ``ruby_text`` never narrates it, and ``rp`` text is never narrated.
+_RUBY_TAG, _RUBY_READING_TAG, _RUBY_FALLBACK_TAG = 'ruby', 'rt', 'rp'
 
 
 class _ExtractionDamageScan(HTMLParser):
@@ -933,25 +937,42 @@ class _ExtractionDamageScan(HTMLParser):
     Extraction's tokenizer (the stdlib ``HTMLParser`` that
     ``_HTMLTextExtractor`` subclasses, with ``raw_text`` added as
     ``html_rcdata`` adds it) decides what is text; this class only applies
-    extraction's skip: data inside a skipped element, counted open and closed
-    as the extractor counts them, is not narrated (#2449).
+    extraction's skip and its ruby collector's states, counted open and
+    closed as the extractor counts them: data inside a skipped element, an
+    ``rp`` or an ``rt`` reading of an open ``ruby`` is not narrated (#2449).
     """
 
     def __init__(self, raw_text):
         super().__init__()
         self.CDATA_CONTENT_ELEMENTS = HTMLParser.CDATA_CONTENT_ELEMENTS + raw_text
-        self.skipped = 0
-        self.narrated = False
+        self.skipped = self.fallback = 0
+        self.ruby = self.reading = self.narrated = False
 
     def handle_starttag(self, tag, attrs):
+        if tag == _RUBY_TAG and not self.ruby and not self.skipped:
+            self.ruby = True
+        elif tag == _RUBY_READING_TAG and self.ruby:
+            self.reading = True
+        elif tag == _RUBY_FALLBACK_TAG and self.ruby:
+            self.fallback += 1
         self.skipped += tag in _HTML_SKIPPED_TAGS
 
     def handle_endtag(self, tag):
         if tag in _HTML_SKIPPED_TAGS and self.skipped:
             self.skipped -= 1
+        if not self.ruby:
+            return
+        if tag == _RUBY_READING_TAG:
+            self.reading = False
+        elif tag == _RUBY_FALLBACK_TAG and self.fallback:
+            self.fallback -= 1
+        elif tag == _RUBY_TAG:
+            self.ruby = self.reading = False
+            self.fallback = 0
 
     def handle_data(self, data):
-        if not self.skipped and _DECODE_DAMAGE_MARK in data:
+        if (not (self.skipped or self.fallback or self.reading)
+                and _DECODE_DAMAGE_MARK in data):
             self.narrated = True
 
 
@@ -966,23 +987,32 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
       XHTML mode and its ``text/html`` mode (``html_rcdata``), and
       ``load_epub``'s ``BeautifulSoup`` ``html.parser`` tree read by
       :func:`_extract_bs4_visible_text`. A mark in text they emit outside
-      ``script``, ``style`` and ``title`` counts. These parsers end a
-      processing instruction or ``DOCTYPE`` at its first ``>``, end a
-      raw-text or RCDATA element at the first ``</name``, and open a tag
-      only on a letter, so text an XML parser calls markup can be narrated.
-      The decision cannot see the media type, so damage only a ``text/html``
-      reader narrates also refuses an XHTML chapter.
+      ``script``, ``style``, ``title``, ``rp`` and a ruby's ``rt`` reading
+      counts. These parsers end a processing instruction or ``DOCTYPE`` at
+      its first ``>``, end a raw-text or RCDATA element at the first
+      ``</name``, and open a tag only on a letter, so text an XML parser calls
+      markup can be narrated. XHTML extraction runs the same tokenizer over
+      the document left after its XML cut (``cut_xml_subtrees``: PIs, hidden
+      subtrees, skipped elements and the XHTML head removed), where a close
+      tag the cut removed no longer ends a raw-text element, so that text is
+      scanned too, and so is the text ``load_epub``'s hidden cut
+      (:func:`strip_hidden_xml`) leaves. The decision cannot see the media
+      type, so damage only a ``text/html`` reader narrates also refuses an
+      XHTML chapter.
     * read-aloud's XML structure, walked with Expat. No reader narrates
       markup (tags, attributes, comments, PIs, declarations), an entity value
-      that narrated character data never references, an unprefixed
-      ``script`` or ``style`` in any namespace with everything inside it, or
-      an unprefixed ``title`` inside an unprefixed ``head`` that is in the
-      XHTML namespace or in a document whose root is not: read-aloud refuses
-      a non-XHTML root and excludes only the XHTML head. A ``title``
-      elsewhere, a prefixed ``h:head``/``h:title`` and another namespace's
-      head under an XHTML root (bodyless pages) are narrated by read-aloud.
-      Other character data or CDATA counts, and so do a reference from it to
-      a damaged entity and a referenced damaged parameter entity.
+      that narrated character data never references, a ``script`` or
+      ``style`` (by local name, in any namespace) with everything inside it,
+      a ``title`` (by local name) inside an unprefixed ``head`` that is in the
+      XHTML namespace or in a document whose root is not, unless a ``body``
+      inside that head holds it: read-aloud refuses a non-XHTML root,
+      excludes only the XHTML head, and narrates a body inside it for older
+      books. Nor is the text directly inside an ``rp`` or an ``rt`` reading
+      whose parent is a ``ruby`` narrated. A ``title`` elsewhere, a prefixed
+      ``h:head`` and another namespace's head under an XHTML root (bodyless
+      pages) are narrated by read-aloud. Other character data or CDATA
+      counts, and so do a reference from it to a damaged entity and a
+      referenced damaged parameter entity.
 
     The walk must be over the readers' own ``text``: when the marked decode,
     its marks put back, is not that text (a literal mark in the document) or
@@ -991,7 +1021,7 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
     """
     marked = codecs.getincrementaldecoder(encoding)(
         _DECODE_DAMAGE_ERRORS).decode(data, final=not partial)
-    restored = marked.replace(_DECODE_DAMAGE_MARK, '�')
+    restored = marked.replace(_DECODE_DAMAGE_MARK, '\ufffd')
     if restored != (text[:len(restored)] if partial else text):
         return True
     for raw_text in ((), _HTML_RCDATA_TAGS):
@@ -1004,8 +1034,11 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
             BeautifulSoup(marked, 'html.parser')):
         return True
     parser = expat.ParserCreate(encoding='utf-8')
-    stack = [('spoken', None)]  # (state, default namespace)
+    stack = [('spoken', None, '')]  # (state, default namespace, local name)
     root_is_xhtml, entities, narrated = [], {}, []
+    # read-aloud's ruby collector: an ``rt`` start inside a ruby opens the
+    # reading and any ``rt`` end closes it (ruby_text).
+    ruby, reading = [], [False]
 
     def is_damaged(key, seen=()):
         value = entities.get(key)
@@ -1015,28 +1048,50 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
                 for name in re.findall(r'&([^\s&#;]+);', value)))
 
     def start_element(name, attrs):
-        state, namespace = stack[-1]
+        state, namespace, _parent = stack[-1]
         namespace = attrs.get('xmlns', namespace)
+        prefix, _colon, local = name.rpartition(':')
         if not root_is_xhtml:
-            prefix = name.rpartition(':')[0]
             root_is_xhtml.append(_XHTML_NS == (
                 attrs.get('xmlns:' + prefix) if prefix else namespace))
         if state != 'unspoken':
-            if name in _NONSPOKEN_TAGS:
+            if local in _NONSPOKEN_TAGS:
                 state = 'unspoken'
             elif name == 'head' and (namespace == _XHTML_NS
                                      or not root_is_xhtml[0]):
                 state = 'head'
-            elif name == 'title' and state == 'head':
+            elif state == 'head' and local == 'title':
                 state = 'unspoken'
-        stack.append((state, namespace))
+            elif state == 'head' and local == 'body':
+                state = 'spoken'
+            if local == _RUBY_TAG and not ruby:
+                ruby.append(len(stack))
+            elif local == _RUBY_READING_TAG and ruby:
+                reading[0] = True
+        stack.append((state, namespace, local))
+
+    def end_element(name):
+        stack.pop()
+        if ruby and name.rpartition(':')[2] == _RUBY_READING_TAG:
+            reading[0] = False
+        if ruby and ruby[0] == len(stack):
+            ruby.pop()
+            reading[0] = False
 
     def note(value, damaged):
-        if damaged and stack[-1][0] != 'unspoken':
-            narrated.append(value)
+        state, _namespace, local = stack[-1]
+        if not damaged or state == 'unspoken':
+            return
+        # Only text directly inside a ruby's own ``rp`` or ``rt`` child: a
+        # block between them is a segment read-aloud narrates plainly.
+        if ruby and stack[-2][2] == _RUBY_TAG and (
+                local == _RUBY_FALLBACK_TAG
+                or local == _RUBY_READING_TAG and reading[0]):
+            return
+        narrated.append(value)
 
     parser.StartElementHandler = start_element
-    parser.EndElementHandler = lambda _name: stack.pop()
+    parser.EndElementHandler = end_element
     parser.CharacterDataHandler = lambda value: note(
         value, _DECODE_DAMAGE_MARK in value)
     # No entity is expanded: a reference arrives here, and counts when it is
@@ -1049,7 +1104,50 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
         parser.Parse(marked.encode('utf-8'), not partial)
     except (expat.ExpatError, UnicodeEncodeError):
         return True
-    return bool(narrated)
+    if narrated or partial:
+        return bool(narrated)
+    # XHTML extraction's own input: the text its XML cut leaves
+    # (``_omit_xml_ignored_subtrees``), with or without the prolog it drops
+    # for some DOCTYPEs, and a body inside the head that it may extract
+    # alone. Extraction decides those from hints the decision cannot see, so
+    # every variant is scanned (#2449).
+    doctypes = []
+
+    def note_doctype(*_doctype):
+        doctypes.append(True)
+        return False
+
+    def cut(**options):
+        return cut_xml_subtrees(marked, skip_tags=_HTML_SKIPPED_TAGS,
+                                omit_processing_instructions=True,
+                                omit_xhtml_head=True, **options)
+
+    try:
+        cuts = [cut(doctype_hazard=note_doctype)]
+        if doctypes:
+            cuts.append(cut(doctype_hazard=lambda *_doctype: True))
+        if cuts[0].head_body_start is not None:
+            cuts.append(cut(keep_subtree_at=cuts[0].head_body_start))
+    except ValueError:
+        return True  # extraction refuses what it cannot cut
+    for kept in cuts:
+        if kept.omitted:
+            # Feed only, as extraction does: it never flushes a raw-text
+            # element left open at the end.
+            scan = _ExtractionDamageScan(())
+            scan.feed(kept.visible)
+            if scan.narrated:
+                return True
+    # load_epub's own input for an XHTML chapter with hidden elements: what
+    # its hidden cut leaves. A hidden attribute is always spelled out.
+    if EPUB_AVAILABLE and 'hidden' in marked:
+        hidden = strip_hidden_xml(marked)
+        if (hidden is not None and hidden.saw_hidden
+                and hidden.saw_visible_element
+                and _DECODE_DAMAGE_MARK in _extract_bs4_visible_text(
+                    BeautifulSoup(hidden.visible, 'html.parser'))):
+            return True
+    return False
 
 
 def _get_epub_markup_structure_refusal(raw, resource=None, *, reading):

@@ -3065,6 +3065,16 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 body=f'<?note a><!-- {damaged} -->?>'),
             'title after a processing instruction ">"': self._narrated_doc(
                 body=f'<?note a><title>{damaged}</title>?>'),
+            # Round 5 (score 3 L-B): read-aloud skips script and style by
+            # local name, and excludes the whole XHTML head; the HTML readers
+            # skip any title, whatever its case.
+            'prefixed style inside a body title': self._narrated_doc(
+                body=f'<title><x:style xmlns:x="urn:x">{damaged}</x:style></title>'),
+            'prefixed script inside a body title': self._narrated_doc(
+                body=f'<title><x:script xmlns:x="urn:x">{damaged}</x:script></title>'),
+            'prefixed title inside a head TITLE': self._narrated_doc(
+                head='<TITLE><h:title xmlns:h="http://www.w3.org/1999/xhtml">'
+                     f'{damaged}</h:title></TITLE>'),
         }
 
         def declare(codec, pad=''):
@@ -3229,6 +3239,21 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         for element in ('xmp', 'iframe', 'noembed', 'noframes'):
             rows[f'{element} holding a comment'] = self._narrated_doc(
                 body=f'<{element}><!-- 表紙 --></{element}>')
+        # Round 5 (score 3 M-B): XHTML extraction cuts PIs, hidden subtrees
+        # and skipped elements before it tokenizes, so a close tag inside
+        # one of them no longer ends the raw-text element there.
+        for element in ('xmp', 'iframe', 'noembed', 'noframes'):
+            close = f'</{element}>'
+            for label, hider, after in (
+                    ('processing instruction', f'<?x {close} ?>', '<!-- 表紙 -->'),
+                    ('hidden span comment', f'<span hidden="hidden"><!-- {close} -->'
+                                            '</span>', '<!-- 表紙 -->'),
+                    ('style comment', f'<style><!-- {close} --></style>',
+                     '<!-- 表紙 -->'),
+                    ('processing instruction, then an attribute', f'<?x {close} ?>',
+                     '<b a="表紙">b</b>')):
+                rows[f'{element} whose close hides in a {label}'] = (
+                    self._narrated_doc(body=f'<{element}>{hider}{after}{close}'))
         for element in ('style', 'script'):
             for where in ('body', 'head'):
                 rows[f'{where} {element} comment hiding </{element}>'] = (
@@ -3292,6 +3317,25 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                          alignment._HTML_SKIPPED_TAGS)
         self.assertEqual(script._HTMLTextExtractor.RCDATA_TAGS,
                          frozenset(alignment._HTML_RCDATA_TAGS))
+        import ruby_text
+        self.assertEqual(
+            (ruby_text.RUBY_TAG, ruby_text.RUBY_READING_TAG,
+             ruby_text.RUBY_FALLBACK_TAG),
+            (alignment._RUBY_TAG, alignment._RUBY_READING_TAG,
+             alignment._RUBY_FALLBACK_TAG))
+
+    def test_the_stdlib_tokenizer_keeps_the_raw_text_elements_these_tests_assume(self):
+        # #2449 round 5 (score 3 N3): the decision and every HTML reader use
+        # the running stdlib's HTMLParser, so they agree whatever it does.
+        # But the rows above that hide markup in xmp, iframe, noembed and
+        # noframes only discriminate on a stdlib that treats those as raw
+        # text (3.10.20 and CI's 3.10 do). Fail here, not silently there.
+        from html.parser import HTMLParser
+        self.assertLessEqual(
+            {'script', 'style', 'xmp', 'iframe', 'noembed', 'noframes'},
+            set(HTMLParser.CDATA_CONTENT_ELEMENTS),
+            'html.parser no longer treats these as raw text: re-measure the '
+            '#2449 xmp/iframe/noembed/noframes rows before trusting them')
 
     def test_the_decision_follows_text_html_extraction_on_any_tokenizer(self):
         # #2449 round 4: text/html extraction adds title and textarea to the
@@ -3311,6 +3355,16 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     '', raw_document=twin, toc_links=[], media_type='text/html')))
             self.assertRegex(str(alignment.get_epub_markup_refusal(
                 payload, 'OEBPS/ch1.xhtml')), r'is not valid ascii')
+            # Round 5: XHTML extraction tokenizes its cut text in the default
+            # mode, where textarea is not raw text on such a stdlib, so a
+            # textarea whose close hides in a PI narrates nothing there.
+            doc = self._narrated_doc(
+                body='<textarea><?x </textarea> ?><!-- 表紙 --></textarea>')
+            payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode(
+                'utf-8')
+            self.assertEqual(set(), self._twin_narrators(doc))
+            self.assertIsNone(alignment.get_epub_markup_refusal(
+                payload, 'OEBPS/ch1.xhtml'))
 
     def test_each_reader_step_of_the_decision_stands_without_load_epub(self):
         # #2449 round 4: load_epub's step (bs4) narrates script, style, xmp
@@ -3384,6 +3438,185 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 self.assertEqual('Hello there.\n\nAfter.', extract_epub_text(
                     'synthetic.epub', archive_bytes=make_epub(
                         '', raw_document=twin, toc_links=[])))
+
+    def _twin_narrators(self, doc):
+        """Which readers narrate the marker in ``doc``'s clean UTF-8 twin."""
+        twin = ('<?xml version="1.0" encoding="utf-8"?>' + doc).encode('utf-8')
+        found = set()
+        for media_type in ('application/xhtml+xml', 'text/html'):
+            raw = make_epub('', raw_document=twin, toc_links=[],
+                            media_type=media_type)
+            for reader, read in (
+                    ('extraction', lambda: extract_epub_text(
+                        'synthetic.epub', archive_bytes=raw)),
+                    ('load_epub', lambda: _load_bytes(raw)),
+                    ('read-aloud', lambda: get_xhtml_segments(
+                        raw, 'OEBPS/ch1.xhtml')[2])):
+                try:
+                    text = read()
+                except ValueError as error:
+                    # A book whose only chapter is wholly hidden narrates
+                    # nothing; load_epub says so by refusing the book.
+                    if 'no readable text after omitting HTML hidden' not in str(
+                            error):
+                        raise
+                    text = ''
+                if '表紙' in text:
+                    found.add(f'{media_type} {reader}')
+        return found
+
+    def test_decode_damage_is_refused_exactly_when_the_twin_is_narrated(self):
+        # #2449 round 5 (score 3 M-B, L-B). Each row states which readers
+        # narrate its clean UTF-8 twin; the ASCII-declared page must refuse
+        # exactly when one does. The decision now also tokenizes what XHTML
+        # extraction's XML cut and load_epub's hidden cut leave, follows
+        # read-aloud's local-name script, style and title rules and a body
+        # inside the head, and applies both readers' ruby rule: a reading
+        # that holds a replacement is not kana, so it is never spoken.
+        xhtml = 'http://www.w3.org/1999/xhtml'
+        extraction = {'application/xhtml+xml extraction'}
+        load_epub = {'application/xhtml+xml load_epub'}
+        read_aloud = {'application/xhtml+xml read-aloud', 'text/html read-aloud'}
+        every_html = {f'{media_type} {reader}'
+                      for media_type in ('application/xhtml+xml', 'text/html')
+                      for reader in ('extraction', 'load_epub')}
+        # The DOCTYPE rows need a page whose first "-->" is the xmp's.
+        commentless = (f'<html xmlns="{xhtml}"><head><title>T</title></head><body>'
+                       '<p>Hello there.</p><xmp><!-- 表紙 --></xmp></body></html>')
+        hidden_root = (f'<!DOCTYPE html SYSTEM "a><xmp>"><html xmlns="{xhtml}" '
+                       'hidden="hidden"><head><title>T</title></head><body>'
+                       '<p>Hello there.</p><xmp></xmp></body></html>')
+        head_body = ('<html xmlns="{x}"><head><title>T</title><body>'
+                     '<p>Hello there.</p>{inner}</body></head>{after}</html>')
+        rows = {
+            # Damage XHTML extraction narrates after its XML cut.
+            'xmp close hidden in a PI': (self._narrated_doc(
+                body='<xmp><?x </xmp> ?><!-- 表紙 --></xmp>'), extraction),
+            'xmp close in a hidden comment': (self._narrated_doc(
+                body='<xmp><span hidden="hidden"><!-- </xmp> --></span>'
+                     '<!-- 表紙 --></xmp>'), extraction | load_epub),
+            'xmp close in a style comment': (self._narrated_doc(
+                body='<xmp><style><!-- </xmp> --></style><!-- 表紙 --></xmp>'),
+                extraction),
+            'a DOCTYPE extraction drops opens a comment': (
+                '<!DOCTYPE html SYSTEM "a><!--<style">' + commentless, extraction),
+            'a body inside the head, after a PI comment': (head_body.format(
+                x=xhtml, inner='<xmp><!-- 表紙 --></xmp>', after='').replace(
+                '<body>', '<?x a> <!-- ?><body>'), extraction),
+            'xmp close in a hidden comment and in a PI': (self._narrated_doc(
+                body='<xmp><span hidden="hidden"><!-- </xmp> --></span>'
+                     '<?x </xmp> ?><!-- 表紙 --></xmp>'), extraction),
+            # load_epub's hidden cut keeps the PI that extraction drops.
+            'xmp close in a hidden comment, then a PI': (self._narrated_doc(
+                body='<xmp><span hidden="hidden"><!-- </xmp> --></span>'
+                     '<?y 表紙 ?></xmp>'), load_epub),
+            # L-B: no reader narrates these twins, so they read.
+            'prefixed style inside a body title': (self._narrated_doc(
+                body='<title><x:style xmlns:x="urn:x">表紙</x:style></title>'),
+                set()),
+            'prefixed title inside a head TITLE': (self._narrated_doc(
+                head=f'<TITLE><h:title xmlns:h="{xhtml}">表紙</h:title></TITLE>'),
+                set()),
+            'ruby reading that is not kana': (self._narrated_doc(
+                body='<p>A <ruby>Kan<rt>表紙</rt></ruby> b.</p>'), set()),
+            'ruby fallback parenthesis': (self._narrated_doc(
+                body='<p>A <ruby>Kan<rp>(表紙)</rp><rt>kan</rt></ruby> b.</p>'),
+                set()),
+            # XHTML extraction cuts the head, so its tokenizer never sees it.
+            'xmp in the head whose close hides in a PI': (self._narrated_doc(
+                head='<xmp><?x </xmp> ?><!-- 表紙 --></xmp>'), set()),
+            # read-aloud's head-body fallback takes "body" by exact local name.
+            'title in a BODY inside the head': (head_body.format(
+                x=xhtml, inner='<title>表紙</title>', after='').replace(
+                'body>', 'BODY>'), set()),
+            # load_epub narrates nothing of a page with no visible element,
+            # and its cut leaves the prolog, which opens an xmp here; XHTML
+            # extraction never flushes that open xmp at the end.
+            'a wholly hidden page with a PI after the root': (
+                hidden_root + '<?x 表紙?>', set()),
+            'a wholly hidden page with a comment after the root': (
+                hidden_root + '<!-- 表紙 -->', set()),
+            # Their near twins, which some reader narrates.
+            'prefixed span inside a body title': (self._narrated_doc(
+                body='<title><x:span xmlns:x="urn:x">表紙</x:span></title>'),
+                read_aloud),
+            'title in a body inside the head': (head_body.format(
+                x=xhtml, inner='<title>表紙</title>', after=''), read_aloud),
+            'prefixed title in another namespace in the head': (self._narrated_doc(
+                head='<x:title xmlns:x="urn:x">表紙</x:title>'),
+                {'text/html extraction', 'text/html load_epub'}),
+            'reading outside a ruby': (self._narrated_doc(
+                body='<p>A <rt>表紙</rt> b.</p>'), every_html - {
+                    'application/xhtml+xml load_epub', 'text/html load_epub'}
+                | read_aloud),
+            'reading under a block inside the ruby': (self._narrated_doc(
+                body='<div><ruby><p>Kan<rt>表紙</rt></p></ruby></div>'),
+                read_aloud),
+            'reading text after a nested reading ends': (self._narrated_doc(
+                body='<p>A <ruby>Kan<rt>x<rt>y</rt>表紙</rt></ruby> b.</p>'),
+                every_html - {'application/xhtml+xml load_epub',
+                              'text/html load_epub'} | read_aloud),
+            'prefixed ruby': (self._narrated_doc(
+                body='<p>A <x:ruby xmlns:x="urn:x">Kan<x:rt>表紙</x:rt></x:ruby>'
+                     ' b.</p>'), every_html),
+            'RUBY and RT in capitals': (self._narrated_doc(
+                body='<p>A <RUBY>Kan<RT>表紙</RT></RUBY> b.</p>'), read_aloud),
+            'reading after a nested ruby closes the collector': (self._narrated_doc(
+                body='<p>A <ruby>Kan<ruby>B</ruby><rt>表紙</rt></ruby> b.</p>'),
+                {'application/xhtml+xml extraction', 'text/html extraction'}),
+            # A nested reading's end closes the reading for both collectors.
+            'reading text after a nested reading, inside a prefixed style': (
+                self._narrated_doc(body='<x:style xmlns:x="urn:x"><ruby>Kan<rt>x'
+                                        '<rt>y</rt>表紙</rt></ruby></x:style>'),
+                {'application/xhtml+xml extraction', 'text/html extraction'}),
+            'reading text after a nested reading, inside a body title': (
+                self._narrated_doc(body='<title><ruby>Kan<rt>x<rt>y</rt>表紙</rt>'
+                                        '</ruby></title>'), read_aloud),
+            'RUBY and RP in capitals': (self._narrated_doc(
+                body='<p>A <RUBY>Kan<RP>(表紙)</RP><RT>kan</RT></RUBY> b.</p>'),
+                read_aloud),
+            'block inside a reading': (self._narrated_doc(
+                body='<div><ruby><rt><p>表紙</p></rt></ruby></div>'), read_aloud),
+            'block inside a fallback parenthesis': (self._narrated_doc(
+                body='<div><ruby><rp><p>表紙</p></rp></ruby></div>'), read_aloud),
+            # Score 3's page: the base is damaged too, and narrated.
+            'damaged base beside a damaged reading': (self._narrated_doc(
+                body='<p>A <ruby>表紙<rt>表紙</rt></ruby> b.</p>'),
+                every_html | read_aloud),
+        }
+        # Conservative: refused although no reader narrates the twin. The
+        # decision counts text inside an element nested in a reading (a block
+        # there is narrated by read-aloud), any head text outside a title,
+        # a title in a body inside the head (read-aloud narrates that body
+        # only when the rest of the page says nothing), and both prologs a
+        # DOCTYPE can leave (it cannot see extraction's DOCTYPE hint).
+        conservative = {
+            'element inside a reading': self._narrated_doc(
+                body='<p>A <ruby>Kan<rt><span>表紙</span></rt></ruby> b.</p>'),
+            'prefixed span inside a head TITLE': self._narrated_doc(
+                head=f'<TITLE><h:span xmlns:h="{xhtml}">表紙</h:span></TITLE>'),
+            'title in a body inside the head, before the real body': (
+                head_body.format(x=xhtml, inner='<title>表紙</title>',
+                                 after='<body><p>After.</p></body>')),
+            'a DOCTYPE extraction keeps opens a comment': (
+                '<!DOCTYPE html SYSTEM "a><!--<b">' + commentless),
+        }
+        for label, doc in [*((label, doc) for label, (doc, _) in rows.items()),
+                           *conservative.items()]:
+            expected = set() if label in conservative else rows[label][1]
+            payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode('utf-8')
+            twin = payload.replace(b'"ascii"', b'"utf-8"')
+            with self.subTest(case=label, site='twin'):
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    twin, 'OEBPS/ch1.xhtml'))
+                self.assertEqual(expected, self._twin_narrators(doc))
+            with self.subTest(case=label, site='decision'):
+                refusal = alignment.get_epub_markup_refusal(
+                    payload, 'OEBPS/ch1.xhtml')
+                if expected or label in conservative:
+                    self.assertRegex(str(refusal), r'is not valid ascii')
+                else:
+                    self.assertIsNone(refusal)
 
     def test_title_damage_in_markup_expat_cannot_parse_is_refused(self):
         # #2449 round 3 (score 1 N2), kept on purpose: a text/html chapter
@@ -3555,8 +3788,10 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         self.assertEqual('Hello there. After.', _normalised(loaded))
         self.assertNotIn('SECRET', loaded)
         # The checked cut and then the literal UTF-8 retry (the nav document
-        # is scanned too; only the chapter's calls are counted).
-        seen = [content for content in seen if 'Hello there.' in content]
+        # is scanned too; only the chapter's calls are counted, and not the
+        # decode decision's own scan of its marked text, round 5).
+        seen = [content for content in seen if 'Hello there.' in content
+                and alignment._DECODE_DAMAGE_MARK not in content]
         self.assertEqual(2, len(seen))
         self.assertIn('\ufffd', seen[0])
         self.assertIn('<title>表紙 Café</title>', seen[1])
