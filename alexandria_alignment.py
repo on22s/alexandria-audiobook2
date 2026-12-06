@@ -717,14 +717,15 @@ def _is_utf32_markup(raw, *, reading):
     member a second time (review 7 NIT-E). ``_UNSET`` means the caller had no
     UTF-16 reading, so there is no UTF-16 evidence and the stride decides.
 
-    A reading with a forbidden character is UTF-32 noise only if that
-    character lies in the bytes the stride read: UTF-32 read as UTF-16 shows
-    U+0000 (or U+0001..U+0010) as its second character. A BOM-less member
-    whose reading is text there is UTF-16 with a forbidden character of its
-    own, which the caller names (#2655). It is refused either way. A
-    ``<\\0``/``\\0<`` signature member is decoded by its signature, so for it
-    this answer decides whether it is read at all; it keeps the rule that
-    any forbidden character means UTF-32.
+    A reading with a forbidden character is called UTF-32 only if that
+    character lies in the bytes the stride read
+    (:func:`_has_utf32_noise_in_stride`). A BOM-less member whose reading is
+    text there is UTF-16 with a forbidden character of its own, which the
+    caller names (#2655). It is refused either way. A ``<\\0``/``\\0<``
+    signature member is decoded by its signature, so for it this answer
+    decides whether it is read at all; it keeps the rule that any forbidden
+    character means UTF-32, and only the refusal's name follows the stride
+    (#2662).
     """
     data = bytes(raw)
     if data[:4] in _UTF32_SIGNATURES:
@@ -740,6 +741,20 @@ def _is_utf32_markup(raw, *, reading):
         return True
     if reading[3] is None or data.startswith((b'<\x00', b'\x00<')):
         return reading[3] is not None
+    return _has_utf32_noise_in_stride(reading)
+
+
+def _has_utf32_noise_in_stride(reading):
+    """Return whether a UTF-16 reading's forbidden character lies in the stride.
+
+    Real UTF-32 markup read as UTF-16 shows U+0000 at index 1 (its first
+    character is ``<``, whitespace or a BOM), or has no UTF-16 reading at all.
+    The name is still decided over the eight characters the stride read: a
+    forbidden character at index 2-7 is the UTF-16 page's own, not UTF-32
+    evidence, but it keeps the UTF-32 name, which only affects the message
+    (#2655 pins that window; #2662). Past the stride the character is named
+    for itself.
+    """
     return _get_forbidden_codepoint(
         reading[1][:2 * _UTF32_STRIDE_UNITS]) is not None
 
@@ -832,20 +847,56 @@ def _get_utf16_decode_refusal(raw, encoding, resource=None):
 
 
 def _get_control_character_refusal(codepoint, resource=None):
-    """Return the named refusal for markup containing an illegal C0 control.
+    """Return the named refusal for markup containing a character XML forbids.
 
-    A BOM-less UTF-16 member whose text contains U+000B (or another C0 control
-    XML 1.0 forbids besides U+0000) fails the UTF-16 text rule, falls through
-    to the UTF-8 reading and would be named for the NULs of that misreading.
-    The refusal is the same either way, but the name should say what is
-    actually wrong with the document (review 7 NIT-D). U+0000 keeps its own
-    name, :func:`_get_embedded_nul_refusal`.
+    Serves every decode that names a forbidden code point: a BOM-less UTF-16
+    member whose own text holds U+000B (or another C0 control besides U+0000),
+    which would otherwise be named for the NULs of its UTF-8 misreading
+    (review 7 NIT-D), and every strict decode (UTF-8, UTF-16, Shift_JIS,
+    UTF-7, ...), where it also names U+000C, U+FFFE and U+FFFF (#2662).
+    U+0000 and an unpaired surrogate keep their own names; callers reach this
+    through :func:`_get_forbidden_character_refusal`.
     """
     message = (f'EPUB resource is not well-formed: it contains '
                f'U+{codepoint:04X}, which XML 1.0 does not allow')
     if resource:
         return EpubMarkupRefusal(f'{message}: {resource!r}')
     return EpubMarkupRefusal(f'{message}.')
+
+
+def _get_forbidden_character_refusal(codepoint, resource=None):
+    """Name one forbidden code point: U+0000, a lone surrogate, or another."""
+    if codepoint == 0x00:
+        return _get_embedded_nul_refusal(resource)
+    if 0xD800 <= codepoint <= 0xDFFF:
+        return _get_unpaired_surrogate_refusal(resource)
+    return _get_control_character_refusal(codepoint, resource)
+
+
+def _get_undecodable_refusal(encoding, resource=None):
+    """Return the named refusal for bytes the member's codec cannot decode.
+
+    A usable or absent declaration is honoured, so a member whose bytes do
+    not decode under it would be read with U+FFFD in place of every bad byte
+    and narrated (#2449). It is refused instead, like the strict UTF-8
+    fallback for an unusable declaration (#2368). The message names the codec
+    and the member, never the text.
+    """
+    name = codecs.lookup(encoding).name
+    if name == 'utf-8-sig':
+        name = 'utf-8'
+    message = (f'EPUB resource is not valid {name}: it contains bytes {name} '
+               'cannot decode')
+    if resource:
+        return EpubMarkupRefusal(f'{message}: {resource!r}')
+    return EpubMarkupRefusal(f'{message}.')
+
+
+def _is_xml_character(character):
+    """Return whether ``character`` matches XML 1.0's ``Char`` production."""
+    codepoint = ord(character)
+    return (codepoint in (0x09, 0x0A, 0x0D) or 0x20 <= codepoint <= 0xD7FF
+            or 0xE000 <= codepoint <= 0xFFFD or codepoint >= 0x10000)
 
 
 def _get_epub_markup_structure_refusal(raw, resource=None, *, reading):
@@ -861,6 +912,11 @@ def _get_epub_markup_structure_refusal(raw, resource=None, *, reading):
     """
     data = bytes(raw)
     if _is_utf32_markup(data, reading=reading):
+        # A signature member refused only for a forbidden character past the
+        # stride is named for that character (#2662).
+        if (reading is not None and reading is not _UNSET
+                and not _has_utf32_noise_in_stride(reading)):
+            return _get_utf16_control_refusal(reading, resource)
         return _get_utf32_refusal(resource)
     prefix = data[:4]
     if prefix.count(0) >= 3:
@@ -910,11 +966,7 @@ def _get_utf16_control_refusal(reading, resource=None):
     codepoint = reading[3]
     if codepoint is None:
         return None
-    if codepoint == 0x00:
-        return _get_embedded_nul_refusal(resource)
-    if 0xD800 <= codepoint <= 0xDFFF:
-        return _get_unpaired_surrogate_refusal(resource)
-    return _get_control_character_refusal(codepoint, resource)
+    return _get_forbidden_character_refusal(codepoint, resource)
 
 
 def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
@@ -933,8 +985,9 @@ def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
     allowed to trim (review 6 NIT-2). ``reading`` is the shared member read
     when the caller already has it (review 7 NIT-E). Every other item uses the
     declared codec or the BOM/declaration default. Extraction uses
-    ``errors='replace'``. Strict retained export refuses undecodable bytes
-    under a usable codec. A codec can pass the name
+    ``errors='replace'``, and :func:`_decode_epub_markup_checked` then refuses
+    any replacement the decode made (#2449). Strict retained export refuses
+    undecodable bytes under a usable codec. A codec can pass the name
     lookup and still refuse the bytes (``punycode``); that is the same
     unusable declaration as an unknown name. In both cases the fallback reads
     the document as **strict** UTF-8 and rewrites the declaration to match
@@ -1033,14 +1086,29 @@ def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
         if control is not None:
             raise control
         raise _get_embedded_nul_refusal(resource)
+    if declared_usable and not bomless_utf16 and '\ufffd' in text:
+        # The tolerant decode replaced bytes its codec cannot decode, or the
+        # document holds a literal U+FFFD. Only the first is refused (#2449):
+        # replacement characters must never reach narration. A bounded slice
+        # may end inside a character, so its tail is not decided here.
+        encoding = _decode_head_encoding(data)[0]
+        try:
+            codecs.getincrementaldecoder(encoding)().decode(
+                data, final=not partial)
+        except UnicodeDecodeError as error:
+            refusal = (_get_utf16_decode_refusal(data, encoding, resource)
+                       or _get_undecodable_refusal(encoding, resource))
+            raise refusal from error
     if errors == 'strict':
         # Retained export and the nav readers' fallback: the XML parse after
-        # this decode refuses these controls anyway, so name the control and
-        # the member here instead of "Built EPUB XHTML is malformed." (#2654).
-        # Extraction's tolerant decode is unchanged.
-        codepoint = _get_forbidden_codepoint(text)
+        # this decode refuses every character outside XML 1.0's ``Char``
+        # anyway, so name it and the member here instead of "Built EPUB XHTML
+        # is malformed." (#2654, #2662). Extraction's tolerant decode is
+        # unchanged.
+        codepoint = next((ord(character) for character in text
+                          if not _is_xml_character(character)), None)
         if codepoint is not None:
-            raise _get_control_character_refusal(codepoint, resource)
+            raise _get_forbidden_character_refusal(codepoint, resource)
     return text, declared_usable, bomless_utf16
 
 
@@ -1057,7 +1125,9 @@ def get_epub_markup_refusal(raw, resource=None, *, partial=False):
     after the slice tolerance trims its tail is the truncated-UTF-16 refusal;
     ``partial`` is True only for the streaming probe's bounded slice, which
     may legitimately end mid code unit (review 6 NIT-2). All four refusals are
-    illegal XML, and none may reach narration (#2448, review 4 L2).
+    illegal XML, and none may reach narration (#2448, review 4 L2). Bytes a
+    usable or absent declaration's codec cannot decode are refused by name too,
+    instead of being narrated as U+FFFD (#2449).
     """
     try:
         _decode_epub_markup_checked(raw, resource, partial=partial)
@@ -1092,8 +1162,10 @@ def decode_epub_markup(raw, *, resource=None, errors='replace'):
 
     A ``str`` item is returned unchanged. Retained export requests
     ``errors='strict'`` to reject malformed declarations and undecodable bytes.
-    Extraction and narrated chapters keep the default replacement behavior.
-    When the declaration names an
+    Extraction and narrated chapters use the default ``errors='replace'``,
+    but a replacement the decode made is refused by name, never returned
+    (#2449); a literal U+FFFD in the document is kept. When the declaration
+    names an
     unusable codec the bytes are read as strict UTF-8 and the declaration is
     rewritten to match, so extraction never aborts on a broken declaration
     (#2368) and never narrates a fallback replacement character. EPUB 3.3
@@ -1606,9 +1678,8 @@ def strip_hidden_xml(content):
     The cut carries the substituted document text and the hidden/skip answers
     (``saw_hidden``, ``hidden_text_removed``, ``visible_text_remains``,
     ``saw_visible_element``). Return ``None`` for an unusable declaration,
-    an EPUB decode refusal, or an XML walk refusal. A usable codec may
-    insert U+FFFD for bytes it cannot decode. Those substitutions can
-    appear in a successful cut. Strings go directly to
+    an EPUB decode refusal (including bytes a usable codec cannot decode,
+    #2449), or an XML walk refusal. Strings go directly to
     :func:`cut_xml_subtrees`.
     """
     if not isinstance(content, str):
@@ -1924,10 +1995,9 @@ def load_epub(path: str | BinaryIO) -> str:
         # member read, so narrate the same text the extraction and read-along
         # readers see (review 5 B1). The hidden scan also uses that UTF-16 text.
         decoded_text = None
-        declared_usable = False
         bomless_utf16 = False
         try:
-            (decoded_text, declared_usable,
+            (decoded_text, _declared_usable,
              bomless_utf16) = _decode_epub_markup_checked(
                 content, item.get_name())
         except EpubMarkupRefusal:
@@ -1951,7 +2021,9 @@ def load_epub(path: str | BinaryIO) -> str:
             # HTML reserialization: that parser lowercases attribute names and
             # applies HTML implied-end rules, which would leak hidden text and
             # hide visible text (review gate 1, findings 1-2). The checked read
-            # supplies both a usable declaration's text and the strict-UTF-8
+            # supplies both a usable declaration's text (bytes it cannot
+            # decode are refused above, #2449, so an ASCII-declared chapter
+            # no longer needs the #2409 literal UTF-8 retry) and the strict-UTF-8
             # fallback for an unusable declaration (#2514): extraction removes
             # hidden markup from that same fallback text, so alignment must
             # too. A malformed fallback still returns no cut and keeps the
@@ -1973,33 +2045,6 @@ def load_epub(path: str | BinaryIO) -> str:
             # siblings, and origin/main narrated them.
             if hidden_scan.saw_visible_element:
                 visible_xml = hidden_scan.visible
-                if (declared_usable and '\ufffd' in visible_xml
-                        and codecs.lookup(_decode_head_encoding(content)[0]).name == 'ascii'):
-                    # The ASCII decode preserves markup syntax. Retry the
-                    # hidden cut for visible UTF-8 text, and keep the checked
-                    # cut if the literal document is invalid XML (#2409). An
-                    # unusable declaration already decoded as strict UTF-8, so
-                    # it needs no retry (#2514).
-                    try:
-                        literal_text = content.decode('utf-8-sig')
-                    except UnicodeDecodeError:
-                        pass
-                    else:
-                        literal_scan = strip_hidden_xml(literal_text)
-                        if literal_scan is not None and literal_scan.saw_hidden:
-                            visible_xml = literal_scan.visible
-                            # The accepted literal cut sees the text narration
-                            # keeps, so its answers decide whether any visible
-                            # text remains. The checked ASCII cut saw U+FFFD
-                            # for every non-ASCII byte; a literal NBSP is
-                            # non-whitespace there but whitespace here, and a
-                            # UTF-8-declared chapter with the same text
-                            # refuses (#2520). Invalid literal XML keeps the
-                            # checked cut and its answers (#2409).
-                            hidden_text_removed = (
-                                literal_scan.hidden_text_removed)
-                            visible_text_remains = (
-                                literal_scan.visible_text_remains)
                 # Feed ebooklib's own pipeline the hidden-free document so it
                 # sees exactly what a browser's XML tree shows. The
                 # declaration is normalized to UTF-8 because the substituted

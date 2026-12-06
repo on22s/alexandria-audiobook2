@@ -11,6 +11,7 @@ shared predicates (``alexandria_alignment.is_html_hidden_attrs`` and
 ``epub_readaloud`` (chunk-timed and Qwen modes), and
 ``alexandria_alignment.load_epub``.
 """
+import codecs
 import contextlib
 import io
 import json
@@ -1943,121 +1944,101 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                                       archive_bytes=make_epub('', raw_document=doc,
                                                               toc_links=[])))
 
-    def test_an_ascii_declaration_over_utf8_keeps_visible_text_when_hidden_material_is_removed(self):
-        # #2409: ``encoding="ascii"`` is a *usable* declaration, so the shared
-        # decode honours it with U+FFFD substitutions; extraction narrates
-        # those replacement characters (#2504). load_epub's ordinary narration
-        # reads the member through ebooklib, which keeps the literal UTF-8
-        # text, so removing a hidden paragraph must not turn Café into
-        # replacement characters.
-        for encoding, visible in (("ascii", "Café."), ("US-ASCII", "Caf\ufffd.")):
-            with self.subTest(encoding=encoding, visible=visible):
-                plain = (f'<?xml version="1.0" encoding="{encoding}"?>'
-                         '<html xmlns="http://www.w3.org/1999/xhtml"><head>'
-                         f'<title>T</title></head><body><p>{visible}</p>'
-                         '<p>After.</p></body></html>').encode('utf-8')
-                hidden = plain.replace(b'<p>After.</p>',
-                                       b'<p hidden="">SECRET</p><p>After.</p>')
-                plain_text = _load_bytes(make_epub('', raw_document=plain, toc_links=[]))
-                hidden_text = _load_bytes(make_epub('', raw_document=hidden, toc_links=[]))
-                self.assertEqual(f'{visible} After.', _normalised(plain_text))
-                self.assertEqual(_normalised(plain_text), _normalised(hidden_text))
-
-    def test_ascii_retry_visibility_follows_the_accepted_literal_cut(self):
-        # #2520: every byte of a literal UTF-8 NBSP is U+FFFD under the
-        # declared ASCII codec, and U+FFFD is non-whitespace, so the checked
-        # cut called a chapter with only NBSP visible "readable" and narrated
-        # whitespace. The accepted literal cut is the text narration keeps,
-        # so its whitespace answer decides visibility: the chapter refuses
-        # exactly like its UTF-8-declared equivalent. Extraction keeps its
-        # documented replacement-character policy (#2504).
-        nbsp = '\u00a0'.encode('utf-8')
-        body = (b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
-                b'<title>T</title></head><body>'
-                b'<p>' + nbsp + b'</p><p hidden="">SECRET</p></body></html>')
-        for declaration in (b'ascii', b'utf-8'):
-            with self.subTest(declaration=declaration):
-                doc = (b'<?xml version="1.0" encoding="' + declaration
-                       + b'"?>' + body)
+    def test_an_ascii_declaration_over_utf8_is_refused_with_or_without_hidden_material(self):
+        # #2409 kept load_epub narrating ``Café`` for an ASCII-declared UTF-8
+        # chapter while extraction narrated U+FFFD. #2449: the declared codec
+        # cannot decode those bytes, so every reader refuses the chapter by
+        # codec and member, whether or not hidden material is removed.
+        for encoding, visible in (("ascii", "Café."), ("US-ASCII", "Caf�.")):
+            plain = (f'<?xml version="1.0" encoding="{encoding}"?>'
+                     '<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                     f'<title>T</title></head><body><p>{visible}</p>'
+                     '<p>After.</p></body></html>').encode('utf-8')
+            hidden = plain.replace(b'<p>After.</p>',
+                                   b'<p hidden="">SECRET</p><p>After.</p>')
+            for label, doc in (('plain', plain), ('hidden', hidden)):
                 raw = make_epub('', raw_document=doc, toc_links=[])
-                with self.assertRaisesRegex(
-                        ValueError,
-                        r'no readable text after omitting HTML hidden elements'):
-                    _load_bytes(raw)
-        # A literal visible word keeps the chapter readable, NBSP or not.
-        visible = (b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
-                   b'<title>T</title></head><body><p>' + nbsp
-                   + b' After.</p><p hidden="">SECRET</p></body></html>')
-        raw = make_epub(
-            '', raw_document=b'<?xml version="1.0" encoding="ascii"?>'
-            + visible, toc_links=[])
-        loaded = _load_bytes(raw)
-        self.assertEqual('After.', _normalised(loaded))
-        self.assertNotIn('SECRET', loaded)
-        # Hidden whitespace is not hidden prose under either declaration: the
-        # literal cut removed no non-whitespace hidden text, so the chapter
-        # keeps its whitespace instead of taking the entirely-hidden refusal.
-        # This pins the hidden-omission answer too, not just the visible one.
-        whitespace = (b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
-                      b'<title>T</title></head><body><p>' + nbsp
-                      + b'</p><p hidden="">' + nbsp + b'</p></body></html>')
-        for declaration in (b'ascii', b'utf-8'):
-            with self.subTest(declaration=declaration, hidden='whitespace'):
-                doc = (b'<?xml version="1.0" encoding="' + declaration
-                       + b'"?>' + whitespace)
-                self.assertEqual(
-                    '', _normalised(_load_bytes(
-                        make_epub('', raw_document=doc, toc_links=[]))))
+                with self.subTest(encoding=encoding, document=label):
+                    with self.assertRaisesRegex(
+                            alignment.EpubMarkupRefusal,
+                            r"is not valid ascii: .*'ch1\.xhtml'"):
+                        _load_bytes(raw)
+                    with self.assertRaisesRegex(ValueError, r'is not valid ascii'):
+                        extract_epub_text('synthetic.epub', archive_bytes=raw)
 
-    def test_ascii_only_retry_keeps_a_usable_non_ascii_codec(self):
-        # #2520 scope control: the literal UTF-8 retry is gated on the
-        # canonical ASCII codec. cp1252 is usable and leaves 0x81 undefined,
-        # so its checked cut contains U+FFFD even though the bytes are valid
-        # UTF-8 (U+0081). The declared decode must be narrated; only the
-        # ASCII codec may retry, and broader codec policy is #2504.
+    def test_ascii_declared_utf8_bytes_are_refused_where_the_literal_retry_applied(self):
+        # #2520 pinned which literal UTF-8 cut decided an ASCII-declared
+        # chapter's visibility (a literal NBSP, hidden whitespace, a hidden
+        # noncharacter). #2449 refuses those bytes before any cut, so the
+        # retry is gone. The UTF-8-declared twins keep their outcomes.
+        nbsp = ' '.encode('utf-8')
+        bodies = {
+            'nbsp only': (b'<p>' + nbsp + b'</p><p hidden="">SECRET</p>'),
+            'nbsp and a word': (b'<p>' + nbsp + b' After.</p><p hidden="">SECRET</p>'),
+            'hidden whitespace': (b'<p>' + nbsp + b'</p><p hidden="">' + nbsp + b'</p>'),
+            'hidden noncharacter': ('<p>Café.</p><p hidden="">OMIT ME￾</p>'
+                                    .encode('utf-8')),
+        }
+        utf8_outcomes = {'nbsp only': None, 'nbsp and a word': 'After.',
+                         'hidden whitespace': ''}
+        for label, inner in bodies.items():
+            body = (b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                    b'<title>T</title></head><body>' + inner + b'</body></html>')
+            ascii_raw = make_epub('', raw_document=b'<?xml version="1.0" encoding="ascii"?>'
+                                  + body, toc_links=[])
+            with self.subTest(case=label, declaration='ascii'):
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
+                                            r'is not valid ascii'):
+                    _load_bytes(ascii_raw)
+            if label not in utf8_outcomes:
+                continue
+            utf8_raw = make_epub('', raw_document=b'<?xml version="1.0" encoding="utf-8"?>'
+                                 + body, toc_links=[])
+            with self.subTest(case=label, declaration='utf-8'):
+                if utf8_outcomes[label] is None:
+                    with self.assertRaisesRegex(
+                            ValueError,
+                            r'no readable text after omitting HTML hidden elements'):
+                        _load_bytes(utf8_raw)
+                else:
+                    loaded = _load_bytes(utf8_raw)
+                    self.assertEqual(utf8_outcomes[label], _normalised(loaded))
+                    self.assertNotIn('SECRET', loaded)
+
+    def test_a_usable_non_ascii_codec_refuses_a_byte_it_leaves_undefined(self):
+        # #2520 pinned load_epub narrating U+FFFD for cp1252's undefined 0x81
+        # (#2504). #2449: the declared decode cannot read it, so the chapter
+        # is refused by codec instead.
         doc = (b'<?xml version="1.0" encoding="cp1252"?>'
                b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
                b'<title>T</title></head><body><p>A\xc2\x81B</p>'
                b'<p hidden="">SECRET</p><p>After.</p></body></html>')
         raw = make_epub('', raw_document=doc, toc_links=[])
-        loaded = _load_bytes(raw)
-        self.assertEqual('A\u00c2\ufffdB After.', _normalised(loaded))
-        self.assertNotIn('\u0081', loaded)
-        self.assertNotIn('SECRET', loaded)
+        with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
+                                    r"is not valid cp1252: .*'ch1\.xhtml'"):
+            _load_bytes(raw)
 
-    def test_utf8_retry_keeps_the_hidden_cut_when_literal_xml_is_invalid(self):
-        for noncharacter in ('\ufffe', '\uffff'):
-            for visible in ('<p>Café.</p>', ''):
-                with self.subTest(noncharacter=repr(noncharacter), visible=visible):
-                    raw = ('<?xml version="1.0" encoding="ascii"?>'
-                           '<html xmlns="http://www.w3.org/1999/xhtml">'
-                           '<head><title>T</title></head><body>'
-                           f'{visible}<p hidden="">OMIT ME{noncharacter}</p>'
-                           '</body></html>').encode('utf-8')
-                    book = make_epub('', raw_document=raw, toc_links=[])
-                    if visible:
-                        self.assertEqual('Caf\ufffd\ufffd.', _normalised(_load_bytes(book)))
-                    else:
-                        with self.assertRaisesRegex(ValueError, 'no readable text after omitting'):
-                            _load_bytes(book)
-
-    def test_strip_hidden_xml_distinguishes_decode_refusal_from_replacement(self):
+    def test_strip_hidden_xml_declines_undecodable_bytes_and_keeps_a_literal_replacement(self):
         # The docstring's None contract: an unusable declaration over bytes
-        # that are not strict UTF-8 declines hidden handling, while a *usable*
-        # declaration that cannot decode every byte is honoured with U+FFFD
-        # and still returns a cut (#2409, #2504).
+        # that are not strict UTF-8, and a usable declaration that cannot
+        # decode every byte (#2449), both decline hidden handling. A U+FFFD
+        # the document itself holds is text and still returns a cut.
         body = (b'<html xmlns="http://www.w3.org/1999/xhtml"><body>'
                 b'<p>Caf\xc3\xa9.</p><p hidden="">SECRET</p></body></html>')
         self.assertIsNone(alignment.strip_hidden_xml(
             b'<?xml version="1.0" encoding="bogus"?>'
             b'<html xmlns="http://www.w3.org/1999/xhtml"><body>'
             b'<p>Caf\xe9.</p><p hidden="">SECRET</p></body></html>'))
-        cut = alignment.strip_hidden_xml(
-            b'<?xml version="1.0" encoding="ascii"?>' + body)
-        self.assertIsNotNone(cut)
-        self.assertTrue(cut.saw_hidden)
-        self.assertIn('Caf\ufffd', cut.visible)
-        self.assertNotIn('SECRET', cut.visible)
+        self.assertIsNone(alignment.strip_hidden_xml(
+            b'<?xml version="1.0" encoding="ascii"?>' + body))
+        for doc in (b'<?xml version="1.0" encoding="ascii"?>'
+                    + body.replace(b'\xc3\xa9', b'&#xFFFD;'),
+                    body.replace(b'\xc3\xa9', '�'.encode('utf-8'))):
+            with self.subTest(doc=doc[:40]):
+                cut = alignment.strip_hidden_xml(doc)
+                self.assertIsNotNone(cut)
+                self.assertTrue(cut.saw_hidden)
+                self.assertNotIn('SECRET', cut.visible)
 
     def test_a_utf16_declaration_over_non_utf8_bytes_refuses_that_member(self):
         # A wrong UTF-16 declaration over real 8-bit text is not recoverable as
@@ -2293,11 +2274,13 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 self.assertIsNone(alignment.get_epub_markup_refusal(
                     doc, 'OEBPS/ch1.xhtml'))
                 self.assertIn('Café.', script.get_epub_xhtml_text(doc))
-        # Real UTF-32 stays UTF-32, whatever leads it, and so do bytes whose
-        # forbidden character lies inside the four code units the stride
-        # read: those bytes are a UTF-32 opening as much as a UTF-16 one. A
-        # ``<\0`` signature member is decoded by its signature, so for it the
-        # UTF-32 call decides whether it is read at all; it keeps main's rule.
+        # Real UTF-32 stays UTF-32, whatever leads it. Bytes whose forbidden
+        # character lies inside the four code units the stride read keep the
+        # UTF-32 name too, although real UTF-32 markup read as UTF-16 shows
+        # U+0000 at index 1 (#2662): the window only decides the message, and
+        # the page is refused either way. A ``<\0`` signature member past the
+        # stride is named for its own character
+        # (test_a_signature_utf16_member_is_named_for_its_own_character).
         still_utf32 = (
             ('utf32-le', template.encode('utf-32-le')),
             ('utf32-be', template.encode('utf-32-be')),
@@ -2308,9 +2291,6 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             # stride region is exercised only after the opening ``<``.
             ('utf16-le-vt-last-inside-stride',
              ('\t' * 6 + '<\x0b' + template[1:]).encode('utf-16-le')),
-            ('utf16-le-signature-stride-vt',
-             ('<' + '\t' * 7 + template.replace('Caf', 'Ca\x0bf'))
-             .encode('utf-16-le')),
         )
         for name, doc in still_utf32:
             with self.subTest(case=name, site='control'):
@@ -2760,6 +2740,229 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         self.assertEqual(
             'EPUB resource is not well-formed: it contains U+0000, which '
             'XML 1.0 does not allow.', str(embedded_nul))
+
+    def test_bytes_the_declared_or_default_codec_cannot_decode_are_refused(self):
+        # #2449: a usable (or absent) declaration whose codec cannot decode
+        # the member used to be honoured with U+FFFD, which extraction and
+        # load_epub narrated. Decoding-produced replacement characters now
+        # refuse the member by name in every reader, like #2438's strict
+        # fallback; the refusal names the codec, never the text.
+        template = ('<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                    '<title>T</title></head><body><p>Café.</p></body></html>')
+        cp1252 = template.encode('cp1252')
+        utf8 = template.encode('utf-8')
+
+        def declare(codec, pad=''):
+            return f'<?xml version="1.0"{pad} encoding="{codec}"?>'.encode('ascii')
+
+        rows = [('no declaration over cp1252', cp1252, 'utf-8'),
+                ('UTF-8 BOM over cp1252', b'\xef\xbb\xbf' + cp1252, 'utf-8'),
+                ('ascii over utf-8', declare('ascii') + utf8, 'ascii'),
+                ('US-ASCII over utf-8', declare('US-ASCII') + utf8, 'ascii'),
+                ('utf-7 over utf-8', declare('utf-7') + utf8, 'utf-7'),
+                ('shift_jis over cp1252', declare('shift_jis') + cp1252, 'shift_jis'),
+                ('cp1252 undefined byte',
+                 declare('cp1252') + utf8.replace(b'\xc3\xa9', b'\x81'), 'cp1252'),
+                ('utf-8 cut mid character', utf8 + b'\xc3', 'utf-8')]
+        rows += [(f'{codec} over cp1252', declare(codec) + cp1252, 'utf-8')
+                 for codec in ('utf-8', 'utf8', 'UTF8', 'utf-8-sig', 'cp65001')]
+        rows += [(f'padded {codec} over utf-8', declare(codec, ' ' * 300) + utf8, name)
+                 for codec, name in (('ascii', 'ascii'), ('US-ASCII', 'ascii'),
+                                     ('utf-7', 'utf-7'))]
+        for label, doc, codec in rows:
+            kind = rf'is not valid {codec}: it contains bytes {codec} cannot decode'
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            with self.subTest(case=label, site='decision'):
+                refusal = alignment.get_epub_markup_refusal(doc, 'OEBPS/ch1.xhtml')
+                self.assertIsInstance(refusal, alignment.EpubMarkupRefusal)
+                self.assertRegex(str(refusal), kind + r": 'OEBPS/ch1\.xhtml'$")
+            with self.subTest(case=label, site='tolerant decode'):
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal, kind):
+                    alignment.decode_epub_markup(doc, resource='OEBPS/ch1.xhtml')
+            with self.subTest(case=label, site='extraction'):
+                with self.assertRaisesRegex(
+                        ValueError, kind + r".*OEBPS/ch1\.xhtml") as caught:
+                    extract_epub_text('synthetic.epub', archive_bytes=raw)
+                self.assertNotIn('�', str(caught.exception))
+                self.assertNotIn('Caf', str(caught.exception))
+            with self.subTest(case=label, site='load_epub'):
+                with self.assertRaisesRegex(ValueError, kind + r".*ch1\.xhtml"):
+                    _load_bytes(raw)
+            with self.subTest(case=label, site='readaloud_spine'):
+                with self.assertRaisesRegex(ValueError, kind):
+                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+            with self.subTest(case=label, site='hidden scan'):
+                self.assertIsNone(alignment.strip_hidden_xml(doc))
+
+    def test_text_that_decodes_cleanly_is_read_as_before(self):
+        # #2449 controls: only replacement characters the decode produced
+        # refuse a member. A literal U+FFFD in valid UTF-8 (or a character
+        # reference to it) is the document's own text, and every legal 8-bit,
+        # multibyte or UTF-16 member still reads.
+        template = ('<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                    '<title>T</title></head><body><p>{}.</p></body></html>')
+
+        def declare(codec):
+            return f'<?xml version="1.0" encoding="{codec}"?>'
+
+        rows = (
+            ('literal U+FFFD, no declaration',
+             template.format('Caf�').encode('utf-8'), 'Caf�.'),
+            ('literal U+FFFD, utf-8',
+             (declare('utf-8') + template.format('Caf�')).encode('utf-8'),
+             'Caf�.'),
+            ('reference to U+FFFD, ascii',
+             (declare('ascii') + template.format('Caf&#xFFFD;')).encode('ascii'),
+             'Caf�.'),
+            ('windows-1252', (declare('windows-1252') + template.format('Café'))
+             .encode('cp1252'), 'Café.'),
+            ('iso-8859-1', (declare('iso-8859-1') + template.format('Café'))
+             .encode('latin-1'), 'Café.'),
+            ('shift_jis', (declare('shift_jis') + template.format('日本'))
+             .encode('shift_jis'), '日本.'),
+            ('utf-7', (declare('utf-7') + template.format('Café')).encode('utf-7'),
+             'Café.'),
+            ('utf-16 BOM', (declare('utf-16') + template.format('Café'))
+             .encode('utf-16'), 'Café.'),
+            ('unusable declaration over utf-8',
+             (declare('bogus') + template.format('Café')).encode('utf-8'), 'Café.'),
+        )
+        for label, doc, visible in rows:
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            with self.subTest(case=label):
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml'))
+                self.assertIn(visible.replace('\ufffd', '&#xFFFD;')
+                              if 'reference' in label else visible,
+                              alignment.decode_epub_markup(
+                                  doc, resource='OEBPS/ch1.xhtml'))
+                self.assertEqual(visible, _normalised(
+                    extract_epub_text('synthetic.epub', archive_bytes=raw)))
+
+    def test_a_literal_replacement_character_outside_the_declared_codec_reads(self):
+        # #2449 controls for the two readings the undecodable-byte check
+        # skips: a BOM-less UTF-16 member, and an unusable declaration whose
+        # non-UTF-8 name byte is discarded before a strict UTF-8 body decode.
+        # Both already decoded strictly, so a U+FFFD there is the document's
+        # own; re-decoding their raw bytes as UTF-8 would refuse them.
+        body = ('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T'
+                '</title></head><body><p>Caf�.</p></body></html>')
+        rows = (
+            ('BOM-less UTF-16LE', ('\n\t' + body).encode('utf-16-le')),
+            ('BOM-less UTF-16BE', ('\n\t' + body).encode('utf-16-be')),
+            ('unusable latin-1 declaration name',
+             b'<?xml version="1.0" encoding="b\xe4d"?>' + body.encode('utf-8')),
+        )
+        for label, doc in rows:
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            with self.subTest(case=label):
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml'))
+                self.assertIn('Caf�.', alignment.decode_epub_markup(
+                    doc, resource='OEBPS/ch1.xhtml'))
+                self.assertEqual('Caf�.', _normalised(
+                    extract_epub_text('synthetic.epub', archive_bytes=raw)))
+
+    def test_a_bounded_slice_may_end_inside_a_character(self):
+        # #2449: the streaming SVG probe decides on a fixed-size slice, which
+        # can end in the middle of a multibyte character. That cut is not an
+        # undecodable byte; the same bytes as a whole member are.
+        utf8 = '<svg xmlns="http://www.w3.org/2000/svg"><text>Café 日本 😀</text></svg>'
+        sjis = '<svg xmlns="http://www.w3.org/2000/svg"><text>日本語</text></svg>'
+        rows = (('utf-8', b'', utf8.encode('utf-8')),
+                ('shift_jis', b'<?xml version="1.0" encoding="shift_jis"?>',
+                 sjis.encode('shift_jis')),
+                ('utf-16 BOM', b'', utf8.encode('utf-16')))
+        for label, declaration, body in rows:
+            whole = declaration + body
+            for cut in range(len(declaration) + 8, len(whole)):
+                piece = whole[:cut]
+                with self.subTest(case=label, cut=cut):
+                    self.assertIsNone(alignment.get_epub_markup_refusal(
+                        piece, 'pic.svg', partial=True))
+        # Whole members cut inside a character are refused.
+        for label, piece in (('utf-8', utf8.encode('utf-8')[:-14]),
+                             ('shift_jis', b'<?xml version="1.0" encoding="shift_jis"?>'
+                              + sjis.encode('shift_jis')[:-14])):
+            with self.subTest(case=label, whole=True):
+                self.assertIn('is not valid', str(
+                    alignment.get_epub_markup_refusal(piece, 'pic.svg')))
+        # The probe itself reads past a chunk that ends inside a character.
+        from epub_readaloud import _svg_has_text
+        filler = '<!--' + 'x' * (alignment.EPUB_XML_DECL_MAX_BYTES - 50) + '-->'
+        prefix = '<svg xmlns="http://www.w3.org/2000/svg">' + filler
+        pad = alignment.EPUB_XML_DECL_MAX_BYTES + 3 - len(prefix.encode('utf-8')) - 1
+        svg = (prefix + ' ' * pad + '日<text>Café</text></svg>').encode('utf-8')
+        self.assertEqual(b'\xe6', svg[alignment.EPUB_XML_DECL_MAX_BYTES + 2:
+                                      alignment.EPUB_XML_DECL_MAX_BYTES + 3])
+        self.assertTrue(_svg_has_text(io.BytesIO(svg), resource='pic.svg'))
+
+    def test_a_bom_first_utf16_lone_surrogate_is_refused_not_narrated(self):
+        # #2449: extraction's tolerant decode narrated U+FFFD for a lone
+        # surrogate in a BOM-first UTF-16 member. It is refused by the same
+        # name the strict decode gives (#2654).
+        doc = ('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title>'
+               '</head><body><p>Ca\ud83df.</p></body></html>')
+        for label, payload in (
+                ('le', codecs.BOM_UTF16_LE + doc.encode('utf-16-le', 'surrogatepass')),
+                ('be', codecs.BOM_UTF16_BE + doc.encode('utf-16-be', 'surrogatepass'))):
+            raw = make_epub('', raw_document=payload, toc_links=[])
+            with self.subTest(case=label):
+                kind = r"contains an unpaired UTF-16 surrogate.*'OEBPS/ch1\.xhtml'"
+                self.assertRegex(str(alignment.get_epub_markup_refusal(
+                    payload, 'OEBPS/ch1.xhtml')), kind)
+                with self.assertRaisesRegex(ValueError, kind):
+                    extract_epub_text('synthetic.epub', archive_bytes=raw)
+
+    def test_a_signature_utf16_member_is_named_for_its_own_character(self):
+        # #2662: a ``<\0`` signature member led by ``<`` and seven tabs makes
+        # the four code units the UTF-32 stride reads. Its answer decides
+        # whether the member is read at all, so a forbidden character anywhere
+        # still refuses it, but one past the stride is the page's own and is
+        # named for itself, as for the BOM-less shape (#2655).
+        template = ('<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                    '<title>T</title></head><body><p>Café.</p></body></html>')
+        surrogate = r'contains an unpaired UTF-16 surrogate'
+        for name, insert, codec, kind in (
+                ('le vt', '\x0b', 'utf-16-le', r'contains U\+000B'),
+                ('le nul', '\x00', 'utf-16-le', r'contains U\+0000'),
+                ('le surrogate', '\ud83d', 'utf-16-le', surrogate)):
+            doc = ('<' + '\t' * 7 + template.replace('Caf', 'Ca' + insert + 'f')
+                   ).encode(codec, 'surrogatepass')
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            with self.subTest(case=name, site='decision'):
+                message = str(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml'))
+                self.assertRegex(message, kind + r".*'OEBPS/ch1\.xhtml'")
+                self.assertNotIn('UTF-32', message)
+            with self.subTest(case=name, site='extraction'):
+                with self.assertRaisesRegex(ValueError, kind) as caught:
+                    extract_epub_text('synthetic.epub', archive_bytes=raw)
+                self.assertNotIn('UTF-32', str(caught.exception))
+            with self.subTest(case=name, site='load_epub'):
+                with self.assertRaisesRegex(ValueError, kind):
+                    _load_bytes(raw)
+            with self.subTest(case=name, site='readaloud_spine'):
+                with self.assertRaisesRegex(ValueError, kind):
+                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        # A forbidden character inside the stride keeps the UTF-32 name, and
+        # the same signature member without one is not refused.
+        inside = ('<\x0b' + '\t' * 6 + template).encode('utf-16-le')
+        self.assertIn('UTF-32', str(alignment.get_epub_markup_refusal(inside, 'x')))
+        legal = ('<' + '\t' * 7 + template).encode('utf-16-le')
+        self.assertIsNone(alignment.get_epub_markup_refusal(legal, 'x'))
+
+    def test_a_declared_utf7_lone_surrogate_is_named_as_a_surrogate(self):
+        # #2662: UTF-7 encodes UTF-16 code units, so ``+2D0-`` decodes to a
+        # lone surrogate. The strict decode names it as the unpaired UTF-16
+        # surrogate it is, not as a generic forbidden code point.
+        doc = (b'<?xml version="1.0" encoding="utf-7"?>'
+               b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title>'
+               b'</head><body><p>H+2D0-i.</p></body></html>')
+        with self.assertRaisesRegex(
+                alignment.EpubMarkupRefusal,
+                r"contains an unpaired UTF-16 surrogate.*'x\.xhtml'"):
+            alignment.decode_epub_markup(doc, resource='x.xhtml', errors='strict')
 
 
 class HtmlHiddenReadaloudParityTests(unittest.TestCase):
