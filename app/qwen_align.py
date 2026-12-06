@@ -1082,10 +1082,8 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
     numeral precedes it. ``p.m.`` in ``5 p.m.`` is terminal, while an unclocked
     or lowercase inline ``p.m.`` gains no new TTS promotion. A suffix left at
     the start of a bounded continuation, or after an opening quote or bracket,
-    is not promoted, nor is one directly before "And", "and" or "&", even
-    after an explicit stop: that junction never ends a TTS sentence (#2546).
-    The bounded word cut can still land there when no sentence ends earlier
-    in the window. ``St. John``,
+    is not promoted, nor is one before "And", "and" or "&", even after an
+    explicit stop: that junction is never cut (#2546). ``St. John``,
     ``No. 3``, ``Dr. Vale``, ``3.50`` and ``the U.S. Army`` all fail the word or
     opener test and keep the aligner's single-sentence read. A lowercase opener
     and every other abbreviation stay with the fallback bounded cut, which
@@ -1110,12 +1108,10 @@ def _is_confident_tts_sentence_start(text, dot_index, end,
     return _get_sentence_starter(text, end) is not None
 
 
-# A company suffix directly before "And", "and" or "&" never ends a TTS
-# sentence (#2546). Whether the words after it start a new clause or finish the
-# name ("Vale Co. And Partners") is not decided: the cut moves to an earlier
-# sentence end, or to the bounded word cut when the window has none. Chunking
-# speaks "&" as "and" before it cuts, so "&" matters only to a direct
-# split_sentences call on raw text.
+# A company suffix before "And", "and" or "&" never ends a TTS sentence
+# (#2546). Whether the words after it start a new clause or finish the name
+# ("Vale Co. And Partners") is not decided: the cut moves to an earlier
+# sentence end, or to the bounded word cut when the window has none.
 _COMPANY_AND_JUNCTION = re.compile(r"\s+(?:and\b|&)", re.I)
 _COMPANY_FINITE = (rf"(?:{_RANK_FINITE_PAST}|(?:out|over|under|with)(?:{_RANK_IRREGULAR_PAST})\b"
                    r"|(?:is|are|was|were)\b)")
