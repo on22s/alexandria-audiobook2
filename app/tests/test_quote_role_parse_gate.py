@@ -1,0 +1,1211 @@
+"""#2625: Auto's quote roles accept a reporting clause only when the rules and a parse agree.
+
+The fresh policy reads each candidate reporting aside with report_subject_v1's
+hand-written grammar and with an en_core_web_sm dependency parse. Auto keeps
+its decision only when both pick the same matrix report verb token. Any
+disagreement, a parse with no verbal ROOT, or no parser at all leaves the
+quote to Pass 2, the way an ambiguous reading already is.
+"""
+import contextlib
+import io
+import json
+import os
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pass_quality as pq
+import quote_role_parser
+import three_pass_generate as worker
+from generate_script import LLMGenParams
+
+APP = Path(__file__).resolve().parent.parent
+CLAUSES = json.loads((APP / "tests" / "fixtures" / "quote_role_gate_clauses.json").read_text(encoding="utf-8"))["clauses"]
+
+CARD = "Only four words appeared on the only card. The attendants read:"
+RADIO = "The brass radio repeated a separate warning today. "
+QUOTE = "“Shut the east gate!”"
+HEARD = "Those distinct words were audible in the gallery today."
+# sm parses this subject with a nominal ROOT ("guide"), so the parse has no verb.
+UNPARSED = "As the guide we never trusted disputed just then, the brass radio played a warning. "
+# Silence frame: an emission frame would abstain whatever the parse says (round 32).
+PARSED = f"{RADIO}As the hotly disputed memo suggested just then, the brass radio was turned off. "
+
+
+def get_fresh_reading(clause):
+    """The fresh policy's rules reading: report_subject_v1 with the longer report list and past-day tails."""
+    return pq._get_auto_predicate_qualifier_reading(
+        clause, qualifier_policy=True, report_verbs=pq._AUTO_FRESH_QUALIFIER_VERB)
+
+
+def get_gate_verdict(clause):
+    try:
+        return pq._is_auto_predicate_qualifier(clause, qualifier_policy=True)
+    except pq.AutoQuoteRoleAbstention as abstention:
+        return "abstain:" + abstention.reason
+
+
+@contextlib.contextmanager
+def parser_load_failure():
+    """Simulate a missing model: the next load fails, and the real state returns afterwards."""
+    saved = dict(quote_role_parser._loaded)
+    quote_role_parser._loaded.clear()
+    try:
+        with patch("spacy.load", side_effect=OSError("[E050] Can't find model 'en_core_web_sm'")):
+            yield
+    finally:
+        quote_role_parser._loaded.clear()
+        quote_role_parser._loaded.update(saved)
+
+
+class ParseGateClauseTests(unittest.TestCase):
+    def test_every_fixture_clause_gets_its_recorded_gate_verdict(self):
+        # 188 reviewer fixture clauses, 50 frozen probe clauses, 29 more frozen controls.
+        self.assertEqual(267, len(CLAUSES))
+        for case in CLAUSES:
+            with self.subTest(set=case["set"], clause=case["clause"]):
+                self.assertEqual(case["gate"], get_gate_verdict(case["clause"]))
+
+    def test_the_fixture_still_separates_the_gate_from_the_rules_alone(self):
+        # Rules alone answer every one of these clauses; the gate abstains on
+        # some, including one where the outcome would agree but the verb does not.
+        rules = {case["clause"]: get_fresh_reading(case["clause"]) for case in CLAUSES}
+        abstained = [case for case in CLAUSES if isinstance(case["gate"], str)]
+        self.assertGreaterEqual(len(abstained), 15)
+        self.assertTrue(all(rules[case["clause"]][1] is not None for case in abstained))
+        reasons = {case["gate"] for case in abstained}
+        self.assertEqual({"abstain:no_parse_verb", "abstain:disagree", "abstain:no_rules_verb"}, reasons)
+        # Same outcome, different verb: the rules read "seemed" as the report,
+        # the parse follows the catenative to "suspect".
+        self.assertEqual((True, ("the porter seemed to suspect", 11, 17)),
+                         rules["as the porter seemed to suspect"])
+        self.assertEqual("abstain:disagree", get_gate_verdict("as the porter seemed to suspect"))
+
+    def test_only_the_known_inherited_miss_is_decided_wrongly(self):
+        wrong = [case["clause"] for case in CLAUSES
+                 if isinstance(case["gate"], bool) and case["gate"] != case["label"]]
+        # The tail grammar has no "fortnight"; the rules and the parse agree on "surmised".
+        self.assertEqual(["as the archivist had surmised a fortnight earlier"], wrong)
+
+    def test_a_subject_verb_chosen_by_the_rules_is_not_confirmed(self):
+        # The rules read the object noun "report" as the report verb; the parse's verb is "mentioned".
+        clause = "as the guide mentioned the disputed report two days earlier"
+        self.assertTrue(pq._is_auto_predicate_qualifier(clause, qualifier_policy=pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES))
+        self.assertEqual("abstain:disagree", get_gate_verdict(clause))
+
+    def test_subject_internal_verbal_participle_is_not_accepted_as_matrix(self):
+        # Kills the any_verb mutant directly inside the gate test module: both
+        # clauses have a VERB token inside the subject ("reported", "called")
+        # that the rules pick while the parse's ROOT is "suspected".
+        for clause in ("as the man reported missing suspected",
+                       "as the woman called Harrow suspected"):
+            with self.subTest(clause=clause):
+                self.assertFalse(pq._is_auto_predicate_qualifier(
+                    clause, qualifier_policy=pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES))
+                self.assertEqual("abstain:disagree", get_gate_verdict(clause))
+
+    def test_naming_participle_and_unexamined_report_clauses_never_bypass_the_parse(self):
+        # F2: every reporting-clause path that contains a report-lexicon word
+        # must consult the parse instead of returning a rules-only False.
+        expected = (
+            ("as the woman called Harrow suspected", "abstain:disagree"),
+            ("as the porter named Harrow guessed", "abstain:disagree"),
+            ("as the woman called Harrow believed", "abstain:disagree"),
+            ("as the woman called Harrow suspected just then", "abstain:no_parse_verb"),
+            # Round 29 pinned False here, a known wrong answer (the porter's report
+            # qualifies the host). The "as" parse now roots "suspected", so Auto abstains.
+            ("as the porter dubbed the Owl suspected", "abstain:disagree"),
+            ("as the porter nicknamed the Owl suspected", "abstain:disagree"),
+            # The rules name no matrix verb (head subordinator, subject span, noun prefix).
+            ("as the clerk after the storm suspected", "abstain:no_rules_verb"),
+            ("as the clerk after the storm suspected just then", "abstain:no_rules_verb"),
+            ("as the clerk who left before noon suspected", "abstain:no_rules_verb"),
+            ("as the man the clerk suspected", "abstain:no_rules_verb"),
+            ("as the dispute ended", "abstain:no_rules_verb"),
+            ("the clerk quoted a rumor [the amber radio was muted today]", "abstain:no_rules_verb"),
+            # A non-report governor with an overt clause after it: both parses root it.
+            ("as the reviewer learned Inez had guessed just then", False),
+            # With "as" kept the parse roots "surmised", so the two parses differ.
+            ("as the archivist wrote Nola had surmised the cause just then", "abstain:disagree"),
+        )
+        for clause, verdict in expected:
+            with self.subTest(clause=clause):
+                self.assertEqual(verdict, get_gate_verdict(clause))
+        # None of these paths may decide without the parser when it is missing.
+        with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
+            for clause, _ in expected:
+                with self.subTest(unavailable=clause):
+                    self.assertEqual("abstain:parser_unavailable", get_gate_verdict(clause))
+
+    def test_a_decision_without_a_rules_verb_is_never_agreement(self):
+        # Round 29 accepted these False answers whenever the parse's ROOT was
+        # any non-report verb; spaCy roots the participle inside the subject.
+        for clause in ("as the man found after the storm suspected",
+                       "as the boy sent home before noon guessed",
+                       "as everyone gathered since dawn believed",
+                       "as the clerk kept waiting since noon suspected",
+                       "as the man brought in after the storm claimed",
+                       "as the woman freed after the trial claimed",
+                       "as the woman freed after the trial believed",
+                       "so the man found after the storm suspected"):
+            with self.subTest(clause=clause):
+                self.assertEqual((False, (clause.split(" ", 1)[1], None, None)), get_fresh_reading(clause))
+                self.assertEqual("abstain:no_rules_verb", get_gate_verdict(clause))
+                with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual("abstain:parser_unavailable", get_gate_verdict(clause))
+        # No parse is consulted at all, whatever verb it would root.
+        self.assertEqual(quote_role_parser.NO_RULES_VERB, quote_role_parser.get_report_verb_disagreement(
+            "the dispute ended", None, None, report_verb_pattern=pq._AUTO_FRESH_QUALIFIER_VERB))
+
+    def test_a_parse_never_decides_that_an_aside_has_no_verb(self):
+        # Round 30 accepted the rules' False when neither parse had a verbal
+        # ROOT, but en_core_web_sm tags "figures", "bets", "wagers", "posits"
+        # and "ventures" as nouns, so those report clauses forced speech. With
+        # "as"/"so", with no lead, and inside "as far as" alike (#2625 round 31).
+        for clause in ("as the clerk figures", "as Mara figures", "as the clerk bets", "as the clerk bet",
+                       "as the clerk wagers today", "as the clerk posits", "as the clerk ventures",
+                       "so the clerk figures", "as the old porter figures today", "so Inez bets",
+                       "the clerk figures", "Mara figures", "the steward wagers", "the clerk posits",
+                       "as far as the clerk figures", "as far as Mara figures", "as far as the steward bets"):
+            with self.subTest(clause=clause):
+                self.assertIsNone(get_fresh_reading(clause)[1][1])
+                self.assertEqual("abstain:no_rules_verb", get_gate_verdict(clause))
+                with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual("abstain:parser_unavailable", get_gate_verdict(clause))
+        # Verbless asides cost a decision: the rules' False is right here, but
+        # nothing tells these from the clauses above without the parse's tags.
+        for clause in ("the old one", "the answer", "the tax figures", "as far as the gate", "as usual", "so far"):
+            with self.subTest(verbless=clause):
+                self.assertEqual("abstain:no_rules_verb", get_gate_verdict(clause))
+        # The parse is not asked: a start=None reading never reaches it.
+        with patch.object(quote_role_parser, "_get_matrix_verb_spans", side_effect=AssertionError("parsed")):
+            for clause in ("the clerk figures", "the answer"):
+                with self.subTest(unparsed=clause):
+                    self.assertEqual(quote_role_parser.NO_RULES_VERB, quote_role_parser.get_report_verb_disagreement(
+                        clause, None, None, report_verb_pattern=pq._AUTO_FRESH_QUALIFIER_VERB))
+
+    def test_a_naming_participle_must_also_be_the_matrix_verb_with_as_kept(self):
+        # Without "as", "the people called the Hands believed" parses as subject,
+        # verb and object, so both checks once agreed on "called".
+        for clause in ("as the people called the Hands believed",
+                       "as the porter called the Owl claimed",
+                       "as the porter christened Harrow guessed",
+                       "as the porter titled the Owl suspected",
+                       "as the porter dubbed the Owl claimed",
+                       "so the people called the Hands believed"):
+            with self.subTest(clause=clause):
+                result, verb = get_fresh_reading(clause)
+                self.assertFalse(result)
+                self.assertIsNone(quote_role_parser._get_token_disagreement(*verb))
+                self.assertEqual("abstain:disagree", get_gate_verdict(clause))
+        # A report-verb token is not re-parsed: "as" demotes "guessed" to advcl
+        # here, and the bare parse alone decides this correct False.
+        clause = "as the clerk guessed Lena had guessed a moment earlier"
+        result, verb = get_fresh_reading(clause)
+        self.assertEqual(quote_role_parser.DISAGREE, quote_role_parser._get_token_disagreement(
+            "as " + verb[0], verb[1] + 3, verb[2] + 3))
+        self.assertIs(False, get_gate_verdict(clause))
+
+    def test_a_verb_off_the_report_list_is_left_to_pass_2(self):
+        # The rules cannot tell a report they do not list from an ordinary verb,
+        # so a clause with no listed verb abstains instead of answering False.
+        for clause in ("as the clerk told us", "as the clerk whispered", "as the clerk wrote",
+                       "as the clerk feared", "as the sun rose", "as the clerk ended the meeting",
+                       "as the porter called the Owl", "as far as the clerk could judge",
+                       "both were offline", "the crew would have heard",
+                       # Only the "as" parse finds this verb; only the bare parse finds this one.
+                       "as the clerk expected yesterday", "then according to the clerk"):
+            with self.subTest(clause=clause):
+                self.assertEqual("abstain:no_rules_verb", get_gate_verdict(clause))
+                with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual("abstain:parser_unavailable", get_gate_verdict(clause))
+        # A clause the rules read no verb in is never an agreement, verbless or
+        # not. "the answer according to Harrow" (label True) was a known wrong
+        # False through round 30: "according to" opens a qualifier only at the
+        # start of the aside. It is now left to Pass 2.
+        for clause in ("the answer", "the old one", "as far as the gate", "the answer according to Harrow",
+                       "per Harrow"):
+            with self.subTest(verbless=clause):
+                self.assertEqual("abstain:no_rules_verb", get_gate_verdict(clause))
+                with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual("abstain:parser_unavailable", get_gate_verdict(clause))
+        # Report verbs taken from the public-verb list are decided once the parse agrees.
+        for clause in ("as the clerk announced", "as the clerk announced just then", "as the clerk testified",
+                       "as the clerk explained", "as the clerk explained to us", "as the clerk declared",
+                       "as the clerk stated", "as the clerk maintained", "as the clerk asserted",
+                       "as the clerk mentioned", "as the clerk hinted", "as the clerk swore",
+                       "as the clerk remarked", "as the clerk had testified a moment earlier"):
+            with self.subTest(clause=clause):
+                self.assertIs(True, get_gate_verdict(clause))
+                with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual("abstain:parser_unavailable", get_gate_verdict(clause))
+        # An overt object or complement still answers False.
+        # The last reaches the bound-governor check only through a public verb.
+        for clause in ("as the clerk announced the verdict", "as the clerk declared the session open",
+                       "as the clerk announced the verdict had come",
+                       "as the reviewer learned Inez had announced just then"):
+            with self.subTest(clause=clause):
+                self.assertIs(False, get_gate_verdict(clause))
+
+    def test_the_longer_report_list_is_the_fresh_policy_only(self):
+        added = ("affirmed", "announced", "asserted", "boasted", "commented", "complained", "contended",
+                 "declared", "explained", "hinted", "maintained", "mentioned", "proclaimed", "protested",
+                 "remarked", "stated", "swore", "sworn", "testified", "testifies", "announces", "states")
+        # Factive, commissive, predictive, person-object and multi-sense verbs stay off it.
+        left_out = ("admitted", "acknowledged", "confessed", "disclosed", "conceded", "promised", "vowed",
+                    "predicted", "warned", "told", "added", "repeated", "replied", "wrote", "whispered")
+        for word in added:
+            with self.subTest(added=word):
+                self.assertEqual("report", pq._AUTO_FRESH_QUALIFIER_VERB.fullmatch(word).lastgroup)
+                self.assertIsNone(pq._AUTO_QUALIFIER_VERB.fullmatch(word))
+        for word in left_out:
+            with self.subTest(left_out=word):
+                self.assertIsNone(pq._AUTO_FRESH_QUALIFIER_VERB.fullmatch(word))
+        # Every listed verb keeps its group.
+        for word in ("claimed", "said", "denied", "confirmed", "unclear"):
+            with self.subTest(kept=word):
+                self.assertEqual(pq._AUTO_QUALIFIER_VERB.fullmatch(word).lastgroup,
+                                 pq._AUTO_FRESH_QUALIFIER_VERB.fullmatch(word).lastgroup)
+        # Saved grammars read the old list, so an archived run replays unchanged.
+        self.assertEqual((False, ("the clerk announced", None, None)), pq._get_auto_predicate_qualifier_reading(
+            "as the clerk announced", qualifier_policy=pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES))
+        self.assertIs(False, pq._is_auto_predicate_qualifier(
+            "as the clerk announced", qualifier_policy=pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES))
+
+    def test_lead_word_asides_are_decided_without_the_parser(self):
+        # Nit kept: these asides are settled by a closed-class opening before any
+        # subject or verb is read, so there is no matrix verb for a parse to
+        # confirm, and the subject-shape misreadings cannot reach them. A lead
+        # that can also name the host's source is not among them (below).
+        lead = re.compile(r"(?:according\s+to|(?:only\s+)?if|as\s+(?:soon|early|quickly)\s+as|"
+                          r"while|which|after|although|because)\b")
+        decided = [case for case in CLAUSES if get_fresh_reading(case["clause"])[1] is None]
+        self.assertEqual(23, len(decided))
+        with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
+            unavailable = {case["clause"]: get_gate_verdict(case["clause"]) for case in decided}
+        for case in decided:
+            with self.subTest(clause=case["clause"]):
+                self.assertRegex(case["clause"], lead)
+                self.assertEqual(case["label"], case["gate"])
+                self.assertEqual(case["gate"], unavailable[case["clause"]])
+        for clause, verdict in (("according to the woman called Harrow", True), ("or so the clerk claimed", True),
+                                ("as if the clerk knew", True), ("as far as the clerk knew", True),
+                                ("while the clerk suspected", False), ("as soon as the clerk suspected", False),
+                                ("as quick as a hare", False), ("as for the clerk", False), ("as to the gate", False),
+                                ("as against the clerk", False), ("even though the clerk claimed", False),
+                                ("even if the clerk claimed", False), ("when the bell rang", False)):
+            with self.subTest(clause=clause), parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
+                self.assertIs(verdict, get_gate_verdict(clause))
+
+    def test_a_lead_that_can_name_the_source_does_not_decide_alone(self):
+        # #2625 round 31. "as per the report" means "according to the report",
+        # and "as in", "as of", "as at", "as with" and "even (as)" can name the
+        # host's source too, while "as per usual" and "as of noon" do not: the
+        # lead word cannot tell them apart, so these abstain. So does "as Tom
+        # as well as Harrow believed", whose second "as" opens the coordinator
+        # "as well as" rather than closing an equative.
+        for clause in ("as per the report", "as per Harrow", "as per the clerk's account", "as per Inez",
+                       "as per usual", "as per instructions", "as in the report", "as in the old days",
+                       "as of today's report", "as of noon", "as at the last count", "as with the clerk's other claims",
+                       "even as the clerk suspected", "even the clerk claimed",
+                       "as Tom as well as Harrow believed", "as Tom as much as Harrow suspected",
+                       "as Inez as well as the porter guessed",
+                       # Round 32 (L1): "as well" alone is "too", not an equative's standard.
+                       "as Tom as well believed", "as he as well believed", "as Mara as much suspected"):
+            with self.subTest(clause=clause):
+                self.assertIsNone(get_fresh_reading(clause)[1][1])
+                self.assertEqual("abstain:no_rules_verb", get_gate_verdict(clause))
+                with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual("abstain:parser_unavailable", get_gate_verdict(clause))
+                # Saved grammars keep their False, so archived runs replay unchanged.
+                for policy in (pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES, pq.MATRIX_REPORT_AUTO_QUOTE_ROLES,
+                               pq.TIMED_QUALIFIER_AUTO_QUOTE_ROLES, pq.ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES):
+                    self.assertIs(False, pq._is_auto_predicate_qualifier(clause, qualifier_policy=policy))
+        # A real equative and a coordinated subject read as a comment clause stay decided.
+        for clause, verdict in (("as quick as a hare", False), ("as fast as ever", False),
+                                ("as much as Harrow suspected", False), ("as the clerk as well as Harrow believed", True),
+                                ("as Tom and Harrow believed", True)):
+            with self.subTest(decided=clause):
+                self.assertIs(verdict, get_gate_verdict(clause))
+
+    def test_a_stranded_preposition_leaves_the_report_object_open(self):
+        # #2625 round 31: "hinted at" with nothing after the preposition reports
+        # the host; the rules read the preposition as an overt object and the
+        # parse agreed on the verb, so speech was forced. Now Pass 2 decides.
+        for clause in ("as the clerk hinted at", "as the clerk hinted at just then", "as the clerk testified to",
+                       "as the clerk complained of", "as the clerk argued for", "as the clerk insisted on",
+                       "as the clerk boasted about", "as the clerk argued about", "as the clerk insisted upon"):
+            with self.subTest(clause=clause):
+                self.assertEqual("abstain:no_rules_verb", get_gate_verdict(clause))
+                self.assertIs(False, pq._is_auto_predicate_qualifier(
+                    clause, qualifier_policy=pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES))
+        # An object after the preposition is still overt; a dating adjunct is not an object.
+        for clause, verdict in (("as the clerk hinted at the cause", False), ("as the clerk argued for the plan", False),
+                                ("as the clerk complained about the noise", False),
+                                ("as the clerk insisted upon the rule", False),
+                                ("as the clerk testified to the court", True), ("as the clerk claimed at noon", True)):
+            with self.subTest(decided=clause):
+                self.assertIs(verdict, get_gate_verdict(clause))
+
+    def test_blanked_aside_space_collapse_preserves_the_parse(self):
+        # F3: blanking a parenthesised aside leaves a run of spaces that causes
+        # en_core_web_sm to insert a SPACE token and lose the verbal ROOT unless
+        # _collapse_space normalises the gap first.
+        cases = (
+            "as the porter (the old one) suspected a minute earlier",
+            "as the clerk (the old one) disputed yesterday",
+            "as the porter (the old one) disputed just then",
+        )
+        for clause in cases:
+            with self.subTest(clause=clause):
+                self.assertIs(True, get_gate_verdict(clause))
+                _, verb = get_fresh_reading(clause)
+                self.assertIsNone(quote_role_parser._get_matrix_verb_spans(verb[0].rstrip()))
+
+    def test_simple_timed_clause_abstention_rate_is_pinned(self):
+        # N1: en_core_web_sm parses a bare timed clause like "the clerk suspected
+        # yesterday" as a noun phrase when "as" is stripped. Keeping "as" makes the
+        # fixture worse (239/27/1 vs 244/22/1), capitalising+period breaks stress
+        # clauses, and retrying with "as" would weaken single-parse soundness.
+        # Keep the single bare-clause parse and pin the measured 22/288 (7.6%) rate.
+        # "feared" is not on the report list, so the rules name no verb and its
+        # 48 clauses abstain as well (#2625 round 30: 70/288 in all).
+        subjects = ("the clerk", "the porter", "the guard", "Harrow",
+                    "everyone", "the old clerk", "she", "the archivist")
+        verbs = ("suspected", "guessed", "claimed", "believed", "feared", "had suspected")
+        tails = ("", " just then", " yesterday", " at dawn", " a minute earlier", " later")
+        abstained = []
+        for tail in tails:
+            for subject in subjects:
+                for verb in verbs:
+                    clause = f"as {subject} {verb}{tail}"
+                    verdict = get_gate_verdict(clause)
+                    if verb == "feared":
+                        self.assertEqual("abstain:no_rules_verb", verdict)
+                    elif isinstance(verdict, str):
+                        self.assertEqual("abstain:no_parse_verb", verdict)
+                        self.assertIn(tail, (" just then", " yesterday", " at dawn", " later"))
+                        abstained.append(clause)
+                    else:
+                        self.assertIs(True, verdict)
+        self.assertEqual(22, len(abstained))
+
+    def test_older_policies_never_consult_the_parser(self):
+        with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()) as out:
+            for policy in (pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES, pq.MATRIX_REPORT_AUTO_QUOTE_ROLES,
+                           pq.TIMED_QUALIFIER_AUTO_QUOTE_ROLES, pq.ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES):
+                for case in CLAUSES[:40]:
+                    pq._is_auto_predicate_qualifier(case["clause"], qualifier_policy=policy)
+            self.assertEqual({}, quote_role_parser._loaded)
+        self.assertEqual("", out.getvalue())
+
+    def test_a_missing_parser_abstains_on_every_gated_clause_and_is_reported_once(self):
+        with parser_load_failure(), contextlib.redirect_stdout(io.StringIO()) as out:
+            verdicts = [get_gate_verdict(case["clause"]) for case in CLAUSES]
+            # A clause decided before any report verb is read still stands.
+            self.assertTrue(pq._is_auto_predicate_qualifier("according to an unverified rumor", qualifier_policy=True))
+        gated = [verdict for verdict, case in zip(verdicts, CLAUSES) if get_fresh_reading(case["clause"])[1] is not None]
+        self.assertGreater(len(gated), 200)
+        self.assertEqual({"abstain:parser_unavailable"}, set(gated))
+        self.assertEqual(1, out.getvalue().count("parser is unavailable"))
+        # The notice says exactly what is still decided without a parser.
+        self.assertIn("depends on the verb of a reporting clause is left to Pass 2", out.getvalue())
+        self.assertIn("only asides settled by their opening words", out.getvalue())
+
+
+class ParseGateChunkTests(unittest.TestCase):
+    def get_analysis(self, lead, policy):
+        source = f"{lead}{CARD} {QUOTE} {HEARD}"
+        return source, list(worker.iter_chunk_quote_analyses([source], auto_quote_roles=policy))[0]
+
+    def test_an_abstention_leaves_the_quote_to_pass_2_and_is_recorded(self):
+        source, gated = self.get_analysis(UNPARSED, True)
+        start = source.index(QUOTE)
+        self.assertEqual([{"start": start, "end": start + len(QUOTE) - 1, "reason": "no_parse_verb"}],
+                         gated["auto_quote_abstentions"])
+        self.assertEqual([(start, start + len(QUOTE) - 1, None)], gated["auto_quote_spans"])
+        # report_subject_v1, the rules alone, decides the same quote.
+        _, rules = self.get_analysis(UNPARSED, worker.REPORT_SUBJECT_AUTO_QUOTE_ROLES)
+        self.assertNotIn("auto_quote_abstentions", rules)
+        self.assertNotIn(None, [role for _, _, role in rules.get("auto_quote_spans", [])])
+        # Both labels pass the segment gate only where Auto abstained.
+        params = LLMGenParams(segmentation="auto", auto_quote_roles=True)
+        narrated = [{"type": "NARRATOR", "text": source}]
+        self.assertTrue(worker.validate_segment_for_params(source, narrated, params, gated)["passed"])
+        rules_params = LLMGenParams(segmentation="auto", auto_quote_roles=worker.REPORT_SUBJECT_AUTO_QUOTE_ROLES)
+        self.assertFalse(worker.validate_segment_for_params(source, narrated, rules_params, rules)["passed"])
+
+    def test_an_agreed_clause_keeps_the_rules_decision(self):
+        _, gated = self.get_analysis(PARSED, True)
+        _, rules = self.get_analysis(PARSED, worker.REPORT_SUBJECT_AUTO_QUOTE_ROLES)
+        self.assertNotIn("auto_quote_abstentions", gated)
+        self.assertEqual(rules, gated)
+
+    def test_the_job_log_and_manifest_name_each_abstention(self):
+        source = f"{UNPARSED}{CARD} {QUOTE} {HEARD}"
+        start = source.index(QUOTE)
+
+        def create(**kwargs):
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="not json"),
+                                                            finish_reason="stop")], usage=None)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        with tempfile.TemporaryDirectory() as tmp:
+            output = os.path.join(tmp, "annotated_script.json")
+            with contextlib.redirect_stdout(io.StringIO()) as log, self.assertRaises(RuntimeError):
+                worker.run_three_pass(client, "m", source, LLMGenParams(
+                    max_tokens=500, temperature=0.0, segmentation="auto"), 6000, output_path=output)
+            manifest = json.loads(Path(worker.three_pass_manifest_path(output)).read_text(encoding="utf-8"))
+        self.assertIn("Step 1: chunk 1: Auto left 1 quote(s) to Pass 2 (parse gate: no_parse_verb 1)", log.getvalue())
+        self.assertEqual([{"chunk": 1, "start": start, "end": start + len(QUOTE) - 1, "reason": "no_parse_verb"}],
+                         manifest["telemetry"]["auto_quote_abstentions"])
+
+    def test_naming_participle_subject_abstains_in_both_quote_styles_and_across_a_seam(self):
+        # F2 production check: naming-participle subjects must leave the quote to
+        # Pass 2 instead of forcing SPOKEN via a rules-only False.
+        params = LLMGenParams(segmentation="auto", auto_quote_roles=True)
+        body = "Shut the east gate!"
+        for report, reason in (("As the woman called Harrow suspected", "no_parse_verb"),
+                               ("As the porter named Harrow guessed", "disagree")):
+            lead = f"{RADIO}{report} just then, the brass radio was turned off. {CARD}"
+            for quoted in (f"“{body}”", f"‘{body}’"):
+                for chunks, index in (([f"{lead} {quoted} {HEARD}"], 0), ([lead, f"{quoted} {HEARD}"], 1)):
+                    with self.subTest(report=report, quoted=quoted, seam=index == 1):
+                        analysis = list(worker.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))[index]
+                        src = chunks[index]
+                        voiced = (([{"type": "NARRATOR", "text": lead}] if index == 0 else [])
+                                  + [{"type": "SPOKEN", "text": body}, {"type": "NARRATOR", "text": HEARD}])
+                        self.assertEqual([reason], [a["reason"] for a in analysis.get("auto_quote_abstentions", [])])
+                        self.assertTrue(worker.validate_segment_for_params(src, voiced, params, analysis)["passed"])
+                        self.assertTrue(worker.validate_segment_for_params(
+                            src, [{"type": "NARRATOR", "text": src}], params, analysis)["passed"])
+
+    def test_round_30_subjects_and_unlisted_verbs_leave_both_labels_open(self):
+        # Rounds 27-29 forced speech for every one of these: Pass 2 now decides,
+        # in both quote styles and across a seam, and without a parser too.
+        params = LLMGenParams(segmentation="auto", auto_quote_roles=True)
+        body = "Shut the east gate!"
+        for report, reason in (("As the man found after the storm suspected", "no_rules_verb"),
+                               ("As the people called the Hands believed", "disagree"),
+                               ("As the clerk told us", "no_rules_verb"),
+                               ("As the clerk announced", None)):
+            lead = f"{RADIO}{report} just then, the brass radio was turned off. {CARD}"
+            for quoted in (f"“{body}”", f"‘{body}’"):
+                for chunks, index in (([f"{lead} {quoted} {HEARD}"], 0), ([lead, f"{quoted} {HEARD}"], 1)):
+                    for missing in (False, True):
+                        with self.subTest(report=report, quoted=quoted, seam=index == 1, missing=missing):
+                            with contextlib.ExitStack() as stack:
+                                if missing:
+                                    stack.enter_context(parser_load_failure())
+                                    stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                                analysis = list(worker.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))[index]
+                            src = chunks[index]
+                            voiced = (([{"type": "NARRATOR", "text": lead}] if index == 0 else [])
+                                      + [{"type": "SPOKEN", "text": body}, {"type": "NARRATOR", "text": HEARD}])
+                            expected = "parser_unavailable" if missing else reason
+                            self.assertEqual([expected] if expected else [],
+                                             [a["reason"] for a in analysis.get("auto_quote_abstentions", [])])
+                            self.assertTrue(worker.validate_segment_for_params(src, voiced, params, analysis)["passed"])
+                            self.assertTrue(worker.validate_segment_for_params(
+                                src, [{"type": "NARRATOR", "text": src}], params, analysis)["passed"])
+
+
+    def get_labels(self, lead, *, missing=False):
+        """Which voicings pass the segment gate, per quote style and with a seam before the quote."""
+        params = LLMGenParams(segmentation="auto", auto_quote_roles=True)
+        body = "Shut the east gate!"
+        for quoted in (f"“{body}”", f"‘{body}’"):
+            for chunks, index in (([f"{lead} {quoted} {HEARD}"], 0), ([lead, f"{quoted} {HEARD}"], 1)):
+                with contextlib.ExitStack() as stack:
+                    if missing:
+                        stack.enter_context(parser_load_failure())
+                        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                    analysis = list(worker.iter_chunk_quote_analyses(chunks, auto_quote_roles=True))[index]
+                src = chunks[index]
+                voiced = (([{"type": "NARRATOR", "text": lead}] if index == 0 else [])
+                          + [{"type": "SPOKEN", "text": body}, {"type": "NARRATOR", "text": HEARD}])
+                labels = {label for label, segments in (("speech", voiced), ("narration", [{"type": "NARRATOR", "text": src}]))
+                          if worker.validate_segment_for_params(src, segments, params, analysis)["passed"]}
+                yield (quoted[0], index), labels, [a["reason"] for a in analysis.get("auto_quote_abstentions", [])]
+
+    def test_round_31_leads_leave_both_labels_open(self):
+        # Every one forced speech in round 30 (#2625 round 31 F1, F2, F3 and the
+        # stranded preposition), in both quote styles, across a seam, and with
+        # no parser.
+        for report in ("As Mara figures just then, the brass radio was turned off.",
+                       "As the clerk posits just then, the brass radio was turned off.",
+                       "The brass radio (the clerk figures) was turned off just then.",
+                       "The brass radio (Inez bet) was turned off just then.",
+                       "As far as the clerk figures just then, the brass radio was turned off.",
+                       "As per the report just then, the brass radio was turned off.",
+                       "As per Inez, the brass radio was turned off just then.",
+                       "As in the report, the brass radio was turned off just then.",
+                       "As Tom as well as Harrow believed just then, the brass radio was turned off.",
+                       "As Tom as well believed just then, the brass radio was turned off.",
+                       "As the clerk hinted at just then, the brass radio was turned off.",
+                       # A fronted comment clause with no lead reached only a word list.
+                       "Mara figures just then, the brass radio was turned off.",
+                       "So the clerk wagers just then, the brass radio was turned off."):
+            for missing in (False, True):
+                for where, labels, reasons in self.get_labels(f"{RADIO}{report} {CARD}", missing=missing):
+                    with self.subTest(report=report, where=where, missing=missing):
+                        self.assertEqual({"speech", "narration"}, labels)
+                        self.assertEqual(["parser_unavailable" if missing else "no_rules_verb"], reasons)
+        # A verbless parenthetical or fronted adverbial now costs its decision too; Pass 2 decides.
+        # So does a fronted clause whose verb is off the list ("nodded", "stood up"): telling it
+        # from "Mara figures just then" would take a word list or a part of speech, and the
+        # owner's rule allows neither. Each was a correct speech decision in round 30.
+        for report in ("The brass radio (the old one) was turned off just then.",
+                       "Yesterday, the brass radio was turned off.",
+                       "Meanwhile, the brass radio was turned off.",
+                       "The clerk nodded just then, the brass radio was turned off.",
+                       "The clerk stood up, the brass radio was turned off.",
+                       "The clerk arrived just then, the brass radio was turned off."):
+            for where, labels, reasons in self.get_labels(f"{RADIO}{report} {CARD}"):
+                with self.subTest(verbless=report, where=where):
+                    self.assertEqual(({"speech", "narration"}, ["no_rules_verb"]), (labels, reasons))
+        # Saved grammars never ask the gate, so their archived answer stands.
+        source = f"{RADIO}Mara figures just then, the brass radio was turned off. {CARD} {QUOTE} {HEARD}"
+        saved = list(worker.iter_chunk_quote_analyses([source], auto_quote_roles=worker.REPORT_SUBJECT_AUTO_QUOTE_ROLES))[0]
+        self.assertNotIn("auto_quote_abstentions", saved)
+        self.assertNotIn(None, [role for _, _, role in saved.get("auto_quote_spans", [])])
+        # A listed verb the word list misses: the fresh policy's gate agrees on
+        # "surmised" and leaves the host unasserted; saved grammars still force speech.
+        lead = f"{RADIO}The clerk surmised just then, the brass radio was turned off. {CARD}"
+        for where, labels, reasons in self.get_labels(lead):
+            with self.subTest(fronted=where):
+                self.assertEqual(({"speech", "narration"}, []), (labels, reasons))
+        source = f"{lead} {QUOTE} {HEARD}"
+        saved = list(worker.iter_chunk_quote_analyses([source], auto_quote_roles=worker.REPORT_SUBJECT_AUTO_QUOTE_ROLES))[0]
+        self.assertNotIn(None, [role for _, _, role in saved.get("auto_quote_spans", [])])
+
+    def test_a_qualifier_never_forces_speech_in_the_emission_frame(self):
+        # #2625 round 32. Where the device's own emission follows, a qualifier
+        # read as True would mark it unasserted and force speech. A temporal
+        # ("as the sun appeared") or manner ("as if in reply") reading asserts
+        # it, and neither the rules nor the parse can tell, so the fresh policy
+        # abstains on every path: bracketed, dashed or comma aside, fronted
+        # span, and lead word, with or without the parser.
+        frame = "EMISSION_FRAME_QUALIFIER"
+        self.assertEqual("emission_frame_qualifier", getattr(pq, frame))
+        for lead, missing_reason in (
+                ("The brass radio (as the crowd protested) played a warning.", "parser_unavailable"),
+                ("The brass radio (as the men swore) played a warning.", "parser_unavailable"),
+                ("The brass radio (as the crowd complained) played a warning just then.", "parser_unavailable"),
+                ("The brass radio [as the sun appeared] played a warning.", "parser_unavailable"),
+                ("The old loudspeaker — as the dockers protested — announced a delay.", "parser_unavailable"),
+                ("As the sun appeared, the brass radio played a warning.", "parser_unavailable"),
+                ("As a ship appeared, the brass radio was still playing.", "parser_unavailable"),
+                ("As the men argued, the brass radio played a warning.", "parser_unavailable"),
+                ("As the guards reported to the desk, the brass radio played a warning.", "parser_unavailable"),
+                # Comment clauses: speech was right here, and is the cost of the rule.
+                ("As the clerk claimed just then, the brass radio played a warning.", "parser_unavailable"),
+                ("The brass radio (as the clerk explained) played a warning.", "parser_unavailable"),
+                # Lead words decide without a parse, so the frame itself abstains.
+                ("As if in answer to what the clerk claimed, the brass radio played a warning.", frame),
+                ("As though the clerk had claimed it, the brass radio played a warning.", frame),
+                ("The brass radio (as if in reply) played a warning.", frame),
+                ("The brass radio (according to the clerk) played a warning.", frame),
+                # A comma aside hid the emission itself, in every round so far.
+                ("The brass radio, as the sun rose, played a warning.", frame),
+                ("The brass radio, old and dented, played a warning.", frame),
+                ("The old loudspeaker, without warning, announced a delay.", frame)):
+            for missing in (False, True):
+                expected = pq.EMISSION_FRAME_QUALIFIER if not missing or missing_reason == frame else missing_reason
+                for where, labels, reasons in self.get_labels(f"{lead} {CARD}", missing=missing):
+                    with self.subTest(lead=lead, where=where, missing=missing):
+                        self.assertEqual(({"speech", "narration"}, [expected]), (labels, reasons))
+        # Saved grammars keep forcing speech on the leads they always forced, so archives replay.
+        for lead in ("As the sun appeared, the brass radio played a warning.",
+                     "The brass radio (as if in reply) played a warning.",
+                     "The brass radio, old and dented, played a warning."):
+            source = f"{lead} {CARD} {QUOTE} {HEARD}"
+            narrated = [{"type": "NARRATOR", "text": source}]
+            for policy in (pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES, pq.MATRIX_REPORT_AUTO_QUOTE_ROLES,
+                           pq.TIMED_QUALIFIER_AUTO_QUOTE_ROLES):
+                saved = list(worker.iter_chunk_quote_analyses([source], auto_quote_roles=policy))[0]
+                params = LLMGenParams(segmentation="auto", auto_quote_roles=policy)
+                with self.subTest(saved=lead, policy=policy):
+                    self.assertNotIn("auto_quote_abstentions", saved)
+                    self.assertFalse(worker.validate_segment_for_params(source, narrated, params, saved)["passed"])
+        # Paired controls: nothing marks these emissions unasserted, so nothing is recorded.
+        for lead, reasons_expected in (("As the sun rose, the brass radio played a warning.", []),
+                                       ("When the sun appeared, the brass radio played a warning.", []),
+                                       ("As if on cue, the brass radio played a warning.", []),
+                                       ("The brass radio played a warning, as the sun rose.", []),
+                                       ("The brass radio (as the sun rose) played a warning.", ["no_rules_verb"])):
+            for where, labels, reasons in self.get_labels(f"{lead} {CARD}"):
+                with self.subTest(control=lead, where=where):
+                    self.assertEqual(({"speech", "narration"}, reasons_expected), (labels, reasons))
+        # In the silence frame a True reading only widens, so it is still decided there,
+        # fronted or bracketed, and nothing is recorded.
+        for report in ("As the crowd protested", "As the man swore"):
+            self.assertIs(True, get_gate_verdict(report.lower()))
+            for where, labels, reasons in self.get_labels(f"{RADIO}{report} just then, the brass radio was turned off. {CARD}"):
+                with self.subTest(off=report, where=where):
+                    self.assertEqual(({"speech", "narration"}, []), (labels, reasons))
+        for lead in (f"{RADIO}The brass radio (as the clerk claimed) was turned off. {CARD}",
+                     f"{RADIO}The brass radio was turned (as the crowd protested) off. {CARD}"):
+            for where, labels, reasons in self.get_labels(lead):
+                with self.subTest(bracketed_off=lead, where=where):
+                    self.assertEqual(({"speech", "narration"}, []), (labels, reasons))
+        # Silence with no qualifier still clears the earlier emission: speech stays decided.
+        for where, labels, reasons in self.get_labels(f"{RADIO}When the sun rose, the brass radio was turned off. {CARD}"):
+            with self.subTest(cleared=where):
+                self.assertEqual(({"speech"}, []), (labels, reasons))
+
+    def test_a_condition_or_hedge_never_forces_speech_in_the_emission_frame(self):
+        # #2625 round 33. The attached-condition test matched the "if" of "as if"
+        # and "even if", a "whether ... or" adjunct and a trailing hedge, dropped
+        # the emission and forced speech. The comma rule saw one comma segment
+        # only. Every such path now abstains in the fresh policy, parser or not:
+        # none of these words denies the emission.
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        leads = (
+            # M1: no comma after the lead word.
+            "As if on cue the brass radio played a warning.",
+            "Almost as if on cue the brass radio played a warning.",
+            "Just then, as if on cue the brass radio played a warning.",
+            "As if on cue the loudspeaker announced a warning.",
+            "The brass radio played a warning as if on cue.",
+            "The brass radio played a warning as if nobody were listening.",
+            "The brass radio played a warning even if nobody listened.",
+            "Even if nobody listened the brass radio played a warning.",
+            "Whether by chance or design the brass radio played a warning.",
+            "The brass radio was still playing as if nothing had happened.",
+            # L1: a trailing hedge, with or without its comma.
+            "The brass radio played a warning, if the log is right.",
+            "The brass radio played a warning if the log is right.",
+            "The brass radio played a warning, unless the log lies.",
+            "The brass radio played a warning, only if the ledger is right.",
+            # A real condition or inversion shares the words. Speech was right here,
+            # and is the cost of the rule.
+            "If the brass radio played a warning, nobody noticed.",
+            "Had the brass radio played a warning, nobody would have noticed.",
+            "The brass radio played a warning only if the gate was open.",
+            # L2: any comma material between the device and its verb.
+            "The brass radio, old, dented and rusty, played a warning.",
+            "The brass radio, as the clerk said, as if in reply, played a warning.",
+            "The brass radio, as the sun appeared, and as the men argued, played a warning.",
+            "The old loudspeaker, rusty, dented, half broken, announced a delay.",
+            # The same rule reaches a device that is not the subject: a lost decision.
+            "Beside the radio, the clerk, tired, played a game.",
+            # Nit N2: the comma rule reads the whole narration, not its opening.
+            "The clerk walked slowly along the quiet corridor past the doors. The brass radio, as if in reply, "
+            "played a warning.")
+        for lead in leads:
+            for missing in (False, True):
+                for where, labels, reasons in self.get_labels(f"{lead} {CARD}", missing=missing):
+                    with self.subTest(lead=lead, where=where, missing=missing):
+                        self.assertEqual(({"speech", "narration"}, [frame]), (labels, reasons))
+        # A qualifier's own date ("as the clerk said yesterday") made the emission
+        # past, and today's confirmation then dropped it. The gate reads the segment
+        # that carries the date; a verb path needs the parser.
+        for lead, missing_reason in (
+                ("The brass radio played a warning, as the clerk said yesterday.", "parser_unavailable"),
+                ("The brass radio played a warning, the clerk claimed yesterday.", "parser_unavailable"),
+                ("The brass radio played a warning, according to yesterday's log.", frame),
+                ("The brass radio played a warning according to yesterday's log.", frame),
+                ("The brass radio played a warning, or so the log said last night.", frame),
+                ("As if it were yesterday, the brass radio played a warning.", frame),
+                # A dated adverbial the rules name no verb for: a lost decision.
+                ("Yesterday morning, the brass radio played a warning.", "parser_unavailable")):
+            for missing in (False, True):
+                expected = missing_reason if missing else frame
+                if lead.startswith("Yesterday morning") and not missing:
+                    expected = "no_rules_verb"
+                for where, labels, reasons in self.get_labels(f"{lead} {CARD}", missing=missing):
+                    with self.subTest(dated=lead, where=where, missing=missing):
+                        self.assertEqual(({"speech", "narration"}, [expected]), (labels, reasons))
+        # The emission's own date still makes it past, so speech stays decided.
+        for lead in ("Yesterday, the brass radio played a warning.",
+                     "The brass radio played a warning yesterday.",
+                     "When the sun rose yesterday, the brass radio played a warning.",
+                     "The brass radio played a warning last night, as the clerk said.",
+                     "The brass radio played a warning before the clerk arrived yesterday."):
+            for missing in (False, True):
+                for where, labels, reasons in self.get_labels(f"{lead} {CARD}", missing=missing):
+                    with self.subTest(own_date=lead, where=where, missing=missing):
+                        self.assertEqual(({"speech"}, []), (labels, reasons))
+        # Nit N1: the bracketed qualifier inside the emission is the second aside.
+        for lead in ("The brass radio (as the clerk claimed) was muted, the old radio (as the crowd protested) "
+                     "played a warning.",
+                     "The old radio (as the crowd protested) played a warning, the brass radio (as the clerk "
+                     "claimed) was muted."):
+            for where, labels, reasons in self.get_labels(f"{lead} {CARD}"):
+                with self.subTest(two_asides=lead, where=where):
+                    self.assertEqual(({"speech", "narration"}, [frame]), (labels, reasons))
+        # Paired controls. A comma twin asserts the emission and records nothing; a
+        # negated emission is denied, not qualified, so speech stays decided.
+        for lead, expected in (("As if on cue, the brass radio played a warning.", ({"speech", "narration"}, [])),
+                               ("The brass radio played a warning, even if nobody listened.",
+                                ({"speech", "narration"}, [])),
+                               ("Whether by chance or design, the brass radio played a warning.",
+                                ({"speech", "narration"}, [])),
+                               ("The brass radio played a warning as though on cue.", ({"speech", "narration"}, [])),
+                               ("The brass radio played a warning, as the sun rose.", ({"speech", "narration"}, [])),
+                               ("No radio played a warning.", ({"speech"}, [])),
+                               ("Neither the clerk nor the radio played a warning.", ({"speech"}, [])),
+                               ("Beside the radio, the clerk waited.", ({"speech"}, []))):
+            for missing in (False, True):
+                for where, labels, reasons in self.get_labels(f"{lead} {CARD}", missing=missing):
+                    with self.subTest(control=lead, where=where, missing=missing):
+                        self.assertEqual(expected, (labels, reasons))
+        # Saved grammars keep forcing speech on the leads they always forced, so archives replay.
+        for lead in ("As if on cue the brass radio played a warning.",
+                     "The brass radio played a warning, if the log is right.",
+                     "If the brass radio played a warning, nobody noticed.",
+                     "The brass radio, old, dented and rusty, played a warning.",
+                     "The brass radio played a warning, according to yesterday's log."):
+            source = f"{lead} {CARD} {QUOTE} {HEARD}"
+            narrated = [{"type": "NARRATOR", "text": source}]
+            for policy in (pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES, pq.MATRIX_REPORT_AUTO_QUOTE_ROLES,
+                           pq.TIMED_QUALIFIER_AUTO_QUOTE_ROLES):
+                saved = list(worker.iter_chunk_quote_analyses([source], auto_quote_roles=policy))[0]
+                params = LLMGenParams(segmentation="auto", auto_quote_roles=policy)
+                with self.subTest(saved=lead, policy=policy):
+                    self.assertNotIn("auto_quote_abstentions", saved)
+                    self.assertFalse(worker.validate_segment_for_params(source, narrated, params, saved)["passed"])
+
+    def test_dash_asides_abbreviations_and_past_day_tails_never_force_speech(self):
+        # #2625 round 34: close the remaining emission-frame paths in the fresh
+        # policy: ASCII "--" and spaced en-dash asides (L1), abbreviations inside
+        # asides and clauses via qwen_align.split_sentences (L2), and every
+        # _AUTO_PAST_DAY phrase in qualifier tails (L3), plus nits N1-N3.
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        # L1 + L2 + L3 rows that abstain with emission_frame_qualifier or no_rules_verb.
+        for lead, expected_with_parser, expected_missing in (
+                # L1: -- and spaced en-dash asides between device and verb.
+                ("The brass radio--as if in reply--played a warning.", frame, frame),
+                ("The brass radio -- as if in reply -- played a warning.", frame, frame),
+                ("The brass radio – as if in reply – played a warning.", frame, frame),
+                ("The brass radio--as the clerk said--played a warning.", frame, "parser_unavailable"),
+                ("The loudspeaker--as if on cue--announced a warning.", frame, frame),
+                ("The brass radio--old and dented--played a warning.", "no_rules_verb", "parser_unavailable"),
+                ("The brass radio – old and dented – played a warning.", "no_rules_verb", "parser_unavailable"),
+                ("The brass radio --old and dented-- played a warning.", "no_rules_verb", "parser_unavailable"),
+                ("The brass radio--well-known and old--played a warning.", "no_rules_verb", "parser_unavailable"),
+                ("The brass radio – in 1914–1918 – played a warning.", "no_rules_verb", "parser_unavailable"),
+                ("The old loudspeaker – as the clerk said – announced a delay.", frame, "parser_unavailable"),
+                # Audit catch: abbreviations inside em-, double-hyphen and en-dash asides.
+                ("The brass radio — as Mrs. Hale had said — played a warning.", frame, "parser_unavailable"),
+                ("The brass radio--as Mrs. Hale had said--played a warning.", frame, "parser_unavailable"),
+                ("The brass radio – as Dr. Hale claimed – played a warning.", frame, "parser_unavailable"),
+                # L2: abbreviations inside comma asides and comma relatives.
+                ("The brass radio, as Mrs. Hale had said, played a warning.", frame, frame),
+                ("The brass radio, as Mr. Brown said, played a warning.", frame, frame),
+                ("The loudspeaker, as Dr. Hale claimed, announced a warning.", frame, frame),
+                ("The brass radio, old and dented, as Dr. Hale said, played a warning.", frame, frame),
+                ("The brass radio, which Mr. Brown owned, played a warning.", frame, frame),
+                ("The brass radio, as Ms. Vance claimed, played a warning.", frame, frame),
+                ("The brass radio, as Prof. Hale said, played a warning.", frame, frame),
+                ("The brass radio, near St. Jude, played a warning.", frame, frame),
+                ("The brass radio, as J. Hale had said, played a warning.", frame, frame),
+                ("The brass radio, as Mr. Hale Jr. claimed, played a warning.", frame, frame),
+                ("The brass radio, at 5 p.m., played a warning.", frame, frame),
+                # L2: clause boundary splitter keeps abbreviations whole in fronted/trailing clauses.
+                ("As Mrs. Hale had said, the brass radio played a warning.", frame, "parser_unavailable"),
+                ("The brass radio played a warning, as Mrs. Hale had said yesterday.", frame, "parser_unavailable"),
+                ("The brass radio played a warning, as Mrs. Hale had said the day before.",
+                 frame, "parser_unavailable"),
+                # L3: every _AUTO_PAST_DAY phrase is allowed in fresh qualifier tails (Rule 15).
+                ("The brass radio played a warning, as the clerk had said the day before.",
+                 frame, "parser_unavailable"),
+                ("The brass radio played a warning as the clerk had said the day before.",
+                 frame, "parser_unavailable"),
+                ("The brass radio played a warning, as the clerk said the previous day.",
+                 frame, "parser_unavailable"),
+                ("The brass radio played a warning, as the clerk said the prior evening.",
+                 frame, "parser_unavailable"),
+                ("The brass radio played a warning, as the clerk said the prior week.",
+                 frame, "parser_unavailable"),
+                ("The brass radio played a warning, as the clerk claimed the prior day.",
+                 frame, "parser_unavailable"),
+                ("The brass radio played a warning, as the clerk said the prior night.",
+                 frame, "parser_unavailable"),
+                ("As the porter had claimed the prior morning, the loudspeaker announced a delay.",
+                 frame, "parser_unavailable"),
+                ("As the clerk had said the day before, the brass radio played a warning.",
+                 frame, "parser_unavailable"),
+                ("As the clerk said the previous day, the brass radio played a warning.",
+                 frame, "parser_unavailable"),
+                ("The brass radio played a warning, the clerk had said the day before.",
+                 frame, "parser_unavailable"),
+                ("The loudspeaker announced a warning, as the porter had said the day before.",
+                 frame, "parser_unavailable"),
+                ("The brass radio--as the clerk had said the day before--played a warning.",
+                 frame, "parser_unavailable"),
+                # Nit N1 (kills lead_opener_only): no-comma trailing "as <report> <date>".
+                ("The brass radio played a warning as the clerk said yesterday.", frame, "parser_unavailable"),
+                ("The brass radio played a warning as the clerk had claimed last night.", frame, "parser_unavailable"),
+                # Nit N2 (kills cond_negative_first): condition abstains before negative-device check.
+                ("Neither the clerk nor the radio played a warning, if the log is right.", frame, frame),
+                ("Not a single radio played a warning, unless the log lies.", frame, frame),
+                # Nit N3 (kills src_to_dating): blanked comma-relative in dating differs from original source.
+                ("Yesterday, which the clerk claimed, the brass radio played a warning.",
+                 "no_parse_verb", "parser_unavailable")):
+            for missing in (False, True):
+                expected = expected_missing if missing else expected_with_parser
+                for where, labels, reasons in self.get_labels(f"{lead} {CARD}", missing=missing):
+                    with self.subTest(lead=lead, where=where, missing=missing):
+                        self.assertEqual(({"speech", "narration"}, [expected]), (labels, reasons))
+        # Rule 15 check: every _AUTO_PAST_DAY spelling qualifies in the fresh tail.
+        for phrase in ("yesterday", "last night", "last evening", "last week", "the day before",
+                       "the previous day", "the previous night", "the previous evening",
+                       "the previous morning", "the previous week",
+                       "the prior day", "the prior night", "the prior evening",
+                       "the prior morning", "the prior week"):
+            clause = f"as the clerk had said {phrase}"
+            with self.subTest(past_day=phrase):
+                self.assertIsNotNone(pq._AUTO_PAST_DAY.fullmatch(phrase))
+                self.assertIs(True, get_gate_verdict(clause))
+        # Negative controls that must still decide speech (no spurious aside or split).
+        for lead in (
+                f"{RADIO}The brass radio was muted in the well-known and well-worn hall today.",
+                f"{RADIO}The brass radio was muted from 1914–1918 to 1920–1925.",
+                f"{RADIO}The brass radio, which Mr. Brown owned, was muted today.",
+                f"{RADIO}Although Mrs. Hale doubted it, the brass radio was muted today.",
+                "The clerk stopped--he waited a moment--before the attendants came.",
+                "The clerk walked past the radio, as Mrs. Hale said. The attendant, tired, waited.",
+                "The clerk said no. The attendant waited.",
+                "The clerk stood near the radio, no. The attendant, tired, played a game.",
+                "The day before, the brass radio played a warning.",
+                "The previous day, the brass radio played a warning.",
+                "The prior evening, the brass radio played a warning.",
+                "The brass radio played a warning the day before.",
+                "The brass radio played a warning the previous day, as the clerk said.",
+                "No radio played a warning, if the log is right."):
+            for missing in (False, True):
+                for where, labels, reasons in self.get_labels(f"{lead} {CARD}", missing=missing):
+                    with self.subTest(decided=lead, where=where, missing=missing):
+                        self.assertEqual(({"speech"}, []), (labels, reasons))
+        # Overt object before a past-day phrase still rejects the qualifier reading with the parser.
+        for where, labels, reasons in self.get_labels(
+                f"The brass radio played a warning, as the clerk said the code the day before. {CARD}"):
+            with self.subTest(overt_object=where):
+                self.assertEqual(({"speech"}, []), (labels, reasons))
+        # Standalone negative controls outside any device frame: real "--" breaks and dotted titles.
+        params = LLMGenParams(segmentation="auto", auto_quote_roles=True)
+        for src, voiced in (
+                ("Mr. Hale said, “Shut the east gate!”",
+                 [{"type": "NARRATOR", "text": "Mr. Hale said,"}, {"type": "SPOKEN", "text": "Shut the east gate!"}]),
+                ("Mrs. Hale replied, “Shut the east gate!”",
+                 [{"type": "NARRATOR", "text": "Mrs. Hale replied,"},
+                  {"type": "SPOKEN", "text": "Shut the east gate!"}]),
+                ("“Wait--don’t go!” Mara shouted.",
+                 [{"type": "SPOKEN", "text": "Wait--don’t go!"}, {"type": "NARRATOR", "text": "Mara shouted."}]),
+                ("“Wait--” Mara said, “--don’t go!”",
+                 [{"type": "SPOKEN", "text": "Wait--"}, {"type": "NARRATOR", "text": "Mara said,"},
+                  {"type": "SPOKEN", "text": "--don’t go!"}]),
+                ("“Wait – don’t go!” Mara shouted.",
+                 [{"type": "SPOKEN", "text": "Wait – don’t go!"}, {"type": "NARRATOR", "text": "Mara shouted."}])):
+            for missing in (False, True):
+                with self.subTest(standalone=src, missing=missing), contextlib.ExitStack() as stack:
+                    if missing:
+                        stack.enter_context(parser_load_failure())
+                        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                    analysis = list(worker.iter_chunk_quote_analyses([src], auto_quote_roles=True))[0]
+                    self.assertEqual([], analysis.get("auto_quote_abstentions", []))
+                    self.assertTrue(worker.validate_segment_for_params(src, voiced, params, analysis)["passed"])
+                    self.assertFalse(worker.validate_segment_for_params(
+                        src, [{"type": "NARRATOR", "text": src}], params, analysis)["passed"])
+        # Saved grammars keep forcing speech on the new round-34 leads, so archives replay byte-identically.
+        for lead in ("The brass radio--as if in reply--played a warning.",
+                     "The brass radio--old and dented--played a warning.",
+                     "The brass radio – old and dented – played a warning.",
+                     "The brass radio, as Mrs. Hale had said, played a warning.",
+                     "The brass radio played a warning, as the clerk had said the day before.",
+                     "As the clerk had said the day before, the brass radio played a warning.",
+                     "The brass radio played a warning, as the clerk said the previous day.",
+                     "The brass radio played a warning, as the clerk said the prior evening."):
+            source = f"{lead} {CARD} {QUOTE} {HEARD}"
+            narrated = [{"type": "NARRATOR", "text": source}]
+            for policy in (pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES, pq.MATRIX_REPORT_AUTO_QUOTE_ROLES,
+                           pq.TIMED_QUALIFIER_AUTO_QUOTE_ROLES):
+                saved = list(worker.iter_chunk_quote_analyses([source], auto_quote_roles=policy))[0]
+                saved_params = LLMGenParams(segmentation="auto", auto_quote_roles=policy)
+                with self.subTest(saved=lead, policy=policy):
+                    self.assertNotIn("auto_quote_abstentions", saved)
+                    self.assertFalse(worker.validate_segment_for_params(source, narrated, saved_params, saved)["passed"])
+        # Saved grammars keep their old tail and unmasked-dot rules on clauses where they used to decide False.
+        for policy in (pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES, pq.MATRIX_REPORT_AUTO_QUOTE_ROLES,
+                       pq.TIMED_QUALIFIER_AUTO_QUOTE_ROLES):
+            with self.subTest(saved_tail=policy):
+                self.assertIs(False, pq._is_auto_predicate_qualifier(
+                    "as the clerk had said the day before", qualifier_policy=policy))
+                self.assertIs(False, pq._is_auto_predicate_qualifier(
+                    "as the clerk said the prior evening", qualifier_policy=policy))
+            source = f"{RADIO}The brass radio, which Mr. Brown owned, was muted today. {CARD} {QUOTE} {HEARD}"
+            saved = list(worker.iter_chunk_quote_analyses([source], auto_quote_roles=policy))[0]
+            saved_params = LLMGenParams(segmentation="auto", auto_quote_roles=policy)
+            with self.subTest(saved_dot=policy):
+                self.assertTrue(worker.validate_segment_for_params(
+                    source, [{"type": "NARRATOR", "text": source}], saved_params, saved)["passed"])
+
+    def assert_leads(self, rows, expected_labels, missing_labels=None):
+        """Each row is (lead, reasons with the parser, reasons without it), checked in every variant."""
+        for lead, with_parser, missing_reasons in rows:
+            for missing in (False, True):
+                expected = missing_reasons if missing else with_parser
+                label_set = (missing_labels or expected_labels) if missing else expected_labels
+                for where, labels, reasons in self.get_labels(f"{lead} {CARD}", missing=missing):
+                    with self.subTest(lead=lead, where=where, missing=missing):
+                        self.assertEqual((label_set, expected), (labels, reasons))
+
+    def test_a_date_never_crosses_a_sentence_end_after_an_abbreviation(self):
+        # #2625 round 35 M1: the TTS splitter keeps "5 p.m. Somewhere" together,
+        # so masking every period it keeps merged two sentences and the first
+        # one's date made the radio's emission past. Pass 2 decides these, and
+        # no reason is recorded: the date is in another sentence (N3).
+        both = {"speech", "narration"}
+        rows = [(lead, [], []) for lead in (
+            "The ferry, yesterday, left at 5 p.m. Somewhere a radio played a warning.",
+            "Yesterday, the ferry left at 5 p.m. Somewhere a radio played a warning.",
+            "Last night, we packed rope, lamps, etc. Somewhere a radio played a warning.",
+            "The day before, Hale had visited Brown Inc. Somewhere a radio played a warning.",
+            "Somewhere a radio played a warning at 5 p.m. Mara, yesterday, had warned us.",
+            "Somewhere a radio played a warning at 5 p.m. Mara had warned us yesterday.",
+            "The clerk said yesterday that the ferry left at 5 p.m. Somewhere a radio played a warning.",
+            "Yesterday he said no. Somewhere a radio played a warning.",
+            # Fresh members: other abbreviations that can end a sentence.
+            "Yesterday, the clerk wrote to Brown and Co. Somewhere a radio played a warning.",
+            "Yesterday the order went to Smith Ltd. Upstairs a radio played a warning.",
+            "The clerk came yesterday at 9 a.m. Faintly a radio played a warning.",
+            "The day before, the clerk visited Hale Jr. Somewhere a radio played a warning.",
+            "Last night, the clerk walked down Main St. Somewhere a radio played a warning.",
+            "Yesterday the clerk moved to the U.S. Somewhere a radio played a warning.",
+            "Last week the clerk chose plan B. Somewhere a radio played a warning.",
+            "Somewhere a radio played a warning at 5 p.m. Yesterday Mara had warned us.",
+            # A comma relative cannot close in the next sentence.
+            "Yesterday we thanked Hale, who left at 5 p.m. Somewhere a radio played a warning, and the hall fell silent.",
+            "Yesterday we thanked Hale, who lives on Main St. Somewhere a radio played a warning, and the hall fell silent.",
+            "Yesterday we thanked Hale, who lives on Main St. Somewhere the loudspeaker announced a delay, and all was still.",
+            # N3: this used to abstain as no_rules_verb on the other sentence's date.
+            "We had arrived yesterday at 6 p.m. Down the hall a radio played a warning.",
+            # A period followed at once by a letter is not an abbreviation.
+            "The ferry left yesterday.Somewhere a radio played a warning.",
+            # The same rows without an abbreviation period.
+            "The ferry, yesterday, left at 5 pm. Somewhere a radio played a warning.",
+            "Last night, we packed rope, lamps, and so on. Somewhere a radio played a warning.",
+            "Somewhere a radio played a warning at 5 pm. Mara had warned us yesterday.",
+            "Yesterday he said nothing. Somewhere a radio played a warning.",
+            "Last night, the clerk walked down Main Street. Somewhere a radio played a warning.",
+            "We had arrived yesterday at 6 pm. Down the hall a radio played a warning.")]
+        self.assert_leads(rows, both)
+        # The emission's own sentence still carries its date, so these decide speech.
+        self.assert_leads([(lead, [], []) for lead in (
+            "We left at 5 p.m. Yesterday the brass radio played a warning.",
+            "The brass radio played a warning at 5 p.m. yesterday.",
+            "The day before, Mr. Hale's brass radio played a warning.",
+            "We packed rope, lamps, etc. The day before, the brass radio played a warning.",
+            "Although it rang at 5 p.m. Yesterday, the brass radio played a warning.",
+            f"{RADIO}The brass radio, which Mr. Brown said was broken, was muted today.",
+            # A relative names no device after its abbreviation, so it stays one aside.
+            f"{RADIO}The brass radio, which Capt. Hale owned, was muted today.",
+            f"{RADIO}The brass radio, which St. John owned, was muted today.",
+            f"{RADIO}The brass radio, which J. Hale owned, was muted today.",
+            f"{RADIO}The brass radio, which Prof. Hale owned, was muted today, and the loudspeaker was silent.",
+            f"{RADIO}The brass radio, which Dr. Hale doubted, was muted today.",
+            f"{RADIO}The brass radio, which Mr. Brown muted yesterday, was silent today.",
+            # A title inside a fronted adjunct relative keeps the relative whole, like its no-dot twin.
+            f"{RADIO}During the hearing which Mr. Brown said the radio announced, no radio was audible today.",
+            f"{RADIO}During the hearing which Mr Brown said the radio announced, no radio was audible today.")],
+            {"speech"})
+        # The condition before such a relative keeps its title: "If Mr. Hale" is one lead, as "If Mr Hale" is.
+        self.assert_leads([(lead, [], []) for lead in (
+            f"{RADIO}If Mr. Hale is right, during the hearing which the radio announced, the brass radio was muted today.",
+            f"{RADIO}If Mr Hale is right, during the hearing which the radio announced, the brass radio was muted today.",
+            f"{RADIO}Unless Mr. Hale lied, during the hearing which the radio announced, the brass radio was muted today.",
+            # A title and a lowercase word keep the trailing clause whole; its date stays in the clause.
+            "The brass radio played a warning, as Mr. and Mrs. Hale had said yesterday.")],
+            {"speech", "narration"})
+        # Round 34's recoveries stay: a title, an initial or a lowercase word
+        # after the period keeps one sentence ("Mr. Somers" is not a starter).
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        self.assert_leads([
+            ("As Mr. Somers had said yesterday, the brass radio played a warning.", [frame], ["parser_unavailable"]),
+            ("The brass radio played a warning, as Mr. Somers had said yesterday.", [frame], ["parser_unavailable"]),
+            ("As St. John had said yesterday, the brass radio played a warning.", [frame], ["parser_unavailable"]),
+            ("As J. Hale had said the day before, the brass radio played a warning.", [frame], ["parser_unavailable"]),
+            ("As Hale Jr. had said yesterday, the brass radio played a warning.", [frame], ["parser_unavailable"]),
+            ("The brass radio played a warning, as the U.S. clerk had said yesterday.", [frame], ["parser_unavailable"]),
+            ("The brass radio, as St. John said, played a warning.", [frame], [frame]),
+            ("The brass radio, as the U.S. clerk said, played a warning.", [frame], [frame]),
+            ("The brass radio, as Mr. and Mrs. Hale said, played a warning.", [frame], [frame]),
+            ("The brass radio – as St. John said – played a warning.", [frame], ["parser_unavailable"]),
+            ("The brass radio–as J. Hale had said–played a warning.", [frame], ["parser_unavailable"])], both)
+        # The mask itself: only a period that cannot end a sentence is hidden from the clause splitter.
+        for text, kept in (("left at 5 p.m. Somewhere a radio", [13]),
+                           ("left at 5 p.m.” Somewhere a radio", [13]),
+                           ("moved to the U.S. Somewhere", [16]),
+                           ("visited Hale Jr. Somewhere", [15]),
+                           ("left yesterday.Somewhere", [14]),
+                           ("As Mr. Somers had said", []),
+                           ("as the U.S. clerk said", []),
+                           ("as Hale Jr. had said", []),
+                           ("the clerk of No. 3 said", []),
+                           ("at 5 p.m., the radio", [])):
+            with self.subTest(mask=text):
+                masked = pq._mask_auto_abbreviation_dots(text)
+                self.assertEqual(kept, [index for index, char in enumerate(masked) if char == "."])
+                self.assertEqual(len(text), len(masked))
+        # A span closed by its own delimiters cannot hold a sentence end.
+        self.assertEqual("near St\x00 Jude", pq._mask_auto_abbreviation_dots("near St. Jude", spans=True))
+        self.assertEqual("at 5 p\x00m\x00 Somewhere", pq._mask_auto_abbreviation_dots("at 5 p.m. Somewhere", spans=True))
+
+    def test_every_dash_spelling_closes_an_aside_in_the_emission_frame(self):
+        # #2625 round 35 L1: a run of two or more hyphens, and an en dash or
+        # horizontal bar with a letter or a space on each side, close an aside
+        # like an em dash does.
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        both = {"speech", "narration"}
+        self.assert_leads([
+            ("The brass radio–as if in reply–played a warning.", [frame], [frame]),
+            ("The brass radio---as if in reply---played a warning.", [frame], [frame]),
+            ("The brass radio----as if in reply----played a warning.", [frame], [frame]),
+            ("The brass radio--as if in reply---played a warning.", [frame], [frame]),
+            ("The brass radio―as if in reply―played a warning.", [frame], [frame]),
+            ("The brass radio ― as if in reply ― played a warning.", [frame], [frame]),
+            ("The brass radio–as if in reply – played a warning.", [frame], [frame]),
+            ("The loudspeaker–as the porter claimed–announced a warning.", [frame], ["parser_unavailable"]),
+            ("The brass radio---as Mrs. Hale had said the day before---played a warning.",
+             [frame], ["parser_unavailable"]),
+            ("The brass radio–old and dented–played a warning.", ["no_rules_verb"], ["parser_unavailable"]),
+            ("The brass radio―old and dented―played a warning.", ["no_rules_verb"], ["parser_unavailable"]),
+            ("The brass radio–in 1914–1918–played a warning.", ["no_rules_verb"], ["parser_unavailable"]),
+            # A closing spaced en dash may be followed by punctuation (N1).
+            ("The brass radio – as if on cue –, played a warning.", ["no_rules_verb"], ["parser_unavailable"]),
+            ("The brass radio–as if on cue–, played a warning.", ["no_rules_verb"], ["parser_unavailable"])], both)
+        # Each spelling gives the em dash's answer when the emission has its own date.
+        for dash in ("—", "--", "---", "–", "―"):
+            with self.subTest(own_date=dash):
+                self.assertEqual(
+                    list(self.get_labels(f"The day before, the brass radio—old and dented—played a warning. {CARD}")),
+                    list(self.get_labels(f"The day before, the brass radio{dash}old and dented{dash}played a warning. {CARD}")))
+        # A dash between digits and a hyphen inside a word are not dashes.
+        self.assert_leads([(lead, [], []) for lead in (
+            f"{RADIO}The brass radio was muted from 1914–1918 to 1920–1925.",
+            f"{RADIO}The brass radio was muted in the well-known and well-worn hall today.")], {"speech"})
+        self.assert_leads([("In 1914–1918 the brass radio played a warning.", [], [])], both)
+        # Real dialogue breaks outside a device frame keep their voicing.
+        params = LLMGenParams(segmentation="auto", auto_quote_roles=True)
+        for src, spoken in (("“Wait---don’t go!” Mara shouted.", "Wait---don’t go!"),
+                            ("“Wait–don’t go!” Mara shouted.", "Wait–don’t go!"),
+                            ("“Wait―don’t go!” Mara shouted.", "Wait―don’t go!")):
+            voiced = [{"type": "SPOKEN", "text": spoken}, {"type": "NARRATOR", "text": "Mara shouted."}]
+            with self.subTest(standalone=src):
+                analysis = list(worker.iter_chunk_quote_analyses([src], auto_quote_roles=True))[0]
+                self.assertEqual([], analysis.get("auto_quote_abstentions", []))
+                self.assertTrue(worker.validate_segment_for_params(src, voiced, params, analysis)["passed"])
+                self.assertFalse(worker.validate_segment_for_params(
+                    src, [{"type": "NARRATOR", "text": src}], params, analysis)["passed"])
+        # Saved grammars keep em dashes only, so archives replay byte-identically.
+        for lead in ("The brass radio–as if in reply–played a warning.",
+                     "The brass radio---as if in reply---played a warning.",
+                     "The brass radio―as if in reply―played a warning."):
+            source = f"{lead} {CARD} {QUOTE} {HEARD}"
+            for policy in (pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES, pq.MATRIX_REPORT_AUTO_QUOTE_ROLES,
+                           pq.TIMED_QUALIFIER_AUTO_QUOTE_ROLES):
+                saved = list(worker.iter_chunk_quote_analyses([source], auto_quote_roles=policy))[0]
+                saved_params = LLMGenParams(segmentation="auto", auto_quote_roles=policy)
+                with self.subTest(saved=lead, policy=policy):
+                    self.assertNotIn("auto_quote_abstentions", saved)
+                    self.assertFalse(worker.validate_segment_for_params(
+                        source, [{"type": "NARRATOR", "text": source}], saved_params, saved)["passed"])
+
+    def test_a_factive_comment_clause_with_a_past_date_still_forces_speech(self):
+        # #2625 round 35 N2, an open owner question: "noted" asserts its
+        # complement, so the clause's date dates the emission (since round 27).
+        # Pinned as today's behaviour until the owner decides.
+        self.assert_leads([
+            ("The brass radio played a warning, as the clerk had noted yesterday.", [], ["parser_unavailable"]),
+            ("The brass radio played a warning, as the clerk had noted the day before.", [], ["parser_unavailable"]),
+            ("As the clerk had noted the previous week, the brass radio played a warning.",
+             [], ["parser_unavailable"])], {"speech"}, {"speech", "narration"})
+
+
+class ParseGatePolicyTests(unittest.TestCase):
+    def test_the_requirements_pin_the_parser_the_policy_records(self):
+        requirements = (APP / "requirements.txt").read_text(encoding="utf-8")
+        spacy = re.search(r"^spacy==(\S+)$", requirements, re.M)[1]
+        model = re.search(r"^en_core_web_sm @ https://github\.com/explosion/spacy-models/releases/download/"
+                          r"en_core_web_sm-(\S+)/en_core_web_sm-\1-py3-none-any\.whl$", requirements, re.M)[1]
+        identity = f"spacy=={spacy};en_core_web_sm=={model}"
+        self.assertEqual(identity, quote_role_parser.get_parser_identity())
+        for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN, True):
+            with self.subTest(plan=plan):
+                self.assertEqual(identity, worker.get_saved_plan_fields(plan)["auto_quote_parser"])
+                self.assertIs(True, worker.get_auto_quote_policy(worker.get_source_cut_plan(
+                    worker.get_saved_plan_fields(plan))))
+
+    def test_older_markers_keep_their_fields_and_policies(self):
+        for plan, policy in ((worker.REPORT_SUBJECT_QUOTE_CUT_PLAN, pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES),
+                             (worker.REPORT_SUBJECT_NATIVE_QUOTE_PLAN, pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES),
+                             (worker.MATRIX_REPORT_QUOTE_CUT_PLAN, pq.MATRIX_REPORT_AUTO_QUOTE_ROLES),
+                             (worker.MATRIX_REPORT_NATIVE_QUOTE_PLAN, pq.MATRIX_REPORT_AUTO_QUOTE_ROLES)):
+            with self.subTest(plan=plan):
+                fields = worker.get_saved_plan_fields(plan)
+                self.assertEqual(1, len(fields))
+                self.assertEqual(plan, worker.get_source_cut_plan(fields))
+                self.assertEqual(policy, worker.get_auto_quote_policy(plan))
+        self.assertEqual("report_subject_quote_roles_bounded_splits", worker.REPORT_SUBJECT_QUOTE_CUT_PLAN)
+        self.assertEqual("report_subject_quote_roles_original_cuts", worker.REPORT_SUBJECT_NATIVE_QUOTE_PLAN)
+
+    def test_a_changed_parser_refuses_an_admitted_run_before_any_call(self):
+        def create(**kwargs):
+            raise AssertionError("no call may be dispatched")
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        receipt = {"spec": {"relocate_source_cuts": worker.AUTO_QUOTE_CUT_PLAN,
+                            "auto_quote_parser": "spacy==3.7.0;en_core_web_sm==3.7.1"}}
+        with self.assertRaisesRegex(RuntimeError, "quote-role parser changed after admission"):
+            worker.run_three_pass(client, "m", f"{RADIO}{CARD} {QUOTE}", LLMGenParams(segmentation="auto"),
+                                  6000, run_spec_receipt=receipt)
+
+    def test_a_changed_parser_starts_a_new_job_on_the_native_route(self):
+        # N3: on the native route (no run_spec_receipt), auto_quote_parser is part
+        # of the checkpoint fingerprint, consistent with every other native run
+        # setting: a parser upgrade starts a fresh job instead of reusing or refusing.
+        source = f"{UNPARSED}{CARD} {QUOTE} {HEARD}"
+        params = LLMGenParams(max_tokens=500, temperature=0.0, segmentation="auto")
+        old_parser = "spacy==3.7.0;en_core_web_sm==3.7.1"
+        narrated = [{"type": "NARRATOR", "text": source}]
+        calls = []
+
+        def make_client(fail_segment=False):
+            n = {"count": 0}
+
+            def create(**kwargs):
+                calls.append(kwargs)
+                n["count"] += 1
+                if fail_segment:
+                    return SimpleNamespace(choices=[SimpleNamespace(
+                        message=SimpleNamespace(content="not json"), finish_reason="stop")], usage=None)
+                payload = narrated if n["count"] == 1 else [{"n": 0, "instruct": "Plain."}]
+                return SimpleNamespace(choices=[SimpleNamespace(
+                    message=SimpleNamespace(content=json.dumps(payload)), finish_reason="stop")], usage=None)
+            return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output = os.path.join(tmp, "annotated_script.json")
+            with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                worker.run_three_pass(make_client(), "m", source, params, 6000, output_path=output)
+            ckpt = json.loads(Path(worker.three_pass_checkpoint_path(output)).read_text(encoding="utf-8"))
+            self.assertEqual("done", ckpt["stage"])
+            self.assertEqual(old_parser, ckpt["fingerprint"]["auto_quote_parser"])
+            fp_new = dict(ckpt["fingerprint"], auto_quote_parser=quote_role_parser.get_parser_identity())
+            self.assertNotEqual(ckpt["fingerprint"], fp_new)
+            self.assertIsNone(worker._load_three_pass_checkpoint(output, fp_new, chunk_count=1))
+            calls.clear()
+            # With the current parser identity, the native route does not reuse the
+            # old completed checkpoint and does not raise a parser-change refusal:
+            # it starts a fresh job from pass 1.
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "pass 1"):
+                worker.run_three_pass(make_client(fail_segment=True), "m", source, params, 6000, output_path=output)
+        self.assertGreater(len(calls), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

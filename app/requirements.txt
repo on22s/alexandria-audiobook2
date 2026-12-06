@@ -68,6 +68,11 @@ sudachidict_core==20260723
 # The original romkan setup imports imp, removed in Python 3.12.
 romkan2==0.1.1
 pyspellchecker==0.9.0
+# Dependency parse for Auto quote roles (#2625): a role decided before Pass 2
+# stands only when the hand-written rules and this parse pick the same matrix
+# report verb. Without it, every such line is left to Pass 2.
+spacy==3.8.14
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
 
 # Security floors for transitive dependencies (published advisories fixed in
 # these releases). Floors, not pins: the packages that pull them in choose
