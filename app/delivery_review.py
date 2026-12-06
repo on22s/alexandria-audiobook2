@@ -5,8 +5,9 @@ import uuid
 from collections import defaultdict, deque
 
 from project import (CHUNK_GENERATION_FIELDS, NARRATOR_GENERATION_FIELDS,
-                     find_stored_chunk_grouping, get_chunk_text_key,
+                     get_chunk_text_key,
                      get_narrator_generation_context, group_into_chunks)
+from stored_company_grouping import find_stored_chunk_grouping
 from literal_policy import CHUNK_POLICY_KEY, ensure_literal_chunk, get_literal_policy
 
 
