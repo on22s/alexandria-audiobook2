@@ -39,6 +39,7 @@ import copy
 import datetime
 from functools import cache, partial
 import hashlib
+from html import unescape
 import io
 import json
 import posixpath
@@ -72,7 +73,8 @@ from epub_package import (EpubAmbiguousResourceError,
                           is_html_document, is_linear_spine_item,
                           is_navigation_document, is_ncx_document,
                           parse_epub_xhtml_chapter, parse_epub_xml,
-                          split_epub_href, split_epub_navigation_href)
+                          split_epub_href, split_epub_navigation_href,
+                          split_xml_tokens)
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from source_normalization import map_recorded_source_normalizations
 from qwen_align import (get_normalized_stream, get_stream_chars,
@@ -162,17 +164,29 @@ def _decode_uri_fragment(raw, what, *, optional=False):
 
 
 def is_toc_navigation(element):
-    """Return whether ``element`` is the EPUB 3 ``toc`` nav.
+    """Return whether ``element`` is a nav typed EPUB 3 ``toc``.
 
-    ``epub:type`` is a whitespace-separated token list, so
-    ``epub:type="landmarks toc"`` names the toc (#2652); ``TOC``, ``tocx``
-    and a non-nav element do not. One rule for the spine reader, the nav-link
+    ``epub:type`` is a token list split on XML whitespace
+    (:func:`epub_package.split_xml_tokens`), so ``epub:type="landmarks toc"``
+    names the toc (#2652); ``TOC``, ``tocx``, ``landmarks&#160;toc`` and a
+    non-nav element do not. One rule for the spine reader, the nav-link
     repair and the output validator (Rule 15).
     """
     if _local(element.tag) != 'nav':
         return False
     epub_type = element.get('{%s}type' % OPS_NS) or element.get('epub:type') or ''
-    return 'toc' in epub_type.split()
+    return 'toc' in split_xml_tokens(epub_type)
+
+
+def get_toc_navigation(root):
+    """Return the nav document's table of contents, or ``None``.
+
+    The first nav typed ``toc`` in document order is the table of contents,
+    as the importer and the spine reader read it. A later nav typed ``toc``
+    (non-conforming: EPUB 3.3 allows one) is advisory and is not checked by
+    the output validator, so it cannot refuse an export.
+    """
+    return next((element for element in root.iter() if is_toc_navigation(element)), None)
 
 
 def _decode_nav_href_fragment(href):
@@ -386,38 +400,38 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
                     # shared decode refuses, or that does not parse, loses only
                     # the table of contents.
                     continue
-                for nav in root.iter():
-                    if not is_toc_navigation(nav):
+                nav = get_toc_navigation(root)
+                if nav is None:
+                    continue
+                for link in nav.iter():
+                    if link.tag.rsplit('}', 1)[-1] != 'a':
                         continue
-                    for link in nav.iter():
-                        if link.tag.rsplit('}', 1)[-1] != 'a':
-                            continue
-                        label = ' '.join(''.join(link.itertext()).split())
-                        href = link.get('href') or ''
-                        if not label:
-                            continue
-                        parsed = split_epub_navigation_href(href)
-                        if parsed is None:
-                            continue
-                        base = PurePosixPath(item['path']).parent
-                        target = _resolve_uri_path(parsed.path, str(base), "nav href")
-                        # A navigation target is refused with its own real
-                        # context even when it also names a spine entry; the
-                        # spine index stays on the exception for callers.
-                        resolved_target, _ = resolver.resolve(
-                            target, context='navigation target',
-                            spine_index=spine_index_by_key.get(
-                                get_epub_resource_key(target)))
-                        fragment = _decode_nav_href_fragment(href)
-                        if fragment is None:
-                            # Dropping just the fragment would move the title to the chapter start.
-                            continue
-                        toc.append({"path": resolved_target if resolved_target is not None else target,
-                                    "fragment": fragment or None,
-                                    "label": label})
-                    return (opf_path, package, namespace, manifest, spine,
-                            {"title": title, "author": author, "language": language or "und",
-                             "toc": toc, "source_version": major})
+                    label = ' '.join(''.join(link.itertext()).split())
+                    href = link.get('href') or ''
+                    if not label:
+                        continue
+                    parsed = split_epub_navigation_href(href)
+                    if parsed is None:
+                        continue
+                    base = PurePosixPath(item['path']).parent
+                    target = _resolve_uri_path(parsed.path, str(base), "nav href")
+                    # A navigation target is refused with its own real
+                    # context even when it also names a spine entry; the
+                    # spine index stays on the exception for callers.
+                    resolved_target, _ = resolver.resolve(
+                        target, context='navigation target',
+                        spine_index=spine_index_by_key.get(
+                            get_epub_resource_key(target)))
+                    fragment = _decode_nav_href_fragment(href)
+                    if fragment is None:
+                        # Dropping just the fragment would move the title to the chapter start.
+                        continue
+                    toc.append({"path": resolved_target if resolved_target is not None else target,
+                                "fragment": fragment or None,
+                                "label": label})
+                return (opf_path, package, namespace, manifest, spine,
+                        {"title": title, "author": author, "language": language or "und",
+                         "toc": toc, "source_version": major})
         return (opf_path, package, namespace, manifest, spine,
                 {"title": title, "author": author, "language": language or "und", "toc": toc,
                  "source_version": major})
@@ -1478,12 +1492,77 @@ def _clone_atom(source, emitted_ids):
 
 # Comments, CDATA sections and processing instructions are matched whole so
 # only a real ``<meta>`` start tag is rewritten. An unterminated one runs to
-# the end of the text, which keeps the scan linear on malformed input.
+# the end of the text, which keeps the scan linear on malformed input. A
+# prefixed ``<h:meta>`` is rewritten when ``h`` is bound to XHTML.
+_XML_NAME = r'[A-Za-z_][\w.\-]*'
 _META_OR_SKIPPED_RE = re.compile(
     r'<!--.*?(?:-->|\Z)|<!\[CDATA\[.*?(?:\]\]>|\Z)|<\?.*?(?:\?>|\Z)'
-    r'|<meta((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|\'[^\']*\'))*)\s*/?>', re.DOTALL)
+    r'|<(?:(' + _XML_NAME + r'):)?meta'
+    r'((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|\'[^\']*\'))*)\s*/?>', re.DOTALL)
+_XHTML_PREFIX_RE = re.compile(
+    r'\bxmlns:(' + _XML_NAME + r')\s*=\s*(["\'])http://www\.w3\.org/1999/xhtml\2')
 _META_ATTR_RE = re.compile(r'([^\s=/>]+)\s*=\s*(["\'])(.*?)\2', re.DOTALL)
-_CONTENT_CHARSET_RE = re.compile(r'(\bcharset\s*=\s*)([^\s;"\']+)', re.IGNORECASE)
+# One character of an attribute value as written: a reference or a character.
+_MARKUP_CHAR_RE = re.compile(r'&#?\w+;|.', re.DOTALL)
+_CHARSET_PARAMETER_RE = re.compile(r'charset[\t\n\f\r ]*=[\t\n\f\r ]*',
+                                   re.IGNORECASE | re.ASCII)
+_ASCII_WHITESPACE = '\t\n\f\r '
+
+
+def _is_utf8_label(label):
+    return label.strip(_ASCII_WHITESPACE).lower() in ('utf-8', 'utf8')
+
+
+def _get_markup_char(written):
+    """Return the one character a written character or reference stands for."""
+    if len(written) == 1:
+        return written
+    char = unescape(written)
+    return char if len(char) == 1 else '\ufffd'
+
+
+def _get_stale_content_charset_spans(written):
+    """Return the spans of each non-UTF-8 charset value in a meta ``content``.
+
+    ``written`` is the attribute value as it appears in the markup, so a quote
+    may be a reference: ET writes ``"`` inside an attribute as ``&quot;``.
+    Each reference is read as the character it stands for. A value is found
+    as HTML's "extract a character encoding from a meta element" finds it:
+    ``charset`` anywhere, optional whitespace, ``=``, optional whitespace,
+    then either a value between matching quotes or one running to whitespace
+    or ``;``. An unmatched quote or an empty unquoted value is no value.
+    Every parameter is checked, not only the first one HTML reads, so no
+    stale label is left. A span covers the whole value; its quotes stay.
+    """
+    text, starts = written, range(len(written))
+    if '&' in written:
+        chars = [(char.start(), _get_markup_char(char.group()))
+                 for char in _MARKUP_CHAR_RE.finditer(written)]
+        text = ''.join(char for _start, char in chars)
+        starts = [start for start, _char in chars]
+    spans = []
+    position = 0
+    while True:
+        parameter = _CHARSET_PARAMETER_RE.search(text, position)
+        if parameter is None:
+            return spans
+        start = parameter.end()
+        if start < len(text) and text[start] in '"\'':
+            end = text.find(text[start], start + 1)
+            if end < 0:
+                return spans
+            start += 1
+            position = end + 1
+        else:
+            end = start
+            while end < len(text) and text[end] not in _ASCII_WHITESPACE + ';':
+                end += 1
+            position = end
+            if end == start:
+                continue
+        if not _is_utf8_label(text[start:end]):
+            spans.append(tuple(starts[index] if index < len(starts) else len(written)
+                               for index in (start, end)))
 
 
 def _normalize_meta_charset_to_utf8(text):
@@ -1492,29 +1571,32 @@ def _normalize_meta_charset_to_utf8(text):
     Read-aloud writes every XHTML document as UTF-8. The XML declaration is
     rewritten by :func:`encode_epub_markup_as_utf8` or written fresh, but a
     ``<meta charset>`` or ``http-equiv="Content-Type"`` ``content`` charset
-    still named the source codec. Only a label other than ``utf-8``/``utf8``
-    is replaced, in place, so every other byte of the markup is kept.
+    still named the source codec. A meta carrying both has both rewritten.
+    Only a label other than ``utf-8``/``utf8`` is replaced, whole and in
+    place, so every other byte of the markup is kept.
     """
-    def utf8(label):
-        return label if label.strip().lower() in ('utf-8', 'utf8') else 'utf-8'
+    xhtml_prefixes = {match.group(1) for match in _XHTML_PREFIX_RE.finditer(text)}
 
     def rewrite(match):
-        if match.group(1) is None:
+        prefix, attributes = match.group(1, 2)
+        if attributes is None or (prefix is not None and prefix not in xhtml_prefixes):
             return match.group(0)
-        found = {m.group(1).lower(): m for m in _META_ATTR_RE.finditer(match.group(1))}
+        found = {m.group(1).lower(): m for m in _META_ATTR_RE.finditer(attributes)}
+        spans = []
+        if 'charset' in found and not _is_utf8_label(found['charset'].group(3)):
+            spans.append(found['charset'].span(3))
         http_equiv = found.get('http-equiv')
-        if 'charset' in found:
-            value = found['charset']
-            new = utf8(value.group(3))
-        elif http_equiv and http_equiv.group(3).strip().lower() == 'content-type' \
+        if http_equiv and http_equiv.group(3).strip().lower() == 'content-type' \
                 and 'content' in found:
-            value = found['content']
-            new = _CONTENT_CHARSET_RE.sub(lambda m: m.group(1) + utf8(m.group(2)),
-                                          value.group(3))
-        else:
-            return match.group(0)
-        whole, offset = match.group(0), match.start(1) - match.start()
-        return whole[:offset + value.start(3)] + new + whole[offset + value.end(3):]
+            content = found['content']
+            spans.extend((content.start(3) + start, content.start(3) + end)
+                         for start, end in _get_stale_content_charset_spans(content.group(3)))
+        whole, offset = match.group(0), match.start(2) - match.start()
+        pieces, kept = [], 0
+        for start, end in sorted(spans):
+            pieces += [whole[kept:offset + start], 'utf-8']
+            kept = offset + end
+        return ''.join(pieces) + whole[kept:]
     return _META_OR_SKIPPED_RE.sub(rewrite, text)
 
 
@@ -2547,26 +2629,23 @@ def validate_epub_readaloud(archive_bytes):
             raise ValueError("Built EPUB nav document is not an XHTML manifest item.")
         toc_links = 0
         labelled_toc_entries = 0
-        toc_found = False
-        for el in nav_root.iter():
-            if is_toc_navigation(el):
-                toc_found = True
-                for a in el.iter():
-                    if _local(a.tag) == 'a' and (a.get('href') or ''):
-                        href = a.get('href') or ''
-                        parsed = split_epub_navigation_href(href)
-                        if parsed is None:
-                            raise ValueError("Built EPUB nav link is external.")
-                        target = _resolve_uri_path(parsed.path,
-                                                   str(PurePosixPath(nav_path).parent),
-                                                   "nav href")
-                        if target not in names:
-                            raise ValueError(f"Built EPUB nav link is unresolved: {href}")
-                        toc_links += 1
-                        if ''.join(a.itertext()).strip():
-                            labelled_toc_entries += 1
-        if not toc_found:
+        toc_nav = get_toc_navigation(nav_root)
+        if toc_nav is None:
             raise ValueError("Built EPUB nav document has no epub:type toc nav element.")
+        for a in toc_nav.iter():
+            if _local(a.tag) == 'a' and (a.get('href') or ''):
+                href = a.get('href') or ''
+                parsed = split_epub_navigation_href(href)
+                if parsed is None:
+                    raise ValueError("Built EPUB nav link is external.")
+                target = _resolve_uri_path(parsed.path,
+                                           str(PurePosixPath(nav_path).parent),
+                                           "nav href")
+                if target not in names:
+                    raise ValueError(f"Built EPUB nav link is unresolved: {href}")
+                toc_links += 1
+                if ''.join(a.itertext()).strip():
+                    labelled_toc_entries += 1
         if not toc_links:
             raise ValueError("Built EPUB nav document has no toc links.")
         metadata = package.find(namespace + 'metadata')
@@ -2842,7 +2921,12 @@ def _nav_links_href(full, fragment, nav_dir):
 
 
 def _repair_recovered_nav_links(nav_bytes, nav_path, resolver):
-    """Rewrite toc links whose path matched an archive member only by case."""
+    """Rewrite toc links whose path matched an archive member only by case.
+
+    Every nav typed ``toc`` is repaired, not only the table of contents
+    (:func:`get_toc_navigation`): fixing a link in a later one changes no
+    other byte and keeps the output main built for such a book.
+    """
     try:
         root = parse_epub_xml(nav_bytes, nav_path)
     except (ET.ParseError, EpubXmlEncodingError):
