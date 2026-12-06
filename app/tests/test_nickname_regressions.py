@@ -759,6 +759,12 @@ class OptionalMarkNameWordTests(unittest.TestCase):
                 self.assertEqual([plain], find_nicknames._name_tokens(name))
                 self.assertEqual([plain], find_nicknames._name_tokens(plain))
 
+    def test_a_spacing_mark_outside_an_abugida_goes_too(self):
+        # The Middle Korean tone dot U+302E is a spacing mark (Mc), and the
+        # identity key drops it like harakat.
+        self.assertEqual(["철수"], find_nicknames._name_tokens("철\u302e수"))
+        self.assertEqual(["철수 영희."], self.cooccur(("철\u302e수", "영희"), "철수 영희."))
+
     def test_vocalised_and_plain_spellings_match_each_other(self):
         for speakers, line in ((("مُحَمَّد", "سارة"), "محمد و سارة."),
                                (("محمد", "سارة"), "مُحَمَّد و سارة."),
