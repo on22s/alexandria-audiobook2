@@ -6526,6 +6526,57 @@ class QuoteLineBreakOcrAndNestingTests(unittest.TestCase):
                                      spans[0].count(nl) + 1)
                     self.assertNotIn("silence", spans[0])
 
+    def test_reopenings_do_not_hide_a_quote_nested_in_the_outer_speech(self):
+        # A reopening mark and a paragraph-start mark continue a speech; they
+        # neither stop it nor take part in the bracket count. Main's reading.
+        for source, expected in (
+            ("“He said “no.\n“Then he left.” She sighed.",
+             ["He said “no.\n“Then he left."]),
+            ("«Il a dit «non.\n«Puis il est parti.» Elle soupira.",
+             ["Il a dit «non.\n«Puis il est parti."]),
+            ("“He said “no.\n\n“Then he left.” She sighed.",
+             ["He said “no.\n\n“Then he left."]),
+            ("«Il a dit «non.\r\n\r\n«Puis il est parti.» Elle soupira.",
+             ["Il a dit «non.\r\n\r\n«Puis il est parti."]),
+            ("«Premier paragraphe.\n«Second, avec «x»\net la suite,» dit-il.",
+             ["Premier paragraphe.\n«Second, avec «x"]),
+            ("«Premier paragraphe.\n\n«Second, avec «x»\net la suite,» dit-il.",
+             ["Premier paragraphe.\n\n«Second, avec «x"]),
+            ("«Yes,\nhe said.» Then «No «never\nagain» she said.",
+             ["Yes,\nhe said.", "No «never\nagain"]),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(expected, _spoken_texts(source))
+
+    def test_a_verse_run_needs_lines_that_start_with_the_opener(self):
+        for source, expected in (
+            # The middle line opens mid-line, so the third line is a new speech.
+            ("«Bonjour\nIl dit «non\n«Fin» dit-elle.", ["Fin"]),
+            # Narration follows the second line, so it is not a stanza.
+            ('"Hello\n"Hi\nHe left. "OK," she said.', ["Hello", "OK,"]),
+            # Clause punctuation ends a reopened line as well as a full stop.
+            ("“First para,\n“Second para,” he said.", ["First para,\n“Second para,"]),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(expected, [text.strip() for text in _spoken_texts(source)])
+
+    def test_straight_parity_votes_read_the_marks_around_the_pair(self):
+        for source, expected in (
+            # A straight speech nested in an unclosed curly one still pairs.
+            ('“He said, "Hello there\nfriend," and left.', ["Hello there\nfriend,"]),
+            # An opener-shaped end with no later mark has nothing to agree.
+            ('He said, "Hello there\nfriend, "and left.', ["Hello there\nfriend,"]),
+            # A mark that ends the text closes.
+            ('"He said hello” she replied.\n"Wait,"', ["Wait,"]),
+            # The mark after the end skips a reopening mark, as an end does.
+            ('"He said hello” she replied.\n"Wait,\n"Go," he said.', ['Wait,\n"Go,']),
+            # A padded closer of a curly speech is followed like a closer.
+            ('“He said hello " she replied.\n“Second line" he said.\n"Third," she said.',
+             ["Third,"]),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(expected, _spoken_texts(source))
+
     def test_pass_quality_reads_line_breaks_through_the_shared_pattern(self):
         import pass_quality
 

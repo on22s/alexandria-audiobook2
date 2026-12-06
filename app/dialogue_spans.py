@@ -1531,15 +1531,15 @@ def _is_shifted_straight_pair(text, start, end, mark, following, previous):
     (`“Hi" she said.\\n`) to the opener of a later speech (`\\n"Wait,"`). OCR
     spacing also misshapes the marks of a real wrapped speech (`said:" Hello`,
     `friend, "and`, `said," Hello ... friend,"and`), so the shape of the pair
-    is not enough: a mark outside it must agree (#2507). A closer-shaped start
-    shifts when the nearest earlier mark (`previous`) is another convention's
-    opener that it closes. An opener-shaped end shifts when the `following`
-    mark closes. Either offset is -1 when there is none.
+    is not enough: a mark outside it must agree (#2507). A start followed like
+    a closer shifts when the nearest earlier mark (`previous`) is another
+    convention's opener that it closes. An opener-shaped end shifts when the
+    `following` mark, the next one that could close, closes. Either offset is
+    -1 when there is none.
     """
-    if (start and not text[start - 1].isspace()
-            and _is_followed_like_closer(text, start)
-            and previous != -1 and text[previous] != mark
-            and text[previous] in QUOTE_OPENERS):
+    if (previous != -1 and text[previous] != mark
+            and text[previous] in QUOTE_OPENERS
+            and _is_followed_like_closer(text, start)):
         return True
     return (_is_opener_shaped(text, end)
             and not _is_followed_like_closer(text, end)
@@ -2108,8 +2108,8 @@ def _paired_spans(text):
                 if (_next_break(get_line_breaks(), start, end) != -1
                         and _is_shifted_straight_pair(
                             text, start, end, opener,
-                            positions[candidate_index + 1]
-                            if candidate_index + 1 < len(positions) else -1,
+                            positions[next_plain[candidate_index]]
+                            if next_plain[candidate_index] < len(positions) else -1,
                             _previous_mark(get_marks(), start))):
                     index += 1
                     continue
