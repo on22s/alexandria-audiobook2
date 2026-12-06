@@ -3004,7 +3004,8 @@
     , "tests.test_cast_prompt_studio.CastPromptStudioTests.test_whole_book_prompt_budget_refuses_before_model_and_preserves_cast"
   ]
   , "test_casting_api": [
-    "tests.test_casting_api.CastingApiTests.test_clone_config_for_a_voice_with_audio_and_refusals"
+    "tests.test_casting_api.CastingApiTests.test_catalog_member_finds_a_member_stored_under_mains_key"
+    , "tests.test_casting_api.CastingApiTests.test_clone_config_for_a_voice_with_audio_and_refusals"
     , "tests.test_casting_api.CastingApiTests.test_collection_refusals_preserve_library"
     , "tests.test_casting_api.CastingApiTests.test_collection_saves_clone_and_applies_through_existing_book_fence"
     , "tests.test_casting_api.CastingApiTests.test_library_lists_voices_and_only_their_marks"
@@ -21562,6 +21563,12 @@
     , "tests.test_voices_regressions.MissingBulkBookTests.test_missing_selected_books_report_errors_without_blocking_valid_books"
     , "tests.test_voices_regressions.SuggestionSelectionMetadataTests.test_new_adapter_clears_active_markers_and_preserves_history"
     , "tests.test_voices_regressions.TranscriptContainerValidationTests.test_actual_enricher_cli_refuses_bad_shapes_and_preserves_prior_output"
+    , "tests.test_voices_regressions.VoiceLibraryCaseFoldUpgradeTests.test_applied_suggestion_updates_the_member_stored_under_mains_key"
+    , "tests.test_voices_regressions.VoiceLibraryCaseFoldUpgradeTests.test_member_keys_keep_mains_bytes"
+    , "tests.test_voices_regressions.VoiceLibraryCaseFoldUpgradeTests.test_members_saved_apart_before_the_upgrade_refuse_instead_of_choosing"
+    , "tests.test_voices_regressions.VoiceLibraryCaseFoldUpgradeTests.test_saving_another_spelling_updates_the_stored_member"
+    , "tests.test_voices_regressions.VoiceLibraryCaseFoldUpgradeTests.test_stored_member_lookup_folds_the_name_and_keeps_the_book_scope_exact"
+    , "tests.test_voices_regressions.VoiceLibraryCaseFoldUpgradeTests.test_three_books_resave_on_upgrade_and_book_three_gets_book_two"
     , "tests.test_voices_regressions.VoiceListShapeTests.test_non_object_rows_do_not_hide_valid_speakers_or_change_source"
     , "tests.test_voices_regressions.VoiceListShapeTests.test_wrong_config_shapes_refuse_without_overwriting_file"
     , "tests.test_voices_regressions.VoiceListShapeTests.test_wrong_top_level_script_shapes_refuse_without_writes"

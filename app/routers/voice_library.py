@@ -31,8 +31,10 @@ from core import (
     add_known_label,
     get_active_book_id,
     get_cast_adapter_usage,
+    get_cast_member_identity,
     get_cast_member_key,
     get_cast_storage_pool,
+    get_stored_member_key,
     get_member_labels,
     get_trait_assignment_metadata,
 )
@@ -148,6 +150,9 @@ def _cast_match_pool(lib: dict, cast_name: str, book_id: Optional[str] = None,
             continue
         if is_generic_speaker(m.get("name", k)) and not m.get("book_id"):
             continue  # legacy ambiguous generic entry
+        for shared_key in [s for s in pool if pool[s]["source"] == "shared"
+                           and get_cast_member_identity(s) == get_cast_member_identity(k)]:
+            del pool[shared_key]
         pool[k] = candidate(k, m, "cast")
     return pool
 
@@ -167,6 +172,11 @@ def _build_match_proposals(counts: Dict[str, int], pool: dict) -> List[dict]:
                     best, best_score, best_label = cand, score, label
         match = None
         if best and best_score >= 0.6:
+            try:
+                get_stored_member_key({k: c for k, c in pool.items() if c["source"] == best["source"]},
+                                      best["key"])
+            except ValueError as error:
+                raise HTTPException(status_code=409, detail=str(error)) from error
             match = {
                 "key": best["key"], "name": best["name"], "source": best["source"],
                 "type": best["type"], "score": round(best_score, 3),
@@ -446,7 +456,11 @@ def save_catalog_member(request: CatalogMemberRequest):
         if config is None:
             raise HTTPException(status_code=409, detail="This voice has no preview audio to clone from.")
         members = lib["casts"][cast_name].setdefault("members", {})
-        if key in members:
+        try:
+            stored = get_stored_member_key(members, key)
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        if stored in members:
             raise HTTPException(status_code=409, detail="That member name is already in the collection; choose another name.")
         members[key] = _make_library_entry(name, config, 0, voice['book_id'])
         return {"cast": cast_name, "key": key, "name": name}
@@ -539,19 +553,18 @@ def _save_voice_library_sync(request):
                 key = get_cast_member_key(char, book_id)
             except ValueError as e:
                 raise HTTPException(status_code=400, detail=str(e))
-            is_shared = (key in SHARED_DEFAULT_NAMES or key in shared_override) and key not in cast_specific
-            if is_shared:
-                pool = get_cast_storage_pool(lib, cast_name, char)
-                entry = _make_library_entry(char, config, counts.get(char, 0), book_id,
+            identity = get_cast_member_identity(key)
+            is_shared = ((identity in SHARED_DEFAULT_NAMES or identity in shared_override)
+                         and identity not in cast_specific)
+            pool = (get_cast_storage_pool(lib, cast_name, char) if is_shared
+                    else lib["casts"][cast_name].setdefault("members", {}))
+            try:
+                key = get_stored_member_key(pool, key)
+            except ValueError as e:
+                raise HTTPException(status_code=409, detail=str(e))
+            pool[key] = _make_library_entry(char, config, counts.get(char, 0), book_id,
                                             existing=pool.get(key))
-                pool[key] = entry
-                saved["shared"].append(char)
-            else:
-                members = lib["casts"][cast_name].setdefault("members", {})
-                entry = _make_library_entry(char, config, counts.get(char, 0), book_id,
-                                            existing=members.get(key))
-                members[key] = entry
-                saved["cast"].append(char)
+            saved["shared" if is_shared else "cast"].append(char)
         return saved
 
     with ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):
