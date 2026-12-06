@@ -944,6 +944,187 @@ class ParseGateChunkTests(unittest.TestCase):
                 self.assertTrue(worker.validate_segment_for_params(
                     source, [{"type": "NARRATOR", "text": source}], saved_params, saved)["passed"])
 
+    def assert_leads(self, rows, expected_labels, missing_labels=None):
+        """Each row is (lead, reasons with the parser, reasons without it), checked in every variant."""
+        for lead, with_parser, missing_reasons in rows:
+            for missing in (False, True):
+                expected = missing_reasons if missing else with_parser
+                label_set = (missing_labels or expected_labels) if missing else expected_labels
+                for where, labels, reasons in self.get_labels(f"{lead} {CARD}", missing=missing):
+                    with self.subTest(lead=lead, where=where, missing=missing):
+                        self.assertEqual((label_set, expected), (labels, reasons))
+
+    def test_a_date_never_crosses_a_sentence_end_after_an_abbreviation(self):
+        # #2625 round 35 M1: the TTS splitter keeps "5 p.m. Somewhere" together,
+        # so masking every period it keeps merged two sentences and the first
+        # one's date made the radio's emission past. Pass 2 decides these, and
+        # no reason is recorded: the date is in another sentence (N3).
+        both = {"speech", "narration"}
+        rows = [(lead, [], []) for lead in (
+            "The ferry, yesterday, left at 5 p.m. Somewhere a radio played a warning.",
+            "Yesterday, the ferry left at 5 p.m. Somewhere a radio played a warning.",
+            "Last night, we packed rope, lamps, etc. Somewhere a radio played a warning.",
+            "The day before, Hale had visited Brown Inc. Somewhere a radio played a warning.",
+            "Somewhere a radio played a warning at 5 p.m. Mara, yesterday, had warned us.",
+            "Somewhere a radio played a warning at 5 p.m. Mara had warned us yesterday.",
+            "The clerk said yesterday that the ferry left at 5 p.m. Somewhere a radio played a warning.",
+            "Yesterday he said no. Somewhere a radio played a warning.",
+            # Fresh members: other abbreviations that can end a sentence.
+            "Yesterday, the clerk wrote to Brown and Co. Somewhere a radio played a warning.",
+            "Yesterday the order went to Smith Ltd. Upstairs a radio played a warning.",
+            "The clerk came yesterday at 9 a.m. Faintly a radio played a warning.",
+            "The day before, the clerk visited Hale Jr. Somewhere a radio played a warning.",
+            "Last night, the clerk walked down Main St. Somewhere a radio played a warning.",
+            "Yesterday the clerk moved to the U.S. Somewhere a radio played a warning.",
+            "Last week the clerk chose plan B. Somewhere a radio played a warning.",
+            "Somewhere a radio played a warning at 5 p.m. Yesterday Mara had warned us.",
+            # A comma relative cannot close in the next sentence.
+            "Yesterday we thanked Hale, who left at 5 p.m. Somewhere a radio played a warning, and the hall fell silent.",
+            "Yesterday we thanked Hale, who lives on Main St. Somewhere a radio played a warning, and the hall fell silent.",
+            "Yesterday we thanked Hale, who lives on Main St. Somewhere the loudspeaker announced a delay, and all was still.",
+            # N3: this used to abstain as no_rules_verb on the other sentence's date.
+            "We had arrived yesterday at 6 p.m. Down the hall a radio played a warning.",
+            # A period followed at once by a letter is not an abbreviation.
+            "The ferry left yesterday.Somewhere a radio played a warning.",
+            # The same rows without an abbreviation period.
+            "The ferry, yesterday, left at 5 pm. Somewhere a radio played a warning.",
+            "Last night, we packed rope, lamps, and so on. Somewhere a radio played a warning.",
+            "Somewhere a radio played a warning at 5 pm. Mara had warned us yesterday.",
+            "Yesterday he said nothing. Somewhere a radio played a warning.",
+            "Last night, the clerk walked down Main Street. Somewhere a radio played a warning.",
+            "We had arrived yesterday at 6 pm. Down the hall a radio played a warning.")]
+        self.assert_leads(rows, both)
+        # The emission's own sentence still carries its date, so these decide speech.
+        self.assert_leads([(lead, [], []) for lead in (
+            "We left at 5 p.m. Yesterday the brass radio played a warning.",
+            "The brass radio played a warning at 5 p.m. yesterday.",
+            "The day before, Mr. Hale's brass radio played a warning.",
+            "We packed rope, lamps, etc. The day before, the brass radio played a warning.",
+            "Although it rang at 5 p.m. Yesterday, the brass radio played a warning.",
+            f"{RADIO}The brass radio, which Mr. Brown said was broken, was muted today.",
+            # A relative names no device after its abbreviation, so it stays one aside.
+            f"{RADIO}The brass radio, which Capt. Hale owned, was muted today.",
+            f"{RADIO}The brass radio, which St. John owned, was muted today.",
+            f"{RADIO}The brass radio, which J. Hale owned, was muted today.",
+            f"{RADIO}The brass radio, which Prof. Hale owned, was muted today, and the loudspeaker was silent.",
+            f"{RADIO}The brass radio, which Dr. Hale doubted, was muted today.",
+            f"{RADIO}The brass radio, which Mr. Brown muted yesterday, was silent today.",
+            # A title inside a fronted adjunct relative keeps the relative whole, like its no-dot twin.
+            f"{RADIO}During the hearing which Mr. Brown said the radio announced, no radio was audible today.",
+            f"{RADIO}During the hearing which Mr Brown said the radio announced, no radio was audible today.")],
+            {"speech"})
+        # The condition before such a relative keeps its title: "If Mr. Hale" is one lead, as "If Mr Hale" is.
+        self.assert_leads([(lead, [], []) for lead in (
+            f"{RADIO}If Mr. Hale is right, during the hearing which the radio announced, the brass radio was muted today.",
+            f"{RADIO}If Mr Hale is right, during the hearing which the radio announced, the brass radio was muted today.",
+            f"{RADIO}Unless Mr. Hale lied, during the hearing which the radio announced, the brass radio was muted today.",
+            # A title and a lowercase word keep the trailing clause whole; its date stays in the clause.
+            "The brass radio played a warning, as Mr. and Mrs. Hale had said yesterday.")],
+            {"speech", "narration"})
+        # Round 34's recoveries stay: a title, an initial or a lowercase word
+        # after the period keeps one sentence ("Mr. Somers" is not a starter).
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        self.assert_leads([
+            ("As Mr. Somers had said yesterday, the brass radio played a warning.", [frame], ["parser_unavailable"]),
+            ("The brass radio played a warning, as Mr. Somers had said yesterday.", [frame], ["parser_unavailable"]),
+            ("As St. John had said yesterday, the brass radio played a warning.", [frame], ["parser_unavailable"]),
+            ("As J. Hale had said the day before, the brass radio played a warning.", [frame], ["parser_unavailable"]),
+            ("As Hale Jr. had said yesterday, the brass radio played a warning.", [frame], ["parser_unavailable"]),
+            ("The brass radio played a warning, as the U.S. clerk had said yesterday.", [frame], ["parser_unavailable"]),
+            ("The brass radio, as St. John said, played a warning.", [frame], [frame]),
+            ("The brass radio, as the U.S. clerk said, played a warning.", [frame], [frame]),
+            ("The brass radio, as Mr. and Mrs. Hale said, played a warning.", [frame], [frame]),
+            ("The brass radio – as St. John said – played a warning.", [frame], ["parser_unavailable"]),
+            ("The brass radio–as J. Hale had said–played a warning.", [frame], ["parser_unavailable"])], both)
+        # The mask itself: only a period that cannot end a sentence is hidden from the clause splitter.
+        for text, kept in (("left at 5 p.m. Somewhere a radio", [13]),
+                           ("left at 5 p.m.” Somewhere a radio", [13]),
+                           ("moved to the U.S. Somewhere", [16]),
+                           ("visited Hale Jr. Somewhere", [15]),
+                           ("left yesterday.Somewhere", [14]),
+                           ("As Mr. Somers had said", []),
+                           ("as the U.S. clerk said", []),
+                           ("as Hale Jr. had said", []),
+                           ("the clerk of No. 3 said", []),
+                           ("at 5 p.m., the radio", [])):
+            with self.subTest(mask=text):
+                masked = pq._mask_auto_abbreviation_dots(text)
+                self.assertEqual(kept, [index for index, char in enumerate(masked) if char == "."])
+                self.assertEqual(len(text), len(masked))
+        # A span closed by its own delimiters cannot hold a sentence end.
+        self.assertEqual("near St\x00 Jude", pq._mask_auto_abbreviation_dots("near St. Jude", spans=True))
+        self.assertEqual("at 5 p\x00m\x00 Somewhere", pq._mask_auto_abbreviation_dots("at 5 p.m. Somewhere", spans=True))
+
+    def test_every_dash_spelling_closes_an_aside_in_the_emission_frame(self):
+        # #2625 round 35 L1: a run of two or more hyphens, and an en dash or
+        # horizontal bar with a letter or a space on each side, close an aside
+        # like an em dash does.
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        both = {"speech", "narration"}
+        self.assert_leads([
+            ("The brass radio–as if in reply–played a warning.", [frame], [frame]),
+            ("The brass radio---as if in reply---played a warning.", [frame], [frame]),
+            ("The brass radio----as if in reply----played a warning.", [frame], [frame]),
+            ("The brass radio--as if in reply---played a warning.", [frame], [frame]),
+            ("The brass radio―as if in reply―played a warning.", [frame], [frame]),
+            ("The brass radio ― as if in reply ― played a warning.", [frame], [frame]),
+            ("The brass radio–as if in reply – played a warning.", [frame], [frame]),
+            ("The loudspeaker–as the porter claimed–announced a warning.", [frame], ["parser_unavailable"]),
+            ("The brass radio---as Mrs. Hale had said the day before---played a warning.",
+             [frame], ["parser_unavailable"]),
+            ("The brass radio–old and dented–played a warning.", ["no_rules_verb"], ["parser_unavailable"]),
+            ("The brass radio―old and dented―played a warning.", ["no_rules_verb"], ["parser_unavailable"]),
+            ("The brass radio–in 1914–1918–played a warning.", ["no_rules_verb"], ["parser_unavailable"]),
+            # A closing spaced en dash may be followed by punctuation (N1).
+            ("The brass radio – as if on cue –, played a warning.", ["no_rules_verb"], ["parser_unavailable"]),
+            ("The brass radio–as if on cue–, played a warning.", ["no_rules_verb"], ["parser_unavailable"])], both)
+        # Each spelling gives the em dash's answer when the emission has its own date.
+        for dash in ("—", "--", "---", "–", "―"):
+            with self.subTest(own_date=dash):
+                self.assertEqual(
+                    list(self.get_labels(f"The day before, the brass radio—old and dented—played a warning. {CARD}")),
+                    list(self.get_labels(f"The day before, the brass radio{dash}old and dented{dash}played a warning. {CARD}")))
+        # A dash between digits and a hyphen inside a word are not dashes.
+        self.assert_leads([(lead, [], []) for lead in (
+            f"{RADIO}The brass radio was muted from 1914–1918 to 1920–1925.",
+            f"{RADIO}The brass radio was muted in the well-known and well-worn hall today.")], {"speech"})
+        self.assert_leads([("In 1914–1918 the brass radio played a warning.", [], [])], both)
+        # Real dialogue breaks outside a device frame keep their voicing.
+        params = LLMGenParams(segmentation="auto", auto_quote_roles=True)
+        for src, spoken in (("“Wait---don’t go!” Mara shouted.", "Wait---don’t go!"),
+                            ("“Wait–don’t go!” Mara shouted.", "Wait–don’t go!"),
+                            ("“Wait―don’t go!” Mara shouted.", "Wait―don’t go!")):
+            voiced = [{"type": "SPOKEN", "text": spoken}, {"type": "NARRATOR", "text": "Mara shouted."}]
+            with self.subTest(standalone=src):
+                analysis = list(worker.iter_chunk_quote_analyses([src], auto_quote_roles=True))[0]
+                self.assertEqual([], analysis.get("auto_quote_abstentions", []))
+                self.assertTrue(worker.validate_segment_for_params(src, voiced, params, analysis)["passed"])
+                self.assertFalse(worker.validate_segment_for_params(
+                    src, [{"type": "NARRATOR", "text": src}], params, analysis)["passed"])
+        # Saved grammars keep em dashes only, so archives replay byte-identically.
+        for lead in ("The brass radio–as if in reply–played a warning.",
+                     "The brass radio---as if in reply---played a warning.",
+                     "The brass radio―as if in reply―played a warning."):
+            source = f"{lead} {CARD} {QUOTE} {HEARD}"
+            for policy in (pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES, pq.MATRIX_REPORT_AUTO_QUOTE_ROLES,
+                           pq.TIMED_QUALIFIER_AUTO_QUOTE_ROLES):
+                saved = list(worker.iter_chunk_quote_analyses([source], auto_quote_roles=policy))[0]
+                saved_params = LLMGenParams(segmentation="auto", auto_quote_roles=policy)
+                with self.subTest(saved=lead, policy=policy):
+                    self.assertNotIn("auto_quote_abstentions", saved)
+                    self.assertFalse(worker.validate_segment_for_params(
+                        source, [{"type": "NARRATOR", "text": source}], saved_params, saved)["passed"])
+
+    def test_a_factive_comment_clause_with_a_past_date_still_forces_speech(self):
+        # #2625 round 35 N2, an open owner question: "noted" asserts its
+        # complement, so the clause's date dates the emission (since round 27).
+        # Pinned as today's behaviour until the owner decides.
+        self.assert_leads([
+            ("The brass radio played a warning, as the clerk had noted yesterday.", [], ["parser_unavailable"]),
+            ("The brass radio played a warning, as the clerk had noted the day before.", [], ["parser_unavailable"]),
+            ("As the clerk had noted the previous week, the brass radio played a warning.",
+             [], ["parser_unavailable"])], {"speech"}, {"speech", "narration"})
+
 
 class ParseGatePolicyTests(unittest.TestCase):
     def test_the_requirements_pin_the_parser_the_policy_records(self):

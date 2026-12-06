@@ -4704,26 +4704,59 @@ def _reject_auto_qualified_event_date(clause, mention, source):
 
 _AUTO_ASIDE_CLOSERS = {"(": ")", "[": "]"}
 # A dash aside must close inside its own sentence. Saved grammars recognise em
-# dashes only; the fresh policy also recognises ASCII "--" (common in Project
-# Gutenberg texts) and spaced en dashes without reading single hyphens
-# ("well-known") or unspaced ranges ("1914–1918") as asides (#2625 round 34).
+# dashes only. The fresh policy reads every plain-text dash spelling: a run of
+# two or more hyphens ("--", the TeX "---"), and an en dash or horizontal bar
+# with a letter or a space beside it, spaced or not ("radio–as if–played",
+# "in 1914–1918–played"). A single hyphen ("well-known") and a dash between
+# digits ("1914–1918") are not dashes (#2625 rounds 34-35).
 _AUTO_DASH_ASIDE = re.compile(r"—[^—.!?;\n]*—")
-_AUTO_FRESH_DASH_ASIDE = re.compile(
-    r"—[^—.!?;\n]*—"
-    r"|(?<!-)--(?:(?!(?<!-)--(?!-))[^.!?;\n])*?(?<!-)--(?!-)"
-    r"|(?<=\s)–(?=\s)(?:(?!(?<=\s)–(?=\s|[,.;:!?]|$))[^.!?;\n])*?(?<=\s)–(?=\s|[,.;:!?]|$)"
-)
+_AUTO_HYPHEN_DASH = r"(?<!-)-{2,}(?!-)"
+_AUTO_DASH_SIDE = r"[^\W\d_]|\s"
+_AUTO_FRESH_DASH_ASIDE = re.compile("|".join(
+    # The lazy body ends the aside at the first closing dash of the same spelling.
+    rf"{dash}[^.!?;\n]*?{dash}" for dash in (
+        "—", _AUTO_HYPHEN_DASH,
+        *(rf"(?:(?<={_AUTO_DASH_SIDE}){bar}|{bar}(?={_AUTO_DASH_SIDE}))" for bar in "–―"))))
 _AUTO_COMMA_RELATIVE = re.compile(r",\s*(?:which|who)\b[^,;.!?]*,", re.I)
 _AUTO_RELATIVE_ASIDE = re.compile(r"\s*(?:which|who|whom|whose|that|where|when)\b", re.I)
 
 
-def _mask_auto_abbreviation_dots(text):
+def _is_auto_sentence_dot(text, index):
+    """Return whether the period at ``index`` could end a sentence.
+
+    It cannot when a word character or ",;:" follows it at once ("p.m.,",
+    "U.S", "3.5"), when the next word starts in lowercase or with a digit
+    ("Jr. claimed", "No. 3"), or when it closes a title in
+    ``DOTTED_TITLE_PREFIXES`` ("Mr. Somers"). Any other abbreviation before a
+    capitalised word ("5 p.m. Somewhere", "Brown Inc. Mara") may end one.
+    """
+    pos = index + 1
+    while pos < len(text) and text[pos] in _SENTENCE_CLOSERS:
+        pos += 1
+    if pos < len(text) and not text[pos].isspace():
+        return False
+    following = text[pos:].lstrip()
+    if following and (following[0].islower() or following[0].isdigit()):
+        return False
+    start = index
+    while start > 0 and text[start - 1].isalpha():
+        start -= 1
+    return text[start:index].casefold() not in DOTTED_TITLE_PREFIXES
+
+
+def _mask_auto_abbreviation_dots(text, *, spans=False):
     """Replace non-sentence-ending abbreviation periods with a same-length marker.
 
-    Delegates sentence boundaries to ``qwen_align.split_sentences`` (with
-    ``accept_ambiguous_starts=True``) so dotted titles, initials, acronyms and
-    decimals stay inside their aside or clause while real sentence stops
-    (including terminal ``no.`` / ``etc.`` before a starter) still split.
+    ``qwen_align.split_sentences`` (with ``accept_ambiguous_starts=True``)
+    names the real sentence stops. That splitter is the TTS chunk policy, and
+    it keeps "5 p.m. Somewhere" together because a missed split costs nothing
+    there. A merged clause here lets a date in one sentence date an emission
+    in the next, so by default only periods that cannot end a sentence
+    (``_is_auto_sentence_dot``) are masked (#2625 round 35).
+
+    ``spans=True`` is for a span closed by its own delimiters: a dash pair,
+    or the commas between a device and its verb. No sentence ends inside
+    one, so every period the splitter keeps is masked ("near St. Jude").
     """
     if "." not in text:
         return text
@@ -4746,16 +4779,44 @@ def _mask_auto_abbreviation_dots(text):
                 and not (idx >= 1 and text[idx - 1].isalpha()
                          and (idx < 2 or not text[idx - 2].isalpha()))):
             continue
+        if not spans and _is_auto_sentence_dot(text, idx):
+            continue
         chars[idx] = "\x00"
         changed = True
     return "".join(chars) if changed else text
+
+
+_AUTO_SOURCE_WORD = re.compile(rf"\b{_AUTO_SOURCE}\b", re.I)
+
+
+def _mask_auto_relative_dots(text):
+    """Mask the periods a comma relative may run past.
+
+    A dash pair closes its own span, but a relative's closing comma may sit in
+    the next sentence ("Yesterday we thanked Hale, who left at 5 p.m.
+    Somewhere a radio played a warning, and ..."). The relative's host dates
+    the events inside it, so it runs past a period that could end a sentence
+    only when no device is named between that period and the next comma
+    ("which Capt. Hale owned,") (#2625 round 35).
+    """
+    clause = _mask_auto_abbreviation_dots(text)
+    spans = _mask_auto_abbreviation_dots(text, spans=True)
+    if clause == spans:
+        return clause
+    chars = list(clause)
+    for index, (kept, masked) in enumerate(zip(clause, spans)):
+        if kept != masked:
+            stop = text.find(",", index)
+            if not _AUTO_SOURCE_WORD.search(text, index, len(text) if stop < 0 else stop):
+                chars[index] = masked
+    return "".join(chars)
 
 
 def _get_auto_aside_inner(text, start, stop):
     """Strip the matched delimiter pair from one closed aside span."""
     span = text[start:stop]
     if span.startswith("--") and span.endswith("--") and len(span) >= 4:
-        return span[2:-2]
+        return span.strip("-")
     return span[1:-1]
 
 
@@ -4776,9 +4837,12 @@ def _get_auto_closed_asides(text, *, fresh=False):
                 spans.append((stack.pop()[1], index + 1))
             else:
                 stack.pop()
-    masked = _mask_auto_abbreviation_dots(text) if fresh else text
-    patterns = (_AUTO_FRESH_DASH_ASIDE, _AUTO_COMMA_RELATIVE) if fresh else (_AUTO_DASH_ASIDE, _AUTO_COMMA_RELATIVE)
-    for pattern in patterns:
+    if fresh:
+        scans = ((_AUTO_FRESH_DASH_ASIDE, _mask_auto_abbreviation_dots(text, spans=True)),
+                 (_AUTO_COMMA_RELATIVE, _mask_auto_relative_dots(text)))
+    else:
+        scans = ((_AUTO_DASH_ASIDE, text), (_AUTO_COMMA_RELATIVE, text))
+    for pattern, masked in scans:
         host = _blank_auto_spans(masked, spans)
         spans += [match.span() for match in pattern.finditer(host)]
     return sorted(spans)
@@ -5427,7 +5491,8 @@ def _has_competing_auto_utterance(prior, confirmation, *, bind_events=True, bind
     ``aside_spans`` (the current policy) evaluates each complete aside in its
     own span; ``main_clause`` (main_clause_v1) deleted asides instead.
     """
-    if qualifier_policy is True and _AUTO_COMMA_INTERRUPTED_EMISSION.search(_mask_auto_abbreviation_dots(prior)):
+    if qualifier_policy is True and _AUTO_COMMA_INTERRUPTED_EMISSION.search(
+            _mask_auto_abbreviation_dots(prior, spans=True)):
         # "The radio, as the sun rose, played": the aside hides the emission
         # from the patterns below, which would force speech (#2625 round 32).
         raise AutoQuoteRoleAbstention(EMISSION_FRAME_QUALIFIER)
