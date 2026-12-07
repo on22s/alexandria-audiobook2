@@ -45,6 +45,25 @@ UNVOUCHED_SOURCES = {
     # Only `unadopted_single_quote_spans` is set: `‘Then go,’` would be NARRATOR.
     "unadopted only": "‘He said “run”,’ she said. ‘Then go,’ he said.",
     "open continuation": OPEN_CONTINUATION,
+    # #2709: the walkers record a mark whose two readings both fit.
+    "2709 exhibit": "‘Yes’ she said, holding up ‘Exhibit «Q»’ to the jurors’ faces. Mara left.",
+    "2709 elision": "‘He said “run” an’ went ’ome,’ she said.",
+    # #2709 review: an elision before the nested quote, and the no-comma form.
+    "2709 elision before the nested quote": "‘He was shoutin’ “Fire!” all night,’ she said.",
+    "2709 elision, no comma": "‘He said “run” an’ went ’ome’ she said.",
+    # #2709 review 2: one, two and three elisions before the nested quote,
+    # with and without a comma before the real closer.
+    "2709 one elision, no comma": "‘I was goin’ “home” then’ she said.",
+    "2709 two elisions": "‘I was goin’ an’ “home” he said,’ she said.",
+    "2709 two elisions, no comma": "‘I was goin’ an’ “home” he said’ she said.",
+    "2709 three elisions": "‘We was comin’ an’ singin’ “Jerusalem”,’ she said.",
+    "2709 three elisions, no comma": "‘We was comin’ an’ singin’ “Jerusalem” all night’ she said.",
+    # #2708: the same doubt with a double-quoted speech outside the span.
+    "2708": HEAD + " “Run!” Mara yelled.",
+    # #2709 review 3: a term in narration before a later unlisted elision in
+    # narration fits a British speech too, so Skip still refuses it.
+    "2709 term in narration, later unlisted elision": (
+        "Pap called it ‘courtin’. “Git,” he says, so I went on whittlin’."),
 }
 
 # Correct Skips main saves; the rows are main's. Titles, nicknames, scare
@@ -115,6 +134,69 @@ CORRECT_SKIPS = {
         "‘He said “run” and got ’em out,’ she said.",
         [("SPOKEN", "He said run and got ’em out,"),
          ("NARRATOR", "she said.")]),
+    # #2709 controls: the walkers settle these, so no doubt is recorded.
+    "nest+closed quotation": (
+        "‘The dogs’ ‘game “fetch”’ is fun,’ she said.",
+        [("SPOKEN", "The dogs’ ‘game fetch’ is fun,"), ("NARRATOR", "she said.")]),
+    "nest+pairless label after a possessive": (
+        "‘We heard “fetch” in the dogs’ ‘game’ at the players’ park,’ she said.",
+        [("SPOKEN", "We heard fetch in the dogs’ ‘game’ at the players’ park,"),
+         ("NARRATOR", "she said.")]),
+    "nest+possessive after a name": (
+        "‘He said “run” and Tom’ she said, and the boys’ bikes were gone.",
+        [("SPOKEN", "He said run and Tom"),
+         ("NARRATOR", "she said, and the boys’ bikes were gone.")]),
+    # #2709 review 2: a double-quoted book keeps its analysis. `cabin’` closes
+    # its term, and the elision reading of `courtin’` cannot end inside the
+    # double-quoted speech that holds the later `goin’`.
+    "dq+term in -in, later elision": (
+        "He had always called the shed ‘the cabin’. “Come in,” he said. "
+        "“I was just goin’ to make tea.”",
+        [("NARRATOR", "He had always called the shed ‘the cabin’."), ("SPOKEN", "Come in,"),
+         ("NARRATOR", "he said."), ("SPOKEN", "I was just goin’ to make tea.")]),
+    "dq+elided term, later elision": (
+        "Ma called it ‘courtin’. “Come in,” he said. “I was just goin’ to make tea.”",
+        [("NARRATOR", "Ma called it ‘courtin’."), ("SPOKEN", "Come in,"),
+         ("NARRATOR", "he said."), ("SPOKEN", "I was just goin’ to make tea.")]),
+    # #2709 review 3: the elision reading of a term inside a speech cannot
+    # cross that speech's closer, and a function word (`ol’`) is never the
+    # closer of a British reading.
+    "dq+elided term inside a speech, later ol’": (
+        "“They call it ‘courtin’,” Ma said. “Fine,” said the ol’ man.",
+        [("SPOKEN", "They call it ‘courtin’,"), ("NARRATOR", "Ma said."),
+         ("SPOKEN", "Fine,"), ("NARRATOR", "said the ol’ man.")]),
+    "dq+elided term inside a speech, straight quotes": (
+        "\"They call it 'courtin',\" Ma said. \"Fine,\" said the ol' man.",
+        [("SPOKEN", "They call it 'courtin',"), ("NARRATOR", "Ma said."),
+         ("SPOKEN", "Fine,"), ("NARRATOR", "said the ol' man.")]),
+    # #2709 review 4: a straight speech glued to the narration before it
+    # encloses its term, and a third-level quote leaves the speech that holds
+    # the term open.
+    "dq+elided term inside a straight speech after a dash": (
+        "Ma turned—\"They call it 'courtin',\" she said. \"Fine,\" Pa said, still whittlin'.",
+        [("NARRATOR", "Ma turned—"), ("SPOKEN", "They call it 'courtin',"),
+         ("NARRATOR", "she said."), ("SPOKEN", "Fine,"),
+         ("NARRATOR", "Pa said, still whittlin'.")]),
+    "dq+three levels, elided term": (
+        "“Ma told me, ‘Your Pa said “git” an’ I got,’ an’ that was that,” Jem said. "
+        "Pa kept whittlin’.",
+        [("SPOKEN", "Ma told me, ‘Your Pa said git an’ I got,’ an’ that was that,"),
+         ("NARRATOR", "Jem said. Pa kept whittlin’.")]),
+    "dq+term holding an’, later ol’": (
+        "She ordered ‘fish an’ chips’ and said “thanks” to the ol’ man.",
+        [("NARRATOR", "She ordered ‘fish an’ chips’ and said"), ("SPOKEN", "thanks"),
+         ("NARRATOR", "to the ol’ man.")]),
+    "dq+term ending O’, later ol’": (
+        "The hymn began ‘Abide with me, O’ and stopped. “Sing,” she said to the ol’ dog.",
+        [("NARRATOR", "The hymn began ‘Abide with me, O’ and stopped."), ("SPOKEN", "Sing,"),
+         ("NARRATOR", "she said to the ol’ dog.")]),
+    "dq+elided term, comma, later ol’": (
+        "He wrote ‘courtin’, then said “go” to the ol’ man.",
+        [("NARRATOR", "He wrote ‘courtin’, then said"), ("SPOKEN", "go"),
+         ("NARRATOR", "to the ol’ man.")]),
+    "nest+speech ending in -in": (
+        "‘They said “stay” in the cabin’, Tom said, an’ left.",
+        [("SPOKEN", "They said stay in the cabin"), ("NARRATOR", ", Tom said, an’ left.")]),
     "nest x2": (
         "‘He said “run” and left,’ she said. ‘She said “stop” too,’ he said.",
         [("SPOKEN", "He said run and left,"),
@@ -275,25 +357,30 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
                 self._assert_saved(*self._failed_segment(source), rows)
 
     def test_skip_saves_what_quotes_mode_certifies(self):
-        # Where "quotes" mode certifies the marks' split, Skip saves it, so a
-        # fix to the analysis fixes both. Leftovers, filed separately: in the
-        # first two the analysis closes the single-quoted speech at the wrong
-        # mark (a closer it reads as a possessive, or a dialect elision); in
-        # the third every decision certifies the split the dropped closer
-        # leaves, the same as a chunk whose marks give a boundary.
+        # Where "quotes" mode certifies the marks' split, Skip saves it, and
+        # where it does not, Skip refuses, so a fix to the analysis fixes both.
+        # The first two were certified until #2709: the analysis closed the
+        # single-quoted speech at a closer it read as a possessive, or at a
+        # dialect elision. The walkers now record that doubt. Leftover, filed
+        # separately: in the third every decision certifies the split the
+        # dropped closer leaves, the same as a chunk whose marks give a boundary.
         for source, certified in (
                 ("‘Yes’ she said, holding up ‘Exhibit «Q»’ to the jurors’ faces. Mara left.",
-                 "quote_presegmented"),
-                ("‘He said “run” an’ went ’ome,’ she said.", "quote_presegmented"),
+                 "quote_forced"),
+                ("‘He said “run” an’ went ’ome,’ she said.", "quote_forced"),
                 (OPEN_CONTINUATION + " “Go,” he said.", "quote_presegmented_repaired")):
             with self.subTest(source=source):
                 analysis = analyze_outer_quote_regions(source)
                 with contextlib.redirect_stdout(io.StringIO()):
                     rows, resolution = quote_regions_decision("quotes", source, analysis)
                 self.assertEqual(certified, resolution)
-                self.assertFalse(is_marks_split_unvouched(analysis))
-                self._assert_saved(*self._failed_segment(source),
-                                   [(row["type"], row["text"]) for row in rows])
+                if resolution == "quote_forced":
+                    self.assertTrue(is_marks_split_unvouched(analysis))
+                    self._assert_refused(*self._failed_segment(source))
+                else:
+                    self.assertFalse(is_marks_split_unvouched(analysis))
+                    self._assert_saved(*self._failed_segment(source),
+                                       [(row["type"], row["text"]) for row in rows])
 
     def test_a_chunk_without_dialogue_keeps_its_gate_refusal(self):
         # Main refuses this Skip already (the marks give no regions); the new
