@@ -926,7 +926,7 @@ def _trusted_quotation_range(text, start, stop, high_mark_roles=((), ()), *, lim
 
 
 def _claim_crosses_source_boundary(span_start, span_stop, hard_boundaries,
-                                   quotation_ranges, sentence_breaks=()):
+                                   quotation_ranges, sentence_breaks=(), first=0):
     """Whether source tokens [start, stop) may not be claimed as one copy.
 
     `hard_boundaries` are the paragraph gaps no claim may cross.
@@ -951,6 +951,10 @@ def _claim_crosses_source_boundary(span_start, span_stop, hard_boundaries,
     sentence end in `sentence_breaks` separates every adjacent pair of bodies,
     making a complete adjacent-quote line such as `"Go home!" "Wait here."`
     (#2510).
+
+    `first` is the index of the first body to read. A caller that checks
+    thousands of runs passes the count of leading bodies that all end at or
+    before `span_start`, so it does not rescan them for every run (#2715).
     """
     if hard_boundaries:
         index = bisect_right(hard_boundaries, span_start)
@@ -961,7 +965,8 @@ def _claim_crosses_source_boundary(span_start, span_stop, hard_boundaries,
     bodies = covered = 0
     covered_start = covered_stop = 0
     adjacent_complete = True
-    for begin, stop in quotation_ranges:
+    for index in range(first, len(quotation_ranges)):
+        begin, stop = quotation_ranges[index]
         if stop <= span_start:
             continue
         if span_stop <= begin:
@@ -1074,6 +1079,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
     source_numeric_breaks = ()
     source_hard_boundaries = None
     source_quotation_ranges = ()
+    source_quotation_reach = None
     normalized_source_joinable = normalized_source_paragraphs = None
     normalized_source_hard = normalized_source_numeric_break = None
     digit_words_unemitted = None
@@ -1355,6 +1361,23 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                 boundaries.discard(index)
         source_hard_boundaries = tuple(sorted(boundaries))
         source_quotation_ranges = tuple(ranges)
+
+    def get_quotation_scan_start(span_start):
+        """Count the leading source bodies that all end at or before `span_start`.
+
+        The count is the `first` argument of `_claim_crosses_source_boundary`.
+        It reads the running furthest body end, built once per source, so a
+        nested body is never skipped while it can still reach the span.
+        """
+        nonlocal source_quotation_reach
+        if source_quotation_reach is None:
+            reach = []
+            furthest = 0
+            for _begin, stop in source_quotation_ranges:
+                furthest = max(furthest, stop)
+                reach.append(furthest)
+            source_quotation_reach = reach
+        return bisect_right(source_quotation_reach, span_start)
 
     def ensure_normalized_source_joinable():
         """Whether the gap before each normalized source word may join a run.
@@ -2278,6 +2301,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         rejected_runs = set()
         line_sentence_offsets = None
         common_word_boundaries = None
+        adjacent_body_starts = None
 
         def get_line_sentence_offsets():
             """Offsets of sentence marks inside an emitted line in this group."""
@@ -2313,6 +2337,16 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                 if common_word_boundaries is None:
                     common_word_boundaries = set()
             return common_word_boundaries
+
+        def is_adjacent_body_cut(index):
+            """Whether normalized word `index` opens a body right after another body."""
+            nonlocal adjacent_body_starts
+            if adjacent_body_starts is None:
+                adjacent_body_starts = {
+                    begin for (_previous_begin, previous_stop), (begin, _stop)
+                    in zip(source_quotation_ranges, source_quotation_ranges[1:])
+                    if previous_stop == begin}
+            return normalized_source_origins[index] in adjacent_body_starts
 
         raw_phrases = [needles[ident].split() for ident in group]
         normalized_phrases = [
@@ -2400,11 +2434,17 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                             # carries a mark at this offset, or deferred when
                             # every emitted spelling keeps a word boundary
                             # here without fusing across the dropped mark
-                            # (#2462 gate 3 B1, #2484, #2485).
+                            # (#2462 gate 3 B1, #2484, #2485). A mark that
+                            # ends one quotation body right before the next
+                            # is crossed the same way for every spelling: the
+                            # quote marks already split the words, so a
+                            # U+200B or fused spelling reaches that fragment
+                            # copy as a spaced one does (#2715).
                             if not normalized_source_paragraphs[stop]:
                                 break
                             if length not in get_line_sentence_offsets():
-                                if length not in get_common_emitted_word_boundaries():
+                                if (length not in get_common_emitted_word_boundaries()
+                                        and not is_adjacent_body_cut(stop)):
                                     break
                                 crossed_unemitted_sentence = True
                         piece = normalized_tokens[stop]
@@ -2422,7 +2462,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     if _claim_crosses_source_boundary(
                             span.start, span.stop, source_hard_boundaries,
                             source_quotation_ranges,
-                            () if crossed_unemitted_sentence else source_sentence_breaks):
+                            () if crossed_unemitted_sentence else source_sentence_breaks,
+                            first=get_quotation_scan_start(span.start)):
                         # The run may contain complete quotation bodies, but
                         # not part of one, and not adjacent fragments unless
                         # every adjacent pair ends a sentence the emitted line
@@ -2458,21 +2499,43 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # carries the line (`"Go home!" "Wait" "here."`), and the per-view key
         # of a spaced spelling already counts it as one. Capacity 0 skips the
         # finding, so without it any number of fused or mixed spellings passed
-        # (#2701). A run that splits a body is still not a copy: crediting a
-        # spill such as `"r-un" go home` let it hide a duplicated line (#2715).
+        # (#2701). A run that splits a body is not such a copy: crediting a
+        # spill such as `"r-un" go home` beside one let it hide a duplicated
+        # line (#2715).
+        #
         # Treating every body start as a sentence end leaves the boundary rule
-        # only the paragraph break and the split body to reject.
+        # only the paragraph break and the split body to reject. Body ends
+        # would do the same: the rule reads the breaks only for a run made of
+        # nothing but bodies, where each body starts at the previous one's end.
         if not capacity and rejected_runs:
             body_starts = [begin for begin, _stop in source_quotation_ranges]
+            spill = None
             for start, stop in sorted(rejected_runs, key=lambda span: (span[1], span[0])):
                 span = range(start, stop)
-                if (any(index in claimed for index in span)
-                        or _claim_crosses_source_boundary(
-                            start, stop, source_hard_boundaries,
-                            source_quotation_ranges, body_starts)):
+                if any(index in claimed for index in span):
+                    continue
+                # The hard boundaries are defensive: the fused pass already
+                # stops at a paragraph break, so no rejected run crosses one.
+                if _claim_crosses_source_boundary(
+                        start, stop, source_hard_boundaries,
+                        source_quotation_ranges, body_starts,
+                        first=get_quotation_scan_start(start)):
+                    if spill is None:
+                        spill = span
                     continue
                 capacity += 1
                 claimed.update(span)
+                if capacity >= emitted_total:
+                    # As in the fused pass, more copies cannot add a finding.
+                    break
+            if not capacity and spill is not None:
+                # When every run splits a body, the per-view key of a spaced
+                # spelling still counts the spill as a copy (`Ef gh.` against
+                # `"Ab cd ef" gh`), so give the fused and mixed spellings that
+                # same one copy. Only one: spills never add up, and never
+                # count beside a run of whole bodies (#2715).
+                capacity = 1
+                claimed.update(spill)
         return capacity, counted_whole_tokens, claimed
 
     def emit_single(ident):

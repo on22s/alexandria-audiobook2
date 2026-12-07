@@ -2498,6 +2498,10 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         self.assertFalse(
             _claim_crosses_source_boundary(0, 6, (), ((0, 6), (1, 3))))
         self.assertTrue(_claim_crosses_source_boundary(2, 5, (3,), ()))
+        # `first` is where the body scan starts (#2715). Starting at body 1
+        # leaves only the whole body (4, 6) inside the claim.
+        self.assertTrue(_claim_crosses_source_boundary(2, 7, (), bodies, first=0))
+        self.assertFalse(_claim_crosses_source_boundary(2, 7, (), bodies, first=1))
 
     def test_a_quotation_body_is_placed_across_a_composed_fold(self):
         """A composed fold before the quotations keeps their bodies placed (#2462 r9 N4).
@@ -2804,21 +2808,22 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 self.assertEqual(2, finding["details"]["source_occurrences"])
                 self.assertEqual(3, finding["details"]["all_text_occurrences"])
         # A run that takes part of a body and spills into narration is not a
-        # copy, even when it is the only one (#2715). The spaced spelling's
-        # per-view key still counts it once and blocks 1/2. The fused and
-        # mixed spellings have no copy, so capacity 0 skips them: a known
-        # limit, unchanged from before #2701.
+        # copy beside a run of whole bodies (#2715). When every run spills,
+        # the spaced spelling's per-view key counts the spill once and blocks
+        # 1/2, and the fused and mixed spellings get that one copy too, so the
+        # verdict does not depend on the spelling. Spills never add up: three
+        # spill sites are still one copy.
         spill = '"Ab cd ef" gh, she said.'
         self.assertEqual([], self._duplicate_findings([_entry("Efgh.", "C0")], spill))
-        finding, = self._duplicate_findings(
-            [_entry("Ef gh.", "C0"), _entry("Ef gh.", "C1")], spill)
-        self.assertEqual("blocking", finding["severity"])
-        self.assertEqual(1, finding["details"]["source_occurrences"])
-        self.assertEqual(2, finding["details"]["all_text_occurrences"])
-        for pair in (["Efgh.", "Efgh."], ["Ef gh.", "Ef\u200bgh."]):
-            with self.subTest(spill=pair):
-                self.assertEqual([], self._duplicate_findings(
-                    [_entry(text, f"C{i}") for i, text in enumerate(pair)], spill))
+        for source in (spill, '"Ab ef" gh. "Cd e-f" gh. "Xy e-f" gh.'):
+            for pair in (["Ef gh.", "Ef gh."], ["Efgh.", "Efgh."],
+                         ["Ef gh.", "Ef\u200bgh."], ["Ef\u200cgh.", "Ef-gh."]):
+                with self.subTest(spill=pair, source=source):
+                    finding, = self._duplicate_findings(
+                        [_entry(text, f"C{i}") for i, text in enumerate(pair)], source)
+                    self.assertEqual("blocking", finding["severity"])
+                    self.assertEqual(1, finding["details"]["source_occurrences"])
+                    self.assertEqual(2, finding["details"]["all_text_occurrences"])
         # Overlapping rejected runs share tokens, so they are one copy, not
         # two: `"No" "no" "no"` holds `nono` at words 0-1 and at words 1-2.
         finding, = self._duplicate_findings(
@@ -2850,7 +2855,7 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 mixed_pair, '"Go home!" "Wait" "here."')["findings"]})
 
     def test_a_narration_spill_does_not_hide_a_duplicated_fragment_line(self):
-        """A spill is never credited as the line's only copy (#2715).
+        """A spill is never credited beside a run of whole bodies (#2715).
 
         `"Run" "go home."` holds the line once, as two adjacent fragments.
         `"r-un" go home` takes part of a body and spills into narration, which
@@ -2859,7 +2864,9 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         """
         source = '"Run" "go home." She ran. "I had to r-un" go home, she said.'
         for pair in (["Run go home.", "Run go home."], ["Rungohome.", "Rungohome."],
-                     ["Run go home.", "Rungohome."]):
+                     ["Run go home.", "Rungohome."],
+                     ["Run\u200bgo\u200chome.", "Run\u200bgo\u200chome."],
+                     ["Run\u200cgo home.", "Run-go-home."]):
             with self.subTest(pair=pair):
                 entries = [_entry(text, f"C{i}") for i, text in enumerate(pair)]
                 self.assertEqual([], self._duplicate_findings(entries[:1], source))
@@ -2879,6 +2886,51 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
             '"Ab ef" gh. "Cd e-f" gh. "Xy e-f" gh.')
         self.assertEqual(1, finding["details"]["source_occurrences"])
         self.assertEqual(2, finding["details"]["all_text_occurrences"])
+        # A fragment copy beside a spill is the line's one copy, in every
+        # spelling. Three emissions block 1/3 (#2715 round 2, L1).
+        finding, = self._duplicate_findings(
+            [_entry(text, f"C{i}") for i, text in
+             enumerate(["Waitgo sir.", "Wait-go-sir!", "Wait gosir!"])],
+            '"wait-go!" "sir." \n\n "now wait" go-sir, gh.')
+        self.assertEqual("blocking", finding["severity"])
+        self.assertEqual(1, finding["details"]["source_occurrences"])
+        self.assertEqual(3, finding["details"]["all_text_occurrences"])
+
+    def test_a_fragment_copy_cut_at_a_dropped_mark_counts_in_every_spelling(self):
+        """A mark between two quotation bodies is crossed for every spelling (#2715).
+
+        `"Cd!" "run run."` holds the line `Cd run run!` once, as two adjacent
+        fragments. The fused pass crossed the dropped `!` only where every
+        emitted spelling kept a word boundary there, so a U+200B or fused
+        spelling never reached the copy. Two such lines then passed against one
+        copy, and two faithful lines against two copies were refused when the
+        other copy was reachable.
+        """
+        one = '"Cd!" "run run."'
+        two = '"Cd-run!" "run." "Cd!" "run run."'
+        spill_and_two = '"Sir cd" run-run, she said. ' + two
+        for line in ("Cd run run!", "Cdrunrun!", "Cd\u200brun\u200crun!",
+                     "Cd\u200crun\u200crun!", "Cd\u200brun run!", "Cd-run run!"):
+            with self.subTest(line=line):
+                entries = [_entry(line, f"C{i}") for i in range(3)]
+                self.assertEqual([], self._duplicate_findings(entries[:1], one))
+                finding, = self._duplicate_findings(entries[:2], one)
+                self.assertEqual("blocking", finding["severity"])
+                self.assertEqual(1, finding["details"]["source_occurrences"])
+                self.assertEqual(2, finding["details"]["all_text_occurrences"])
+                self.assertEqual([], self._duplicate_findings(entries[:2], two))
+                self.assertEqual([], self._duplicate_findings(entries[:2], spill_and_two))
+                finding, = self._duplicate_findings(entries, two)
+                self.assertEqual("blocking", finding["severity"])
+                self.assertEqual(2, finding["details"]["source_occurrences"])
+                self.assertEqual(3, finding["details"]["all_text_occurrences"])
+        # Only a mark between two bodies is crossed. A mark in narration, or
+        # one between narration and a body, still divides two sentences, so
+        # the fused line has no copy there (gate 3 B1).
+        for source in ("Cd. Run run.", '"Ab" cd. "Run run."'):
+            with self.subTest(source=source):
+                self.assertEqual([], self._duplicate_findings(
+                    [_entry("Cdrunrun!", f"C{i}") for i in range(2)], source))
 
     def test_seam_duplicate_narration_excludes_source_excluded_quotes_symmetrically(self):
         """Role-specific seam checks exclude source-excluded quotes from narrator counts (#2558)."""
@@ -3646,6 +3698,47 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         finding, = self._duplicate_findings(entries, two_copies)
         self.assertEqual(2, finding["details"]["source_occurrences"])
         self.assertEqual(3, finding["details"]["all_text_occurrences"])
+
+    def test_fragment_runs_skip_the_bodies_before_them(self):
+        """Thousands of fragment runs do not rescan every body (#2715).
+
+        Each `"Go!" "home now, sir."` copy reaches `Gohome now sir.` only as a
+        run of adjacent fragments, which the fused pass rejects and the
+        fallback credits. Each check read every body from the first, and the
+        fallback checked every run, so the cost was quadratic in the source.
+        Each check now starts at the first body that ends after the run's
+        start, and the fallback stops once every emission has a copy.
+        """
+        import script_preflight
+        copies = 200
+        source = " ".join('"Go!" "home now, sir." The wind blew %d.' % index
+                          for index in range(copies))
+        entries = [_entry("Gohome now sir.", f"C{index}") for index in range(3)]
+        with patch("script_preflight._claim_crosses_source_boundary",
+                   wraps=script_preflight._claim_crosses_source_boundary) as boundary:
+            self.assertEqual([], self._duplicate_findings(entries, source))
+        # One check per run in the fused pass, then at most one per emission.
+        self.assertLessEqual(boundary.call_count, copies + 3)
+        firsts = [call.kwargs["first"] for call in boundary.call_args_list]
+        # Two bodies per copy, so the run at copy k skips the 2k bodies of the
+        # copies before it, and no body that reaches the run is skipped.
+        self.assertEqual(2 * (copies - 1), max(firsts))
+        # Back to back, each run starts where the previous body ends, and that
+        # body is skipped too.
+        back_to_back = " ".join('"Go!" "home now, sir."' for _index in range(copies))
+        with patch("script_preflight._claim_crosses_source_boundary",
+                   wraps=script_preflight._claim_crosses_source_boundary) as adjacent:
+            self.assertEqual([], self._duplicate_findings(entries, back_to_back))
+        for call in boundary.call_args_list + adjacent.call_args_list:
+            start, ranges, first = call.args[0], call.args[3], call.kwargs["first"]
+            self.assertTrue(all(stop <= start for _begin, stop in ranges[:first]))
+            self.assertTrue(first == len(ranges) or ranges[first][1] > start)
+        self.assertEqual(2 * (copies - 1),
+                         max(call.kwargs["first"] for call in adjacent.call_args_list))
+        # A source with one fragment copy still blocks the duplicate.
+        finding, = self._duplicate_findings(entries[:2], '"Go!" "home now, sir."')
+        self.assertEqual(1, finding["details"]["source_occurrences"])
+        self.assertEqual(2, finding["details"]["all_text_occurrences"])
 
     def test_a_long_unspent_token_does_not_repeat_work_per_candidate_copy(self):
         source = "a " + "b" * 300000
