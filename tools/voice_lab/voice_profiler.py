@@ -436,7 +436,7 @@ def extract_epub_passage(epub_path: str, target_chars: int = 600) -> str:
                 return data
             container = parse_epub_xml(
                 read_member('META-INF/container.xml', MAX_EPUB_XML_BYTES),
-                'META-INF/container.xml')
+                'META-INF/container.xml', package=True)
             opf_path = None
             for node in container.iter():
                 if node.tag.rsplit("}", 1)[-1] == "rootfile":
@@ -447,7 +447,8 @@ def extract_epub_passage(epub_path: str, target_chars: int = 600) -> str:
             if not opf_path or opf_path not in names:
                 return ""
             opf_dir = posixpath.dirname(opf_path)
-            opf = parse_epub_xml(read_member(opf_path, MAX_EPUB_XML_BYTES), opf_path)
+            opf = parse_epub_xml(read_member(opf_path, MAX_EPUB_XML_BYTES), opf_path,
+                                 package=True)
             spine_ids = [node.get("idref") for node in opf.iter()
                          if node.tag.rsplit("}", 1)[-1] == "itemref" and node.get("idref")]
             manifest = {node.get("id"): node.get("href") for node in opf.iter()

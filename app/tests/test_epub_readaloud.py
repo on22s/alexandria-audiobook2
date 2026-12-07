@@ -1,6 +1,8 @@
 """AA2 EPUB 3 read-aloud (#1779) — source-preserving SMIL, fail-closed mapping."""
 import codecs
 import io
+import os
+import tempfile
 import zipfile
 import unittest
 from unittest import mock
@@ -1069,6 +1071,169 @@ def _add_ncx(archive_bytes, ncx_bytes, *, keep_nav,
     return buffer.getvalue()
 
 
+class MislabelledPackageDocumentTests(unittest.TestCase):
+    """#2707 review 3 L2: package metadata UTF-8 contradicts is read as declared."""
+
+    def test_a_package_document_or_container_its_utf8_contradicts_is_read(self):
+        # The contradicted-declaration refusal ran on the container and the
+        # package document too, so a book whose OPF declares ISO-8859-1 over
+        # UTF-8 in dc:title failed in extraction and read-aloud export while
+        # load_epub read it. They hold metadata, not narration, so every
+        # reader reads them as declared, as on main.
+        from routers.script import extract_epub_text
+        utf8 = 'Café señor, crème brûlée, Noël, ça, olé'
+        self.assertGreaterEqual(sum(character > '\x7f' for character in utf8),
+                                alignment._UTF8_CONTRADICTION_MIN_SEQUENCES)
+        def container(declaration, text=''):
+            # ebooklib needs the rootfile's media type.
+            return (f'<?xml version="1.0"{declaration}?><container version="1.0" '
+                    'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                    '<rootfiles><rootfile full-path="OEBPS/content.opf" '
+                    'media-type="application/oebps-package+xml"/></rootfiles>'
+                    f'{text}</container>').encode('utf-8')
+
+        source = _put_member(_make_source_epub(), 'META-INF/container.xml', container(''))
+        with zipfile.ZipFile(io.BytesIO(source)) as archive:
+            opf = archive.read('OEBPS/content.opf').decode('utf-8')
+        opf = opf.replace('encoding="UTF-8"', 'encoding="ISO-8859-1"').replace(
+            'Synthetic Title', utf8).encode('utf-8')
+        rows = (('package document', 'OEBPS/content.opf', opf),
+                ('container', 'META-INF/container.xml',
+                 container(' encoding="ISO-8859-1"', utf8)))
+        for case, name, member in rows:
+            with self.subTest(case=case):
+                # The shared decision still refuses the same bytes as a chapter.
+                self.assertRegex(str(alignment.get_epub_markup_refusal(member, name)),
+                                 'declares ISO-8859-1 but its narrated text is valid UTF-8')
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    member, name, package=True))
+                raw = _put_member(source, name, member)
+                self.assertIn('Hello synthetic world.',
+                              extract_epub_text('s.epub', archive_bytes=raw))
+                if alignment.EPUB_AVAILABLE:
+                    # load_epub needs ebooklib, which the qwen-readalong
+                    # workflow does not install. The unit shards run this.
+                    with tempfile.TemporaryDirectory() as tmp:
+                        path = os.path.join(tmp, 'book.epub')
+                        with open(path, 'wb') as handle:
+                            handle.write(raw)
+                        self.assertIn(
+                            'Hello synthetic world.', alignment.load_epub(path))
+                built, report = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                    audio_filename='audiobook.mp3', script_entries=_script_entries())
+                self.assertEqual(2, report['spine_documents'])
+                self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+
+
+    def test_a_retained_page_its_utf8_contradicts_exports(self):
+        # #2707 review 4 L3: a navigation document that declares ISO-8859-1
+        # over its UTF-8 labels imported (extraction drops the table of
+        # contents, load_epub reads the book) and then failed the read-aloud
+        # export, after the audio existed. No retained page is narrated, so
+        # export reads it as declared, as main exported it, and so does every
+        # other retained page: a non-spine page and an image-only cover.
+        from routers.script import extract_epub_text
+        source = _put_member(
+            _with_retained_pages(_make_source_epub(), 'utf-8'),
+            'META-INF/container.xml',
+            # ebooklib needs the rootfile's media type.
+            b'<?xml version="1.0"?><container version="1.0" '
+            b'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+            b'<rootfile full-path="OEBPS/content.opf" '
+            b'media-type="application/oebps-package+xml"/></rootfiles></container>')
+        for name, refused in (('OEBPS/nav.xhtml', True), ('OEBPS/aux.xhtml', True),
+                              ('OEBPS/cover.xhtml', False)):
+            with zipfile.ZipFile(io.BytesIO(source)) as archive:
+                member = archive.read(name).replace(
+                    b'encoding="utf-8"', b'encoding="ISO-8859-1"')
+            with self.subTest(member=name):
+                # As a chapter, the same bytes are refused when UTF-8 reaches
+                # narrated text; the cover's UTF-8 is only in an alt attribute.
+                refusal = alignment.get_epub_markup_refusal(member, name)
+                if refused:
+                    self.assertRegex(str(refusal),
+                                     'declares ISO-8859-1 but its narrated text is valid UTF-8')
+                else:
+                    self.assertIsNone(refusal)
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    member, name, package=True))
+                raw = _put_member(source, name, member)
+                self.assertIn('Hello synthetic world.',
+                              extract_epub_text('s.epub', archive_bytes=raw))
+                if alignment.EPUB_AVAILABLE:
+                    # load_epub needs ebooklib, which the qwen-readalong
+                    # workflow does not install. The unit shards run this.
+                    with tempfile.TemporaryDirectory() as tmp:
+                        path = os.path.join(tmp, 'book.epub')
+                        with open(path, 'wb') as handle:
+                            handle.write(raw)
+                        self.assertIn(
+                            'Hello synthetic world.', alignment.load_epub(path))
+                built, report = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                    audio_filename='audiobook.mp3', script_entries=_script_entries())
+                self.assertEqual(2, report['spine_documents'])
+                self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    exported = archive.read(name)
+                # The page's text as ISO-8859-1 reads it, now in UTF-8.
+                self.assertIn(b'encoding="utf-8"', exported)
+                text = ''.join(ET.fromstring(member).itertext())
+                self.assertNotEqual(''.join(ET.fromstring(member.replace(
+                    b'ISO-8859-1', b'utf-8')).itertext()), text)
+                self.assertEqual(text, ''.join(ET.fromstring(exported).itertext()))
+
+    def test_an_ncx_its_utf8_contradicts_exports(self):
+        # #2707 review 5 F1: an EPUB 2 book whose NCX declares ISO-8859-1 over
+        # UTF-8 labels imported, then failed the read-aloud export with "no
+        # navigation document and no NCX to convert" after the audio existed.
+        # No reader narrates an NCX, so export reads it as declared, as main
+        # exported it, like the retained navigation document above.
+        from routers.script import extract_epub_text
+        source = _put_member(
+            _make_source_epub(), 'META-INF/container.xml',
+            # ebooklib needs the rootfile's media type.
+            b'<?xml version="1.0"?><container version="1.0" '
+            b'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+            b'<rootfile full-path="OEBPS/content.opf" '
+            b'media-type="application/oebps-package+xml"/></rootfiles></container>')
+        manifest = {'ncx': {'path': 'OEBPS/toc.ncx',
+                            'media_type': 'application/x-dtbncx+xml'}}
+        for label in ('Café', 'Café crème brûlée façade naïve élan côté'):
+            ncx = (b'<?xml version="1.0" encoding="ISO-8859-1"?>'
+                   + _NCX.replace(b'Chapter One', label.encode('utf-8')))
+            with self.subTest(label=label):
+                # As a chapter, the same bytes are refused.
+                self.assertRegex(
+                    str(alignment.get_epub_markup_refusal(ncx, 'OEBPS/toc.ncx')),
+                    'declares ISO-8859-1 but its narrated text is valid UTF-8')
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    ncx, 'OEBPS/toc.ncx', package=True))
+                raw = _add_ncx(source, ncx, keep_nav=False)
+                self.assertIn('Hello synthetic world.',
+                              extract_epub_text('s.epub', archive_bytes=raw))
+                if alignment.EPUB_AVAILABLE:
+                    # load_epub needs ebooklib, which the qwen-readalong
+                    # workflow does not install. The unit shards run this.
+                    with tempfile.TemporaryDirectory() as tmp:
+                        path = os.path.join(tmp, 'book.epub')
+                        with open(path, 'wb') as handle:
+                            handle.write(raw)
+                        self.assertIn(
+                            'Hello synthetic world.', alignment.load_epub(path))
+                # The label as ISO-8859-1 reads it, as main exported it.
+                self.assertEqual(
+                    [label.encode('utf-8').decode('latin-1')],
+                    [point['label'] for point in get_ncx_points(
+                        raw, manifest, 'OEBPS/content.opf')])
+                built, report = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                    audio_filename='audiobook.mp3', script_entries=_script_entries())
+                self.assertEqual(2, report['spine_documents'])
+                self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+
+
 class Utf32MarkupRefusalReaderTests(unittest.TestCase):
     """#2448 rev2: every reader and the export give one named UTF-32 refusal."""
 
@@ -1411,17 +1576,19 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
     def test_a_page_whose_only_decode_damage_is_in_its_title_exports_as_on_main(self):
         # #2449 owner decision: decode damage confined to a head title does
         # not refuse the page. A retained cover page with it fails the
-        # strict export exactly as on main (the reader parses the bytes
-        # itself), and a narrated chapter with it exports with the same SMIL
-        # as its UTF-8 twin: no replacement reaches narrated or SMIL-referenced
-        # text, and the title is re-encoded into the page as decoded.
+        # strict export as on main (the reader parses the bytes itself), and
+        # a narrated chapter with it exports with the same SMIL as its UTF-8
+        # twin: no replacement reaches narrated or SMIL-referenced text, and
+        # the title is re-encoded into the page as decoded. Since #2707
+        # review 1 the spine reader reads the ASCII page as extraction does,
+        # so the cover fails at the export check, like the UTF-7 page.
         from routers.script import extract_epub_text
         base = _with_retained_pages(_make_source_epub(), 'utf-8')
         with zipfile.ZipFile(io.BytesIO(base)) as archive:
             cover = archive.read('OEBPS/cover.xhtml').decode('utf-8')
             chapter = archive.read('OEBPS/ch1.xhtml').decode('utf-8')
         cover_body = cover.split('?>', 1)[1]
-        for codec, message in (('ascii', 'Spine document is malformed'),
+        for codec, message in (('ascii', 'Built EPUB XHTML is malformed'),
                                ('utf-7', 'Built EPUB XHTML is malformed')):
             payload = (f'<?xml version="1.0" encoding="{codec}"?>'
                        + cover_body).encode('utf-8')

@@ -651,6 +651,37 @@ class ShiftJisNavigationTests(unittest.TestCase):
                                   ('toc.ncx', 'selected_epub2_navigation')],
                                  navigation_sources(report))
 
+    def test_a_private_use_label_is_malformed_under_every_japanese_label(self):
+        # #2707 review 2 M1: Python's cp932 reads the user-defined pairs
+        # 0xF040-0xF9FC as U+E000-U+E757 and 0xA0 as U+F8F0. A label made of
+        # one became a chapter heading of a private-use character, which the
+        # speech text then drops. Every Japanese label refuses it, as main
+        # refused it under shift_jis, and the book falls back to the body.
+        for label in ('Shift_JIS', 'x-sjis', 'windows-31j', 'cp932', 'MS932'):
+            for invalid in (b'\xf0\x40', b'\xf5\x9e', b'\xf9\xfc', b'\xa0'):
+                nav_body = japanese_nav('cp932', declaration=(
+                    f'<?xml version="1.0" encoding="{label}"?>')).replace(
+                        '第一章'.encode('cp932'), invalid)
+                for nav_in_spine in (True, False):
+                    with self.subTest(label=label, invalid=invalid,
+                                      nav_in_spine=nav_in_spine):
+                        text, report = extract(navigation_epub(
+                            nav_body=nav_body, nav_in_spine=nav_in_spine))
+                        self.assertEqual(UNLABELLED_CHAPTERS, text)
+                        self.assertEqual(
+                            [('nav.xhtml', 'missing_or_malformed_navigation'),
+                             (None, 'epub3_unavailable_or_empty_try_epub2'),
+                             (None, 'no_epub2_navigation')],
+                            navigation_sources(report))
+        # The same nav with its labels intact is selected under every label.
+        for label in ('Shift_JIS', 'x-sjis', 'windows-31j', 'cp932', 'MS932'):
+            with self.subTest(label=label, invalid=None):
+                text, report = extract(navigation_epub(nav_body=japanese_nav(
+                    'cp932', declaration=f'<?xml version="1.0" encoding="{label}"?>')))
+                self.assertIn('第一章', text)
+                self.assertEqual(('nav.xhtml', 'selected_epub3_navigation'),
+                                 navigation_sources(report)[0])
+
     def test_a_shift_jis_declaration_keeps_the_shared_refusals(self):
         declaration = '<?xml version="1.0" encoding="shift_jis"?>'
         valid = japanese_nav('shift_jis')

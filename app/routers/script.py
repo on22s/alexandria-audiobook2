@@ -122,6 +122,10 @@ from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollect
 from alexandria_alignment import (
     HTML_RCDATA_TAGS,
     HTML_SKIPPED_TAGS,
+    HTML_SKIP_OPEN_RE,
+    XHTML_HEAD_OPEN_RE,
+    Html5CommentMixin,
+    is_extraction_doctype_hazard,
     EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
@@ -526,7 +530,7 @@ def _get_anchor_id(tag, attrs):
             or (attributes.get('name') if tag == 'a' else None))
 
 
-class _HTMLTextExtractor(HTMLParser):
+class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
     """Strip HTML tags from EPUB content, preserving block-level structure.
 
     A real ``<hr/>`` scene break is written as ``speech_policy.SCENE_BREAK_MARKER``
@@ -962,15 +966,13 @@ class _HTMLTextExtractor(HTMLParser):
         return ''.join(text_parts), positions
 
 
-# Conservative hint for the XML pass below, derived from the same
-# SKIP_TAGS set: a resource with no possible '<skip-name' opening (XML
-# name boundary, case-insensitive) cannot contain a real ignored element
-# or a metadata literal that could become a phantom ignored start, so it
-# needs neither the UTF-8 copy nor the Expat pass. False positives (e.g.
+# Conservative hint for the XML pass below (``HTML_SKIP_OPEN_RE``,
+# imported from alexandria_alignment and built from the same SKIP_TAGS set,
+# so the #2449 decision shares it): a resource with no possible '<skip-name'
+# opening (XML name boundary, case-insensitive) cannot contain a real ignored
+# element or a metadata literal that could become a phantom ignored start, so
+# it needs neither the UTF-8 copy nor the Expat pass. False positives (e.g.
 # a literal opening inside CDATA/PI/DTD text) simply take the XML path.
-_POTENTIAL_SKIP_OPEN_RE = re.compile(
-    r'<(?:' + '|'.join(sorted(_HTMLTextExtractor.SKIP_TAGS)) +
-    r')(?=[\t\n\r\f />]|$)', re.IGNORECASE | re.ASCII)
 # Conservative linear hint for possible HTML `hidden` markup. Any occurrence of
 # the exact bytes `hidden` engages the strict pass, which then decides with the
 # one attribute predicate. This covers a literal `hidden="..."` attribute and a
@@ -981,13 +983,12 @@ _POTENTIAL_SKIP_OPEN_RE = re.compile(
 # unchanged when nothing is hidden. A plain substring test is linear and has
 # none of the backtracking memory a start-tag regex needs on a huge tag.
 _HIDDEN_MARKUP_HINT = 'hidden'
-# Conservative linear hint for a possible XHTML ``head`` element (#2561): a
-# start tag named ``head``, optionally prefixed, never prose that merely
-# contains the word. It engages the well-formedness probe and the XML pass,
-# which decide by namespace and exact name. The prefix class excludes ``<``,
-# so the scans started at different ``<`` never overlap and the search is
-# linear.
-_POTENTIAL_HEAD_OPEN_RE = re.compile(r'<(?:[^\s<>/:!?="\']+:)?head(?=[\t\n\r />])')
+# Conservative linear hint for a possible XHTML ``head`` element (#2561,
+# ``XHTML_HEAD_OPEN_RE``, imported from alexandria_alignment): a start
+# tag named ``head``, optionally prefixed, never prose that merely contains
+# the word. It engages the well-formedness probe and the XML pass, which
+# decide by namespace and exact name. The prefix class excludes ``<``, so the
+# scans started at different ``<`` never overlap and the search is linear.
 # HTML void elements omit no text of their own, so a hidden void element is
 # not counted as an omitted element in the extraction report.
 _XML_VOID_TAGS = frozenset({
@@ -1035,7 +1036,7 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     element (its lexical start is not directly reported by Expat).
     Resources with no possible skip opening (or hidden markup, when hidden
     handling applies) skip the copy and the XML pass entirely (see
-    _POTENTIAL_SKIP_OPEN_RE and _HIDDEN_MARKUP_HINT).
+    HTML_SKIP_OPEN_RE and _HIDDEN_MARKUP_HINT).
     This helper is invoked only for application/xhtml+xml resources (see
     extract_epub_text): if the resource is not XML well-formed, a genuine
     ExpatError rejects actionably with the pending ignored element named
@@ -1043,7 +1044,7 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     failure.
     """
     has_hidden_attr = omit_hidden and _HIDDEN_MARKUP_HINT in html_content
-    if (not _POTENTIAL_SKIP_OPEN_RE.search(html_content) and not has_hidden_attr
+    if (not HTML_SKIP_OPEN_RE.search(html_content) and not has_hidden_attr
             and not omit_head):
         return html_content
 
@@ -1078,19 +1079,13 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
             return f'<a id={quoteattr(anchor_id)}></a>'
         return None
 
-    def doctype_hazard(name, system_id, public_id, has_internal_subset):
-        return (has_internal_subset
-                or bool(_POTENTIAL_SKIP_OPEN_RE.search(name or ''))
-                or bool(_POTENTIAL_SKIP_OPEN_RE.search(system_id or ''))
-                or bool(_POTENTIAL_SKIP_OPEN_RE.search(public_id or '')))
-
     try:
         cut = cut_xml_subtrees(
             html_content,
             skip_tags=_HTMLTextExtractor.SKIP_TAGS,
             omit_hidden=omit_hidden,
             omit_processing_instructions=True,
-            doctype_hazard=doctype_hazard,
+            doctype_hazard=is_extraction_doctype_hazard,
             on_element=track_hidden if stats is not None else None,
             omit_xhtml_head=omit_head,
             keep_subtree_at=keep_subtree_at,
@@ -1511,7 +1506,7 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
     omit_hidden = False
     if media_type == 'application/xhtml+xml':
         has_hidden = _HIDDEN_MARKUP_HINT in html_content
-        has_head = bool(_POTENTIAL_HEAD_OPEN_RE.search(html_content))
+        has_head = bool(XHTML_HEAD_OPEN_RE.search(html_content))
         xml_semantics = (has_hidden or has_head) and html_hidden_handling_applies(
             media_type, xml_well_formed=is_well_formed_xml(html_content))
         apply_head = has_head and xml_semantics
