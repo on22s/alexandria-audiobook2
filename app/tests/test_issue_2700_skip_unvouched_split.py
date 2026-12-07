@@ -60,6 +60,10 @@ UNVOUCHED_SOURCES = {
     "2709 three elisions, no comma": "‘We was comin’ an’ singin’ “Jerusalem” all night’ she said.",
     # #2708: the same doubt with a double-quoted speech outside the span.
     "2708": HEAD + " “Run!” Mara yelled.",
+    # #2709 review 3: a term in narration before a later unlisted elision in
+    # narration fits a British speech too, so Skip still refuses it.
+    "2709 term in narration, later unlisted elision": (
+        "Pap called it ‘courtin’. “Git,” he says, so I went on whittlin’."),
 }
 
 # Correct Skips main saves; the rows are main's. Titles, nicknames, scare
@@ -154,6 +158,29 @@ CORRECT_SKIPS = {
         "Ma called it ‘courtin’. “Come in,” he said. “I was just goin’ to make tea.”",
         [("NARRATOR", "Ma called it ‘courtin’."), ("SPOKEN", "Come in,"),
          ("NARRATOR", "he said."), ("SPOKEN", "I was just goin’ to make tea.")]),
+    # #2709 review 3: the elision reading of a term inside a speech cannot
+    # cross that speech's closer, and a function word (`ol’`) is never the
+    # closer of a British reading.
+    "dq+elided term inside a speech, later ol’": (
+        "“They call it ‘courtin’,” Ma said. “Fine,” said the ol’ man.",
+        [("SPOKEN", "They call it ‘courtin’,"), ("NARRATOR", "Ma said."),
+         ("SPOKEN", "Fine,"), ("NARRATOR", "said the ol’ man.")]),
+    "dq+elided term inside a speech, straight quotes": (
+        "\"They call it 'courtin',\" Ma said. \"Fine,\" said the ol' man.",
+        [("SPOKEN", "They call it 'courtin',"), ("NARRATOR", "Ma said."),
+         ("SPOKEN", "Fine,"), ("NARRATOR", "said the ol' man.")]),
+    "dq+term holding an’, later ol’": (
+        "She ordered ‘fish an’ chips’ and said “thanks” to the ol’ man.",
+        [("NARRATOR", "She ordered ‘fish an’ chips’ and said"), ("SPOKEN", "thanks"),
+         ("NARRATOR", "to the ol’ man.")]),
+    "dq+term ending O’, later ol’": (
+        "The hymn began ‘Abide with me, O’ and stopped. “Sing,” she said to the ol’ dog.",
+        [("NARRATOR", "The hymn began ‘Abide with me, O’ and stopped."), ("SPOKEN", "Sing,"),
+         ("NARRATOR", "she said to the ol’ dog.")]),
+    "dq+elided term, comma, later ol’": (
+        "He wrote ‘courtin’, then said “go” to the ol’ man.",
+        [("NARRATOR", "He wrote ‘courtin’, then said"), ("SPOKEN", "go"),
+         ("NARRATOR", "to the ol’ man.")]),
     "nest+speech ending in -in": (
         "‘They said “stay” in the cabin’, Tom said, an’ left.",
         [("SPOKEN", "They said stay in the cabin"), ("NARRATOR", ", Tom said, an’ left.")]),

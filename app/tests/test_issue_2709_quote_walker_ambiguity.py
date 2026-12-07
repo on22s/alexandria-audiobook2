@@ -37,6 +37,20 @@ The review of the second fix found two more:
 - With two elisions before the nested quote (`goin’ an’ “home”,’`), the second
   elision was taken as the orphan closer and the real `,’` was never reached.
   An elision found by the search is now a candidate, and the search goes on.
+
+The review of the third fix found three more:
+
+- A single-quoted term inside a double-quoted speech abstained when dialect
+  followed in the narration (`“They call it ‘courtin’,” Ma said. “Fine,” said
+  the ol’ man.`). The elision reading cannot run past the closer of the speech
+  that holds the term, so the search for its end now stops there.
+- In narration, any later elision closed the elision reading, including a
+  function word that needs a word after it (`to the ol’ man`). The listed
+  function words are no longer closers. A later dropped g or an unlisted word
+  can still close a British reading, and those chunks still abstain; they are
+  pinned in `TRADE_OFFS`.
+- Nothing pinned the pair guard's inch-mark skip, single list entries, or a
+  recorded mark that sits at a span's closer.
 """
 import contextlib
 import io
@@ -106,9 +120,11 @@ UNSETTLED = {
     # The closer after the pair is an elision, and so is the later mark that
     # can close the speech instead.
     "elision closer, later elision": "‘He said “run” an’ kept goin’ she said.",
-    # The chain runs to its last elision, `wi’`, which can close the speech
-    # after the pair; stopping at `an’` would leave the pair outside.
-    "three elisions, the last one after the pair": "‘I was comin’ an’ “home” wi’ she said.",
+    # The chain runs to its last dropped g, `goin’`, which can close the
+    # speech after the pair; stopping at `singin’` would leave the pair
+    # outside. The function word `an’` between them is never the closer.
+    "three elisions, the last one after the pair": (
+        "‘We was comin’ singin’ “Jerusalem” an’ goin’ she said."),
     # The elision reading may not end inside a pair that opened after the
     # closer, but an opener with no closer after it is no pair: the stray
     # straight mark does not hide `,’`. A low-high `„home“` closes at `“`,
@@ -121,6 +137,16 @@ UNSETTLED = {
     "elision, no comma, wi’": "‘He said “run” wi’ Tom’ she said.",
     "elision, no comma, capital Goin’": "‘He said “run”. Goin’ home’ she said.",
     "ol’ before the nested quote, no comma": "‘The ol’ “Jerusalem” song’ she said.",
+    # Review 3 nit 3: an opener whose only later closer is an inch mark is no
+    # pair, so the later `goin’` does not lie inside it and can close the speech.
+    "elision closer, later opener closed only by an inch mark": (
+        "‘He said “run” an’ “stop, kept goin’ she said of the 6” board."),
+    # Review 3 nit 4: the straight mark after `"Go"` both closes the straight
+    # span `'. "Go"'` and can open a sibling speech. The possessive lookahead
+    # at `dogs’` records it there, so a recorded mark sits exactly at the
+    # closer of a span that holds a pair, and that counts.
+    "recorded mark at the closer of a straight span": (
+        "‘The dogs’ \"run\"'. \"Go\"', he said. 'No' she said’"),
 }
 
 # Splits the marks settle. Main certifies each, and so does the fix.
@@ -200,6 +226,63 @@ SETTLED = {
     # A plural possessive in capitals is no orphan closer either.
     "elision closer, later capital plural possessive": (
         "‘I was goin’ she said, and “Run!” came from the BOYS’ room."),
+    # Review 3 M1: the term lies inside a double-quoted speech, so the elision
+    # reading would have to cross that speech's own closer. It has one reading.
+    "term inside a speech, later ol’ in narration": (
+        "“They call it ‘courtin’,” Ma said. “Fine,” said the ol’ man."),
+    "term inside a speech, later unlisted elision in narration": (
+        "“He kept sayin’ ‘I’m goin’,” Ma said. “Fine,” Pa said, still whittlin’."),
+    "term inside a speech, straight quotes": (
+        "\"They call it 'courtin',\" Ma said. \"Fine,\" said the ol' man."),
+    "term inside a speech, function word term": (
+        "“You should say ‘an’,” Ma said. “Fine,” said the ol’ man."),
+    "term inside a speech, mid-speech": (
+        "“They call it ‘courtin’ round here,” Ma said. “Fine,” Pa said, still whittlin’."),
+    "term inside a speech, guillemets": (
+        "«They call it ‘courtin’,» Ma said. «Fine,» said the ol’ man."),
+    # A speech that runs on into a second paragraph opens it again, and the
+    # term there lies inside that speech too.
+    "term inside a speech, second paragraph": (
+        "“We went to the dance.\n\n“They call it ‘courtin’,” Ma said. “Fine,” Pa said, "
+        "still whittlin’."),
+    # Review 3 L1: a function word needs a word after it, so it is never the
+    # closer the elision reading looks for.
+    "term in narration, later ol’": "Pap called it ‘courtin’. “Fine,” said the ol’ man.",
+    "term in narration, later an’": "He called it ‘courtin’. “Come in,” he said, an’ left.",
+    "term in narration, later o’": "He called it ‘courtin’. “Come in,” he said, with a cup o’ tea.",
+    "term in narration, later wi’": "He called it ‘courtin’. “Come in,” he said, an’ sat wi’ Ma.",
+    "term in narration, later th’": "He called it ‘courtin’. “Come in,” he said from th’ door.",
+    "term in narration, comma, later ol’": "He wrote ‘courtin’, then said “go” to the ol’ man.",
+    "term mornin’, later ol’": (
+        "We said ‘mornin’ to the widow. “Mornin’,” she says to the ol’ man."),
+    "term O’, later ol’": (
+        "The hymn began ‘Abide with me, O’ and stopped. “Sing,” she said to the ol’ dog."),
+    "term holding an’ with an s closer, later ol’": (
+        "She ordered ‘fish an’ chips’ and said “thanks” to the ol’ man."),
+    # Review 3 L2: the guard skips the inch mark `6”`, so `goin’` lies inside
+    # the speech that opens at `“Get` and is no orphan.
+    "term in narration, inch mark inside a later speech": (
+        "Pa called it ‘courtin’. “Go,” he said. “Get the 6” board, I’m goin’ now,” he said."),
+    "term in narration, inch mark and an’ inside a later speech": (
+        "Pa called it ‘courtin’. “Go,” he said. “Get the 6” board an’ go,” he said."),
+}
+
+# Correct chunks main certifies that still abstain, by design. A term in
+# narration ends in a listed elision, and a later mark after a dropped g or an
+# unlisted word lies in narration. The marks fit a British speech as well
+# (`‘courtin’. “Git,” he says, so I went on whittlin’`), so the analysis cannot
+# choose between the readings and asks the model.
+TRADE_OFFS = {
+    "term in narration, later unlisted elision": (
+        "Pap called it ‘courtin’. “Git,” he says, so I went on whittlin’."),
+    "term in narration, later dropped g": (
+        "We said ‘mornin’ to the widow. “Mornin’,” she says. Then Jim come along, singin’."),
+    "term in narration, comma, later unlisted elision": (
+        "He wrote ‘courtin’, then said “go” while whittlin’."),
+    # `chips’` may be a plural possessive (`the boys’ and girls’ rooms`), so
+    # the British reading runs on to `whittlin’`.
+    "term holding an’ with an s closer, later unlisted elision": (
+        "She ordered ‘fish an’ chips’ and said “thanks” while whittlin’."),
 }
 
 # Known limits: main's certification is kept, and it is wrong. Each is a
@@ -228,7 +311,33 @@ KNOWN_LIMITS = {
     # Review 2 leftover 4: the doubled closer after an elision follows a mark,
     # not a letter or punctuation, so it is no orphan.
     "elision closer, doubled closer": "‘He said “run”, so keep goin’’ she said.",
+    # Review 3: a speech cannot end on the function word `wi’`, so it is no
+    # closer, and nothing else after the pair closes the speech.
+    "elision closer, only a function word after the pair": (
+        "‘I was comin’ an’ “home” wi’ she said."),
 }
+
+# Every listed elision, pinned one by one (review 3 nit 2): dropping a word
+# from the list, or adding one, must fail a test.
+EXPECTED_ELIDED_WORDS = """
+    an o ol wi th
+    anythin askin beggin bein bleedin blessin breathin bringin burnin buyin
+    callin carryin changin chasin climbin closin comin cookin courtin crawlin
+    creepin cryin cursin cuttin dancin darlin doin dressin drinkin drivin dyin
+    eatin evenin everythin fallin feelin fetchin fightin fishin fixin floatin
+    flyin followin gamblin gatherin gettin goin grinnin growin hammerin hangin
+    havin hearin helpin hidin hittin holdin hopin howlin huntin hurtin jumpin
+    keepin kickin killin kissin knockin knowin laughin learnin leavin lettin
+    listenin livin lookin losin lovin lyin makin meetin missin mornin movin
+    mutterin nothin openin passin payin pickin playin puddin pullin pushin
+    puttin ramblin readin ridin ringin risin rollin rovin runnin rushin sailin
+    savin sayin screamin seein sellin sendin settin shakin shinin shootin
+    shoutin showin shuttin singin sinkin sittin sleepin slippin smilin somethin
+    speakin spendin standin startin stayin stealin stickin stoppin sufferin
+    swimmin takin talkin teachin tellin thinkin throwin touchin travelin tryin
+    turnin usin visitin waitin wakin walkin wantin watchin wearin whisperin
+    whistlin winnin wishin wonderin workin writin yellin
+""".split()
 
 
 def _decide(source):
@@ -252,6 +361,25 @@ class QuoteWalkerAmbiguityTests(unittest.TestCase):
                 # "quotes" still returns what the marks say, uncertified.
                 self.assertEqual(analysis["regions"], rows)
                 self.assertTrue(is_marks_split_unvouched(analysis))
+
+    def test_a_term_in_narration_before_later_dialect_still_abstains(self):
+        # The trade-off is pinned so that a change to it is noticed.
+        for label, source in TRADE_OFFS.items():
+            with self.subTest(source=label):
+                analysis, decisions = _decide(source)
+                self.assertTrue(analysis["uncertain_single_quoted_speech"])
+                self.assertEqual("quote_forced", decisions["quotes"][1])
+                self.assertTrue(is_marks_split_unvouched(analysis))
+
+    def test_each_listed_elision_reads_as_one(self):
+        # Each word in its own chunk: the term closer is an elision, so the
+        # later `home’` can close the speech and the pair may lie inside it.
+        self.assertEqual(sorted(EXPECTED_ELIDED_WORDS), sorted(pq._ELIDED_WORDS))
+        for word in EXPECTED_ELIDED_WORDS:
+            with self.subTest(word=word):
+                analysis = analyze_outer_quote_regions(
+                    f"‘He said “run” so I was {word}’ home’ she said.")
+                self.assertTrue(analysis["uncertain_single_quoted_speech"])
 
     def test_the_issue_splits_are_the_marks_own(self):
         # The fix records doubt; it does not move a boundary. The regions are

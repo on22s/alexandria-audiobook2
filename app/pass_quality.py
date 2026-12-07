@@ -34,7 +34,6 @@ _VALID_SEGMENT_TYPES = {"NARRATOR", "SPOKEN"}
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             LINE_BREAK as _LINE_BREAK,
-                            _is_opener_shaped as _is_straight_opener_shaped,
                             PAIRED as _PAIRED, QUOTE_MARKS as _DS_QUOTE_MARKS,
                             classify_german_high_marks as _classify_german_high_marks,
                             dash_line_unverified_prefixes as _dash_prefixes,
@@ -46,6 +45,7 @@ from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             has_strong_dash_line as _has_strong_dash_line,
                             is_inch_mark as _is_inch_mark,
                             is_number_char as _is_number_char,
+                            is_opener_shaped as _is_straight_opener_shaped,
                             split_dash_line as _split_dash_line)
 
 _QUOTE_CHARS = set(_DS_QUOTE_MARKS) | {'”'}
@@ -72,8 +72,9 @@ _STRAIGHT_SINGLE_ELISION = re.compile(
 # (and), `o’` (of), `ol’`, `wi’`, `th’`, and the dropped g of common verbs
 # (`goin’`, `nothin’`). It is a closed list because no word shape separates a
 # dropped g from an ordinary word in `-in`: `cabin’`, `train’`, `again’` and
-# `Robin’` close their quotations (#2709 review 2). None of these words is an
-# English word in its own right.
+# `Robin’` close their quotations (#2709 review 2). The dropped-g forms are not
+# English words without their apostrophe. `an` and `o` are, as the article and
+# the vocative (`O Lord`), so a term that ends `an’` or `O’` is read both ways.
 _ELIDED_WORDS = frozenset("""
     an o ol wi th
     anythin askin beggin bein bleedin blessin breathin bringin burnin buyin
@@ -93,6 +94,10 @@ _ELIDED_WORDS = frozenset("""
     turnin usin visitin waitin wakin walkin wantin watchin wearin whisperin
     whistlin winnin wishin wonderin workin writin yellin
 """.split())
+# The listed function words: `and`, `of`, `old`, `with`, `the`. Each needs a
+# word after it, so a speech cannot end on one, and the elision search never
+# takes one as the closer a speech left behind (`said “thanks” to the ol’ man`).
+_MID_PHRASE_ELISIONS = frozenset(("an", "o", "ol", "wi", "th"))
 _FINAL_WORD = re.compile(r"(?<![^\W\d_])[^\W\d_]+$")
 # The other-convention pairs a single-quoted speech can quote someone with.
 # Derived from dialogue_spans' single PAIRED table (Rule 15) so guillemets and
@@ -239,17 +244,24 @@ def _walk_single_quote_closer(text, index, limit, opener, ambiguous, memo):
     return True
 
 
-def _is_elided_word_before(text, index):
-    """Does the word that ends at `index` read as a dialect elision (`goin’`)?
+def _get_elided_word_before(text, index):
+    """-> the listed elision, in lower case, that ends at `index`, or "".
 
-    Only `_ELIDED_WORDS` do, in lower case or with a capital first letter
-    (`Goin’ home`); a name or an ordinary word in `-in` does not.
+    Only `_ELIDED_WORDS` are, in lower case or with a capital first letter
+    (`Goin’ home`); a name or an ordinary word in `-in` is not.
     """
     match = _FINAL_WORD.search(text, max(0, index - 32), index)
     if match is None:
-        return False
+        return ""
     word = match.group()
-    return (word.islower() or word.istitle()) and word.lower() in _ELIDED_WORDS
+    if (word.islower() or word.istitle()) and word.lower() in _ELIDED_WORDS:
+        return word.lower()
+    return ""
+
+
+def _is_elided_word_before(text, index):
+    """Does the word that ends at `index` read as a dialect elision (`goin’`)?"""
+    return bool(_get_elided_word_before(text, index))
 
 
 def _paired_quote_mark_positions(text, memo):
@@ -275,6 +287,60 @@ def _last_non_inch_mark(text, mark, memo):
     return cached
 
 
+def _get_open_pairs_after_mark(text, mark_at, open_pairs):
+    """-> the other-convention openers in `open_pairs` still open once the mark
+    at `mark_at` is read, as a new frozenset.
+
+    An inch mark changes nothing. A mark closes every open opener it pairs
+    with; a mark that closes nothing opens a pair when it is an opener. A
+    straight mark cannot say which way it faces, so one that closes a speech
+    opened before the walk began (`tonight," he said`) opens a pair only when
+    `dialogue_spans.is_opener_shaped` says so.
+    """
+    mark = text[mark_at]
+    if _is_inch_mark(text, mark_at, mark):
+        return open_pairs
+    closed = frozenset(opener for opener in open_pairs
+                       if (opener, mark) in _DOUBLE_QUOTE_PAIR_SET)
+    if closed:
+        return open_pairs - closed
+    if mark in _PAIR_OPENERS and (mark not in _SELF_PAIRED
+                                  or _is_straight_opener_shaped(text, mark_at)):
+        return open_pairs | {mark}
+    return open_pairs
+
+
+def _get_pairs_open_at(text, index, memo):
+    """-> the other-convention openers of `index`'s paragraph still open at
+    `index`, as a frozenset.
+
+    One walk over the paired marks fills the per-scan cache, so each call is a
+    lookup. The walk starts afresh at each blank line: a speech that runs on
+    into the next paragraph opens it again with its own mark.
+    """
+    from bisect import bisect_right
+    marks = _paired_quote_mark_positions(text, memo)
+    cached = memo.get("open_pair_states")
+    if cached is None:
+        paragraph_starts = [match.end() for match in _BLANK_LINE.finditer(text)]
+        states, open_pairs, paragraph = [], frozenset(), 0
+        for mark_at in marks:
+            while (paragraph < len(paragraph_starts)
+                   and paragraph_starts[paragraph] <= mark_at):
+                open_pairs = frozenset()
+                paragraph += 1
+            open_pairs = _get_open_pairs_after_mark(text, mark_at, open_pairs)
+            states.append(open_pairs)
+        cached = (states, paragraph_starts)
+        memo["open_pair_states"] = cached
+    states, paragraph_starts = cached
+    last = bisect_right(marks, index) - 1
+    if last < 0 or (bisect_right(paragraph_starts, index)
+                    > bisect_right(paragraph_starts, marks[last])):
+        return frozenset()
+    return states[last]
+
+
 def _find_orphan_single_closer(text, index, limit, memo):
     """-> the later `text[index]` mark before `limit` where the elision
     reading of the closer at `index` closes the span instead, or -1.
@@ -282,14 +348,21 @@ def _find_orphan_single_closer(text, index, limit, memo):
     The mark must not start a word, and must follow punctuation or a paired
     closer (`’ome,’`). After a dialect elision (`an’`, `goin’`) it may also
     follow a letter (`’ome’ she said`), except an `s`, whose mark reads as a
-    plural possessive (`the boys’ bikes`). A mark that is itself an elision
-    (`goin’ an’ “home”,’`) may be the closer too, so the search records it and
-    goes on: the result is the last mark of the chain, which gives the longest
-    span. A real single-quote opener before it ends the search, because the
-    later mark may then close that opener's quotation. A mark inside an
-    other-convention pair that opened after `index` and closes after the mark
-    is skipped: the span would end inside a quotation it opened (`‘the
-    courtin’. “I was goin’ to make tea.”`), so that reading does not fit.
+    plural possessive (`the boys’ bikes`). A mark that is itself a dropped-g
+    elision (`goin’ an’ singin’ “home”,’`) may be the closer too, so the search
+    records it and goes on: the result is the last mark of the chain, which
+    gives the longest span. A listed function word (`an’`, `o’`, `ol’`) needs a
+    word after it, so it is never the closer and the search passes it. A real
+    single-quote opener before it ends the search, because the later mark may
+    then close that opener's quotation.
+
+    Two pairs bound the reading. A mark inside an other-convention pair that
+    opened after `index` and closes after the mark is skipped: the span would
+    end inside a quotation it opened (`‘the courtin’. “I was goin’ to make
+    tea.”`). And when `index` itself lies inside such a pair, the search ends
+    at that pair's closer: the span cannot run out of the speech that holds
+    its opener (`“They call it ‘courtin’,” Ma said. “Fine,” said the ol’
+    man.`), so the closer at `index` has only one reading.
     """
     char = text[index]
     position = text.find(char, index + 1, limit)
@@ -302,26 +375,24 @@ def _find_orphan_single_closer(text, index, limit, memo):
         limit = openers[at]
     marks = _paired_quote_mark_positions(text, memo)
     next_mark = bisect_right(marks, index)
-    open_marks = set()  # the openers after `index` still unclosed
+    enclosing = _get_pairs_open_at(text, index, memo)
+    if enclosing:
+        for at in range(next_mark, len(marks)):
+            mark_at = marks[at]
+            if mark_at >= limit:
+                break
+            if (any((opener, text[mark_at]) in _DOUBLE_QUOTE_PAIR_SET
+                    for opener in enclosing)
+                    and not _is_inch_mark(text, mark_at, text[mark_at])):
+                limit = mark_at
+                break
+    open_marks = frozenset()  # the openers after `index` still unclosed
 
     def is_inside_later_pair(position):
-        nonlocal next_mark
+        nonlocal next_mark, open_marks
         while next_mark < len(marks) and marks[next_mark] < position:
-            mark_at = marks[next_mark]
-            mark = text[mark_at]
+            open_marks = _get_open_pairs_after_mark(text, marks[next_mark], open_marks)
             next_mark += 1
-            if _is_inch_mark(text, mark_at, mark):
-                continue
-            closed = [opener for opener in open_marks
-                      if (opener, mark) in _DOUBLE_QUOTE_PAIR_SET]
-            open_marks.difference_update(closed)
-            # A straight mark cannot say which way it faces, so one that
-            # closes a speech opened before `index` (`tonight," he said`)
-            # must not read as opening a new pair.
-            if (not closed and mark in _PAIR_OPENERS
-                    and (mark not in _SELF_PAIRED
-                         or _is_straight_opener_shaped(text, mark_at))):
-                open_marks.add(mark)
         return any(_last_non_inch_mark(text, closer, memo) > position
                    for opener in open_marks
                    for paired_opener, closer in _DOUBLE_QUOTE_PAIRS
@@ -340,9 +411,11 @@ def _find_orphan_single_closer(text, index, limit, memo):
                 if elided is None:
                     elided = _is_elided_word_before(text, index)
                 if elided:
-                    if not _is_elided_word_before(text, position):
+                    word = _get_elided_word_before(text, position)
+                    if not word:
                         return position
-                    found = position
+                    if word not in _MID_PHRASE_ELISIONS:
+                        found = position
         position = text.find(char, position + 1, limit)
     return found
 
