@@ -809,6 +809,8 @@ _LINE_BREAK_RE = re.compile(LINE_BREAK)
 # One non-whitespace character. An unclosed opener whose paragraph body holds
 # none of these is not speech: there are no words to speak.
 _NON_WHITESPACE = re.compile(r"\S")
+# French typography spaces a quote from its marks with these (`«\xa0Bonjour\xa0»`).
+_NO_BREAK_SPACES = "\xa0\u202f"
 
 
 def _paragraph_breaks(text):
@@ -874,7 +876,8 @@ def _is_reopening(text, position, marks):
 
     A multi-paragraph speech re-opens its quote after a blank line. Quoted
     verse re-opens it at each line, and there the last quote mark before it
-    is the same opener. After any other mark on the line above
+    is the same opener, past any nested quote of another mark that closes
+    (`«Il m'a dit “va-t'en”\\n«Alors`). After any other mark on the line above
     (`«Hello” she said.\\n«Bye»`) the opener starts a new quote (#2507).
     `marks` holds the sorted offsets of every paired quote mark.
     """
@@ -882,6 +885,9 @@ def _is_reopening(text, position, marks):
     if len(breaks) != 1:
         return len(breaks) > 1
     index = bisect_left(marks, position)
+    while (index > 1 and text[marks[index - 2]] != text[position]
+           and text[marks[index - 1]] in _closer_marks(text[marks[index - 2]])):
+        index -= 2
     return index > 0 and text[marks[index - 1]] == text[position]
 
 
@@ -892,6 +898,7 @@ def _get_unclosed_openers(text, openers, closers, breaks, marks):
     ends every quote open before it. An opener that re-opens an open quote
     (`_is_reopening`) is not pushed. An opener followed by a space counts as a
     closer: no quote begins with a space, and OCR misreads closers that way.
+    A no-break space is French spacing inside the quote (`«\\xa0Hello`).
     An opener left open is one main can only pair with a nested quote's
     closer (`«Hello\\nThen she said «Bye»`, #2507).
     """
@@ -902,7 +909,8 @@ def _get_unclosed_openers(text, openers, closers, breaks, marks):
         if kind == 0:
             unclosed.update(stack)
             stack.clear()
-        elif kind == 1 and not (at + 1 < len(text) and text[at + 1].isspace()):
+        elif kind == 1 and not (at + 1 < len(text) and text[at + 1].isspace()
+                                and text[at + 1] not in _NO_BREAK_SPACES):
             if not (stack and _is_reopening(text, at, marks)):
                 stack.append(at)
         elif stack:
@@ -2054,48 +2062,79 @@ def _paired_spans(text):
                     index = candidate_index + 1
                 return pairs
 
-            def count_unpaired(pairs, positions):
-                """-> {run between narration breaks: marks in it no pair covers}."""
-                starts = [start for start, _end in pairs]
-                unpaired = Counter()
+            def count_failures(pairs, positions, unit):
+                """-> {unit: its marks the pairs fail}.
+
+                A mark fails when no pair covers it, unless an unpaired curly
+                mark owns it: dropping it is the repair. An owned mark fails
+                when a pair covers it.
+                """
+                opens = [start for start, _end in pairs]
+                failed = Counter()
                 for position in positions:
-                    covering = bisect_right(starts, position + 1) - 1
-                    if covering < 0 or pairs[covering][1] < position:
-                        unpaired[bisect_right(runs, position)] += 1
-                return unpaired
+                    covering = bisect_right(opens, position + 1) - 1
+                    covered = covering >= 0 and pairs[covering][1] >= position
+                    if covered == (position in claimed):
+                        failed[unit(position)] += 1
+                return failed
+
+            def get_unit(*readings):
+                """-> (mark offset -> its group of paragraphs).
+
+                Paragraphs that a pair of any reading joins form one group, so
+                every reading's pairs lie wholly inside one group.
+                """
+                firsts, lasts = [], []
+                for first, last in sorted(
+                        (bisect_right(blank_lines, start - 1), bisect_right(blank_lines, end))
+                        for reading in readings for start, end in reading):
+                    if lasts and first <= lasts[-1]:
+                        lasts[-1] = max(lasts[-1], last)
+                    elif first < last:
+                        firsts.append(first)
+                        lasts.append(last)
+
+                def unit(position):
+                    paragraph = bisect_right(blank_lines, position)
+                    index = bisect_right(firsts, paragraph) - 1
+                    return firsts[index] if index >= 0 and paragraph <= lasts[index] else paragraph
+                return unit
 
             # The first pass is main's pairing, which read every CRLF as a
-            # blank line. A run it pairs fully, with no owned mark, keeps it.
+            # blank line. A paragraph it pairs fully, with no owned mark,
+            # keeps it.
             line_starts = {position: _get_breaks_before(text, position)[1]
                            for position in positions}
             crlf = [found.start() for found in re.finditer("\r\n", text)]
             reopened = re.compile("[ \t\r\n]*" + re.escape(opener))
             stops = sorted(blank_lines + crlf)
+            reopens = prepare()[1] | {at for at, found in line_starts.items() if "\r\n" in found}
             pairs = pair(
-                positions,
-                prepare()[1] | {at for at, found in line_starts.items() if "\r\n" in found},
-                stops,
+                positions, reopens, stops,
                 sorted(runs + [at for at in crlf if not reopened.match(text, at)]))
-            failing = count_unpaired(pairs, positions)
             curly = [at for at in get_marks() if text[at] in "“”"]
             claimed = {position for position in positions if curly and _is_claimed_by_curly(
                 text, position, get_marks(), curly, closes)}
-            failing.update(bisect_right(runs, position) for position in claimed)
-            if failing:
-                # #2507 repairs only a run whose marks main cannot all pair,
-                # or where an unpaired curly mark owns a straight one. There
-                # every line reads like a paragraph and an owned mark is
-                # dropped. That reading replaces main's only where it leaves
-                # fewer marks unpaired or owned.
+            if count_failures(pairs, positions, lambda position: 0):
+                # #2507 repairs only a paragraph whose marks main cannot all
+                # pair, or where an unpaired curly mark owns a straight one.
+                # There every line reads like a paragraph and an owned mark is
+                # dropped. That reading replaces main's only in a group of
+                # paragraphs where it leaves fewer marks failing, and never
+                # where it re-reads a mark of paragraphs main pairs fully.
                 kept = [position for position in positions if position not in claimed]
-                repaired = pair(
-                    kept, prepare()[1] | {at for at in kept if line_starts[at]},
-                    stops, runs)
-                left = count_unpaired(repaired, kept)
-                fixed = {run for run, count in failing.items() if left[run] < count}
+                again = prepare()[1] | {at for at in kept if line_starts[at]}
+                repaired = pair(kept, again, stops, runs)
+                unit, own_unit = get_unit(pairs, repaired), get_unit(pairs)
+                failing = count_failures(pairs, positions, unit)
+                left = count_failures(repaired, kept, unit)
+                own = count_failures(pairs, positions, own_unit)
+                sound = {unit(at) for at in again - reopens if not own[own_unit(at)]}
+                fixed = {group for group, count in failing.items()
+                         if left[group] < count and group not in sound}
                 pairs = sorted(
-                    [found for found in pairs if bisect_right(runs, found[0]) not in fixed]
-                    + [found for found in repaired if bisect_right(runs, found[0]) in fixed])
+                    [found for found in pairs if unit(found[0] - 1) not in fixed]
+                    + [found for found in repaired if unit(found[0] - 1) in fixed])
             spans.extend(pairs)
         else:
             # One rule for every pair, short or long: a blank line inside it
@@ -2163,13 +2202,14 @@ def _paired_spans(text):
                         unclosed = _get_unclosed_openers(
                             text, _get_offsets(next_any_opener),
                             _get_offsets(next_closer), bad_breaks, get_marks())
-                    if position in unclosed:
-                        following = next_any_opener(position + 1)
-                        if following != -1 and _LINE_BREAK_RE.search(text, position, following):
-                            # No closer of its own: main's pair would run across a
-                            # line into the next quotation's closer (#2507).
-                            position = next_opener(position + 1)
-                            continue
+                    # An unclosed opener here always has a later opener: with
+                    # none, its closer lies past a narration break.
+                    if position in unclosed and _LINE_BREAK_RE.search(
+                            text, position, next_any_opener(position + 1)):
+                        # No closer of its own: main's pair would run across a
+                        # line into the next quotation's closer (#2507).
+                        position = next_opener(position + 1)
+                        continue
                     spans.append((position + 1, end))
                     if opener == "„":
                         used_de.add(position)
