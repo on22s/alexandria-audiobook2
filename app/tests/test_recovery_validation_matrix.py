@@ -1865,7 +1865,8 @@ class AdmittedSegmentCutTests(unittest.TestCase):
         harness = _Harness({}, config=_config(custom_chunk=size, force_segment_llm=True), source_text=book)
         self.addCleanup(harness.close)
         command, _, _, receipt = harness.admit()
-        self.assertEqual(worker.AUTO_QUOTE_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.EVENT_PHRASE_RANK_CUT_PLAN, receipt['spec']['relocate_source_cuts'])
+        self.assertNotIn('auto_quote_parser', receipt['spec'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), receipt['spec']['chunk_digests'])
         self.assertEqual(1, harness.worker(command, _factory(_payloads(), fail=('segment',))))
         response, rows = self._paste(harness, texts[0])
@@ -1914,7 +1915,8 @@ class AdmittedSegmentCutTests(unittest.TestCase):
             self.assertFalse(threads[0].is_alive())
         self.assertEqual(200, restarted.status_code, restarted.text)
         new_receipt = script.run_spec_receipt.load_receipt(str(saved_harness.root))
-        self.assertEqual(worker.AUTO_QUOTE_CUT_PLAN, new_receipt['spec']['relocate_source_cuts'])
+        self.assertEqual(worker.EVENT_PHRASE_RANK_CUT_PLAN, new_receipt['spec']['relocate_source_cuts'])
+        self.assertNotIn('auto_quote_parser', new_receipt['spec'])
         self.assertEqual(worker.get_segment_chunk_digests(split_records), new_receipt['spec']['chunk_digests'])
         self.assertEqual('done', self._checkpoint(saved_harness)['stage'])
 
@@ -1952,7 +1954,9 @@ class AdmittedSegmentCutTests(unittest.TestCase):
                 with patch.object(script.three_pass_run_spec, 'canonical_spec',
                                   side_effect=lambda **kw: canonical(**dict(kw, relocate_source_cuts=plan))):
                     cmd, _, _, receipt = h.admit()
-                self.assertEqual(worker.get_saved_cut_plan(plan), receipt['spec']['relocate_source_cuts'])
+                self.assertEqual(worker.get_saved_cut_plan(plan, params=receipt['spec']['params']),
+                                 receipt['spec']['relocate_source_cuts'])
+                self.assertNotIn('auto_quote_parser', receipt['spec'])
                 self.assertEqual([hashlib.sha256(t.encode()).hexdigest() for t in chunks],
                                  receipt['spec']['chunk_digests'])
                 calls = []

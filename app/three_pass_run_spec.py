@@ -125,7 +125,7 @@ def canonical_spec(*, prepared_text, model_name, chunk_size, params, options,
         'overrides': overrides or {}, 'source_path': source_path,
         'source_sha256': source_sha256, 'book_token': book_token, 'run_id': run_id,
         'chunk_count': len(records),
-        **get_saved_plan_fields(relocate_source_cuts),
+        **get_saved_plan_fields(relocate_source_cuts, params=resolved_params),
         'chunk_digests': get_segment_chunk_digests(records),
     })
     return {'spec': spec, 'fingerprint': fingerprint,
