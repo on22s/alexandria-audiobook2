@@ -9132,6 +9132,7 @@
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_the_closer_search_replays_each_mark_once"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_the_elision_words_are_a_closed_list"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_the_issue_splits_are_the_marks_own"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_unclosed_openers_keep_the_pair_cache_small"
   ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"

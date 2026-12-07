@@ -288,32 +288,36 @@ def _last_non_inch_mark(text, mark, memo):
 
 
 def _get_open_pairs_after_mark(text, mark_at, open_pairs):
-    """-> the positions in `open_pairs` of other-convention openers still open
-    once the mark at `mark_at` is read, as a new frozenset.
+    """-> `open_pairs` once the mark at `mark_at` is read, as a new mapping
+    from each other-convention opener still open to its first open position.
 
-    A pair is tracked by its opener's position, so two walks can tell whether
-    they saw the same quotation. An inch mark changes nothing. A mark closes
-    every open opener it pairs with; a mark that closes nothing opens a pair
-    when it is an opener. A straight mark cannot say which way it faces, so
-    one that closes a speech opened before the walk began (`tonight," he
-    said`) opens a pair only when `dialogue_spans.is_opener_shaped` says so.
+    A mark closes every open opener it pairs with, so the openers of one
+    character still open are the ones read since it last closed, and the first
+    of them stands for all. An inch mark changes nothing. A mark that closes
+    nothing opens a pair when it is an opener. A straight mark cannot say which
+    way it faces, so one that closes a speech opened before the walk began
+    (`tonight," he said`) opens a pair only when
+    `dialogue_spans.is_opener_shaped` says so. The mapping holds one entry per
+    opener character, so a run of unclosed openers does not grow it.
     """
     mark = text[mark_at]
     if _is_inch_mark(text, mark_at, mark):
         return open_pairs
-    closed = frozenset(opener for opener in open_pairs
-                       if (text[opener], mark) in _DOUBLE_QUOTE_PAIR_SET)
+    closed = [opener for opener in open_pairs
+              if (opener, mark) in _DOUBLE_QUOTE_PAIR_SET]
     if closed:
-        return open_pairs - closed
-    if mark in _PAIR_OPENERS and (mark not in _SELF_PAIRED
-                                  or _is_straight_opener_shaped(text, mark_at)):
-        return open_pairs | {mark_at}
+        return {opener: first for opener, first in open_pairs.items()
+                if opener not in closed}
+    if (mark in _PAIR_OPENERS and mark not in open_pairs
+            and (mark not in _SELF_PAIRED
+                 or _is_straight_opener_shaped(text, mark_at))):
+        return {**open_pairs, mark: mark_at}
     return open_pairs
 
 
 def _get_pairs_open_at(text, index, memo):
-    """-> the positions of the other-convention openers of `index`'s paragraph
-    still open at `index`, as a frozenset.
+    """-> the other-convention openers of `index`'s paragraph still open at
+    `index`, as a mapping from opener to its first open position.
 
     One walk over the paired marks fills the per-scan cache, so each call is a
     lookup. The walk starts afresh at each blank line: a speech that runs on
@@ -324,11 +328,11 @@ def _get_pairs_open_at(text, index, memo):
     cached = memo.get("open_pair_states")
     if cached is None:
         paragraph_starts = [match.end() for match in _BLANK_LINE.finditer(text)]
-        states, open_pairs, paragraph = [], frozenset(), 0
+        states, open_pairs, paragraph = [], {}, 0
         for mark_at in marks:
             while (paragraph < len(paragraph_starts)
                    and paragraph_starts[paragraph] <= mark_at):
-                open_pairs = frozenset()
+                open_pairs = {}
                 paragraph += 1
             open_pairs = _get_open_pairs_after_mark(text, mark_at, open_pairs)
             states.append(open_pairs)
@@ -338,7 +342,7 @@ def _get_pairs_open_at(text, index, memo):
     last = bisect_right(marks, index) - 1
     if last < 0 or (bisect_right(paragraph_starts, index)
                     > bisect_right(paragraph_starts, marks[last])):
-        return frozenset()
+        return {}
     return states[last]
 
 
@@ -378,19 +382,22 @@ def _find_orphan_single_closer(text, index, limit, memo, opener):
         limit = openers[at]
     marks = _paired_quote_mark_positions(text, memo)
     next_mark = bisect_right(marks, index)
-    enclosing = (_get_pairs_open_at(text, opener, memo)
-                 & _get_pairs_open_at(text, index, memo))
+    # A pair open at `index` whose first opener comes no later than `opener`
+    # was open at `opener` too. Nothing reopens a closed pair, and the walk
+    # starts afresh at a blank line, so the pair stayed open in between.
+    enclosing = [pair for pair, first in _get_pairs_open_at(text, index, memo).items()
+                 if first <= opener]
     if enclosing:
         for at in range(next_mark, len(marks)):
             mark_at = marks[at]
             if mark_at >= limit:
                 break
-            if (any((text[pair], text[mark_at]) in _DOUBLE_QUOTE_PAIR_SET
+            if (any((pair, text[mark_at]) in _DOUBLE_QUOTE_PAIR_SET
                     for pair in enclosing)
                     and not _is_inch_mark(text, mark_at, text[mark_at])):
                 limit = mark_at
                 break
-    open_marks = frozenset()  # the openers after `index` still unclosed
+    open_marks = {}  # the openers after `index` still unclosed
 
     def is_inside_later_pair(position):
         nonlocal next_mark, open_marks
@@ -400,7 +407,7 @@ def _find_orphan_single_closer(text, index, limit, memo, opener):
         return any(_last_non_inch_mark(text, closer, memo) > position
                    for pair in open_marks
                    for paired_opener, closer in _DOUBLE_QUOTE_PAIRS
-                   if paired_opener == text[pair])
+                   if paired_opener == pair)
 
     elided = None
     found = -1

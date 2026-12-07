@@ -54,6 +54,7 @@ The review of the third fix found three more:
 """
 import contextlib
 import io
+import tracemalloc
 import unittest
 
 import pass_quality as pq
@@ -510,6 +511,20 @@ class QuoteWalkerAmbiguityTests(unittest.TestCase):
         self.assertEqual(text.index("end’") + 3,
                          pq._find_single_quote_closer(text, 1, len(text), "’", marks, {}))
         self.assertEqual([text.index("'C"), text.index("'B"), text.index("'A")], marks)
+
+    def test_unclosed_openers_keep_the_pair_cache_small(self):
+        # The cache of open pairs holds one entry per opener character. A cache
+        # that held every open position copied all the earlier unclosed openers
+        # at each mark: 20,000 characters of `“a “b “c` peaked near 300 MB, and
+        # 75,000 ran out of memory.
+        text = "“a “b “c ‘goin’ " * 1250
+        tracemalloc.start()
+        try:
+            pq._scan_single_quoted_speech_spans(text)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 16 * 1024 * 1024)
 
     def test_known_limits_keep_mains_certification(self):
         for label, source in KNOWN_LIMITS.items():
