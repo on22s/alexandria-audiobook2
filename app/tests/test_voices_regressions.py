@@ -1962,9 +1962,13 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
     """
     # The spelling saved before the upgrade, then the spellings used after it.
     # Each pair differs from `lower()` under the shared fold: dotless i, Greek
-    # final sigma, sharp s and long s. `Hero` is the control.
+    # final sigma, sharp s and long s, dotted capital I and a Malayalam chillu
+    # in its atomic and older encoding (#2705). `Hero` is the control.
     NAMES = {"Kılıç": ("Kılıç", "KILIÇ", "Kiliç"), "Γιώργος": ("Γιώργος", "ΓΙΏΡΓΟΣ"),
-             "Strauß": ("Strauß", "STRAUSS"), "ſam": ("ſam", "Sam"), "Hero": ("Hero", "HERO")}
+             "Strauß": ("Strauß", "STRAUSS"), "ſam": ("ſam", "Sam"),
+             "İbrahim": ("İbrahim", "IBRAHIM", "Ibrahim"),
+             "\u0d30\u0d3e\u0d1c\u0d7b": ("\u0d30\u0d3e\u0d1c\u0d7b", "\u0d30\u0d3e\u0d1c\u0d28\u0d4d\u200d"),
+             "Hero": ("Hero", "HERO")}
 
     @staticmethod
     def _main_key(name):
@@ -2053,8 +2057,8 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
 
     def test_members_saved_apart_before_the_upgrade_refuse_instead_of_choosing(self):
         # Members are named in stored-key order.
-        for pair, named in ((("Kılıç", "KILIÇ"), "'KILIÇ', 'Kılıç'"), (("Strauß", "STRAUSS"), "'STRAUSS', 'Strauß'"),
-                            (("ſam", "Sam"), "'Sam', 'ſam'")):
+        for pair, named in ((("Kılıç", "KILIÇ"), "KILIÇ, Kılıç"), (("Strauß", "STRAUSS"), "STRAUSS, Strauß"),
+                            (("ſam", "Sam"), "Sam, ſam"), (("İbrahim", "Ibrahim"), "Ibrahim, İbrahim")):
             with self.subTest(pair=pair), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "voice_library.json"
                 self._write_main_library(path, pair + ("Hero",), "book1")
@@ -2070,13 +2074,30 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
                 with self.assertRaises(voice_library_module.HTTPException) as refused:
                     self._match(path, [pair[0]])
                 self.assertEqual(409, refused.exception.status_code)
-                self.assertIn(repr(pair[1]), refused.exception.detail)
-                # Only the doubled speaker refuses; other characters still match.
+                self.assertIn(named, refused.exception.detail)
+                # The refusal covers the whole request: `Hero` in the refused
+                # saves above was not saved either. A match without the doubled
+                # speaker still works.
                 self.assertEqual({"Hero": ("hero", True, "Hero book1")}, self._match(path, ["Hero"]))
                 with self.assertRaises(core_module.AppError):
                     core_module.get_stored_member_key(
                         json.loads(before)["casts"]["series"]["members"],
                         core_module.get_cast_member_key(pair[0], None))
+
+    def test_a_fuzzy_match_to_a_doubled_speaker_refuses_too(self):
+        # `Kilic` is no member's exact spelling, so the match is fuzzy.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "voice_library.json"
+            self._write_main_library(path, ("Kılıç", "KILIÇ", "Hero"), "book1")
+            before = path.read_bytes()
+            with self.assertRaises(voice_library_module.HTTPException) as refused:
+                self._match(path, ["Kilic"])
+            self.assertEqual(409, refused.exception.status_code)
+            self.assertIn("KILIÇ, Kılıç", refused.exception.detail)
+            self.assertEqual(before, path.read_bytes())
+            # With one member for the speaker, the same fuzzy match is kept.
+            self._write_main_library(path, ("Kılıç", "Hero"), "book1")
+            self.assertEqual({"Kilic": ("kılıç", False, "Kılıç book1")}, self._match(path, ["Kilic"]))
 
     def test_cast_member_beats_the_shared_member_it_folds_to(self):
         lib = {"shared": {"strauß": {"name": "Strauß", "config": {"type": "custom"}}},
@@ -2105,8 +2126,12 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
 
     def test_applied_suggestion_updates_the_member_stored_under_mains_key(self):
         candidate = {"adapter_id": "v1", "name": "V1", "type": "lora", "gender": "unknown", "description": ""}
-        for members, expected in (({"strauß": {"name": "Strauß", "config": {"type": "custom"}}}, ["strauß"]),
-                                  ({"strauß": {"name": "Strauß"}, "strauss": {"name": "STRAUSS"}}, 409)):
+        # The last row creates a new member: it is stored under main's key
+        # `strauß`, not the fold `strauss`.
+        for members, character, expected in (
+                ({"strauß": {"name": "Strauß", "config": {"type": "custom"}}}, "STRAUSS", ["strauß"]),
+                ({"strauß": {"name": "Strauß"}, "strauss": {"name": "STRAUSS"}}, "STRAUSS", 409),
+                ({"hero": {"name": "Hero", "config": {"type": "custom"}}}, "Strauß", ["hero", "strauß"])):
             with self.subTest(members=sorted(members)), tempfile.TemporaryDirectory() as tmp:
                 voice_path = os.path.join(tmp, "voice_config.json")
                 library_path = Path(tmp) / "voice_library.json"
@@ -2117,11 +2142,11 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
                      patch.object(voices_module, "VOICE_LIBRARY_PATH", str(library_path)), \
                      patch.object(core_module, "VOICE_LIBRARY_PATH", str(library_path)), \
                      patch.object(voices_module, "get_active_book_id", return_value="book2"), \
-                     patch.object(voices_module, "_script_line_counts", return_value={"STRAUSS": 4}), \
+                     patch.object(voices_module, "_script_line_counts", return_value={character: 4}), \
                      patch.object(voices_module, "_build_lora_candidates", return_value=[candidate]):
                     try:
                         voices_module._apply_voice_suggestions(
-                            {"STRAUSS": {"adapter_id": "v1", "book_id": "book2"}}, "series")
+                            {character: {"adapter_id": "v1", "book_id": "book2"}}, "series")
                         status = None
                     except voices_module.HTTPException as error:
                         status = error.status_code
@@ -2132,5 +2157,5 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
                 else:
                     self.assertIsNone(status)
                     self.assertEqual(expected, sorted(stored))
-                    self.assertEqual(("STRAUSS", "v1"), (stored["strauß"]["name"],
+                    self.assertEqual((character, "v1"), (stored["strauß"]["name"],
                                                          stored["strauß"]["config"]["adapter_id"]))

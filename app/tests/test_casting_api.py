@@ -101,7 +101,19 @@ class CastingApiTests(unittest.TestCase):
                     'cast': 'Collection', 'voice_id': 'persona/dh_1/abel_1', 'name': name})
                 self.assertEqual(409, response.status_code, response.text)
                 self.assertEqual(before, self.library.read_bytes())
-        self.assertIn("'KILIÇ', 'Kılıç'", response.json()['detail'])
+        self.assertIn("KILIÇ, Kılıç", response.json()['detail'])
+
+    def test_catalog_member_stores_a_new_member_under_mains_key(self):
+        # #2665 compares the fold but stores main's `lower()` key: `strauß`, not `strauss`.
+        self.library.write_text(json.dumps({'favorites': [], 'shared': {}, 'casts': {'Collection': {
+            'members': {'hero': {'name': 'Hero'}}}}}))
+        response = self.client.post('/api/voice_library/catalog_member', json={
+            'cast': 'Collection', 'voice_id': 'persona/dh_1/abel_1', 'name': 'Strauß'})
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual('strauß', response.json()['key'])
+        members = json.loads(self.library.read_text())['casts']['Collection']['members']
+        self.assertEqual(['hero', 'strauß'], sorted(members))
+        self.assertEqual('Strauß', members['strauß']['name'])
 
     def test_library_lists_voices_and_only_their_marks(self):
         self.marks.write_text(json.dumps({'persona/dh_1/abel_1': {'status': 'shortlist'},

@@ -2182,10 +2182,62 @@ class DotlessIIdentityTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(key, _identity_key(name))
 
-    def test_only_dotless_i_folds_differently_from_casefold(self):
+    # Each atomic chillu and the older consonant, virama and ZWJ spelling.
+    CHILLUS = (("\u0d54", "\u0d2e"), ("\u0d55", "\u0d2f"), ("\u0d56", "\u0d34"),
+               ("\u0d7a", "\u0d23"), ("\u0d7b", "\u0d28"), ("\u0d7c", "\u0d30"),
+               ("\u0d7d", "\u0d32"), ("\u0d7e", "\u0d33"), ("\u0d7f", "\u0d15"))
+
+    def test_only_the_turkish_is_and_the_chillus_fold_differently_from_casefold(self):
         changed = [hex(code) for code in range(0x110000)
                    if get_case_folded(chr(code)) != chr(code).casefold()]
-        self.assertEqual(["0x131"], changed)
+        self.assertEqual(["0x130", "0x131"] + [hex(ord(chillu)) for chillu, _ in self.CHILLUS],
+                         sorted(changed, key=lambda value: int(value, 16)))
+
+    def test_dotted_capital_i_folds_without_its_dot(self):
+        # #2705: `İ`.casefold() and `İ`.lower() (the stored voice library key)
+        # are `i` plus U+0307; the fold now drops that dot, as the key did.
+        for spelling in ("İbrahim", "İBRAHİM", "IBRAHIM", "ibrahim", "İbrahim".lower(),
+                         "I\u0307brahim", "ı\u0307brahim"):
+            with self.subTest(spelling=spelling):
+                self.assertEqual("ibrahim", get_case_folded(spelling))
+                self.assertEqual("ibrahim", _identity_key(spelling))
+        self.assertEqual("ii", get_case_folded("ii\u0307\u0307"))
+        self.assertEqual(get_case_folded("ii\u0307\u0307"), get_case_folded(get_case_folded("ii\u0307\u0307")))
+        # Only the dot on `i` goes: a dot above another letter stays.
+        for first, second in (("İlker", "Ilkay"), ("İbrahim", "Ïbrahim"), ("İbrahim", "Abrahim"),
+                              ("Z\u0307ofia", "Zofia"), ("Żofia", "Zofia")):
+            with self.subTest(first=first, second=second):
+                self.assertNotEqual(get_case_folded(first), get_case_folded(second))
+
+    def test_an_atomic_chillu_is_the_same_letter_as_its_older_spelling(self):
+        # #2705: Malayalam wrote a chillu as consonant, virama and ZWJ before
+        # Unicode 5.1 gave it its own code point.
+        for chillu, base in self.CHILLUS:
+            older = base + "\u0d4d\u200d"
+            with self.subTest(chillu=hex(ord(chillu))):
+                self.assertEqual(get_case_folded("\u0d05\u0d35" + older),
+                                 get_case_folded("\u0d05\u0d35" + chillu))
+                self.assertEqual(_identity_key("\u0d30\u0d3e\u0d1c" + older),
+                                 _identity_key("\u0d30\u0d3e\u0d1c" + chillu))
+                self.assertEqual(_main_identity_key("\u0d30\u0d3e\u0d1c" + older),
+                                 _main_identity_key("\u0d30\u0d3e\u0d1c" + chillu))
+        self.assertEqual("\u0d30\u0d3e\u0d1c\u0d7b", resolve_speaker_label(
+            "\u0d30\u0d3e\u0d1c\u0d28\u0d4d\u200d", ["\u0d30\u0d3e\u0d1c\u0d7b"]))
+
+    def test_different_malayalam_endings_stay_apart(self):
+        rajan = "\u0d30\u0d3e\u0d1c\u0d7b"
+        for other in ("\u0d30\u0d3e\u0d1c", "\u0d30\u0d3e\u0d1c\u0d02",       # no ending, anusvara
+                      "\u0d30\u0d3e\u0d1c\u0d7c", "\u0d30\u0d3e\u0d1c\u0d28",   # chillu rr, na
+                      "\u0d30\u0d3e\u0d1c\u0d28\u0d41"):                       # na with u sign
+            with self.subTest(other=other):
+                self.assertNotEqual(_identity_key(rajan), _identity_key(other))
+                self.assertNotEqual(get_case_folded(rajan), get_case_folded(other))
+        # The identity key drops ZWJ, so on main the older chillu already shared
+        # a key with the consonant plus a visible virama. The atomic chillu now
+        # does too; the shared fold keeps the ZWJ and keeps them apart.
+        virama = "\u0d30\u0d3e\u0d1c\u0d28\u0d4d"
+        self.assertEqual(_identity_key(virama), _identity_key(rajan))
+        self.assertNotEqual(get_case_folded(virama), get_case_folded(rajan))
 
     def test_an_upper_case_group_label_is_the_same_group(self):
         self.assertTrue(is_speaker_merge_allowed("KILIÇ AND AYŞE", "Kılıç and Ayşe"))
