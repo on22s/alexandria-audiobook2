@@ -45,7 +45,8 @@ from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             has_strong_dash_line as _has_strong_dash_line,
                             is_inch_mark as _is_inch_mark,
                             is_number_char as _is_number_char,
-                            is_opener_shaped as _is_straight_opener_shaped,
+                            is_speech_opener_shaped
+                            as _is_straight_opener_shaped,
                             split_dash_line as _split_dash_line)
 
 _QUOTE_CHARS = set(_DS_QUOTE_MARKS) | {'”'}
@@ -289,16 +290,17 @@ def _last_non_inch_mark(text, mark, memo):
 
 def _get_open_pairs_after_mark(text, mark_at, open_pairs):
     """-> `open_pairs` once the mark at `mark_at` is read, as a new mapping
-    from each other-convention opener still open to the position where it
-    last opened.
+    from each other-convention opener still open to its innermost open level.
 
-    A mark closes every open opener it pairs with. An inch mark changes
-    nothing. A mark that closes nothing opens a pair when it is an opener, and
-    a second opener of the same kind moves the entry to its own position. A
+    A level is a `(position, outer level)` tuple, so each opener kind keeps
+    its own stack: a nested `“git”` inside `“Ma told me, ‘…“git”…’…”` closes
+    only its own level, and the outer speech stays open. A mark closes
+    the innermost level of each opener it pairs with. An inch mark changes
+    nothing. A mark that closes nothing opens a level when it is an opener. A
     straight mark cannot say which way it faces, so one that closes a speech
-    opened before the walk began (`tonight," he said`) opens a pair only when
-    `dialogue_spans.is_opener_shaped` says so. The mapping holds one entry per
-    opener character, so a run of unclosed openers does not grow it.
+    opened before the walk began (`tonight," he said`) opens a level only when
+    `dialogue_spans.is_speech_opener_shaped` says so. A new level shares the
+    levels under it, so a run of unclosed openers adds one tuple per mark.
     """
     mark = text[mark_at]
     if _is_inch_mark(text, mark_at, mark):
@@ -306,37 +308,51 @@ def _get_open_pairs_after_mark(text, mark_at, open_pairs):
     closed = [opener for opener in open_pairs
               if (opener, mark) in _DOUBLE_QUOTE_PAIR_SET]
     if closed:
-        return {opener: opened for opener, opened in open_pairs.items()
-                if opener not in closed}
+        after = dict(open_pairs)
+        for opener in closed:
+            outer = after[opener][1]
+            if outer is None:
+                del after[opener]
+            else:
+                after[opener] = outer
+        return after
     if mark in _PAIR_OPENERS and (mark not in _SELF_PAIRED
                                   or _is_straight_opener_shaped(text, mark_at)):
-        return {**open_pairs, mark: mark_at}
+        return {**open_pairs, mark: (mark_at, open_pairs.get(mark))}
     return open_pairs
 
 
 def _get_pairs_open_at(text, index, memo):
     """-> the other-convention openers of `index`'s paragraph still open at
-    `index`, as a mapping from opener to the position where it last opened.
+    `index`, as a mapping from opener to its innermost open level (see
+    `_get_open_pairs_after_mark`).
 
     One walk over the paired marks fills the per-scan cache, so each call is a
     lookup. The walk starts afresh at each blank line: a speech that runs on
-    into the next paragraph opens it again with its own mark.
+    into the next paragraph opens it again with its own mark. The walk also
+    records, in `memo["pair_closes"]`, the position of each level that a mark
+    closes in its own paragraph.
     """
     from bisect import bisect_right
     marks = _paired_quote_mark_positions(text, memo)
     cached = memo.get("open_pair_states")
     if cached is None:
         paragraph_starts = [match.end() for match in _BLANK_LINE.finditer(text)]
-        states, open_pairs, paragraph = [], {}, 0
+        states, open_pairs, paragraph, closes = [], {}, 0, set()
         for mark_at in marks:
             while (paragraph < len(paragraph_starts)
                    and paragraph_starts[paragraph] <= mark_at):
                 open_pairs = {}
                 paragraph += 1
-            open_pairs = _get_open_pairs_after_mark(text, mark_at, open_pairs)
+            after = _get_open_pairs_after_mark(text, mark_at, open_pairs)
+            if after is not open_pairs:
+                closes.update(level[0] for opener, level in open_pairs.items()
+                              if after.get(opener) is level[1])
+            open_pairs = after
             states.append(open_pairs)
         cached = (states, paragraph_starts)
         memo["open_pair_states"] = cached
+        memo["pair_closes"] = closes
     states, paragraph_starts = cached
     last = bisect_right(marks, index) - 1
     if last < 0 or (bisect_right(paragraph_starts, index)
@@ -363,12 +379,13 @@ def _find_orphan_single_closer(text, index, limit, memo, opener):
     Two pairs bound the reading. A mark inside an other-convention pair that
     opened after `index` and closes after the mark is skipped: the span would
     end inside a quotation it opened (`‘the courtin’. “I was goin’ to make
-    tea.”`). And when a pair that was open at the span's `opener` is still
-    open at `index`, the search ends at that pair's closer: the span cannot
-    run out of the speech that holds it (`“They call it ‘courtin’,” Ma said.
-    “Fine,” said the ol’ man.`), so the closer at `index` has only one
-    reading. A pair that opened inside the span does not bound it (`‘He said
-    “I was goin’ home” an’ left,’`).
+    tea.”`). And when a pair that was open at the span's `opener` closes
+    in its paragraph, the result is -1: the span cannot run out of the speech
+    that holds it (`“They call it ‘courtin’,” Ma said. “Fine,” said the ol’
+    man.`), and a later closer inside that speech moves no speech boundary
+    (`“Ma told me, ‘Your Pa said “git” an’ I got,’ an’ that was that,”`). A
+    pair that opened inside the span does not bound it (`‘He said “I was
+    goin’ home” an’ left,’`).
     """
     char = text[index]
     position = text.find(char, index + 1, limit)
@@ -381,24 +398,24 @@ def _find_orphan_single_closer(text, index, limit, memo, opener):
         limit = openers[at]
     marks = _paired_quote_mark_positions(text, memo)
     next_mark = bisect_right(marks, index)
-    # A pair open at `index` that last opened before `opener` encloses the
-    # span. Nothing reopens a closed pair, and the walk starts afresh at a
-    # blank line, so the pair stayed open from `opener` to `index`. A pair of
-    # the same kind that opens inside the span and is still open at `index`
-    # breaks the nesting, so that kind no longer bounds the search
-    # (`“They call it ‘a “real courtin’,” Ma said.`).
-    enclosing = [pair for pair, opened in _get_pairs_open_at(text, index, memo).items()
-                 if opened < opener]
-    if enclosing:
-        for at in range(next_mark, len(marks)):
-            mark_at = marks[at]
-            if mark_at >= limit:
-                break
-            if (any((pair, text[mark_at]) in _DOUBLE_QUOTE_PAIR_SET
-                    for pair in enclosing)
-                    and not _is_inch_mark(text, mark_at, text[mark_at])):
-                limit = mark_at
-                break
+    # A level open at `index` that opened before `opener` encloses the span.
+    # Nothing reopens a closed level, and the walk starts afresh at a blank
+    # line, so the level stayed open from `opener` to `index`. Levels that
+    # opened inside the span sit above it in its kind's stack. When the
+    # enclosing level closes in its paragraph, the span and every later mark
+    # the elision reading could close on (all before `limit`, which ends at
+    # the paragraph) lie inside that one speech, so neither reading moves a
+    # speech boundary: the closer at `index` is settled. When a level that
+    # opened inside the span stays open past the span (`“They call it ‘a
+    # “real courtin’,” Ma said.`), it takes the speech's closer, the enclosing
+    # level never closes, and the search runs on.
+    open_at = _get_pairs_open_at(text, index, memo)
+    closes = memo["pair_closes"]
+    for level in open_at.values():
+        while level is not None and level[0] > opener:
+            level = level[1]
+        if level is not None and level[0] in closes:
+            return -1
     open_marks = {}  # the openers after `index` still unclosed
 
     def is_inside_later_pair(position):

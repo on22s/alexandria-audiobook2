@@ -9127,6 +9127,7 @@
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_split_the_marks_settle_is_still_certified"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_split_the_walkers_cannot_settle_is_not_certified"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_term_in_narration_before_later_dialect_still_abstains"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_term_inside_one_speech_keeps_mains_regions"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_each_listed_elision_reads_as_one"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_known_limits_keep_mains_certification"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_the_closer_search_replays_each_mark_once"

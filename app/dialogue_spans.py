@@ -1529,6 +1529,17 @@ def _is_glued_opener_shaped(text, position):
     return after in ".…'"
 
 
+def is_speech_opener_shaped(text, position):
+    """Can the straight mark at `position` open a speech?
+
+    It can when whitespace or the start of the text precedes it
+    (`is_opener_shaped`), or when it is glued to the reply it starts after a
+    dash, bracket, colon, ellipsis or comma (`_is_glued_opener_shaped`:
+    `Ma turned—"They`, `("They`, `said,"They`).
+    """
+    return is_opener_shaped(text, position) or _is_glued_opener_shaped(text, position)
+
+
 def _is_closer_shaped(text, position):
     """Does `position` sit after text and before a word boundary?
 

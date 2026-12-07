@@ -161,6 +161,11 @@ UNSETTLED = {
         "“They call it ‘a “real courtin’,” Ma said. “Fine,” Pa said, still whittlin’."),
     "stray guillemet inside a term in a speech": (
         "«They call it ‘a «real courtin’,» Ma said. «Fine,» Pa said, still whittlin’."),
+    # A speech left open at the end of its paragraph never closed there. The
+    # walk that starts afresh at the next blank line does not close it.
+    "stray opener inside a term in a speech, later paragraph": (
+        "“They call it ‘a “real courtin’,” Ma said. “Fine,” Pa said, still whittlin’."
+        "\n\n“Go,” she said."),
 }
 
 # Splits the marks settle. Main certifies each, and so does the fix.
@@ -279,6 +284,55 @@ SETTLED = {
         "Pa called it ‘courtin’. “Go,” he said. “Get the 6” board, I’m goin’ now,” he said."),
     "term in narration, inch mark and an’ inside a later speech": (
         "Pa called it ‘courtin’. “Go,” he said. “Get the 6” board an’ go,” he said."),
+    # Review 4 L1: a straight speech glued to the narration before it opens
+    # as a speech does, so it encloses the term.
+    "term inside a straight speech after a dash": (
+        "Ma turned—\"They call it 'courtin',\" she said. \"Fine,\" Pa said, still whittlin'."),
+    "term inside a straight speech after a bracket": (
+        "(\"They call it 'courtin',\" Ma said.) \"Fine,\" Pa said, still whittlin'."),
+    "term inside a straight speech after a colon": (
+        "Ma said:\"They call it 'courtin',\" she said. \"Fine,\" Pa said, still whittlin'."),
+    "term inside a straight speech after an ellipsis": (
+        "Ma paused...\"They call it 'courtin',\" she said. \"Fine,\" Pa said, still whittlin'."),
+    "term inside a straight speech at the start of the chunk": (
+        "\"They call it 'courtin',\" she said. \"Fine,\" Pa said, still whittlin'."),
+    "term inside a straight speech after a bare comma": (
+        "Ma said,\"They call it 'courtin',\" and Pa said, \"Fine,\" still whittlin'."),
+    # Review 4 L2: both readings of the term lie inside one double-quoted
+    # speech, so neither moves a speech boundary. A third-level quote closes
+    # only its own level, and one still open at the term's closer leaves the
+    # outer speech open.
+    "three levels, closed third level, later dialect": (
+        "“Ma told me, ‘Your Pa said “git” an’ I got,’ an’ that was that,” Jem said. "
+        "Pa kept whittlin’."),
+    "three levels, closed third level, plain narration": (
+        "“Ma told me, ‘Your Pa said “git” an’ I got,’ and that was that,” Jem said. "
+        "Pa kept still."),
+    "three levels, third level open at the term's closer": (
+        "“She said, ‘Tell him “I’m comin’,” will you?’ and left,” said Jem. "
+        "Pa went on whittlin’."),
+    "three levels, exclamation in the third level": (
+        "“He said, ‘She shouted “Fire!” an’ ran,’ so we ran too,” said Jem. "
+        "“Fine,” said the ol’ man."),
+    "three levels, term closing the third level": (
+        "“Ma said, ‘Pa calls it “courtin’”,’ an’ laughed,” Jem said. “Fine,” said the ol’ man."),
+    # The elision reading may end before the speech's closer and put a pair
+    # inside the term, but that is still inside the speech. An inch mark `6”`
+    # is no closer of the speech, and neither is a guillemet.
+    "term inside a speech, nested pair after an inch mark": (
+        "“They call it ‘courtin’ by the 6” gate, «so» goin’,” Ma said."),
+    "term inside a speech, nested guillemets": (
+        "“They call it ‘courtin’ an’ «Q» an’ goin’,” Ma said."),
+    # Review 4 L3: two pairs enclose the term. The outer speech runs on into
+    # the next paragraph, so only the inner one closes in the term's paragraph.
+    "term inside two speeches, outer one runs on": (
+        "“He said, «They call it ‘courtin’,» then «stop» and left singin’.\n\n“And that "
+        "was that,” Ma said."),
+    # Review 4 nit V24: a straight speech that runs on opens the next paragraph
+    # with its own mark, and that mark encloses the term.
+    "term inside a straight speech, second paragraph": (
+        "\"We went to the dance.\n\n\"They call it 'courtin',\" Ma said. \"Fine,\" Pa said, "
+        "still whittlin'."),
 }
 
 # Correct chunks main certifies that still abstain, by design. A term in
@@ -311,13 +365,6 @@ TRADE_OFFS = {
     # no longer bounds the elision reading.
     "term opened in a speech that closes inside it": (
         "“They call it ‘courtin,” Ma said, still courtin’. “Fine,” Pa said, still whittlin’."),
-    # Inside the speech the elision reading may still end before the speech's
-    # closer, and a pair it puts inside the term counts. An inch mark `6”` is
-    # no closer of the speech, and neither is a guillemet.
-    "term inside a speech, nested pair after an inch mark": (
-        "“They call it ‘courtin’ by the 6” gate, «so» goin’,” Ma said."),
-    "term inside a speech, nested guillemets": (
-        "“They call it ‘courtin’ an’ «Q» an’ goin’,” Ma said."),
 }
 
 # Known limits: main's certification is kept, and it is wrong. Each is a
@@ -452,6 +499,24 @@ class QuoteWalkerAmbiguityTests(unittest.TestCase):
                 self.assertEqual("quote_presegmented", decisions["quotes"][1])
                 self.assertFalse(is_marks_split_unvouched(analysis))
 
+    def test_a_term_inside_one_speech_keeps_mains_regions(self):
+        # Review 4 L1 and L2: the certified split is main's, read by hand.
+        expected = {
+            "Ma turned—\"They call it 'courtin',\" she said. \"Fine,\" Pa said, still whittlin'.": [
+                ("NARRATOR", "Ma turned—"), ("SPOKEN", "They call it 'courtin',"),
+                ("NARRATOR", "she said."), ("SPOKEN", "Fine,"),
+                ("NARRATOR", "Pa said, still whittlin'.")],
+            "“She said, ‘Tell him “I’m comin’,” will you?’ and left,” said Jem. "
+            "Pa went on whittlin’.": [
+                ("SPOKEN", "She said, ‘Tell him I’m comin’, will you?’ and left,"),
+                ("NARRATOR", "said Jem. Pa went on whittlin’.")],
+        }
+        for source, regions in expected.items():
+            with self.subTest(source=source):
+                analysis = analyze_outer_quote_regions(source)
+                self.assertFalse(analysis["uncertain_single_quoted_speech"])
+                self.assertEqual(regions, [(r["type"], r["text"]) for r in analysis["regions"]])
+
     def test_a_cache_hit_replays_every_recorded_mark(self):
         # Review L2: the analysis reads where the marks lie (#2708), so a hit
         # on the per-scan cache must replay every mark the walk recorded, not
@@ -520,10 +585,9 @@ class QuoteWalkerAmbiguityTests(unittest.TestCase):
         self.assertEqual([text.index("'C"), text.index("'B"), text.index("'A")], marks)
 
     def test_unclosed_openers_keep_the_pair_cache_small(self):
-        # The cache of open pairs holds one entry per opener character. A cache
-        # that held every open position copied all the earlier unclosed openers
-        # at each mark: 20,000 characters of `“a “b “c` peaked near 300 MB, and
-        # 75,000 ran out of memory.
+        # Each state in the cache of open pairs shares the levels under it. A
+        # cache that copied every open position at each mark peaked near 300 MB
+        # on 20,000 characters of `“a “b “c`, and 75,000 ran out of memory.
         text = "“a “b “c ‘goin’ " * 1250
         tracemalloc.start()
         try:

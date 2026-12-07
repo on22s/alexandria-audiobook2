@@ -169,6 +169,19 @@ CORRECT_SKIPS = {
         "\"They call it 'courtin',\" Ma said. \"Fine,\" said the ol' man.",
         [("SPOKEN", "They call it 'courtin',"), ("NARRATOR", "Ma said."),
          ("SPOKEN", "Fine,"), ("NARRATOR", "said the ol' man.")]),
+    # #2709 review 4: a straight speech glued to the narration before it
+    # encloses its term, and a third-level quote leaves the speech that holds
+    # the term open.
+    "dq+elided term inside a straight speech after a dash": (
+        "Ma turned—\"They call it 'courtin',\" she said. \"Fine,\" Pa said, still whittlin'.",
+        [("NARRATOR", "Ma turned—"), ("SPOKEN", "They call it 'courtin',"),
+         ("NARRATOR", "she said."), ("SPOKEN", "Fine,"),
+         ("NARRATOR", "Pa said, still whittlin'.")]),
+    "dq+three levels, elided term": (
+        "“Ma told me, ‘Your Pa said “git” an’ I got,’ an’ that was that,” Jem said. "
+        "Pa kept whittlin’.",
+        [("SPOKEN", "Ma told me, ‘Your Pa said git an’ I got,’ an’ that was that,"),
+         ("NARRATOR", "Jem said. Pa kept whittlin’.")]),
     "dq+term holding an’, later ol’": (
         "She ordered ‘fish an’ chips’ and said “thanks” to the ol’ man.",
         [("NARRATOR", "She ordered ‘fish an’ chips’ and said"), ("SPOKEN", "thanks"),
