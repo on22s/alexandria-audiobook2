@@ -7733,6 +7733,14 @@
     , "tests.test_external_tts_executor.ExternalExecutorTests.test_success_exception_and_shutdown_preserve_real_future_semantics"
     , "tests.test_external_tts_executor.ExternalExecutorTests.test_worker_can_close_its_own_pool_without_self_join"
   ]
+  , "test_external_tts_gradio_roundtrip": [
+    "tests.test_external_tts_gradio_roundtrip.GradioPinPairTests.test_declared_client_pin_reader_rejects_other_requirements"
+    , "tests.test_external_tts_gradio_roundtrip.GradioPinPairTests.test_requirements_pin_the_client_the_pinned_gradio_declares"
+    , "tests.test_external_tts_gradio_roundtrip.GradioPinPairTests.test_workflow_client_pins_match_requirements"
+    , "tests.test_external_tts_gradio_roundtrip.RealGradioServerTests.test_capability_report_reads_the_real_schema"
+    , "tests.test_external_tts_gradio_roundtrip.RealGradioServerTests.test_clone_uploads_the_reference_and_downloads_the_result"
+    , "tests.test_external_tts_gradio_roundtrip.RealGradioServerTests.test_custom_voice_round_trip_publishes_the_server_audio"
+  ]
   , "test_external_tts_worker_bounds": [
     "tests.test_external_tts_worker_bounds.ExternalWorkerBoundsTests.test_repeated_single_and_batch_timeouts_share_a_bounded_worker_pool"
   ]
