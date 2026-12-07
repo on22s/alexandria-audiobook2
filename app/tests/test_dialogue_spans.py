@@ -6163,8 +6163,11 @@ class QuoteLineBreakRegionTests(unittest.TestCase):
             ("«\xa0Hello\nThen she said «\xa0Goodbye\xa0» and left.", ["Goodbye"]),
             ("«\u202fHello\nThen she said «\u202fGoodbye\u202f» and left.", ["Goodbye"]),
             ("«\xa0Hello\n«\xa0Goodbye\xa0» she said.", ["Hello\n«\xa0Goodbye"]),
-            # An ordinary space after an opener still reads as an OCR closer.
+            # An ordinary space or a line break after an opener still reads as
+            # an OCR closer.
             ("«Hello «\nThen she said «Goodbye» and left.", ["Hello «\nThen she said «Goodbye"]),
+            ("«Hello\nworld «\nThen she said «Goodbye» and left.",
+             ["Hello\nworld «\nThen she said «Goodbye"]),
         ):
             with self.subTest(source=source):
                 self.assertEqual(expected, _spoken_texts(source))
@@ -6226,6 +6229,10 @@ class QuoteLineBreakRegionTests(unittest.TestCase):
             ('He said, "Hello.\nShe waited. "Come in," he said.', ["Hello.\nShe waited."]),
             # Every mark pairs, so nothing marks the run as damaged.
             ('"A.\n"B." x.\n"C.\n"D." y.', ["A.", "x.", "D."]),
+            # A paragraph the old pairing reads fully keeps its reading, which
+            # takes each CRLF as a paragraph break.
+            ('"You told me\r\n"never" before," she said,\r\n"and I believed you."',
+             ['You told me\r\n"never', "and I believed you."]),
         ):
             with self.subTest(source=source):
                 self.assertEqual(expected, _spoken_texts(source))
