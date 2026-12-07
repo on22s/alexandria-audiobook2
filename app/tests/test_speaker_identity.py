@@ -2303,5 +2303,148 @@ class DotlessIIdentityTests(unittest.TestCase):
                                  [row["speaker"] for row in stabilized["entries"]])
 
 
+class RespellingAliasChainTests(unittest.TestCase):
+    """#2717: a registry may chain two spellings that only the new fold joins.
+
+    Main read `{"KILIÇ": "Kılıç", "Kılıç": "Hero"}` and its chillu twin as one
+    chain to `Hero`. #2706 (`ı`) and #2705 (chillu) gave both spellings one
+    main key, after which the main-key conflict rule refused the file.
+    Synthetic names.
+    """
+
+    OLD, ATOMIC = "\u0d30\u0d3e\u0d1c\u0d28\u0d4d\u200d", "\u0d30\u0d3e\u0d1c\u0d7b"
+
+    def chains(self):
+        # (registry, the source whose edge leaves the name)
+        return (({"KILIÇ": "Kılıç", "Kılıç": "Hero"}, "Kılıç"),
+                ({"Kılıç": "KILIÇ", "KILIÇ": "Hero"}, "KILIÇ"),
+                ({self.OLD: self.ATOMIC, self.ATOMIC: "Hero"}, self.ATOMIC),
+                ({self.ATOMIC: self.OLD, self.OLD: "Hero"}, self.OLD))
+
+    def test_a_respelling_chain_loads_and_every_spelling_reaches_its_target(self):
+        from pass_quality import _resolve_alias_canonical
+        from repair_voice_config import canonical
+        from speaker_identity import get_alias_resolution_index, resolve_alias_source
+        for registry, leaving in self.chains():
+            with self.subTest(registry=ascii(registry)):
+                self.assertEqual(registry, get_validated_alias_graph(registry))
+                self.assertEqual(dict.fromkeys(registry, "Hero"),
+                                 get_resolved_speaker_merge_map(registry))
+                self.assertEqual([], get_alias_identity_review_rows(registry))
+                index = get_alias_resolution_index(registry)
+                for name in registry:
+                    self.assertEqual(leaving, resolve_alias_source(name, registry))
+                    self.assertEqual("Hero", _resolve_alias_canonical(name, registry, index))
+                    self.assertEqual(canonical("Hero", registry), canonical(name, registry))
+
+    def test_two_targets_across_a_respelling_still_refuse(self):
+        for registry in ({"Kılıç": "Ahmet", "KILIÇ": "Mehmet"},
+                         {self.ATOMIC: "Hero", self.OLD: "Mara"},
+                         # `Kılıç` and `kılıç` were one key before the fold.
+                         {"KILIÇ": "Kılıç", "Kılıç": "Hero", "kılıç": "Mara"},
+                         {"kılıç": "KILIÇ", "Kiliç": "KILIÇ", "KILIÇ": "Hero"},
+                         # Two main identities, though one folded one.
+                         {"Kılıç": "JOSE", "KILIÇ": "JOSÉ"}):
+            with self.subTest(registry=ascii(registry)):
+                with self.assertRaisesRegex(ValueError, "conflicting normalized targets"):
+                    get_validated_alias_graph(registry)
+
+    def test_a_pair_plain_casefold_joined_is_not_a_respelling(self):
+        # Main refused these: `casefold` alone already gave both one key.
+        for registry in ({"JOSE": "ALICE", "jose": "JOSE"},
+                         {"jose": "ALICE", "JOSE": "jose"},
+                         {"İbrahim": "Ibrahim", "Ibrahim": "Hero"}):
+            with self.subTest(registry=ascii(registry)):
+                with self.assertRaisesRegex(ValueError, "conflicting normalized targets"):
+                    get_validated_alias_graph(registry)
+
+    def test_a_respelling_edge_that_ends_on_a_character_still_counts(self):
+        # H1 (#2717 round 2): `KILIÇ -> Kılıç` names `Kılıç` as a character
+        # when no edge leaves `Kılıç`. With `kiliç -> Mara` the one name then
+        # points at two characters. Main and the tree before #2706 refused
+        # these, so `Kılıç` lines must not quietly take Mara's voice.
+        nfd = unicodedata.normalize("NFD", "Kılıç")
+        for registry in ({"KILIÇ": "Kılıç", "kiliç": "Mara"},
+                         {"kiliç": "Mara", "KILIÇ": "Kılıç"},
+                         {"KILIÇ": "Kılıç", "Kiliç": "Hero"},
+                         {"KILIÇ": nfd, "kiliç": "Mara"},
+                         {"kiliç": "Mara", "KILIÇ": nfd},
+                         # Three spellings: two of them reach Mara.
+                         {"KILIÇ": "Kılıç", "kiliç": "Mara", "Kiliç": "Mara"},
+                         {"Kiliç": "Mara", "kiliç": "Mara", "KILIÇ": "Kılıç"},
+                         {"KILIÇ " + self.OLD: "Kılıç " + self.ATOMIC,
+                          "kiliç " + self.OLD: "Mara"}):
+            with self.subTest(registry=ascii(registry)):
+                with self.assertRaisesRegex(ValueError, "conflicting normalized targets"):
+                    get_validated_alias_graph(registry)
+                with self.assertRaisesRegex(ValueError, "conflicting normalized targets"):
+                    get_saveable_alias_graph(registry)
+
+    def test_a_chain_target_matches_a_source_by_the_key_from_before_the_fold(self):
+        # The target `Kılıç` is the source `Kılıç` in NFD or NFC form, or in
+        # lower case. Before #2706 each was one name, so each is one chain.
+        nfd = unicodedata.normalize("NFD", "Kılıç")
+        for registry in ({"KILIÇ": nfd, "Kılıç": "Hero"},
+                         {"KILIÇ": "Kılıç", nfd: "Hero"},
+                         {"Kılıç": "Hero", "KILIÇ": nfd},
+                         {"KILIÇ": "kılıç", "Kılıç": "Hero"},
+                         # Three spellings, every one reaching Hero.
+                         {"KILIÇ": "Kılıç", "kiliç": "Kılıç", "Kılıç": "Hero"}):
+            with self.subTest(registry=ascii(registry)):
+                self.assertEqual(registry, get_validated_alias_graph(registry))
+                self.assertEqual(dict.fromkeys(registry, "Hero"),
+                                 get_resolved_speaker_merge_map(registry))
+
+    def test_a_respelling_whose_sibling_points_back_keeps_mains_target(self):
+        # L1: main resolves every spelling to `Kılıç`. Round 1 sent them all to
+        # `KILIÇ` and dropped the explicit `KILIÇ -> Kılıç` edge, so a batch
+        # run relabelled `Kılıç` lines.
+        from pass_quality import _resolve_alias_canonical
+        from speaker_identity import get_alias_resolution_index
+        for registry in ({"KILIÇ": "Kılıç", "kiliç": "KILIÇ"},
+                         {"kiliç": "KILIÇ", "KILIÇ": "Kılıç"}):
+            with self.subTest(registry=ascii(registry)):
+                self.assertEqual(registry, get_validated_alias_graph(registry))
+                self.assertEqual({"KILIÇ": "Kılıç", "kiliç": "Kılıç"},
+                                 get_resolved_speaker_merge_map(registry))
+                index = get_alias_resolution_index(registry)
+                for name in ("KILIÇ", "Kılıç", "kiliç"):
+                    self.assertEqual("Kılıç", _resolve_alias_canonical(name, registry, index))
+
+    def test_a_registry_of_respelling_edges_only_resolves_each_spelling(self):
+        # L2: the one-edge respelling registry, the most common kind. Its
+        # source must stay in the alias index, or `KILIÇ` stops resolving.
+        from pass_quality import _resolve_alias_canonical
+        from repair_voice_config import canonical
+        from speaker_identity import get_alias_resolution_index, resolve_alias_source
+        for registry in ({"KILIÇ": "Kılıç"}, {self.OLD: self.ATOMIC}, {self.ATOMIC: self.OLD}):
+            source, target = next(iter(registry.items()))
+            with self.subTest(registry=ascii(registry)):
+                self.assertEqual(registry, get_validated_alias_graph(registry))
+                self.assertEqual(registry, get_resolved_speaker_merge_map(registry))
+                index = get_alias_resolution_index(registry)
+                for name in (source, target):
+                    self.assertEqual(source, resolve_alias_source(name, registry))
+                    self.assertEqual(target, _resolve_alias_canonical(name, registry, index))
+                # `canonical` keeps a case-only fix on its source; that is older
+                # than #2706. Both spellings still give one answer.
+                self.assertEqual(canonical(source, registry), canonical(target, registry))
+
+    def test_the_first_source_by_name_answers_for_a_shared_main_key(self):
+        # N1: two sources main already read as one name, with two spellings
+        # of one target. The index answers with the first source by name, as
+        # main did, whatever order the file lists them in.
+        from pass_quality import _resolve_alias_canonical
+        from speaker_identity import get_alias_resolution_index, resolve_alias_source
+        for registry in ({"jose": "Mara", "JOSE": "MARA"},
+                         {"JOSE": "MARA", "jose": "Mara"}):
+            with self.subTest(registry=registry):
+                self.assertEqual(registry, get_validated_alias_graph(registry))
+                index = get_alias_resolution_index(registry)
+                for name in ("jose", "JOSE", "Jose"):
+                    self.assertEqual("JOSE", resolve_alias_source(name, registry))
+                    self.assertEqual("MARA", _resolve_alias_canonical(name, registry, index))
+
+
 if __name__ == "__main__":
     unittest.main()

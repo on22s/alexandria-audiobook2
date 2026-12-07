@@ -796,6 +796,19 @@ class OptionalMarkNameWordTests(unittest.TestCase):
         self.assertEqual([], self.cooccur(("José", "Zoë"), "José and Zoe met."))
         self.assertEqual([], self.cooccur((nfd("José"), nfd("Zoë")), "José and Zoe met."))
 
+    def test_a_letter_casefold_decomposes_keeps_its_accent(self):
+        # `ΐ` casefolds to `ι` plus two marks. NFC after the fold composes it
+        # again, so it keeps its accent as `Zoë` does and is not `Λαις` (#2717).
+        self.assertEqual(["λαΐσ"], find_nicknames._name_tokens("Λαΐς"))
+        self.assertEqual(["Λαΐς και Νίκος."], self.cooccur(("Λαΐς", "Νίκος"), "Λαΐς και Νίκος."))
+        self.assertEqual([], self.cooccur(("Λαΐς", "Νίκος"), "Λαις και Νίκος."))
+
+    def test_a_marks_own_script_decides_whether_it_stays(self):
+        # A Latin acute inside a Devanagari name is optional, as in the identity
+        # key. The Devanagari letter before it does not keep it in the word (#2717).
+        self.assertEqual(["राम"], find_nicknames._name_tokens("रा\u0301म"))
+        self.assertEqual(["राम और सीता।"], self.cooccur(("रा\u0301म", "सीता"), "राम और सीता।"))
+
     def test_dotted_capital_i_is_a_plain_i_in_a_name(self):
         self.assertEqual(["ipek"], find_nicknames._name_tokens("İPEK"))
         self.assertEqual(["ibrahim"], find_nicknames._name_tokens("İbrahim"))
