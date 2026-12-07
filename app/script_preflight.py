@@ -1234,14 +1234,30 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         gaps = [True]
         paragraphs = [True]
         numeric_breaks = []
+        # NFKC folds a Roman numeral character to Latin letters ("\u2165" ->
+        # "vi"), so its digit status is read from the source character the
+        # comparison offset came from. Only a source carrying one pays for
+        # the offset map (#2701).
+        numeral_positions = (
+            _comparison_offset_map(source_text, comparison, "space")
+            if re.search("[\u2160-\u2188]", source_text) else None)
+
+        def is_numeral(offset, character):
+            if character.isdigit():
+                return True
+            return (numeral_positions is not None
+                    and "\u2160" <= source_text[numeral_positions[offset]] <= "\u2188")
+
         for index, ((_, previous_stop), (start, _stop)) in enumerate(
                 zip(token_spans, token_spans[1:]), start=1):
             gap = comparison[previous_stop:start]
             gaps.append(_fused_run_gap_joins(gap))
             paragraphs.append(_gap_is_one_paragraph(gap))
             # Punctuation between two digit tokens ("5-6", "5:30", "5/6",
-            # "5, 6") is a numeral separator, never word hyphenation (#2484).
-            if (tokens[index - 1][-1].isdigit() and tokens[index][0].isdigit()
+            # "5, 6", "\u2165-\u2166") is a numeral separator, never word
+            # hyphenation (#2484).
+            if (is_numeral(previous_stop - 1, tokens[index - 1][-1])
+                    and is_numeral(start, tokens[index][0])
                     and not all(character.isspace()
                                 or unicodedata.category(character) == "Cf"
                                 for character in gap)):
@@ -2247,10 +2263,19 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     source_text, comparison_text=source_comparison_text)
             boundary_result = match_boundary_copies(needles[group[0]])
         capacity, counted_whole_tokens, boundary_claimed = boundary_result
+        # Capacity is the UNION of the copies every spelling can claim, not the
+        # boundary-insensitive count alone: a punctuated literal copy ("Now
+        # here," beside "No-where,") sits outside that match while a needle's
+        # own words still occur, and gating this on the primary-key sum would
+        # drop it whenever the two sets are disjoint and the same size (#2353).
+        # Each claim spends original token positions so no other copy can use
+        # them. Raw and normalized matches across a sentence break wait
+        # until the fused pass has claimed the complete copies.
         ensure_source_tokens()
         ensure_hard_source_boundaries()
         claimed = set(boundary_claimed)
         deferred = set()
+        rejected_runs = set()
         line_sentence_offsets = None
         common_word_boundaries = None
 
@@ -2293,6 +2318,24 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         normalized_phrases = [
             (_cf_as_space(needles[ident]).split(), needles[ident].split())
             for ident in group]
+        # Claim every spelling's raw words first, then add the copies the
+        # shared invisible-format-character view credits. Both passes share
+        # `claimed`, so normalizing can only widen coverage: a ZWNJ spelling
+        # claims the hyphen- or space-separated copy of its line. The normalized
+        # pass runs for every spelling even when its own words contain no Cf
+        # character, because the SOURCE copy may: both sides of the claim run
+        # through `_cf_as_space`, and every normalized source word maps back to
+        # the token it came from (#2462 gate B1). Neither pass may cross a
+        # paragraph break, and neither may split a recognized source quotation
+        # body: a phrase that straddles two quotations cannot reserve the tokens
+        # both real copies need, while a claim that contains complete bodies is
+        # still a copy of its line (#2462 gate 5 B1, r9 F1, review 10 F1).
+        #
+        # Run the claim for EVERY spelling, not only the ones whose raw words
+        # occur in the source. A ZWNJ spelling ("Go‌home") has a zero
+        # primary-key count while its normalized words still reach the space-
+        # and hyphen-separated copies, and skipping it would make the verdict
+        # depend on which spelling variant was emitted (#2462).
         for phrase in raw_phrases:
             count, credited = claim_source_copies(
                 phrase, source_tokens, source_positions, claimed, deferred)
@@ -2300,6 +2343,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             claimed.update(credited)
         ensure_normalized_source_tokens()
         for normalized, raw in normalized_phrases:
+            # When neither side gained a word boundary, the normalized claim is
+            # the raw claim again: skip it rather than scan the same positions.
             if not normalized_source_changed and normalized == raw:
                 continue
             count, credited = claim_source_copies(
@@ -2307,6 +2352,21 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                 claimed, deferred, origins=normalized_source_origins)
             capacity += count
             claimed.update(credited)
+        # THIRD PASS: a run of unclaimed source words that joins to the group
+        # key. The two claims above can only reach a copy whose word sequence
+        # equals some emitted spelling's words, and the boundary matcher only
+        # fuses across whitespace or ZWNJ. A copy split by a hyphen, dash or
+        # comma that EVERY emitted spelling fuses at that spot therefore sat in
+        # the group by key while no pass counted it, so two faithful mixed
+        # spellings were summed against a capacity of one (#2462 gate B1).
+        # The one joinability rule is `_fused_run_gap_joins`: the run stays
+        # inside one paragraph and stops at a sentence end. The sentence part is
+        # relaxed at a key offset where an emitted spelling of the group itself
+        # carries a sentence mark, because then the mark divides the emitted
+        # line, not the copy ("Mr. Brown", "Stop. To-day"; gate 3 B1). The
+        # paragraph part is never relaxed. So "Now. Here" never becomes the line
+        # "Nowhere" unless the script emits that mark. One unclaimed run = one
+        # copy, and the shared `claimed` set means no copy is counted twice.
         if emitted_total > capacity:
             group_key = _boundary_insensitive_key(needles[group[0]])
             key_length = len(group_key)
@@ -2343,12 +2403,10 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                             # (#2462 gate 3 B1, #2484, #2485).
                             if not normalized_source_paragraphs[stop]:
                                 break
-                            if length in get_line_sentence_offsets():
-                                pass
-                            elif length in get_common_emitted_word_boundaries():
+                            if length not in get_line_sentence_offsets():
+                                if length not in get_common_emitted_word_boundaries():
+                                    break
                                 crossed_unemitted_sentence = True
-                            else:
-                                break
                         piece = normalized_tokens[stop]
                         if (length + len(piece) > key_length
                                 or not group_key.startswith(piece, length)):
@@ -2369,6 +2427,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                         # not part of one, and not adjacent fragments unless
                         # every adjacent pair ends a sentence the emitted line
                         # itself keeps (#2462 r9 F1, gate 5 B1, #2510).
+                        rejected_runs.add((span.start, span.stop))
                         continue
                     if crossed_unemitted_sentence:
                         deferred.add((span.start, span.stop))
@@ -2382,6 +2441,20 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # most room for the next.
         if emitted_total > capacity:
             for start, stop in sorted(deferred, key=lambda span: (span[1], span[0])):
+                span = range(start, stop)
+                if any(index in claimed for index in span):
+                    continue
+                capacity += 1
+                claimed.update(span)
+        # A run the quotation rules reject (adjacent fragments, or part of a
+        # body spilling into narration) is never a second copy beside a real
+        # one (#2462 gate 5 B1, r9 F1). When the group has no other copy,
+        # though, the run is the only place the source carries the line
+        # (`"Go home!" "Wait" "here."`), and the per-view key of a spaced
+        # spelling already counts it as one. Capacity 0 skips the finding, so
+        # without it any number of fused or mixed spellings passed (#2701).
+        if not capacity:
+            for start, stop in sorted(rejected_runs, key=lambda span: (span[1], span[0])):
                 span = range(start, stop)
                 if any(index in claimed for index in span):
                     continue
@@ -2422,9 +2495,12 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                 capacity = boundary_count
                 counted_whole_tokens = whole_tokens
                 capacity_claimed = claimed_indices
-            if capacity and all_emitted > capacity + added_capacity:
+            if all_emitted > capacity + added_capacity:
                 # Reuse the same group-capacity rule for hyphenation and
-                # separator variants once at least one copy is proven (#2484).
+                # separator variants (#2484). Run it even when no copy is
+                # proven yet, as the multi-spelling loop does: a source that
+                # writes every copy hyphenated ("To-day") has no per-view
+                # copy of "Today" at all (#2701).
                 group_capacity, group_whole, group_claimed = count_group_capacity(
                     [ident], all_emitted, boundary_result=boundary_result)
                 if group_capacity > capacity:
