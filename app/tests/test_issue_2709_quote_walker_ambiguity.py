@@ -154,6 +154,13 @@ UNSETTLED = {
     "elision inside a nested quote": "‘He said “I was goin’ home” an’ left,’ she said.",
     "elision inside a nested quote, no comma": (
         "‘He said “I was goin’ home” then left’ she said."),
+    # A double opener inside the term that is still open at its closer breaks
+    # the nesting, so the speech around the term no longer bounds the elision
+    # reading. The marks alone give a wrong split here.
+    "stray opener inside a term in a speech": (
+        "“They call it ‘a “real courtin’,” Ma said. “Fine,” Pa said, still whittlin’."),
+    "stray guillemet inside a term in a speech": (
+        "«They call it ‘a «real courtin’,» Ma said. «Fine,» Pa said, still whittlin’."),
 }
 
 # Splits the marks settle. Main certifies each, and so does the fix.
