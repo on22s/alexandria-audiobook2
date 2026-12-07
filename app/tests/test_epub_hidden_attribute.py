@@ -2897,6 +2897,93 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 self.assertEqual('Caf�.', _normalised(
                     extract_epub_text('synthetic.epub', archive_bytes=raw)))
 
+    def test_every_reader_narrates_a_declared_codec_alike(self):
+        # #2707: load_epub handed ebooklib a chapter's raw bytes. lxml reads
+        # an XHTML chapter as UTF-8 and html.parser guesses a text/html
+        # chapter's codec, so clean Shift_JIS, EUC-JP, Latin-1, UTF-7 and
+        # UTF-16 chapters were narrated as mojibake or not at all. load_epub
+        # now narrates the shared decode, as extraction and read-aloud do.
+        def page(codec, text, head=''):
+            declaration = f'<?xml version="1.0" encoding="{codec}"?>' if codec else ''
+            return (f'{declaration}<html xmlns="{XHTML_NS}"><head>{head}<title>T'
+                    f'</title></head><body><p>{text}</p></body></html>')
+
+        japanese, latin = '日本語です。', 'Café señor “q”.'
+        rows = (
+            ('Shift_JIS', page('Shift_JIS', japanese).encode('shift_jis'), japanese),
+            ('EUC-JP', page('EUC-JP', japanese).encode('euc-jp'), japanese),
+            ('ISO-8859-1', page('ISO-8859-1', 'Café señor.').encode('latin-1'),
+             'Café señor.'),
+            ('windows-1252', page('windows-1252', latin).encode('cp1252'), latin),
+            ('UTF-7', page('utf-7', latin).encode('utf-7'), latin),
+            ('UTF-16 with a BOM', page('utf-16', japanese).encode('utf-16'), japanese),
+            ('Shift_JIS beside a UTF-8 meta', page(
+                'Shift_JIS', japanese, '<meta charset="utf-8"/>').encode('shift_jis'),
+             japanese),
+            # Bytes that do not match a Latin-1 declaration still decode, so
+            # every reader narrates the same misreading.
+            ('ISO-8859-1 declared over UTF-8', page('ISO-8859-1', 'Café.').encode(
+                'utf-8'), 'CafÃ©.'),
+        )
+        for label, doc, visible in rows:
+            for media_type in ('application/xhtml+xml', 'text/html'):
+                raw = make_epub('', raw_document=doc, toc_links=[],
+                                media_type=media_type)
+                with self.subTest(case=label, media_type=media_type):
+                    self.assertIsNone(alignment.get_epub_markup_refusal(
+                        doc, 'OEBPS/ch1.xhtml'))
+                    for text in (extract_epub_text('synthetic.epub', archive_bytes=raw),
+                                 _load_bytes(raw),
+                                 get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2]):
+                        self.assertEqual(visible, _normalised(text))
+        # UTF-8 damage in a comment only: html.parser guessed another codec
+        # for the whole text/html chapter. Read-aloud refuses it (Expat).
+        doc = page(None, japanese + '<!-- \udcff -->').encode('utf-8', 'surrogateescape')
+        for media_type in ('application/xhtml+xml', 'text/html'):
+            raw = make_epub('', raw_document=doc, toc_links=[], media_type=media_type)
+            with self.subTest(case='UTF-8 damage in a comment', media_type=media_type):
+                self.assertEqual(japanese, _normalised(_load_bytes(raw)))
+                self.assertEqual(japanese, _normalised(
+                    extract_epub_text('synthetic.epub', archive_bytes=raw)))
+
+    def test_an_html_meta_charset_is_named_where_utf8_is_refused(self):
+        # #2707: XML ignores an HTML <meta> charset, so a chapter with no BOM
+        # and no XML declaration is read as UTF-8 by every reader. When its
+        # bytes are not UTF-8 the refusal names the meta charset too. A
+        # declared, BOM-first or UTF-8 meta page keeps the plain message.
+        body = '<p>日本語です。</p>'
+
+        def page(head, declaration=''):
+            return (f'{declaration}<html xmlns="{XHTML_NS}"><head>{head}<title>T'
+                    f'</title></head><body>{body}</body></html>').encode('shift_jis')
+
+        hint = r"\(its <meta> charset 'Shift_JIS' applies only to HTML"
+        named = (('charset', page('<meta charset="Shift_JIS"/>')),
+                 ('http-equiv', page('<meta http-equiv="Content-Type" '
+                                     'content="text/html; charset=Shift_JIS"/>')))
+        for label, doc in named:
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            with self.subTest(case=label):
+                self.assertRegex(str(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml')), r'is not valid utf-8: .*' + hint)
+                for read in (lambda: extract_epub_text('s.epub', archive_bytes=raw),
+                             lambda: _load_bytes(raw),
+                             lambda: get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')):
+                    with self.assertRaisesRegex(ValueError, hint):
+                        read()
+        plain = (('a UTF-8 meta', page('<meta charset="utf-8"/>'), 'utf-8'),
+                 ('no meta', page(''), 'utf-8'),
+                 ('a UTF-8 BOM', b'\xef\xbb\xbf' + page('<meta charset="Shift_JIS"/>'),
+                  'utf-8'),
+                 ('an XML declaration', page(
+                     '<meta charset="Shift_JIS"/>',
+                     '<?xml version="1.0" encoding="EUC-JP"?>'), 'euc_jp'))
+        for label, doc, codec in plain:
+            with self.subTest(case=label):
+                refusal = str(alignment.get_epub_markup_refusal(doc, 'OEBPS/ch1.xhtml'))
+                self.assertRegex(refusal, f'is not valid {codec}: ')
+                self.assertNotIn('<meta>', refusal)
+
     def test_a_bounded_slice_may_end_inside_a_character(self):
         # #2449: the streaming SVG probe decides on a fixed-size slice, which
         # can end in the middle of a multibyte character. That cut is not an
@@ -3334,19 +3421,18 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
 
     def test_the_decision_skips_what_the_html_extractor_skips(self):
         # #2449: the decision runs extraction's tokenizer itself. The
-        # extractor takes its skip set and text/html raw-text tags from the
-        # alignment module (round 6, Rule 15). The root module cannot import
-        # the router or ruby_text, so the ruby names and the patterns behind
-        # extraction's DOCTYPE and cut hints are held twice; this pins them.
+        # extractor takes its skip set, text/html raw-text tags, cut hints
+        # and DOCTYPE hint from the alignment module (round 6 and #2711,
+        # Rule 15). The root module cannot import ruby_text, so the ruby
+        # names are held twice; this pins them.
         self.assertIs(alignment.HTML_SKIPPED_TAGS,
                       script._HTMLTextExtractor.SKIP_TAGS)
         self.assertIs(alignment.HTML_RCDATA_TAGS,
                       script._HTMLTextExtractor.RCDATA_TAGS)
-        for router, decision in (
-                (script._POTENTIAL_SKIP_OPEN_RE, alignment._SKIP_OPEN_RE),
-                (script._POTENTIAL_HEAD_OPEN_RE, alignment._HEAD_OPEN_RE)):
-            self.assertEqual((router.pattern, router.flags),
-                             (decision.pattern, decision.flags))
+        self.assertIs(alignment._SKIP_OPEN_RE, script._POTENTIAL_SKIP_OPEN_RE)
+        self.assertIs(alignment._HEAD_OPEN_RE, script._POTENTIAL_HEAD_OPEN_RE)
+        self.assertIs(alignment._is_extraction_doctype_hazard,
+                      script._is_extraction_doctype_hazard)
         import ruby_text
         self.assertEqual(
             (ruby_text.RUBY_TAG, ruby_text.RUBY_READING_TAG,
@@ -3450,6 +3536,38 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 self.assertIsNone(alignment.get_epub_markup_refusal(
                     payload, 'OEBPS/ch1.xhtml'))
 
+    def test_bounded_slices_of_a_page_cut_first_are_tokenized_as_they_are(self):
+        # #2711 (score 5 N1): a bounded slice (the streaming SVG probe) cannot
+        # take XHTML extraction's XML cut, so the decision tokenizes it as it
+        # is. On 3.10.11's tokenizer (Windows CI), where title is markup, the
+        # "</style>" in a PI ends the title's skipped state, the ruby was
+        # never opened inside it, and the reading counts: every slice that
+        # holds the damage is refused although the whole member reads. That
+        # refusal is conservative and kept. 3.10.20+ reads every slice. The
+        # second row patches 3.10.11's sets, so it runs on every Python.
+        from html.parser import HTMLParser
+        doc = self._narrated_doc(body='<p>A<title><?x a><ruby> ?><?y a></style>'
+                                      '<rt>Zq 表紙</rt> ?></title> b</p>')
+        payload = ('<?xml version="1.0" encoding="ascii"?>' + doc).encode('utf-8')
+        damage = payload.index('表紙'.encode('utf-8'))
+        for raw_text, rcdata, legacy in (
+                (HTMLParser.CDATA_CONTENT_ELEMENTS,
+                 getattr(HTMLParser, 'RCDATA_CONTENT_ELEMENTS', ()),
+                 _is_legacy_tokenizer()),
+                (('script', 'style'), (), True)):
+            with self.subTest(raw_text=raw_text), \
+                    mock.patch.object(HTMLParser, 'CDATA_CONTENT_ELEMENTS', raw_text), \
+                    mock.patch.object(HTMLParser, 'RCDATA_CONTENT_ELEMENTS', rcdata,
+                                      create=True):
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    payload, 'pic.svg'))
+                refused = [end for end in range(1, len(payload) + 1)
+                           if alignment.get_epub_markup_refusal(
+                               payload[:end], 'pic.svg', partial=True)]
+                self.assertEqual(
+                    list(range(damage + 1, len(payload) + 1)) if legacy else [],
+                    refused)
+
     def test_each_reader_step_of_the_decision_stands_without_load_epub(self):
         # #2449 round 4: load_epub's step (bs4) narrates script, style, xmp
         # and CDATA the way the other readers do, so it can hide a broken
@@ -3466,6 +3584,9 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 body='<xmp><!-- 表紙 --></xmp>'), not _is_legacy_tokenizer()),
             'CDATA': (self._narrated_doc(body='<p><![CDATA[表紙]]></p>'), True),
             'title': (self._narrated_doc(title='表紙'), False),
+            # #2711: the Expat walk sees the reference's own U+FDD0 too.
+            'a reference to U+FDD0 beside a damaged comment': (self._narrated_doc(
+                comment=' 表紙 ', body='<p>A &#xFDD0; b.</p>'), False),
         }
         with mock.patch.object(alignment, 'EPUB_AVAILABLE', False):
             for label, (doc, refused) in rows.items():
@@ -3615,6 +3736,23 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'ruby fallback parenthesis': (self._narrated_doc(
                 body='<p>A <ruby>Kan<rp>(表紙)</rp><rt>kan</rt></ruby> b.</p>'),
                 set()),
+            # #2711: a comment or PI in an entity's value is markup where the
+            # entity is referenced, and a reference to U+FDD0 is the page's
+            # own text, not damage.
+            'an entity whose value is a comment': (
+                '<!DOCTYPE html [<!ENTITY e "<!-- 表紙 -->">]>'
+                + self._narrated_doc(body='<p>A &e; b.</p>'), set()),
+            'an entity whose value is a PI': (
+                '<!DOCTYPE html [<!ENTITY e "<?x 表紙 ?>">]>'
+                + self._narrated_doc(body='<p>A &e; b.</p>'), set()),
+            'a reference to U+FDD0 beside a damaged comment': (self._narrated_doc(
+                comment=' 表紙 ', body='<p>A &#xFDD0; b.</p>'), set()),
+            'a decimal reference to U+FDD0 beside a damaged comment': (
+                self._narrated_doc(comment=' 表紙 ', body='<p>A &#064976; b.</p>'),
+                set()),
+            'a padded reference to U+FDD0 beside a damaged comment': (
+                self._narrated_doc(comment=' 表紙 ', body='<p>A &#x0FdD0; b.</p>'),
+                set()),
             # XHTML extraction cuts the head, so its tokenizer never sees it.
             'xmp in the head whose close hides in a PI': (self._narrated_doc(
                 head='<xmp><?x </xmp> ?><!-- 表紙 --></xmp>'), set()),
@@ -3630,6 +3768,14 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'a wholly hidden page with a comment after the root': (
                 hidden_root + '<!-- 表紙 -->', set()),
             # Their near twins, which some reader narrates.
+            'an entity whose value is CDATA holding a comment': (
+                '<!DOCTYPE html [<!ENTITY e "<![CDATA[<!-- 表紙 -->]]>">]>'
+                + self._narrated_doc(body='<p>A &e; b.</p>'), read_aloud),
+            'an entity whose value is text and a comment': (
+                '<!DOCTYPE html [<!ENTITY e "表紙 <!-- x -->">]>'
+                + self._narrated_doc(body='<p>A &e; b.</p>'), read_aloud),
+            'a reference to U+FDD0 beside damaged text': (self._narrated_doc(
+                body='<p>A &#xFDD0; 表紙 b.</p>'), every_html | read_aloud),
             'prefixed span inside a body title': (self._narrated_doc(
                 body='<title><x:span xmlns:x="urn:x">表紙</x:span></title>'),
                 read_aloud),
@@ -3677,10 +3823,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 body='<p>A <ruby>表紙<rt>表紙</rt></ruby> b.</p>'),
                 every_html | read_aloud),
         }
-        # Round 6 (score 4 M-C): load_epub reads an XHTML chapter through
-        # ebooklib, whose lxml tokenizes as HTML5 does and ends a comment
-        # that starts "<!-->" or "<!--->" at once, so the rest is narrated.
-        # html.parser and Expat read one comment there.
+        # Round 6 (score 4 M-C): ebooklib's lxml tokenizes as HTML5 does and
+        # ends a comment that starts "<!-->" or "<!--->" at once, so
+        # load_epub narrated the rest. #2707: load_epub now keeps that
+        # comment whole, as html.parser and Expat do, so no reader narrates
+        # these twins and their damage reads.
         for label, where in (
                 ('in the body', '{}'), ('in a p', '<p>Ok {} end.</p>'),
                 ('in a span in a p', '<p>Ok <span>{}</span> end.</p>'),
@@ -3691,14 +3838,14 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                               '</text>{}</svg>'),
                 ('in a table', '<table><tr><td>c</td></tr>{}</table>')):
             rows[f'a comment that starts "<!-->" {label}'] = (self._narrated_doc(
-                body=where.format('<!--> 表紙 -->')), load_epub)
+                body=where.format('<!--> 表紙 -->')), set())
         rows['a comment that starts "<!--->" in the body'] = (self._narrated_doc(
-            body='<!---> 表紙 -->'), load_epub)
+            body='<!---> 表紙 -->'), set())
         # load_epub re-parses an XHTML chapter's hidden cut, not the chapter.
         rows['a comment that starts "<!-->" in a hidden span'] = (self._narrated_doc(
             body='<p>A <span hidden="hidden"><!--> 表紙 --></span> b.</p>'), set())
         rows['a comment that starts "<!-->" beside a hidden span'] = (self._narrated_doc(
-            body='<p>A <span hidden="hidden">x</span> b.</p><!--> 表紙 -->'), load_epub)
+            body='<p>A <span hidden="hidden">x</span> b.</p><!--> 表紙 -->'), set())
         # Round 6 (score 4 N1): XHTML extraction cuts only a chapter that may
         # open a skipped element, hold "hidden" or open a head; otherwise it
         # tokenizes the chapter as it is, where the PI still ends the xmp.
@@ -3721,13 +3868,18 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             rows[f'a comment that starts "<!-->" {label}'] = (self._narrated_doc(
                 head=head, title='T<!--> 表紙 -->' if not head else 'T'), set())
         # Conservative: refused although no reader narrates the twin. The
-        # decision counts text inside an element nested in a reading (a block
-        # there is narrated by read-aloud), any head text outside a title,
-        # and a title in a body inside the head (read-aloud narrates that body
-        # only when the rest of the page says nothing).
+        # decision counts text inside an element nested in a reading or in a
+        # fallback parenthesis (a block there is narrated by read-aloud, and
+        # this root module cannot see read-aloud's block names, #2711), any
+        # head text outside a title, and a title in a body inside the head
+        # (read-aloud narrates that body only when the rest of the page says
+        # nothing).
         conservative = {
             'element inside a reading': self._narrated_doc(
                 body='<p>A <ruby>Kan<rt><span>表紙</span></rt></ruby> b.</p>'),
+            'element inside a fallback parenthesis': self._narrated_doc(
+                body='<p>A <ruby>Kan<rp>(<b>表紙</b>)</rp><rt>kan</rt></ruby>'
+                     ' b.</p>'),
             'prefixed span inside a head TITLE': self._narrated_doc(
                 head=f'<TITLE><h:span xmlns:h="{xhtml}">表紙</h:span></TITLE>'),
             'title in a body inside the head, before the real body': (

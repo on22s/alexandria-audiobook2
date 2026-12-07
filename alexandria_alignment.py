@@ -24,6 +24,7 @@ The default empty lexicon preserves library callers' baseline behavior.
 
 import re
 import codecs
+import copy
 import io
 import difflib
 import functools
@@ -874,7 +875,12 @@ def _get_forbidden_character_refusal(codepoint, resource=None):
     return _get_control_character_refusal(codepoint, resource)
 
 
-def _get_undecodable_refusal(encoding, resource=None):
+# An HTML ``<meta>`` charset in the window the HTML prescan reads.
+_META_CHARSET_RE = re.compile(
+    rb'<meta\s[^>]*?charset\s*=\s*["\']?\s*([A-Za-z0-9._:-]+)', re.IGNORECASE)
+
+
+def _get_undecodable_refusal(encoding, resource=None, data=b''):
     """Return the named refusal for bytes the member's codec cannot decode.
 
     A usable or absent declaration is honoured, so a member whose bytes do
@@ -882,13 +888,27 @@ def _get_undecodable_refusal(encoding, resource=None):
     When one reaches narrated text (:func:`_has_narrated_decode_damage`,
     #2449) the member is refused instead, like the strict UTF-8
     fallback for an unusable declaration (#2368). The message names the codec
-    and the member, never the text.
+    and the member, never the text. A member with neither a BOM nor an XML
+    declaration is read as UTF-8, because XML ignores an HTML ``<meta>``
+    charset; the message names that charset too (#2707).
     """
     name = codecs.lookup(encoding).name
+    hint = ''
     if name == 'utf-8-sig':
         name = 'utf-8'
+        meta = (None if data.startswith(codecs.BOM_UTF8)
+                else _META_CHARSET_RE.search(data[:1024]))
+        charset = meta[1].decode('ascii') if meta else None
+        try:
+            if charset and codecs.lookup(charset).name == 'utf-8':
+                charset = None
+        except LookupError:
+            pass
+        if charset:
+            hint = (f' (its <meta> charset {charset!r} applies only to HTML:'
+                    ' name it in an XML declaration)')
     message = (f'EPUB resource is not valid {name}: it contains bytes {name} '
-               'cannot decode')
+               f'cannot decode{hint}')
     if resource:
         return EpubMarkupRefusal(f'{message}: {resource!r}')
     return EpubMarkupRefusal(f'{message}.')
@@ -907,6 +927,14 @@ def _is_xml_character(character):
 _DECODE_DAMAGE_MARK = '\ufdd0'
 _DECODE_DAMAGE_MARK_UTF8 = _DECODE_DAMAGE_MARK.encode('utf-8')
 _DECODE_DAMAGE_ERRORS = 'alexandria-epub-decode-damage'
+# A character reference to the mark, which every reader turns into the mark.
+# Without its ``;`` it is not XML, and the Expat walk refuses the page anyway.
+_DECODE_DAMAGE_MARK_REFERENCE_RE = re.compile(r'&#(?:x0*fdd0|0*64976);',
+                                              re.IGNORECASE)
+# Markup in an entity's replacement text: a CDATA section (kept), a comment or
+# a processing instruction (never narrated when the entity is referenced).
+_ENTITY_UNSPOKEN_RE = re.compile(r'<!\[CDATA\[.*?\]\]>|<!--.*?-->|<\?.*?\?>',
+                                 re.DOTALL)
 
 
 def _mark_decode_damage(error):
@@ -926,10 +954,9 @@ codecs.register_error(_DECODE_DAMAGE_ERRORS, _mark_decode_damage)
 # so the decision and the readers share one copy (#2449, Rule 15).
 HTML_SKIPPED_TAGS = frozenset({'script', 'style', 'title'})
 HTML_RCDATA_TAGS = frozenset({'title', 'textarea'})
-# XHTML extraction's DOCTYPE hint (``doctype_hazard`` in the router's
-# ``_omit_xml_ignored_subtrees``, built from the same skip set): an internal
-# subset, or an identifier that could open a skipped element, makes its cut
-# drop the whole prolog. A test pins the two to each other.
+# XHTML extraction's cut hint and DOCTYPE hint, which the router imports
+# (#2711, Rule 15): an internal subset, or an identifier that could open a
+# skipped element, makes its cut drop the whole prolog.
 _SKIP_OPEN_RE = re.compile(
     r'<(?:' + '|'.join(sorted(HTML_SKIPPED_TAGS)) + r')(?=[\t\n\r\f />]|$)',
     re.IGNORECASE | re.ASCII)
@@ -942,7 +969,7 @@ def _is_extraction_doctype_hazard(name, system_id, public_id,
         for value in (name, system_id, public_id))
 
 
-# The router's ``_POTENTIAL_HEAD_OPEN_RE``, pinned by the same test.
+# The router's ``_POTENTIAL_HEAD_OPEN_RE``.
 _HEAD_OPEN_RE = re.compile(r'<(?:[^\s<>/:!?="\']+:)?head(?=[\t\n\r />])')
 
 
@@ -1057,6 +1084,9 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
     restored = marked.replace(_DECODE_DAMAGE_MARK, '\ufffd')
     if restored != (text[:len(restored)] if partial else text):
         return True
+    # A numeric reference to the mark is the document's own text, not damage:
+    # point it at another noncharacter so no reader's output confuses the two.
+    marked = _DECODE_DAMAGE_MARK_REFERENCE_RE.sub('&#xFDD1;', marked)
     # A whole XHTML chapter that may hold something extraction's XML cut
     # removes is tokenized only after that cut (step 5 below), never as is.
     xhtml_cut = not partial and _is_xhtml_extraction_cut(marked)
@@ -1091,6 +1121,12 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
 
     def is_damaged(key, seen=()):
         value = entities.get(key)
+        if value is not None:
+            # A comment or PI in the replacement text is markup when the
+            # entity is referenced; text in a CDATA section stays narrated.
+            value = _ENTITY_UNSPOKEN_RE.sub(
+                lambda match: match[0] if match[0].startswith('<![') else '',
+                value)
         return value is not None and key not in seen and (
             _DECODE_DAMAGE_MARK in value or any(
                 is_damaged('&' + name, (*seen, key))
@@ -1206,17 +1242,39 @@ def _is_decode_damage_narrated_by_load_epub(markup, data):
         return False
     chapter = epub.EpubHtml(content=data)
     chapter.book = epub.EpubBook()
-    content = chapter.get_content()
+    content = _get_epub_item_content(chapter)
     if _DECODE_DAMAGE_MARK_UTF8 not in content and b'&#' not in content:
         # html.parser makes the mark only from itself or a numeric reference.
         return False
-    return _DECODE_DAMAGE_MARK in _get_epub_item_text(chapter)
+    return _DECODE_DAMAGE_MARK in _extract_bs4_visible_text(
+        BeautifulSoup(content, 'html.parser'))
+
+
+# An XML comment whose text starts with ``>`` or ``->``. lxml's HTML5
+# tokenizer ends such a comment at once and reads the rest of it as text.
+_HTML5_SHORT_COMMENT_RE = re.compile(rb'<!--(-?)>')
+
+
+def _get_epub_item_content(item):
+    """Return what ``load_epub`` hands ``html.parser`` for one spine item.
+
+    An ``EpubHtml`` chapter is re-parsed by lxml first. Its HTML5 tokenizer
+    ends a comment that opens ``<!-->`` or ``<!--->``, where Expat and
+    ``html.parser`` read on to ``-->``, so ``load_epub`` narrated the rest of
+    the comment (#2707). A space after ``<!--`` keeps such a comment whole;
+    elsewhere (CDATA, a PI or a DOCTYPE) lxml still ends the construct at
+    the same ``>`` and reads the same text after it.
+    """
+    if isinstance(item, epub.EpubHtml) and isinstance(item.content, bytes):
+        item = copy.copy(item)
+        item.content = _HTML5_SHORT_COMMENT_RE.sub(rb'<!-- \1>', item.content)
+    return item.get_content()
 
 
 def _get_epub_item_text(item):
     """Return the text ``load_epub`` narrates for one spine item."""
     return _extract_bs4_visible_text(
-        BeautifulSoup(item.get_content(), 'html.parser'))
+        BeautifulSoup(_get_epub_item_content(item), 'html.parser'))
 
 
 def _get_epub_markup_structure_refusal(raw, resource=None, *, reading):
@@ -1421,7 +1479,7 @@ def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
             if _has_narrated_decode_damage(data, encoding, text,
                                            partial=partial):
                 refusal = (_get_utf16_decode_refusal(data, encoding, resource)
-                           or _get_undecodable_refusal(encoding, resource))
+                           or _get_undecodable_refusal(encoding, resource, data))
                 raise refusal from error
     if errors == 'strict':
         # Retained export and the nav readers' fallback: the XML parse after
@@ -2321,13 +2379,13 @@ def load_epub(path: str | BinaryIO) -> str:
         # loses its text (``origin/main`` narrated whitespace here). The
         # shared decode reads that shape as UTF-16 and reports it on the one
         # member read, so narrate the same text the extraction and read-along
-        # readers see (review 5 B1). The hidden scan also uses that UTF-16 text.
+        # readers see (review 5 B1). The hidden scan also uses that UTF-16
+        # text, and every other codec is narrated the same way (#2707).
         decoded_text = None
         declared_usable = False
-        bomless_utf16 = False
         try:
             (decoded_text, declared_usable,
-             bomless_utf16) = _decode_epub_markup_checked(
+             _bomless_utf16) = _decode_epub_markup_checked(
                 content, item.get_name())
         except EpubMarkupRefusal:
             raise
@@ -2336,8 +2394,14 @@ def load_epub(path: str | BinaryIO) -> str:
             # no text to scan for hidden markup. Keep origin/main's ebooklib
             # narration (``decoded_text`` stays ``None``).
             pass
-        if bomless_utf16 and decoded_text is not None:
-            item.content = decoded_text.encode('utf-8')
+        if decoded_text is not None:
+            # ebooklib's lxml re-parse reads every ``EpubHtml`` chapter as
+            # UTF-8, and ``html.parser`` guesses a generic item's codec, so a
+            # clean Shift_JIS, EUC-JP, Latin-1 or UTF-16 chapter was narrated
+            # as mojibake or as nothing (#2707). Narrate the shared decode
+            # that extraction and read-aloud read, re-encoded as UTF-8 with
+            # a matching declaration.
+            item.content = _utf8_markup(decoded_text)
         considered_documents += 1
         # One predicate (Rule 15) decides hidden handling for every path:
         # application/xhtml+xml AND well-formed XML. The well-formedness answer

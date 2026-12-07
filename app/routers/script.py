@@ -122,6 +122,9 @@ from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollect
 from alexandria_alignment import (
     HTML_RCDATA_TAGS,
     HTML_SKIPPED_TAGS,
+    _HEAD_OPEN_RE as _POTENTIAL_HEAD_OPEN_RE,
+    _SKIP_OPEN_RE as _POTENTIAL_SKIP_OPEN_RE,
+    _is_extraction_doctype_hazard,
     EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
@@ -962,15 +965,13 @@ class _HTMLTextExtractor(HTMLParser):
         return ''.join(text_parts), positions
 
 
-# Conservative hint for the XML pass below, derived from the same
-# SKIP_TAGS set: a resource with no possible '<skip-name' opening (XML
-# name boundary, case-insensitive) cannot contain a real ignored element
-# or a metadata literal that could become a phantom ignored start, so it
-# needs neither the UTF-8 copy nor the Expat pass. False positives (e.g.
+# Conservative hint for the XML pass below (``_POTENTIAL_SKIP_OPEN_RE``,
+# imported from alexandria_alignment and built from the same SKIP_TAGS set,
+# so the #2449 decision shares it): a resource with no possible '<skip-name'
+# opening (XML name boundary, case-insensitive) cannot contain a real ignored
+# element or a metadata literal that could become a phantom ignored start, so
+# it needs neither the UTF-8 copy nor the Expat pass. False positives (e.g.
 # a literal opening inside CDATA/PI/DTD text) simply take the XML path.
-_POTENTIAL_SKIP_OPEN_RE = re.compile(
-    r'<(?:' + '|'.join(sorted(_HTMLTextExtractor.SKIP_TAGS)) +
-    r')(?=[\t\n\r\f />]|$)', re.IGNORECASE | re.ASCII)
 # Conservative linear hint for possible HTML `hidden` markup. Any occurrence of
 # the exact bytes `hidden` engages the strict pass, which then decides with the
 # one attribute predicate. This covers a literal `hidden="..."` attribute and a
@@ -981,13 +982,12 @@ _POTENTIAL_SKIP_OPEN_RE = re.compile(
 # unchanged when nothing is hidden. A plain substring test is linear and has
 # none of the backtracking memory a start-tag regex needs on a huge tag.
 _HIDDEN_MARKUP_HINT = 'hidden'
-# Conservative linear hint for a possible XHTML ``head`` element (#2561): a
-# start tag named ``head``, optionally prefixed, never prose that merely
-# contains the word. It engages the well-formedness probe and the XML pass,
-# which decide by namespace and exact name. The prefix class excludes ``<``,
-# so the scans started at different ``<`` never overlap and the search is
-# linear.
-_POTENTIAL_HEAD_OPEN_RE = re.compile(r'<(?:[^\s<>/:!?="\']+:)?head(?=[\t\n\r />])')
+# Conservative linear hint for a possible XHTML ``head`` element (#2561,
+# ``_POTENTIAL_HEAD_OPEN_RE``, imported from alexandria_alignment): a start
+# tag named ``head``, optionally prefixed, never prose that merely contains
+# the word. It engages the well-formedness probe and the XML pass, which
+# decide by namespace and exact name. The prefix class excludes ``<``, so the
+# scans started at different ``<`` never overlap and the search is linear.
 # HTML void elements omit no text of their own, so a hidden void element is
 # not counted as an omitted element in the extraction report.
 _XML_VOID_TAGS = frozenset({
@@ -1078,19 +1078,13 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
             return f'<a id={quoteattr(anchor_id)}></a>'
         return None
 
-    def doctype_hazard(name, system_id, public_id, has_internal_subset):
-        return (has_internal_subset
-                or bool(_POTENTIAL_SKIP_OPEN_RE.search(name or ''))
-                or bool(_POTENTIAL_SKIP_OPEN_RE.search(system_id or ''))
-                or bool(_POTENTIAL_SKIP_OPEN_RE.search(public_id or '')))
-
     try:
         cut = cut_xml_subtrees(
             html_content,
             skip_tags=_HTMLTextExtractor.SKIP_TAGS,
             omit_hidden=omit_hidden,
             omit_processing_instructions=True,
-            doctype_hazard=doctype_hazard,
+            doctype_hazard=_is_extraction_doctype_hazard,
             on_element=track_hidden if stats is not None else None,
             omit_xhtml_head=omit_head,
             keep_subtree_at=keep_subtree_at,
