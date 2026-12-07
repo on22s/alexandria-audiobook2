@@ -19,6 +19,7 @@ from alexandria_alignment import (EpubMarkupRefusal, decode_epub_markup,
                                   encode_epub_markup_as_utf8,
                                   get_epub_declared_encoding,
                                   get_epub_markup_refusal,
+                                  is_epub_declaration_usable,
                                   is_unusable_epub_codec,
                                   repair_sigil_opf_identifier)
 
@@ -115,7 +116,7 @@ def get_epub_declaration_refusal(raw):
     return None
 
 
-def parse_epub_xml(raw, resource=None):
+def parse_epub_xml(raw, resource=None, *, package=False):
     """Parse bounded EPUB XML with the one encoding-refusal decision (Rule 15).
 
     UTF-32 markup is refused by
@@ -135,8 +136,11 @@ def parse_epub_xml(raw, resource=None):
     refusal, whose message names the real fault instead of a codec
     (#2452, review 3 N5). ``raw`` is read by the caller, so the member read
     stays size-bounded; ``resource`` names the member in a refusal.
+    ``package`` is True for a member no reader narrates (the container, the
+    package document, the NCX), which every reader reads as declared when
+    UTF-8 contradicts the declaration (#2707 reviews 3 L2 and 5 F1).
     """
-    refusal = get_epub_markup_refusal(raw, resource)
+    refusal = get_epub_markup_refusal(raw, resource, package=package)
     if refusal is not None:
         raise refusal
     refusal = get_epub_declaration_refusal(raw)
@@ -171,11 +175,20 @@ def parse_epub_xhtml_chapter(raw, resource=None, *, errors='replace'):
     Every earlier refusal keeps its behavior. The first parse is
     :func:`parse_epub_xml` unchanged, so a malformed document, an unusable or
     misplaced declaration and the shared UTF-32/NUL/truncated-UTF-16 refusals
-    all take their existing path. Only the exact Expat multi-byte refusal is
+    all take their existing path. The exact Expat multi-byte refusal is
     retried through the shared decode; if that decode refuses the member, the
     original declaration refusal is re-raised so callers keep their documented
     malformed-input outcome. :func:`split_epub_href`, resource resolution and
     every size bound stay with the caller.
+
+    A parse error is retried the same way, because Expat and the shared
+    decode can read the same bytes differently: Expat reads ``iso-2022-jp``
+    as a single-byte codec and stops at its escape byte, and stops at a byte
+    its codec cannot decode even inside a comment, which the shared decision
+    reads (#2449). The retry only adds documents that parse: if the decode or
+    the second parse fails, the original parse error is raised unchanged
+    (#2707 review 1). A declaration the shared decode cannot honour is not
+    retried, so it keeps its malformed refusal here (#2368).
 
     ``errors`` is passed to that decode. Narrated chapters keep the default
     replacement behavior; the EPUB 3 navigation reader passes ``'strict'`` so
@@ -184,6 +197,18 @@ def parse_epub_xhtml_chapter(raw, resource=None, *, errors='replace'):
     """
     try:
         return parse_epub_xml(raw, resource)
+    except ET.ParseError as error:
+        if not is_epub_declaration_usable(raw):
+            raise
+        try:
+            markup = encode_epub_markup_as_utf8(
+                decode_epub_markup(raw, resource=resource, errors=errors))
+            # reviewed: the caller bounds the member read; this is the same
+            # XML parser as parse_epub_xml, with only the declaration rewritten.
+            return ET.fromstring(markup)  # nosec B314
+        except (ET.ParseError, LookupError, UnicodeError, ValueError):
+            pass
+        raise error
     except EpubXmlEncodingError as error:
         if str(error) != _EXPAT_MULTIBYTE_REFUSAL:
             raise
@@ -306,7 +331,7 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     # LookupError and must not be reported as a broken declaration.
     container_xml = read_member('META-INF/container.xml')
     try:
-        container = parse_epub_xml(container_xml, 'META-INF/container.xml')
+        container = parse_epub_xml(container_xml, 'META-INF/container.xml', package=True)
     except EpubXmlEncodingError as error:
         if str(error) == _MISPLACED_DECLARATION:
             raise ValueError(
@@ -324,7 +349,7 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     opf_xml = read_member(opf_path)
     repaired_metadata = False
     try:
-        package = parse_epub_xml(opf_xml, opf_path)
+        package = parse_epub_xml(opf_xml, opf_path, package=True)
     except EpubXmlEncodingError as error:
         if str(error) == _MISPLACED_DECLARATION:
             raise ValueError(
@@ -338,7 +363,7 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
         if repaired == opf_xml:
             raise
         # bounded member read (size-capped, review mode).
-        package = parse_epub_xml(repaired, opf_path)
+        package = parse_epub_xml(repaired, opf_path, package=True)
         repaired_metadata = True
     if include_details:
         return opf_path, package, {'rootfile_count': len(rootfiles),
