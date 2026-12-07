@@ -82,7 +82,8 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_receipt_checkpoint_fingerprint,
                                   get_named_from_answer,
                                   get_source_cut_plan, get_interrupted_checkpoint_cut,
-                                  iter_chunk_quote_analyses, get_auto_quote_policy, get_saved_plan_fields,
+                                  iter_chunk_quote_analyses, get_saved_plan_fields,
+                                  get_segment_auto_quote_policy, get_inert_parser_fields,
                                   get_segment_chunk_digests,
                                   get_segment_chunk_records,
                                   get_output_source_cut_plan, get_prepared_generation_text,
@@ -3853,6 +3854,9 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                                 '--active-run-id', claim_id])
                 if require_recovery or resumes_checkpoint:
                     command.append('--require-matching-checkpoint')
+                if require_recovery:
+                    # Retry continues a failed run; the run_info says recovered (#2729).
+                    command.extend(['--run-intent', 'retry'])
             cast_publication = None
             if not require_recovery:
                 if cast_source:
@@ -3983,7 +3987,8 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                         prepared_text, input_file, options, captured,
                         saved_receipt.get('run_id') if saved_receipt is not None else claim_id,
                         legacy_runtime=legacy_runtime, saved_receipt=saved_receipt, verify_runtime=True,
-                        native_plan=get_native_checkpoint_plan(saved_checkpoint) if upgrade_legacy else False)
+                        native_plan=get_native_checkpoint_plan(saved_checkpoint) if upgrade_legacy else False,
+                        native_identity=saved_checkpoint.get('fingerprint') if upgrade_legacy else None)
                 except (OSError, ValueError) as error:
                     if saved_receipt is not None or upgrade_legacy:
                         _refuse_recovery_identity(error)
@@ -4540,9 +4545,7 @@ def get_native_checkpoint_plan(checkpoint):
 
 
 def get_spec_auto_quote_policy(spec):
-    params = spec["params"]
-    return (params.get("segmentation") == "auto" and params["quoted_must_be_spoken"]
-            and params["unquoted_must_be_narrator"] and get_auto_quote_policy(get_source_cut_plan(spec)))
+    return get_segment_auto_quote_policy(spec["params"], get_source_cut_plan(spec))
 
 
 def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=False):
@@ -4646,7 +4649,7 @@ def ensure_recovered_checkpoint_shape(checkpoint, fingerprint, chunk_count):
 
 def resolve_authoritative_run_spec(prepared_text, input_file, options, captured, run_id, *,
                                    legacy_runtime=False, saved_receipt=None, verify_runtime=False, legacy_layout=False,
-                                   native_plan=False):
+                                   native_plan=False, native_identity=None):
     """Rebuild the run identity from source + saved settings, not artifacts."""
     config = load_app_config(CONFIG_PATH)
     settings = resolve_three_pass_generation_settings(config)
@@ -4697,7 +4700,11 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
             prepared_text, llm.get('model_name'), settings['chunk_size'], identity_params, settings,
             **dict(fingerprint_controls, attribute_prompt_texts=identity_texts,
                    first_person_narrator=narrator, speaker_traits=is_speaker_traits_prompt(attribute_texts)))
-        native_fingerprint.update(get_saved_plan_fields(plan))
+        native_fingerprint.update(get_saved_plan_fields(plan, params=identity_params))
+        # The saved identity is the receipt's, or the native checkpoint's on upgrade.
+        saved_identity = saved_receipt['fingerprint'] if saved_receipt is not None else native_identity
+        if isinstance(saved_identity, dict):
+            native_fingerprint.update(get_inert_parser_fields(saved_identity, plan, identity_params))
     else:
         native_fingerprint = three_pass_fingerprint(
             prepared_text, llm.get('model_name'), settings['chunk_size'], params,
@@ -4742,6 +4749,8 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
             'attribute_prompt_texts': attribute_texts,
             'delivery_direction': settings['delivery_direction']})
     spec = resolved['spec']
+    if saved_receipt is not None:
+        spec.update(get_inert_parser_fields(saved_receipt['spec'], plan, spec['params']))
     return run_spec_receipt.build_receipt(
         book_token=captured['book_token'], source_path=input_file,
         source_sha256=captured['source_sha256'],
@@ -4848,7 +4857,7 @@ def _get_interrupted_legacy_cut(checkpoint, state):
     _ensure_checkpoint_admission_shape(checkpoint)
     _ensure_current_recovery_selection(state)
     prepared, verified = _get_verified_recovery_source(
-        state, None, legacy_runtime=True, native_plan=get_native_checkpoint_plan(checkpoint))
+        state, None, legacy_runtime=True, native_checkpoint=checkpoint)
     if get_run_fingerprint_identity(checkpoint['fingerprint']) != get_run_fingerprint_identity(
             get_receipt_checkpoint_fingerprint(verified)):
         # The worker owns resume with older settings that cannot be reconstructed.
@@ -4955,7 +4964,7 @@ def _ensure_current_recovery_selection(state):
         _refuse_recovery_identity()
 
 
-def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, native_plan=False):
+def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, native_checkpoint=None):
     legacy = receipt is None
     source_path = state.get('input_file_path')
     selection = state.get('script_generation_selection')
@@ -4975,7 +4984,8 @@ def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, nativ
             prepared_text, source_path, options, captured={
                 'book_token': book_token, 'source_sha256': source_sha256},
             run_id=_get_recovery_attempt_id(state, receipt), saved_receipt=receipt,
-            legacy_layout=legacy, native_plan=native_plan,
+            legacy_layout=legacy, native_plan=get_native_checkpoint_plan(native_checkpoint),
+            native_identity=(native_checkpoint or {}).get('fingerprint'),
             legacy_runtime=(legacy_runtime if legacy
                             else receipt['spec'].get('legacy_runtime', False)))
     except (OSError, ValueError, TypeError):
@@ -5017,7 +5027,7 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
         _refuse_recovery_identity()
     prepared_text, recomputed = _get_verified_recovery_source(
         state, receipt, legacy_runtime=isinstance(checkpoint.get('fingerprint'), dict),
-        native_plan=get_native_checkpoint_plan(checkpoint) if legacy else False)
+        native_checkpoint=checkpoint if legacy else None)
     fingerprint = recomputed['fingerprint'] if legacy else receipt['fingerprint']
     chunk_count = recomputed['chunk_count'] if legacy else receipt['chunk_count']
     checkpoint_fingerprint = checkpoint.get("fingerprint")
