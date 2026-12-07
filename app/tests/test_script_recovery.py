@@ -80,13 +80,13 @@ def _long_source(mentions=(), length=10834):
 
 def _write_fingerprinted_attribute_run(tmp, source_text, entries, roster=('HOLMES', 'WATSON'),
                                        cast=None, strip_front_matter=False, selection=True,
-                                       source_digest=None, failed_indices=None):
+                                       source_digest=None, failed_indices=None, marks=('"', '"')):
     """A genuine writer-shaped checkpoint: prepared-text fingerprint, saved
     preparation options and a raw selection digest all agree with the source."""
     script_path = os.path.join(tmp, 'annotated_script.json')
     book = os.path.join(tmp, 'book.txt')
     prefix_rows = 'Prelude. ' + ' '.join(
-        ('"' + row['text'] + '"') if row.get('type') == 'SPOKEN' else row.get('text', '')
+        (marks[0] + row['text'] + marks[1]) if row.get('type') == 'SPOKEN' else row.get('text', '')
         for row in entries if row.get('text'))
     source_with_rows = prefix_rows + ' ' + source_text
     Path(book).write_text(source_with_rows, encoding='utf-8')
@@ -776,6 +776,32 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(409, response.status_code)
                 self.assertEqual(checkpoint_before, checkpoint_after)
                 self.assertEqual(manifest_before, manifest_after)
+
+    def test_saved_progress_with_paired_quote_marks_is_recoverable(self):
+        # #2730: rows drop every PAIRED mark, so 「」 progress was refused with 409.
+        source = _long_source(ATTESTED)
+        for marks in (('「', '」'), ('『', '』'), ('«', '»'), ('„', '“'), ('＂', '＂'), ('"', '"')):
+            with self.subTest(marks=marks):
+                response, checkpoint_before, checkpoint_after, _, _ = self._inject_http(
+                    [], writer=self._fingerprinted_writer(source, marks=marks),
+                    route='recovery?include_detail=true', method='get')
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertTrue(response.json()['recoverable'])
+                self.assertEqual(checkpoint_before, checkpoint_after)
+
+    def test_saved_progress_changed_inside_corner_brackets_is_refused(self):
+        source = _long_source(ATTESTED)
+        writer = self._fingerprinted_writer(source, marks=('「', '」'))
+        def setup(tmp):
+            path = three_pass_checkpoint_path(os.path.join(tmp, 'annotated_script.json'))
+            checkpoint = json.loads(Path(path).read_text(encoding='utf-8'))
+            self.assertEqual('Where is he?', checkpoint['segmented'][1]['text'])
+            checkpoint['segmented'][1]['text'] = 'Where is she?'
+            Path(path).write_text(json.dumps(checkpoint), encoding='utf-8')
+        response, checkpoint_before, checkpoint_after, _, _ = self._inject_http(
+            [], writer=writer, setup=setup, route='recovery?include_detail=true', method='get')
+        self.assertEqual(409, response.status_code)
+        self.assertEqual(checkpoint_before, checkpoint_after)
 
     def test_writer_segment_failed_inject_and_skip_are_accepted(self):
         for route, payload in (
@@ -1640,6 +1666,58 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(409, ctx.exception.status_code)
 
 
+
+
+class PairedQuoteCheckpointTests(unittest.TestCase):
+    """#2730: the saved-prefix check strips every mark the regions drop."""
+
+    @staticmethod
+    def _sentence(opener, closer, bolt='Ice Bolt'):
+        return f'He cast {opener}{bolt}{closer} at the wall. {opener}Run!{closer} she said.'
+
+    def test_every_paired_convention_matches_its_own_regions(self):
+        from dialogue_spans import PAIRED
+        from pass_quality import is_completed_prefix_matching
+        for opener, closer in PAIRED:
+            text = self._sentence(opener, closer)
+            with self.subTest(marks=(opener, closer)):
+                rows = split_outer_quote_regions(text)
+                self.assertIn('SPOKEN', [row['type'] for row in rows])
+                self.assertTrue(is_completed_prefix_matching(rows, [text], 1))
+
+    def test_closer_before_punctuation_matches_the_split_row(self):
+        from pass_quality import is_completed_prefix_matching
+        for opener, closer in (('「', '」'), ('『', '』'), ('«', '»'), ('„', '“'), ('＂', '＂')):
+            text = f'He said {opener}Run{closer}. She ran.'
+            with self.subTest(marks=(opener, closer)):
+                rows = split_outer_quote_regions(text)
+                self.assertEqual('.', rows[-1]['text'][0])
+                self.assertTrue(is_completed_prefix_matching(rows, [text], 1))
+
+    def test_changed_text_inside_brackets_is_still_refused(self):
+        from pass_quality import is_completed_prefix_matching
+        for opener, closer in (('「', '」'), ('『', '』'), ('«', '»')):
+            text = self._sentence(opener, closer)
+            changed = split_outer_quote_regions(self._sentence(opener, closer, 'Ice Lance'))
+            dropped = [row for row in split_outer_quote_regions(text) if row['text'] != 'Ice Bolt']
+            with self.subTest(marks=(opener, closer)):
+                self.assertFalse(is_completed_prefix_matching(changed, [text], 1))
+                self.assertFalse(is_completed_prefix_matching(dropped, [text], 1))
+
+    def test_marks_the_regions_keep_are_still_compared(self):
+        from pass_quality import get_checkpoint_source_words, is_completed_prefix_matching
+        self.assertEqual(['He', 'cast', 'Ice', 'Bolt'], get_checkpoint_source_words('He cast 「Ice Bolt」'))
+        for opener, closer in (('‹', '›'), ('‚', '‘'), ('‘', '’')):
+            text = self._sentence(opener, closer)
+            with self.subTest(marks=(opener, closer)):
+                # The analysis opens no region on these marks; the row keeps them.
+                self.assertEqual([], split_outer_quote_regions(text))
+                self.assertIn(f'{opener}Ice', get_checkpoint_source_words(text))
+                self.assertTrue(is_completed_prefix_matching(
+                    [{'type': 'NARRATOR', 'text': text}], [text], 1))
+                unmarked = text.replace(opener, '').replace(closer, '')
+                self.assertFalse(is_completed_prefix_matching(
+                    [{'type': 'NARRATOR', 'text': unmarked}], [text], 1))
 
 
 class GenerateScriptStateTests(unittest.TestCase):

@@ -3080,13 +3080,22 @@ def get_admitted_segment_cut(records, index, *, quoted_must_be_spoken,
     return None
 
 
+# Spoken rows drop every mark a PAIRED convention opens or closes with, so the
+# saved-prefix comparison strips exactly those (#2730).
+_CHECKPOINT_QUOTE_MARK = re.compile(
+    "[" + re.escape("".join(sorted({mark for pair in _PAIRED for mark in pair}))) + "]")
+# A closer can end a spoken row right before the narrator's punctuation.
+_CHECKPOINT_CLOSER_BEFORE_PUNCTUATION = re.compile(
+    "[" + re.escape("".join(sorted({closer for _opener, closer in _PAIRED}))) + "](?=[.,!?;:])")
+
+
 def get_checkpoint_source_words(text):
-    return re.sub(r'["\u201c\u201d]', '', text).split()
+    return _CHECKPOINT_QUOTE_MARK.sub('', text).split()
 
 
 def _get_ordinary_checkpoint_end(rows, cursor, source):
     """Locate the existing exact-word boundary before a role-checked chunk."""
-    for variant in (source, re.sub(r'["”](?=[.,!?;:])', ' ', source)):
+    for variant in (source, _CHECKPOINT_CLOSER_BEFORE_PUNCTUATION.sub(' ', source)):
         target = get_checkpoint_source_words(variant)
         consumed = 0
         for pos in range(cursor, len(rows)):
@@ -3147,7 +3156,7 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
         return True
     # A closing quote can end a spoken row immediately before the narrator's
     # punctuation. Joining those rows inserts a space at that exact delimiter.
-    separated = re.sub(r'["”](?=[.,!?;:])', ' ', source)
+    separated = _CHECKPOINT_CLOSER_BEFORE_PUNCTUATION.sub(' ', source)
     return separated != source and saved == get_checkpoint_source_words(separated)
 
 
