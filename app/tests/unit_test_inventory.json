@@ -9124,11 +9124,27 @@
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_the_refusal_follows_the_quote_decision"
   ]
   , "test_issue_2735_unpaired_quote_auto_roles": [
-    "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_chunk_size_independence_with_unpaired_mark"
+    "tests.test_issue_2735_unpaired_quote_auto_roles.CheckpointBeforeUpgradeTests.test_interrupted_run_from_the_old_code_resumes_through_retry"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.CheckpointBeforeUpgradeTests.test_saved_prefix_with_the_old_split_still_matches"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_a_blank_line_is_dialogue_spans_blank_line"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_a_deferred_chunk_keeps_the_strict_spans_for_the_gate"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_a_missing_closer_is_never_read_as_a_continued_speech"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_a_saved_grounded_policy_repair_skips_the_reopening_marks"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_a_speech_that_never_reopens_is_read_as_before"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_chunk_size_independence_with_unpaired_mark"
     , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_chunks_with_no_quote_marks_behave_as_on_main"
     , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_cross_chunk_continuation_distinguishes_pure_monologue_from_extra_quotes"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_every_blank_line_splits_the_regions_as_a_plain_one_does"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_inch_marks_do_not_send_clean_chunks_to_the_model"
     , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_issue_2735_repro_short_and_long_never_certified_by_old_rule"
     , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_multi_paragraph_convention_gets_correct_spans_in_2_and_3_paragraph_forms"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_nested_marks_at_a_paragraph_start_open_a_level"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_only_the_marks_the_reading_recorded_are_skipped"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_rows_drop_the_reopening_marks_like_the_outer_ones"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_the_continuation_reading_counts_only_where_it_is_the_only_one"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_the_default_pairing_is_strict"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_the_reopening_marks_are_skipped_wherever_rows_are_matched"
+    , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_unverified_chunks_plan_with_the_marks_split"
     , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_wrong_way_closer_and_crossing_boundaries_defer_to_model"
   ]
   , "test_issue_628_whitespace_entries": [
@@ -15856,6 +15872,7 @@
     , "tests.test_run_info_logging.Step1DecisionLogTests.test_each_chunk_logs_its_outcome_and_reason"
     , "tests.test_run_info_logging.Step1DecisionLogTests.test_preflight_sample_logs_decisions_but_writes_no_records"
     , "tests.test_run_info_logging.Step1DecisionLogTests.test_resumed_run_counts_the_chunks_it_skips"
+    , "tests.test_run_info_logging.Step1DecisionLogTests.test_summary_counts_auto_skips_and_unverified_chunks"
   ]
   , "test_runtime_ab_tools": [
     "tests.test_runtime_ab_tools.RuntimeAbAnalyzerTests.test_failed_runs_do_not_lower_completed_wall_mean"
