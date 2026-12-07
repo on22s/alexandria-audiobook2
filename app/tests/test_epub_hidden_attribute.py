@@ -3088,6 +3088,16 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                    ).encode('euc-jp')
         self.assertRegex(str(alignment.get_epub_markup_refusal(doc, 'OEBPS/ch1.xhtml')),
                          'is not valid shift_jis: ')
+        # Python's cp932 reads the single bytes 0x80, 0xA0 and 0xFD-0xFF as
+        # U+0080 and private-use U+F8F0-U+F8F3. They stay damage, so a stray
+        # byte is never narrated as a private-use character.
+        for stray in (b'\x80', b'\xa0', b'\xfd', b'\xfe', b'\xff'):
+            for text in (japanese, cp932_only):
+                doc = page(text, declaration='<?xml version="1.0" encoding="Shift_JIS"?>'
+                           ).encode('cp932').replace('。'.encode('cp932'), stray)
+                with self.subTest(stray=stray, text=text):
+                    self.assertRegex(str(alignment.get_epub_markup_refusal(
+                        doc, 'OEBPS/ch1.xhtml')), 'is not valid shift_jis: ')
         self.assertIsNone(alignment._find_whatwg_japanese_codec('x-unknown'))
 
     def test_read_aloud_reads_what_the_shared_decode_reads(self):

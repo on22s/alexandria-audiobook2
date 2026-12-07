@@ -555,14 +555,23 @@ def _is_cp932_only(raw):
     as damage (#2707 review 1). Bytes that ``shift_jis`` reads keep it, so its
     mappings (``\x81\x60`` is U+301C) do not change. A bounded slice may
     end inside a character, so neither decode is final.
+
+    Python's cp932 also reads the single bytes 0x80, 0xA0 and 0xFD-0xFF, as
+    U+0080 and U+F8F0-U+F8F3. Those bytes are errors to the WHATWG decoder
+    except 0x80, and neither shift_jis nor a browser yields those private-use
+    characters, so a chapter that needs one stays refused as damage.
     """
     for codec in ('shift_jis', 'cp932'):
         try:
-            codecs.getincrementaldecoder(codec)().decode(raw, final=False)
+            text = codecs.getincrementaldecoder(codec)().decode(raw, final=False)
         except UnicodeDecodeError:
             continue
-        return codec == 'cp932'
+        return codec == 'cp932' and not _CP932_SINGLE_BYTE_EXTRAS.intersection(text)
     return False
+
+
+# cp932's single-byte additions to shift_jis: 0x80, 0xA0, 0xFD, 0xFE, 0xFF.
+_CP932_SINGLE_BYTE_EXTRAS = frozenset('\x80\uf8f0\uf8f1\uf8f2\uf8f3')
 
 
 class EpubMarkupRefusal(ValueError):
