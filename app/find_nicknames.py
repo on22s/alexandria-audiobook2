@@ -88,12 +88,18 @@ def _fold_name_words(text):
     character goes: there it only picks a glyph form, so `क्‍ष` and `क्ष` are one
     name, as they are one identity key. Elsewhere it stays, so a Persian ZWNJ
     still separates words here exactly as before.
+
+    The text is NFC-normalised, so decomposed accents match composed ones. A
+    combining mark NFC leaves outside an abugida goes too: Arabic harakat,
+    Hebrew niqqud and other optional marks, which the identity key also drops
+    (#2705). Abugida marks stay; `_mask_abugida_marks` keeps them in the word.
     """
-    text = get_case_folded(remove_silent_word_characters(text))
-    if ZERO_WIDTH_JOINER not in text and ZERO_WIDTH_NON_JOINER not in text:
-        return text
+    text = unicodedata.normalize("NFC", get_case_folded(remove_silent_word_characters(text)))
     kept = []
     for char in text:
+        if (unicodedata.category(char) in ("Mn", "Mc")
+                and not is_abugida_character(char)):
+            continue
         if (char in (ZERO_WIDTH_JOINER, ZERO_WIDTH_NON_JOINER)
                 and kept and is_abugida_character(kept[-1])):
             continue
@@ -108,7 +114,7 @@ def _mask_abugida_marks(text):
     name was cut at every vowel sign and virama and its fragments matched inside
     other words (#2666). Masking keeps those marks inside their word for the
     token and word-boundary tests; the result has the same length, so its spans
-    index `text`. Other scripts' marks are unchanged.
+    index `text`. `_fold_name_words` has already dropped other scripts' marks.
     """
     masked = []
     for char in text:

@@ -1112,15 +1112,24 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 self.assertEqual([], self._duplicate_findings(
                     [_entry(line, "C0"), _entry(line, "C1")], wrapped))
 
-    def test_a_hyphen_at_a_line_break_is_a_known_limit(self):
-        # Known limit (#2293): the model removed a hyphen the source kept at a
-        # hard wrap. "go-" and "home" stay two tokens, so the fused spelling is
-        # not a source copy; the spaced spelling is one source line and two of
-        # it block. Kept because fusing "go-" + "home" would also fuse every
-        # hyphenated compound at a wrap, which is not a duplicate question.
+    def test_a_hyphen_at_a_line_break_joins_one_copy(self):
+        # The model removed a hyphen the source kept at a hard wrap. "go-" and
+        # "home" stay two tokens, so no per-view key sees the fused spelling.
+        # This used to be a known limit (#2293): with no per-view copy the
+        # single-spelling path never ran the fused-run pass, so two fused
+        # emissions passed while the same two lines in mixed spellings blocked.
+        # Both paths now count the wrapped copy once (#2701): one fused
+        # emission is clean and two block 1/2.
         source = '"Let\'s go-\nhome," she said.'
-        fused = [_entry("Let's gohome.", "C0"), _entry("Let's gohome.", "C1")]
-        self.assertEqual([], self._duplicate_findings(fused, source))
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Let's gohome.", "C0")], source))
+        for second in ("Let's gohome.", "Let's go\u200chome."):
+            with self.subTest(second=second):
+                finding, = self._duplicate_findings(
+                    [_entry("Let's gohome.", "C0"), _entry(second, "C1")], source)
+                self.assertEqual("blocking", finding["severity"])
+                self.assertEqual(1, finding["details"]["source_occurrences"])
+                self.assertEqual(2, finding["details"]["all_text_occurrences"])
         spaced = [_entry("Let's go home.", "C0"), _entry("Let's go home.", "C1")]
         finding = self._duplicate_findings(spaced, source)[0]
         self.assertEqual("blocking", finding["severity"])
@@ -2603,6 +2612,10 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
             ('Ratio 5/6 held. "56," she said.', "56."),
             ('Numbers 5, 6 fell. "56," she said.', "56."),
             ('He paid 1,000 coins. "1000," she said.', "1000."),
+            # Roman numeral characters fold to Latin letters ("vi-vii") in
+            # the comparison view, but they are still digits (#2701).
+            ('"\u2165-\u2166," she said. "\u2165\u2166," he said.', "\u2165\u2166."),
+            ('Pages \u216b-\u2160 fell. "\u216b\u2160," she said.', "\u216b\u2160."),
         ):
             with self.subTest(numeric=source):
                 findings = self._duplicate_findings(
@@ -2610,6 +2623,49 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 self.assertEqual(1, len(findings))
                 self.assertEqual(1, findings[0]["details"]["source_occurrences"])
                 self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
+
+        # Letters are not numerals: Latin "VI-VII" is a hyphenated word pair,
+        # so it still joins and two faithful emissions stay clean.
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("VIVII.", "C0"), _entry("VIVII.", "C1")],
+            '"VI-VII," she said. "VIVII," he said.'))
+        # Both sides must be numerals: a Roman numeral hyphenated to a word
+        # still joins, on either side.
+        for source, line in (('"\u2165-ab," she said. "\u2165ab," he said.', "\u2165ab."),
+                             ('"ab-\u2165," she said. "ab\u2165," he said.', "ab\u2165.")):
+            with self.subTest(mixed=source):
+                self.assertEqual([], self._duplicate_findings(
+                    [_entry(line, "C0"), _entry(line, "C1")], source))
+
+    def test_single_spelling_counts_a_source_whose_every_copy_is_hyphenated(self):
+        """No per-view copy still runs the shared capacity rule (#2701).
+
+        `"To-day"` never reads as `today` in the per-view key, so the single
+        spelling `Today.` started from a capacity of 0 and skipped the fused-run
+        pass. A capacity of 0 is no finding, so any number of emissions passed,
+        while the same lines in mixed spellings were counted against two copies.
+        """
+        source = '"To-day," she said. "To-day," he said.'
+        for emitted in (["Today."], ["Today."] * 2):
+            with self.subTest(emitted=len(emitted)):
+                self.assertEqual([], self._duplicate_findings(
+                    [_entry(text, f"C{i}") for i, text in enumerate(emitted)], source))
+        for third in (["Today.", "Today.", "Today."], ["Today.", "To day.", "Today."]):
+            with self.subTest(third=third):
+                entries = [_entry(text, f"C{i}") for i, text in enumerate(third)]
+                finding, = self._duplicate_findings(entries, source)
+                self.assertEqual("blocking", finding["severity"])
+                self.assertEqual(2, finding["details"]["source_occurrences"])
+                self.assertEqual(3, finding["details"]["all_text_occurrences"])
+                self.assertIn(
+                    "source_unsupported_contained_duplicate",
+                    {f["code"] for f in validate_chunk_quality(source, entries)["findings"]})
+                self.assertIn(
+                    "contained_source_duplicate",
+                    {f["code"] for f in audit_script(entries, source)["findings"]})
+        # A line the source does not carry at all is still no finding here.
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Tonight.", "C0"), _entry("Tonight.", "C1")], source))
 
     def test_dropped_sentence_mark_controls_keep_word_boundary_and_fusion_separate(self):
         """Dropped-mark capacity keeps faithful mark, word boundary, and fusion separate (#2485)."""
@@ -2703,12 +2759,57 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 self.assertEqual(1, frag_findings[0]["details"]["source_occurrences"])
                 self.assertEqual(2, frag_findings[0]["details"]["all_text_occurrences"])
 
-        self.assertEqual([], self._duplicate_findings(
-            mixed_pair, '"Go home!" "Wait" "here."'))
-        self.assertEqual([], self._duplicate_findings(
-            [_entry("Go home wait here.", "C1"),
-             _entry("Go\u200bhome wait here.", "C2")],
-            one_copy))
+        # Fragments are never a second copy beside a complete one (above). With
+        # no complete copy they are the only place the source carries the line,
+        # so they are its one copy: one emission is clean, and two emissions in
+        # mixed spellings block 1/2 as two in one spelling already did (#2701).
+        # Two fragment copies hold two emissions, and a third blocks 2/3.
+        dropped_mark_pair = [_entry("Go home wait here.", "C1"),
+                             _entry("Go\u200bhome wait here.", "C2")]
+        for emitted, fragment_source in (
+                (mixed_pair, '"Go home!" "Wait" "here."'),
+                (dropped_mark_pair, one_copy)):
+            with self.subTest(fragments=fragment_source, line=emitted[0]["text"]):
+                self.assertEqual([], self._duplicate_findings(
+                    emitted[:1], fragment_source))
+                for pair in (emitted, [emitted[0], _entry(emitted[0]["text"], "C2")]):
+                    finding, = self._duplicate_findings(pair, fragment_source)
+                    self.assertEqual("blocking", finding["severity"])
+                    self.assertEqual(1, finding["details"]["source_occurrences"])
+                    self.assertEqual(2, finding["details"]["all_text_occurrences"])
+                twice = fragment_source + " " + fragment_source
+                self.assertEqual([], self._duplicate_findings(emitted, twice))
+                finding, = self._duplicate_findings(
+                    emitted + [_entry(emitted[0]["text"], "C3")], twice)
+                self.assertEqual("blocking", finding["severity"])
+                self.assertEqual(2, finding["details"]["source_occurrences"])
+                self.assertEqual(3, finding["details"]["all_text_occurrences"])
+        # The same holds for a run that takes part of a body and spills into
+        # narration: the spaced spelling's per-view key already counted it,
+        # and the fused and mixed spellings now agree with it (#2701).
+        spill = '"Ab cd ef" gh, she said.'
+        self.assertEqual([], self._duplicate_findings([_entry("Efgh.", "C0")], spill))
+        for pair in (["Efgh.", "Efgh."], ["Ef gh.", "Ef gh."], ["Ef gh.", "Ef\u200bgh."]):
+            with self.subTest(spill=pair):
+                finding, = self._duplicate_findings(
+                    [_entry(text, f"C{i}") for i, text in enumerate(pair)], spill)
+                self.assertEqual("blocking", finding["severity"])
+                self.assertEqual(1, finding["details"]["source_occurrences"])
+                self.assertEqual(2, finding["details"]["all_text_occurrences"])
+        # Overlapping rejected runs share tokens, so they are one copy, not
+        # two: `"No" "no" "no"` holds `nono` at words 0-1 and at words 1-2.
+        finding, = self._duplicate_findings(
+            [_entry("Nono.", "C0"), _entry("Nono.", "C1")], '"No" "no" "no"')
+        self.assertEqual(1, finding["details"]["source_occurrences"])
+        self.assertEqual(2, finding["details"]["all_text_occurrences"])
+        self.assertIn(
+            "source_unsupported_contained_duplicate",
+            {f["code"] for f in validate_chunk_quality(
+                '"Go home!" "Wait" "here."', mixed_pair)["findings"]})
+        self.assertIn(
+            "contained_source_duplicate",
+            {f["code"] for f in audit_script(
+                mixed_pair, '"Go home!" "Wait" "here."')["findings"]})
 
     def test_seam_duplicate_narration_excludes_source_excluded_quotes_symmetrically(self):
         """Role-specific seam checks exclude source-excluded quotes from narrator counts (#2558)."""
@@ -2838,6 +2939,19 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         self.assertEqual("silver knight", lexical_dup[0]["details"]["phrase"])
         self.assertEqual(1, lexical_dup[0]["details"]["source_occurrences"])
         self.assertEqual(2, lexical_dup[0]["details"]["output_occurrences"])
+
+        # A default-argument call has no source narration text, so it strips
+        # nothing and still counts the quoted term a narrator row repeats.
+        default_dup = find_seam_duplicate_narration(lexical_source, [
+            {"type": "NARRATOR",
+             "text": "They called him the \u201cSilver Knight\u201d."},
+            {"type": "NARRATOR",
+             "text": "Silver Knight. He waited there quietly. A child whispered,"},
+            {"type": "SPOKEN", "text": "Go now."},
+        ])
+        self.assertEqual(1, len(default_dup))
+        self.assertEqual("silver knight", default_dup[0]["details"]["phrase"])
+        self.assertEqual(2, default_dup[0]["details"]["output_occurrences"])
 
         # Permissive path (role_specific=False) keeps whole-source/whole-output counts.
         self.assertEqual([], find_seam_duplicate_narration(

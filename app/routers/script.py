@@ -120,6 +120,8 @@ from generate_script import LLMGenParams
 from utils import file_lock, is_nonverbal_text, is_path_inside
 from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollector
 from alexandria_alignment import (
+    HTML_RCDATA_TAGS,
+    HTML_SKIPPED_TAGS,
     EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
@@ -537,7 +539,7 @@ class _HTMLTextExtractor(HTMLParser):
         'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
         'li', 'blockquote', 'br', 'hr', 'tr', 'td', 'th', 'section', 'article',
     })
-    SKIP_TAGS = frozenset({'style', 'script', 'title'})
+    SKIP_TAGS = HTML_SKIPPED_TAGS
     HEADING_TAGS = frozenset({'h1', 'h2', 'h3', 'h4', 'h5', 'h6'})
     # EPUB footnote sections, matched on the semantics a publisher can state
     # rather than on surrounding prose (see _is_footnote_container).
@@ -554,7 +556,7 @@ class _HTMLTextExtractor(HTMLParser):
     })
     # In text/html these are RCDATA: their content is literal text, so markup
     # that looks like a skipped element inside them is not an element at all.
-    RCDATA_TAGS = frozenset({'title', 'textarea'})
+    RCDATA_TAGS = HTML_RCDATA_TAGS
 
     # A paragraph ends with a BLANK LINE, not a single newline. `br` is a line
     # break inside one paragraph and stays single.
