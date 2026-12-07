@@ -30,7 +30,8 @@ from fastapi import HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 
 from character_evidence import aliases_for
-from speaker_identity import get_case_folded, get_normalized_speaker_label, is_speaker_merge_allowed
+from speaker_identity import (get_case_folded, get_look_alike_key, get_normalized_speaker_label,
+                              is_speaker_merge_allowed)
 from audio_generation_owner import (AUDIO_GENERATION_CANCELLED, AudioGenerationCancelled, AudioGenerationOwner,
                                     ensure_audio_generation_owner, get_audio_generation_owner)
 from project import ProjectManager
@@ -264,6 +265,50 @@ def get_cast_member_identity(key: str) -> str:
     return get_case_folded(name) + scope + book
 
 
+_MAX_SHOWN_MEMBER_CHARS = 80
+_MAX_SHOWN_CODE_POINTS = 32
+_MAX_LISTED_MEMBERS = 8
+
+
+def _get_code_point_text(name: str, first_difference: int) -> str:
+    """At most `_MAX_SHOWN_CODE_POINTS` code points of `name`. A longer name
+    starts at `first_difference`, so the window holds the code point that sets
+    it apart from its look-alike. `…` marks the code points left out."""
+    start = 0
+    if len(name) > _MAX_SHOWN_CODE_POINTS:
+        start = min(first_difference, len(name) - _MAX_SHOWN_CODE_POINTS)
+    end = start + _MAX_SHOWN_CODE_POINTS
+    points = [f"U+{ord(char):04X}" for char in name[start:end]]
+    return " ".join((["…"] if start else []) + points + (["…"] if end < len(name) else []))
+
+
+def get_member_spelling_list(names: list) -> str:
+    """The `{members}` value of the doubled-member 409 (#2717).
+
+    Each name is in double quotes, so a name that holds `, ` stays one name in
+    the joined list. A name over `_MAX_SHOWN_MEMBER_CHARS` is cut, and `…`
+    after the closing quote marks the cut. Code points are added only to names
+    that would otherwise look like another listed name (`get_look_alike_key`),
+    such as the two Malayalam chillu encodings. Names past
+    `_MAX_LISTED_MEMBERS` are counted as `… +N`. Every part is a symbol or a
+    name, so the value reads the same in each catalog language."""
+    shown = [name[:_MAX_SHOWN_MEMBER_CHARS] for name in names]
+    alike = {}
+    for name, text in zip(names, shown):
+        alike.setdefault(get_look_alike_key(text), set()).add(name)
+    labels = []
+    for name, text in zip(names[:_MAX_LISTED_MEMBERS], shown):
+        label = json.dumps(text, ensure_ascii=False) + ("…" if text != name else "")
+        group = alike[get_look_alike_key(text)]
+        if len(group) > 1:
+            first_difference = len(os.path.commonprefix(sorted(group)))
+            label += " (" + _get_code_point_text(name, first_difference) + ")"
+        labels.append(label)
+    if len(names) > _MAX_LISTED_MEMBERS:
+        labels.append(f"… +{len(names) - _MAX_LISTED_MEMBERS}")
+    return ", ".join(labels)
+
+
 def get_stored_member_key(pool: dict, key: str) -> str:
     """Return the key of the one member of `pool` that is the same speaker as
     `key`, or `key` itself when there is none. Several such members (saved
@@ -272,7 +317,7 @@ def get_stored_member_key(pool: dict, key: str) -> str:
     identity = get_cast_member_identity(key)
     found = sorted(k for k in pool if get_cast_member_identity(k) == identity)
     if len(found) > 1:
-        members = ", ".join(str(pool[k].get("name", k)) for k in found)
+        members = get_member_spelling_list([str(pool[k].get("name", k)) for k in found])
         raise AppError(409, f"These cast members are now one speaker: {members}. "
                             "Remove the ones you do not want from the cast, then try again.",
                        key="error.voice.cast_members_one_speaker", values={"members": members})
@@ -1529,10 +1574,14 @@ def run_process(command: List[str], task_name: str, cwd: str = None):
 
     logger.info(f"Starting task {task_name}: {' '.join(command)}")
 
-    # Start a fresh on-disk log for this run (full history; in-memory list is a capped tail)
-    log_path = _init_task_log(task_name, extra_header=f"# {' '.join(command)}\n")
+    # Start a fresh on-disk log for this run (full history; in-memory list is a capped tail).
+    # Users post this log publicly, so its command line names no path or URL (#2729).
+    from review_startup import get_safe_command_line
+    log_path = _init_task_log(task_name, extra_header=f"# {get_safe_command_line(command)}\n")
 
     return_code = None
+    run_started = time.monotonic()
+    run_end = 'failed'
     try:
         env = os.environ.copy()
         if state.get("run_id"):
@@ -1552,11 +1601,14 @@ def run_process(command: List[str], task_name: str, cwd: str = None):
             state['logs'].append('The worker was stopped after script publication.')
             state['logs'].append('Task script completed successfully.')
             if 'status' in state: state['status'] = 'done'
+            run_end = 'finished'
         elif state.get("cancel"):
             state["logs"].append(f"Task {task_name} cancelled.")
             if "status" in state: state["status"] = "cancelled"
+            run_end = 'cancelled'
         elif return_code == 0:
             if "status" in state: state["status"] = "done"
+            run_end = 'finished'
             completion_note = f"Task {task_name} completed successfully."
             report_path = None
             if task_name == "review":
@@ -1564,6 +1616,7 @@ def run_process(command: List[str], task_name: str, cwd: str = None):
                 failures = _extract_failed_sections(state["logs"])
                 if _review_is_incomplete(stats):
                     if "status" in state: state["status"] = "incomplete"
+                    run_end = 'waiting'  # saved progress waits for a re-run
                 if stats is None:
                     completion_note = (
                         f"Task {task_name} ended without a review summary. "
@@ -1633,9 +1686,12 @@ def run_process(command: List[str], task_name: str, cwd: str = None):
             state['logs'].append('The script was published; worker cleanup reported an error.')
             state['logs'].append('Task script completed successfully.')
             if 'status' in state: state['status'] = 'done'
+            run_end = 'finished'
         elif "status" in state:
             state["status"] = "failed"
     finally:
+        if task_name in RUN_END_TASKS:
+            record_task_run_end(task_name, run_end, time.monotonic() - run_started, log_path)
         if not state.get('_windows_cleanup_failed'):
             if "process" in state: state["process"] = None
             if "pid" in state: state["pid"] = None
@@ -1746,11 +1802,36 @@ def apply_cancel_escalation(process, terminate_requested_at: Optional[float],
     return terminate_requested_at, kill_sent
 
 
+# Generation and review runs end their task log with one run_end line (#2729).
+# run_process writes it for single runs and _run_claimed_background_task for batches.
+RUN_END_TASKS = ('script', 'review')
+BATCH_RUN_END_TASKS = ('batch_script', 'batch_review')
+_RUN_END_STATES = {'completed': 'finished', 'failed': 'failed', 'cancelled': 'cancelled',
+                   'incomplete': 'waiting'}
+
+
+def record_task_run_end(task_name, status, elapsed_seconds, log_path):
+    """Append the run_end line to the task log file and write its diagnostics record."""
+    def report(line):
+        if not log_path:
+            return
+        try:
+            with open(log_path, 'a', encoding='utf-8') as handle:
+                handle.write(line + '\n')
+        except OSError as error:
+            record_failure('task_log_write_failed', error, task=task_name, resource=log_path)
+    from review_startup import record_run_event
+    record_run_event('run_end', {'task': task_name, 'status': status,
+                                 'elapsed_seconds': round(elapsed_seconds, 1)},
+                     report=report, one_line=True)
+
+
 def _run_claimed_background_task(task_name: str, callback) -> None:
     """Run a claimed callback and always release its process-state slot."""
     state = process_state[task_name]
     run_id = None
     error = None
+    run_started = time.monotonic()
     with _gpu_lock:
         owner = _task_claims.get(task_name)
         direct_claim = owner["id"] if owner is not None and owner["phase"] == "claimed" else None
@@ -1778,6 +1859,10 @@ def _run_claimed_background_task(task_name: str, callback) -> None:
                 state["process"] = None
             if "pid" in state:
                 state["pid"] = None
+        if task_name in BATCH_RUN_END_TASKS:
+            record_task_run_end(task_name,
+                                _RUN_END_STATES[_run_history_final_status(state, task_name, error)],
+                                time.monotonic() - run_started, _task_log_path(task_name))
         state["running"] = False
         state.pop("run_id", None)
         if run_id:
@@ -1992,6 +2077,15 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                 line = log_queue.get(timeout=0.2)  # Increased from 0.05 to reduce CPU spinning
                 idle_cycles = 0  # Reset on successful get
             except queue.Empty:
+                if log_fh and log_lines_since_flush:
+                    # The worker went quiet, e.g. waiting for a Manual reply.
+                    # Write out what it printed so the log does not look dead (#2736).
+                    try:
+                        log_fh.flush()
+                    except OSError as e:
+                        record_failure('worker_log_write_failed', e, task=task_name, resource=log_file)
+                    log_lines_since_flush = 0
+                    last_flush_time = time.time()
                 if not state.get("paused"):
                     idle_cycles += 1
                 else:

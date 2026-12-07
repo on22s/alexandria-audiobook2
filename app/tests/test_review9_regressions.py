@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 import three_pass_generate as worker
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_delta_checkpoint
+from pass_quality import get_checkpoint_source_words
 from utils import atomic_json_write
 
 from tests.test_review7_regressions import MULTI_SOURCE
@@ -187,9 +188,9 @@ class Review9Regressions(unittest.TestCase):
                 self.assertGreater(admitted['chunk_count'], 1)
                 self.assertEqual(admitted['chunk_count'], saved['chunks_done'])
                 chunks = script._admitted_chunk_texts(h.source.read_text(), admitted['spec'])
-                words = len(script._source_words(chunks[0]))
+                words = len(get_checkpoint_source_words(chunks[0]))
                 row_count = 0
-                while len(script._source_words(' '.join(
+                while len(get_checkpoint_source_words(' '.join(
                         row['text'] for row in saved['segmented'][:row_count]))) < words:
                     row_count += 1
                     self.assertLess(row_count, len(saved['segmented']))
