@@ -20,7 +20,7 @@ STALE_DETAIL='Script changed after preview; preview it again.'
 # Admission waits this long only inside the serialization test, so a slow
 # fsync (btrfs) cannot turn the contended token check into a busy refusal.
 # The 0.25 s production deadline is left alone and has its own test.
-ADMISSION_WAIT=5
+ADMISSION_WAIT=60
 
 def direction(number):
     return {'entry_number':number,'expected_instruct':ROWS[number-1]['instruct'],
