@@ -218,7 +218,15 @@ def aliases_for(name, aliases):
     # spellings of the query missed any stored key whose casing matched none of
     # them: aliases_for('SUBARU', {'Subaru': 'NATSUKI SUBARU'}) returned an
     # empty set, so a character's evidence was not pooled across spellings.
-    folded = {get_case_folded(str(k)): str(v) for k, v in aliases.items()}
+    folded = {}
+    for k, v in aliases.items():
+        key = get_case_folded(str(k))
+        # A respelling edge folds onto itself (`KILIÇ` -> `Kılıç` since #2706).
+        # It must not overwrite the edge that leaves the name, whichever comes
+        # first in the file, or `Kılıç` -> `Hero` is lost (#2717).
+        if key in folded and get_case_folded(str(v)) == key:
+            continue
+        folded[key] = str(v)
     folded_name = get_case_folded(str(name))
     target = get_case_folded(folded.get(folded_name, str(name)))
     out = {target}

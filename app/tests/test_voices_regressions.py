@@ -2056,25 +2056,20 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
                                      self._match(path, [original]))
 
     def test_members_saved_apart_before_the_upgrade_refuse_instead_of_choosing(self):
-        # Members are named in stored-key order, each in double quotes. A
-        # non-ASCII name also shows its code points, so the two chillu
-        # spellings, which render alike, read apart, and a name with `, `
-        # stays one name (#2717).
+        # Members are named in stored-key order, each in double quotes, so a
+        # name with `, ` stays one name. Only names that would look alike on
+        # screen, such as the two chillu spellings, also show their code
+        # points (#2717).
         for pair, named in (
-                (("Kılıç", "KILIÇ"), '"KILIÇ" (U+004B U+0049 U+004C U+0049 U+00C7), '
-                                     '"Kılıç" (U+004B U+0131 U+006C U+0131 U+00E7)'),
-                (("Strauß", "STRAUSS"), '"STRAUSS", "Strauß" (U+0053 U+0074 U+0072 U+0061 U+0075 U+00DF)'),
-                (("ſam", "Sam"), '"Sam", "ſam" (U+017F U+0061 U+006D)'),
-                (("İbrahim", "Ibrahim"),
-                 '"Ibrahim", "İbrahim" (U+0130 U+0062 U+0072 U+0061 U+0068 U+0069 U+006D)'),
+                (("Kılıç", "KILIÇ"), '"KILIÇ", "Kılıç"'),
+                (("Strauß", "STRAUSS"), '"STRAUSS", "Strauß"'),
+                (("ſam", "Sam"), '"Sam", "ſam"'),
+                (("İbrahim", "Ibrahim"), '"Ibrahim", "İbrahim"'),
                 (("\u0d30\u0d3e\u0d1c\u0d28\u0d4d\u200d", "\u0d30\u0d3e\u0d1c\u0d7b"),
                  '"\u0d30\u0d3e\u0d1c\u0d28\u0d4d\u200d" (U+0D30 U+0D3E U+0D1C U+0D28 U+0D4D U+200D), '
                  '"\u0d30\u0d3e\u0d1c\u0d7b" (U+0D30 U+0D3E U+0D1C U+0D7B)'),
-                (("Strauß, Anna", "STRAUSS, ANNA"),
-                 '"STRAUSS, ANNA", "Strauß, Anna" (U+0053 U+0074 U+0072 U+0061 U+0075 U+00DF '
-                 'U+002C U+0020 U+0041 U+006E U+006E U+0061)'),
-                (('O"Strauß', 'O"STRAUSS'),
-                 '"O\\"STRAUSS", "O\\"Strauß" (U+004F U+0022 U+0053 U+0074 U+0072 U+0061 U+0075 U+00DF)')):
+                (("Strauß, Anna", "STRAUSS, ANNA"), '"STRAUSS, ANNA", "Strauß, Anna"'),
+                (('O"Strauß', 'O"STRAUSS'), '"O\\"STRAUSS", "O\\"Strauß"')):
             with self.subTest(pair=pair), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "voice_library.json"
                 self._write_main_library(path, pair + ("Hero",), "book1")
@@ -2109,8 +2104,7 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
             with self.assertRaises(voice_library_module.HTTPException) as refused:
                 self._match(path, ["Kilic"])
             self.assertEqual(409, refused.exception.status_code)
-            self.assertIn('"KILIÇ" (U+004B U+0049 U+004C U+0049 U+00C7), "Kılıç" (U+004B',
-                          refused.exception.detail)
+            self.assertIn('one speaker: "KILIÇ", "Kılıç". Remove', refused.exception.detail)
             self.assertEqual(before, path.read_bytes())
             # With one member for the speaker, the same fuzzy match is kept.
             self._write_main_library(path, ("Kılıç", "Hero"), "book1")
@@ -2176,3 +2170,77 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
                     self.assertEqual(expected, sorted(stored))
                     self.assertEqual((character, "v1"), (stored["strauß"]["name"],
                                                          stored["strauß"]["config"]["adapter_id"]))
+
+
+class MemberSpellingListTests(unittest.TestCase):
+    """The `{members}` value of the doubled-member 409 (#2717). Synthetic names."""
+
+    OLD, ATOMIC = "രാജന്‍", "രാജൻ"
+    OLD_POINTS = "U+0D30 U+0D3E U+0D1C U+0D28 U+0D4D U+200D"
+    ATOMIC_POINTS = "U+0D30 U+0D3E U+0D1C U+0D7B"
+
+    def test_code_points_go_only_to_names_that_would_look_alike(self):
+        # N3: case, `ı` and `ß` show on screen, so those names need none.
+        nfd = "Zoë"
+        for names, value in (
+                (["KILIÇ", self.OLD, "Kılıç", self.ATOMIC],
+                 f'"KILIÇ", "{self.OLD}" ({self.OLD_POINTS}), "Kılıç", '
+                 f'"{self.ATOMIC}" ({self.ATOMIC_POINTS})'),
+                (["Zoë", nfd], f'"Zoë" (U+005A U+006F U+00EB), "{nfd}" (U+005A U+006F U+0065 U+0308)'),
+                (["i̇bo", "ibo"], '"i̇bo" (U+0069 U+0307 U+0062 U+006F), "ibo" (U+0069 U+0062 U+006F)'),
+                (["Sam", "S​am"], '"Sam" (U+0053 U+0061 U+006D), "S​am" (U+0053 U+200B U+0061 U+006D)'),
+                (["Sam", "Sam"], '"Sam", "Sam"'),
+                (["STRAUSS", "Strauß", "Kılıç", "KILIÇ"], '"STRAUSS", "Strauß", "Kılıç", "KILIÇ"')):
+            with self.subTest(names=ascii(names)):
+                self.assertEqual(value, core_module.get_member_spelling_list(names))
+
+    def test_a_long_name_is_cut_and_marked(self):
+        # N2: two 1,005-character members gave a 16,194-character detail.
+        names = ["Kılıç" + "a" * 1000, "KILIÇ" + "A" * 1000]
+        self.assertEqual(f'"{names[0][:80]}"…, "{names[1][:80]}"…',
+                         core_module.get_member_spelling_list(names))
+        pool = {name.lower(): {"name": name} for name in names}
+        with self.assertRaises(core_module.AppError) as refused:
+            core_module.get_stored_member_key(pool, names[0].lower())
+        self.assertLess(len(refused.exception.detail), 400)
+
+    def test_long_look_alikes_show_the_code_points_where_they_differ(self):
+        # A cut keeps each member readable: the code-point window starts at
+        # the first difference, so the two names still read apart.
+        for names, tails in (
+                (["A" * 1000 + self.ATOMIC, "A" * 1000 + self.OLD],
+                 (" U+0D7B)", " U+0D28 U+0D4D U+200D)")),
+                # These differ only after the cut, so the cut text looks alike.
+                (["A" * 100 + "b", "A" * 100 + "B"], (" U+0062)", " U+0042)"))):
+            with self.subTest(names=ascii(names)[-30:]):
+                value = core_module.get_member_spelling_list(names)
+                labels = value.split(", ")
+                self.assertEqual(2, len(labels))
+                for name, label, tail in zip(names, labels, tails):
+                    self.assertTrue(label.startswith(f'"{name[:80]}"… (… U+0041'), label[:120])
+                    self.assertTrue(label.endswith(tail), label[-60:])
+                    self.assertEqual(32, label.count("U+"))
+                self.assertLess(len(value), 800)
+
+    def test_a_long_code_point_list_is_marked_where_it_is_cut(self):
+        # 41 and 43 code points: each name is shown whole, but the code-point
+        # lists pass the cap of 32. `…` marks the code points left out.
+        ra, chillu, old = "\u0d30", "\u0d7b", "\u0d28\u0d4d\u200d"
+        for names, labels in (
+                # They differ at the end: the window ends there.
+                ([ra * 40 + chillu, ra * 40 + old],
+                 [f'"{ra * 40 + chillu}" (… ' + "U+0D30 " * 31 + "U+0D7B)",
+                  f'"{ra * 40 + old}" (… ' + "U+0D30 " * 29 + "U+0D28 U+0D4D U+200D)"]),
+                # They differ at the start: the window starts there.
+                ([chillu + ra * 40, old + ra * 40],
+                 [f'"{chillu + ra * 40}" (U+0D7B ' + "U+0D30 " * 31 + "…)",
+                  f'"{old + ra * 40}" (U+0D28 U+0D4D U+200D ' + "U+0D30 " * 29 + "…)"])):
+            with self.subTest(names=ascii(names)[:40]):
+                self.assertEqual(", ".join(labels), core_module.get_member_spelling_list(names))
+
+    def test_members_past_the_cap_are_counted(self):
+        names = [f"N{i}" for i in range(11)]
+        self.assertEqual(", ".join(f'"N{i}"' for i in range(8)) + ", … +3",
+                         core_module.get_member_spelling_list(names))
+        self.assertEqual(", ".join(f'"N{i}"' for i in range(8)),
+                         core_module.get_member_spelling_list(names[:8]))

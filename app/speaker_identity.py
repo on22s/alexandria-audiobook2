@@ -138,9 +138,10 @@ def get_validated_alias_map(value):
     for variant, canonical in result.items():
         main_groups.setdefault(_main_identity_key(variant), []).append(
             (variant, canonical))
+    chained = _get_chained_respelling_sources(result)
     for edges in main_groups.values():
         if len({_main_identity_key(canonical) for variant, canonical in edges
-                if not _is_respelling_edge(variant, canonical)}) > 1:
+                if variant not in chained}) > 1:
             raise ValueError(
                 f"alias registry has conflicting normalized targets for '{edges[-1][0]}'")
     # A pair that only the fold collapsed is different: a legacy registry may
@@ -631,6 +632,22 @@ def get_case_folded(text):
         _MALAYALAM_CHILLU_SEQUENCES)
 
 
+def get_look_alike_key(text):
+    """Return `text` without the differences a reader cannot see on screen.
+
+    Two spellings with one key here may render alike: NFC and NFD forms, a
+    Malayalam atomic chillu and the consonant, virama and ZWJ that older text
+    writes for it (#2705), `i` with and without a combining dot above, and
+    invisible format characters such as ZWJ. Case, `ı` against `i` and `ß`
+    against `ss` stay apart, because a reader can see them. A refusal that
+    names such spellings uses this to decide which ones also need their code
+    points (#2717).
+    """
+    text = unicodedata.normalize("NFC", str(text or ""))
+    text = re.sub("i\u0307+", "i", text).translate(_MALAYALAM_CHILLU_SEQUENCES)
+    return "".join(char for char in text if unicodedata.category(char) != "Cf")
+
+
 _OPTIONAL_ACCENT_SCRIPTS = ("LATIN ", "GREEK ", "CYRILLIC ")
 
 
@@ -695,22 +712,43 @@ def _main_identity_key(value):
     return _identity_key_impl(value, fold_optional_accents=False)
 
 
+def _get_pre_fold_key(value):
+    """Main's key as it was before #2706: plain `casefold`, no `ı` or chillu fold."""
+    return _identity_key_impl(value, fold_optional_accents=False, case_fold=str.casefold)
+
+
 def _is_respelling_edge(variant, canonical):
     """True for an alias edge between two spellings that only the new fold joins.
 
     `get_case_folded` gained the dotless `ı` fold (#2706) and the Malayalam
     chillu fold (#2705), so `KILIÇ`/`Kılıç` and the two chillu spellings now
-    share main's key. Main read `{"KILIÇ": "Kılıç", "Kılıç": "Hero"}` as one
-    chain to `Hero` (#2717). Such an edge names one speaker twice, so the alias
-    map neither counts it as a second target nor follows it in place of the
-    edge that leaves the name. Pairs that plain `casefold` already joined
+    share main's key. Pairs that plain `casefold` already joined
     (`{"JOSE": "ALICE", "jose": "JOSE"}`) are not respellings: main refused them.
     """
     return (_main_identity_key(variant) == _main_identity_key(canonical)
-            and _identity_key_impl(variant, fold_optional_accents=False,
-                                   case_fold=str.casefold)
-            != _identity_key_impl(canonical, fold_optional_accents=False,
-                                  case_fold=str.casefold))
+            and _get_pre_fold_key(variant) != _get_pre_fold_key(canonical))
+
+
+def _get_chained_respelling_sources(aliases):
+    """Return the sources whose respelling edge leads on to another source.
+
+    Before the fold, `{"KILIÇ": "Kılıç", "Kılıç": "Hero"}` was one chain to
+    `Hero` (#2717). Now both spellings share main's key, and the edge
+    `KILIÇ -> Kılıç` stays inside that key. It names one speaker twice, so the
+    alias map neither counts it as a second target nor follows it in place of
+    the edge that leaves the name.
+
+    The edge is skipped only when its target is a source too, compared by the
+    key from before the fold, so an NFD or lower-case spelling of `Kılıç`
+    still counts. An edge that ends on a character stays a target:
+    `{"KILIÇ": "Kılıç", "kiliç": "Mara"}` points one name at `Kılıç` and at
+    `Mara`, and main refused it.
+    """
+    source_keys = {(_main_identity_key(source), _get_pre_fold_key(source))
+                   for source in aliases}
+    return {source for source, target in aliases.items()
+            if _is_respelling_edge(source, target)
+            and (_main_identity_key(target), _get_pre_fold_key(target)) in source_keys}
 
 
 def get_speaker_identity_key(value):
@@ -839,10 +877,12 @@ class _AliasResolutionIndex:
         self._known_index = None
         self._main_sources = {}
         self._folded_sources = {}
-        # A respelling edge (`KILIÇ` -> `Kılıç`) stays inside one main key, so
-        # the source whose edge leaves the name answers for that key (#2717).
-        for source in sorted(aliases, key=lambda name: (
-                _is_respelling_edge(name, aliases[name]), name)):
+        # A respelling edge that leads on to another source (`KILIÇ` ->
+        # `Kılıç` -> `Hero`) stays inside one main key, so the source whose
+        # edge leaves the name answers for that key (#2717). Otherwise the
+        # first source by name answers, as on main.
+        chained = _get_chained_respelling_sources(aliases)
+        for source in sorted(aliases, key=lambda name: (name in chained, name)):
             main_key = _main_identity_key(source)
             if main_key:
                 self._main_sources.setdefault(main_key, source)

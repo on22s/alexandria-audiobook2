@@ -30,7 +30,8 @@ from fastapi import HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 
 from character_evidence import aliases_for
-from speaker_identity import get_case_folded, get_normalized_speaker_label, is_speaker_merge_allowed
+from speaker_identity import (get_case_folded, get_look_alike_key, get_normalized_speaker_label,
+                              is_speaker_merge_allowed)
 from audio_generation_owner import (AUDIO_GENERATION_CANCELLED, AudioGenerationCancelled, AudioGenerationOwner,
                                     ensure_audio_generation_owner, get_audio_generation_owner)
 from project import ProjectManager
@@ -264,15 +265,48 @@ def get_cast_member_identity(key: str) -> str:
     return get_case_folded(name) + scope + book
 
 
-def _get_member_spelling_label(name: str) -> str:
-    """`name` in double quotes, so a name that holds `, ` stays one name in the
-    joined list. A non-ASCII name also shows its code points, so two members
-    whose spellings render alike (the two Malayalam chillu encodings) still
-    read apart (#2717)."""
-    quoted = json.dumps(name, ensure_ascii=False)
-    if name.isascii():
-        return quoted
-    return quoted + " (" + " ".join(f"U+{ord(char):04X}" for char in name) + ")"
+_MAX_SHOWN_MEMBER_CHARS = 80
+_MAX_SHOWN_CODE_POINTS = 32
+_MAX_LISTED_MEMBERS = 8
+
+
+def _get_code_point_text(name: str, first_difference: int) -> str:
+    """At most `_MAX_SHOWN_CODE_POINTS` code points of `name`. A longer name
+    starts at `first_difference`, so the window holds the code point that sets
+    it apart from its look-alike. `…` marks the code points left out."""
+    start = 0
+    if len(name) > _MAX_SHOWN_CODE_POINTS:
+        start = min(first_difference, len(name) - _MAX_SHOWN_CODE_POINTS)
+    end = start + _MAX_SHOWN_CODE_POINTS
+    points = [f"U+{ord(char):04X}" for char in name[start:end]]
+    return " ".join((["…"] if start else []) + points + (["…"] if end < len(name) else []))
+
+
+def get_member_spelling_list(names: list) -> str:
+    """The `{members}` value of the doubled-member 409 (#2717).
+
+    Each name is in double quotes, so a name that holds `, ` stays one name in
+    the joined list. A name over `_MAX_SHOWN_MEMBER_CHARS` is cut, and `…`
+    after the closing quote marks the cut. Code points are added only to names
+    that would otherwise look like another listed name (`get_look_alike_key`),
+    such as the two Malayalam chillu encodings. Names past
+    `_MAX_LISTED_MEMBERS` are counted as `… +N`. Every part is a symbol or a
+    name, so the value reads the same in each catalog language."""
+    shown = [name[:_MAX_SHOWN_MEMBER_CHARS] for name in names]
+    alike = {}
+    for name, text in zip(names, shown):
+        alike.setdefault(get_look_alike_key(text), set()).add(name)
+    labels = []
+    for name, text in zip(names[:_MAX_LISTED_MEMBERS], shown):
+        label = json.dumps(text, ensure_ascii=False) + ("…" if text != name else "")
+        group = alike[get_look_alike_key(text)]
+        if len(group) > 1:
+            first_difference = len(os.path.commonprefix(sorted(group)))
+            label += " (" + _get_code_point_text(name, first_difference) + ")"
+        labels.append(label)
+    if len(names) > _MAX_LISTED_MEMBERS:
+        labels.append(f"… +{len(names) - _MAX_LISTED_MEMBERS}")
+    return ", ".join(labels)
 
 
 def get_stored_member_key(pool: dict, key: str) -> str:
@@ -283,7 +317,7 @@ def get_stored_member_key(pool: dict, key: str) -> str:
     identity = get_cast_member_identity(key)
     found = sorted(k for k in pool if get_cast_member_identity(k) == identity)
     if len(found) > 1:
-        members = ", ".join(_get_member_spelling_label(str(pool[k].get("name", k))) for k in found)
+        members = get_member_spelling_list([str(pool[k].get("name", k)) for k in found])
         raise AppError(409, f"These cast members are now one speaker: {members}. "
                             "Remove the ones you do not want from the cast, then try again.",
                        key="error.voice.cast_members_one_speaker", values={"members": members})

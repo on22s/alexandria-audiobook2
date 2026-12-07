@@ -1220,7 +1220,7 @@ class SuggestionCastMemberFoldTests(unittest.TestCase):
         with self.assertRaises(voices.HTTPException) as refused:
             self._suggest(members, {}, only_unset=False)
         self.assertEqual(409, refused.exception.status_code)
-        self.assertIn('"STRAUSS", "Strauß" (U+0053', refused.exception.detail)
+        self.assertIn('"STRAUSS", "Strauß".', refused.exception.detail)
 
     def test_only_unset_treats_members_saved_apart_as_already_counted(self):
         # STRAUSS is already set, so it is not suggested; its doubled members are counted once each.
