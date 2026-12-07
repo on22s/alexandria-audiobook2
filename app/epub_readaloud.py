@@ -849,7 +849,9 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     declaration Expat cannot stream but the shared chapter decode can
     (``shift_jis``, ``euc-jp``, ``gb18030``, ``big5``, ``utf-7``, or UTF-16
     spelled ``utf_16``) is decoded with extraction's rule and parsed as UTF-8
-    (:func:`epub_package.parse_epub_xhtml_chapter`, #2450); every other
+    (:func:`epub_package.parse_epub_xhtml_chapter`, #2450), as is a usable
+    declaration Expat misreads (``iso-2022-jp``, or a byte its codec cannot
+    decode in text no reader narrates, #2707 review 1); every other
     declaration keeps the refusal above.
     """
     if path.startswith("../") or "\\" in path:

@@ -2915,6 +2915,9 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             ('ISO-8859-1', page('ISO-8859-1', 'Café señor.').encode('latin-1'),
              'Café señor.'),
             ('windows-1252', page('windows-1252', latin).encode('cp1252'), latin),
+            # UTF-7 stays decoded (#2707 review 1): a browser treats the
+            # label as unknown and shows "+AOk-", which would be narrated;
+            # #2450 reads it on purpose, and refusing it adds no safety.
             ('UTF-7', page('utf-7', latin).encode('utf-7'), latin),
             ('UTF-16 with a BOM', page('utf-16', japanese).encode('utf-16'), japanese),
             ('Shift_JIS beside a UTF-8 meta', page(
@@ -2937,7 +2940,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                                  get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2]):
                         self.assertEqual(visible, _normalised(text))
         # UTF-8 damage in a comment only: html.parser guessed another codec
-        # for the whole text/html chapter. Read-aloud refuses it (Expat).
+        # for the whole text/html chapter. Read-aloud reads it since #2707
+        # review 1 (test_read_aloud_reads_what_the_shared_decode_reads).
         doc = page(None, japanese + '<!-- \udcff -->').encode('utf-8', 'surrogateescape')
         for media_type in ('application/xhtml+xml', 'text/html'):
             raw = make_epub('', raw_document=doc, toc_links=[], media_type=media_type)
@@ -2984,6 +2988,224 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 self.assertRegex(refusal, f'is not valid {codec}: ')
                 self.assertNotIn('<meta>', refusal)
 
+    @staticmethod
+    def _page(text, head='', declaration=''):
+        return (f'{declaration}<html xmlns="{XHTML_NS}"><head>{head}<title>T'
+                f'</title></head><body><p>{text}</p></body></html>')
+
+    @staticmethod
+    def _every_reader(doc, media_type):
+        """What extraction, load_epub and read-aloud narrate for ``doc``."""
+        raw = make_epub('', raw_document=doc, toc_links=[], media_type=media_type)
+        return {'extraction': _normalised(extract_epub_text(
+                    'synthetic.epub', archive_bytes=raw)),
+                'load_epub': _normalised(_load_bytes(raw)),
+                'read-aloud': _normalised(get_xhtml_segments(
+                    raw, 'OEBPS/ch1.xhtml')[2])}
+
+    def test_a_chapter_read_by_its_bom_is_not_reread_by_its_meta(self):
+        # #2707 review 1 M1: load_epub re-encoded the shared decode as UTF-8
+        # without its BOM or an XML declaration. BeautifulSoup then took a
+        # text/html item's <meta> charset, so a chapter whose codec came from
+        # its BOM narrated mojibake. load_epub's bytes now always declare
+        # UTF-8, so every reader narrates the decoded text in both media types.
+        page, bom8 = self._page, codecs.BOM_UTF8
+        japanese, latin = '日本語です。', 'Café señor.'
+        sjis_meta, utf16_meta = '<meta charset="Shift_JIS"/>', '<meta charset="utf-16"/>'
+        rows = (
+            ('UTF-8 BOM, Shift_JIS meta', bom8 + page(latin, sjis_meta).encode(), latin),
+            ('UTF-8 BOM, Shift_JIS meta, Japanese',
+             bom8 + page(japanese, sjis_meta).encode(), japanese),
+            ('UTF-8 BOM, windows-1252 meta',
+             bom8 + page(latin, '<meta charset="windows-1252"/>').encode(), latin),
+            ('UTF-8 BOM, no meta', bom8 + page(latin).encode(), latin),
+            ('UTF-16 BOM, no meta', page(latin).encode('utf-16'), latin),
+            ('UTF-16 BOM, UTF-16 meta', page(latin, utf16_meta).encode('utf-16'), latin),
+            ('UTF-16 BOM, UTF-16 http-equiv', page(
+                japanese, '<meta http-equiv="Content-Type" '
+                          'content="text/html; charset=UTF-16"/>').encode('utf-16'),
+             japanese),
+            # A declaration without an encoding gets one after its version.
+            ('UTF-16 BOM, encodingless declaration, UTF-16 meta', page(
+                latin, utf16_meta, '<?xml version="1.0"?>').encode('utf-16'), latin),
+            ('UTF-8 BOM, encodingless standalone declaration, Shift_JIS meta',
+             bom8 + page(latin, sjis_meta,
+                         "<?xml version='1.0' standalone='yes'?>").encode(), latin),
+        )
+        for label, doc, visible in rows:
+            for media_type in ('application/xhtml+xml', 'text/html'):
+                with self.subTest(case=label, media_type=media_type):
+                    self.assertIsNone(alignment.get_epub_markup_refusal(
+                        doc, 'OEBPS/ch1.xhtml'))
+                    self.assertEqual(dict.fromkeys(
+                        ('extraction', 'load_epub', 'read-aloud'), visible),
+                        self._every_reader(doc, media_type))
+        # An unusable declaration is read as strict UTF-8 (#2368). Its bytes
+        # declare UTF-8 too, so BeautifulSoup does not decode them as UTF-16.
+        # Read-aloud refuses that declaration, as on main.
+        doc = page(latin, declaration='<?xml version="1.0" encoding="utf-16"?>').encode()
+        for media_type in ('application/xhtml+xml', 'text/html'):
+            raw = make_epub('', raw_document=doc, toc_links=[], media_type=media_type)
+            with self.subTest(case='utf-16 declared over UTF-8', media_type=media_type):
+                self.assertEqual(latin, _normalised(
+                    extract_epub_text('synthetic.epub', archive_bytes=raw)))
+                self.assertEqual(latin, _normalised(_load_bytes(raw)))
+                with self.assertRaisesRegex(ValueError, '^Spine document is malformed: '):
+                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        self.assertEqual(b'<?xml version="1.0" encoding="utf-8"?><p>x</p>',
+                         alignment._utf8_markup('<p>x</p>'))
+        self.assertEqual(b"<?xml version='1.0' encoding=\"utf-8\" standalone='yes'?>",
+                         alignment._utf8_markup("<?xml version='1.0' standalone='yes'?>"))
+
+    def test_japanese_chapters_are_read_as_browsers_label_them(self):
+        # #2707 review 1: browsers and libxml2 read every Shift_JIS label as
+        # Windows-31J (cp932) and know the WHATWG labels windows-31j, x-sjis,
+        # x-euc-jp and cseucpkdfmtjapanese. Python's shift_jis refuses cp932's
+        # NEC and IBM characters and Python lacks those labels, so such
+        # chapters were refused or narrated as U+FFFD.
+        page = self._page
+        japanese, cp932_only = '日本語です。', '①髙橋です。'
+        rows = (('Shift_JIS', cp932_only, 'cp932'), ('sjis', cp932_only, 'cp932'),
+                ('x-sjis', japanese, 'shift_jis'), ('X-SJIS', cp932_only, 'cp932'),
+                ('windows-31j', japanese, 'cp932'), ('Windows-31J', cp932_only, 'cp932'),
+                ('x-euc-jp', japanese, 'euc-jp'),
+                ('csEUCPkdFmtJapanese', japanese, 'euc-jp'),
+                # Bytes shift_jis reads keep its mapping: 0x8160 stays WAVE DASH.
+                ('Shift_JIS', '〜です。', 'shift_jis'))
+        for label, text, codec in rows:
+            doc = page(text, declaration=f'<?xml version="1.0" encoding="{label}"?>'
+                       ).encode(codec)
+            for media_type in ('application/xhtml+xml', 'text/html'):
+                with self.subTest(case=label, text=text, media_type=media_type):
+                    self.assertIsNone(alignment.get_epub_markup_refusal(
+                        doc, 'OEBPS/ch1.xhtml'))
+                    self.assertEqual(dict.fromkeys(
+                        ('extraction', 'load_epub', 'read-aloud'), text),
+                        self._every_reader(doc, media_type))
+        self.assertEqual('cp932', codecs.lookup('windows-31j').name)
+        # Real damage still refuses, named for the declared codec.
+        doc = page(japanese, declaration='<?xml version="1.0" encoding="Shift_JIS"?>'
+                   ).encode('euc-jp')
+        self.assertRegex(str(alignment.get_epub_markup_refusal(doc, 'OEBPS/ch1.xhtml')),
+                         'is not valid shift_jis: ')
+        self.assertIsNone(alignment._find_whatwg_japanese_codec('x-unknown'))
+
+    def test_read_aloud_reads_what_the_shared_decode_reads(self):
+        # #2707 review 1: Expat reads iso-2022-jp as a single-byte codec and
+        # stops at its escape byte, and it stops at a byte its codec cannot
+        # decode even inside a comment. Extraction and load_epub read both,
+        # so read-aloud alone refused them as malformed. Its chapter parser
+        # now retries a parse error through the shared decode.
+        page = self._page
+        japanese = '日本語です。'
+        rows = (
+            ('ISO-2022-JP', page(japanese, declaration='<?xml version="1.0" '
+                                 'encoding="ISO-2022-JP"?>').encode('iso-2022-jp'),
+             japanese),
+            ('ASCII, damage in a comment', page(
+                'Alpha<!-- 表紙 --> Omega.',
+                declaration='<?xml version="1.0" encoding="us-ascii"?>').encode(),
+             'Alpha Omega.'),
+            ('UTF-8, damage in a comment', page(japanese + '<!-- \udcff -->').encode(
+                'utf-8', 'surrogateescape'), japanese),
+        )
+        for label, doc, visible in rows:
+            for media_type in ('application/xhtml+xml', 'text/html'):
+                with self.subTest(case=label, media_type=media_type):
+                    self.assertIsNone(alignment.get_epub_markup_refusal(
+                        doc, 'OEBPS/ch1.xhtml'))
+                    self.assertEqual(dict.fromkeys(
+                        ('extraction', 'load_epub', 'read-aloud'), visible),
+                        self._every_reader(doc, media_type))
+        # Markup that is malformed in every codec keeps its refusal.
+        doc = page('Alpha <b>Omega.', declaration='<?xml version="1.0" '
+                   'encoding="ISO-2022-JP"?>').encode('iso-2022-jp')
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        with self.assertRaisesRegex(ValueError, '^Spine document is malformed: '):
+            get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        # The strict navigation read cannot decode the comment either, so it
+        # keeps Expat's own error rather than the decode's.
+        import epub_package
+        doc = page('Alpha<!-- 表紙 --> Omega.',
+                   declaration='<?xml version="1.0" encoding="us-ascii"?>').encode()
+        with self.assertRaisesRegex(ET.ParseError, 'not well-formed'):
+            epub_package.parse_epub_xhtml_chapter(doc, 'OEBPS/nav.xhtml',
+                                                  errors='strict')
+
+    def test_cdata_text_is_left_out_of_the_script_and_load_epub_alike(self):
+        # #2707 review 1: html.parser keeps a CDATA section in a text/html item
+        # and BeautifulSoup narrated it in load_epub, while extraction leaves
+        # it out of the script in both media types. load_epub now leaves it
+        # out too. Read-aloud reads XML, where CDATA is text, and keeps it; a
+        # book whose audio lacks those words refuses to synchronize, so that
+        # gap fails loud instead of narrating wrong text.
+        from tests.test_epub_readaloud_title_prefix import _build
+        doc = ('<?xml version="1.0" encoding="utf-8"?>' + self._page(
+            'Alpha <![CDATA[Gamma]]> Omega.')).encode()
+        for media_type in ('application/xhtml+xml', 'text/html'):
+            with self.subTest(media_type=media_type):
+                self.assertEqual({'extraction': 'Alpha Omega.', 'load_epub': 'Alpha Omega.',
+                                  'read-aloud': 'Alpha Gamma Omega.'},
+                                 self._every_reader(doc, media_type))
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
+            _build(raw, ['Alpha Omega.'])
+
+    def test_comments_end_as_html5_on_every_tokenizer(self):
+        # #2707 review 1: 3.10.11's html.parser (the Windows runner) ends a
+        # comment at "-- >" but not at "--!>", narrates "<!-->" when no "-->"
+        # follows, and at close() narrates a comment still open at the end.
+        # 3.10.20 and 3.10.22 follow HTML5. Html5CommentMixin gives every
+        # tokenizer HTML5's rule; these rows are 3.10.22's own output.
+        from html.parser import HTMLParser
+
+        class Comments(alignment.Html5CommentMixin, HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.events = []
+
+            def handle_comment(self, data):
+                self.events.append(('comment', data))
+
+            def handle_data(self, data):
+                self.events.append(('data', data))
+
+        rows = (('<!-- a --!> b -->', [('comment', ' a '), ('data', ' b -->')]),
+                ('<!-- a -- > b -->', [('comment', ' a -- > b ')]),
+                ('<!-->x', [('comment', ''), ('data', 'x')]),
+                ('<!--->x', [('comment', ''), ('data', 'x')]),
+                ('<!-->x-->', [('comment', '>x')]),
+                ('<!---->x', [('comment', ''), ('data', 'x')]),
+                ('A<!-- a', [('data', 'A'), ('comment', ' a')]),
+                ('A<!-- a--', [('data', 'A'), ('comment', ' a')]),
+                ('A<!-- a--!', [('data', 'A'), ('comment', ' a')]),
+                ('A<!-- a-', [('data', 'A'), ('comment', ' a')]))
+        for markup, expected in rows:
+            with self.subTest(markup=markup):
+                parser = Comments()
+                parser.feed(markup)
+                parser.close()
+                self.assertEqual(expected, parser.events)
+        # Extraction never calls close(), so it leaves an open comment unread.
+        parser = Comments()
+        parser.feed('A<!-- a')
+        self.assertEqual([('data', 'A')], parser.events)
+        self.assertTrue(issubclass(script._HTMLTextExtractor, alignment.Html5CommentMixin))
+        self.assertTrue(issubclass(alignment._ExtractionDamageScan,
+                                   alignment.Html5CommentMixin))
+        # The readers, text/html items (XHTML is read by Expat and lxml).
+        rows = (('Alpha <!-- a --!> b --> Omega.', 'Alpha b --> Omega.',
+                 'Alpha b --> Omega.'),
+                ('Alpha <!-- a -- > b --> Omega.', 'Alpha Omega.', 'Alpha Omega.'),
+                ('Alpha</p><p>Beta <!-- Secret', 'Alpha Beta', 'Alpha Beta'))
+        for body, extracted, loaded in rows:
+            doc = ('<?xml version="1.0" encoding="utf-8"?>' + self._page(body)).encode()
+            raw = make_epub('', raw_document=doc, toc_links=[], media_type='text/html')
+            with self.subTest(body=body):
+                self.assertEqual(extracted, _normalised(
+                    extract_epub_text('synthetic.epub', archive_bytes=raw)))
+                self.assertEqual(loaded, _normalised(_load_bytes(raw)))
+
     def test_a_bounded_slice_may_end_inside_a_character(self):
         # #2449: the streaming SVG probe decides on a fixed-size slice, which
         # can end in the middle of a multibyte character. That cut is not an
@@ -2993,6 +3215,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         rows = (('utf-8', b'', utf8.encode('utf-8')),
                 ('shift_jis', b'<?xml version="1.0" encoding="shift_jis"?>',
                  sjis.encode('shift_jis')),
+                # Read as cp932 even when the cut splits a character (#2707
+                # review 1).
+                ('shift_jis with cp932 characters',
+                 b'<?xml version="1.0" encoding="shift_jis"?>',
+                 sjis.replace('日本語', '①髙橋です').encode('cp932')),
                 ('utf-16 BOM', b'', utf8.encode('utf-16')))
         for label, declaration, body in rows:
             whole = declaration + body
@@ -3328,10 +3555,6 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 '<!DOCTYPE html [<!ENTITY ok "x"><!ENTITY e "表紙">'
                 '<!ENTITY f "&ok; &e;">]>' + self._narrated_doc(body='<p>&f;</p>')),
             'template text': self._narrated_doc(body='<template>表紙</template>'),
-            'CDATA after a processing instruction ">"': self._narrated_doc(
-                body='<?note a><![CDATA[表紙]]>?>'),
-            'CDATA after a DOCTYPE system id ">"': (
-                '<!DOCTYPE html SYSTEM "a><![CDATA[表紙]]>">' + self._narrated_doc()),
         }
         for element in ('xmp', 'iframe', 'noembed', 'noframes'):
             rows[f'{element} holding a comment'] = self._narrated_doc(
@@ -3429,10 +3652,10 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                       script._HTMLTextExtractor.SKIP_TAGS)
         self.assertIs(alignment.HTML_RCDATA_TAGS,
                       script._HTMLTextExtractor.RCDATA_TAGS)
-        self.assertIs(alignment._SKIP_OPEN_RE, script._POTENTIAL_SKIP_OPEN_RE)
-        self.assertIs(alignment._HEAD_OPEN_RE, script._POTENTIAL_HEAD_OPEN_RE)
-        self.assertIs(alignment._is_extraction_doctype_hazard,
-                      script._is_extraction_doctype_hazard)
+        self.assertIs(alignment.HTML_SKIP_OPEN_RE, script.HTML_SKIP_OPEN_RE)
+        self.assertIs(alignment.XHTML_HEAD_OPEN_RE, script.XHTML_HEAD_OPEN_RE)
+        self.assertIs(alignment.is_extraction_doctype_hazard,
+                      script.is_extraction_doctype_hazard)
         import ruby_text
         self.assertEqual(
             (ruby_text.RUBY_TAG, ruby_text.RUBY_READING_TAG,
@@ -3601,12 +3824,19 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                         self.assertIsNone(refusal)
             # A bounded slice that ends inside the xmp comment, after the
             # damage, refuses like its whole member: the scan flushes what
-            # the tokenizer still holds for the open xmp.
+            # the tokenizer still holds for the open xmp. On 3.10.11's
+            # tokenizer xmp is not raw text, so the slice ends in an open
+            # comment, which HTML5 drops at the end (#2707 review 1), and
+            # neither the slice nor its whole member refuses.
             payload = ('<?xml version="1.0" encoding="ascii"?>'
                        + rows['xmp holding a comment'][0]).encode('utf-8')
             cut = payload.index('表紙'.encode('utf-8')) + len('表紙'.encode('utf-8'))
-            self.assertRegex(str(alignment.get_epub_markup_refusal(
-                payload[:cut], 'pic.xhtml', partial=True)), r'is not valid ascii')
+            refusal = alignment.get_epub_markup_refusal(
+                payload[:cut], 'pic.xhtml', partial=True)
+            if _is_legacy_tokenizer():
+                self.assertIsNone(refusal)
+            else:
+                self.assertRegex(str(refusal), r'is not valid ascii')
 
     def test_decode_damage_the_decision_does_not_place_is_refused(self):
         # #2449 round 3: shapes whose UTF-8 twin no reader narrates, but whose
@@ -3867,6 +4097,15 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                             ('in the head title', '')):
             rows[f'a comment that starts "<!-->" {label}'] = (self._narrated_doc(
                 head=head, title='T<!--> 表紙 -->' if not head else 'T'), set())
+        # html.parser ends a PI or DOCTYPE at its first ">" and reads a CDATA
+        # section after it. Extraction drops that section, and so does
+        # load_epub's text/html item since #2707 review 1, so no reader
+        # narrates it.
+        rows['CDATA after a processing instruction ">"'] = (self._narrated_doc(
+            body='<?note a><![CDATA[表紙]]>?>'), set())
+        rows['CDATA after a DOCTYPE system id ">"'] = (
+            '<!DOCTYPE html SYSTEM "a><![CDATA[表紙]]>">' + self._narrated_doc(),
+            set())
         # Conservative: refused although no reader narrates the twin. The
         # decision counts text inside an element nested in a reading or in a
         # fallback parenthesis (a block there is narrated by read-aloud, and

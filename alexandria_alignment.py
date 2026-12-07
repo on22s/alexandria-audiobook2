@@ -43,7 +43,9 @@ from typing import BinaryIO, NamedTuple
 try:
     import ebooklib
     from ebooklib import epub
-    from bs4 import BeautifulSoup, NavigableString
+    from bs4 import BeautifulSoup, CData, NavigableString
+    from bs4.builder import HTMLParserTreeBuilder
+    from bs4.builder._htmlparser import BeautifulSoupHTMLParser
     from lxml.etree import XMLSyntaxError
     EPUB_AVAILABLE = True
 except ImportError:
@@ -302,6 +304,32 @@ _UTF16_32_CODECS = frozenset({
     'utf-32', 'utf-32-le', 'utf-32-be',
 })
 
+# WHATWG Encoding labels for the Japanese codecs that Python does not know.
+# Browsers and libxml2 read them, so a chapter declaring one was refused or
+# narrated as U+FFFD mojibake (#2707 review 1). ``windows-31j`` is the IANA
+# name of cp932. The Shift_JIS labels resolve to ``shift_jis``, which
+# :func:`_decode_head_encoding` reads as cp932 when the bytes need it.
+_WHATWG_JAPANESE_CODEC_LABELS = {
+    'windows_31j': 'cp932',
+    'x_sjis': 'shift_jis',
+    'x_euc_jp': 'euc_jp',
+    'cseucpkdfmtjapanese': 'euc_jp',
+}
+
+
+def _find_whatwg_japanese_codec(name):
+    """Return the codec for a WHATWG Japanese label Python lacks, or None.
+
+    Registered as a codec search function, so ``codecs.lookup``, every
+    declaration check here and Expat's own codec lookup share one answer
+    (Rule 15).
+    """
+    target = _WHATWG_JAPANESE_CODEC_LABELS.get(name.replace('-', '_'))
+    return codecs.lookup(target) if target else None
+
+
+codecs.register(_find_whatwg_japanese_codec)
+
 # XML allows any amount of whitespace (or any other character) inside the
 # declaration, and Expat reads the whole declaration before it acts on
 # ``encoding=``. Reading only the first 256/512 bytes made the shared codec
@@ -503,7 +531,38 @@ def _decode_head_encoding(raw: bytes) -> tuple[str, bool]:
     if (codec.name in _UTF16_32_CODECS
             and not _declared_multibyte_encoding_fits(raw, encoding)):
         return 'utf-8-sig', False
+    if codec.name == 'shift_jis' and _is_cp932_only(raw):
+        return 'cp932', True
     return encoding, True
+
+
+def is_epub_declaration_usable(raw):
+    """Return whether the shared decode honours a member's declaration.
+
+    False means the declaration names something this pipeline cannot use, so
+    the decode reads the member as strict UTF-8 instead (#2368). A member
+    without a declaration is read by its BOM or as UTF-8, which is usable.
+    """
+    return _decode_head_encoding(bytes(raw))[1]
+
+
+def _is_cp932_only(raw):
+    """Return whether ``raw`` is cp932 that Python's ``shift_jis`` refuses.
+
+    Browsers and libxml2 read every Shift_JIS label as Windows-31J (cp932),
+    whose NEC and IBM extensions (``①``, ``髙``) are common in Japanese
+    EPUBs. Python's ``shift_jis`` refuses them, so such a chapter was refused
+    as damage (#2707 review 1). Bytes that ``shift_jis`` reads keep it, so its
+    mappings (``\x81\x60`` is U+301C) do not change. A bounded slice may
+    end inside a character, so neither decode is final.
+    """
+    for codec in ('shift_jis', 'cp932'):
+        try:
+            codecs.getincrementaldecoder(codec)().decode(raw, final=False)
+        except UnicodeDecodeError:
+            continue
+        return codec == 'cp932'
+    return False
 
 
 class EpubMarkupRefusal(ValueError):
@@ -957,20 +1016,20 @@ HTML_RCDATA_TAGS = frozenset({'title', 'textarea'})
 # XHTML extraction's cut hint and DOCTYPE hint, which the router imports
 # (#2711, Rule 15): an internal subset, or an identifier that could open a
 # skipped element, makes its cut drop the whole prolog.
-_SKIP_OPEN_RE = re.compile(
+HTML_SKIP_OPEN_RE = re.compile(
     r'<(?:' + '|'.join(sorted(HTML_SKIPPED_TAGS)) + r')(?=[\t\n\r\f />]|$)',
     re.IGNORECASE | re.ASCII)
 
 
-def _is_extraction_doctype_hazard(name, system_id, public_id,
-                                  has_internal_subset):
+def is_extraction_doctype_hazard(name, system_id, public_id,
+                                 has_internal_subset):
     return has_internal_subset or any(
-        _SKIP_OPEN_RE.search(value or '')
+        HTML_SKIP_OPEN_RE.search(value or '')
         for value in (name, system_id, public_id))
 
 
-# The router's ``_POTENTIAL_HEAD_OPEN_RE``.
-_HEAD_OPEN_RE = re.compile(r'<(?:[^\s<>/:!?="\']+:)?head(?=[\t\n\r />])')
+# XHTML extraction's ``head`` hint, which the router imports too (#2561).
+XHTML_HEAD_OPEN_RE = re.compile(r'<(?:[^\s<>/:!?="\']+:)?head(?=[\t\n\r />])')
 
 
 def _is_xhtml_extraction_cut(text):
@@ -980,15 +1039,62 @@ def _is_xhtml_extraction_cut(text):
     skipped element, hold a ``hidden`` attribute or open a head; otherwise
     its tokenizer reads the chapter as it is.
     """
-    return bool(_SKIP_OPEN_RE.search(text) or 'hidden' in text
-                or _HEAD_OPEN_RE.search(text))
+    return bool(HTML_SKIP_OPEN_RE.search(text) or 'hidden' in text
+                or XHTML_HEAD_OPEN_RE.search(text))
 # ``ruby_text``'s tag names, which both extraction and read-aloud use (pinned
 # by the same test). A reading that holds a decode mark is not kana, so
 # ``ruby_text`` never narrates it, and ``rp`` text is never narrated.
 _RUBY_TAG, _RUBY_READING_TAG, _RUBY_FALLBACK_TAG = 'ruby', 'rt', 'rp'
 
 
-class _ExtractionDamageScan(HTMLParser):
+# HTML5's comment ends, which html.parser follows in CPython 3.10.20 and
+# 3.10.22 but not in 3.10.11 (#2707 review 1). A comment ends at the first
+# ``-->`` or ``--!>`` after its opening ``<!--``; failing that, ``<!-->`` and
+# ``<!--->`` are empty comments.
+_HTML5_COMMENT_END_RE = re.compile(r'--!?>')
+_HTML5_COMMENT_ABRUPT_END_RE = re.compile(r'-?>')
+
+
+class Html5CommentMixin:
+    """Make an ``HTMLParser`` end comments as HTML5 does on any 3.10 release.
+
+    The tokenizer that the readers share changed inside the 3.10 series.
+    3.10.11 (the Windows runner) ends a comment at ``--`` + whitespace + ``>``
+    and not at ``--!>``, narrates ``<!-->`` when no ``-->`` follows, and at
+    ``close()`` narrates a comment left open at the end of the document.
+    3.10.20 and 3.10.22 end it at ``--!>`` and drop an open one. So ``<!-- a --!> b -->`` narrated ``b -->`` on Linux and nothing
+    on Windows. Extraction, the #2449 decision and ``load_epub``'s
+    BeautifulSoup parse put this before ``HTMLParser`` so every interpreter
+    reads the newer rule (Rule 15). A parser that never calls ``close()`` (text
+    extraction) still leaves an open comment unread at the end.
+    """
+
+    _html5_at_end = False
+
+    def parse_comment(self, i, report=True):
+        rawdata = self.rawdata
+        match = (_HTML5_COMMENT_END_RE.search(rawdata, i + 4)
+                 or _HTML5_COMMENT_ABRUPT_END_RE.match(rawdata, i + 4))
+        if match:
+            end, after = match.start(), match.end()
+        elif self._html5_at_end:
+            end = after = len(rawdata)
+            for suffix in ('--!', '--', '-'):
+                if rawdata.endswith(suffix, i + 4):
+                    end -= len(suffix)
+                    break
+        else:
+            return -1
+        if report:
+            self.handle_comment(rawdata[i + 4:end])
+        return after
+
+    def close(self):
+        self._html5_at_end = True
+        super().close()
+
+
+class _ExtractionDamageScan(Html5CommentMixin, HTMLParser):
     """Record whether a decode mark reaches text extraction narrates.
 
     Extraction's tokenizer (the stdlib ``HTMLParser`` that
@@ -1110,7 +1216,7 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
     if hidden is not None and not hidden.saw_hidden:
         hidden = None
     if EPUB_AVAILABLE and _is_decode_damage_narrated_by_load_epub(
-            marked, None if hidden is not None else encoded):
+            marked, None if hidden is not None else _utf8_markup(marked)):
         return True
     parser = expat.ParserCreate(encoding='utf-8')
     stack = [('spoken', None, '')]  # (state, default namespace, local name)
@@ -1200,7 +1306,7 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
         return cut_xml_subtrees(marked, skip_tags=HTML_SKIPPED_TAGS,
                                 omit_processing_instructions=True,
                                 omit_xhtml_head=True,
-                                doctype_hazard=_is_extraction_doctype_hazard,
+                                doctype_hazard=is_extraction_doctype_hazard,
                                 **options)
 
     try:
@@ -1227,16 +1333,16 @@ def _is_decode_damage_narrated_by_load_epub(markup, data):
     """Return whether ``load_epub`` narrates a decode mark in ``markup``.
 
     ``load_epub`` reads a chapter as the item ebooklib makes for it
-    (:func:`_get_epub_item_text`). A generic item (``text/html``) hands its
-    bytes to ``html.parser``. An ``EpubHtml`` chapter first re-parses its
-    bytes, here ``data``, with lxml, whose HTML5 tokenizer ends a comment at
-    ``<!-->`` where ``html.parser`` and Expat read on, and rebuilds the body.
-    The decision cannot see which item it is, so both count (#2449).
-    ``data`` is ``None`` when ``load_epub`` would re-parse its hidden cut
-    instead.
+    (:func:`_get_epub_item_text`), from the UTF-8 bytes :func:`_utf8_markup`
+    makes. A generic item (``text/html``) hands those bytes to
+    ``html.parser``. An ``EpubHtml`` chapter first re-parses its bytes, here
+    ``data``, with lxml, whose HTML5 tokenizer ends a comment at ``<!-->``
+    where ``html.parser`` and Expat read on, and rebuilds the body. The
+    decision cannot see which item it is, so both count (#2449). ``data`` is
+    ``None`` when ``load_epub`` would re-parse its hidden cut instead.
     """
     if _DECODE_DAMAGE_MARK in _extract_bs4_visible_text(
-            BeautifulSoup(markup, 'html.parser')):
+            _parse_html_soup(_utf8_markup(markup))):
         return True
     if data is None:
         return False
@@ -1247,7 +1353,27 @@ def _is_decode_damage_narrated_by_load_epub(markup, data):
         # html.parser makes the mark only from itself or a numeric reference.
         return False
     return _DECODE_DAMAGE_MARK in _extract_bs4_visible_text(
-        BeautifulSoup(content, 'html.parser'))
+        _parse_html_soup(content))
+
+
+if EPUB_AVAILABLE:
+    class _Html5CommentSoupParser(Html5CommentMixin, BeautifulSoupHTMLParser):
+        """BeautifulSoup's ``html.parser`` tokenizer with HTML5 comment ends."""
+
+    class _Html5CommentTreeBuilder(HTMLParserTreeBuilder):
+        """BeautifulSoup's ``html.parser`` builder on that tokenizer.
+
+        ``_parser_class`` is the builder's own hook for a parser subclass, in
+        the pinned 4.14.3 and 4.15.0.
+        """
+
+        def feed(self, markup):
+            super().feed(markup, _parser_class=_Html5CommentSoupParser)
+
+
+def _parse_html_soup(markup):
+    """Return ``load_epub``'s BeautifulSoup tree of ``markup`` (Rule 15)."""
+    return BeautifulSoup(markup, builder=_Html5CommentTreeBuilder())
 
 
 # An XML comment whose text starts with ``>`` or ``->``. lxml's HTML5
@@ -1274,7 +1400,7 @@ def _get_epub_item_content(item):
 def _get_epub_item_text(item):
     """Return the text ``load_epub`` narrates for one spine item."""
     return _extract_bs4_visible_text(
-        BeautifulSoup(_get_epub_item_content(item), 'html.parser'))
+        _parse_html_soup(_get_epub_item_content(item)))
 
 
 def _get_epub_markup_structure_refusal(raw, resource=None, *, reading):
@@ -1606,14 +1732,35 @@ def encode_epub_markup_as_utf8(text: str, *, preserve_declaration_limit=False) -
     return text.encode('utf-8')
 
 
+# The version info that opens an XML declaration, which an encoding
+# declaration must follow.
+_XML_DECL_VERSION_RE = re.compile(
+    r'^(\s*<\?xml(?=\s)(?:\s+version\s*=\s*(?:"[^"]*"|\'[^\']*\'))?)', re.ASCII)
+
+
 def _utf8_markup(visible: str) -> bytes:
     """Encode substituted markup as UTF-8 with a matching XML declaration.
 
     ``ebooklib`` rejects a ``str`` that carries an encoding declaration, so
     ``load_epub`` passes bytes; :func:`encode_epub_markup_as_utf8` owns that
     encoding so read-aloud's chapter parser shares the same declaration rule.
+
+    The bytes always declare UTF-8. ebooklib hands a ``text/html`` item's
+    bytes to ``html.parser`` unchanged, and BeautifulSoup reads a BOM, then an
+    XML declaration's encoding, then a ``<meta>`` charset. The decode already
+    consumed the BOM, so a chapter whose codec came only from its BOM would
+    otherwise be read under its ``<meta>`` charset and narrated as mojibake
+    (#2707 review 1 M1). A declaration without an encoding gets one after its
+    version; a document without a declaration gets a whole one.
     """
-    return encode_epub_markup_as_utf8(visible)
+    text = _normalize_xml_declaration_to_utf8(visible)
+    end, _unterminated = _find_epub_xml_declaration_span(
+        text[:EPUB_XML_DECL_MAX_BYTES])
+    if end is None:
+        text = '<?xml version="1.0" encoding="utf-8"?>' + text
+    elif not _XML_DECL_ENCODING_RE.match(text):
+        text = _XML_DECL_VERSION_RE.sub(r'\1 encoding="utf-8"', text, count=1)
+    return encode_epub_markup_as_utf8(text)
 
 
 def _xml_start_tag_end(data: bytes, start: int) -> tuple[int, bool]:
@@ -2099,7 +2246,10 @@ def _extract_bs4_visible_text(soup) -> str:
     never contains it, but a ``text/html`` spine member is parsed whole
     (#2369). Hidden decisions are not made here: ``load_epub`` cuts hidden
     subtrees from the raw XML first, using the same parse as extraction
-    (Rule 15).
+    (Rule 15). A CDATA section is skipped as extraction skips it: lxml drops
+    it from an ``EpubHtml`` chapter, but ``html.parser`` keeps it in a
+    ``text/html`` item, which narrated text extraction leaves out (#2707
+    review 1).
     """
     string_types = soup.interesting_string_types or soup.MAIN_CONTENT_STRING_TYPES
     chunks = []
@@ -2107,7 +2257,7 @@ def _extract_bs4_visible_text(soup) -> str:
     while stack:
         node = stack.pop()
         if isinstance(node, NavigableString):
-            if type(node) in string_types:
+            if type(node) in string_types and type(node) is not CData:
                 chunks.append(str(node))
             continue
         name = getattr(node, 'name', None)

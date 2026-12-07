@@ -1411,17 +1411,19 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
     def test_a_page_whose_only_decode_damage_is_in_its_title_exports_as_on_main(self):
         # #2449 owner decision: decode damage confined to a head title does
         # not refuse the page. A retained cover page with it fails the
-        # strict export exactly as on main (the reader parses the bytes
-        # itself), and a narrated chapter with it exports with the same SMIL
-        # as its UTF-8 twin: no replacement reaches narrated or SMIL-referenced
-        # text, and the title is re-encoded into the page as decoded.
+        # strict export as on main (the reader parses the bytes itself), and
+        # a narrated chapter with it exports with the same SMIL as its UTF-8
+        # twin: no replacement reaches narrated or SMIL-referenced text, and
+        # the title is re-encoded into the page as decoded. Since #2707
+        # review 1 the spine reader reads the ASCII page as extraction does,
+        # so the cover fails at the export check, like the UTF-7 page.
         from routers.script import extract_epub_text
         base = _with_retained_pages(_make_source_epub(), 'utf-8')
         with zipfile.ZipFile(io.BytesIO(base)) as archive:
             cover = archive.read('OEBPS/cover.xhtml').decode('utf-8')
             chapter = archive.read('OEBPS/ch1.xhtml').decode('utf-8')
         cover_body = cover.split('?>', 1)[1]
-        for codec, message in (('ascii', 'Spine document is malformed'),
+        for codec, message in (('ascii', 'Built EPUB XHTML is malformed'),
                                ('utf-7', 'Built EPUB XHTML is malformed')):
             payload = (f'<?xml version="1.0" encoding="{codec}"?>'
                        + cover_body).encode('utf-8')

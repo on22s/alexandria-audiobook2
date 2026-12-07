@@ -122,9 +122,10 @@ from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollect
 from alexandria_alignment import (
     HTML_RCDATA_TAGS,
     HTML_SKIPPED_TAGS,
-    _HEAD_OPEN_RE as _POTENTIAL_HEAD_OPEN_RE,
-    _SKIP_OPEN_RE as _POTENTIAL_SKIP_OPEN_RE,
-    _is_extraction_doctype_hazard,
+    HTML_SKIP_OPEN_RE,
+    XHTML_HEAD_OPEN_RE,
+    Html5CommentMixin,
+    is_extraction_doctype_hazard,
     EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
@@ -529,7 +530,7 @@ def _get_anchor_id(tag, attrs):
             or (attributes.get('name') if tag == 'a' else None))
 
 
-class _HTMLTextExtractor(HTMLParser):
+class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
     """Strip HTML tags from EPUB content, preserving block-level structure.
 
     A real ``<hr/>`` scene break is written as ``speech_policy.SCENE_BREAK_MARKER``
@@ -965,7 +966,7 @@ class _HTMLTextExtractor(HTMLParser):
         return ''.join(text_parts), positions
 
 
-# Conservative hint for the XML pass below (``_POTENTIAL_SKIP_OPEN_RE``,
+# Conservative hint for the XML pass below (``HTML_SKIP_OPEN_RE``,
 # imported from alexandria_alignment and built from the same SKIP_TAGS set,
 # so the #2449 decision shares it): a resource with no possible '<skip-name'
 # opening (XML name boundary, case-insensitive) cannot contain a real ignored
@@ -983,7 +984,7 @@ class _HTMLTextExtractor(HTMLParser):
 # none of the backtracking memory a start-tag regex needs on a huge tag.
 _HIDDEN_MARKUP_HINT = 'hidden'
 # Conservative linear hint for a possible XHTML ``head`` element (#2561,
-# ``_POTENTIAL_HEAD_OPEN_RE``, imported from alexandria_alignment): a start
+# ``XHTML_HEAD_OPEN_RE``, imported from alexandria_alignment): a start
 # tag named ``head``, optionally prefixed, never prose that merely contains
 # the word. It engages the well-formedness probe and the XML pass, which
 # decide by namespace and exact name. The prefix class excludes ``<``, so the
@@ -1035,7 +1036,7 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     element (its lexical start is not directly reported by Expat).
     Resources with no possible skip opening (or hidden markup, when hidden
     handling applies) skip the copy and the XML pass entirely (see
-    _POTENTIAL_SKIP_OPEN_RE and _HIDDEN_MARKUP_HINT).
+    HTML_SKIP_OPEN_RE and _HIDDEN_MARKUP_HINT).
     This helper is invoked only for application/xhtml+xml resources (see
     extract_epub_text): if the resource is not XML well-formed, a genuine
     ExpatError rejects actionably with the pending ignored element named
@@ -1043,7 +1044,7 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     failure.
     """
     has_hidden_attr = omit_hidden and _HIDDEN_MARKUP_HINT in html_content
-    if (not _POTENTIAL_SKIP_OPEN_RE.search(html_content) and not has_hidden_attr
+    if (not HTML_SKIP_OPEN_RE.search(html_content) and not has_hidden_attr
             and not omit_head):
         return html_content
 
@@ -1084,7 +1085,7 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
             skip_tags=_HTMLTextExtractor.SKIP_TAGS,
             omit_hidden=omit_hidden,
             omit_processing_instructions=True,
-            doctype_hazard=_is_extraction_doctype_hazard,
+            doctype_hazard=is_extraction_doctype_hazard,
             on_element=track_hidden if stats is not None else None,
             omit_xhtml_head=omit_head,
             keep_subtree_at=keep_subtree_at,
@@ -1505,7 +1506,7 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
     omit_hidden = False
     if media_type == 'application/xhtml+xml':
         has_hidden = _HIDDEN_MARKUP_HINT in html_content
-        has_head = bool(_POTENTIAL_HEAD_OPEN_RE.search(html_content))
+        has_head = bool(XHTML_HEAD_OPEN_RE.search(html_content))
         xml_semantics = (has_hidden or has_head) and html_hidden_handling_applies(
             media_type, xml_well_formed=is_well_formed_xml(html_content))
         apply_head = has_head and xml_semantics

@@ -19,6 +19,7 @@ from alexandria_alignment import (EpubMarkupRefusal, decode_epub_markup,
                                   encode_epub_markup_as_utf8,
                                   get_epub_declared_encoding,
                                   get_epub_markup_refusal,
+                                  is_epub_declaration_usable,
                                   is_unusable_epub_codec,
                                   repair_sigil_opf_identifier)
 
@@ -171,11 +172,20 @@ def parse_epub_xhtml_chapter(raw, resource=None, *, errors='replace'):
     Every earlier refusal keeps its behavior. The first parse is
     :func:`parse_epub_xml` unchanged, so a malformed document, an unusable or
     misplaced declaration and the shared UTF-32/NUL/truncated-UTF-16 refusals
-    all take their existing path. Only the exact Expat multi-byte refusal is
+    all take their existing path. The exact Expat multi-byte refusal is
     retried through the shared decode; if that decode refuses the member, the
     original declaration refusal is re-raised so callers keep their documented
     malformed-input outcome. :func:`split_epub_href`, resource resolution and
     every size bound stay with the caller.
+
+    A parse error is retried the same way, because Expat and the shared
+    decode can read the same bytes differently: Expat reads ``iso-2022-jp``
+    as a single-byte codec and stops at its escape byte, and stops at a byte
+    its codec cannot decode even inside a comment, which the shared decision
+    reads (#2449). The retry only adds documents that parse: if the decode or
+    the second parse fails, the original parse error is raised unchanged
+    (#2707 review 1). A declaration the shared decode cannot honour is not
+    retried, so it keeps its malformed refusal here (#2368).
 
     ``errors`` is passed to that decode. Narrated chapters keep the default
     replacement behavior; the EPUB 3 navigation reader passes ``'strict'`` so
@@ -184,6 +194,18 @@ def parse_epub_xhtml_chapter(raw, resource=None, *, errors='replace'):
     """
     try:
         return parse_epub_xml(raw, resource)
+    except ET.ParseError as error:
+        if not is_epub_declaration_usable(raw):
+            raise
+        try:
+            markup = encode_epub_markup_as_utf8(
+                decode_epub_markup(raw, resource=resource, errors=errors))
+            # reviewed: the caller bounds the member read; this is the same
+            # XML parser as parse_epub_xml, with only the declaration rewritten.
+            return ET.fromstring(markup)  # nosec B314
+        except (ET.ParseError, LookupError, UnicodeError, ValueError):
+            pass
+        raise error
     except EpubXmlEncodingError as error:
         if str(error) != _EXPAT_MULTIBYTE_REFUSAL:
             raise
