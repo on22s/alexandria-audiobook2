@@ -177,6 +177,18 @@ def get_returned_values_note(quality):
     return f"; returned=[{', '.join(returned)}]" if returned else ""
 
 
+def get_rejection_evidence_lines(quality):
+    """Log-only lines naming the rule, row and source text behind each Step 1
+    rejection (#2758). Kept out of the retry feedback, like the returned note."""
+    def show(value):
+        return "none" if value is None else value
+    return [f"  Rejected by rule={item.get('rule')} check={item.get('check')} "
+            f"entry={show(item.get('entry_number'))} type={show(item.get('entry_type'))} "
+            f"offset={show(item.get('offset'))} "
+            f"span={json.dumps(item.get('span'), ensure_ascii=False)}"
+            for item in quality.get("rejection_evidence") or []]
+
+
 def build_generation_quality_manifest(status, fingerprint, accepted_chunks,
                                       source_normalizations, **details):
     return {
@@ -2096,6 +2108,8 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                     print(f"Warning: {label} failed quality validation "
                           f"(attempt {attempt_number}): {retry_feedback}; metrics={metrics}"
                           f"{get_returned_values_note(quality)}")
+                    for line in get_rejection_evidence_lines(quality):
+                        print(line)
                     retry_evidence = max(consecutive_severe, repeat_count)
                     if (retry_decider
                             and retry_decider(quality, retry_evidence) == "split"):
@@ -2162,6 +2176,8 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                         attempt_record["outcome"] = "quality_rejected"
                     codes = ", ".join(finding["code"] for finding in quality["findings"])
                     print(f"Regex-salvaged response failed quality validation: {codes}")
+                    for line in get_rejection_evidence_lines(quality):
+                        print(line)
                     return []
             accepted_metadata = get_transform_metadata(transformed)
             if attempt_record is not None and accepted_metadata is not None:

@@ -1656,12 +1656,16 @@ def validate_segment_for_params(source_text, entries, params, quote_analysis=Non
         unquoted_must_be_narrator=params.unquoted_must_be_narrator)
     if getattr(params, "literal_source_preserving", False):
         from literal_fidelity import audit_literal_words
+        from pass_quality import get_segment_finding_evidence
         literal = audit_literal_words(source_text, entries)
         quality["literal_source_fidelity"] = literal
         if not literal["passed"]:
-            quality["findings"].append({"code": "literal_source_word_mismatch",
-                                        "message": "Segmentation changed ordered source words.",
-                                        "details": literal})
+            finding = {"code": "literal_source_word_mismatch",
+                       "message": "Segmentation changed ordered source words.",
+                       "details": literal}
+            quality["findings"].append(finding)
+            quality["rejection_evidence"] = [*quality.get("rejection_evidence", []),
+                                             get_segment_finding_evidence(source_text, entries, finding)]
             quality["passed"] = False
     return quality
 
@@ -3036,28 +3040,33 @@ def _output_has_context_bleed(entries, chunk, before, after):
     - only entries with >= _CONTEXT_BLEED_MIN_CHARS of normalized text count, so a
     short generic line ("Yes.") that legitimately recurs in both context and chunk
     doesn't trip a false rejection."""
+    return get_context_bleed_entry_number(entries, chunk, before, after) is not None
+
+
+def get_context_bleed_entry_number(entries, chunk, before, after):
+    """-> the 1-based number of the first entry that leaked from the context, or None."""
     chunk_norm = normalize_text(chunk)
     context_norm = normalize_text((before or "") + " " + (after or ""))
     if not context_norm:
-        return False
+        return None
     context_tokens = context_norm.split()
     chunk_tokens = chunk_norm.split()
     chunk_spans = {tuple(chunk_tokens[i:i + 8])
                    for i in range(max(0, len(chunk_tokens) - 7))}
     context_spans = {tuple(context_tokens[i:i + 8])
                      for i in range(max(0, len(context_tokens) - 7))}
-    for entry in entries:
+    for number, entry in enumerate(entries, 1):
         text_norm = normalize_text(str((entry or {}).get("text") or "")
                                    if isinstance(entry, dict) else "")
         if (len(text_norm) >= _CONTEXT_BLEED_MIN_CHARS
                 and text_norm in context_norm and text_norm not in chunk_norm):
-            return True
+            return number
         entry_tokens = text_norm.split()
         entry_spans = {tuple(entry_tokens[i:i + 8])
                        for i in range(max(0, len(entry_tokens) - 7))}
         if (entry_spans & context_spans) - chunk_spans:
-            return True
-    return False
+            return number
+    return None
 
 
 def segment_chunk_with_context(client, model_name, chunk, before, after, params,
@@ -3093,12 +3102,18 @@ def segment_chunk_with_context(client, model_name, chunk, before, after, params,
             if params.segmentation == "lexical" else quote_analysis)
         report = validate_segment_for_params(
             chunk, entries, params, quote_analysis=lexical_analysis)
-        if _output_has_context_bleed(entries, chunk, before, after):
+        leaked = get_context_bleed_entry_number(entries, chunk, before, after)
+        if leaked is not None:
+            from pass_quality import get_segment_finding_evidence
+            finding = {"code": "context_bleed",
+                       "message": "An entry reproduced reference-context text absent from the target chunk."}
             report = dict(report)
             report["passed"] = False
-            report["findings"] = list(report["findings"]) + [{
-                "code": "context_bleed",
-                "message": "An entry reproduced reference-context text absent from the target chunk."}]
+            report["findings"] = list(report["findings"]) + [finding]
+            # The row is named only in the log: the finding the model sees is unchanged.
+            report["rejection_evidence"] = [
+                *report.get("rejection_evidence", []),
+                get_segment_finding_evidence(chunk, entries, {**finding, "entry_number": leaked})]
         return report
 
     return _call_segment(client, model_name, chunk, sys_prompt, user_prompt,
