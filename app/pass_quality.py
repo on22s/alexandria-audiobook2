@@ -294,13 +294,15 @@ def _get_open_pairs_after_mark(text, mark_at, open_pairs):
 
     A level is a `(position, outer level)` tuple, so each opener kind keeps
     its own stack: a nested `“git”` inside `“Ma told me, ‘…“git”…’…”` closes
-    only its own level, and the outer speech stays open. A mark closes
-    the innermost level of each opener it pairs with. An inch mark changes
-    nothing. A mark that closes nothing opens a level when it is an opener. A
-    straight mark cannot say which way it faces, so one that closes a speech
-    opened before the walk began (`tonight," he said`) opens a level only when
-    `dialogue_spans.is_speech_opener_shaped` says so. A new level shares the
-    levels under it, so a run of unclosed openers adds one tuple per mark.
+    only its own level, and the outer speech stays open. A mark closes only
+    the most recently opened level among the openers it pairs with: the `”`
+    of `“He read „Wojna”, then…”` closes the title, not the speech around it.
+    An inch mark changes nothing. A mark that closes nothing opens a level
+    when it is an opener. A straight mark cannot say which way it faces, so
+    one that closes a speech opened before the walk began (`tonight," he
+    said`) opens a level only when `dialogue_spans.is_speech_opener_shaped`
+    says so. A new level shares the levels under it, so a run of unclosed
+    openers adds one tuple per mark.
     """
     mark = text[mark_at]
     if _is_inch_mark(text, mark_at, mark):
@@ -308,13 +310,13 @@ def _get_open_pairs_after_mark(text, mark_at, open_pairs):
     closed = [opener for opener in open_pairs
               if (opener, mark) in _DOUBLE_QUOTE_PAIR_SET]
     if closed:
+        opener = max(closed, key=lambda kind: open_pairs[kind][0])
         after = dict(open_pairs)
-        for opener in closed:
-            outer = after[opener][1]
-            if outer is None:
-                del after[opener]
-            else:
-                after[opener] = outer
+        outer = after[opener][1]
+        if outer is None:
+            del after[opener]
+        else:
+            after[opener] = outer
         return after
     if mark in _PAIR_OPENERS and (mark not in _SELF_PAIRED
                                   or _is_straight_opener_shaped(text, mark_at)):
@@ -331,14 +333,14 @@ def _get_pairs_open_at(text, index, memo):
     lookup. The walk starts afresh at each blank line: a speech that runs on
     into the next paragraph opens it again with its own mark. The walk also
     records, in `memo["pair_closes"]`, the position of each level that a mark
-    closes in its own paragraph.
+    closes in its own paragraph, mapped to the position of that mark.
     """
     from bisect import bisect_right
     marks = _paired_quote_mark_positions(text, memo)
     cached = memo.get("open_pair_states")
     if cached is None:
         paragraph_starts = [match.end() for match in _BLANK_LINE.finditer(text)]
-        states, open_pairs, paragraph, closes = [], {}, 0, set()
+        states, open_pairs, paragraph, closes = [], {}, 0, {}
         for mark_at in marks:
             while (paragraph < len(paragraph_starts)
                    and paragraph_starts[paragraph] <= mark_at):
@@ -346,7 +348,7 @@ def _get_pairs_open_at(text, index, memo):
                 paragraph += 1
             after = _get_open_pairs_after_mark(text, mark_at, open_pairs)
             if after is not open_pairs:
-                closes.update(level[0] for opener, level in open_pairs.items()
+                closes.update((level[0], mark_at) for opener, level in open_pairs.items()
                               if after.get(opener) is level[1])
             open_pairs = after
             states.append(open_pairs)
@@ -408,13 +410,16 @@ def _find_orphan_single_closer(text, index, limit, memo, opener):
     # speech boundary: the closer at `index` is settled. When a level that
     # opened inside the span stays open past the span (`“They call it ‘a
     # “real courtin’,” Ma said.`), it takes the speech's closer, the enclosing
-    # level never closes, and the search runs on.
+    # level never closes, and the search runs on. The level is the walk's
+    # reading of the marks, so it is recorded in `memo["settled_levels"]` as
+    # `(opener, closer)` for the analysis to check against its own reading.
     open_at = _get_pairs_open_at(text, index, memo)
     closes = memo["pair_closes"]
     for level in open_at.values():
         while level is not None and level[0] > opener:
             level = level[1]
         if level is not None and level[0] in closes:
+            memo.setdefault("settled_levels", []).append((level[0], closes[level[0]]))
             return -1
     open_marks = {}  # the openers after `index` still unclosed
 
@@ -929,13 +934,15 @@ def _exclude_enclosed_spans(spans, ranges):
 
 
 def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True):
-    """-> (spans, failed_ranges, ambiguous_marks, elision_spans); the one scan
-    (#2331).
+    """-> (spans, failed_ranges, ambiguous_marks, elision_spans,
+    settled_levels); the one scan (#2331).
 
     `elision_spans` holds, for each top-level closer recorded as a possible
     dialect elision, the span the elision reading would give instead. They are
     never speech; they only let the analysis see a nested quote that reading
-    would put inside the speech (#2709).
+    would put inside the speech (#2709). `settled_levels` holds, for each
+    word-final closer settled because an enclosing pair closes in its
+    paragraph, that pair's `(opener, closer)` positions as the walk read them.
     """
     spans, failed_ranges, ambiguous, index, length = [], [], [], 0, len(text)
     elision_spans = []
@@ -1017,7 +1024,7 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True):
             spans = _exclude_enclosed_spans(spans, [(r[0], r[2]) for r in recovered])
             spans = sorted(spans + recovered)
     return (_exclude_enclosed_spans(spans, failed_ranges), failed_ranges, ambiguous,
-            elision_spans)
+            elision_spans, memo.get("settled_levels", []))
 
 
 def get_single_quoted_speech_spans(text, *, mixed_siblings=True):
@@ -1077,7 +1084,7 @@ def get_adopted_single_quote_spans(text):
     the gate's only source of allowed nested marks, so decision and gate cannot
     disagree.
     """
-    spans, failed_ranges, _ambiguous, _elision = _scan_single_quoted_speech_spans(text)
+    spans, failed_ranges, _ambiguous, _elision, _settled = _scan_single_quoted_speech_spans(text)
     _, confirmed = _get_mixed_sibling_evidence(text, spans)
     return _get_adopted_single_quote_spans(text, spans, failed_ranges, confirmed)
 
@@ -1364,7 +1371,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     # The same scan supplies the failed ranges and the complete spans the
     # analysis did not adopt. A span-start scan is not repeated (#2331).
     (_all_single_spans, _failed_single_ranges, _ambiguous_single_marks,
-     _elision_single_spans) = _scan_single_quoted_speech_spans(
+     _elision_single_spans, _settled_single_levels) = _scan_single_quoted_speech_spans(
         text, mixed_siblings=mixed_siblings)
     unresolved_sibling, confirmed = (False, [])
     if mixed_siblings and not initial_depth:
@@ -1434,7 +1441,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             regions.append(entry)
         current.clear()
 
+    # The depth before each character, kept only when the scan settled a
+    # term on a pair it read as enclosing (see below).
+    depth_trace = [] if _settled_single_levels else None
     for index, char in enumerate(text):
+        if depth_trace is not None:
+            depth_trace.append(depth)
         if index < skip_until:
             continue
         if (dash_is_dialogue and not depth
@@ -1706,6 +1718,29 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     else:
         flush()
     complete = depth == 0 or allow_open_end
+    leaves_speech = False
+    if depth_trace is not None:
+        # One sorted list of the narration characters answers each pair with
+        # a bisect, so many settled terms cost no rescan of the text.
+        # Whitespace is no narration: `so,"” Ma` and `so," ” Ma` read alike.
+        from bisect import bisect_left
+        narration = [at for at, level in enumerate(depth_trace)
+                     if not level and not text[at].isspace()]
+        for opener, closer in _settled_single_levels:
+            at = bisect_left(narration, opener + 1)
+            if at < len(narration) and narration[at] < closer:
+                leaves_speech = True
+                break
+    if leaves_speech:
+        # The scan settled a word-final closer because the walk read a pair
+        # around it that closes in its paragraph. This analysis puts narration
+        # somewhere strictly between that pair's marks, so it reads them
+        # differently: a `»` carried in from the previous chunk, a padded
+        # straight mark (`the " mark. "They…`), or an inch mark it takes as a
+        # closer. The term may then straddle a speech boundary, so nothing is
+        # certified. A speech the analysis closes on the mark just before the
+        # walk's closer (`so,"” Ma said.`) still holds the whole term.
+        uncertain_single = True
     # Complete single-quoted spans this analysis did not adopt. Only a
     # targeted chunk reports them, and the gate accepts a SPOKEN row equal to
     # one of them, so a model that splits sibling speeches the analyzer could
@@ -12443,7 +12478,7 @@ def _get_display_continuation(match):
     trailing = match["trailing"] or ""
     if _is_quote_free_trailing_narration(trailing):
         return trailing, [], len(trailing), []
-    spans, failed, ambiguous, _elision = _scan_single_quoted_speech_spans(trailing)
+    spans, failed, ambiguous, _elision, _settled = _scan_single_quoted_speech_spans(trailing)
     if failed or ambiguous or len(spans) > 1:
         return None
     report_end = len(trailing)

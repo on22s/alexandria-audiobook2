@@ -166,6 +166,31 @@ UNSETTLED = {
     "stray opener inside a term in a speech, later paragraph": (
         "“They call it ‘a “real courtin’,” Ma said. “Fine,” Pa said, still whittlin’."
         "\n\n“Go,” she said."),
+    # Review 5 nit 1: the walk reads a pair around the term that closes in its
+    # paragraph, but the analysis reads the same marks differently, so the
+    # term may straddle a speech boundary. A `»` carried in from the previous
+    # chunk is a closer to the analysis. An inch mark `6”` closes the speech
+    # for the analysis. A padded straight mark (`the " mark`) opens no speech
+    # in the walk but opens one in the analysis, which inverts the rest.
+    "term inside a pair the analysis reads as a carried-in closer": (
+        "rentre » ‘He said “run” an’ went ’ome,’ she said. « Bien », dit Pa."),
+    "term inside a speech the analysis closes at an inch mark": (
+        "Ma turned—“He wrote ‘6” board tea “courtin’” he we comin’?’ then fine goin’ "
+        "goin’.” Pa said, still whittlin’."),
+    "term inside a straight speech after a padded mark": (
+        "Ma pointed at the \" mark. \"They call it 'courtin',\" she said. \"Fine,\" Pa said, "
+        "still whittlin'."),
+    # The analysis closes the speech on the stray `"` and leaves the `!` in
+    # narration inside the walk's pair.
+    "term inside a speech the analysis closes before its last word": (
+        "“They call it ‘courtin’ an’ «so» goin’,\"!” Ma said."),
+    # Every settled term is checked, not only the first or the last.
+    "settled term, then a term the analysis reads differently": (
+        "“They call it ‘courtin’ an’ «so» goin’,” Ma said. Ma turned—“He wrote ‘6” board "
+        "tea “courtin’” he we comin’?’ then fine goin’ goin’.” Pa said, still whittlin’."),
+    "a term the analysis reads differently, then a settled term": (
+        "Ma turned—“He wrote ‘6” board tea “courtin’” he we comin’?’ then fine goin’ goin’.” "
+        "Pa said, still whittlin’. “They call it ‘courtin’ an’ «so» goin’,” Ma said."),
 }
 
 # Splits the marks settle. Main certifies each, and so does the fix.
@@ -333,6 +358,15 @@ SETTLED = {
     "term inside a straight speech, second paragraph": (
         "\"We went to the dance.\n\n\"They call it 'courtin',\" Ma said. \"Fine,\" Pa said, "
         "still whittlin'."),
+    # Review 5 L1: one `”` pairs with both `“` and `„`. It closes only the
+    # title `„Wojna”`, so the speech around the term stays open until its own
+    # `,”`.
+    "term inside a speech that quotes a „…” title": (
+        "“He read „Wojna”, then ‘courtin’ an’ «so» singin’ all night,” Ma said."),
+    # The `“` after the title opens a nested quote inside the speech. It
+    # would close the title instead if the `”` had closed the speech.
+    "term after a „…” title and a nested quote in one speech": (
+        "“He read „Wojna”, then “so” and ‘courtin’ an’ «so» singin’ all night,” Ma said."),
 }
 
 # Correct chunks main certifies that still abstain, by design. A term in
@@ -596,6 +630,34 @@ class QuoteWalkerAmbiguityTests(unittest.TestCase):
         finally:
             tracemalloc.stop()
         self.assertLess(peak, 16 * 1024 * 1024)
+
+    def test_a_speech_closed_one_mark_early_still_holds_the_term(self):
+        # Review 5 nit 1: the analysis closes the speech on the stray `"`, one
+        # mark before the walk's closer, and repairs the `”` it leaves. The
+        # whole term is still inside that speech, so main's split stays
+        # certified. A space before the `”` is no narration.
+        for source in ("“They call it ‘courtin’ an’ singin’ so,\"” Ma said.",
+                       "“They call it ‘courtin’ an’ singin’ so,\" ” Ma said."):
+            with self.subTest(source=source):
+                analysis, decisions = _decide(source)
+                self.assertFalse(analysis["uncertain_single_quoted_speech"])
+                self.assertEqual("quote_presegmented_repaired", decisions["quotes"][1])
+                self.assertFalse(is_marks_split_unvouched(analysis))
+                self.assertEqual([("SPOKEN", "They call it ‘courtin’ an’ singin’ so,"),
+                                  ("NARRATOR", "Ma said.")],
+                                 [(r["type"], r["text"]) for r in analysis["regions"]])
+
+    def test_a_padded_straight_mark_opens_no_level(self):
+        # Review 5 L2: a straight mark with whitespace on both sides is not
+        # where a speech begins, so the walk opens no level at it. One with
+        # whitespace only before it does open a level.
+        for text in ('Ma pointed at the " mark.', 'Ma wrote " \n twice.'):
+            with self.subTest(text=text):
+                self.assertEqual({}, pq._get_open_pairs_after_mark(text, text.index('"'), {}))
+        text = 'Ma said "They'
+        position = text.index('"')
+        self.assertEqual({'"': (position, None)},
+                         pq._get_open_pairs_after_mark(text, position, {}))
 
     def test_known_limits_keep_mains_certification(self):
         for label, source in KNOWN_LIMITS.items():
