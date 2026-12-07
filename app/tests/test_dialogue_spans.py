@@ -6119,6 +6119,10 @@ class QuoteLineBreakRegionTests(unittest.TestCase):
         for source, expected in (
             (speech, [whole]),
             (f'He nodded.\n\n{speech} "Yes."', [whole, "Yes."]),
+            # A CRLF hard wrap in the first paragraph: its repair carries the
+            # speech into the reprise paragraph, which pairs fully on its own.
+            ('"It was late and we were\r\ntired.\r\n\r\n"Are you ready?" she asked.',
+             ['It was late and we were\r\ntired.\r\n\r\n"Are you ready?']),
         ):
             with self.subTest(source=source):
                 self.assertEqual(expected, _spoken_texts(source))
