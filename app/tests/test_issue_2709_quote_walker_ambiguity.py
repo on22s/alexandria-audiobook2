@@ -147,6 +147,12 @@ UNSETTLED = {
     # closer of a span that holds a pair, and that counts.
     "recorded mark at the closer of a straight span": (
         "‘The dogs’ \"run\"'. \"Go\"', he said. 'No' she said’"),
+    # A double-quoted pair that opens inside the span does not bound the
+    # elision reading: the nested quote holds `goin’`, and the real closer
+    # comes after the pair.
+    "elision inside a nested quote": "‘He said “I was goin’ home” an’ left,’ she said.",
+    "elision inside a nested quote, no comma": (
+        "‘He said “I was goin’ home” then left’ she said."),
 }
 
 # Splits the marks settle. Main certifies each, and so does the fix.
@@ -283,6 +289,27 @@ TRADE_OFFS = {
     # the British reading runs on to `whittlin’`.
     "term holding an’ with an s closer, later unlisted elision": (
         "She ordered ‘fish an’ chips’ and said “thanks” while whittlin’."),
+    # A speech left open at the end of one paragraph does not enclose a term
+    # in the next, so the term is in narration. That holds with no mark before
+    # the term in the second paragraph, and with a closed pair there.
+    "speech left open in the paragraph before": (
+        "“We went to the dance.\n\nPap called it ‘courtin’. “Git,” he says, "
+        "so I went on whittlin’."),
+    "speech left open in the paragraph before, closed pair first": (
+        "“We went to the dance.\n\nPap said «no» and called it ‘courtin’. “Git,” he "
+        "says, so I went on whittlin’."),
+    # The term's own closer is missing, so its span runs past the closer of
+    # the speech it opened in. That pair is closed at the span's closer and
+    # no longer bounds the elision reading.
+    "term opened in a speech that closes inside it": (
+        "“They call it ‘courtin,” Ma said, still courtin’. “Fine,” Pa said, still whittlin’."),
+    # Inside the speech the elision reading may still end before the speech's
+    # closer, and a pair it puts inside the term counts. An inch mark `6”` is
+    # no closer of the speech, and neither is a guillemet.
+    "term inside a speech, nested pair after an inch mark": (
+        "“They call it ‘courtin’ by the 6” gate, «so» goin’,” Ma said."),
+    "term inside a speech, nested guillemets": (
+        "“They call it ‘courtin’ an’ «Q» an’ goin’,” Ma said."),
 }
 
 # Known limits: main's certification is kept, and it is wrong. Each is a
@@ -370,6 +397,17 @@ class QuoteWalkerAmbiguityTests(unittest.TestCase):
                 self.assertTrue(analysis["uncertain_single_quoted_speech"])
                 self.assertEqual("quote_forced", decisions["quotes"][1])
                 self.assertTrue(is_marks_split_unvouched(analysis))
+
+    def test_a_chunk_entered_inside_a_straight_quoted_speech_is_certified(self):
+        # The `,"` that closes the carried speech closes nothing in the chunk.
+        # It is not opener-shaped, so it opens no pair, and `goin'` lies inside
+        # the next speech rather than after a pair (review 3, mutant Y15).
+        source = "We stay by the 'courtin' tonight,\" he said, \"goin' home at dawn.\""
+        analysis = analyze_outer_quote_regions(source, initial_depth=1)
+        self.assertFalse(analysis["uncertain_single_quoted_speech"])
+        self.assertEqual([("SPOKEN", "We stay by the 'courtin' tonight,"), ("NARRATOR", "he said,"),
+                          ("SPOKEN", "goin' home at dawn.")],
+                         [(r["type"], r["text"]) for r in analysis["regions"]])
 
     def test_each_listed_elision_reads_as_one(self):
         # Each word in its own chunk: the term closer is an elision, so the

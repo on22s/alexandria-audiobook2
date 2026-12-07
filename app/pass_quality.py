@@ -288,31 +288,32 @@ def _last_non_inch_mark(text, mark, memo):
 
 
 def _get_open_pairs_after_mark(text, mark_at, open_pairs):
-    """-> the other-convention openers in `open_pairs` still open once the mark
-    at `mark_at` is read, as a new frozenset.
+    """-> the positions in `open_pairs` of other-convention openers still open
+    once the mark at `mark_at` is read, as a new frozenset.
 
-    An inch mark changes nothing. A mark closes every open opener it pairs
-    with; a mark that closes nothing opens a pair when it is an opener. A
-    straight mark cannot say which way it faces, so one that closes a speech
-    opened before the walk began (`tonight," he said`) opens a pair only when
-    `dialogue_spans.is_opener_shaped` says so.
+    A pair is tracked by its opener's position, so two walks can tell whether
+    they saw the same quotation. An inch mark changes nothing. A mark closes
+    every open opener it pairs with; a mark that closes nothing opens a pair
+    when it is an opener. A straight mark cannot say which way it faces, so
+    one that closes a speech opened before the walk began (`tonight," he
+    said`) opens a pair only when `dialogue_spans.is_opener_shaped` says so.
     """
     mark = text[mark_at]
     if _is_inch_mark(text, mark_at, mark):
         return open_pairs
     closed = frozenset(opener for opener in open_pairs
-                       if (opener, mark) in _DOUBLE_QUOTE_PAIR_SET)
+                       if (text[opener], mark) in _DOUBLE_QUOTE_PAIR_SET)
     if closed:
         return open_pairs - closed
     if mark in _PAIR_OPENERS and (mark not in _SELF_PAIRED
                                   or _is_straight_opener_shaped(text, mark_at)):
-        return open_pairs | {mark}
+        return open_pairs | {mark_at}
     return open_pairs
 
 
 def _get_pairs_open_at(text, index, memo):
-    """-> the other-convention openers of `index`'s paragraph still open at
-    `index`, as a frozenset.
+    """-> the positions of the other-convention openers of `index`'s paragraph
+    still open at `index`, as a frozenset.
 
     One walk over the paired marks fills the per-scan cache, so each call is a
     lookup. The walk starts afresh at each blank line: a speech that runs on
@@ -341,7 +342,7 @@ def _get_pairs_open_at(text, index, memo):
     return states[last]
 
 
-def _find_orphan_single_closer(text, index, limit, memo):
+def _find_orphan_single_closer(text, index, limit, memo, opener):
     """-> the later `text[index]` mark before `limit` where the elision
     reading of the closer at `index` closes the span instead, or -1.
 
@@ -359,10 +360,12 @@ def _find_orphan_single_closer(text, index, limit, memo):
     Two pairs bound the reading. A mark inside an other-convention pair that
     opened after `index` and closes after the mark is skipped: the span would
     end inside a quotation it opened (`‘the courtin’. “I was goin’ to make
-    tea.”`). And when `index` itself lies inside such a pair, the search ends
-    at that pair's closer: the span cannot run out of the speech that holds
-    its opener (`“They call it ‘courtin’,” Ma said. “Fine,” said the ol’
-    man.`), so the closer at `index` has only one reading.
+    tea.”`). And when a pair that was open at the span's `opener` is still
+    open at `index`, the search ends at that pair's closer: the span cannot
+    run out of the speech that holds it (`“They call it ‘courtin’,” Ma said.
+    “Fine,” said the ol’ man.`), so the closer at `index` has only one
+    reading. A pair that opened inside the span does not bound it (`‘He said
+    “I was goin’ home” an’ left,’`).
     """
     char = text[index]
     position = text.find(char, index + 1, limit)
@@ -375,14 +378,15 @@ def _find_orphan_single_closer(text, index, limit, memo):
         limit = openers[at]
     marks = _paired_quote_mark_positions(text, memo)
     next_mark = bisect_right(marks, index)
-    enclosing = _get_pairs_open_at(text, index, memo)
+    enclosing = (_get_pairs_open_at(text, opener, memo)
+                 & _get_pairs_open_at(text, index, memo))
     if enclosing:
         for at in range(next_mark, len(marks)):
             mark_at = marks[at]
             if mark_at >= limit:
                 break
-            if (any((opener, text[mark_at]) in _DOUBLE_QUOTE_PAIR_SET
-                    for opener in enclosing)
+            if (any((text[pair], text[mark_at]) in _DOUBLE_QUOTE_PAIR_SET
+                    for pair in enclosing)
                     and not _is_inch_mark(text, mark_at, text[mark_at])):
                 limit = mark_at
                 break
@@ -394,9 +398,9 @@ def _find_orphan_single_closer(text, index, limit, memo):
             open_marks = _get_open_pairs_after_mark(text, marks[next_mark], open_marks)
             next_mark += 1
         return any(_last_non_inch_mark(text, closer, memo) > position
-                   for opener in open_marks
+                   for pair in open_marks
                    for paired_opener, closer in _DOUBLE_QUOTE_PAIRS
-                   if paired_opener == opener)
+                   if paired_opener == text[pair])
 
     elided = None
     found = -1
@@ -929,7 +933,7 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True):
                 if not stack:
                     if text[index + 1:cursor].strip():
                         spans.append((index, index + 1, cursor, cursor))
-                    orphan = (_find_orphan_single_closer(text, cursor, limit, memo)
+                    orphan = (_find_orphan_single_closer(text, cursor, limit, memo, index)
                               if text[cursor - 1].isalpha() else -1)
                     if orphan != -1:
                         # A word-final elision (`an’`, `goin’`) also reads as
