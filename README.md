@@ -1242,7 +1242,7 @@ Request bodies are Pydantic models in `app/routers/*.py` — `GenerateScriptRequ
 <!-- api-reference-start -->
 ### Routes
 
-354 API operations across 19 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
+356 API operations across 19 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
 
 #### System, config and status (`app/routers/system.py`)
 
@@ -1384,6 +1384,8 @@ Request bodies are Pydantic models in `app/routers/*.py` — `GenerateScriptRequ
 | `GET` | `/api/voices/{speaker}/state_timeline` | The suggested voice timeline for a character whose settled gender/age |
 | `POST` | `/api/voices/{speaker}/version_timeline` | Apply a character's voice timeline. Every version must exist. |
 | `DELETE` | `/api/voices/{speaker}/version_timeline` | Clear a voice timeline using the required timeline revision from the State snapshot. |
+| `POST` | `/api/voices/{speaker}/delivery_lines` | Assign a clone voice's delivery clip to lines, or clear lines (clip null). |
+| `POST` | `/api/voices/{speaker}/delivery_clips/{clip}` | Register an existing clip file for a clone voice (or one of its versions). |
 | `DELETE` | `/api/voices/{speaker}/style_timeline/{from_index}` | Remove a style change by live index or by its exact saved badge identity. |
 | `POST` | `/api/voices/{speaker}/approval` | Set persona and voice approval independently for a character. |
 | `POST` | `/api/voices/{speaker}/persona-voice-audit` | Allow a user to correct the provenance note for an assignment. |
