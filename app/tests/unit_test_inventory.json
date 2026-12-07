@@ -9252,6 +9252,12 @@
     , "tests.test_issue_2758_refusal_logging.VerifiedSourceRefusalTests.test_each_receipt_field"
     , "tests.test_issue_2758_refusal_logging.VerifiedSourceRefusalTests.test_receipt_schema_and_seal"
   ]
+  , "test_issue_2787_paragraph_tail_lookups": [
+    "tests.test_issue_2787_paragraph_tail_lookups.ParagraphTailLookupTests.test_generated_text_gets_the_old_analysis"
+    , "tests.test_issue_2787_paragraph_tail_lookups.ParagraphTailLookupTests.test_long_paragraphs_get_the_old_analysis"
+    , "tests.test_issue_2787_paragraph_tail_lookups.ParagraphTailLookupTests.test_the_oracle_reaches_every_outcome_and_agrees_on_the_cases"
+    , "tests.test_issue_2787_paragraph_tail_lookups.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"

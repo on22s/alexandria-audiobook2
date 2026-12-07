@@ -1412,6 +1412,34 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         at = bisect_right(quote_positions, index)
         return quote_positions[at] if at < len(quote_positions) else None
 
+    # Two lookups below need the rest of the paragraph after a mark. Splitting
+    # a copy of the whole remaining text at each mark made a long paragraph
+    # quadratic (#2787), so the paragraph's end is searched once and reused
+    # while the walk is inside it, and the closing marks are bisected.
+    paragraph_span = [-1, -1]  # [searched from, paragraph end]
+    close_positions = None
+
+    def paragraph_end_after(start):
+        """-> the offset of the first blank line at or after `start`, or len(text).
+
+        A search from an earlier offset that found its blank line at or after
+        `start` gives the same answer: no blank line starts in between.
+        """
+        if not paragraph_span[0] <= start <= paragraph_span[1]:
+            found = _BLANK_LINE.search(text, start)
+            paragraph_span[:] = [start, len(text) if found is None else found.start()]
+        return paragraph_span[1]
+
+    def closers_after(index, count):
+        """-> up to `count` offsets of `”` after `index` in its paragraph."""
+        nonlocal close_positions
+        if close_positions is None:
+            close_positions = [at for at, mark in enumerate(text) if mark == '”']
+        from bisect import bisect_right
+        end = paragraph_end_after(index + 1)
+        at = bisect_right(close_positions, index)
+        return [pos for pos in close_positions[at:at + count] if pos < end]
+
     # Single-quoted speech that quotes someone in another convention (#2331).
     # Its outer convention is the single quote, so the other marks inside it
     # are nested speech, not the mark that opens this chunk's speech. Only
@@ -1627,8 +1655,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     pending_source_label = None
                     saw_quote = True
                     continue
-                paragraph_tail = _BLANK_LINE.split(text[index + 1:], 1)[0]
-                if paragraph_tail.count('”') >= 2:
+                if len(closers_after(index, 2)) >= 2:
                     depth += 1
                 else:
                     unpaired_opener = True
@@ -1655,11 +1682,9 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 saw_quote = True
                 continue
             if char == '”' and depth == 1 and not german_inner:
-                paragraph_tail = _BLANK_LINE.split(text[index + 1:], 1)[0]
-                next_close = paragraph_tail.find('”')
-                next_open = paragraph_tail.find('“')
-                if (next_close >= 0 and (next_open < 0 or next_close < next_open)
-                        and not _is_inch_mark(text, index + 1 + next_close, '”')):
+                next_close = closers_after(index, 1)
+                if (next_close and text.find('“', index + 1, next_close[0]) < 0
+                        and not _is_inch_mark(text, next_close[0], '”')):
                     # Stylized cries may use one opening mark and decorative
                     # closers between fragments: “Ha!”Haha!”Hahaha!” An inch
                     # mark later in the narration is not one of those closers,
