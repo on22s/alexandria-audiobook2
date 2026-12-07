@@ -43,6 +43,32 @@ class ManualAliasValidationTests(unittest.TestCase):
                         self.assertEqual(before, path.read_bytes())
                         self.assertEqual(original, payload)
 
+    def test_a_respelling_edge_that_ends_on_a_character_refuses_a_second_target(self):
+        # H1 (#2717 round 2): `KILIÇ -> Kılıç` with `kiliç -> Mara` points one
+        # name at two characters and is refused, while the chain through
+        # `Kılıç` is saved. Synthetic names.
+        app = FastAPI()
+        app.include_router(script.router)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'aliases.json'
+            path.write_bytes(b'{"existing":"ROOT"}\n')
+            before = path.read_bytes()
+            with patch.object(script, 'CHARACTER_ALIASES_PATH', str(path)), \
+                 patch.object(script, 'DATA_DIR', tmp), patch.object(core, 'process_state', {}), \
+                 patch.object(core, '_task_claims', {}), patch.object(core, '_gpu_leases', {}), \
+                 TestClient(app) as client:
+                for payload in ({'KILIÇ': 'Kılıç', 'kiliç': 'Mara'},
+                                {'kiliç': 'Mara', 'KILIÇ': 'Kılıç'}):
+                    with self.subTest(payload=ascii(payload)):
+                        response = client.post('/api/character_aliases', json=payload)
+                        self.assertEqual(400, response.status_code, response.text[:200])
+                        self.assertIn('conflicting normalized targets', response.json()['detail'])
+                        self.assertEqual(before, path.read_bytes())
+                chain = {'KILIÇ': 'Kılıç', 'Kılıç': 'Hero'}
+                response = client.post('/api/character_aliases', json=chain)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual(chain, json.loads(path.read_text(encoding='utf-8')))
+
     def test_identity_case_fixes_chains_and_blank_editor_rows_keep_existing_contract(self):
         app = FastAPI()
         app.include_router(script.router)
