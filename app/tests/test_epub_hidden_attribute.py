@@ -3508,6 +3508,12 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         self.assertRegex(str(alignment.get_epub_markup_refusal(
             broken[:cut], 'OEBPS/a.svg', partial=True)),
             r'declares iso8859-1 but its narrated text is UTF-8')
+        # Without a single UTF-8 sequence there is nothing to weigh, even in
+        # a malformed slice that ends in a cut-off lead byte.
+        plain = broken.replace(latin.encode(), b'plain')
+        cut = plain.index(b'Plain') + 3
+        self.assertIsNone(alignment.get_epub_markup_refusal(
+            plain[:cut] + b'\xc3', 'OEBPS/a.svg', partial=True))
 
     def test_the_svg_probe_decides_its_first_slice(self):
         # #2707 review 4 N3, kept by design: the streaming SVG probe decides
@@ -3650,6 +3656,28 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             doc.decode(name)  # the declared codec reads it without an error
             with self.subTest(label=label, text=text):
                 self._assert_every_reader_refuses(doc, name)
+
+    def test_each_narrated_sequence_counts_in_one_text_node(self):
+        # Read-aloud alone narrates a <title> outside the head, and Expat
+        # hands its eight sequences over in one piece of character data: all
+        # eight count, so the GBK page is refused. A bounded slice whose
+        # narrated text holds four is decided by that count too.
+        doc = (f'<?xml version="1.0" encoding="GBK"?>'
+               f'<html xmlns="{XHTML_NS}"><head><title>T</title></head>'
+               f'<body><title>章开始他走进房间</title><p>plain.</p></body></html>').encode()
+        self._assert_every_reader_refuses(doc, 'gbk')
+        # Extraction's text/html reader narrates a textarea's content as
+        # text, comment included, and a body inside the head. Six sequences
+        # in one text node and four in another are ten.
+        self._assert_every_reader_refuses((
+            f'<?xml version="1.0" encoding="GBK"?><html xmlns="{XHTML_NS}"><head>'
+            '<title>T</title><body><p>章开始他Café olé</p></body></head><body>'
+            '<textarea><!-- 章开始他 --></textarea></body></html>').encode(), 'gbk')
+        svg = (b'<?xml version="1.0" encoding="GBK"?>'
+               b'<svg xmlns="http://www.w3.org/2000/svg"><text>'
+               + '章开始他'.encode() + b'</text><text>more')
+        self.assertIsNone(alignment.get_epub_markup_refusal(
+            svg, 'OEBPS/a.svg', partial=True))
 
     def test_utf8_in_a_body_title_before_malformed_markup_is_refused(self):
         # #2707 review 4 N4: read-aloud narrates a <title> outside the head,

@@ -6481,6 +6481,7 @@
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_decode_damage_outside_narrated_text_reads_as_before"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_decode_damage_that_reaches_narrated_text_is_refused"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_decode_damage_the_decision_does_not_place_is_refused"
+    , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_each_narrated_sequence_counts_in_one_text_node"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_each_reader_step_of_the_decision_stands_without_load_epub"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_every_reader_narrates_a_declared_codec_alike"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_japanese_chapters_are_read_as_browsers_label_them"
