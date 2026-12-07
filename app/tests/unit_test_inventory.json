@@ -9082,6 +9082,17 @@
     , "tests.test_issue_2407_pasted_recovery_quotes.AnalysisFreeQuoteGateTests.test_truthful_row_passes_both_gate_paths"
     , "tests.test_issue_2407_pasted_recovery_quotes.PastedRecoveryQuoteGateTests.test_refusal_keeps_the_checkpoint_then_accepts_the_truthful_paste"
   ]
+  , "test_issue_2700_skip_unvouched_split": [
+    "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_a_chunk_entered_inside_a_quotation_keeps_the_carried_depth"
+    , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_a_chunk_without_dialogue_keeps_its_gate_refusal"
+    , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_a_forced_split_the_marks_settle_is_not_refused"
+    , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_a_quote_control_turned_off_does_not_license_the_split"
+    , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_after_the_refusal_a_truthful_paste_is_still_accepted"
+    , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_correct_skips_are_saved_exactly_as_before"
+    , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_skip_refuses_an_unvouched_split_and_keeps_the_checkpoint"
+    , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_skip_saves_what_quotes_mode_certifies"
+    , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_the_refusal_follows_the_quote_decision"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
