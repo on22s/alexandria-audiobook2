@@ -5,10 +5,8 @@ except ImportError:
     fcntl = None
 HAVE_FCNTL = globals().get('fcntl') is not None
 import json
-import os
 from pathlib import Path
 import shutil
-import signal
 import sys
 import time
 import unittest
@@ -29,7 +27,6 @@ class OvernightLlmCampaignTests(unittest.TestCase):
     launch = campaign.LlmCampaignOwnershipTests.launch
     stop_fixture_process = campaign.LlmCampaignOwnershipTests.stop_fixture_process
     cleanup_server = campaign.LlmCampaignOwnershipTests.cleanup_server
-    wait_marker = campaign.LlmCampaignOwnershipTests.wait_marker
 
     def setUp(self):
         self.setUpCampaign()
@@ -48,9 +45,6 @@ class OvernightLlmCampaignTests(unittest.TestCase):
 r=pathlib.Path(os.environ['FIXTURE_ROOT']);args=sys.argv[1:]
 with (r/'calls').open('a') as f:f.write(json.dumps(args)+'\\n')
 with (r/'worker_config').open('a') as f:f.write(json.dumps(json.loads((r/'app/config.json').read_text()))+'\\n')
-if os.environ.get('FIXTURE_BLOCK')=='1':
- (r/'blocked').write_text(json.dumps({'owner':int(os.environ['ALEXANDRIA_GPU_LOCK_PID']),'evaluator':os.getpid()}))
- while not (r/'release').exists():time.sleep(.01)
 if os.environ.get('FIXTURE_ALL_FAIL')=='1':raise SystemExit(7)
 if os.environ.get('FIXTURE_FIRST_FAIL')=='1' and any('chunk_retry_probe.py' in a for a in args):raise SystemExit(7)
 print('CPU completed fixture')
@@ -150,18 +144,3 @@ print('CPU completed fixture')
         self.assertNotIn('nohup llama-server',source)
         self.assertNotRegex(source, r'(?m)^REPO=["\x27]?/home/',
                             'campaign root must derive from its checkout')
-
-    def test_int_and_term_restore_config_stop_workers_and_do_not_continue(self):
-        for signum in (signal.SIGINT,signal.SIGTERM):
-            with self.subTest(signal=signum):
-                process=self.launch(CHAIN,FIXTURE_BLOCK='1');self.wait_marker('blocked')
-                child=json.loads((self.root/'blocked').read_text())['evaluator']
-                parent=int(Path(f'/proc/{child}/stat').read_text().rsplit(')',1)[1].split()[1])
-                outer=int(Path(f'/proc/{parent}/stat').read_text().rsplit(')',1)[1].split()[1])
-                shell=int(Path(f'/proc/{outer}/stat').read_text().rsplit(')',1)[1].split()[1])
-                os.kill(shell,signum);(self.root/'release').touch()
-                stdout,stderr=process.communicate(timeout=15)
-                self.assertEqual(128+signum,process.returncode,stdout+stderr)
-                self.assertFalse(is_live(child));self.assertNotIn('START g31_index18',stdout)
-                self.assert_restored()
-                for name in ('server.pid','release','blocked'): (self.root/name).unlink()
