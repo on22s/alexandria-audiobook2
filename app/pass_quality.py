@@ -33,6 +33,7 @@ _VALID_SEGMENT_TYPES = {"NARRATOR", "SPOKEN"}
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
+                            LINE_BREAK as _LINE_BREAK,
                             PAIRED as _PAIRED, QUOTE_MARKS as _DS_QUOTE_MARKS,
                             classify_german_high_marks as _classify_german_high_marks,
                             dash_line_unverified_prefixes as _dash_prefixes,
@@ -5933,12 +5934,9 @@ _TAG_NEXT_QUOTE_OPENERS = frozenset(QUOTE_MARKS) | {"‘"}
 # ONE reading of a line break for every guard that folds hard wraps: a single
 # break is CRLF, a lone CR or LF, and CRLF is one break, not CR + LF. A
 # paragraph break is two line breaks with only horizontal whitespace between.
-# dialogue_spans.BLANK_LINE cannot express this: its alternation backtracks a
-# CRLF into CR + LF, so it reads a bare hard wrap as a paragraph break. Its
-# other callers (paragraph detection for quote spans) keep that reading, so the
-# continuation guards use this shared definition instead (#2391 r7 BLOCKER 1,
-# NIT 2). `\r(?!\n)` blocks the backtrack that would split CRLF.
-_LINE_BREAK = r"(?:\r\n|\r(?!\n)|\n)"
+# `_LINE_BREAK` is dialogue_spans.LINE_BREAK, the reading BLANK_LINE is built
+# from, so quote pairing and these continuation guards read a hard wrap the
+# same way (#2391 r7 BLOCKER 1, NIT 2; #2507).
 _PARAGRAPH_BREAK = re.compile(rf"{_LINE_BREAK}[ \t]*{_LINE_BREAK}")
 # Gutenberg texts are hard-wrapped, so the tag's comma and the next quotation
 # can be separated by one line break or by one blank line (#2388 gate 3).
