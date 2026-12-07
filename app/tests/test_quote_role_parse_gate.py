@@ -1646,12 +1646,12 @@ class ParseGatePolicyTests(unittest.TestCase):
             recomputed = script.resolve_authoritative_run_spec(
                 prepared, str(source), receipt["options"], captured, receipt["run_id"],
                 legacy_runtime=True, saved_receipt=receipt)
-        return run_spec_receipt.verify_receipt(
+        return run_spec_receipt.get_receipt_mismatch(
             receipt, book_token=receipt["book_token"], source_path=str(source),
             source_sha256=receipt["source_sha256"],
             prepared_sha256=hashlib.sha256(prepared.encode("utf-8")).hexdigest(),
             options=receipt["options"], fingerprint=recomputed["fingerprint"],
-            chunk_count=recomputed["chunk_count"], spec=recomputed["spec"])
+            chunk_count=recomputed["chunk_count"], spec=recomputed["spec"]) is None
 
     def test_pre_2733_legacy_runtime_quotes_receipt_verifies_and_resumes(self):
         # Review 1 L1: a native receipt upgraded to legacy_runtime also holds

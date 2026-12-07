@@ -8,6 +8,7 @@ import json
 import math
 import re
 import unicodedata
+from collections import Counter
 from typing import NamedTuple
 
 from english_noun_heads import (DEPICTION_OBJECT_NOUNS as _DEPICTION_OBJECT_NOUNS,
@@ -2749,6 +2750,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
                                             prefix)), 1)
             findings.append({
                 "code": "quote_region_misclassified", "entry_number": entry_number,
+                "rule": "unverified_dash_speech",
                 "message": "The opening speech of an unverified dash line must be SPOKEN; the rest of the line is unchecked."})
     if not quote_analysis:
         if unverified_prefixes is not None:
@@ -2765,18 +2767,18 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         source_analysis = quote_analysis
     enforce_both = quoted_must_be_spoken and unquoted_must_be_narrator
     if enforce_both and source_analysis.get("unresolved_single_boundary"):
-        return [{"code": "mixed_quote_region", "entry_number": 1,
+        return [{"code": "mixed_quote_region", "entry_number": 1, "rule": "unresolved_single_boundary",
                  "message": "The source does not establish where the single-quoted speech ends."}], "ran"
     if source_analysis.get("exact_displayed_object"):
         if _matches_displayed_object_entries(source_text, entries):
             return [], "ran"
         if enforce_both:
-            return [{"code": "quote_region_misclassified", "entry_number": 1,
+            return [{"code": "quote_region_misclassified", "entry_number": 1, "rule": "displayed_object",
                      "message": "Keep the displayed quotation in the attribution following the speech."}], "ran"
     if source_analysis.get("exact_sibling_regions") and enforce_both:
         if _matches_region_partition(source_analysis["regions"], entries):
             return [], "ran"
-        return [{"code": "quote_region_misclassified", "entry_number": 1,
+        return [{"code": "quote_region_misclassified", "entry_number": 1, "rule": "sibling_regions",
                  "message": "Preserve the text and roles of the separate quoted speeches."}], "ran"
     if adopted_spans is None:
         # The spans the analyzer actually adopted (Rule 15): a span it could
@@ -2804,6 +2806,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
             continue
         if number in nested_pair_only:
             findings.append({"code": "quote_region_misclassified", "entry_number": number,
+                             "rule": "nested_pair_only",
                              "message": "SPOKEN text is only the phrase quoted inside single-quoted speech; the surrounding words are the speech."})
             continue
         expected = inside if entry.get("type") == "SPOKEN" else outside
@@ -3626,8 +3629,10 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
     {NARRATOR, SPOKEN}) rather than speaker/instruct."""
     findings = []
     if not isinstance(entries, list) or not entries:
-        return _report(0, 0, 0.0, 0.0, 0.0,
-                       [{"code": "missing_entries", "message": "Response contains no entries."}])
+        report = _report(0, 0, 0.0, 0.0, 0.0,
+                         [{"code": "missing_entries", "message": "Response contains no entries."}])
+        report["rejection_evidence"] = get_segment_rejection_evidence(source_text, [], report["findings"])
+        return report
     output_parts = []
     for number, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
@@ -3710,6 +3715,11 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
     report = _report(sc, oc, recall, trigram, ratio, findings,
                      quote_gate=quote_gate)
     report["missing_source_spans"] = missing_runs
+    if findings:
+        report["rejection_evidence"] = get_segment_rejection_evidence(
+            source_text, entries, findings, auto_quote_spans=spans,
+            auto_quote_continuations=analysis.get("auto_quote_continuations", ()) if spans else (),
+            quote_analysis=quote_analysis, missing_source_spans=missing_runs)
     return report
 
 
@@ -3729,6 +3739,225 @@ def _report(source_count, output_count, recall, trigram, ratio, findings,
         },
         "findings": findings,
     }
+
+
+# Step 1 rejection evidence (#2758). The log names the rule, the row and the
+# source text behind each rejection. Nothing here is read by a gate or sent to
+# the model: it only describes a decision validate_segment_quality already made.
+SEGMENT_EVIDENCE_SPAN_CHARS = 80
+# Per-row quote findings enforce the control that applies to the row's type
+# (see enforce_entry in _quote_region_findings).
+_ROW_QUOTE_CODES = frozenset({"quote_region_misclassified", "mixed_quote_region",
+                              "crosses_quote_boundary"})
+# Whole-chunk quote checks that report entry 1 whatever row broke them.
+_CHUNK_QUOTE_RULES = frozenset({"unresolved_single_boundary", "displayed_object",
+                                "sibling_regions"})
+_COVERAGE_CODES = frozenset({"low_source_token_recall", "low_ordered_trigram_recall",
+                             "output_source_ratio", "missing_source_run"})
+
+
+def get_segment_rejection_evidence(source_text, entries, findings, *, auto_quote_spans=None,
+                                   auto_quote_continuations=(), quote_analysis=None,
+                                   missing_source_spans=None):
+    """-> one evidence record per finding, in finding order."""
+    return [get_segment_finding_evidence(
+        source_text, entries, finding, auto_quote_spans=auto_quote_spans,
+        auto_quote_continuations=auto_quote_continuations,
+        quote_analysis=quote_analysis, missing_source_spans=missing_source_spans)
+        for finding in findings]
+
+
+def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_spans=None,
+                                 auto_quote_continuations=(), quote_analysis=None,
+                                 missing_source_spans=None):
+    """-> {rule, check, entry_number, entry_type, span, offset} for one finding.
+
+    `rule` is the quote control a row broke (quoted_must_be_spoken,
+    unquoted_must_be_narrator), else the check's own name. `span` is at most
+    SEGMENT_EVIDENCE_SPAN_CHARS characters and `offset` is its character offset
+    in the chunk; either is None when the finding has no place in the source.
+    """
+    source_text = source_text if isinstance(source_text, str) else ""
+    entries = entries if isinstance(entries, list) else []
+    code = finding.get("code")
+    rule = finding.get("rule")
+    number = finding.get("entry_number")
+    span = offset = None
+    if code == "quote_region_misclassified" and auto_quote_spans and rule is None:
+        # The Auto gate compares every row at once and reports entry 1.
+        rule = "auto_quote_roles"
+        number, offset = _get_first_role_divergence(
+            entries, _get_auto_span_words(source_text, auto_quote_spans, auto_quote_continuations),
+            len(source_text))
+    elif rule in _CHUNK_QUOTE_RULES:
+        regions = (quote_analysis or analyze_outer_quote_regions(source_text)).get("regions") or []
+        number, offset = _get_first_role_divergence(
+            entries, _get_region_words(source_text, regions), len(source_text))
+    elif code == "output_source_ratio" and _is_above(finding.get("value"), finding.get("maximum")):
+        # Extra text, not missing text: name the row that adds the most unsourced words.
+        number = _get_unsourced_entry_number(source_text, entries)
+    elif code in _COVERAGE_CODES:
+        number = None
+        offset = _get_missing_run_offset(source_text, missing_source_spans)
+    elif code == "unresolved_source_cut":
+        offset = max(0, len(source_text) - SEGMENT_EVIDENCE_SPAN_CHARS)
+    elif code == "source_unsupported_duplicate":
+        number = (finding.get("entry_numbers") or [None])[-1]
+    elif code in ("unsupported_cyrillic", "unsupported_unicode_character"):
+        characters = [item["character"] if isinstance(item, dict) else item
+                      for item in finding.get("characters") or []]
+        number = next((index for index, entry in enumerate(entries, 1)
+                       if isinstance(entry, dict)
+                       and any(char in str(entry.get("text") or "") for char in characters)), None)
+        span = "".join(characters)[:SEGMENT_EVIDENCE_SPAN_CHARS] or None
+    elif code == "literal_source_word_mismatch":
+        expected = (finding.get("details") or {}).get("expected")
+        span = expected[:SEGMENT_EVIDENCE_SPAN_CHARS] if isinstance(expected, str) else None
+    entry = (entries[number - 1] if type(number) is int and 0 < number <= len(entries)
+             else None)
+    entry_type = entry.get("type") if isinstance(entry, dict) else None
+    if rule is None:
+        rule = (("quoted_must_be_spoken" if entry_type == "NARRATOR"
+                 else "unquoted_must_be_narrator")
+                if code in _ROW_QUOTE_CODES and entry is not None else code)
+    entry_text = str(entry.get("text") or "") if isinstance(entry, dict) else None
+    if span is None and offset is not None and offset < len(source_text):
+        span = source_text[offset:offset + SEGMENT_EVIDENCE_SPAN_CHARS]
+    elif span is None and entry_text is not None and offset is not None:
+        span = entry_text[:SEGMENT_EVIDENCE_SPAN_CHARS]
+    elif span is None and entry_text is not None:
+        span = entry_text[:SEGMENT_EVIDENCE_SPAN_CHARS]
+        offset = _find_row_offset(source_text, entry_text)
+    return {"rule": rule, "check": code,
+            "entry_number": number if entry is not None else None,
+            "entry_type": entry_type if isinstance(entry_type, str) else None,
+            "span": span, "offset": offset}
+
+
+def _find_row_offset(source_text, text):
+    """First offset of a row's text in the chunk, with or without its quote marks.
+
+    A row that is not verbatim in the chunk is placed at its first source
+    word: the longest run of its opening words (two to six) found in order.
+    One word alone is not evidence: a row the source does not hold can open
+    with a word the chunk happens to contain.
+    """
+    for candidate in (text.strip(), text.strip().strip("".join(_QUOTE_CHARS)).strip()):
+        if candidate:
+            offset = source_text.find(candidate)
+            if offset != -1:
+                return offset
+    words = _ROW_WORDS.findall(text)[:6]
+    for count in range(len(words), 1, -1):
+        match = re.search(r"(?<!\w)" + r"\W+".join(map(re.escape, words[:count])), source_text)
+        if match:
+            return match.start()
+    return None
+
+
+_ROW_WORDS = re.compile(r"\w+(?:['’-]\w+)*")
+
+
+def _is_above(value, maximum):
+    return (isinstance(value, (int, float)) and isinstance(maximum, (int, float))
+            and value > maximum)
+
+
+def _get_unsourced_entry_number(source_text, entries):
+    """-> the number of the row with the most words the source cannot supply, or None.
+
+    Source words are used up in row order, so a repeated row counts as unsourced.
+    """
+    available = Counter(tokens(source_text))
+    best, best_count = None, 0
+    for number, entry in enumerate(entries, 1):
+        extra = 0
+        for token in tokens(str(entry.get("text") or "") if isinstance(entry, dict) else ""):
+            if available[token] > 0:
+                available[token] -= 1
+            else:
+                extra += 1
+        if extra > best_count:
+            best, best_count = number, extra
+    return best
+
+
+def _get_auto_span_words(source_text, spans, continuations=()):
+    """Source words with the role the Auto gate requires:
+    (word, role, offset, optional, opens_speech).
+
+    A span's own delimiters are optional because a SPOKEN row drops them and a
+    NARRATOR mention keeps them. So are the marks that reopen a continued speech
+    (`auto_quote_continuations`), which the gate also skips. A None role accepts
+    either type. A spoken span must open a new row, so its first word carries
+    opens_speech.
+    """
+    words, position = [], 0
+    for start, end, role in spans:
+        words.extend((match.group(), "NARRATOR", match.start(), False, False)
+                     for match in _AUTO_WORDS.finditer(source_text, position, start))
+        inner = [match for match in _AUTO_WORDS.finditer(source_text, start, end + 1)]
+        first = next((match.start() for match in inner if match.start() not in (start, end)), None)
+        words.extend((match.group(), role, match.start(),
+                      match.start() in (start, end) or match.start() in continuations,
+                      match.start() == first) for match in inner)
+        position = end + 1
+    words.extend((match.group(), "NARRATOR", match.start(), False, False)
+                 for match in _AUTO_WORDS.finditer(source_text, position))
+    return words
+
+
+def _get_region_words(source_text, regions):
+    """Source words with the role of the analysis region holding them.
+
+    Text between regions (the quote marks) is optional. Words after a region
+    that cannot be located in order are left out.
+    """
+    words, position = [], 0
+    for region in regions:
+        text = str(region.get("text") or "") if isinstance(region, dict) else ""
+        start = source_text.find(text, position) if text else -1
+        if start == -1:
+            break
+        words.extend((match.group(), None, match.start(), True, False)
+                     for match in _AUTO_WORDS.finditer(source_text, position, start))
+        words.extend((match.group(), region.get("type"), match.start(), False, False)
+                     for match in _AUTO_WORDS.finditer(source_text, start, start + len(text)))
+        position = start + len(text)
+    return words
+
+
+def _get_first_role_divergence(entries, expected, source_length):
+    """-> (entry_number, offset) where the rows first leave the expected words or roles.
+
+    (None, None) when the words and roles agree throughout: the gate then
+    refused something this walk does not model, such as row spacing.
+    """
+    output = [(match.group(), entry.get("type"), number)
+              for number, entry in enumerate(entries, 1) if isinstance(entry, dict)
+              for match in _AUTO_WORDS.finditer(str(entry.get("text") or ""))]
+    cursor = 0
+    for word, role, offset, optional, opens_speech in expected:
+        if (opens_speech and 0 < cursor < len(output) and output[cursor][1] == "SPOKEN"
+                and output[cursor][2] == output[cursor - 1][2]):
+            return output[cursor][2], offset
+        if (cursor < len(output) and output[cursor][0] == word
+                and (role is None or output[cursor][1] == role)):
+            cursor += 1
+        elif not optional:
+            return (output[cursor][2] if cursor < len(output) else len(entries) or None), offset
+    if cursor < len(output):
+        return output[cursor][2], source_length
+    return None, None
+
+
+def _get_missing_run_offset(source_text, missing_source_spans):
+    """Offset of the largest missing run's first words, matched case-insensitively."""
+    preview = ((missing_source_spans or [{}])[0].get("preview") or "").split()[:6]
+    if not preview:
+        return None
+    match = re.search(r"\W*".join(map(re.escape, preview)), source_text, re.IGNORECASE)
+    return match.start() if match else None
 
 
 def get_alignment_counts(frozen_entries, response_entries):
