@@ -51,6 +51,13 @@ UNVOUCHED_SOURCES = {
     # #2709 review: an elision before the nested quote, and the no-comma form.
     "2709 elision before the nested quote": "‘He was shoutin’ “Fire!” all night,’ she said.",
     "2709 elision, no comma": "‘He said “run” an’ went ’ome’ she said.",
+    # #2709 review 2: one, two and three elisions before the nested quote,
+    # with and without a comma before the real closer.
+    "2709 one elision, no comma": "‘I was goin’ “home” then’ she said.",
+    "2709 two elisions": "‘I was goin’ an’ “home” he said,’ she said.",
+    "2709 two elisions, no comma": "‘I was goin’ an’ “home” he said’ she said.",
+    "2709 three elisions": "‘We was comin’ an’ singin’ “Jerusalem”,’ she said.",
+    "2709 three elisions, no comma": "‘We was comin’ an’ singin’ “Jerusalem” all night’ she said.",
     # #2708: the same doubt with a double-quoted speech outside the span.
     "2708": HEAD + " “Run!” Mara yelled.",
 }
@@ -135,6 +142,21 @@ CORRECT_SKIPS = {
         "‘He said “run” and Tom’ she said, and the boys’ bikes were gone.",
         [("SPOKEN", "He said run and Tom"),
          ("NARRATOR", "she said, and the boys’ bikes were gone.")]),
+    # #2709 review 2: a double-quoted book keeps its analysis. `cabin’` closes
+    # its term, and the elision reading of `courtin’` cannot end inside the
+    # double-quoted speech that holds the later `goin’`.
+    "dq+term in -in, later elision": (
+        "He had always called the shed ‘the cabin’. “Come in,” he said. "
+        "“I was just goin’ to make tea.”",
+        [("NARRATOR", "He had always called the shed ‘the cabin’."), ("SPOKEN", "Come in,"),
+         ("NARRATOR", "he said."), ("SPOKEN", "I was just goin’ to make tea.")]),
+    "dq+elided term, later elision": (
+        "Ma called it ‘courtin’. “Come in,” he said. “I was just goin’ to make tea.”",
+        [("NARRATOR", "Ma called it ‘courtin’."), ("SPOKEN", "Come in,"),
+         ("NARRATOR", "he said."), ("SPOKEN", "I was just goin’ to make tea.")]),
+    "nest+speech ending in -in": (
+        "‘They said “stay” in the cabin’, Tom said, an’ left.",
+        [("SPOKEN", "They said stay in the cabin"), ("NARRATOR", ", Tom said, an’ left.")]),
     "nest x2": (
         "‘He said “run” and left,’ she said. ‘She said “stop” too,’ he said.",
         [("SPOKEN", "He said run and left,"),

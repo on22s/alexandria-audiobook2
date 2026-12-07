@@ -34,6 +34,7 @@ _VALID_SEGMENT_TYPES = {"NARRATOR", "SPOKEN"}
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             LINE_BREAK as _LINE_BREAK,
+                            _is_opener_shaped as _is_straight_opener_shaped,
                             PAIRED as _PAIRED, QUOTE_MARKS as _DS_QUOTE_MARKS,
                             classify_german_high_marks as _classify_german_high_marks,
                             dash_line_unverified_prefixes as _dash_prefixes,
@@ -67,14 +68,38 @@ _SINGLE_QUOTE_OPEN_CLOSE = {"\u2018": "\u2019", "'": "'"}
 _STRAIGHT_SINGLE_ELISION = re.compile(
     r"(?:\d|tis|twas|twere|twill|em|cause|cos|round|bout|til|till|n)(?![A-Za-z])",
     re.IGNORECASE)
-# A word whose final apostrophe is a dialect elision, not a closer: `an’` (and)
-# and the dropped g of `goin’`, `shoutin’`. Lower-case `-in` only, so a name
-# such as `Robin’` keeps its closer reading (#2709).
-_ELIDED_WORD_END = re.compile(r"(?<![^\W\d_])(?:[Aa]n|[a-z]{2,}in)$")
+# Words whose final apostrophe is a dialect elision as well as a closer: `an’`
+# (and), `o’` (of), `ol’`, `wi’`, `th’`, and the dropped g of common verbs
+# (`goin’`, `nothin’`). It is a closed list because no word shape separates a
+# dropped g from an ordinary word in `-in`: `cabin’`, `train’`, `again’` and
+# `Robin’` close their quotations (#2709 review 2). None of these words is an
+# English word in its own right.
+_ELIDED_WORDS = frozenset("""
+    an o ol wi th
+    anythin askin beggin bein bleedin blessin breathin bringin burnin buyin
+    callin carryin changin chasin climbin closin comin cookin courtin crawlin
+    creepin cryin cursin cuttin dancin darlin doin dressin drinkin drivin dyin
+    eatin evenin everythin fallin feelin fetchin fightin fishin fixin floatin
+    flyin followin gamblin gatherin gettin goin grinnin growin hammerin hangin
+    havin hearin helpin hidin hittin holdin hopin howlin huntin hurtin jumpin
+    keepin kickin killin kissin knockin knowin laughin learnin leavin lettin
+    listenin livin lookin losin lovin lyin makin meetin missin mornin movin
+    mutterin nothin openin passin payin pickin playin puddin pullin pushin
+    puttin ramblin readin ridin ringin risin rollin rovin runnin rushin sailin
+    savin sayin screamin seein sellin sendin settin shakin shinin shootin
+    shoutin showin shuttin singin sinkin sittin sleepin slippin smilin somethin
+    speakin spendin standin startin stayin stealin stickin stoppin sufferin
+    swimmin takin talkin teachin tellin thinkin throwin touchin travelin tryin
+    turnin usin visitin waitin wakin walkin wantin watchin wearin whisperin
+    whistlin winnin wishin wonderin workin writin yellin
+""".split())
+_FINAL_WORD = re.compile(r"(?<![^\W\d_])[^\W\d_]+$")
 # The other-convention pairs a single-quoted speech can quote someone with.
 # Derived from dialogue_spans' single PAIRED table (Rule 15) so guillemets and
 # corner brackets cannot drift out of this set.
 _DOUBLE_QUOTE_PAIRS = tuple(_PAIRED)
+_DOUBLE_QUOTE_PAIR_SET = frozenset(_DOUBLE_QUOTE_PAIRS)
+_PAIR_OPENERS = frozenset(opener for opener, _closer in _DOUBLE_QUOTE_PAIRS)
 
 
 def _contains_paired_quote(text, start=0, end=None):
@@ -214,42 +239,112 @@ def _walk_single_quote_closer(text, index, limit, opener, ambiguous, memo):
     return True
 
 
+def _is_elided_word_before(text, index):
+    """Does the word that ends at `index` read as a dialect elision (`goin’`)?
+
+    Only `_ELIDED_WORDS` do, in lower case or with a capital first letter
+    (`Goin’ home`); a name or an ordinary word in `-in` does not.
+    """
+    match = _FINAL_WORD.search(text, max(0, index - 32), index)
+    if match is None:
+        return False
+    word = match.group()
+    return (word.islower() or word.istitle()) and word.lower() in _ELIDED_WORDS
+
+
+def _paired_quote_mark_positions(text, memo):
+    """-> the positions of other-convention quote marks, cached per scan."""
+    cached = memo.get("paired_marks")
+    if cached is None:
+        cached = [index for index, char in enumerate(text)
+                  if char in _PAIRED_QUOTE_CHARS]
+        memo["paired_marks"] = cached
+    return cached
+
+
+def _last_non_inch_mark(text, mark, memo):
+    """-> the last position of `mark` in `text` that is no inch mark, or -1;
+    cached per scan."""
+    key = ("last_mark", mark)
+    cached = memo.get(key)
+    if cached is None:
+        cached = text.rfind(mark)
+        while cached != -1 and _is_inch_mark(text, cached, mark):
+            cached = text.rfind(mark, 0, cached)
+        memo[key] = cached
+    return cached
+
+
 def _find_orphan_single_closer(text, index, limit, memo):
-    """-> a later `text[index]` mark before `limit` that closes with no opener,
-    or -1.
+    """-> the later `text[index]` mark before `limit` where the elision
+    reading of the closer at `index` closes the span instead, or -1.
 
     The mark must not start a word, and must follow punctuation or a paired
     closer (`’ome,’`). After a dialect elision (`an’`, `goin’`) it may also
     follow a letter (`’ome’ she said`), except an `s`, whose mark reads as a
-    plural possessive (`the boys’ bikes`). A real single-quote opener before it
-    ends the search, because the later mark may then close that opener's
-    quotation.
+    plural possessive (`the boys’ bikes`). A mark that is itself an elision
+    (`goin’ an’ “home”,’`) may be the closer too, so the search records it and
+    goes on: the result is the last mark of the chain, which gives the longest
+    span. A real single-quote opener before it ends the search, because the
+    later mark may then close that opener's quotation. A mark inside an
+    other-convention pair that opened after `index` and closes after the mark
+    is skipped: the span would end inside a quotation it opened (`‘the
+    courtin’. “I was goin’ to make tea.”`), so that reading does not fit.
     """
     char = text[index]
     position = text.find(char, index + 1, limit)
     if position == -1:
         return -1
-    from bisect import bisect_left
+    from bisect import bisect_left, bisect_right
     openers = _single_quote_opener_positions(text, memo)
     at = bisect_left(openers, index + 1)
     if at < len(openers) and openers[at] < limit:
         limit = openers[at]
+    marks = _paired_quote_mark_positions(text, memo)
+    next_mark = bisect_right(marks, index)
+    open_marks = set()  # the openers after `index` still unclosed
+
+    def is_inside_later_pair(position):
+        nonlocal next_mark
+        while next_mark < len(marks) and marks[next_mark] < position:
+            mark_at = marks[next_mark]
+            mark = text[mark_at]
+            next_mark += 1
+            if _is_inch_mark(text, mark_at, mark):
+                continue
+            closed = [opener for opener in open_marks
+                      if (opener, mark) in _DOUBLE_QUOTE_PAIR_SET]
+            open_marks.difference_update(closed)
+            # A straight mark cannot say which way it faces, so one that
+            # closes a speech opened before `index` (`tonight," he said`)
+            # must not read as opening a new pair.
+            if (not closed and mark in _PAIR_OPENERS
+                    and (mark not in _SELF_PAIRED
+                         or _is_straight_opener_shaped(text, mark_at))):
+                open_marks.add(mark)
+        return any(_last_non_inch_mark(text, closer, memo) > position
+                   for opener in open_marks
+                   for paired_opener, closer in _DOUBLE_QUOTE_PAIRS
+                   if paired_opener == opener)
+
     elided = None
+    found = -1
     while position != -1 and position < limit:
         following = text[position + 1] if position + 1 < len(text) else ""
         previous = text[position - 1]
-        if not following.isalnum():
+        if not following.isalnum() and not is_inside_later_pair(position):
             if (previous in _SENTENCE_END or previous in ",;:—–-"
                     or previous in _PAIRED_CLOSERS):
                 return position
             if previous.isalpha() and previous.lower() != "s":
                 if elided is None:
-                    elided = bool(_ELIDED_WORD_END.search(
-                        text, max(0, index - 32), index))
+                    elided = _is_elided_word_before(text, index)
                 if elided:
-                    return position
+                    if not _is_elided_word_before(text, position):
+                        return position
+                    found = position
         position = text.find(char, position + 1, limit)
-    return -1
+    return found
 
 
 def _find_single_quote_closer(text, start, limit, closer, ambiguous=None,

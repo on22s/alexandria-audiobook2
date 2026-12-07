@@ -26,6 +26,17 @@ The review of the first fix found three more gaps, pinned here too:
   was not seen, so the no-comma form was still certified.
 - The per-scan cache replayed only the first recorded mark, though the
   analysis reads where the marks lie.
+
+The review of the second fix found two more:
+
+- The elision test matched every lower-case word in `-in`, so `cabin’`,
+  `train’` and `again’` read as elisions. A correct double-quoted chunk with a
+  single-quoted term and a later `goin’` abstained, and Skip refused it. The
+  elisions are now a closed list, and the elision reading may not close inside
+  a double-quoted pair it opened.
+- With two elisions before the nested quote (`goin’ an’ “home”,’`), the second
+  elision was taken as the orphan closer and the real `,’` was never reached.
+  An elision found by the search is now a candidate, and the search goes on.
 """
 import contextlib
 import io
@@ -77,6 +88,28 @@ UNSETTLED = {
     "elision, goin’, no comma": "‘He said “run” so I was goin’ home’ she said.",
     "elision, no comma, later double-quoted speech": (
         "‘He said “run” an’ went ’ome’ she said. “Go!” Tom yelled."),
+    # Review 2 M1: every elision before the nested quote is an elision, with
+    # or without a comma before the real closer.
+    "elision before the nested quote, no comma": "‘I was goin’ “home” then’ she said.",
+    "two elisions before the nested quote": "‘I was goin’ an’ “home” he said,’ she said.",
+    "two elisions before the nested quote, no comma": (
+        "‘I was goin’ an’ “home” he said’ she said."),
+    "two elisions before the nested quote, straight quotes": (
+        "'I was goin' an' \"home\" he said,' she said."),
+    "two elisions before the nested quote, o’": "‘It was nothin’ o’ “note”,’ she said.",
+    "two elisions before the nested quote, an’ and o’": (
+        "‘Come an’ have a cup o’ “tea”,’ she said."),
+    "three elisions before the nested quote": (
+        "‘We was comin’ an’ singin’ “Jerusalem”,’ she said."),
+    "three elisions before the nested quote, no comma": (
+        "‘We was comin’ an’ singin’ “Jerusalem” all night’ she said."),
+    # The closer after the pair is an elision, and so is the later mark that
+    # can close the speech instead.
+    "elision closer, later elision": "‘He said “run” an’ kept goin’ she said.",
+    # Review 2 leftovers 1 and 2: elisions the `-in` pattern did not cover.
+    "elision, no comma, wi’": "‘He said “run” wi’ Tom’ she said.",
+    "elision, no comma, capital Goin’": "‘He said “run”. Goin’ home’ she said.",
+    "ol’ before the nested quote, no comma": "‘The ol’ “Jerusalem” song’ she said.",
 }
 
 # Splits the marks settle. Main certifies each, and so does the fix.
@@ -121,6 +154,41 @@ SETTLED = {
         "‘We heard “fetch” in the dogs’ ‘game’ at the players’ park,’ she said."),
     "pairless label after a possessive, other words": (
         "‘He said “run” to the dogs’ ‘pack’ near the farmers’ gate,’ she said."),
+    # Review 2 M2: a double-quoted book keeps its analysis. An ordinary word in
+    # `-in` closes its term, so a later `goin’` or `ol’` is no orphan closer.
+    "double-quoted book, term in -in, later elision": (
+        "He had always called the shed ‘the cabin’. “Come in,” he said. "
+        "“I was just goin’ to make tea.”"),
+    "double-quoted book, term in -ain, later elision": (
+        "She still said ‘the train’ for the tram. “Hurry,” Ma said. “We’re goin’ to be late.”"),
+    "double-quoted book, term in -in, straight quotes": (
+        "He called the shed 'the cabin'. \"Come in,\" he said. \"I was just goin' to make tea.\""),
+    "double-quoted book, term in -in, later ol’": (
+        "He called it ‘the cabin’ and laughed. “Come in,” he said to the ol’ dog."),
+    # The term itself ends in a real elision. The later `goin’` lies inside a
+    # double-quoted speech that opens after the term, so the elision reading
+    # would end inside that pair and does not fit.
+    "double-quoted book, elided term, later elision inside speech": (
+        "Ma called it ‘courtin’. “Come in,” he said. “I was just goin’ to make tea.”"),
+    "double-quoted book, elided term, straight quotes": (
+        "Ma called it 'courtin'. \"Come in,\" he said. \"I was just goin' to make tea.\""),
+    "double-quoted book, elided term, guillemets": (
+        "Ma called it ‘courtin’. «Come in,» he said. «I was just goin’ to make tea.»"),
+    # A straight mark that closes the speech holding the term does not open a
+    # pair, so the later `an'` lies inside the next speech, not outside it.
+    "double-quoted book, elided term inside a speech, straight quotes": (
+        "\"We stay by the 'courtin' tonight,\" he said, \"an' leave at dawn.\""),
+    # British speech that ends on an ordinary word in `-in`.
+    "speech ending in -in, later elision": "‘They said “stay” in the cabin’, Tom said, an’ left.",
+    "speech ending in -ain, later elision": (
+        "‘He said “run” in the rain’ she said. Tom kept goin’."),
+    # The elision reading ends at the orphan `,’`; the later double-quoted
+    # speech lies outside it.
+    "double-quoted book, elided title, later speech": (
+        "“Go,” he said. Later she sang ‘Goin’ ’ome,’ the old song. “Stop,” he said."),
+    # A plural possessive in capitals is no orphan closer either.
+    "elision closer, later capital plural possessive": (
+        "‘I was goin’ she said, and “Run!” came from the BOYS’ room."),
 }
 
 # Known limits: main's certification is kept, and it is wrong. Each is a
@@ -142,6 +210,13 @@ KNOWN_LIMITS = {
     # the pair inside a single-quoted label speech.
     "double-quoted book, label holding a pair": (
         "“Go,” he said. She held up 'Exhibit «Q»' to the jurors’ faces."),
+    # Review 2 leftover 3: after an elision, an orphan closer that follows an
+    # `s` reads as a plural possessive (`the boys’ bikes`), so `docks’` is no
+    # orphan and `He said run an` is certified as the speech.
+    "elision closer, orphan after an s": "‘He said “run” an’ went to the docks’ she said.",
+    # Review 2 leftover 4: the doubled closer after an elision follows a mark,
+    # not a letter or punctuation, so it is no orphan.
+    "elision closer, doubled closer": "‘He said “run”, so keep goin’’ she said.",
 }
 
 
@@ -232,6 +307,32 @@ class QuoteWalkerAmbiguityTests(unittest.TestCase):
         marks = pq._scan_single_quoted_speech_spans(text)[2]
         self.assertTrue(marks)
         self.assertLessEqual(len(marks), len(text))
+
+    def test_the_elision_words_are_a_closed_list(self):
+        # Review 2 M2: no word shape separates a dropped g from an ordinary
+        # word in `-in`, so only listed words read as elisions, in lower case
+        # or with a capital first letter.
+        for word in ("goin", "Goin", "nothin", "somethin", "an", "An", "o", "ol", "wi", "th"):
+            with self.subTest(word=word):
+                self.assertTrue(pq._is_elided_word_before(f"‘{word}’", len(word) + 1))
+        for word in ("cabin", "train", "rain", "again", "within", "begin", "twin", "violin",
+                     "origin", "Latin", "Berlin", "captain", "cousin", "Robin", "GOIN", "Dan",
+                     "thin", "ruin", "satin"):
+            with self.subTest(word=word):
+                self.assertFalse(pq._is_elided_word_before(f"‘{word}’", len(word) + 1))
+        # The word must start after a non-letter: `Dan` holds `an`.
+        self.assertFalse(pq._is_elided_word_before("‘Dan’", 4))
+
+    def test_the_closer_search_replays_each_mark_once(self):
+        # Review 2 nit 3: each failing candidate closer replays its own walk's
+        # marks, and two walks here record the same labels. The search's cache
+        # entry keeps each label once, so the caller sees `'C`, `'B` and `'A`
+        # once each, not `'C` three times.
+        text = "‘x dogs’ 'A «Q»' cats’ 'B «R»' boys’ 'C «S»' end’ he said."
+        marks = []
+        self.assertEqual(text.index("end’") + 3,
+                         pq._find_single_quote_closer(text, 1, len(text), "’", marks, {}))
+        self.assertEqual([text.index("'C"), text.index("'B"), text.index("'A")], marks)
 
     def test_known_limits_keep_mains_certification(self):
         for label, source in KNOWN_LIMITS.items():

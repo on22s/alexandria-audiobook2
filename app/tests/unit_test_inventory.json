@@ -9118,6 +9118,8 @@
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_split_the_marks_settle_is_still_certified"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_split_the_walkers_cannot_settle_is_not_certified"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_known_limits_keep_mains_certification"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_the_closer_search_replays_each_mark_once"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_the_elision_words_are_a_closed_list"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_the_issue_splits_are_the_marks_own"
   ]
   , "test_issue_628_whitespace_entries": [
