@@ -9095,7 +9095,8 @@
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_the_refusal_follows_the_quote_decision"
   ]
   , "test_issue_2709_quote_walker_ambiguity": [
-    "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_cache_hit_replays_every_recorded_mark"
+    "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_cache_hit_replays_each_mark_once"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_cache_hit_replays_every_recorded_mark"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_split_the_marks_settle_is_still_certified"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_split_the_walkers_cannot_settle_is_not_certified"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_known_limits_keep_mains_certification"

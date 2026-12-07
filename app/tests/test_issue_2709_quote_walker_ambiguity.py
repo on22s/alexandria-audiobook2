@@ -223,6 +223,16 @@ class QuoteWalkerAmbiguityTests(unittest.TestCase):
         pq._record_possessive_continuation(text, mark, 0, len(text), uncached, None)
         self.assertEqual(expected, uncached)
 
+    def test_a_cache_hit_replays_each_mark_once(self):
+        # Review L2: a cache entry keeps each distinct mark once. Nested hits
+        # replay their entries into the entry being built, so an entry that
+        # kept duplicates grew without bound on this input: 6,659 marks for
+        # 12 positions at 200 characters, and out of memory at 400.
+        text = ("‘a dogs’ 'b “c”' " * 12)[:200]
+        marks = pq._scan_single_quoted_speech_spans(text)[2]
+        self.assertTrue(marks)
+        self.assertLessEqual(len(marks), len(text))
+
     def test_known_limits_keep_mains_certification(self):
         for label, source in KNOWN_LIMITS.items():
             with self.subTest(source=label):
