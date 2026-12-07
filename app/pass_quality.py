@@ -8,6 +8,7 @@ import json
 import math
 import re
 import unicodedata
+from collections import Counter
 from typing import NamedTuple
 
 from english_noun_heads import (DEPICTION_OBJECT_NOUNS as _DEPICTION_OBJECT_NOUNS,
@@ -3379,6 +3380,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
     if findings:
         report["rejection_evidence"] = get_segment_rejection_evidence(
             source_text, entries, findings, auto_quote_spans=spans,
+            auto_quote_continuations=analysis.get("auto_quote_continuations", ()) if spans else (),
             quote_analysis=quote_analysis, missing_source_spans=missing_runs)
     return report
 
@@ -3417,16 +3419,19 @@ _COVERAGE_CODES = frozenset({"low_source_token_recall", "low_ordered_trigram_rec
 
 
 def get_segment_rejection_evidence(source_text, entries, findings, *, auto_quote_spans=None,
-                                   quote_analysis=None, missing_source_spans=None):
+                                   auto_quote_continuations=(), quote_analysis=None,
+                                   missing_source_spans=None):
     """-> one evidence record per finding, in finding order."""
     return [get_segment_finding_evidence(
         source_text, entries, finding, auto_quote_spans=auto_quote_spans,
+        auto_quote_continuations=auto_quote_continuations,
         quote_analysis=quote_analysis, missing_source_spans=missing_source_spans)
         for finding in findings]
 
 
 def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_spans=None,
-                                 quote_analysis=None, missing_source_spans=None):
+                                 auto_quote_continuations=(), quote_analysis=None,
+                                 missing_source_spans=None):
     """-> {rule, check, entry_number, entry_type, span, offset} for one finding.
 
     `rule` is the quote control a row broke (quoted_must_be_spoken,
@@ -3444,11 +3449,15 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
         # The Auto gate compares every row at once and reports entry 1.
         rule = "auto_quote_roles"
         number, offset = _get_first_role_divergence(
-            entries, _get_auto_span_words(source_text, auto_quote_spans), len(source_text))
+            entries, _get_auto_span_words(source_text, auto_quote_spans, auto_quote_continuations),
+            len(source_text))
     elif rule in _CHUNK_QUOTE_RULES:
         regions = (quote_analysis or analyze_outer_quote_regions(source_text)).get("regions") or []
         number, offset = _get_first_role_divergence(
             entries, _get_region_words(source_text, regions), len(source_text))
+    elif code == "output_source_ratio" and _is_above(finding.get("value"), finding.get("maximum")):
+        # Extra text, not missing text: name the row that adds the most unsourced words.
+        number = _get_unsourced_entry_number(source_text, entries)
     elif code in _COVERAGE_CODES:
         number = None
         offset = _get_missing_run_offset(source_text, missing_source_spans)
@@ -3488,22 +3497,62 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
 
 
 def _find_row_offset(source_text, text):
-    """First offset of a row's text in the chunk, with or without its quote marks."""
+    """First offset of a row's text in the chunk, with or without its quote marks.
+
+    A row that is not verbatim in the chunk is placed at its first source
+    word: the longest run of its opening words (two to six) found in order.
+    One word alone is not evidence: a row the source does not hold can open
+    with a word the chunk happens to contain.
+    """
     for candidate in (text.strip(), text.strip().strip("".join(_QUOTE_CHARS)).strip()):
         if candidate:
             offset = source_text.find(candidate)
             if offset != -1:
                 return offset
+    words = _ROW_WORDS.findall(text)[:6]
+    for count in range(len(words), 1, -1):
+        match = re.search(r"(?<!\w)" + r"\W+".join(map(re.escape, words[:count])), source_text)
+        if match:
+            return match.start()
     return None
 
 
-def _get_auto_span_words(source_text, spans):
+_ROW_WORDS = re.compile(r"\w+(?:['’-]\w+)*")
+
+
+def _is_above(value, maximum):
+    return (isinstance(value, (int, float)) and isinstance(maximum, (int, float))
+            and value > maximum)
+
+
+def _get_unsourced_entry_number(source_text, entries):
+    """-> the number of the row with the most words the source cannot supply, or None.
+
+    Source words are used up in row order, so a repeated row counts as unsourced.
+    """
+    available = Counter(tokens(source_text))
+    best, best_count = None, 0
+    for number, entry in enumerate(entries, 1):
+        extra = 0
+        for token in tokens(str(entry.get("text") or "") if isinstance(entry, dict) else ""):
+            if available[token] > 0:
+                available[token] -= 1
+            else:
+                extra += 1
+        if extra > best_count:
+            best, best_count = number, extra
+    return best
+
+
+def _get_auto_span_words(source_text, spans, continuations=()):
     """Source words with the role the Auto gate requires:
     (word, role, offset, optional, opens_speech).
 
     A span's own delimiters are optional because a SPOKEN row drops them and a
-    NARRATOR mention keeps them. A None role accepts either type. A spoken span
-    must open a new row, so its first word carries opens_speech.
+    NARRATOR mention keeps them. So are the marks that reopen a continued speech
+    (`auto_quote_continuations`), which the gate also skips. A None role accepts
+    either type. A spoken span must open a new row, so its first word carries
+    opens_speech.
     """
     words, position = [], 0
     for start, end, role in spans:
@@ -3511,7 +3560,8 @@ def _get_auto_span_words(source_text, spans):
                      for match in _AUTO_WORDS.finditer(source_text, position, start))
         inner = [match for match in _AUTO_WORDS.finditer(source_text, start, end + 1)]
         first = next((match.start() for match in inner if match.start() not in (start, end)), None)
-        words.extend((match.group(), role, match.start(), match.start() in (start, end),
+        words.extend((match.group(), role, match.start(),
+                      match.start() in (start, end) or match.start() in continuations,
                       match.start() == first) for match in inner)
         position = end + 1
     words.extend((match.group(), "NARRATOR", match.start(), False, False)

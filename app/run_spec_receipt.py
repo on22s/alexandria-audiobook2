@@ -135,20 +135,16 @@ def receipt_bytes(receipt):
     return json.dumps(receipt, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
 
 
-def verify_receipt(receipt, *, book_token, source_path, source_sha256,
-                   prepared_sha256, options, fingerprint, chunk_count, spec=None):
-    """Every independently recomputable field must match the stored receipt."""
-    return get_receipt_mismatch(
-        receipt, book_token=book_token, source_path=source_path, source_sha256=source_sha256,
-        prepared_sha256=prepared_sha256, options=options, fingerprint=fingerprint,
-        chunk_count=chunk_count, spec=spec) is None
-
-
 def get_receipt_mismatch(receipt, *, book_token, source_path, source_sha256,
                          prepared_sha256, options, fingerprint, chunk_count, spec=None):
-    """-> None when verify_receipt passes, else the first field that does not
-    match as {'field', 'expected', 'found'}: `expected` is what the receipt
-    recorded and `found` what was recomputed now (#2758)."""
+    """-> None when every independently recomputable field matches the stored
+    receipt, else the first field that does not match as {'field', 'expected',
+    'found'}: `expected` is what the receipt recorded and `found` what was
+    recomputed now (#2758).
+
+    `spec` is compared before `fingerprint`: a Setup change alters both, and
+    only the spec names the setting that changed.
+    """
     if not isinstance(receipt, dict) or receipt.get('schema') != SCHEMA:
         return {'field': 'receipt.schema', 'expected': SCHEMA,
                 'found': receipt.get('schema') if isinstance(receipt, dict) else None}
@@ -164,9 +160,9 @@ def get_receipt_mismatch(receipt, *, book_token, source_path, source_sha256,
         ('source_sha256', source_sha256),
         ('prepared_text_sha256', prepared_sha256),
         ('options', options),
+        ('spec', spec or {}),
         ('fingerprint', fingerprint),
         ('chunk_count', chunk_count),
-        ('spec', spec or {}),
     )
     for key, value in checks:
         if receipt.get(key) != value:
