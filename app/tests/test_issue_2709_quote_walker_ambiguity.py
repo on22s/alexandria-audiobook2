@@ -106,6 +106,17 @@ UNSETTLED = {
     # The closer after the pair is an elision, and so is the later mark that
     # can close the speech instead.
     "elision closer, later elision": "‘He said “run” an’ kept goin’ she said.",
+    # The chain runs to its last elision, `wi’`, which can close the speech
+    # after the pair; stopping at `an’` would leave the pair outside.
+    "three elisions, the last one after the pair": "‘I was comin’ an’ “home” wi’ she said.",
+    # The elision reading may not end inside a pair that opened after the
+    # closer, but an opener with no closer after it is no pair: the stray
+    # straight mark does not hide `,’`. A low-high `„home“` closes at `“`,
+    # and that `“` does not also open a pair that a later `”` would close.
+    "elision before the nested quote, stray straight mark": (
+        "‘I was goin’ an’ \"home “run” he said,’ she said."),
+    "elision before a low-high nested quote, later speech": (
+        "‘I was goin’ an’ „home“ he said,’ she said. “Go,” Tom said."),
     # Review 2 leftovers 1 and 2: elisions the `-in` pattern did not cover.
     "elision, no comma, wi’": "‘He said “run” wi’ Tom’ she said.",
     "elision, no comma, capital Goin’": "‘He said “run”. Goin’ home’ she said.",
