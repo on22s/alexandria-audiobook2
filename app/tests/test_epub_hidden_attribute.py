@@ -3042,16 +3042,24 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                         self._every_reader(doc, media_type))
         # An unusable declaration is read as strict UTF-8 (#2368). Its bytes
         # declare UTF-8 too, so BeautifulSoup does not decode them as UTF-16.
-        # Read-aloud refuses that declaration, as on main.
-        doc = page(latin, declaration='<?xml version="1.0" encoding="utf-16"?>').encode()
-        for media_type in ('application/xhtml+xml', 'text/html'):
-            raw = make_epub('', raw_document=doc, toc_links=[], media_type=media_type)
-            with self.subTest(case='utf-16 declared over UTF-8', media_type=media_type):
-                self.assertEqual(latin, _normalised(
-                    extract_epub_text('synthetic.epub', archive_bytes=raw)))
-                self.assertEqual(latin, _normalised(_load_bytes(raw)))
-                with self.assertRaisesRegex(ValueError, '^Spine document is malformed: '):
-                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        # Read-aloud refuses that declaration, as on main. BeautifulSoup only
+        # takes UTF-16 for an even number of bytes, so the Japanese row is
+        # held even; the odd Latin row would pass by falling back to UTF-8.
+        for visible in (latin, japanese):
+            doc = page(visible, declaration='<?xml version="1.0" encoding="utf-16"?>'
+                       ).encode()
+            if visible == japanese:
+                self.assertEqual(0, len(doc) % 2)
+            for media_type in ('application/xhtml+xml', 'text/html'):
+                raw = make_epub('', raw_document=doc, toc_links=[], media_type=media_type)
+                with self.subTest(case='utf-16 declared over UTF-8', text=visible,
+                                  media_type=media_type):
+                    self.assertEqual(visible, _normalised(
+                        extract_epub_text('synthetic.epub', archive_bytes=raw)))
+                    self.assertEqual(visible, _normalised(_load_bytes(raw)))
+                    with self.assertRaisesRegex(ValueError,
+                                                '^Spine document is malformed: '):
+                        get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
         self.assertEqual(b'<?xml version="1.0" encoding="utf-8"?><p>x</p>',
                          alignment._utf8_markup('<p>x</p>'))
         self.assertEqual(b"<?xml version='1.0' encoding=\"utf-8\" standalone='yes'?>",
