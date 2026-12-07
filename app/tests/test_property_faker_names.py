@@ -9,17 +9,6 @@ from ``fixtures/faker_names.json``, which ``tools/generate_faker_names.py`` drew
 once from a pinned Faker. They are synthetic, not book text. The suite never
 imports Faker, so a Faker release cannot change what these tests see.
 
-Two open bugs are excluded case by case, never by whole name or whole script.
-``OpenBugTests`` checks that EACH excluded case still fails, so a fix for one
-name or one script turns it red and that case's exclusion has to go:
-
-* #2665: a dotless ``ı`` (Turkish, Azerbaijani) changes the identity key when
-  the name is uppercased. Only the ``upper`` and ``swapcase`` spellings of
-  those names are excluded; the names stay in every property.
-* #2666: ``find_nicknames`` cuts abugida names at vowel signs, so unrelated
-  lines count as name co-occurrence. The groups that fail today are frozen in
-  ``OPEN_2666_GROUPS``; every other group, Tamil and Thai included, is tested.
-
 Deterministic and bounded for CI: ``tests/hypothesis_profile.py``.
 """
 import contextlib
@@ -64,15 +53,10 @@ SCRIPT_LETTERS = {
     "hangul": ("HANGUL",),
 }
 
-# #2665: these spellings of a name with a dotless ı get another identity key.
-DOTLESS_I = "ı"
-OPEN_2665_KEY_SPELLINGS = frozenset({"upper", "swapcase"})
-OPEN_2665_RESOLVE_SPELLINGS = frozenset({"upper"})
-
-# #2666: (script, speaker a, speaker b, name c, name d) groups for which the line
-# "c and d met." counts as co-occurrence of a and b today. Frozen from the
-# fixture; OpenBugTests fails as soon as any one of them stops failing.
-OPEN_2666_GROUPS = frozenset({
+# Groups whose line "c and d met." counted as co-occurrence of a and b before
+# #2666, when abugida names were cut at vowel signs. Most are no longer drawn by
+# build_nickname_groups, so the walk below tests each one by name.
+FORMER_2666_GROUPS = frozenset({
     ('bengali', 'অভি তালুকদার', 'সুরভি খান', 'মিলা আলি', 'মোস্তাফিজ'),
     ('devanagari', 'अमृता', 'आनन्दा डी’सोउज़ाजी', 'अमोल', 'अवन्ती चतुर्वेदीजी'),
     ('devanagari', 'अमृता', 'इन्द्र', 'अवन्ती चतुर्वेदीजी', 'आनन्दा डी’सोउज़ाजी'),
@@ -90,10 +74,6 @@ OPEN_2666_GROUPS = frozenset({
 _ANUSVARA_TO_CANDRABINDU = {}
 for _candrabindu, _anusvara in _CANDRABINDU_ANUSVARA.items():
     _ANUSVARA_TO_CANDRABINDU.setdefault(_anusvara, _candrabindu)
-
-
-def is_open_2665(name, spelling, open_spellings):
-    return DOTLESS_I in name and spelling in open_spellings
 
 
 def get_whole_tokens(name):
@@ -187,7 +167,6 @@ def build_nickname_groups(per_script=12):
 
 
 NICKNAME_GROUPS = build_nickname_groups()
-TESTED_NICKNAME_GROUPS = [group for group in NICKNAME_GROUPS if group not in OPEN_2666_GROUPS]
 COMPANY_SUFFIXES = ("Co.", "Inc.", "Ltd.", "Corp.")  # "Bros." is a known leftover: #2658
 
 
@@ -222,34 +201,7 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual([], [names for names in by_key.values() if len(names) > 1])
 
     def test_nickname_groups_cover_every_script(self):
-        # Every script, Tamil and Thai included, keeps groups in the tested set.
-        self.assertEqual(set(NAMES), {group[0] for group in TESTED_NICKNAME_GROUPS})
-
-
-class OpenBugTests(unittest.TestCase):
-    """Each excluded case still fails. When one passes, drop that case's exclusion."""
-
-    def test_2665_each_excluded_dotless_i_spelling_still_fails(self):
-        dotless = [name for name in ALL_NAMES if DOTLESS_I in name]
-        self.assertTrue(dotless)
-        for name in dotless:
-            key_variants = get_key_variants(name)
-            for spelling in sorted(OPEN_2665_KEY_SPELLINGS):
-                with self.subTest(name=name, key_spelling=spelling):
-                    self.assertNotEqual(_identity_key(name), _identity_key(key_variants[spelling]))
-            name_variants = get_name_variants(name)
-            for spelling in sorted(OPEN_2665_RESOLVE_SPELLINGS):
-                with self.subTest(name=name, resolve_spelling=spelling):
-                    self.assertNotEqual(name, resolve_speaker_label(name_variants[spelling], [name]))
-
-    def test_2666_each_frozen_group_still_fabricates_cooccurrence(self):
-        # A group missing from NICKNAME_GROUPS means the fixture or the grouping
-        # changed: refreeze OPEN_2666_GROUPS from the failing groups.
-        self.assertTrue(OPEN_2666_GROUPS)
-        self.assertLessEqual(OPEN_2666_GROUPS, set(NICKNAME_GROUPS))
-        for group in sorted(OPEN_2666_GROUPS):
-            with self.subTest(group=group):
-                self.assertTrue(get_cooccurrence(group[1:3], f"{group[3]} and {group[4]} met."))
+        self.assertEqual(set(NAMES), {group[0] for group in NICKNAME_GROUPS})
 
 
 class IdentityKeyTests(unittest.TestCase):
@@ -257,9 +209,15 @@ class IdentityKeyTests(unittest.TestCase):
     def test_re_encodings_and_case_share_one_key(self, name):
         expected = _identity_key(name)
         for spelling, variant in get_key_variants(name).items():
-            if is_open_2665(name, spelling, OPEN_2665_KEY_SPELLINGS):
-                continue
             self.assertEqual(expected, _identity_key(variant), f"{spelling}: {variant!r}")
+
+    def test_every_fixture_name_keeps_its_key_in_every_spelling(self):
+        # The property draws a few names; this walks all of them, so the
+        # dotless-i names (#2665) are always reached.
+        for name in ALL_NAMES:
+            for spelling, variant in get_key_variants(name).items():
+                with self.subTest(name=name, spelling=spelling):
+                    self.assertEqual(_identity_key(name), _identity_key(variant))
 
 
 class ResolutionTests(unittest.TestCase):
@@ -269,8 +227,6 @@ class ResolutionTests(unittest.TestCase):
         spellings = set()
         for name in ALL_NAMES:
             for spelling, variant in get_name_variants(name).items():
-                if is_open_2665(name, spelling, OPEN_2665_RESOLVE_SPELLINGS):
-                    continue
                 spellings.add(spelling)
                 with self.subTest(name=name, spelling=spelling):
                     self.assertEqual(name, resolve_speaker_label(variant, [name]))
@@ -281,8 +237,6 @@ class ResolutionTests(unittest.TestCase):
         for label in labels:
             self.assertEqual(label, resolve_speaker_label(label, labels))
             for spelling, variant in get_name_variants(label).items():
-                if is_open_2665(label, spelling, OPEN_2665_RESOLVE_SPELLINGS):
-                    continue
                 self.assertEqual(label, resolve_speaker_label(variant, labels),
                                  f"{spelling}: {variant!r}")
 
@@ -324,8 +278,14 @@ class NicknameEvidenceTests(unittest.TestCase):
                         self.assertEqual([], get_cooccurrence((a, b), template.format(speaker)))
 
     def test_a_line_naming_neither_speaker_is_not_evidence(self):
-        # OPEN_2666_GROUPS are excluded; OpenBugTests keeps them failing on purpose.
-        for group in TESTED_NICKNAME_GROUPS:
+        for group in NICKNAME_GROUPS:
+            _script, a, b, c, d = group
+            with self.subTest(group=group):
+                self.assertEqual([], get_cooccurrence((a, b), f"{c} and {d} met."))
+
+    def test_no_group_counts_a_line_naming_neither_speaker(self):
+        # Walks every drawn group plus the ones #2666 used to count.
+        for group in sorted(set(NICKNAME_GROUPS) | FORMER_2666_GROUPS):
             _script, a, b, c, d = group
             with self.subTest(group=group):
                 self.assertEqual([], get_cooccurrence((a, b), f"{c} and {d} met."))

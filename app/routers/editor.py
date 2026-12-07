@@ -85,6 +85,9 @@ from tts import (get_configured_narrator_spelling, get_voice_config_key, is_narr
                  iter_dispatch_voice_names, voice_category, get_chunk_render_voice_selection, get_ensemble_member_names,
                  ExportCancelled, ensure_audio_export_active, get_pause_duration_ms)
 from timeline_anchors import TIMELINE_KEYS, get_style_timeline_index, resolve_timeline_anchors
+from delivery_clips import (DELIVERY_VIEW_FIELDS, get_delivery_clip_problems,
+                            get_delivery_clip_refused_lines, get_delivery_clip_views,
+                            get_orphaned_delivery_lines)
 import voice_drift
 
 
@@ -565,6 +568,24 @@ def _get_editor_delivery_voices(chunks):
         return {}
 
 
+def _get_editor_delivery_clip_views(chunks):
+    """Per-row delivery clip fields; empty for a book without delivery data."""
+    try:
+        return get_delivery_clip_views(project_manager.get_voice_config_for_update(), chunks)
+    except (ValueError, OSError, RecursionError):
+        # Voice data is optional for editing a line.
+        return {}
+
+
+def _get_editor_delivery_clip_orphans(chunks):
+    """{voice: count} of clip assignments whose line is gone; never silent."""
+    try:
+        return get_orphaned_delivery_lines(project_manager.get_voice_config_for_update(), chunks)
+    except (ValueError, OSError, RecursionError):
+        # Voice data is optional for reviewing lines.
+        return {}
+
+
 def _is_clone_delivery(voices, chunk, index):
     if not voices:
         return False
@@ -665,6 +686,8 @@ def _get_editor_chunk_views(chunks, book_token):
         view = get_speech_verification_chunk_view(chunk, book_token, project_manager.get_chunk_audio_path)
         view.pop('_retained_take', None)
         view.pop('clone_ignores_delivery', None)
+        for field in DELIVERY_VIEW_FIELDS:
+            view.pop(field, None)
         views.append(view)
     return views
 
@@ -684,6 +707,8 @@ def _capture_editor_view(chunks, book_token):
     """Caller holds the book lock. Bind history and cast before releasing it."""
     global _editor_book_token, _editor_poll_snapshots, _editor_delivery_cast
     views = _get_editor_chunk_views(chunks, book_token)
+    for index, fields in _get_editor_delivery_clip_views(chunks).items():
+        views[index] = {**views[index], **fields}
     voices = _get_editor_delivery_voices(chunks)
     if book_token != _editor_book_token:
         _editor_book_token = book_token
@@ -923,10 +948,12 @@ def _get_editor_quality_sync(expected_book_token):
             outlier_error = str(exc)
         rows = get_editor_review_facts(view.chunks, project_manager.get_chunk_audio_path,
                                       expected_book_token, voice_config=voices)
+        delivery_clip_orphans = _get_editor_delivery_clip_orphans(view.chunks)
     chunks = view.cast.ensure_chunk_views(view.chunks)
     snapshot = view.polls.ensure_snapshot(chunks, identity, None)
     return {'book_token': snapshot['book_token'], 'revision': snapshot['revision'],
-            'outlier_labels': OUTLIER_LABELS, 'outlier_error': outlier_error, 'rows': rows}
+            'outlier_labels': OUTLIER_LABELS, 'outlier_error': outlier_error, 'rows': rows,
+            'delivery_clip_orphans': delivery_clip_orphans}
 
 
 _DELETED_CHUNK_UNDO_TTL_SECONDS = 1800
@@ -998,7 +1025,23 @@ def ensure_audio_generation_requests(indices, expected_book_token=None, expected
                 raise HTTPException(status_code=422, detail="Provide one UID per selected index")
             if any(chunks[index].get("uid") != uid for index, uid in zip(indices, expected_uids)):
                 raise HTTPException(status_code=409, detail="Editor row changed; reload before rendering")
+        _refuse_unusable_delivery_clips(chunks, selected)
         return selected, get_chunk_generation_requests(chunks, selected)
+
+
+def _refuse_unusable_delivery_clips(chunks, selected):
+    """Refuse, by line, assigned delivery clips generation could not use (Rule 8)."""
+    try:
+        voices = project_manager.get_voice_config_for_update()
+    except (ValueError, OSError):
+        # Unreadable voices fail every line at generation, as before.
+        return
+    problems = get_delivery_clip_problems(voices, chunks, selected)
+    if problems:
+        lines = get_delivery_clip_refused_lines(problems)
+        raise AppError(409, f"Delivery clips cannot be used on {lines}. "
+                            "Fix the clip or clear these assignments, then generate again.",
+                       key="error.generation.delivery_clips_unusable", values={"lines": lines})
 
 
 def apply_chunk_update(index, updates, expected_book_token, expected_uid):

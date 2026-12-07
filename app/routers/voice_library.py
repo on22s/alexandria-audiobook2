@@ -31,15 +31,18 @@ from core import (
     add_known_label,
     get_active_book_id,
     get_cast_adapter_usage,
+    get_cast_member_identity,
     get_cast_member_key,
     get_cast_storage_pool,
+    get_stored_member_key,
     get_member_labels,
     get_trait_assignment_metadata,
 )
 from voice_manifest import get_resolved_adapter_id_mapping
 from casting_catalog import (CastingMarksCorrupt, get_casting_marks, get_casting_marks_path,
                             get_catalog_voice, get_voice_clone_config, get_voice_lifecycle)
-from routers.voices import _apply_book_voice_update, _voice_asset_summary
+from routers.voices import _apply_book_voice_update, _refuse_reserved_delivery_version, _voice_asset_summary
+from delivery_clips import is_delivery_version_id
 from book_state_transaction import ensure_book_state, get_book_snapshot, get_book_snapshot_token
 from utils import atomic_json_write, file_lock, is_generic_speaker, safe_load_json, secure_filename
 
@@ -148,6 +151,9 @@ def _cast_match_pool(lib: dict, cast_name: str, book_id: Optional[str] = None,
             continue
         if is_generic_speaker(m.get("name", k)) and not m.get("book_id"):
             continue  # legacy ambiguous generic entry
+        for shared_key in [s for s in pool if pool[s]["source"] == "shared"
+                           and get_cast_member_identity(s) == get_cast_member_identity(k)]:
+            del pool[shared_key]
         pool[k] = candidate(k, m, "cast")
     return pool
 
@@ -167,6 +173,8 @@ def _build_match_proposals(counts: Dict[str, int], pool: dict) -> List[dict]:
                     best, best_score, best_label = cand, score, label
         match = None
         if best and best_score >= 0.6:
+            get_stored_member_key({k: c for k, c in pool.items() if c["source"] == best["source"]},
+                                  best["key"])
             match = {
                 "key": best["key"], "name": best["name"], "source": best["source"],
                 "type": best["type"], "score": round(best_score, 3),
@@ -243,8 +251,12 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
                 cfg[field] = assignment[field]
         cfg = get_portable_voice_config(cfg)   # entries saved before this rule may still carry them
         cfg.pop("ready", None)
+        if any(is_delivery_version_id(version_id) for version_id in cfg.get("versions") or {}):
+            # Only a hand-edited library reaches this; version saves refuse it too.
+            _refuse_reserved_delivery_version()
         # Preserve the current character's book-specific parts: its alias,
-        # ready flag, character-state versions and voice/style timelines.
+        # ready flag, character-state versions, voice/style timelines and
+        # delivery-clip lines.
         current = result_config.get(char) if isinstance(result_config.get(char), dict) else {}
         if current.get("alias_of"):
             cfg["alias_of"] = current["alias_of"]
@@ -252,6 +264,8 @@ def _apply_cast_mapping(lib: dict, cast_name: str, mapping: Dict[str, str],
             cfg["ready"] = True
         if "style_timeline" in current:
             cfg["style_timeline"] = copy.deepcopy(current["style_timeline"])
+        if "delivery_lines" in current:
+            cfg["delivery_lines"] = copy.deepcopy(current["delivery_lines"])
         own_states = {key: value for key, value in (current.get("versions") or {}).items()
                       if isinstance(value, dict) and "persona_state" in value}
         if own_states:
@@ -446,7 +460,7 @@ def save_catalog_member(request: CatalogMemberRequest):
         if config is None:
             raise HTTPException(status_code=409, detail="This voice has no preview audio to clone from.")
         members = lib["casts"][cast_name].setdefault("members", {})
-        if key in members:
+        if get_stored_member_key(members, key) in members:
             raise HTTPException(status_code=409, detail="That member name is already in the collection; choose another name.")
         members[key] = _make_library_entry(name, config, 0, voice['book_id'])
         return {"cast": cast_name, "key": key, "name": name}
@@ -539,19 +553,15 @@ def _save_voice_library_sync(request):
                 key = get_cast_member_key(char, book_id)
             except ValueError as e:
                 raise HTTPException(status_code=400, detail=str(e))
-            is_shared = (key in SHARED_DEFAULT_NAMES or key in shared_override) and key not in cast_specific
-            if is_shared:
-                pool = get_cast_storage_pool(lib, cast_name, char)
-                entry = _make_library_entry(char, config, counts.get(char, 0), book_id,
+            identity = get_cast_member_identity(key)
+            is_shared = ((identity in SHARED_DEFAULT_NAMES or identity in shared_override)
+                         and identity not in cast_specific)
+            pool = (get_cast_storage_pool(lib, cast_name, char) if is_shared
+                    else lib["casts"][cast_name].setdefault("members", {}))
+            key = get_stored_member_key(pool, key)
+            pool[key] = _make_library_entry(char, config, counts.get(char, 0), book_id,
                                             existing=pool.get(key))
-                pool[key] = entry
-                saved["shared"].append(char)
-            else:
-                members = lib["casts"][cast_name].setdefault("members", {})
-                entry = _make_library_entry(char, config, counts.get(char, 0), book_id,
-                                            existing=members.get(key))
-                members[key] = entry
-                saved["cast"].append(char)
+            saved["shared" if is_shared else "cast"].append(char)
         return saved
 
     with ensure_book_state(os.path.dirname(VOICE_CONFIG_PATH)):

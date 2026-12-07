@@ -30,7 +30,7 @@ from fastapi import HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 
 from character_evidence import aliases_for
-from speaker_identity import get_normalized_speaker_label, is_speaker_merge_allowed
+from speaker_identity import get_case_folded, get_normalized_speaker_label, is_speaker_merge_allowed
 from audio_generation_owner import (AUDIO_GENERATION_CANCELLED, AudioGenerationCancelled, AudioGenerationOwner,
                                     ensure_audio_generation_owner, get_audio_generation_owner)
 from project import ProjectManager
@@ -253,8 +253,30 @@ CAST_MAJOR_LINE_THRESHOLD = 25
 
 
 def _norm_name(name: str) -> str:
-    """Normalize a character name for matching: lowercase, trimmed, collapsed spaces."""
-    return re.sub(r"\s+", " ", (name or "").strip().lower())
+    """Normalize a character name for matching: case-folded, trimmed, collapsed spaces."""
+    return re.sub(r"\s+", " ", get_case_folded((name or "").strip()))
+
+
+def get_cast_member_identity(key: str) -> str:
+    """Return the speaker a stored member key names: its name part folded as
+    `_norm_name` folds, a generic key's book scope kept exact (#2665)."""
+    name, scope, book = key.partition("::")
+    return get_case_folded(name) + scope + book
+
+
+def get_stored_member_key(pool: dict, key: str) -> str:
+    """Return the key of the one member of `pool` that is the same speaker as
+    `key`, or `key` itself when there is none. Several such members (saved
+    apart before #2665 merged their spellings) are refused with a 409 that
+    names them, because choosing one would silently drop the other's voice."""
+    identity = get_cast_member_identity(key)
+    found = sorted(k for k in pool if get_cast_member_identity(k) == identity)
+    if len(found) > 1:
+        members = ", ".join(repr(pool[k].get("name", k)) for k in found)
+        raise AppError(409, f"These cast members are now one speaker: {members}. "
+                            "Delete the ones you do not want from the cast, then try again.",
+                       key="error.voice.cast_members_one_speaker", values={"members": members})
+    return found[0] if found else key
 
 
 def add_known_label(known_as, name: str) -> list:
@@ -286,8 +308,12 @@ def get_member_labels(entry: dict, aliases: Optional[dict] = None) -> list:
 
 
 def get_cast_member_key(name: str, book_id: Optional[str]) -> str:
-    """Return a cross-book key, scoping generic labels to one book."""
-    key = _norm_name(name)
+    """Return a cross-book key, scoping generic labels to one book.
+
+    The key is stored in voice_library.json, so it keeps main's `lower()`
+    bytes: a library saved before #2665 keeps every key. Find an existing
+    member with `get_stored_member_key`, which compares the shared fold."""
+    key = re.sub(r"\s+", " ", (name or "").strip().lower())
     if is_generic_speaker(name):
         if not book_id:
             raise ValueError(f"Book identity is required for generic character '{name}'.")
@@ -422,13 +448,14 @@ def get_trait_assignment_metadata(source):
 
 def get_portable_voice_config(config):
     """-> a copy of a character's voice config without what belongs to one
-    book: its alias, its voice/style timelines (chunk indices), and character-state
-    versions (bound to that book's script). Manual versions travel with the
-    cast. The one definition for saving and applying casts (#1040 review C9)."""
+    book: its alias, its voice/style timelines and delivery-clip lines (chunk
+    indices), and character-state versions (bound to that book's script).
+    Manual versions travel with the cast. The one definition for saving and applying casts (#1040 review C9)."""
     cfg = dict(config or {})
     cfg.pop("alias_of", None)
     cfg.pop("version_timeline", None)
     cfg.pop("style_timeline", None)
+    cfg.pop("delivery_lines", None)
     versions = {key: value for key, value in (cfg.get("versions") or {}).items()
                 if not (isinstance(value, dict) and "persona_state" in value)}
     if "versions" in cfg:
