@@ -1142,7 +1142,7 @@ def classify_german_high_marks(text):
 
     def is_closer_shaped_german(pos):
         """False when `pos` is shaped like an English opener (` “Word` or `(“Word`)."""
-        if _is_opener_shaped(text, pos):
+        if is_opener_shaped(text, pos):
             return False
         if (pos > 0 and text[pos - 1] in "([{"
                 and pos + 1 < len(text) and text[pos + 1].isalpha()):
@@ -1190,7 +1190,7 @@ def classify_german_high_marks(text):
     # head/main reading there). A nested English quotation the source pairs
     # (`… “Mahagoni” …`) is contained in the speech, and the measured reading
     # may span it, so the inch mark is kept (rev8 Low 1).
-    nested_openers = sorted(pos for pos in quotes if _is_opener_shaped(text, pos))
+    nested_openers = sorted(pos for pos in quotes if is_opener_shaped(text, pos))
 
     def holds_nested_opener(pos, end):
         """Is an unpaired opener-shaped `“` in `text[pos:end]`?
@@ -1490,7 +1490,7 @@ def get_guillemet_direction(text):
     return _chevron_direction(text, "«", "»")
 
 
-def _is_opener_shaped(text, position):
+def is_opener_shaped(text, position):
     """Is the mark at `position` followed by text and preceded by whitespace?
 
     A straight mark cannot say whether it opens or closes. One padded on both
@@ -1527,6 +1527,17 @@ def _is_glued_opener_shaped(text, position):
     if after.isalpha():
         return not before.isalnum()
     return after in ".…'"
+
+
+def is_speech_opener_shaped(text, position):
+    """Can the straight mark at `position` open a speech?
+
+    It can when whitespace or the start of the text precedes it
+    (`is_opener_shaped`), or when it is glued to the reply it starts after a
+    dash, bracket, colon, ellipsis or comma (`_is_glued_opener_shaped`:
+    `Ma turned—"They`, `("They`, `said,"They`).
+    """
+    return is_opener_shaped(text, position) or _is_glued_opener_shaped(text, position)
 
 
 def _is_closer_shaped(text, position):
@@ -2050,7 +2061,7 @@ def _paired_spans(text):
                         # Every later mark crosses that same break too.
                         index += 1
                         continue
-                    if (not _is_opener_shaped(text, start)
+                    if (not is_opener_shaped(text, start)
                             and not _is_unbroken(stops, start, end)):
                         # A reprise break looks the same after a real opener and
                         # after a stray mark in narration (`a " thing.\n\n"Go,"`).
