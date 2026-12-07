@@ -1879,10 +1879,13 @@ def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
     if mode == "llm" or (mode == "auto" and not (
             quoted_must_be_spoken and unquoted_must_be_narrator)):
         return None, None
-    if mode == "auto" and auto_quote_roles and (spans := analysis.get("auto_quote_spans")):
-        if (auto_quote_roles == LEGACY_AUTO_QUOTE_ROLES or any(role is None for _, _, role in spans)
-                or not matches_auto_quote_roles(chunk, analysis["regions"], spans)):
+    if mode == "auto" and auto_quote_roles:
+        if analysis.get("auto_quote_unverified"):
             return None, None
+        if (spans := analysis.get("auto_quote_spans")):
+            if (auto_quote_roles == LEGACY_AUTO_QUOTE_ROLES or any(role is None for _, _, role in spans)
+                    or not matches_auto_quote_roles(chunk, analysis["regions"], spans)):
+                return None, None
     if mode != "quotes" and (analysis.get("nested_single_quoted_speech")
                              or analysis.get("uncertain_single_quoted_speech")):
         # Speech in another convention sits inside matched single-quoted

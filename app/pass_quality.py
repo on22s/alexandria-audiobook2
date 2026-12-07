@@ -906,6 +906,13 @@ def _has_clipped_single_continuation(text, failed_ranges):
     return False
 
 
+def _is_paragraph_continuation_opener(text, index):
+    """True when `index` opens a paragraph (only whitespace since `\\n\\n` or start)."""
+    paragraph_start = text.rfind("\n\n", 0, index)
+    paragraph_start = paragraph_start + 2 if paragraph_start >= 0 else 0
+    return not text[paragraph_start:index].strip()
+
+
 def _paired_quote_intervals(text, start, end):
     """Return top-level balanced paired-quote `(open, close)` offsets, or None if unbalanced."""
     guillemet_open, guillemet_close = _get_guillemet_direction(text[start:end])
@@ -923,19 +930,27 @@ def _paired_quote_intervals(text, start, end):
             if _is_inch_mark(text, pos, char):
                 continue
             if stack and stack[-1] == char:
+                if stack == [char] and _is_paragraph_continuation_opener(text, pos):
+                    continue
                 stack.pop()
             else:
                 stack.append(char)
         elif char == "„":
+            if stack == ["„"] and _is_paragraph_continuation_opener(text, pos):
+                continue
             stack.append("„")
         elif char == "“":
             if stack and stack[-1] == "„":
                 stack.pop()
+            elif stack == ["”"] and _is_paragraph_continuation_opener(text, pos):
+                continue
             else:
                 stack.append("”")
         elif char == "”" and stack and stack[-1] == "„":
             stack.pop()
         elif char in pairs:
+            if stack == [pairs[char]] and _is_paragraph_continuation_opener(text, pos):
+                continue
             stack.append(pairs[char])
         elif char in closers:
             if not stack or stack[-1] != char:
@@ -1028,6 +1043,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     german_inner = False  # inside an English quote nested in a German speech
     skip_until = -1  # consumed by a line-dash dialogue region
     unverified_dash = False  # dash line had interior break without tag evidence
+    unpaired_opener = False  # stray mid-paragraph opening quote ignored without a repair
 
     # One guillemet direction per text: an opposite-direction closer must not
     # be parsed as an opener (HIGH in the app-wide review). Decided by the
@@ -1222,9 +1238,6 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 outer_opener = None
             open_stack.pop()
             continue
-        if char in openers or char in _SELF_PAIRED:
-            paragraph_start = text.rfind("\n\n", 0, index)
-            paragraph_start = paragraph_start + 2 if paragraph_start >= 0 else 0
         if char in openers:
             # Source credits sometimes quote a chapter title. It is metadata,
             # not unattributed dialogue, and must remain narrator material.
@@ -1246,7 +1259,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 # A double quote nested inside single-quoted speech is inner
                 # speech, not a new top-level quote convention (#2331).
                 depth += 1
-            elif not text[paragraph_start:index].strip():
+            elif _is_paragraph_continuation_opener(text, index):
                 # Publishers repeat an opening quote at the start of each
                 # paragraph in one continuous, multi-paragraph speech.
                 saw_quote = True
@@ -1267,6 +1280,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 paragraph_tail = text[index + 1:].split("\n\n", 1)[0]
                 if paragraph_tail.count('”') >= 2:
                     depth += 1
+                else:
+                    unpaired_opener = True
             else:
                 depth += 1
             if char in ("„", "“") or char == guillemet_open:
@@ -1379,7 +1394,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if depth == 0 and _is_metadata_paragraph(current):
                 saw_quote = True
                 continue
-            if depth and not text[paragraph_start:index].strip():
+            if depth and _is_paragraph_continuation_opener(text, index):
                 saw_quote = True
                 continue
             if depth == 0:
@@ -1455,17 +1470,22 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # The gate can still vouch for the opening speech of each unverified
         # line (#2329 finding 5); the rest of the line is unchecked.
         result["unverified_dash_prefixes"] = _dash_prefixes(text)
-    if (auto_quote_roles and not initial_depth and not depth and not repairs and not unverified_dash
+    if (auto_quote_roles and not unverified_dash
             and not result.get("uncertain_single_quoted_speech") and not nested_single
-            and (_all_single_spans or any(r["type"] == "SPOKEN" for r in regions))):
-        abstentions = []
-        auto_spans = _get_auto_quote_spans(text, _all_single_spans, auto_quote_roles, previous_tail, next_head,
-                                           abstention_sink=abstentions)
-        if auto_spans:
-            result["auto_quote_spans"] = auto_spans
-        if abstentions:
-            # The quotes the parse gate left to Pass 2 (#2625), with the reason.
-            result["auto_quote_abstentions"] = abstentions
+            and (_all_single_spans or repairs or any(r["type"] == "SPOKEN" for r in regions))):
+        if not initial_depth and not depth and not repairs:
+            abstentions = []
+            auto_spans = _get_auto_quote_spans(text, _all_single_spans, auto_quote_roles, previous_tail, next_head,
+                                               abstention_sink=abstentions)
+            if auto_spans is None:
+                result["auto_quote_unverified"] = True
+            elif auto_spans:
+                result["auto_quote_spans"] = auto_spans
+            if abstentions:
+                # The quotes the parse gate left to Pass 2 (#2625), with the reason.
+                result["auto_quote_abstentions"] = abstentions
+        elif repairs or unpaired_opener or _contains_paired_quote(text) or _all_single_spans:
+            result["auto_quote_unverified"] = True
     return result
 
 
@@ -1886,7 +1906,7 @@ def _get_auto_event_prefix(context, limit, reach, *, whole_sentences=True, adjac
 def _get_auto_quote_spans(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None):
     paired = _paired_quote_intervals(text, 0, len(text))
     if paired is None:
-        return []
+        return None
     # Work on outer siblings only. The single-quote scanner also sees inner
     # quotes in double-quoted dialogue, and conversely a single can nest a pair.
     intervals = sorted(paired + [(a, b) for a, _, _, b in single_spans])
@@ -1894,7 +1914,7 @@ def _get_auto_quote_spans(text, single_spans, auto_quote_roles, before, after, *
     for start, end in intervals:
         if outer and start <= outer[-1][1]:
             if end > outer[-1][1]:
-                return []  # crossing, unverified boundaries
+                return None  # crossing, unverified boundaries
             continue
         outer.append((start, end))
     result = []
@@ -1975,9 +1995,12 @@ def _get_auto_quote_rows_end(source, entries, spans, first):
     previous_row = None
     previous_end = 0
 
-    def consume(start, end, role):
+    def consume(start, end, role, continuation_opener=None):
         nonlocal current, previous_row, previous_end
         for match in _AUTO_WORDS.finditer(source, start, end):
+            if (continuation_opener is not None and match.group() == continuation_opener
+                    and _is_paragraph_continuation_opener(source, match.start())):
+                continue
             if current is None or current[:2] != (match.group(), role):
                 return False
             if current[2] == previous_row:
@@ -1997,7 +2020,8 @@ def _get_auto_quote_rows_end(source, entries, spans, first):
         if role == "SPOKEN" and previous_row == current[2]:
             return None
         keep_marks = role == "NARRATOR" and current[:2] == (source[start], role)
-        if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role):
+        if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role,
+                       continuation_opener=None if keep_marks else source[start]):
             return None
         pos = end + 1
     if (not consume(pos, len(source), "NARRATOR") or previous_row is None
