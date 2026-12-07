@@ -1529,10 +1529,14 @@ def run_process(command: List[str], task_name: str, cwd: str = None):
 
     logger.info(f"Starting task {task_name}: {' '.join(command)}")
 
-    # Start a fresh on-disk log for this run (full history; in-memory list is a capped tail)
-    log_path = _init_task_log(task_name, extra_header=f"# {' '.join(command)}\n")
+    # Start a fresh on-disk log for this run (full history; in-memory list is a capped tail).
+    # Users post this log publicly, so its command line names no path or URL (#2729).
+    from review_startup import get_safe_command_line
+    log_path = _init_task_log(task_name, extra_header=f"# {get_safe_command_line(command)}\n")
 
     return_code = None
+    run_started = time.monotonic()
+    run_end = 'failed'
     try:
         env = os.environ.copy()
         if state.get("run_id"):
@@ -1552,11 +1556,14 @@ def run_process(command: List[str], task_name: str, cwd: str = None):
             state['logs'].append('The worker was stopped after script publication.')
             state['logs'].append('Task script completed successfully.')
             if 'status' in state: state['status'] = 'done'
+            run_end = 'finished'
         elif state.get("cancel"):
             state["logs"].append(f"Task {task_name} cancelled.")
             if "status" in state: state["status"] = "cancelled"
+            run_end = 'cancelled'
         elif return_code == 0:
             if "status" in state: state["status"] = "done"
+            run_end = 'finished'
             completion_note = f"Task {task_name} completed successfully."
             report_path = None
             if task_name == "review":
@@ -1564,6 +1571,7 @@ def run_process(command: List[str], task_name: str, cwd: str = None):
                 failures = _extract_failed_sections(state["logs"])
                 if _review_is_incomplete(stats):
                     if "status" in state: state["status"] = "incomplete"
+                    run_end = 'waiting'  # saved progress waits for a re-run
                 if stats is None:
                     completion_note = (
                         f"Task {task_name} ended without a review summary. "
@@ -1633,9 +1641,12 @@ def run_process(command: List[str], task_name: str, cwd: str = None):
             state['logs'].append('The script was published; worker cleanup reported an error.')
             state['logs'].append('Task script completed successfully.')
             if 'status' in state: state['status'] = 'done'
+            run_end = 'finished'
         elif "status" in state:
             state["status"] = "failed"
     finally:
+        if task_name in RUN_END_TASKS:
+            record_task_run_end(task_name, run_end, time.monotonic() - run_started, log_path)
         if not state.get('_windows_cleanup_failed'):
             if "process" in state: state["process"] = None
             if "pid" in state: state["pid"] = None
@@ -1746,11 +1757,36 @@ def apply_cancel_escalation(process, terminate_requested_at: Optional[float],
     return terminate_requested_at, kill_sent
 
 
+# Generation and review runs end their task log with one run_end line (#2729).
+# run_process writes it for single runs and _run_claimed_background_task for batches.
+RUN_END_TASKS = ('script', 'review')
+BATCH_RUN_END_TASKS = ('batch_script', 'batch_review')
+_RUN_END_STATES = {'completed': 'finished', 'failed': 'failed', 'cancelled': 'cancelled',
+                   'incomplete': 'waiting'}
+
+
+def record_task_run_end(task_name, status, elapsed_seconds, log_path):
+    """Append the run_end line to the task log file and write its diagnostics record."""
+    def report(line):
+        if not log_path:
+            return
+        try:
+            with open(log_path, 'a', encoding='utf-8') as handle:
+                handle.write(line + '\n')
+        except OSError as error:
+            record_failure('task_log_write_failed', error, task=task_name, resource=log_path)
+    from review_startup import record_run_event
+    record_run_event('run_end', {'task': task_name, 'status': status,
+                                 'elapsed_seconds': round(elapsed_seconds, 1)},
+                     report=report, one_line=True)
+
+
 def _run_claimed_background_task(task_name: str, callback) -> None:
     """Run a claimed callback and always release its process-state slot."""
     state = process_state[task_name]
     run_id = None
     error = None
+    run_started = time.monotonic()
     with _gpu_lock:
         owner = _task_claims.get(task_name)
         direct_claim = owner["id"] if owner is not None and owner["phase"] == "claimed" else None
@@ -1778,6 +1814,10 @@ def _run_claimed_background_task(task_name: str, callback) -> None:
                 state["process"] = None
             if "pid" in state:
                 state["pid"] = None
+        if task_name in BATCH_RUN_END_TASKS:
+            record_task_run_end(task_name,
+                                _RUN_END_STATES[_run_history_final_status(state, task_name, error)],
+                                time.monotonic() - run_started, _task_log_path(task_name))
         state["running"] = False
         state.pop("run_id", None)
         if run_id:
@@ -1992,6 +2032,15 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                 line = log_queue.get(timeout=0.2)  # Increased from 0.05 to reduce CPU spinning
                 idle_cycles = 0  # Reset on successful get
             except queue.Empty:
+                if log_fh and log_lines_since_flush:
+                    # The worker went quiet, e.g. waiting for a Manual reply.
+                    # Write out what it printed so the log does not look dead (#2736).
+                    try:
+                        log_fh.flush()
+                    except OSError as e:
+                        record_failure('worker_log_write_failed', e, task=task_name, resource=log_file)
+                    log_lines_since_flush = 0
+                    last_flush_time = time.time()
                 if not state.get("paused"):
                     idle_cycles += 1
                 else:

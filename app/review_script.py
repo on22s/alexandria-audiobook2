@@ -74,7 +74,8 @@ from speaker_identity import (get_case_folded,
 
 
 from review_startup import (event as startup_event, bind_current as bind_startup_trace, record_failure,
-                            record_run_info)
+                            record_run_info, record_run_refusal, bind_run_context, get_provider_mode,
+                            get_safe_model_name)
 from dialogue_spans import get_source_span_fragments, SourceSpanError
 
 # ── GPU VRAM watchdog ────────────────────────────────────────────────────────
@@ -3954,6 +3955,7 @@ def emit_review_failure(error):
     _emit_json_marker(REVIEW_FAILURE_MARKER, payload)
 
 
+@record_run_refusal
 def main():
     ensure_review_not_cancelled()
     parser = argparse.ArgumentParser(description="Review and fix annotated audiobook script")
@@ -3998,6 +4000,7 @@ def main():
         raise ValueError('Review book destinations must use their direct path, not an alias')
     active_review = (os.path.abspath(script_path) == os.path.abspath(default_script)
                      and os.path.abspath(output_path) == os.path.abspath(default_script))
+    bind_run_context('review' if active_review else 'batch_review')
     saved_review = (os.path.abspath(os.path.dirname(output_path)) == os.path.abspath(saved_dir)
                     and os.path.abspath(script_path) == os.path.abspath(output_path))
     from three_pass_generate import three_pass_checkpoint_path
@@ -4095,6 +4098,7 @@ def main():
     startup_event('config_loaded', entries=len(entries))
 
     llm_config = get_active_llm_config(config)
+    bind_run_context(config=config, llm=llm_config)
     base_url = llm_config.get("base_url", "http://localhost:11434/v1")
     api_key = llm_config.get("api_key", "local")
     model_name = llm_config.get("model_name", "local-model")
@@ -4160,8 +4164,9 @@ def main():
         on_api_exhaustion=llm_config.get("on_api_exhaustion", "fail"),
     )
 
-    print(f"Connecting to: {base_url}")
-    print(f"Using model: {model_name}")
+    # Users post this log publicly: no endpoint address or model path (#2729).
+    print(f"Connecting to: {get_provider_mode(config, base_url)} endpoint (address not logged)")
+    print(f"Using model: {get_safe_model_name(model_name)}")
     print(f"Batch size: {batch_size} entries, Max tokens: {max_tokens}")
     if target_chars:
         print(f"Review text per request: {target_chars} characters of entry text")
@@ -4226,7 +4231,9 @@ def main():
                             'context_size': context_value, 'batch_size': batch_size,
                             'target_chars': target_chars, 'labels_only': labels_only,
                             'literal_source_preserving': literal_policy is not None,
-                            'dedupe_speakers': args.dedupe_speakers, 'force_review': args.force_review})
+                            'dedupe_speakers': args.dedupe_speakers, 'force_review': args.force_review,
+                            'target_chars_source': 'setup'},
+                        setup_fields={'target_chars': ('review_target_chars', 'review-target-chars')})
 
     in_place = is_review_same_file(script_path, output_path)
     input_stat = os.stat(script_path)

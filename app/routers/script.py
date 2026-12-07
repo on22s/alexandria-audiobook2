@@ -3859,6 +3859,9 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                                 '--active-run-id', claim_id])
                 if require_recovery or resumes_checkpoint:
                     command.append('--require-matching-checkpoint')
+                if require_recovery:
+                    # Retry continues a failed run; the run_info says recovered (#2729).
+                    command.extend(['--run-intent', 'retry'])
             cast_publication = None
             if not require_recovery:
                 if cast_source:

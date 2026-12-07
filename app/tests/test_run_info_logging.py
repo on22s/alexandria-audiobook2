@@ -5,12 +5,14 @@ its task log. Users post both publicly, so the record is checked for paths,
 endpoints, keys and book text. Fixtures are synthetic text only.
 """
 import io
+import itertools
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import ExitStack, redirect_stdout
@@ -65,10 +67,11 @@ def get_header_blocks(log):
     return blocks
 
 
-def run_generation(root, *, fail_attribution=False, exhaust_attribution=False, config=CONFIG, extra=()):
+def run_generation(root, *, fail_attribution=False, exhaust_attribution=False, config=CONFIG, extra=(),
+                   text=SOURCE, expect_exit=False):
     """Run the real generation CLI with scripted model passes; return its log."""
     source = Path(root, 'source.txt')
-    source.write_text(SOURCE, encoding='utf-8')
+    source.write_text(text, encoding='utf-8')
     output = Path(root, 'out.json')
     argv = ['three_pass_generate', str(source), '--output', str(output), *extra]
 
@@ -100,7 +103,7 @@ def run_generation(root, *, fail_attribution=False, exhaust_attribution=False, c
         try:
             tp.main()
         except SystemExit as exit_:
-            if not (fail_attribution or exhaust_attribution):
+            if not (fail_attribution or exhaust_attribution or expect_exit):
                 raise AssertionError(log.getvalue()) from exit_
     return log.getvalue()
 
@@ -140,10 +143,12 @@ class GenerationRunInfoTests(unittest.TestCase):
                 self.assertIn(field, record['run'])
             self.assertEqual('auto', record['run']['quote_mode'])
             self.assertEqual(tp.get_parser_identity(), record['run']['quote_parser'])
-            header = [line for line in log.splitlines() if line.startswith('#   ')]
+            lines = log.splitlines()
+            start = lines.index('# Run info') + 1
+            header = list(itertools.takewhile(lambda line: line.startswith('#   '), lines[start:]))
             self.assertEqual(record['run'], get_header_blocks(log)[0])
             self.assertLess(len(header), len(record['run']) // 2)
-            for text in (json.dumps(record), *header):
+            for text in (json.dumps(record), *[line for line in lines if line.startswith('#')]):
                 self.assertIsNone(FORBIDDEN.search(text), text)
 
     def test_resumed_job_names_the_classifier_it_replays(self):
@@ -371,6 +376,415 @@ class AppVersionTests(unittest.TestCase):
             self.assertEqual('unknown', get_run_records(tmp)[0]['run']['app_commit'])
             self.assertIn('Three-pass generation', log)
             self.assertTrue(Path(tmp, 'out.json').exists())
+
+
+
+# Round 2 (#2729): per-chunk Step 1 decisions, Setup labels, run_end, and the
+# leftovers from round 1. Synthetic text only.
+UNPAIRED = ('\u201cWe walked for days.\n\n\u201cThen we stopped,\u201d Tom said.\n\n'
+            'He was known as \u201cthe Butcher\u201d in the north. \u201cRun,\u201d Mara said.')
+PAIRED = 'He was known as \u201cthe Butcher\u201d in the north. \u201cRun,\u201d Mara said.'
+NARRATION = 'The rain kept on through the night. Nobody in the house slept much at all.'
+
+
+def get_block(log, title):
+    lines = log.splitlines()
+    start = lines.index('# ' + title) + 1
+    return list(itertools.takewhile(lambda line: line.startswith('#   '), lines[start:]))
+
+
+class Step1DecisionLogTests(unittest.TestCase):
+    def test_each_chunk_logs_its_outcome_and_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = run_generation(tmp, text=UNPAIRED + '\n\n' + NARRATION, extra=('--chunk-size', '120'))
+            summary = get_run_records(tmp, 'step1_summary')
+        decisions = [line for line in log.splitlines() if line.startswith('Step 1 decision:')]
+        self.assertEqual([
+            'Step 1 decision: chunk 1 of 2: resolved from quote marks '
+            '(reason: auto_quote_roles_skipped_no_auto_quote_spans)',
+            'Step 1 decision: chunk 2 of 2: sent to the model (reason: no_quote_boundaries)'], decisions)
+        self.assertEqual([{'chunks_total': 2, 'sent_to_model': 1, 'resolved_from_quote_marks': 1,
+                           'auto_skipped': 1, 'chunks_already_done': 0}], [record['run'] for record in summary])
+        self.assertEqual(['#   chunks_total=2 sent_to_model=1 resolved_from_quote_marks=1 auto_skipped=1 '
+                          'chunks_already_done=0'], get_block(log, 'Step 1 summary'))
+        with tempfile.TemporaryDirectory() as tmp:
+            log = run_generation(tmp, text=UNPAIRED + '\n\n' + NARRATION)
+            summary = get_run_records(tmp, 'step1_summary')
+        self.assertEqual([{'chunks_total': 1, 'sent_to_model': 0, 'resolved_from_quote_marks': 1,
+                           'auto_skipped': 1, 'chunks_already_done': 0}], [record['run'] for record in summary])
+
+    def test_resumed_run_counts_the_chunks_it_skips(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_generation(tmp, fail_attribution=True, text=PAIRED + '\n\n' + NARRATION,
+                           extra=('--chunk-size', '120'))
+            log = run_generation(tmp, text=PAIRED + '\n\n' + NARRATION, extra=('--chunk-size', '120'))
+            first, resumed = [record['run'] for record in get_run_records(tmp, 'step1_summary')]
+        self.assertEqual(0, first['chunks_already_done'])
+        self.assertEqual(2, resumed['chunks_already_done'])
+        self.assertEqual(0, first['auto_skipped'])
+        self.assertNotIn('Step 1 decision:', log)
+
+    def test_preflight_sample_logs_decisions_but_writes_no_records(self):
+        """Round 1 leftover 6 stays out of scope: preflight records nothing, not even a refusal."""
+        with tempfile.TemporaryDirectory() as tmp:
+            log = run_generation(tmp, extra=('--preflight',), expect_exit=True)
+            self.assertIn('Step 1 decision: chunk 1 of 1: sent to the model', log)
+            self.assertEqual([], [record for stage in ('run_info', 'step1_summary')
+                                  for record in get_run_records(tmp, stage)])
+        with tempfile.TemporaryDirectory() as tmp:
+            run_generation(tmp, extra=('--preflight', '--first-person-narrator', 'Zed'), expect_exit=True)
+            self.assertEqual([], get_run_records(tmp))
+
+    def test_decision_reason_names_the_auto_skip(self):
+        from pass_quality import analyze_outer_quote_regions
+        unpaired = analyze_outer_quote_regions(UNPAIRED, auto_quote_roles=tp.GROUNDED_AUTO_QUOTE_ROLES)
+        paired = analyze_outer_quote_regions(PAIRED, auto_quote_roles=tp.GROUNDED_AUTO_QUOTE_ROLES)
+        decide = tp.quote_regions_decision
+        roles = {'auto_quote_roles': tp.GROUNDED_AUTO_QUOTE_ROLES}
+        entries, resolution, reason = decide('auto', UNPAIRED, unpaired, with_reason=True, **roles)
+        self.assertEqual(('quote_presegmented', 'auto_quote_roles_skipped_no_auto_quote_spans'),
+                         (resolution, reason))
+        self.assertEqual((entries, resolution), decide('auto', UNPAIRED, unpaired, **roles))
+        self.assertEqual((None, None, 'auto_quote_roles_disagree'),
+                         decide('auto', PAIRED, paired, with_reason=True, **roles))
+        self.assertEqual('segment_gate_passed',
+                         decide('auto', UNPAIRED, unpaired, with_reason=True, auto_quote_roles=False)[2])
+        self.assertEqual((None, None, 'llm_mode'), decide('llm', UNPAIRED, unpaired, with_reason=True))
+        self.assertEqual((None, None, 'quote_gate_disabled'),
+                         decide('auto', UNPAIRED, unpaired, False, with_reason=True))
+        narration = analyze_outer_quote_regions(NARRATION, auto_quote_roles=tp.GROUNDED_AUTO_QUOTE_ROLES)
+        self.assertEqual((None, None, 'no_quote_boundaries'),
+                         decide('auto', NARRATION, narration, with_reason=True, **roles))
+        self.assertEqual('no_quote_boundaries', decide('quotes', NARRATION, narration, with_reason=True)[2])
+
+
+def get_ui_field_map():
+    js = Path(tp.__file__).with_name('static').joinpath('js', 'app-core.js').read_text(encoding='utf-8')
+    block = js[js.index('const generationControlFields = {'):]
+    block = block[:block.index('};')]
+    return dict(re.findall(r"'([a-z0-9-]+)': '([a-z0-9_]+)'", block))
+
+
+def get_html_label(element_id):
+    html = Path(tp.__file__).with_name('static').joinpath('index.html').read_text(encoding='utf-8')
+    match = re.search(r'<label [^>]*for="' + re.escape(element_id) + r'"[^>]*>([^<]+)</label>', html)
+    return re.sub(r'\s*\([^()]*\)$', '', match.group(1).strip())
+
+
+REVIEW_SETUP_FIELDS = {'target_chars': ('review_target_chars', 'review-target-chars')}
+
+
+class SetupLabelTests(unittest.TestCase):
+    def test_labels_and_fields_match_the_setup_tab(self):
+        fields = get_ui_field_map()
+        for key, (field, element) in {**tp.GENERATION_SETUP_FIELDS, **REVIEW_SETUP_FIELDS}.items():
+            with self.subTest(key):
+                self.assertEqual(field, fields[element])
+                self.assertEqual(get_html_label(element), review_startup.get_setup_label(element))
+
+    def test_review_header_uses_the_same_label_map(self):
+        import review_script
+        source = Path(review_script.__file__).read_text(encoding='utf-8')
+        for field, element in REVIEW_SETUP_FIELDS.values():
+            self.assertIn(f"('{field}', '{element}')", source)
+
+    def test_sources_follow_the_resolver(self):
+        """A model profile value is reported as the source only when it is the value used."""
+        setup = {'quote_mode': 'llm', 'chunk_size': 1111, 'pass1_format': 'ordinary',
+                 'attribute_batch_size': 11, 'attribute_target_chars': 1100,
+                 'attribute_context_chars': 1200, 'instruct_target_chars': 1300,
+                 'instruct_context_chars': 1400, 'delivery_direction': 'gaps'}
+        profile = {'quote_mode': 'quotes', 'chunk_size': 2222, 'pass1_format': 'compact',
+                   'attribute_batch_size': 22, 'attribute_target_chars': 2100,
+                   'attribute_context_chars': 2200, 'instruct_target_chars': 2300,
+                   'instruct_context_chars': 2400, 'delivery_direction': 'directed'}
+        resolved_key = {'quote_mode': 'segmentation'}
+        for key, (field, _) in tp.GENERATION_SETUP_FIELDS.items():
+            with self.subTest(key):
+                profile_key = tp.MODEL_PROFILE_SETTINGS.get(key, resolved_key.get(key, key))
+                model_profile = {profile_key: profile[key]}
+                config = {'llm_mode': 'local', 'llm_local': {'model_name': 'fixture-model'},
+                          'generation': {field: setup[key],
+                                         'three_pass_model_profiles': {'fixture-model': model_profile}}}
+                with patch.object(tp, 'load_default_model_profiles', return_value={}):
+                    settings = tp.resolve_three_pass_generation_settings(config)
+                source = tp.get_generation_setting_sources(settings['model_profile'], {})[key + '_source']
+                used = settings[resolved_key.get(key, key)]
+                self.assertIn(used, (setup[key], profile[key]))
+                self.assertEqual('model_profile' if used == profile[key] else 'setup', source)
+                self.assertEqual('command_line',
+                                 tp.get_generation_setting_sources(model_profile, {key: 1})[key + '_source'])
+
+    def test_header_names_each_setting_under_its_label_and_source(self):
+        config = json.loads(json.dumps(CONFIG))
+        config['generation']['three_pass_model_profiles'] = {
+            CONFIG['llm_remote']['model_name']: {'chunk_size': 1500}}
+        config['generation']['three_pass_instruct_target_chars'] = 4000
+        with tempfile.TemporaryDirectory() as tmp:
+            log = run_generation(tmp, config=config)
+            record = get_run_records(tmp)[0]['run']
+        lines = log.splitlines()
+        self.assertIn('#   Step 1: text per request (three_pass_chunk_size) = 1500 [model_profile]', lines)
+        self.assertIn('#   Step 3: text per request (three_pass_instruct_target_chars) = 4000 [setup]', lines)
+        self.assertIn('#   Step 1: dialogue detection (three_pass_segmentation) = auto [setup]', lines)
+        self.assertEqual(('model_profile', 'setup'),
+                         (record['chunk_size_source'], record['instruct_target_chars_source']))
+        self.assertEqual(len(tp.GENERATION_SETUP_FIELDS), len(get_block(log, 'Setup fields (Setup-tab label '
+                                                                         '(config field) = value [source])')))
+
+    def test_review_header_labels_its_text_per_request(self):
+        from tests.test_review_checkpoint_disposition import make_book, run_review
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': tmp}):
+            root = Path(tmp)
+            lines = run_review(root, make_book(root), [True] * 4, ctx=0)['lines']
+        self.assertIn('#   Review: text per request (review_target_chars) = 1 [setup]', lines)
+
+
+class RunEndTests(unittest.TestCase):
+    def run_single(self, task, rc=0, *, cancel=False, lines=()):
+        import core
+        state = {'running': False, 'logs': [], 'cancel': cancel, 'pid': None, 'process': None,
+                 'start_time': None, **({'status': 'idle'} if task == 'review' else {})}
+
+        def stream(command, cwd, actual_state, **kwargs):
+            actual_state['logs'].extend(lines)
+            with open(kwargs['log_file'], 'a', encoding='utf-8') as handle:
+                handle.write('worker output\n')
+            return rc, list(lines)
+
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': tmp}))
+            stack.enter_context(patch.dict(core.process_state, {task: state}))
+            stack.enter_context(patch.object(core, 'API_LOG_DIR', tmp))
+            stack.enter_context(patch.object(core, 'REPORTS_DIR', str(Path(tmp, 'reports'))))
+            stack.enter_context(patch.object(core, '_stream_subprocess_to_logs', side_effect=stream))
+            stack.enter_context(patch.object(core, '_llm_summarize_report', side_effect=AssertionError))
+            core.run_process([sys.executable, '-u', '/home/tester/app/three_pass_generate.py',
+                              '/home/tester/books/source.txt', '--first-person-narrator', NAME,
+                              '--chunk-size', '3000', '--base-url', 'https://llm.private-host.example/v1'],
+                             task)
+            log = Path(tmp, f'{task}-latest.log').read_text(encoding='utf-8').splitlines()
+            records = [record['run'] for record in get_run_records(tmp, 'run_end')]
+        return log, records
+
+    def assert_run_end(self, log, records, task, status):
+        self.assertEqual(1, len(records))
+        self.assertEqual((task, status), (records[0]['task'], records[0]['status']))
+        self.assertIsInstance(records[0]['elapsed_seconds'], float)
+        self.assertEqual(f"# run_end task={task} status={status} elapsed_seconds={records[0]['elapsed_seconds']}",
+                         log[-1])
+        self.assertEqual(1, sum(line.startswith('# run_end') for line in log))
+
+    def test_single_runs_end_with_their_status(self):
+        cases = [('script', {}, 'finished'), ('script', {'rc': 1}, 'failed'),
+                 ('script', {'rc': -15, 'cancel': True}, 'cancelled'),
+                 ('review', {'lines': ['Review complete: 2 -> 2 entries']}, 'finished'),
+                 ('review', {'lines': ['Batches failed: 1']}, 'waiting'),
+                 ('review', {'rc': 2}, 'failed')]
+        for task, options, status in cases:
+            with self.subTest(task=task, status=status):
+                log, records = self.run_single(task, **options)
+                self.assert_run_end(log, records, task, status)
+
+    def test_task_log_command_line_names_no_path_url_or_name(self):
+        log, _ = self.run_single('script')
+        self.assertEqual('# <redacted> -u three_pass_generate.py <redacted> --first-person-narrator <redacted> '
+                         '--chunk-size 3000 --base-url <redacted>', log[1])
+        self.assertIsNone(FORBIDDEN.search(log[1]), log[1])
+
+    def run_batch(self, task, statuses=(), *, cancel=False, error=None):
+        import core
+        state = {'running': True, 'logs': [], 'cancel': cancel, 'tasks': [], 'process': None, 'pid': None}
+
+        def callback():
+            core._init_task_log(task)
+            state['tasks'] = [{'status': status} for status in statuses]
+            if error is not None:
+                raise error
+
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': tmp}))
+            stack.enter_context(patch.dict(core.process_state, {task: state}))
+            stack.enter_context(patch.object(core, 'API_LOG_DIR', tmp))
+            stack.enter_context(patch.object(core, 'RUN_HISTORY_DIR', str(Path(tmp, 'runs'))))
+            stack.enter_context(patch.object(core, 'record_failure'))
+            core._run_claimed_background_task(task, callback)
+            log = Path(tmp, f'{task}-latest.log').read_text(encoding='utf-8').splitlines()
+            records = [record['run'] for record in get_run_records(tmp, 'run_end')]
+        return log, records
+
+    def test_batch_runs_end_with_their_status(self):
+        cases = [('batch_script', {'statuses': ('done', 'skipped')}, 'finished'),
+                 ('batch_review', {'statuses': ('done', 'incomplete')}, 'waiting'),
+                 ('batch_review', {'statuses': ('done', 'failed', 'incomplete')}, 'failed'),
+                 ('batch_script', {'statuses': ('done', 'cancelled'), 'cancel': True}, 'cancelled'),
+                 ('batch_script', {'error': RuntimeError('fixture')}, 'failed')]
+        for task, options, status in cases:
+            with self.subTest(task=task, status=status):
+                log, records = self.run_batch(task, **options)
+                self.assert_run_end(log, records, task, status)
+
+    def test_other_tasks_write_no_run_end(self):
+        import core
+        log, records = self.run_batch('voicelab', ('done',))
+        self.assertEqual([], records)
+        self.assertFalse(any(line.startswith('# run_end') for line in log))
+        self.assertNotIn('lora_training', core.RUN_END_TASKS + core.BATCH_RUN_END_TASKS)
+
+    def test_quiet_worker_lines_reach_the_file(self):
+        """#2736: lines printed before the worker goes quiet are on disk while it waits."""
+        import core
+        child = [sys.executable, '-u', '-c',
+                 "import time\nprint('line A', flush=True)\ntime.sleep(1.5)\n"
+                 "print('line B', flush=True)\nprint('line C', flush=True)\nprint('line D', flush=True)\n"
+                 "time.sleep(4)\nprint('line E', flush=True)"]
+        state = {'running': True, 'logs': [], 'cancel': False}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(core.process_state, {'flush_probe': state}):
+            log = Path(tmp, 'probe-latest.log')
+            log.write_text('# header\n', encoding='utf-8')
+            worker = threading.Thread(target=core._stream_subprocess_to_logs, args=(child, tmp, state),
+                                      kwargs={'log_file': str(log)}, daemon=True)
+            worker.start()
+            deadline = time.monotonic() + 20
+            while 'line D' not in state['logs'] and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertIn('line D', state['logs'])
+            time.sleep(1.0)
+            waiting = log.read_text(encoding='utf-8').splitlines()
+            worker.join(20)
+            finished = log.read_text(encoding='utf-8').splitlines()
+        self.assertEqual(['# header', 'line A', 'line B', 'line C', 'line D'], waiting)
+        self.assertEqual(waiting + ['line E'], finished)
+
+
+class RedactedLogLineTests(unittest.TestCase):
+    def test_generation_settings_line_names_the_model_file_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = run_generation(tmp)
+        line = next(line for line in log.splitlines() if line.startswith('Three-pass generation:'))
+        self.assertIn('model=Private-Model-Q4.gguf,', line)
+        self.assertIsNone(FORBIDDEN.search(line), line)
+
+    def test_review_connection_lines_name_no_endpoint_or_model_path(self):
+        from tests import test_review_checkpoint_disposition as fixture
+        hostile = {'base_url': CONFIG['llm_remote']['base_url'], 'model_name': CONFIG['llm_remote']['model_name']}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': tmp}), \
+                patch.dict(fixture.CONFIG['llm_remote'], hostile):
+            root = Path(tmp)
+            lines = fixture.run_review(root, fixture.make_book(root), [True] * 4, ctx=0)['lines']
+        self.assertIn('Connecting to: remote endpoint (address not logged)', lines)
+        self.assertIn('Using model: Private-Model-Q4.gguf', lines)
+        for line in lines:
+            if line.startswith(('Connecting to:', 'Using model:')):
+                self.assertIsNone(FORBIDDEN.search(line), line)
+
+    def test_command_line_keeps_flags_numbers_and_ids(self):
+        get = review_startup.get_safe_command_line
+        run_id = 'ab' * 16
+        self.assertEqual(f'<redacted> -u review_script.py --context-window 0 --active-run-id {run_id} '
+                         '--ratio 0.5 <redacted> <redacted> <redacted>',
+                         get(['C:\\Python\\python.exe', '-u', 'C:\\app\\review_script.py', '--context-window', 0,
+                              '--active-run-id', run_id, '--ratio', '0.5', SECRET, 'book.txt',
+                              'http://10.1.2.3:1234/v1']))
+
+
+class RetryIntentTests(unittest.TestCase):
+    def test_retry_of_a_failed_run_is_recovered(self):
+        for intent, expected in (('retry', 'recovered'), ('generate', 'resumed')):
+            with self.subTest(intent), tempfile.TemporaryDirectory() as tmp:
+                self.assertIn('fixture interruption', run_generation(
+                    tmp, fail_attribution=True, extra=('--segmentation', 'llm')))
+                run_generation(tmp, extra=('--segmentation', 'llm', '--run-intent', intent))
+                self.assertEqual(['fresh', expected],
+                                 [record['run']['resume'] for record in get_run_records(tmp)])
+
+    def test_fresh_run_stays_fresh_under_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_generation(tmp, extra=('--run-intent', 'retry'))
+            self.assertEqual(['fresh'], [record['run']['resume'] for record in get_run_records(tmp)])
+
+    def test_router_passes_retry_and_not_generate(self):
+        from fastapi import BackgroundTasks
+        from routers import script
+        from tests import test_script_recovery_transaction as transactions
+        from book_state_transaction import get_book_operation_token
+        case = transactions.StartOverAdmissionTests()
+        with case.fixture() as (root, source, checkpoint, manifest, state):
+            data = json.loads(state.read_text())
+            data.pop('script_generation_selection', None)
+            state.write_text(json.dumps(data))
+            tasks = BackgroundTasks()
+            with patch.object(script, 'get_script_recovery_manifest', return_value={'status': 'failed'}):
+                confirmation = script.GenerateScriptRequest(
+                    legacy_checkpoint_token=script.get_script_recovery_token(
+                        script.get_current_generation_checkpoint()),
+                    legacy_book_token=get_book_operation_token(str(root)))
+                script.start_script_generation(tasks, str(source), confirmation, require_recovery=True)
+            retry = tasks.tasks[0].args[2].args[0]
+            for task, claim in list(transactions.core._task_claims.items()):
+                transactions.core.release_gpu_task_claim(task, claim['id'])
+            commands = []
+            with patch.object(script, 'run_process', side_effect=lambda command, task: commands.append(command)):
+                script.start_script_generation(BackgroundTasks(), str(source),
+                                               script.GenerateScriptRequest(start_over=True))
+                for worker in case.start_over_workers.values():
+                    worker.join(15)
+        self.assertEqual('retry', retry[retry.index('--run-intent') + 1])
+        self.assertEqual(1, len(commands))
+        self.assertNotIn('--run-intent', commands[0])
+
+
+class RefusalRecordTests(unittest.TestCase):
+    def test_refusal_before_the_checkpoint_decision_is_recorded(self):
+        def refuse(chars, params=None):
+            if params is not None:  # inside run_three_pass, before its checkpoint decision
+                raise RuntimeError('fixture refusal')
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tp, 'validate_instruct_context_chars',
+                                                               side_effect=refuse):
+            log = run_generation(tmp, expect_exit=True)
+            records = [record['run'] for record in get_run_records(tmp)]
+        self.assertIn('Error: fixture refusal', log)
+        self.assertEqual(1, len(records))
+        record = records[0]
+        self.assertEqual(('script', 'unknown', 'RuntimeError', 1),
+                         (record['task'], record['resume'], record['refusal'], record['exit_code']))
+        self.assertEqual(('remote', 'Private-Model-Q4.gguf'), (record['provider_mode'], record['model']))
+        self.assertEqual(record, get_header_blocks(log)[0])
+        self.assertIsNone(FORBIDDEN.search(json.dumps(record)))
+
+    def test_refusal_before_the_config_loads_names_no_provider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_generation(tmp, extra=('--first-person-narrator', 'Zed'), expect_exit=True)
+            records = [record['run'] for record in get_run_records(tmp)]
+        self.assertEqual([('script', 'unknown', 'SystemExit', 2, None, None)],
+                         [(r['task'], r['resume'], r['refusal'], r['exit_code'], r['provider_mode'], r['model'])
+                          for r in records])
+
+    def test_review_refusal_is_recorded_once(self):
+        from tests.test_review_checkpoint_disposition import make_book, run_review
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': tmp}):
+            root = Path(tmp)
+            make_book(root)
+            with self.assertRaises(SystemExit):
+                run_review(root, root / 'scripts' / 'missing.json', [True] * 4)
+            records = [record['run'] for record in get_run_records(tmp)]
+        self.assertEqual([('batch_review', 'unknown', 'SystemExit')],
+                         [(r['task'], r['resume'], r['refusal']) for r in records])
+
+    def test_completed_runs_and_clean_exits_add_no_refusal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_generation(tmp)
+            run_generation(tmp, fail_attribution=True, extra=('--segmentation', 'llm'))
+            self.assertEqual(['fresh', 'fresh'], [record['run']['resume'] for record in get_run_records(tmp)])
+
+        @review_startup.record_run_refusal
+        def clean_exit():
+            review_startup.bind_run_context('script')
+            raise SystemExit(0)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': tmp}):
+            with self.assertRaises(SystemExit):
+                clean_exit()
+            self.assertEqual([], get_run_records(tmp))
 
 
 if __name__ == '__main__':
