@@ -2034,6 +2034,16 @@ _AUTO_LOCATION = _get_auto_location_pattern(_AUTO_NOMINAL, _AUTO_LOCATION_PREP)
 # A following personal subject can start its own clause ("of polished brass
 # she read"). Consume the head and lower-case common words in its attachment.
 _AUTO_COMMON_WORD = rf"(?!(?i:he|she|they|we|you|i|it|who|which|that)\b){_AUTO_NP_WORD}"
+# #2759: a quoted term inside a noun phrase, as in "the infamous 'Hell' mode".
+# An article and one or two words lead to it, and a lower-case noun follows.
+# A body with clause punctuation or a dash anywhere, or a final full stop
+# before any nested closing mark or emphasis marker, is shaped like speech.
+_AUTO_TERM_MODIFIER_LEAD = re.compile(r"\b(?:the|an?|this|that|these|those)\s+(?:[^\W\d_][\w’'-]*\s+){1,2}$", re.I)
+_AUTO_TERM_MODIFIER_HEAD = re.compile(
+    r"[ \t]+(?!(?:or|but|nor|to|for|into|onto|upon|as|than|so|if|when|while|because|until|till|before|after"
+    r"|about|against|around|between|among|within|without|during|since)\b)"
+    rf"(?=[a-z]){_AUTO_COMMON_WORD}\b(?<!ly)")
+_AUTO_CLAUSE_SHAPED_BODY = re.compile(r"[,;:!?…。！？，、—–]|--|\.[\"'’”»」』)\]_*]*\s*$")
 _AUTO_COMMON_NOMINAL = rf"{_AUTO_COMMON_WORD}(?:\s+(?=(?-i:[a-z])){_AUTO_COMMON_WORD}){{0,3}}?"
 _AUTO_PLACEMENT_PREP = rf"(?:{_AUTO_LOCATION_PREP}|beneath|below)"
 _AUTO_QUALIFIED_LOCATION = (rf"(?:(?i:right|just|directly|immediately)\s+)?"
@@ -2199,7 +2209,17 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
 
 
 def _get_legacy_auto_quote_role(prefix, body, suffix, single, has_next):
+    return _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next)[0]
+
+
+def _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next):
+    """-> (role, is_default) from the rules every build before #2690 used.
+
+    `is_default` is True when no rule fired, so `role` is only the quote mark's
+    convention: SPOKEN for a double quote, NARRATOR for a single one (#2759).
+    """
     role = "NARRATOR" if single else "SPOKEN"
+    is_default = False
     marked = _PRINTED_LABEL.search(prefix.rstrip().removesuffix(","))
     # A tag introducing the next quotation does not also settle this one.
     following_tag = _AUTO_SPEECH_TAIL.match(suffix)
@@ -2221,7 +2241,9 @@ def _get_legacy_auto_quote_role(prefix, body, suffix, single, has_next):
                      or (not prefix.strip() or prefix.rstrip()[-1] in _SENTENCE_END)
                      and (not suffix.strip() or suffix.lstrip()[0].isupper())):
         role = None  # model chooses for this complete quotation only
-    return role
+    else:
+        is_default = True
+    return role, is_default
 
 
 _AUTO_SENTENCE_START = re.compile(r"(?<=[.!?…])[\"”’»)\]]*\s+(?=\S)|\n\s*(?=\S)")
@@ -2283,33 +2305,44 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
     like a continued speech. Where neither balances, Auto cannot read the
     chunk. Either way the chunk is `auto_quote_unverified`, so Step 1 asks the
     model, and it keeps the strict pairing's spans for the Pass 1 gate.
+
+    `auto_quote_defaults` lists the spans whose role no rule decided (#2759).
+    Every other span's role, or its None, came from a rule.
     """
     strict = _paired_quote_intervals(text, 0, len(text))
     continuations = []
     paired = _paired_quote_intervals(text, 0, len(text), continuations)
+    defaults = []
     if paired is not None and (strict is None or (paired == strict and not continuations)):
         spans = _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after,
-                                      abstention_sink=abstention_sink)
+                                      abstention_sink=abstention_sink, default_sink=defaults)
         if spans is None:
             return {"auto_quote_unverified": True}
         if not spans:
             return {}
         reading = {"auto_quote_spans": spans}
+        if defaults:
+            reading["auto_quote_defaults"] = tuple(defaults)
         if strict is None:
             reading["auto_quote_strict_unbalanced"] = True
         if continuations:
             reading["auto_quote_continuations"] = tuple(continuations)
         return reading
     spans = None if strict is None else _get_auto_quote_spans(
-        text, strict, single_spans, auto_quote_roles, before, after, abstention_sink=abstention_sink)
-    return {"auto_quote_unverified": True, **({"auto_quote_spans": spans} if spans else {})}
+        text, strict, single_spans, auto_quote_roles, before, after, abstention_sink=abstention_sink,
+        default_sink=defaults)
+    return {"auto_quote_unverified": True, **({"auto_quote_spans": spans} if spans else {}),
+            **({"auto_quote_defaults": tuple(defaults)} if spans and defaults else {})}
 
 
-def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None):
+def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
+                          default_sink=None):
     """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
 
     The list is empty when every role is the default, and None when a single
-    span and a paired one cross.
+    span and a paired one cross. `default_sink` receives `(open, close, role)`
+    for each span whose role no rule decided: the quote mark's default, or
+    None where Auto leaves a term-shaped guess to the model (#2759).
     """
     # Work on outer siblings only. The single-quote scanner also sees inner
     # quotes in double-quoted dialogue, and conversely a single can nest a pair.
@@ -2373,7 +2406,18 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                   and not (_AUTO_BARE_READ.search(prefix) and not _contains_paired_quote(body))):
                 # Bare "read" can be silent or aloud. Nested quotes retain the
                 # established convention and all other spans keep the older evidence.
-                role = _get_legacy_auto_quote_role(prefix, body, suffix, single, has_next)
+                role, is_default = _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next)
+                if is_default:
+                    if (auto_quote_roles is True and role == "SPOKEN" and _AUTO_TERM_MODIFIER_LEAD.search(prefix)
+                            and _AUTO_TERM_MODIFIER_HEAD.match(suffix) and not _AUTO_FINITE_PREDICATE.match(suffix)
+                            and not _AUTO_CLAUSE_SHAPED_BODY.search(body)):
+                        # #2759: no rule says this quote is speech, and it is
+                        # shaped like a term that modifies a noun, as in "the
+                        # infamous 'Hell' mode". The gate must not hold the
+                        # model to the guess.
+                        role = None
+                    if default_sink is not None:
+                        default_sink.append((start, end, role))
         changed |= role != ("NARRATOR" if single else "SPOKEN")
         result.append((start, end, role))
     return result if changed else []
@@ -2384,6 +2428,17 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
 
     `continuations` are the offsets of the marks that reopen a continued speech
     (`auto_quote_continuations`). A row may drop them with the outer marks.
+    """
+    return _walk_auto_quote_rows(source, entries, spans, first, continuations)[0]
+
+
+def _walk_auto_quote_rows(source, entries, spans, first, continuations=()):
+    """-> (end, stop) for `_get_auto_quote_rows_end` (#2759).
+
+    `end` is that function's result. `stop` is None when the rows cover the
+    source, else `(row, span)`: the index of the row where the walk stopped
+    (None when the rows ran out) and the `(open, close, role)` quote it was
+    checking then, or None when it stopped in narration.
     """
     def output_words():
         for i in range(first, len(entries)):
@@ -2419,28 +2474,58 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
             current = next(output, None)
         return True
 
+    def stop(span=None):
+        return None, (current[2] if current else None, span)
+
     pos = 0
-    for start, end, role in spans:
-        if not consume(pos, start, "NARRATOR") or current is None:
-            return None
+    for span in spans:
+        start, end, role = span
+        if not consume(pos, start, "NARRATOR"):
+            return stop()
+        if current is None:
+            return stop(span)
         role = role or current[1]
         if role == "SPOKEN" and previous_row == current[2]:
-            return None
+            return stop(span)
         keep_marks = role == "NARRATOR" and current[:2] == (source[start], role)
         if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role,
                        () if keep_marks else continuations):
-            return None
+            return stop(span)
         pos = end + 1
     if (not consume(pos, len(source), "NARRATOR") or previous_row is None
             or (current and current[2] == previous_row)):
-        return None
-    return previous_row + 1
+        return stop()
+    return previous_row + 1, None
 
 
 def matches_auto_quote_roles(source, entries, spans, continuations=()):
     """Allow paired delimiters on mentions and one model-selected role per unresolved span."""
     return isinstance(entries, list) and _get_auto_quote_rows_end(
         source, entries, spans, 0, continuations) == len(entries)
+
+
+# The longest disputed quote a finding repeats (#2759).
+SEGMENT_QUOTE_SPAN_CHARS = 80
+
+
+def _get_auto_quote_role_findings(source, entries, spans, continuations=()):
+    """-> [] when `entries` match the Auto roles, else one finding.
+
+    The finding names the row where the rows left the source, and the quote
+    the gate was checking there, if any (#2759).
+    """
+    end, stop = _walk_auto_quote_rows(source, entries, spans, 0, continuations)
+    if end == len(entries):
+        return []
+    row, span = stop or (end, None)
+    finding = {"code": "quote_region_misclassified",
+               "entry_number": len(entries) if row is None else row + 1,
+               "message": "Preserve the source text and order, keeping spoken quotations separate from narration."}
+    if span:
+        start, close, role = span
+        finding.update(quote_span=source[start:close + 1][:SEGMENT_QUOTE_SPAN_CHARS],
+                       quote_offset=start, quote_role=role)
+    return [finding]
 
 
 def _split_quote_regions(source_text):
@@ -3687,10 +3772,8 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         spans = None
     if spans:
         quote_gate = "ran"
-        quote_findings = [] if matches_auto_quote_roles(
-            source_text, entries, spans, analysis.get("auto_quote_continuations", ())) else [{
-            "code": "quote_region_misclassified", "entry_number": 1,
-            "message": "Preserve the source text and order, keeping spoken quotations separate from narration."}]
+        quote_findings = _get_auto_quote_role_findings(
+            source_text, entries, spans, analysis.get("auto_quote_continuations", ()))
         if not quote_findings:
             # Exact positional matching established the roles of all source
             # occurrences, including repeated terms and model-resolved spans.

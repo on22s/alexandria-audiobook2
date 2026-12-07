@@ -9194,6 +9194,21 @@
     , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_unverified_chunks_plan_with_the_marks_split"
     , "tests.test_issue_2735_unpaired_quote_auto_roles.UnpairedQuoteAutoRolesTests.test_wrong_way_closer_and_crossing_boundaries_defer_to_model"
   ]
+  , "test_issue_2759_auto_quote_default_roles": [
+    "tests.test_issue_2759_auto_quote_default_roles.DisputedSpanFindingTests.test_finding_in_narration_names_the_row_without_a_quote"
+    , "tests.test_issue_2759_auto_quote_default_roles.DisputedSpanFindingTests.test_finding_names_the_last_row_when_the_rows_run_out"
+    , "tests.test_issue_2759_auto_quote_default_roles.DisputedSpanFindingTests.test_finding_names_the_row_and_the_quote"
+    , "tests.test_issue_2759_auto_quote_default_roles.DisputedSpanFindingTests.test_long_quote_is_cut_to_the_limit"
+    , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_another_term_inside_a_noun_phrase_is_left_to_the_model"
+    , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_clause_shaped_guesses_still_bind"
+    , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_guesses_outside_a_noun_phrase_still_bind"
+    , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_issue_repro_passes_and_the_guess_is_recorded"
+    , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_narrating_the_tagged_speech_still_fails"
+    , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_progress_saved_with_the_guess_still_resumes"
+    , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_saved_policies_keep_binding_the_guess"
+    , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_step1_accepts_the_correct_reply_on_the_first_attempt"
+    , "tests.test_issue_2759_auto_quote_default_roles.GuessedTermRoleTests.test_term_shaped_roles_with_evidence_still_bind"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
