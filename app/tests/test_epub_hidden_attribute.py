@@ -2018,15 +2018,21 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
     def test_a_usable_non_ascii_codec_refuses_a_byte_it_leaves_undefined(self):
         # #2520 pinned load_epub narrating U+FFFD for cp1252's undefined 0x81
         # (#2504). #2449: the declared decode cannot read it, so the chapter
-        # is refused by codec instead.
-        doc = (b'<?xml version="1.0" encoding="cp1252"?>'
-               b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
-               b'<title>T</title></head><body><p>A\xc2\x81B</p>'
-               b'<p hidden="">SECRET</p><p>After.</p></body></html>')
-        raw = make_epub('', raw_document=doc, toc_links=[])
-        with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
-                                    r"is not valid cp1252: .*'ch1\.xhtml'"):
-            _load_bytes(raw)
+        # is refused by codec instead. The pair 0xC2 0x81 is also UTF-8 for
+        # U+0081, so since #2707 review 2 L1 that chapter is refused as a
+        # declaration its UTF-8 bytes contradict; a lone 0x81 is not UTF-8.
+        def doc(byte):
+            return (b'<?xml version="1.0" encoding="cp1252"?>'
+                    b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                    b'<title>T</title></head><body><p>A' + byte + b'B</p>'
+                    b'<p hidden="">SECRET</p><p>After.</p></body></html>')
+        for byte, message in ((b'\x81', r"is not valid cp1252: .*'ch1\.xhtml'"),
+                              (b'\xc2\x81', r"declares cp1252 but its bytes are "
+                                            r"UTF-8: .*'ch1\.xhtml'")):
+            raw = make_epub('', raw_document=doc(byte), toc_links=[])
+            with self.subTest(byte=byte), self.assertRaisesRegex(
+                    alignment.EpubMarkupRefusal, message):
+                _load_bytes(raw)
 
     def test_strip_hidden_xml_declines_undecodable_bytes_and_keeps_a_literal_replacement(self):
         # The docstring's None contract: an unusable declaration over bytes
@@ -2923,10 +2929,9 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             ('Shift_JIS beside a UTF-8 meta', page(
                 'Shift_JIS', japanese, '<meta charset="utf-8"/>').encode('shift_jis'),
              japanese),
-            # Bytes that do not match a Latin-1 declaration still decode, so
-            # every reader narrates the same misreading.
-            ('ISO-8859-1 declared over UTF-8', page('ISO-8859-1', 'Café.').encode(
-                'utf-8'), 'CafÃ©.'),
+            # ISO-8859-1 declared over UTF-8 bytes narrated "CafÃ©." here. Every
+            # reader refuses it since #2707 review 2 L1
+            # (test_a_declaration_its_utf8_bytes_contradict_is_refused).
         )
         for label, doc, visible in rows:
             for media_type in ('application/xhtml+xml', 'text/html'):
@@ -3078,8 +3083,9 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 ('windows-31j', japanese, 'cp932'), ('Windows-31J', cp932_only, 'cp932'),
                 ('x-euc-jp', japanese, 'euc-jp'),
                 ('csEUCPkdFmtJapanese', japanese, 'euc-jp'),
-                # Bytes shift_jis reads keep its mapping: 0x8160 stays WAVE DASH.
-                ('Shift_JIS', '〜です。', 'shift_jis'))
+                # Bytes shift_jis reads keep its mapping: 0x8160 stays WAVE DASH,
+                # under x-sjis too (cp932 reads it as FULLWIDTH TILDE).
+                ('Shift_JIS', '〜です。', 'shift_jis'), ('x-sjis', '〜です。', 'shift_jis'))
         for label, text, codec in rows:
             doc = page(text, declaration=f'<?xml version="1.0" encoding="{label}"?>'
                        ).encode(codec)
@@ -3106,7 +3112,181 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 with self.subTest(stray=stray, text=text):
                     self.assertRegex(str(alignment.get_epub_markup_refusal(
                         doc, 'OEBPS/ch1.xhtml')), 'is not valid shift_jis: ')
-        self.assertIsNone(alignment._find_whatwg_japanese_codec('x-unknown'))
+        self.assertIsNone(alignment._find_alexandria_codec('x-unknown'))
+
+    @staticmethod
+    def _every_reader_refusal(doc, media_type):
+        """The message each of extraction, load_epub and read-aloud raises."""
+        raw = make_epub('', raw_document=doc, toc_links=[], media_type=media_type)
+        messages = {}
+        for name, read in (
+                ('extraction', lambda: extract_epub_text('synthetic.epub',
+                                                         archive_bytes=raw)),
+                ('load_epub', lambda: _load_bytes(raw)),
+                ('read-aloud', lambda: get_xhtml_segments(raw, 'OEBPS/ch1.xhtml'))):
+            try:
+                read()
+            except ValueError as error:
+                messages[name] = str(error)
+            else:
+                messages[name] = None
+        return messages
+
+    def test_no_japanese_label_narrates_a_private_use_character(self):
+        # #2707 review 2 M1: Python's cp932 reads the user-defined pairs
+        # 0xF040-0xF9FC as private-use U+E000-U+E757, 0xA0 and 0xFD-0xFF as
+        # U+F8F0-U+F8F3, and 0x80 as U+0080. The Shift_JIS promotion checked
+        # only the single bytes, and windows-31j, cp932 and MS932 read straight
+        # through cp932, so a gaiji reached the script and the speech text
+        # dropped it. Every Japanese label now refuses it in every reader, as
+        # main refused it under shift_jis.
+        page = self._page
+        labels = (('Shift_JIS', 'shift_jis'), ('sjis', 'shift_jis'),
+                  ('x-sjis', 'shift_jis'), ('X-SJIS', 'shift_jis'),
+                  ('windows-31j', 'cp932'), ('Windows-31J', 'cp932'),
+                  ('cp932', 'cp932'), ('MS932', 'cp932'),
+                  ('EUC-JP', 'euc_jp'), ('x-euc-jp', 'euc_jp'),
+                  ('csEUCPkdFmtJapanese', 'euc_jp'))
+        strays = (b'\xf0\x40', b'\xf5\x9e', b'\xf9\xfc', b'\xa0', b'\xfd', b'\xff',
+                  b'\x80')
+        for label, codec in labels:
+            source = 'euc-jp' if codec == 'euc_jp' else 'cp932'
+            texts = ('あQQ。',) if codec == 'euc_jp' else ('あQQ。', '①QQ。')
+            for text in texts:
+                for stray in strays:
+                    doc = page(text, declaration=(
+                        f'<?xml version="1.0" encoding="{label}"?>')).encode(
+                            source).replace(b'QQ', stray)
+                    message = f'is not valid {codec}: '
+                    with self.subTest(label=label, text=text, stray=stray):
+                        self.assertRegex(str(alignment.get_epub_markup_refusal(
+                            doc, 'OEBPS/ch1.xhtml')), message)
+                        for media_type in ('application/xhtml+xml', 'text/html'):
+                            for reader, refusal in self._every_reader_refusal(
+                                    doc, media_type).items():
+                                self.assertRegex(str(refusal), message,
+                                                 (reader, media_type))
+        # A private-use byte pair only in an attribute is damage no reader
+        # narrates, so the chapter reads as before. Under a cp932 label the
+        # rest of the chapter keeps cp932, so its NEC character is narrated.
+        for label, codec in labels:
+            source = 'euc-jp' if codec == 'euc_jp' else 'cp932'
+            text = '①髙橋です。' if codec == 'cp932' else '日本語です。'
+            doc = page(text, '<meta name="note" content="QQ"/>',
+                       f'<?xml version="1.0" encoding="{label}"?>').encode(
+                           source).replace(b'QQ', b'\xf0\x40')
+            for media_type in ('application/xhtml+xml', 'text/html'):
+                with self.subTest(label=label, attribute=True, media_type=media_type):
+                    self.assertIsNone(alignment.get_epub_markup_refusal(
+                        doc, 'OEBPS/ch1.xhtml'))
+                    self.assertEqual(dict.fromkeys(
+                        ('extraction', 'load_epub', 'read-aloud'), text),
+                        self._every_reader(doc, media_type))
+
+    def test_the_cp932_text_codec_is_cp932_with_private_use_as_damage(self):
+        # Every 1- and 2-byte input reads as Python's cp932 does, except that
+        # each unit cp932 reads as a private-use character or U+0080 is a
+        # decode error, handed to the caller's error handler.
+        codec, damage = alignment._CP932_TEXT_CODEC, alignment._CP932_DAMAGE_RE
+        self.assertEqual('cp932', codecs.lookup(codec).name)
+        for first in range(256):
+            for data in [bytes([first])] + [bytes([first, second])
+                                            for second in range(256)]:
+                expected = damage.sub('�', data.decode('cp932', 'replace'))
+                self.assertEqual(expected, data.decode(codec, 'replace'), data)
+        data = ('あ①'.encode('cp932') + b'\xf0\x40\xa0\x81 z\x80'
+                + '髙〜'.encode('cp932') + b'\xf9')
+        whole = damage.sub('�', data.decode('cp932', 'replace'))
+        self.assertEqual('あ①��� z�髙～�', whole)
+        for cut in range(len(data) + 1):
+            decoder = codecs.getincrementaldecoder(codec)('replace')
+            self.assertEqual(whole, decoder.decode(data[:cut])
+                             + decoder.decode(data[cut:], final=True), cut)
+        with self.assertRaises(UnicodeDecodeError) as caught:
+            b'ab\xf0\x40c'.decode(codec)
+        self.assertEqual((2, 4), (caught.exception.start, caught.exception.end))
+        self.assertEqual('a﷐b', codecs.getincrementaldecoder(codec)(
+            alignment._DECODE_DAMAGE_ERRORS).decode(b'a\xf0\x40b', final=True))
+
+    def test_only_cp932_yields_a_private_use_character_among_japanese_codecs(self):
+        # The cp932 text codec is the only guard because no other Japanese
+        # codec Python ships yields one of these characters for any 1- or
+        # 2-byte input, or any EUC 3-byte input. cp932 is the positive
+        # control: the scan must find its characters (Rule 21).
+        damage = alignment._CP932_DAMAGE_RE
+
+        def yields(codec):
+            inputs = [bytes([first]) for first in range(256)]
+            inputs += [bytes([first, second]) for first in range(256)
+                       for second in range(256)]
+            if codec.startswith('euc'):
+                inputs += [bytes([0x8f, second, third]) for second in range(0xa1, 0xff)
+                           for third in range(0xa1, 0xff)]
+            return any(damage.search(data.decode(codec, 'replace')) for data in inputs)
+
+        self.assertTrue(yields('cp932'))
+        for codec in ('shift_jis', 'euc_jp', 'shift_jis_2004', 'shift_jisx0213',
+                      'euc_jis_2004', 'euc_jisx0213'):
+            with self.subTest(codec=codec):
+                self.assertFalse(yields(codec))
+
+    def test_the_codec_search_function_is_registered_once(self):
+        # #2707 review 2 N3: a second load of this module under another name
+        # added a second search function. Registration is skipped when the
+        # module's codec already resolves.
+        with mock.patch.object(alignment.codecs, 'register') as register:
+            alignment._ensure_codec_search_registered()
+        register.assert_not_called()
+
+        def unknown(name):
+            raise LookupError(name)
+
+        with mock.patch.object(alignment.codecs, 'register') as register, \
+                mock.patch.object(alignment.codecs, 'lookup', unknown):
+            alignment._ensure_codec_search_registered()
+        register.assert_called_once_with(alignment._find_alexandria_codec)
+
+    def test_a_declaration_its_utf8_bytes_contradict_is_refused(self):
+        # #2707 review 2 L1: every reader now narrates a chapter's declared
+        # codec, so a legacy declaration over UTF-8 bytes narrated mojibake
+        # ("CafÃ©") where main's load_epub narrated "Café". It is refused in
+        # every reader instead, but only when a non-ASCII byte reaches
+        # narrated text.
+        page = self._page
+        latin = 'Café señor.'
+        for label, name in (('ISO-8859-1', 'iso8859-1'), ('windows-1252', 'cp1252'),
+                            ('Shift_JIS', 'shift_jis'), ('EUC-JP', 'euc_jp')):
+            doc = page(latin, declaration=(
+                f'<?xml version="1.0" encoding="{label}"?>')).encode()
+            message = (f"EPUB resource declares {name} but its bytes are UTF-8: "
+                       r"'(OEBPS/)?ch1\.xhtml'$")
+            with self.subTest(label=label):
+                self.assertRegex(str(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml')), message)
+                for media_type in ('application/xhtml+xml', 'text/html'):
+                    for reader, refusal in self._every_reader_refusal(
+                            doc, media_type).items():
+                        self.assertRegex(str(refusal), message, (reader, media_type))
+        # UTF-8 bytes confined to the head title, an attribute and a comment
+        # reach no narrated text, so the chapter reads as before.
+        doc = page('Plain text.<!-- é -->', '<meta name="note" content="señor"/>',
+                   '<?xml version="1.0" encoding="EUC-JP"?>').replace(
+                       '<title>T', '<title>Café').replace(
+                           '<p>', '<p title="é">').encode()
+        for media_type in ('application/xhtml+xml', 'text/html'):
+            with self.subTest(case='outside narrated text', media_type=media_type):
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml'))
+                self.assertEqual(dict.fromkeys(
+                    ('extraction', 'load_epub', 'read-aloud'), 'Plain text.'),
+                    self._every_reader(doc, media_type))
+        # ASCII and the UTF family are not contradicted: an ASCII declaration
+        # keeps its own refusal, and a UTF-8 declaration reads.
+        doc = page(latin, declaration='<?xml version="1.0" encoding="us-ascii"?>').encode()
+        self.assertRegex(str(alignment.get_epub_markup_refusal(doc, 'OEBPS/ch1.xhtml')),
+                         'is not valid ascii: ')
+        doc = page(latin, declaration='<?xml version="1.0" encoding="utf-8"?>').encode()
+        self.assertIsNone(alignment.get_epub_markup_refusal(doc, 'OEBPS/ch1.xhtml'))
 
     def test_read_aloud_reads_what_the_shared_decode_reads(self):
         # #2707 review 1: Expat reads iso-2022-jp as a single-byte codec and

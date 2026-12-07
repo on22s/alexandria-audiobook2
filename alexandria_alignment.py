@@ -316,19 +316,113 @@ _WHATWG_JAPANESE_CODEC_LABELS = {
     'cseucpkdfmtjapanese': 'euc_jp',
 }
 
+# What every cp932 read of EPUB markup decodes with, whatever the label
+# (``cp932``, ``MS932``, ``windows-31j``, or a Shift_JIS label promoted by
+# :func:`_is_cp932_only`). Python's cp932 maps the user-defined pairs 0xF040 to
+# 0xF9FC to private-use U+E000 to U+E757, and the single bytes 0xA0 and 0xFD to
+# 0xFF to private-use U+F8F0 to U+F8F3. A private-use character is unspeakable
+# (``speech_policy`` drops category ``Co``), so a gaiji in a name would vanish
+# from the audio without a word (#2707 review 2 M1). This codec reads those
+# bytes as decode damage instead, which every reader refuses when it reaches
+# narrated text, as main refused them under ``shift_jis``. Byte 0x80, which
+# cp932 reads as the C1 control U+0080, is damage too. No other Japanese codec
+# Python ships yields any of these characters.
+_CP932_TEXT_CODEC = 'alexandria_cp932_text'
+_CP932_DAMAGE_RE = re.compile('[\x80\ue000-\uf8ff\U000f0000-\U0010ffff]')
 
-def _find_whatwg_japanese_codec(name):
+
+def _decode_cp932_text(data, errors='strict', final=True):
+    """Decode ``data`` as cp932, with :data:`_CP932_DAMAGE_RE` output as errors.
+
+    Return ``(text, consumed)``. ``errors`` handles both cp932's own decode
+    errors and every byte sequence that would decode to a refused character,
+    so the tolerant reader replaces it and the damage scan marks it like any
+    other undecodable byte. Bytes left at the end of a non-final call are
+    not consumed.
+    """
+    data = bytes(data)
+    decoder = codecs.getincrementaldecoder('cp932')(errors)
+    text = decoder.decode(data, final)
+    if _CP932_DAMAGE_RE.search(text) is None:
+        return text, len(data) - len(decoder.getstate()[0])
+    # Walk cp932's own units: a single byte at or below 0x80, 0xA0-0xDF and
+    # 0xFD-0xFF; otherwise a lead byte with its trail when the pair maps, or
+    # a one-byte error when it does not, as CPython's decoder steps.
+    handler = codecs.lookup_error(errors)
+    parts, start, pos, size = [], 0, 0, len(data)
+    while pos < size:
+        byte = data[pos]
+        if byte <= 0x80 or 0xA0 <= byte <= 0xDF or byte >= 0xFD:
+            width = 1
+        elif pos + 1 >= size:
+            break  # an incomplete trailing pair: the tail decode below decides
+        else:
+            try:
+                data[pos:pos + 2].decode('cp932')
+            except UnicodeDecodeError:
+                pos += 1  # cp932's own error: the segment decode reports it
+                continue
+            width = 2
+        unit = data[pos:pos + width]
+        if _CP932_DAMAGE_RE.search(unit.decode('cp932')) is None:
+            pos += width
+            continue
+        parts.append(data[start:pos].decode('cp932', errors))
+        replacement, pos = handler(UnicodeDecodeError(
+            'cp932', data, pos, pos + width, 'private-use or C1 character'))
+        if pos < 0:
+            pos += size
+        parts.append(replacement)
+        start = pos
+    decoder = codecs.getincrementaldecoder('cp932')(errors)
+    parts.append(decoder.decode(data[start:], final))
+    return ''.join(parts), size - len(decoder.getstate()[0])
+
+
+class _Cp932TextIncrementalDecoder(codecs.BufferedIncrementalDecoder):
+    @staticmethod
+    def _buffer_decode(data, errors, final):
+        return _decode_cp932_text(data, errors, final)
+
+
+def _get_cp932_text_codec():
+    cp932 = codecs.lookup('cp932')
+    return codecs.CodecInfo(
+        name='cp932', encode=cp932.encode,
+        decode=lambda data, errors='strict': _decode_cp932_text(data, errors),
+        incrementalencoder=cp932.incrementalencoder,
+        incrementaldecoder=_Cp932TextIncrementalDecoder,
+        streamwriter=cp932.streamwriter)
+
+
+def _find_alexandria_codec(name):
     """Return the codec for a WHATWG Japanese label Python lacks, or None.
 
-    Registered as a codec search function, so ``codecs.lookup``, every
-    declaration check here and Expat's own codec lookup share one answer
-    (Rule 15).
+    Registered as a codec search function, so ``codecs.lookup`` and every
+    declaration check here share one answer (Rule 15). Expat never decodes
+    with these codecs: it refuses every multi-byte codec, and
+    ``parse_epub_xhtml_chapter`` retries that refusal through the shared
+    decode. It also answers :data:`_CP932_TEXT_CODEC`.
     """
+    if name == _CP932_TEXT_CODEC:
+        return _get_cp932_text_codec()
     target = _WHATWG_JAPANESE_CODEC_LABELS.get(name.replace('-', '_'))
     return codecs.lookup(target) if target else None
 
 
-codecs.register(_find_whatwg_japanese_codec)
+def _ensure_codec_search_registered():
+    """Register :func:`_find_alexandria_codec` unless a load already did.
+
+    The search functions live for the process, so a second load of this
+    module (under another name) must not add a second one.
+    """
+    try:
+        codecs.lookup(_CP932_TEXT_CODEC)
+    except LookupError:
+        codecs.register(_find_alexandria_codec)
+
+
+_ensure_codec_search_registered()
 
 # XML allows any amount of whitespace (or any other character) inside the
 # declaration, and Expat reads the whole declaration before it acts on
@@ -531,8 +625,8 @@ def _decode_head_encoding(raw: bytes) -> tuple[str, bool]:
     if (codec.name in _UTF16_32_CODECS
             and not _declared_multibyte_encoding_fits(raw, encoding)):
         return 'utf-8-sig', False
-    if codec.name == 'shift_jis' and _is_cp932_only(raw):
-        return 'cp932', True
+    if codec.name == 'cp932' or (codec.name == 'shift_jis' and _is_cp932_only(raw)):
+        return _CP932_TEXT_CODEC, True
     return encoding, True
 
 
@@ -556,22 +650,17 @@ def _is_cp932_only(raw):
     mappings (``\x81\x60`` is U+301C) do not change. A bounded slice may
     end inside a character, so neither decode is final.
 
-    Python's cp932 also reads the single bytes 0x80, 0xA0 and 0xFD-0xFF, as
-    U+0080 and U+F8F0-U+F8F3. Those bytes are errors to the WHATWG decoder
-    except 0x80, and neither shift_jis nor a browser yields those private-use
-    characters, so a chapter that needs one stays refused as damage.
+    The cp932 read is :data:`_CP932_TEXT_CODEC`, so bytes that only decode to
+    a private-use or C1 character keep ``shift_jis``, and its refusal, as on
+    main.
     """
-    for codec in ('shift_jis', 'cp932'):
+    for codec in ('shift_jis', _CP932_TEXT_CODEC):
         try:
-            text = codecs.getincrementaldecoder(codec)().decode(raw, final=False)
+            codecs.getincrementaldecoder(codec)().decode(raw, final=False)
         except UnicodeDecodeError:
             continue
-        return codec == 'cp932' and not _CP932_SINGLE_BYTE_EXTRAS.intersection(text)
+        return codec == _CP932_TEXT_CODEC
     return False
-
-
-# cp932's single-byte additions to shift_jis: 0x80, 0xA0, 0xFD, 0xFE, 0xFF.
-_CP932_SINGLE_BYTE_EXTRAS = frozenset('\x80\uf8f0\uf8f1\uf8f2\uf8f3')
 
 
 class EpubMarkupRefusal(ValueError):
@@ -1071,8 +1160,9 @@ class Html5CommentMixin:
     3.10.11 (the Windows runner) ends a comment at ``--`` + whitespace + ``>``
     and not at ``--!>``, narrates ``<!-->`` when no ``-->`` follows, and at
     ``close()`` narrates a comment left open at the end of the document.
-    3.10.20 and 3.10.22 end it at ``--!>`` and drop an open one. So ``<!-- a --!> b -->`` narrated ``b -->`` on Linux and nothing
-    on Windows. Extraction, the #2449 decision and ``load_epub``'s
+    3.10.20 and 3.10.22 end it at ``--!>`` and drop an open one. So
+    ``<!-- a --!> b -->`` narrated ``b -->`` on Linux and nothing on Windows.
+    Extraction, the #2449 decision and ``load_epub``'s
     BeautifulSoup parse put this before ``HTMLParser`` so every interpreter
     reads the newer rule (Rule 15). A parser that never calls ``close()`` (text
     extraction) still leaves an open comment unread at the end.
@@ -1570,6 +1660,45 @@ def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
     return _normalize_xml_declaration_to_utf8(text), False, False
 
 
+# Codecs whose declaration UTF-8 bytes cannot contradict: the UTF family
+# itself, and ASCII, whose non-ASCII bytes are already decode damage.
+_UTF8_COMPATIBLE_DECLARATIONS = frozenset({'utf-8', 'utf-8-sig', 'utf-7', 'ascii'})
+
+
+def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False):
+    """Return the refusal for a declaration that UTF-8 bytes contradict, or None.
+
+    A chapter that declares a legacy codec (``ISO-8859-1``, ``windows-1252``,
+    ``Shift_JIS``, ``EUC-JP``) over bytes that are strict UTF-8 decodes without
+    an error, so every reader would narrate the misreading (``CafÃ©``). Main's
+    ``load_epub`` narrated the UTF-8 text while the other readers narrated the
+    mojibake (#2707 review 2 L1). The chapter is refused in every reader
+    instead, but only when a non-ASCII byte reaches narrated text
+    (:func:`_has_narrated_decode_damage`, which marks every non-ASCII byte of
+    an ASCII decode). UTF-8 confined to a title, an attribute or a comment
+    reads as before. Real Shift_JIS, EUC-JP or Latin-1 text is almost never
+    strict UTF-8: a kana's lead byte 0x82 or 0xA4 cannot start a UTF-8
+    sequence, and a lone accented Latin-1 letter cannot either.
+    """
+    encoding, usable = _decode_head_encoding(data)
+    if not usable or data.isascii():
+        return None
+    name = codecs.lookup(encoding).name
+    if name in _UTF8_COMPATIBLE_DECLARATIONS or name in _UTF16_32_CODECS:
+        return None
+    try:
+        codecs.getincrementaldecoder('utf-8')().decode(data, final=not partial)
+    except UnicodeDecodeError:
+        return None
+    if not _has_narrated_decode_damage(
+            data, 'ascii', data.decode('ascii', 'replace'), partial=partial):
+        return None
+    message = f'EPUB resource declares {name} but its bytes are UTF-8'
+    if resource:
+        return EpubMarkupRefusal(f'{message}: {resource!r}')
+    return EpubMarkupRefusal(f'{message}.')
+
+
 def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
                                 errors='replace'):
     """Return ``(text, declared_usable, bomless_utf16)`` or raise the refusal.
@@ -1588,6 +1717,9 @@ def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
     reading = _read_utf16_markup_for_decision(data)
     refusal = _get_epub_markup_structure_refusal(
         data, resource, reading=reading)
+    if refusal is not None:
+        raise refusal
+    refusal = _get_contradicted_declaration_refusal(data, resource, partial=partial)
     if refusal is not None:
         raise refusal
     if errors == 'strict':
