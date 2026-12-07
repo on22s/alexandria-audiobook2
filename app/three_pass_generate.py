@@ -1705,8 +1705,8 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
         # Splitting it mechanically would undo the source-grounded role decision.
         spans = (quote_analysis or {}).get("auto_quote_spans")
         policy = get_segment_auto_quote_policy(params)
-        if spans and policy and (is_attached_auto_quote_policy(policy)
-                                 or matches_auto_quote_roles(chunk, repaired["entries"], spans)):
+        if spans and policy and (is_attached_auto_quote_policy(policy) or matches_auto_quote_roles(
+                chunk, repaired["entries"], spans, quote_analysis.get("auto_quote_continuations", ()))):
             # Fresh Auto checks the proposed roles before any literal re-split.
             # Saved policies retain their original repair behavior.
             return repaired
@@ -1934,13 +1934,19 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
         return None, None, "llm_mode"
     if mode == "auto" and not (quoted_must_be_spoken and unquoted_must_be_narrator):
         return None, None, "quote_gate_disabled"
+    if mode == "auto" and auto_quote_roles and analysis.get("auto_quote_unverified"):
+        # #2735: Auto could not pair this chunk's quote marks, or could pair them
+        # only by a reading it cannot confirm. Ask the model rather than certify
+        # the pre-#2690 split.
+        return None, None, "auto_quote_unverified"
     spans = analysis.get("auto_quote_spans") if mode == "auto" and auto_quote_roles else None
     if spans:
         if auto_quote_roles == LEGACY_AUTO_QUOTE_ROLES:
             return None, None, "auto_quote_roles_legacy"
         if any(role is None for _, _, role in spans):
             return None, None, "auto_quote_role_undecided"
-        if not matches_auto_quote_roles(chunk, analysis["regions"], spans):
+        if not matches_auto_quote_roles(chunk, analysis["regions"], spans,
+                                        analysis.get("auto_quote_continuations", ())):
             return None, None, "auto_quote_roles_disagree"
     if mode != "quotes" and (analysis.get("nested_single_quoted_speech")
                              or analysis.get("uncertain_single_quoted_speech")):
@@ -1984,7 +1990,8 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
             # spoken, outside is narration. Do not ask the model to rewrite
             # tiny attribution regions; live testing showed that invites
             # hallucinated expansion despite perfect source coverage.
-            # #2735: Auto without spans is certified by the pre-#2690 rule.
+            # Auto without spans here means the chunk's marks paired but no
+            # quote needed a role other than its default (#2735).
             reason = ("auto_quote_roles_agree" if spans else "auto_quote_roles_skipped_no_auto_quote_spans"
                       if mode == "auto" and auto_quote_roles else "segment_gate_passed")
             return regions, ("quote_presegmented_repaired" if analysis["repairs"]
@@ -2775,7 +2782,9 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
             unresolved_analyses[index] = analysis
             # Model-only mode still sends Pass 1. Where both gates enforce
             # the quote boundaries, size later passes with those source rows.
-            if settings["segmentation"] == "llm":
+            # So does a chunk Auto could not verify: its marks still split it
+            # the way the pre-#2690 rule did (#2735).
+            if settings["segmentation"] == "llm" or analysis.get("auto_quote_unverified"):
                 regions, _ = quote_regions_decision(
                     "auto", chunk, analysis, params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
                     auto_quote_roles=False)
@@ -4140,6 +4149,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             "chunks_total": len(chunks), "sent_to_model": sum(needs_model),
             "resolved_from_quote_marks": len(chunks) - sum(needs_model),
             "auto_skipped": quote_reasons.count("auto_quote_roles_skipped_no_auto_quote_spans"),
+            "auto_unverified": quote_reasons.count("auto_quote_unverified"),
             "chunks_already_done": chunks_done}, title="Step 1 summary")
     # "chunk x of n" counts only chunks that ask the model, as the ETA does (#1925).
     model_total = sum(needs_model)

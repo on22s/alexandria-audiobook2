@@ -849,7 +849,9 @@ def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML
     declaration Expat cannot stream but the shared chapter decode can
     (``shift_jis``, ``euc-jp``, ``gb18030``, ``big5``, ``utf-7``, or UTF-16
     spelled ``utf_16``) is decoded with extraction's rule and parsed as UTF-8
-    (:func:`epub_package.parse_epub_xhtml_chapter`, #2450); every other
+    (:func:`epub_package.parse_epub_xhtml_chapter`, #2450), as is a usable
+    declaration Expat misreads (``iso-2022-jp``, or a byte its codec cannot
+    decode in text no reader narrates, #2707 review 1); every other
     declaration keeps the refusal above.
     """
     if path.startswith("../") or "\\" in path:
@@ -1714,11 +1716,16 @@ def _normalize_retained_xhtml(raw, path):
     decision refuses by name (UTF-32, U+0000, truncated UTF-16) fails here
     with that name: the raw copy would gain a UTF-8 declaration from
     :func:`_ensure_html5_doctype` and be named for that copy instead (#2471).
+    No retained resource is narrated, so a declaration its UTF-8 bytes
+    contradict is read as declared, as main exported it, rather than failing
+    an export whose import already succeeded: import loses only the table of
+    contents of such a navigation document (#2707 review 4 L3).
     """
     try:
         return encode_epub_markup_as_utf8(
             _normalize_meta_charset_to_utf8(
-                decode_epub_markup(raw, resource=path, errors='strict')),
+                decode_epub_markup(raw, resource=path, errors='strict',
+                                   package=True)),
             preserve_declaration_limit=True)
     except EpubMarkupRefusal:
         raise
@@ -2950,8 +2957,11 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
         raw = _read_archive_member_bounded(
             archive, ncx_path, _get_retained_xml_limit(), member_index=member_index)
     try:
-        # size-bounded archive member.
-        root = parse_epub_xml(raw, ncx_path)
+        # size-bounded archive member. No reader narrates an NCX, so a
+        # declaration its UTF-8 labels contradict is read as declared, as main
+        # exported it, like the retained navigation document (#2707 reviews 4
+        # L3 and 5 F1).
+        root = parse_epub_xml(raw, ncx_path, package=True)
     except (EpubMarkupRefusal, ET.ParseError, EpubXmlEncodingError):
         # Advisory navigation, in the spine or out of it (#2461's rule; review
         # gate 2 MEDIUM-1): an NCX the shared decode refuses, or that does not
@@ -3596,7 +3606,8 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             raise ValueError("Retained EPUB lacks META-INF/container.xml.") from error
     try:
         # size-bounded archive member.
-        container = parse_epub_xml(container_raw, 'META-INF/container.xml')
+        container = parse_epub_xml(container_raw, 'META-INF/container.xml',
+                                   package=True)
     except (ET.ParseError, EpubXmlEncodingError) as error:
         raise ValueError("Retained EPUB container is malformed.") from error
     container_ns = container.tag.split('}')[0] + '}' if '}' in container.tag else ''
