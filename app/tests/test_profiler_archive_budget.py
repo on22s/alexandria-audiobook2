@@ -46,6 +46,29 @@ class ProfilerArchiveBudgetTests(unittest.TestCase):
             self.assertIn('exceeds 32-byte limit',logs.getvalue())
             self.assertEqual(original,path.read_bytes())
 
+    def test_a_package_document_its_utf8_contradicts_still_yields_a_passage(self):
+        # #2707 review 4 L1: the profiler parsed the container and the OPF
+        # as chapters, so an OPF that declares ISO-8859-1 over UTF-8 in its
+        # dc:title returned no passage while every reader read the book.
+        chapter=('<html xmlns="http://www.w3.org/1999/xhtml"><body><p>'
+                 +'A long synthetic paragraph that is comfortably longer than eighty characters. '*3
+                 +'</p></body></html>')
+        container=('<?xml version="1.0"?><container><rootfiles>'
+                   '<rootfile full-path="book.opf"/></rootfiles></container>')
+        opf=('<?xml version="1.0" encoding="ISO-8859-1"?><package><metadata>'
+             '<title>Café crème brûlée façade naïve élan à</title></metadata>'
+             '<manifest><item id="c" href="c.xhtml"/></manifest>'
+             '<spine><itemref idref="c"/></spine></package>')
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'book.epub'
+            with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr('META-INF/container.xml',container)
+                zf.writestr('book.opf',opf.encode('utf-8'))
+                zf.writestr('c.xhtml',chapter)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertIn('A long synthetic paragraph',
+                              voice_profiler.extract_epub_passage(str(path)))
+
     def test_total_expanded_budget_limits_many_individually_small_members(self):
         container='<container><rootfile full-path="book.opf"/></container>'
         opf='<package><manifest><item id="c" href="c.xhtml"/></manifest><spine>'+('<itemref idref="c"/>'*8)+'</spine></package>'

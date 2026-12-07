@@ -1104,7 +1104,7 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             with self.subTest(case=case):
                 # The shared decision still refuses the same bytes as a chapter.
                 self.assertRegex(str(alignment.get_epub_markup_refusal(member, name)),
-                                 'declares iso8859-1 but its bytes look like UTF-8')
+                                 'declares iso8859-1 but its narrated text is UTF-8')
                 self.assertIsNone(alignment.get_epub_markup_refusal(
                     member, name, package=True))
                 raw = _put_member(source, name, member)
@@ -1121,6 +1121,60 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 self.assertEqual(2, report['spine_documents'])
                 self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
 
+
+    def test_a_retained_page_its_utf8_contradicts_exports(self):
+        # #2707 review 4 L3: a navigation document that declares ISO-8859-1
+        # over its UTF-8 labels imported (extraction drops the table of
+        # contents, load_epub reads the book) and then failed the read-aloud
+        # export, after the audio existed. No retained page is narrated, so
+        # export reads it as declared, as main exported it, and so does every
+        # other retained page: a non-spine page and an image-only cover.
+        from routers.script import extract_epub_text
+        source = _put_member(
+            _with_retained_pages(_make_source_epub(), 'utf-8'),
+            'META-INF/container.xml',
+            # ebooklib needs the rootfile's media type.
+            b'<?xml version="1.0"?><container version="1.0" '
+            b'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+            b'<rootfile full-path="OEBPS/content.opf" '
+            b'media-type="application/oebps-package+xml"/></rootfiles></container>')
+        for name, refused in (('OEBPS/nav.xhtml', True), ('OEBPS/aux.xhtml', True),
+                              ('OEBPS/cover.xhtml', False)):
+            with zipfile.ZipFile(io.BytesIO(source)) as archive:
+                member = archive.read(name).replace(
+                    b'encoding="utf-8"', b'encoding="ISO-8859-1"')
+            with self.subTest(member=name):
+                # As a chapter, the same bytes are refused when UTF-8 reaches
+                # narrated text; the cover's UTF-8 is only in an alt attribute.
+                refusal = alignment.get_epub_markup_refusal(member, name)
+                if refused:
+                    self.assertRegex(str(refusal),
+                                     'declares iso8859-1 but its narrated text is UTF-8')
+                else:
+                    self.assertIsNone(refusal)
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    member, name, package=True))
+                raw = _put_member(source, name, member)
+                self.assertIn('Hello synthetic world.',
+                              extract_epub_text('s.epub', archive_bytes=raw))
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = os.path.join(tmp, 'book.epub')
+                    with open(path, 'wb') as handle:
+                        handle.write(raw)
+                    self.assertIn('Hello synthetic world.', alignment.load_epub(path))
+                built, report = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                    audio_filename='audiobook.mp3', script_entries=_script_entries())
+                self.assertEqual(2, report['spine_documents'])
+                self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    exported = archive.read(name)
+                # The page's text as ISO-8859-1 reads it, now in UTF-8.
+                self.assertIn(b'encoding="utf-8"', exported)
+                text = ''.join(ET.fromstring(member).itertext())
+                self.assertNotEqual(''.join(ET.fromstring(member.replace(
+                    b'ISO-8859-1', b'utf-8')).itertext()), text)
+                self.assertEqual(text, ''.join(ET.fromstring(exported).itertext()))
 
 class Utf32MarkupRefusalReaderTests(unittest.TestCase):
     """#2448 rev2: every reader and the export give one named UTF-32 refusal."""

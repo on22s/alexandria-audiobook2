@@ -1716,11 +1716,16 @@ def _normalize_retained_xhtml(raw, path):
     decision refuses by name (UTF-32, U+0000, truncated UTF-16) fails here
     with that name: the raw copy would gain a UTF-8 declaration from
     :func:`_ensure_html5_doctype` and be named for that copy instead (#2471).
+    No retained resource is narrated, so a declaration its UTF-8 bytes
+    contradict is read as declared, as main exported it, rather than failing
+    an export whose import already succeeded: import loses only the table of
+    contents of such a navigation document (#2707 review 4 L3).
     """
     try:
         return encode_epub_markup_as_utf8(
             _normalize_meta_charset_to_utf8(
-                decode_epub_markup(raw, resource=path, errors='strict')),
+                decode_epub_markup(raw, resource=path, errors='strict',
+                                   package=True)),
             preserve_declaration_limit=True)
     except EpubMarkupRefusal:
         raise
