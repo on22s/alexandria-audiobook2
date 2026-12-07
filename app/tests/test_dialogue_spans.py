@@ -6323,10 +6323,16 @@ class QuoteLineBreakRegionTests(unittest.TestCase):
             timings = []
             for count in (4000, 8000):
                 source = unit * count + tail
-                started = time.monotonic()
-                _call_with_deadline(lambda: dialogue_spans._paired_spans(source),
-                                    f"region chain {shape}")
-                timings.append(time.monotonic() - started)
+                # Best of three, so one scheduler stall on a shared CI runner
+                # cannot read as quadratic growth.
+                best = None
+                for _ in range(3):
+                    started = time.monotonic()
+                    _call_with_deadline(lambda: dialogue_spans._paired_spans(source),
+                                        f"region chain {shape}")
+                    elapsed = time.monotonic() - started
+                    best = elapsed if best is None else min(best, elapsed)
+                timings.append(best)
             with self.subTest(shape=shape, timings=timings):
                 self.assertLess(timings[1], 1.0)
                 self.assertLess(timings[1], 4 * timings[0] + 0.05)
