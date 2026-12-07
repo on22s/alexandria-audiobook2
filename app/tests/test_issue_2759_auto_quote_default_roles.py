@@ -4,6 +4,7 @@ import json
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pass_quality as pq
 import three_pass_generate as tp
@@ -79,6 +80,11 @@ class GuessedTermRoleTests(unittest.TestCase):
             "ends a sentence": ("They gave the usual “We lose again.” chant from the back row.", "We lose again."),
             "ends a sentence inside emphasis": ("They gave the usual “_We lose again._” chant from the back row.",
                                                 "_We lose again._"),
+            "ends in a question mark": ("Then came the usual “Why me?” chant from the back row.", "Why me?"),
+            "holds a question mark": ("Then came the usual “Why me? why” chant from the back row.", "Why me? why"),
+            "trails off": ("Then came the usual “Well…” sigh from the back row.", "Well…"),
+            "ends a CJK clause": ("Then came the usual “好吧。” chant from the back row.", "好吧。"),
+            "holds a CJK comma": ("Then came the usual “好吧、走” chant from the back row.", "好吧、走"),
         }
         for label, (middle, body) in cases.items():
             with self.subTest(label):
@@ -90,14 +96,58 @@ class GuessedTermRoleTests(unittest.TestCase):
             "a comma before it": ("He paused, “Ugh” on his lips, and left.", "Ugh"),
             "a possessive before it": ("He gave his usual “Not again” chant from the back row.", "Not again"),
             "a verb after it": ("A sharp “Come in” followed.", "Come in"),
-            "a preposition after it": ("The sound of “Eleanor” in the hall woke him.", "Eleanor"),
+            "a preposition after it": ("The faint “Eleanor” in the hall woke him.", "Eleanor"),
             "a particle after it": ("They heard a sharp “Hullo” to everyone.", "Hullo"),
             "a conjunction after it": ("She gave the old “Hello” or a nod to everyone.", "Hello"),
             "an adverb after it": ("She gave the old “Hello” cheerfully to everyone.", "Hello"),
+            "a capital letter after it": ("He beat the infamous “Hell” Mode at last.", "Hell"),
         }
         for label, (middle, body) in cases.items():
             with self.subTest(label):
                 self.assert_guess_binds(LEAD + middle + TAIL, body)
+
+    def test_speech_after_a_subject_and_its_verb_still_binds(self):
+        # A lead of an article and two words can end in a verb no rule lists.
+        # Only an article and one word lead to a term, so these all bind. The
+        # verbs past "breathed" are in no list in the code either.
+        verbs = ("screamed chanted barked roared bellowed shrieked hollered howled sang hissed groaned sobbed "
+                 "snapped growled gasped sighed breathed warbled keened croaked rasped squeaked trilled wailed "
+                 "bawled").split()
+        tails = ("again", "twice", "all night", "every time", "once more", "back", "too")
+        for verb in verbs:
+            for tail in tails:
+                with self.subTest(verb=verb, tail=tail):
+                    self.assert_guess_binds(f"{LEAD}The girl {verb} “Help” {tail}.{TAIL}", "Help")
+
+    def test_leads_that_are_not_an_article_and_one_word_still_bind(self):
+        cases = {
+            "a three-word lead": "The old man screamed “Help” again.",
+            "a relative clause": "It was the crowd that chanted “Help” again.",
+            "a demonstrative pronoun": "Some fled. Those chanted “Help” again.",
+            "a demonstrative before a pronoun": "He knew that she “Help” mode.",
+            "a demonstrative before a noun": "He beat this old “Trick” move.",
+            "a preposition after the noun": "It was a result of “Help” mode.",
+        }
+        for label, middle in cases.items():
+            with self.subTest(label):
+                body = middle.split("“")[1].split("”")[0]
+                self.assert_guess_binds(LEAD + middle + TAIL, body)
+
+    def test_a_single_quote_guess_stays_narration(self):
+        # A single quote's default is NARRATOR, and #2759 frees only SPOKEN.
+        text = "Players could pick the “Extreme” mode and the infamous ‘Hell’ mode.\n\n“Go,” Mara said."
+        start = text.index("‘Hell’")
+        analysis = analyze(text)
+        self.assertIn((start, start + 5, "NARRATOR"), analysis["auto_quote_spans"])
+        self.assertIn((start, start + 5, "NARRATOR"), analysis["auto_quote_defaults"])
+
+    def test_an_unverified_chunk_still_records_its_guesses(self):
+        # The strict pairing reads this chunk, the continued-speech pairing does not.
+        text = "＂Stay close,\n\n＂Run,\n\nThey picked the infamous “Hell” mode."
+        start = text.index("“Hell”")
+        analysis = analyze(text)
+        self.assertTrue(analysis["auto_quote_unverified"])
+        self.assertIn((start, start + 5, None), analysis["auto_quote_defaults"])
 
     def assert_guess_binds(self, text, body):
         analysis = analyze(text)
@@ -199,13 +249,43 @@ class DisputedQuoteFindingTests(unittest.TestCase):
         wrong = [*truth[:2], {"type": "NARRATOR", "text": "Hurry,"}, truth[3]]
         self.assertEqual([3], [f["entry_number"] for f in validate(text, wrong, analysis)["findings"]])
 
+    def test_a_row_the_gate_cannot_read_is_named(self):
+        # The word walk passes over these rows. The gate's row walk stops there.
+        first, spoken, tag = REPRO_CORRECT
+        cases = {
+            "an empty row": [first, {"type": "NARRATOR", "text": ""}, spoken, tag],
+            "a blank row": [first, {"type": "NARRATOR", "text": "  "}, spoken, tag],
+            "not a dict": [first, "Not again,", spoken, tag],
+            "an unknown type": [first, {"type": "SPEECH", "text": "Not again,"}, tag],
+            "a source label": [first, {**spoken, "source_label": True}, tag],
+        }
+        for label, entries in cases.items():
+            with self.subTest(label):
+                report = validate(REPRO, entries)
+                index = [f["code"] for f in report["findings"]].index("quote_region_misclassified")
+                self.assertEqual(2, report["findings"][index]["entry_number"])
+                self.assertEqual(("auto_quote_roles", 2), (report["rejection_evidence"][index]["rule"],
+                                                           report["rejection_evidence"][index]["entry_number"]))
+                self.assertIn("(entry 2)", format_validation_findings(report["findings"][index:index + 1]))
+
     def test_entry_1_remains_when_the_evidence_finds_no_row(self):
-        # An empty row breaks the gate's row walk but not the evidence's word walk.
-        entries = [*REPRO_CORRECT[:1], {"type": "NARRATOR", "text": ""}, *REPRO_CORRECT[1:]]
-        findings = validate(REPRO, entries)["findings"]
-        self.assertIn({"code": "quote_region_misclassified", "entry_number": 1,
-                       "message": "Preserve the source text and order, keeping spoken quotations separate from "
-                                  "narration."}, findings)
+        # Only row spacing differs here. Neither walk in the evidence models it,
+        # so the evidence names no row and the finding keeps entry 1.
+        first = REPRO.split("\n\n")[0].replace("one clear,", "one clear ,")
+        report = validate(REPRO, [{"type": "NARRATOR", "text": first}, *REPRO_CORRECT[1:]])
+        self.assertEqual([{"code": "quote_region_misclassified", "entry_number": 1,
+                           "message": "Preserve the source text and order, keeping spoken quotations separate "
+                                      "from narration."}], report["findings"])
+        self.assertIsNone(report["rejection_evidence"][0]["entry_number"])
+
+    def test_the_log_reuses_the_finding_evidence(self):
+        # The evidence walk runs once for a rejected Auto chunk.
+        entries = [{"type": "NARRATOR", "text": REPRO.split("\n\n")[0]},
+                   {"type": "NARRATOR", "text": "“Not again,” Mara said."}]
+        with patch.object(pq, "_get_first_role_divergence", wraps=pq._get_first_role_divergence) as walk:
+            report = validate(REPRO, entries)
+        self.assertEqual(1, walk.call_count)
+        self.assertEqual(2, report["rejection_evidence"][0]["entry_number"])
 
 
 if __name__ == "__main__":

@@ -2036,10 +2036,13 @@ _AUTO_LOCATION = _get_auto_location_pattern(_AUTO_NOMINAL, _AUTO_LOCATION_PREP)
 # she read"). Consume the head and lower-case common words in its attachment.
 _AUTO_COMMON_WORD = rf"(?!(?i:he|she|they|we|you|i|it|who|which|that)\b){_AUTO_NP_WORD}"
 # #2759: a quoted term inside a noun phrase, as in "the infamous 'Hell' mode".
-# An article and one or two words lead to it, and a lower-case noun follows.
+# An article and exactly one word lead to it, so the word before the quote is
+# inside the noun phrase. A second word can be a verb ("the girl screamed"),
+# and a demonstrative can be a pronoun or start a clause ("that she", "the
+# crowd that chanted"), so neither leads to a term. A lower-case noun follows.
 # A body with clause punctuation or a dash anywhere, or a final full stop
 # before any nested closing mark or emphasis marker, is shaped like speech.
-_AUTO_TERM_MODIFIER_LEAD = re.compile(r"\b(?:the|an?|this|that|these|those)\s+(?:[^\W\d_][\w’'-]*\s+){1,2}$", re.I)
+_AUTO_TERM_MODIFIER_LEAD = re.compile(r"\b(?:the|an?)\s+[^\W\d_][\w’'-]*\s+$", re.I)
 _AUTO_TERM_MODIFIER_HEAD = re.compile(
     r"[ \t]+(?!(?:or|but|nor|to|for|into|onto|upon|as|than|so|if|when|while|because|until|till|before|after"
     r"|about|against|around|between|among|within|without|during|since)\b)"
@@ -2424,6 +2427,14 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
     return result if changed else []
 
 
+def _is_unreadable_auto_row(row):
+    """True for a row the Auto gate cannot read, so its row walk stops there:
+    not a dict, no text, a source label, or a type other than SPOKEN or NARRATOR."""
+    return (not isinstance(row, dict) or not isinstance(row.get("text"), str)
+            or not row["text"].strip() or bool(row.get("source_label"))
+            or row.get("type") not in ("SPOKEN", "NARRATOR"))
+
+
 def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
     """Consume complete rows covering the source in order and return their end index.
 
@@ -2433,9 +2444,7 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
     def output_words():
         for i in range(first, len(entries)):
             row = entries[i]
-            if (not isinstance(row, dict) or not isinstance(row.get("text"), str)
-                    or not row["text"].strip() or row.get("source_label")
-                    or row.get("type") not in ("SPOKEN", "NARRATOR")):
+            if _is_unreadable_auto_row(row):
                 yield "", None, i, False
                 return
             text = row["text"]
@@ -3734,20 +3743,22 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             quote_analysis = analysis
     else:
         spans = None
+    known_evidence = ()
     if spans:
         quote_gate = "ran"
         continuations = analysis.get("auto_quote_continuations", ())
         quote_findings = []
         if not matches_auto_quote_roles(source_text, entries, spans, continuations):
-            # #2759: number the row where the rejection evidence (#2758) finds
-            # the rows leave the Auto roles, so the warning, the retry and the
-            # log name one row. Entry 1 remains when that walk finds none.
+            # #2759: number the row the rejection evidence (#2758) names, so the
+            # warning, the retry and the log name one row. The record is kept
+            # for the log. Entry 1 remains when the evidence names no row.
             message = "Preserve the source text and order, keeping spoken quotations separate from narration."
-            number = get_segment_finding_evidence(
+            auto_quote_evidence = get_segment_finding_evidence(
                 source_text, entries, {"code": "quote_region_misclassified", "message": message},
-                auto_quote_spans=spans, auto_quote_continuations=continuations)["entry_number"]
-            quote_findings = [{"code": "quote_region_misclassified", "entry_number": number or 1,
-                               "message": message}]
+                auto_quote_spans=spans, auto_quote_continuations=continuations)
+            quote_findings = [{"code": "quote_region_misclassified",
+                               "entry_number": auto_quote_evidence["entry_number"] or 1, "message": message}]
+            known_evidence = ((quote_findings[0], auto_quote_evidence),)
         if not quote_findings:
             # Exact positional matching established the roles of all source
             # occurrences, including repeated terms and model-resolved spans.
@@ -3771,7 +3782,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         report["rejection_evidence"] = get_segment_rejection_evidence(
             source_text, entries, findings, auto_quote_spans=spans,
             auto_quote_continuations=analysis.get("auto_quote_continuations", ()) if spans else (),
-            quote_analysis=quote_analysis, missing_source_spans=missing_runs)
+            quote_analysis=quote_analysis, missing_source_spans=missing_runs, known_evidence=known_evidence)
     return report
 
 
@@ -3811,13 +3822,18 @@ _COVERAGE_CODES = frozenset({"low_source_token_recall", "low_ordered_trigram_rec
 
 def get_segment_rejection_evidence(source_text, entries, findings, *, auto_quote_spans=None,
                                    auto_quote_continuations=(), quote_analysis=None,
-                                   missing_source_spans=None):
-    """-> one evidence record per finding, in finding order."""
-    return [get_segment_finding_evidence(
-        source_text, entries, finding, auto_quote_spans=auto_quote_spans,
-        auto_quote_continuations=auto_quote_continuations,
-        quote_analysis=quote_analysis, missing_source_spans=missing_source_spans)
-        for finding in findings]
+                                   missing_source_spans=None, known_evidence=()):
+    """-> one evidence record per finding, in finding order.
+
+    `known_evidence` holds `(finding, record)` pairs already computed for some
+    of `findings` (the Auto quote finding, #2759). Those records are reused.
+    """
+    return [next((record for known, record in known_evidence if known is finding), None)
+            or get_segment_finding_evidence(
+                source_text, entries, finding, auto_quote_spans=auto_quote_spans,
+                auto_quote_continuations=auto_quote_continuations,
+                quote_analysis=quote_analysis, missing_source_spans=missing_source_spans)
+            for finding in findings]
 
 
 def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_spans=None,
@@ -3843,6 +3859,11 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
         number, offset = _get_first_role_divergence(
             entries, _get_auto_span_words(source_text, auto_quote_spans, auto_quote_continuations),
             len(source_text))
+        if number is None:
+            # The word walk passes over rows that hold no words, such as an
+            # empty row. The gate's row walk stops at the first one it cannot read.
+            number = next((index for index, entry in enumerate(entries, 1)
+                           if _is_unreadable_auto_row(entry)), None)
     elif rule in _CHUNK_QUOTE_RULES:
         regions = (quote_analysis or analyze_outer_quote_regions(source_text)).get("regions") or []
         number, offset = _get_first_role_divergence(
