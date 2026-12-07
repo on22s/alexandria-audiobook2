@@ -1110,11 +1110,15 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 raw = _put_member(source, name, member)
                 self.assertIn('Hello synthetic world.',
                               extract_epub_text('s.epub', archive_bytes=raw))
-                with tempfile.TemporaryDirectory() as tmp:
-                    path = os.path.join(tmp, 'book.epub')
-                    with open(path, 'wb') as handle:
-                        handle.write(raw)
-                    self.assertIn('Hello synthetic world.', alignment.load_epub(path))
+                if alignment.EPUB_AVAILABLE:
+                    # load_epub needs ebooklib, which the qwen-readalong
+                    # workflow does not install. The unit shards run this.
+                    with tempfile.TemporaryDirectory() as tmp:
+                        path = os.path.join(tmp, 'book.epub')
+                        with open(path, 'wb') as handle:
+                            handle.write(raw)
+                        self.assertIn(
+                            'Hello synthetic world.', alignment.load_epub(path))
                 built, report = build_epub_readaloud(
                     retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
                     audio_filename='audiobook.mp3', script_entries=_script_entries())
@@ -1157,11 +1161,15 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 raw = _put_member(source, name, member)
                 self.assertIn('Hello synthetic world.',
                               extract_epub_text('s.epub', archive_bytes=raw))
-                with tempfile.TemporaryDirectory() as tmp:
-                    path = os.path.join(tmp, 'book.epub')
-                    with open(path, 'wb') as handle:
-                        handle.write(raw)
-                    self.assertIn('Hello synthetic world.', alignment.load_epub(path))
+                if alignment.EPUB_AVAILABLE:
+                    # load_epub needs ebooklib, which the qwen-readalong
+                    # workflow does not install. The unit shards run this.
+                    with tempfile.TemporaryDirectory() as tmp:
+                        path = os.path.join(tmp, 'book.epub')
+                        with open(path, 'wb') as handle:
+                            handle.write(raw)
+                        self.assertIn(
+                            'Hello synthetic world.', alignment.load_epub(path))
                 built, report = build_epub_readaloud(
                     retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
                     audio_filename='audiobook.mp3', script_entries=_script_entries())
@@ -1205,11 +1213,15 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 raw = _add_ncx(source, ncx, keep_nav=False)
                 self.assertIn('Hello synthetic world.',
                               extract_epub_text('s.epub', archive_bytes=raw))
-                with tempfile.TemporaryDirectory() as tmp:
-                    path = os.path.join(tmp, 'book.epub')
-                    with open(path, 'wb') as handle:
-                        handle.write(raw)
-                    self.assertIn('Hello synthetic world.', alignment.load_epub(path))
+                if alignment.EPUB_AVAILABLE:
+                    # load_epub needs ebooklib, which the qwen-readalong
+                    # workflow does not install. The unit shards run this.
+                    with tempfile.TemporaryDirectory() as tmp:
+                        path = os.path.join(tmp, 'book.epub')
+                        with open(path, 'wb') as handle:
+                            handle.write(raw)
+                        self.assertIn(
+                            'Hello synthetic world.', alignment.load_epub(path))
                 # The label as ISO-8859-1 reads it, as main exported it.
                 self.assertEqual(
                     [label.encode('utf-8').decode('latin-1')],
