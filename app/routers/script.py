@@ -88,6 +88,7 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_output_source_cut_plan, get_prepared_generation_text,
                                   get_prepared_source,
                                   is_checkpoint_bound_to_spec,
+                                  is_marks_split_unvouched,
                                   is_three_pass_context_required,
                                   is_valid_three_pass_segment_cursor,
                                   LARGE_CONTEXT_CHARS,
@@ -109,10 +110,10 @@ import three_pass_run_spec
 from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_cast_list
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
-from pass_quality import (get_checkpoint_segment_cut, index_head_check,
+from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut, index_head_check,
                           get_checkpoint_source_words as _source_words,
                           is_completed_prefix_matching as _completed_prefix_matches,
-                          split_outer_quote_regions, validate_attribution,
+                          validate_attribution,
                           validate_instruct, validate_segment_quality)
 from speaker_identity import stabilize_speaker_identities
 from generate_script import LLMGenParams
@@ -5426,9 +5427,12 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
     the pass uses - pass 1: a [{type, text}] segmentation of the chunk;
     pass 2: [{n, speaker}] for the batch - and advance the checkpoint past it
     so Retry resumes at the next unit. Returns the gate report on refusal
-    (caller -> 422). `pass_fallback` marks the Skip route's direction-less
-    default-instruct rows, which are validated and stored in off mode even for
-    a directed run; an injected row always uses the failed run's direction."""
+    (caller -> 422). `pass_fallback` marks the Skip route's fallback rows:
+    direction-less default-instruct rows, which are validated and stored in
+    off mode even for a directed run (an injected row always uses the failed
+    run's direction), and a pass-1 split at the quote marks, which this
+    function builds itself (`entries` is None) and refuses when the quote
+    decision cannot vouch for it (#2700)."""
     with ensure_book_state(DATA_DIR), file_lock(three_pass_checkpoint_path(SCRIPT_PATH)):
         if get_fenced_recovery_status(DATA_DIR) is not None:
             _refuse_cast_invalidated_recovery()
@@ -5506,23 +5510,38 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
         else:
             quoted = failed.get("quoted_must_be_spoken", True)
             unquoted = failed.get("unquoted_must_be_narrator", True)
-            analysis = None
+            analysis = chunk_analysis = marks = None
             policy = get_spec_auto_quote_policy(spec)
-            if policy and admitted_records:
+            if admitted_records and (policy or pass_fallback):
                 analyses = iter_chunk_quote_analyses(
-                    [record["text"] for record in admitted_records], auto_quote_roles=policy)
+                    [record["text"] for record in admitted_records], auto_quote_roles=policy or False)
                 chunk_analysis = next(item for number, item in enumerate(analyses, 1) if number == failed["chunk"])
-                if chunk_analysis.get("auto_quote_spans"):
+                if policy and chunk_analysis.get("auto_quote_spans"):
                     analysis = chunk_analysis
+            if pass_fallback:
+                # Skip saves the marks' own split. A chunk the run entered
+                # inside a quotation is read with that depth, as generation
+                # reads it; any other chunk is read alone, as before (#2700).
+                marks = (chunk_analysis if chunk_analysis and chunk_analysis["initial_depth"]
+                         else analyze_outer_quote_regions(failed["source"]))
+                entries = [{"type": r["type"], "text": r["text"].strip()}
+                           for r in marks["regions"] if r.get("text", "").strip()]
             report = validate_segment_quality(
                 failed["source"], entries, source_cut=source_cut,
-                quote_analysis=analysis, auto_quote_roles=analysis is not None,
+                quote_analysis=analysis or (marks if marks and marks["initial_depth"] else None),
+                auto_quote_roles=analysis is not None,
                 quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted)
             # A dropped run of words (#1921) triggers retries during generation;
             # a pasted recovery reply with only that finding is accepted as before.
             if not report.get("passed") and {
                     finding.get("code") for finding in report.get("findings") or []} != {"missing_source_run"}:
                 return {"accepted": False, "report": report}
+            if pass_fallback and is_marks_split_unvouched(marks):
+                # Skip may not guess where the quote decision abstains, with
+                # or without the quote controls (#2700).
+                return {"accepted": False, "report": {"passed": False, "findings": [{
+                    "code": "unvouched_quote_split", "entry_number": 1,
+                    "message": "The quote marks do not settle which text is speech."}]}}
             checkpoint["segmented"] = list(checkpoint.get("segmented") or []) + [
                 {"type": e["type"], "text": e["text"]} for e in entries]
             checkpoint["chunks_done"] = int(failed["chunk"])
@@ -5703,7 +5722,8 @@ async def generate_script_inject(request: InjectSegmentationRequest):
 async def generate_script_skip(request: SkipChunkRequest):
     """'Skip' that loses nothing. Pass 1: the chunk goes in split only at its
     outer quote marks (the deterministic splitter pass 1's gate itself uses),
-    so every word stays and quoted lines are still SPOKEN. Pass 2: the batch's
+    so every word stays and quoted lines are still SPOKEN. A split the quote
+    decision cannot vouch for is refused instead (#2700). Pass 2: the batch's
     spoken lines are labelled UNKNOWN - the fallback the run refused to apply
     on its own because the LLM was unavailable, now applied by the user."""
     checkpoint, admission_selection, admission_snapshot = await asyncio.to_thread(_require_failed_unit, request.chunk)
@@ -5716,9 +5736,9 @@ async def generate_script_skip(request: SkipChunkRequest):
         entries = [{"n": i, "instruct": default_instruct(e)}
                    for i, e in enumerate(failed.get("entries") or [])]
     else:
-        entries = [{"type": r["type"], "text": r["text"].strip()}
-                   for r in split_outer_quote_regions(failed["source"])
-                   if r.get("text", "").strip()]
+        # Pass 1: apply_manual_recovery builds the rows under the book lock,
+        # from the same quote analysis it checks them against.
+        entries = None
     result = await asyncio.to_thread(apply_manual_recovery, entries, "narrated_as_is",
                                      get_script_recovery_token(checkpoint), pass_fallback=True,
                                       admission_selection=admission_selection,

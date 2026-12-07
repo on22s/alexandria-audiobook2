@@ -12233,7 +12233,7 @@
     },
     "/api/generate_script/skip": {
       "post": {
-        "description": "'Skip' that loses nothing. Pass 1: the chunk goes in split only at its\nouter quote marks (the deterministic splitter pass 1's gate itself uses),\nso every word stays and quoted lines are still SPOKEN. Pass 2: the batch's\nspoken lines are labelled UNKNOWN - the fallback the run refused to apply\non its own because the LLM was unavailable, now applied by the user.",
+        "description": "'Skip' that loses nothing. Pass 1: the chunk goes in split only at its\nouter quote marks (the deterministic splitter pass 1's gate itself uses),\nso every word stays and quoted lines are still SPOKEN. A split the quote\ndecision cannot vouch for is refused instead (#2700). Pass 2: the batch's\nspoken lines are labelled UNKNOWN - the fallback the run refused to apply\non its own because the LLM was unavailable, now applied by the user.",
         "operationId": "generate_script_skip_api_generate_script_skip_post",
         "requestBody": {
           "content": {
