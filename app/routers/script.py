@@ -111,7 +111,6 @@ from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_ca
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
 from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut, index_head_check,
-                          get_checkpoint_source_words as _source_words,
                           is_completed_prefix_matching as _completed_prefix_matches,
                           validate_attribution,
                           validate_instruct, validate_segment_quality)
@@ -3859,6 +3858,9 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                                 '--active-run-id', claim_id])
                 if require_recovery or resumes_checkpoint:
                     command.append('--require-matching-checkpoint')
+                if require_recovery:
+                    # Retry continues a failed run; the run_info says recovered (#2729).
+                    command.extend(['--run-intent', 'retry'])
             cast_publication = None
             if not require_recovery:
                 if cast_source:
@@ -5583,7 +5585,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                         source_path_now, strip_now, owning_root=DATA_DIR)
                     admitted_chunks = _admitted_chunk_texts(prepared_now)
                 progress['source_words_completed'] = sum(
-                    len(_source_words(admitted_chunks[index]))
+                    len(admitted_chunks[index].split())
                     for index, resolution_value in enumerate(resolutions_now)
                     if resolution_value != 'fail' and index < len(admitted_chunks))
             except (OSError, ValueError, TypeError, RecursionError):

@@ -80,6 +80,7 @@ from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_effective_max_tokens, get_failover_llm_config, TokenBudgetError)
 from utils import (backup_file_with_timestamp, get_runtime_data_dir, get_app_config_path,
                    atomic_json_write, safe_load_json, is_nonverbal_text, file_lock)
+from review_startup import record_run_refusal
 
 BATCH_SIZE = 25
 NARRATOR_DEFAULT_INSTRUCT = "Neutral, even narration."
@@ -185,6 +186,34 @@ def get_batch_config_digest(config):
         "prompts": generation_only(config.get("prompts")),
         **{key: config.get(key) for key in ("llm_mode", "llm_remote_ssh", "prompt_presets")},
     })
+
+
+# Run-info settings shown under their Setup-tab label (#2729), as (config
+# field, Setup element id). static/js/app-core.js generationControlFields maps
+# the same element ids to the same fields; a test holds the two equal.
+GENERATION_SETUP_FIELDS = {
+    "quote_mode": ("three_pass_segmentation", "tp-segmentation"),
+    "chunk_size": ("three_pass_chunk_size", "tp-chunk-size"),
+    "pass1_format": ("three_pass_pass1_format", "tp-pass1-format"),
+    "attribute_batch_size": ("three_pass_attribute_batch_size", "tp-attribute-batch-size"),
+    "attribute_target_chars": ("three_pass_attribute_target_chars", "tp-attribute-target-chars"),
+    "attribute_context_chars": ("three_pass_attribute_context_chars", "tp-attribute-context-chars"),
+    "instruct_target_chars": ("three_pass_instruct_target_chars", "tp-instruct-target-chars"),
+    "instruct_context_chars": ("three_pass_instruct_context_chars", "tp-instruct-context-chars"),
+    "delivery_direction": ("three_pass_delivery_direction", "tp-delivery-direction"),
+}
+# The run-info settings a model profile overrides, by profile key, as
+# resolve_three_pass_generation_settings reads them.
+MODEL_PROFILE_SETTINGS = {"chunk_size": "chunk_size", "quote_mode": "segmentation",
+                          "pass1_format": "pass1_format"}
+
+
+def get_generation_setting_sources(model_profile, command_line_values):
+    """-> {'<setting>_source': 'command_line', 'model_profile' or 'setup'} for
+    each GENERATION_SETUP_FIELDS setting, in the resolver's precedence."""
+    return {f"{key}_source": "command_line" if command_line_values.get(key) is not None
+            else "model_profile" if (model_profile or {}).get(MODEL_PROFILE_SETTINGS.get(key)) is not None
+            else "setup" for key in GENERATION_SETUP_FIELDS}
 
 
 def resolve_three_pass_generation_settings(config, chunk_size_override=None,
@@ -1857,9 +1886,11 @@ def is_marks_split_unvouched(analysis):
 
 
 def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
-                           unquoted_must_be_narrator=True, *, title_context=True, auto_quote_roles=True):
+                           unquoted_must_be_narrator=True, *, title_context=True, auto_quote_roles=True,
+                           with_reason=False):
     """-> (entries, resolution) when the chunk's quote marks settle pass 1
-    without the model, else (None, None).
+    without the model, else (None, None). with_reason adds a third item: the
+    code for why, which the Step 1 log reports per chunk (#2729).
 
     "auto": when marks split the chunk into more than one region OR carry an
     open quote across a source boundary, AND the segment gate passes on them - the rule every three-pass result was
@@ -1876,13 +1907,26 @@ def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
     chunk whose single-quote range could not be resolved while a paired quote
     sits inside it is uncertain for the same reason (#2331 review 3).
     "llm": never."""
-    if mode == "llm" or (mode == "auto" and not (
-            quoted_must_be_spoken and unquoted_must_be_narrator)):
-        return None, None
-    if mode == "auto" and auto_quote_roles and (spans := analysis.get("auto_quote_spans")):
-        if (auto_quote_roles == LEGACY_AUTO_QUOTE_ROLES or any(role is None for _, _, role in spans)
-                or not matches_auto_quote_roles(chunk, analysis["regions"], spans)):
-            return None, None
+    entries, resolution, reason = _decide_quote_regions(
+        mode, chunk, analysis, quoted_must_be_spoken, unquoted_must_be_narrator,
+        title_context=title_context, auto_quote_roles=auto_quote_roles)
+    return (entries, resolution, reason) if with_reason else (entries, resolution)
+
+
+def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted_must_be_narrator,
+                          *, title_context, auto_quote_roles):
+    if mode == "llm":
+        return None, None, "llm_mode"
+    if mode == "auto" and not (quoted_must_be_spoken and unquoted_must_be_narrator):
+        return None, None, "quote_gate_disabled"
+    spans = analysis.get("auto_quote_spans") if mode == "auto" and auto_quote_roles else None
+    if spans:
+        if auto_quote_roles == LEGACY_AUTO_QUOTE_ROLES:
+            return None, None, "auto_quote_roles_legacy"
+        if any(role is None for _, _, role in spans):
+            return None, None, "auto_quote_role_undecided"
+        if not matches_auto_quote_roles(chunk, analysis["regions"], spans):
+            return None, None, "auto_quote_roles_disagree"
     if mode != "quotes" and (analysis.get("nested_single_quoted_speech")
                              or analysis.get("uncertain_single_quoted_speech")):
         # Speech in another convention sits inside matched single-quoted
@@ -1892,7 +1936,7 @@ def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
         # inside-out split must not be certified (#2331 review 3). In "quotes"
         # mode there is no model to ask; below it keeps the analysis split but
         # does not certify a chunk it cannot vouch for.
-        return None, None
+        return None, None, "single_quoted_speech_uncertain"
     if mode == "quotes" and is_single_quote_split_unvouched(analysis):
         # The analysis can certify only the spans that nest a paired quote; it
         # leaves sibling single-quoted speeches in its NARRATOR text. Returning
@@ -1911,7 +1955,7 @@ def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
                 unquoted_must_be_narrator=unquoted_must_be_narrator)
             if not quality["passed"]:
                 _report_quote_gate_not_met(quality)
-            return regions, "quote_forced"
+            return regions, "quote_forced", "single_quote_split_unvouched"
     if mode == "lexical":
         analysis = classify_lexical_quote_regions(chunk, analysis, title_context=title_context)
     regions = analysis["regions"]
@@ -1925,18 +1969,24 @@ def quote_regions_decision(mode, chunk, analysis, quoted_must_be_spoken=True,
             # spoken, outside is narration. Do not ask the model to rewrite
             # tiny attribution regions; live testing showed that invites
             # hallucinated expansion despite perfect source coverage.
+            # #2735: Auto without spans is certified by the pre-#2690 rule.
+            reason = ("auto_quote_roles_agree" if spans else "auto_quote_roles_skipped_no_auto_quote_spans"
+                      if mode == "auto" and auto_quote_roles else "segment_gate_passed")
             return regions, ("quote_presegmented_repaired" if analysis["repairs"]
                              else "quote_presegmented_continuation"
                              if (analysis.get("initial_depth") or analysis.get("final_depth"))
-                             else "quote_presegmented")
+                             else "quote_presegmented"), reason
         if mode == "quotes":
             _report_quote_gate_not_met(quality)
+        reason = "segment_gate_failed"
+    else:
+        reason = "no_quote_boundaries"
     if mode != "quotes":
-        return None, None
+        return None, None, reason
     if regions:
-        return regions, "quote_forced"
+        return regions, "quote_forced", reason
     return [{"type": "SPOKEN" if analysis.get("initial_depth") else "NARRATOR",
-             "text": chunk.strip()}], "quote_forced"
+             "text": chunk.strip()}], "quote_forced", reason
 
 
 # Progress lines the Script tab's activity row and core._compute_eta both
@@ -3676,7 +3726,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     defer_final_publication=False, require_matching_checkpoint=False,
                     run_id=None, run_spec_receipt=None, source_normalizations=None,
                     attribution_attempt_sink=None, on_completed_checkpoint=None,
-                    relocate_source_cuts=None):
+                    relocate_source_cuts=None, on_run_start=None):
     """Full flow. Returns the assembled [{speaker,text,instruct}] list, or raises
     RuntimeError if pass 1 exhausts a chunk. first_person_narrator optionally
     seeds that exact character into the pass-2 roster. When output_path is given, saves a
@@ -3800,6 +3850,11 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         # preflight and must start at the first chunk.
         if state['stage'] == 'segment' and state['chunks_done'] == 0:
             state = None
+    if on_run_start is not None:
+        # The checkpoint and cut plan this run actually uses (#2729). Failures
+        # an earlier attempt left in the checkpoint are retried, below.
+        on_run_start('fresh' if state is None else 'recovered' if (
+            state.get('diagnostic_failures') or state.get('diagnostic_segment_resume')) else 'resumed', plan)
     if instruct_context_chars and not state and not collect_all_failures:
         from llm_provider import FailoverClient
         # A later pass may switch to a more permissive serving profile. Do not
@@ -4034,9 +4089,20 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     quote_decisions = [quote_regions_decision(
         params.segmentation, chunk, analysis,
         params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
-        auto_quote_roles=params.auto_quote_roles)
+        auto_quote_roles=params.auto_quote_roles, with_reason=True)
                        for chunk, analysis in zip(chunks, quote_analyses)]
+    # The reason each chunk was or was not sent goes to the log (#2729).
+    quote_reasons = [reason for _, _, reason in quote_decisions]
+    quote_decisions = [(regions, resolution) for regions, resolution, _ in quote_decisions]
     needs_model = [regions is None for regions, _ in quote_decisions]
+    if on_run_start is not None:
+        # Beside the run_info record this run wrote (#2729).
+        from review_startup import record_run_event
+        record_run_event("step1_summary", {
+            "chunks_total": len(chunks), "sent_to_model": sum(needs_model),
+            "resolved_from_quote_marks": len(chunks) - sum(needs_model),
+            "auto_skipped": quote_reasons.count("auto_quote_roles_skipped_no_auto_quote_spans"),
+            "chunks_already_done": chunks_done}, title="Step 1 summary")
     # "chunk x of n" counts only chunks that ask the model, as the ETA does (#1925).
     model_total = sum(needs_model)
     if progress:
@@ -4053,6 +4119,10 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             unquoted_must_be_narrator=params.unquoted_must_be_narrator)
         by_marks = not needs_model[i]
         model_number += needs_model[i]
+        print(f"Step 1 decision for chunk {i + 1} (of {len(chunks)}): " + (
+            f"held by the cut plan (reason: {source_cut['code']})" if source_cut else
+            f"{'resolved from quote marks' if by_marks else 'sent to the model'} (reason: {quote_reasons[i]})"),
+              flush=True)
         if not source_cut and not by_marks:
             announce_step(1, "chunk", model_number, model_total)
             if progress:
@@ -5104,6 +5174,7 @@ def get_prepared_source(path, strip_front_matter=True, report=lambda message: No
     return book, unicode_report
 
 
+@record_run_refusal
 def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_checkpoint=None):
     parser = argparse.ArgumentParser(description="Three-pass annotated script generation.")
     parser.add_argument("input_file")
@@ -5116,6 +5187,8 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     parser.add_argument("--active-source-sha256", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--active-run-id", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--require-matching-checkpoint", action="store_true", help=argparse.SUPPRESS)
+    # Retry continues a failed run; its run_info says recovered (#2729).
+    parser.add_argument("--run-intent", choices=("generate", "retry"), default="generate", help=argparse.SUPPRESS)
     parser.add_argument("--run-spec-receipt", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--run-spec-digest", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--model", default=None, help="Generation model for this run; config.json is unchanged.")
@@ -5192,6 +5265,9 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     parser.add_argument("--literal-source-preserving", action="store_true",
                         help="Preserve ordered source words; keep speech expansion in speech preparation.")
     args = parser.parse_args()
+    from review_startup import bind_run_context, get_safe_model_name
+    if not args.preflight:
+        bind_run_context("batch_script" if args.batch_source_snapshot else "script")
     admitted_receipt = None
     if args.run_spec_receipt:
         import run_spec_receipt as receipt_module
@@ -5279,6 +5355,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     llm = get_active_llm_config(config)
+    bind_run_context(config=config, llm=llm)
     gen = config.get("generation") or {}
     if args.batch_config_sha256 and args.reasoning_effort is None:
         args.reasoning_effort = llm.get("reasoning_effort") or None
@@ -5444,7 +5521,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
           f"attribute_context_chars={attribute_context_chars}, "
           f"instruct_context_chars={instruct_context_chars}, "
           f"attribute_prompt_variant={attribute_prompt_variant}, "
-          f"model={model_name}, pass2_on_exhaustion={args.pass2_on_exhaustion}, "
+          f"model={get_safe_model_name(model_name)}, pass2_on_exhaustion={args.pass2_on_exhaustion}, "
           f"pass2_keep_scope={keep_scope}")
     relocate = get_source_cut_plan(admitted_receipt['spec']) if admitted_receipt else args.relocate_source_cuts
     if not admitted_receipt and not relocate and get_segment_auto_quote_policy(params):
@@ -5538,6 +5615,39 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         finish_book_worker_handoff(data_dir, active_run_id)
     run_id = active_run_id if active_run_id is not None else uuid.uuid4().hex
     defer_publication = active_run_id is not None or args.batch_backup_output
+
+    def record_generation_run_info(resume, plan):
+        from review_startup import record_run_info
+        settings = {
+            'quote_mode': params.segmentation, 'auto_quote_classifier': get_auto_quote_policy(plan),
+            **get_saved_plan_fields(plan), 'quote_parser': get_parser_identity(),
+            'quoted_must_be_spoken': params.quoted_must_be_spoken,
+            'unquoted_must_be_narrator': params.unquoted_must_be_narrator,
+            'pass1': 'model' if planned_calls[1] else 'skipped', 'pass1_planned_calls': planned_calls[1],
+            'pass1_format': getattr(params, 'pass1_format', 'ordinary'),
+            'chunk_size': chunk_size, 'keep_scope': keep_scope, 'pass2_on_exhaustion': args.pass2_on_exhaustion,
+            'attribute_batch_size': attribute_batch_size, 'attribute_context_chars': attribute_context_chars,
+            'attribute_target_chars': attribute_target_chars, 'attribute_prompt_variant': attribute_prompt_variant,
+            'instruct_target_chars': instruct_target_chars, 'instruct_context_chars': instruct_context_chars,
+            'delivery_direction': generation_settings.get('delivery_direction'),
+            'reasoning_effort': args.reasoning_effort, 'attribution_votes': args.attribution_votes,
+            'speaker_traits': speaker_traits, 'cast_list': cast is not None,
+            'first_person_narrator_set': bool(narrator), 'strip_front_matter': args.strip_front_matter,
+            'literal_source_preserving': bool(params.literal_source_preserving),
+            **get_generation_setting_sources(model_profile, {
+                **({} if admitted_receipt is not None else {
+                    'chunk_size': args.chunk_size, 'quote_mode': args.segmentation,
+                    'pass1_format': args.pass1_format, 'delivery_direction': args.delivery_direction}),
+                'attribute_batch_size': args.attribute_batch_size,
+                'attribute_context_chars': args.attribute_context_chars,
+                'attribute_target_chars': args.attribute_target_chars,
+                'instruct_target_chars': args.instruct_target_chars,
+                'instruct_context_chars': args.instruct_context_chars})}
+        if resume == 'resumed' and args.run_intent == 'retry':
+            resume = 'recovered'  # the user's Retry of a failed run
+        record_run_info('batch_script' if args.batch_source_snapshot else 'script', resume,
+                        config=config, llm=llm, settings=settings, setup_fields=GENERATION_SETUP_FIELDS)
+
     try:
         entries = run_three_pass(client, model_name, book, params, chunk_size,
                                  output_path=output_path,
@@ -5554,6 +5664,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                                     if attribution_attempt_sink is not None else {}),
                                  **({'on_completed_checkpoint': on_completed_checkpoint}
                                     if on_completed_checkpoint is not None else {}),
+                                 on_run_start=record_generation_run_info,
                                  **run_options)
     except (RuntimeError, PassExhausted) as exc:
         print(f"Error: {exc}")
