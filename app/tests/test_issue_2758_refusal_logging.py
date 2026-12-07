@@ -391,7 +391,7 @@ FINGERPRINT = {"model_name": "local-model", "settings_sha256": "5" * 64}
 
 
 class VerifiedSourceRefusalTests(RefusalLogCase):
-    """Each field verify_receipt compares is named when the receipt disagrees."""
+    """Each field get_receipt_mismatch compares is named when the receipt disagrees."""
 
     def run_check(self, *, state_selection=None, source_path=SAVED_PATH, prepared=PREPARED,
                   options=OPTIONS, fingerprint=FINGERPRINT, chunk_count=4, spec=SPEC):
