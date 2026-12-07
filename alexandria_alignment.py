@@ -1724,7 +1724,12 @@ _UTF8_COMPATIBLE_DECLARATIONS = frozenset({'utf-8', 'utf-8-sig', 'utf-7', 'ascii
 # page is strict UTF-8 with one sequence is at most 3.3e-4 (German
 # windows-1252, an ``ß`` or capital umlaut directly before a curly quote, dash
 # or ellipsis) and 9.6e-7 for English. At 8, every short French or German
-# page of a mislabelled UTF-8 book was narrated as mojibake.
+# page of a mislabelled UTF-8 book was narrated as mojibake. Russian under
+# ISO-8859-5 is the weakest case: with letters drawn independently, a 2 to 4
+# character page is refused at up to 1.1e-2 (most letters directly before a
+# capital from А to П, as in ``еА``), and a page of 8 or more characters at
+# 9.1e-6 at most. Real text seldom puts a capital mid-word, so these
+# overstate the rate (review 5 N4).
 _UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE = 1
 # A multi-byte codec (GBK, GB18030, Big5, Shift_JIS, cp932, EUC-JP, EUC-KR):
 # 8. Short CJK text is strict UTF-8 by chance far more often: 8.8% of single
@@ -1803,8 +1808,13 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
                                       unresolved_is_narrated=partial,
                                       at_least=threshold):
         return None
-    message = (f'EPUB resource declares {name} but its narrated text is UTF-8, '
-               'so the declaration is probably wrong; declare UTF-8 instead')
+    # Name the label as written in the file (``windows-1252``), not Python's
+    # codec name (``cp1252``), so the user can find it (#2707 review 5 N2).
+    # The declaration is present here: a member without one reads as UTF-8.
+    label = get_epub_declared_encoding(data)[0] or name
+    message = (f'EPUB resource declares {label} but its narrated text is valid '
+               f'UTF-8; if the text is UTF-8, declare UTF-8, and if it really '
+               f'is {label}, convert the file to UTF-8')
     if resource:
         return EpubMarkupRefusal(f'{message}: {resource!r}')
     return EpubMarkupRefusal(f'{message}.')

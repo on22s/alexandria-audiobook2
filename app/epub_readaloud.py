@@ -2957,8 +2957,11 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
         raw = _read_archive_member_bounded(
             archive, ncx_path, _get_retained_xml_limit(), member_index=member_index)
     try:
-        # size-bounded archive member.
-        root = parse_epub_xml(raw, ncx_path)
+        # size-bounded archive member. No reader narrates an NCX, so a
+        # declaration its UTF-8 labels contradict is read as declared, as main
+        # exported it, like the retained navigation document (#2707 reviews 4
+        # L3 and 5 F1).
+        root = parse_epub_xml(raw, ncx_path, package=True)
     except (EpubMarkupRefusal, ET.ParseError, EpubXmlEncodingError):
         # Advisory navigation, in the spine or out of it (#2461's rule; review
         # gate 2 MEDIUM-1): an NCX the shared decode refuses, or that does not

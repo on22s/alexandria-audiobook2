@@ -1104,7 +1104,7 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             with self.subTest(case=case):
                 # The shared decision still refuses the same bytes as a chapter.
                 self.assertRegex(str(alignment.get_epub_markup_refusal(member, name)),
-                                 'declares iso8859-1 but its narrated text is UTF-8')
+                                 'declares ISO-8859-1 but its narrated text is valid UTF-8')
                 self.assertIsNone(alignment.get_epub_markup_refusal(
                     member, name, package=True))
                 raw = _put_member(source, name, member)
@@ -1149,7 +1149,7 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 refusal = alignment.get_epub_markup_refusal(member, name)
                 if refused:
                     self.assertRegex(str(refusal),
-                                     'declares iso8859-1 but its narrated text is UTF-8')
+                                     'declares ISO-8859-1 but its narrated text is valid UTF-8')
                 else:
                     self.assertIsNone(refusal)
                 self.assertIsNone(alignment.get_epub_markup_refusal(
@@ -1175,6 +1175,52 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 self.assertNotEqual(''.join(ET.fromstring(member.replace(
                     b'ISO-8859-1', b'utf-8')).itertext()), text)
                 self.assertEqual(text, ''.join(ET.fromstring(exported).itertext()))
+
+    def test_an_ncx_its_utf8_contradicts_exports(self):
+        # #2707 review 5 F1: an EPUB 2 book whose NCX declares ISO-8859-1 over
+        # UTF-8 labels imported, then failed the read-aloud export with "no
+        # navigation document and no NCX to convert" after the audio existed.
+        # No reader narrates an NCX, so export reads it as declared, as main
+        # exported it, like the retained navigation document above.
+        from routers.script import extract_epub_text
+        source = _put_member(
+            _make_source_epub(), 'META-INF/container.xml',
+            # ebooklib needs the rootfile's media type.
+            b'<?xml version="1.0"?><container version="1.0" '
+            b'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+            b'<rootfile full-path="OEBPS/content.opf" '
+            b'media-type="application/oebps-package+xml"/></rootfiles></container>')
+        manifest = {'ncx': {'path': 'OEBPS/toc.ncx',
+                            'media_type': 'application/x-dtbncx+xml'}}
+        for label in ('Café', 'Café crème brûlée façade naïve élan côté'):
+            ncx = (b'<?xml version="1.0" encoding="ISO-8859-1"?>'
+                   + _NCX.replace(b'Chapter One', label.encode('utf-8')))
+            with self.subTest(label=label):
+                # As a chapter, the same bytes are refused.
+                self.assertRegex(
+                    str(alignment.get_epub_markup_refusal(ncx, 'OEBPS/toc.ncx')),
+                    'declares ISO-8859-1 but its narrated text is valid UTF-8')
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    ncx, 'OEBPS/toc.ncx', package=True))
+                raw = _add_ncx(source, ncx, keep_nav=False)
+                self.assertIn('Hello synthetic world.',
+                              extract_epub_text('s.epub', archive_bytes=raw))
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = os.path.join(tmp, 'book.epub')
+                    with open(path, 'wb') as handle:
+                        handle.write(raw)
+                    self.assertIn('Hello synthetic world.', alignment.load_epub(path))
+                # The label as ISO-8859-1 reads it, as main exported it.
+                self.assertEqual(
+                    [label.encode('utf-8').decode('latin-1')],
+                    [point['label'] for point in get_ncx_points(
+                        raw, manifest, 'OEBPS/content.opf')])
+                built, report = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                    audio_filename='audiobook.mp3', script_entries=_script_entries())
+                self.assertEqual(2, report['spine_documents'])
+                self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+
 
 class Utf32MarkupRefusalReaderTests(unittest.TestCase):
     """#2448 rev2: every reader and the export give one named UTF-32 refusal."""

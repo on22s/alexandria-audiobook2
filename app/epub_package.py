@@ -136,9 +136,9 @@ def parse_epub_xml(raw, resource=None, *, package=False):
     refusal, whose message names the real fault instead of a codec
     (#2452, review 3 N5). ``raw`` is read by the caller, so the member read
     stays size-bounded; ``resource`` names the member in a refusal.
-    ``package`` is True for the container and the package document, which
-    every reader reads alike when UTF-8 contradicts their declaration (#2707
-    review 3 L2).
+    ``package`` is True for a member no reader narrates (the container, the
+    package document, the NCX), which every reader reads as declared when
+    UTF-8 contradicts the declaration (#2707 reviews 3 L2 and 5 F1).
     """
     refusal = get_epub_markup_refusal(raw, resource, package=package)
     if refusal is not None:
