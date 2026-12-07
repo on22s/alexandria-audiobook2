@@ -1719,6 +1719,58 @@ class PairedQuoteCheckpointTests(unittest.TestCase):
                 self.assertFalse(is_completed_prefix_matching(
                     [{'type': 'NARRATOR', 'text': unmarked}], [text], 1))
 
+    def test_marks_with_no_space_beside_them_match_their_own_regions(self):
+        # #2730 round 2: a row cut at an unspaced mark gains a word boundary there.
+        from pass_quality import is_completed_prefix_matching
+        for text in ('He shouted 「Run」。 Then he ran.', 'He shouted 「Run」、 then he ran.',
+                     'He shouted 「Run」！ Then he ran.', '彼は「走れ」。と言った。',
+                     '「走れ！」と彼は言った。', '“走！”他说。', '他说：“走！”然后走了。',
+                     '“Wait”—he said.', '「Ice」Bolt at the wall.'):
+            with self.subTest(text=text):
+                rows = split_outer_quote_regions(text)
+                self.assertIn('SPOKEN', [row['type'] for row in rows])
+                self.assertTrue(is_completed_prefix_matching(rows, [text], 1))
+        # A span typed NARRATOR keeps its marks. The rows take a boundary at them too.
+        text = '「走れ」。彼は「待て」と言った。'
+        rows = [{'type': 'SPOKEN', 'text': '走れ'}, {'type': 'NARRATOR', 'text': '。彼は「待て」と言った。'}]
+        self.assertTrue(is_completed_prefix_matching(rows, [text], 1))
+        rows[1]['text'] = '。彼は「待つ」と言った。'
+        self.assertFalse(is_completed_prefix_matching(rows, [text], 1))
+
+    def test_unspaced_changes_are_still_refused(self):
+        from pass_quality import is_completed_prefix_matching
+        for text, edited in (
+                ('彼は「走れ」。と言った。', '彼は「走る」。と言った。'),  # inside the brackets
+                ('彼は「走れ」。と言った。', '彼が「走れ」。と言った。'),  # before the opener
+                ('「走れ！」と彼は言った。', '「走れ！」を彼は言った。'),  # after the closer
+                ('彼は「走れ」。と言った。', '彼は「走れ」、と言った。'),  # punctuation
+                ('「走れ！」と彼は言った。', '「走れ？」と彼は言った。'),
+                ('“走！”他说。', '“走？”他说。'),
+                ('He shouted 「Run」。 Then he ran.', 'He shouted 「Run」、 Then he ran.')):
+            with self.subTest(edited=edited):
+                self.assertTrue(is_completed_prefix_matching(
+                    split_outer_quote_regions(edited), [edited], 1))
+                self.assertFalse(is_completed_prefix_matching(
+                    split_outer_quote_regions(edited), [text], 1))
+
+    def test_rows_that_narrate_through_a_bracket_keep_their_word_boundaries(self):
+        from pass_quality import is_completed_prefix_matching
+        text = 'He cast 「Ice Bolt」. Then he ran.'
+        for row, accepted in (('He cast Ice Bolt. Then he ran.', True),
+                              ('He cast Ice Lance. Then he ran.', False),
+                              ('He cast IceBolt. Then he ran.', False)):
+            with self.subTest(row=row):
+                self.assertEqual(accepted, is_completed_prefix_matching(
+                    [{'type': 'NARRATOR', 'text': row}], [text], 1))
+        # Where words split is compared even when no mark sits between them.
+        text = 'The ice bolt hit. 「Run」。'
+        rows = split_outer_quote_regions(text)
+        self.assertTrue(is_completed_prefix_matching(rows, [text], 1))
+        for changed in ('The icebolt hit.', 'The ice bo lt hit.'):
+            with self.subTest(changed=changed):
+                self.assertFalse(is_completed_prefix_matching(
+                    [{'type': 'NARRATOR', 'text': changed}] + rows[1:], [text], 1))
+
 
 class GenerateScriptStateTests(unittest.TestCase):
     def test_corrupt_or_nonobject_state_returns400_without_dispatch_or_mutation(self):

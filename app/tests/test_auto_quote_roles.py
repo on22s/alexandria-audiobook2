@@ -755,7 +755,9 @@ class AutoQuoteRoleTests(unittest.TestCase):
     def test_bracketed_chunk_before_a_rules_chunk_keeps_its_saved_prefix(self):
         # #2730: the ordinary comparison before an Auto chunk strips 「」 too.
         for first, quoted, edited in (("He cast 「Ice Bolt」 at the wall.", "Ice Bolt", "Ice Lance"),
-                                      ("He said 「Run」. She ran.", "Run", "Ran")):
+                                      ("He said 「Run」. She ran.", "Run", "Ran"),
+                                      ("He shouted 「Run」。 Then he ran.", "Run", "Ran"),
+                                      ("彼は「走れ」。と言った。", "走れ", "走る")):
             chunks = [first, SOURCE]
             rows = worker.split_outer_quote_regions(first) + TRUTH
             changed = [spoken(edited) if row == spoken(quoted) else row for row in rows]
