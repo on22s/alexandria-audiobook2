@@ -272,9 +272,9 @@ def get_stored_member_key(pool: dict, key: str) -> str:
     identity = get_cast_member_identity(key)
     found = sorted(k for k in pool if get_cast_member_identity(k) == identity)
     if len(found) > 1:
-        members = ", ".join(repr(pool[k].get("name", k)) for k in found)
+        members = ", ".join(str(pool[k].get("name", k)) for k in found)
         raise AppError(409, f"These cast members are now one speaker: {members}. "
-                            "Delete the ones you do not want from the cast, then try again.",
+                            "Remove the ones you do not want from the cast, then try again.",
                        key="error.voice.cast_members_one_speaker", values={"members": members})
     return found[0] if found else key
 

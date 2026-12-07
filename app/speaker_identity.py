@@ -604,6 +604,15 @@ def is_abugida_character(char):
     return any(name.startswith(script + " ") for script in _IDENTITY_MARK_SCRIPTS)
 
 
+# Malayalam atomic chillu letters (Unicode 5.1 and 9.0) and the sequence older
+# text uses for the same letter: consonant, virama, ZWJ (#2705).
+_MALAYALAM_CHILLU_SEQUENCES = str.maketrans({
+    chillu: base + "\u0d4d\u200d" for chillu, base in (
+        ("\u0d54", "\u0d2e"), ("\u0d55", "\u0d2f"), ("\u0d56", "\u0d34"),
+        ("\u0d7a", "\u0d23"), ("\u0d7b", "\u0d28"), ("\u0d7c", "\u0d30"),
+        ("\u0d7d", "\u0d32"), ("\u0d7e", "\u0d33"), ("\u0d7f", "\u0d15"))})
+
+
 def get_case_folded(text):
     """Casefold, with the Turkish/Azerbaijani dotless `ı` folded onto `i` (#2665).
 
@@ -611,11 +620,14 @@ def get_case_folded(text):
     case `KILIÇ` folded apart. Shared by speaker-name comparisons across the app,
     so names that differ only by case or by `ı`/`i` compare equal everywhere.
 
-    Dotted `İ` casefolds to `i` plus U+0307. This function keeps that dot; only
-    the identity key drops it. So `İbrahim` and `Ibrahim` share an identity key
-    but not a fold, and the comparisons that use this fold keep them apart.
+    Dotted `İ` casefolds to `i` plus U+0307, and `lower()` (the stored voice
+    library key) gives the same. The dot after `i` is dropped, so `İbrahim`,
+    `IBRAHIM` and `ibrahim` fold together, as they already did in the identity
+    key (#2705). A Malayalam atomic chillu folds to the consonant, virama and
+    ZWJ that older text writes for the same letter (#2705).
     """
-    return text.casefold().replace("\u0131", "i")
+    return re.sub("i\u0307+", "i", text.casefold().replace("\u0131", "i")).translate(
+        _MALAYALAM_CHILLU_SEQUENCES)
 
 
 _OPTIONAL_ACCENT_SCRIPTS = ("LATIN ", "GREEK ", "CYRILLIC ")
