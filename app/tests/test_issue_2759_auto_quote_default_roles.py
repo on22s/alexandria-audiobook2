@@ -106,24 +106,49 @@ class GuessedTermRoleTests(unittest.TestCase):
             with self.subTest(label):
                 self.assert_guess_binds(LEAD + middle + TAIL, body)
 
+    # Speech verbs that no rule lists. The ones past "breathed" are in no list
+    # in the code at all.
+    UNLISTED_VERBS = ("screamed chanted barked roared bellowed shrieked hollered howled sang hissed groaned sobbed "
+                      "snapped growled gasped sighed breathed warbled keened croaked rasped squeaked trilled wailed "
+                      "bawled").split()
+
     def test_speech_after_a_subject_and_its_verb_still_binds(self):
         # A lead of an article and two words can end in a verb no rule lists.
-        # Only an article and one word lead to a term, so these all bind. The
-        # verbs past "breathed" are in no list in the code either.
-        verbs = ("screamed chanted barked roared bellowed shrieked hollered howled sang hissed groaned sobbed "
-                 "snapped growled gasped sighed breathed warbled keened croaked rasped squeaked trilled wailed "
-                 "bawled").split()
-        tails = ("again", "twice", "all night", "every time", "once more", "back", "too")
-        for verb in verbs:
-            for tail in tails:
+        # Only an article and one word lead to a term. A noun after the quote
+        # leaves the lead as the only reason these bind.
+        for verb in self.UNLISTED_VERBS:
+            for tail in ("slogans", "noises", "songs"):
+                with self.subTest(verb=verb, tail=tail):
+                    self.assert_guess_binds(f"{LEAD}The girl {verb} “Help” {tail} at them.{TAIL}", "Help")
+
+    def test_speech_followed_by_an_adverb_still_binds(self):
+        # The scorer's set: 17 verbs (plus 8 more) times 7 endings. With no noun
+        # after it, the quote heads its phrase and can be an utterance.
+        for verb in self.UNLISTED_VERBS:
+            for tail in ("again", "twice", "all night", "every time", "once more", "back", "too"):
                 with self.subTest(verb=verb, tail=tail):
                     self.assert_guess_binds(f"{LEAD}The girl {verb} “Help” {tail}.{TAIL}", "Help")
 
+    def test_a_quote_that_heads_its_phrase_still_binds(self):
+        # An article and one word lead to these, but no noun follows the quote.
+        cases = {
+            "again": "They heard the faint “Help” again.",
+            "twice": "They heard the faint “Help” twice.",
+            "every time": "They heard the usual “Help” every time.",
+            "even": "He liked the name “Help” even better.",
+            "sometimes": "A little “Help” sometimes does wonders.",
+            "where": "It came from the superior “Help” where he worked.",
+            "his": "He gave the faint “Help” his best.",
+        }
+        for label, middle in cases.items():
+            with self.subTest(label):
+                self.assert_guess_binds(LEAD + middle + TAIL, "Help")
+
     def test_leads_that_are_not_an_article_and_one_word_still_bind(self):
         cases = {
-            "a three-word lead": "The old man screamed “Help” again.",
-            "a relative clause": "It was the crowd that chanted “Help” again.",
-            "a demonstrative pronoun": "Some fled. Those chanted “Help” again.",
+            "a three-word lead": "The old man screamed “Help” slogans at them.",
+            "a relative clause": "It was the crowd that chanted “Help” slogans at them.",
+            "a demonstrative pronoun": "Some fled. Those chanted “Help” slogans at them.",
             "a demonstrative before a pronoun": "He knew that she “Help” mode.",
             "a demonstrative before a noun": "He beat this old “Trick” move.",
             "a preposition after the noun": "It was a result of “Help” mode.",

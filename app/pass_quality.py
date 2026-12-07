@@ -2040,12 +2040,21 @@ _AUTO_COMMON_WORD = rf"(?!(?i:he|she|they|we|you|i|it|who|which|that)\b){_AUTO_N
 # inside the noun phrase. A second word can be a verb ("the girl screamed"),
 # and a demonstrative can be a pronoun or start a clause ("that she", "the
 # crowd that chanted"), so neither leads to a term. A lower-case noun follows.
+# The word after the quote must be able to head a noun phrase, so the quote
+# modifies it. Without one the quote heads the phrase itself, and an utterance
+# can ("they heard the faint 'Help' again"). Adverbs not ending in "-ly",
+# determiners and question words are closed classes, so they are listed.
 # A body with clause punctuation or a dash anywhere, or a final full stop
 # before any nested closing mark or emphasis marker, is shaped like speech.
 _AUTO_TERM_MODIFIER_LEAD = re.compile(r"\b(?:the|an?)\s+[^\W\d_][\w’'-]*\s+$", re.I)
 _AUTO_TERM_MODIFIER_HEAD = re.compile(
     r"[ \t]+(?!(?:or|but|nor|to|for|into|onto|upon|as|than|so|if|when|while|because|until|till|before|after"
     r"|about|against|around|between|among|within|without|during|since)\b)"
+    r"(?!(?:again|twice|thrice|once|back|too|also|still|now|then|here|there|ever|never|yet|soon|later|even"
+    r"|just|only|almost|already|always|often|sometimes|seldom|perhaps|maybe|quite|rather|very|much|more|most"
+    r"|less|least|well|far|away|off|out|up|down|together|aloud|anew|instead|afterwards|forward|home|today"
+    r"|tonight|tomorrow|yesterday|where|whose|whom|what|why|how|all|every|each|some|any|no|not|both|either"
+    r"|neither|his|her|its|their|our|my|your|this|these|those)\b)"
     rf"(?=[a-z]){_AUTO_COMMON_WORD}\b(?<!ly)")
 _AUTO_CLAUSE_SHAPED_BODY = re.compile(r"[,;:!?…。！？，、—–]|--|\.[\"'’”»」』)\]_*]*\s*$")
 _AUTO_COMMON_NOMINAL = rf"{_AUTO_COMMON_WORD}(?:\s+(?=(?-i:[a-z])){_AUTO_COMMON_WORD}){{0,3}}?"
