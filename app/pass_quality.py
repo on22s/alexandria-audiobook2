@@ -2430,17 +2430,6 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
     `continuations` are the offsets of the marks that reopen a continued speech
     (`auto_quote_continuations`). A row may drop them with the outer marks.
     """
-    return _walk_auto_quote_rows(source, entries, spans, first, continuations)[0]
-
-
-def _walk_auto_quote_rows(source, entries, spans, first, continuations=()):
-    """-> (end, stop) for `_get_auto_quote_rows_end` (#2759).
-
-    `end` is that function's result. `stop` is None when the rows cover the
-    source, else `(row, span)`: the index of the row where the walk stopped
-    (None when the rows ran out) and the `(open, close, role)` quote it was
-    checking then, or None when it stopped in narration.
-    """
     def output_words():
         for i in range(first, len(entries)):
             row = entries[i]
@@ -2475,58 +2464,28 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=()):
             current = next(output, None)
         return True
 
-    def stop(span=None):
-        return None, (current[2] if current else None, span)
-
     pos = 0
-    for span in spans:
-        start, end, role = span
-        if not consume(pos, start, "NARRATOR"):
-            return stop()
-        if current is None:
-            return stop(span)
+    for start, end, role in spans:
+        if not consume(pos, start, "NARRATOR") or current is None:
+            return None
         role = role or current[1]
         if role == "SPOKEN" and previous_row == current[2]:
-            return stop(span)
+            return None
         keep_marks = role == "NARRATOR" and current[:2] == (source[start], role)
         if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role,
                        () if keep_marks else continuations):
-            return stop(span)
+            return None
         pos = end + 1
     if (not consume(pos, len(source), "NARRATOR") or previous_row is None
             or (current and current[2] == previous_row)):
-        return stop()
-    return previous_row + 1, None
+        return None
+    return previous_row + 1
 
 
 def matches_auto_quote_roles(source, entries, spans, continuations=()):
     """Allow paired delimiters on mentions and one model-selected role per unresolved span."""
     return isinstance(entries, list) and _get_auto_quote_rows_end(
         source, entries, spans, 0, continuations) == len(entries)
-
-
-# The longest disputed quote a finding repeats (#2759).
-SEGMENT_QUOTE_SPAN_CHARS = 80
-
-
-def _get_auto_quote_role_findings(source, entries, spans, continuations=()):
-    """-> [] when `entries` match the Auto roles, else one finding.
-
-    The finding names the row where the rows left the source, and the quote
-    the gate was checking there, if any (#2759).
-    """
-    end, stop = _walk_auto_quote_rows(source, entries, spans, 0, continuations)
-    if end == len(entries):
-        return []
-    row, span = stop or (end, None)
-    finding = {"code": "quote_region_misclassified",
-               "entry_number": len(entries) if row is None else row + 1,
-               "message": "Preserve the source text and order, keeping spoken quotations separate from narration."}
-    if span:
-        start, close, role = span
-        finding.update(quote_span=source[start:close + 1][:SEGMENT_QUOTE_SPAN_CHARS],
-                       quote_offset=start, quote_role=role)
-    return [finding]
 
 
 def _split_quote_regions(source_text):
@@ -3777,8 +3736,18 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         spans = None
     if spans:
         quote_gate = "ran"
-        quote_findings = _get_auto_quote_role_findings(
-            source_text, entries, spans, analysis.get("auto_quote_continuations", ()))
+        continuations = analysis.get("auto_quote_continuations", ())
+        quote_findings = []
+        if not matches_auto_quote_roles(source_text, entries, spans, continuations):
+            # #2759: number the row where the rejection evidence (#2758) finds
+            # the rows leave the Auto roles, so the warning, the retry and the
+            # log name one row. Entry 1 remains when that walk finds none.
+            message = "Preserve the source text and order, keeping spoken quotations separate from narration."
+            number = get_segment_finding_evidence(
+                source_text, entries, {"code": "quote_region_misclassified", "message": message},
+                auto_quote_spans=spans, auto_quote_continuations=continuations)["entry_number"]
+            quote_findings = [{"code": "quote_region_misclassified", "entry_number": number or 1,
+                               "message": message}]
         if not quote_findings:
             # Exact positional matching established the roles of all source
             # occurrences, including repeated terms and model-resolved spans.
@@ -3825,8 +3794,9 @@ def _report(source_count, output_count, recall, trigram, ratio, findings,
 
 
 # Step 1 rejection evidence (#2758). The log names the rule, the row and the
-# source text behind each rejection. Nothing here is read by a gate or sent to
-# the model: it only describes a decision validate_segment_quality already made.
+# source text behind each rejection. No gate reads it: it only describes a
+# decision validate_segment_quality already made. The Auto quote finding takes
+# its entry number from it (#2759), so that number also reaches the retry.
 SEGMENT_EVIDENCE_SPAN_CHARS = 80
 # Per-row quote findings enforce the control that applies to the row's type
 # (see enforce_entry in _quote_region_findings).
@@ -3867,7 +3837,8 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
     number = finding.get("entry_number")
     span = offset = None
     if code == "quote_region_misclassified" and auto_quote_spans and rule is None:
-        # The Auto gate compares every row at once and reports entry 1.
+        # The Auto gate compares every row at once. Its finding's entry number
+        # comes from this walk (#2759).
         rule = "auto_quote_roles"
         number, offset = _get_first_role_divergence(
             entries, _get_auto_span_words(source_text, auto_quote_spans, auto_quote_continuations),

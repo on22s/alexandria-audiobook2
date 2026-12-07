@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pass_quality as pq
 import three_pass_generate as tp
 from generate_script import LLMGenParams
+from validation_reporting import format_validation_findings
 
 
 POLICY = tp.get_auto_quote_policy(tp.AUTO_QUOTE_CUT_PLAN)
@@ -155,41 +156,56 @@ class GuessedTermRoleTests(unittest.TestCase):
         self.assertEqual(1, len(calls))
 
 
-class DisputedSpanFindingTests(unittest.TestCase):
-    def test_finding_names_the_row_and_the_quote(self):
-        entries = [{"type": "NARRATOR", "text": REPRO.split("\n\n")[0]},
-                   {"type": "NARRATOR", "text": "“Not again,” Mara said."}]
-        findings = validate(REPRO, entries)["findings"]
-        start = REPRO.index("“Not again,”")
-        self.assertEqual([{
-            "code": "quote_region_misclassified", "entry_number": 2,
-            "message": "Preserve the source text and order, keeping spoken quotations separate from narration.",
-            "quote_span": "“Not again,”", "quote_offset": start, "quote_role": "SPOKEN"}], findings)
+class DisputedQuoteFindingTests(unittest.TestCase):
+    """The finding names the row the rejection evidence (#2758) finds, not entry 1."""
 
-    def test_finding_in_narration_names_the_row_without_a_quote(self):
-        entries = [{"type": "NARRATOR", "text": REPRO.split("\n\n")[0]}, {"type": "SPOKEN", "text": "Not again,"},
-                   {"type": "SPOKEN", "text": "Mara said."}]
-        findings = validate(REPRO, entries)["findings"]
-        self.assertEqual(3, findings[0]["entry_number"])
-        self.assertNotIn("quote_span", findings[0])
+    def assert_names(self, entries, number, word):
+        report = validate(REPRO, entries)
+        codes = [f["code"] for f in report["findings"]]
+        self.assertEqual(1, codes.count("quote_region_misclassified"))
+        index = codes.index("quote_region_misclassified")
+        self.assertEqual(number, report["findings"][index]["entry_number"])
+        evidence = report["rejection_evidence"][index]
+        self.assertEqual(("auto_quote_roles", number, REPRO.index(word)),
+                         (evidence["rule"], evidence["entry_number"], evidence["offset"]))
+        self.assertTrue(evidence["span"].startswith(word))
+        return report
 
-    def test_finding_names_the_last_row_when_the_rows_run_out(self):
+    def test_narrated_quote_names_its_row(self):
+        report = self.assert_names([{"type": "NARRATOR", "text": REPRO.split("\n\n")[0]},
+                                    {"type": "NARRATOR", "text": "“Not again,” Mara said."}], 2, "Not again,”")
+        self.assertIn("(entry 2)", format_validation_findings(report["findings"]))
+
+    def test_spoken_narration_names_its_row(self):
+        self.assert_names([{"type": "NARRATOR", "text": REPRO.split("\n\n")[0]},
+                           {"type": "SPOKEN", "text": "Not again,"}, {"type": "SPOKEN", "text": "Mara said."}],
+                          3, "Mara said.")
+
+    def test_rows_that_run_out_name_the_last_row(self):
         first, second = REPRO.split("\n\n")[0].split(", and ")
-        entries = [{"type": "NARRATOR", "text": first + ","}, {"type": "NARRATOR", "text": "and " + second}]
-        findings = pq._get_auto_quote_role_findings(REPRO, entries, analyze(REPRO)["auto_quote_spans"])
-        self.assertEqual(2, findings[0]["entry_number"])
-        self.assertEqual("“Not again,”", findings[0]["quote_span"])
+        self.assert_names([{"type": "NARRATOR", "text": first + ","}, {"type": "NARRATOR", "text": "and " + second}],
+                          2, "Not again,”")
 
-    def test_long_quote_is_cut_to_the_limit(self):
-        body = " ".join(["word"] * 40) + "."
-        text = LEAD + "She read “" + body + "” aloud." + TAIL
+    def test_continued_speech_does_not_stop_the_count(self):
+        # The mark that reopens a continued speech is not a divergence (#2735).
+        text = ("“We crossed the river.\n\n“Then we rested,” Tavi said.\n\n"
+                "The sign read “the Ferry” on the post. “Hurry,” Nella said.")
         analysis = analyze(text)
-        start = text.index("“" + body)
-        spans = [(s, e, "SPOKEN" if s == start else r) for s, e, r in analysis["auto_quote_spans"]]
-        entries = [{"type": "NARRATOR", "text": text.split("\n\n")[0]}, *narrate(text)[1:]]
-        finding = pq._get_auto_quote_role_findings(text, entries, spans)[0]
-        self.assertEqual(pq.SEGMENT_QUOTE_SPAN_CHARS, len(finding["quote_span"]))
-        self.assertEqual(start, finding["quote_offset"])
+        self.assertEqual((text.index("“Then"),), analysis["auto_quote_continuations"])
+        truth = [{"type": "SPOKEN", "text": "We crossed the river.\n\nThen we rested,"},
+                 {"type": "NARRATOR", "text": "Tavi said.\n\nThe sign read “the Ferry” on the post."},
+                 {"type": "SPOKEN", "text": "Hurry,"}, {"type": "NARRATOR", "text": "Nella said."}]
+        self.assertTrue(validate(text, truth, analysis)["passed"])
+        wrong = [*truth[:2], {"type": "NARRATOR", "text": "Hurry,"}, truth[3]]
+        self.assertEqual([3], [f["entry_number"] for f in validate(text, wrong, analysis)["findings"]])
+
+    def test_entry_1_remains_when_the_evidence_finds_no_row(self):
+        # An empty row breaks the gate's row walk but not the evidence's word walk.
+        entries = [*REPRO_CORRECT[:1], {"type": "NARRATOR", "text": ""}, *REPRO_CORRECT[1:]]
+        findings = validate(REPRO, entries)["findings"]
+        self.assertIn({"code": "quote_region_misclassified", "entry_number": 1,
+                       "message": "Preserve the source text and order, keeping spoken quotations separate from "
+                                  "narration."}, findings)
 
 
 if __name__ == "__main__":

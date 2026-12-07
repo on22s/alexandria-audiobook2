@@ -123,7 +123,8 @@ class SegmentRuleEvidenceTests(unittest.TestCase):
         self.assertTrue(tp.validate_segment_for_params(source, truth, params, analysis)["passed"])
         wrong = [*truth[:3], narrator("Open the west gate!"), *truth[4:]]
         report = tp.validate_segment_for_params(source, wrong, params, analysis)
-        self.assertEqual(1, report["findings"][0]["entry_number"])
+        # #2759: the finding the model sees names the same row as the log.
+        self.assertEqual(4, report["findings"][0]["entry_number"])
         self.assert_line(report, "auto_quote_roles", entry=4, entry_type="NARRATOR",
                          span=source[source.index("Open"):][:SPAN_CHARS],
                          offset=source.index("Open"), source=source)
