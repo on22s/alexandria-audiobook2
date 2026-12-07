@@ -4406,7 +4406,8 @@
     , "tests.test_content_repair_membership.EmptyDirectionPreviewTests.test_whitespace_only_directions_are_not_offered_as_empty_repairs"
   ]
   , "test_content_repair_transaction": [
-    "tests.test_content_repair_transaction.ContentRepairTransactionTests.test_two_real_http_workers_serialize_token_check_backup_and_publication"
+    "tests.test_content_repair_transaction.ContentRepairTransactionTests.test_busy_book_admission_refuses_without_touching_the_script"
+    , "tests.test_content_repair_transaction.ContentRepairTransactionTests.test_two_real_http_workers_serialize_token_check_backup_and_publication"
     , "tests.test_content_repair_transaction.ContentRepairTransactionTests.test_whole_script_token_rejects_changed_text_speaker_or_unselected_entry"
   ]
   , "test_content_selection_numbers": [
