@@ -345,6 +345,11 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     # named for that control (review 7 NIT-D).
     "EPUB resource is not well-formed: it contains U+",
     "EPUB resource is truncated UTF-16",
+    # A lone surrogate is named for itself (#2654), and bytes a usable or
+    # absent declaration's codec cannot decode are refused by codec instead
+    # of being narrated as U+FFFD (#2449).
+    "EPUB resource is not well-formed: it contains an unpaired UTF-16 surrogate",
+    "EPUB resource is not valid ",
     # app.epub_package.EpubResourceResolver and extract_epub_text spine
     # admission refusals (#2324, #2325): missing spine manifest items or
     # archive members, and ambiguous case-insensitive resource matches.
@@ -370,6 +375,11 @@ _EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES = (
     # named for that control (review 7 NIT-D).
     "EPUB resource is not well-formed: it contains U+",
     "EPUB resource is truncated UTF-16",
+    # A lone surrogate is named for itself (#2654), and bytes a usable or
+    # absent declaration's codec cannot decode are refused by codec instead
+    # of being narrated as U+FFFD (#2449).
+    "EPUB resource is not well-formed: it contains an unpaired UTF-16 surrogate",
+    "EPUB resource is not valid ",
 )
 
 # alexandria_alignment.load_epub: archive admission, manifest ID validation,
@@ -386,6 +396,11 @@ _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     # named for that control (review 7 NIT-D).
     "EPUB resource is not well-formed: it contains U+",
     "EPUB resource is truncated UTF-16",
+    # A lone surrogate is named for itself (#2654), and bytes a usable or
+    # absent declaration's codec cannot decode are refused by codec instead
+    # of being narrated as U+FFFD (#2449).
+    "EPUB resource is not well-formed: it contains an unpaired UTF-16 surrogate",
+    "EPUB resource is not valid ",
 )
 
 
