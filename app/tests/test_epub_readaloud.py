@@ -869,7 +869,12 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
                        + body + b'</p></body></html>')
             with self.subTest(encoding=encoding):
                 damaged = _put_member(raw, 'OEBPS/aux.xhtml', payload)
-                with self.assertRaisesRegex(ValueError, 'Built EPUB XHTML is malformed'):
+                # #2449: refused by codec and member, not as "Built EPUB XHTML
+                # is malformed.".
+                codec = encoding or 'utf-8'
+                with self.assertRaisesRegex(
+                        alignment.EpubMarkupRefusal,
+                        f"is not valid {codec}: .*'OEBPS/aux\\.xhtml'"):
                     self._build(damaged)
 
     def test_malformed_retained_declarations_are_not_normalized(self):
@@ -1215,9 +1220,10 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
     def test_only_the_strict_decode_names_a_bom_first_truncated_utf16_member(self):
         # #2471 LOW: the retained export decodes strictly, so a BOM-first
         # UTF-16 member whose final code unit is incomplete is named for that,
-        # as the BOM-less shape already is. Extraction's tolerant decode is
-        # unchanged: it still reads the member, ending in U+FFFD. A malformed
-        # code unit before the end is not truncation and keeps the codec error.
+        # as the BOM-less shape already is. #2449: extraction's tolerant decode
+        # no longer reads it ending in U+FFFD; it gives the same refusal. A
+        # malformed UTF-8 sequence is not UTF-16 truncation, and the strict
+        # decode keeps the codec error for it.
         text = '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Hi.</p></body></html>'
         truncated = (
             ('le-odd-byte', codecs.BOM_UTF16_LE + text.encode('utf-16-le') + b'\x00'),
@@ -1227,16 +1233,17 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
         )
         for label, payload in truncated:
             with self.subTest(case=label):
-                tolerant = alignment.decode_epub_markup(payload, resource='x.xhtml')
-                self.assertTrue(tolerant.startswith(text[:-1]))
-                self.assertIsNone(alignment.get_epub_markup_refusal(payload, 'x.xhtml'))
-                with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
-                                            r"is truncated UTF-16.*'x\.xhtml'"):
-                    alignment.decode_epub_markup(
-                        payload, resource='x.xhtml', errors='strict')
+                self.assertRegex(
+                    str(alignment.get_epub_markup_refusal(payload, 'x.xhtml')),
+                    r"is truncated UTF-16.*'x\.xhtml'")
+                for errors in ('replace', 'strict'):
+                    with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
+                                                r"is truncated UTF-16.*'x\.xhtml'"):
+                        alignment.decode_epub_markup(
+                            payload, resource='x.xhtml', errors=errors)
         # #2654: a lone surrogate before the end is not truncation either. The
-        # strict decode names it; extraction's tolerant decode still reads it
-        # as U+FFFD, exactly as before.
+        # strict decode names it, and since #2449 so does extraction's
+        # tolerant decode, which used to read it as U+FFFD.
         middle = text.replace('Hi.', 'H\ud83di.')
         for label, payload in (
                 ('le', codecs.BOM_UTF16_LE + middle.encode('utf-16-le', 'surrogatepass')),
@@ -1244,14 +1251,15 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
                 ('le odd length',
                  codecs.BOM_UTF16_LE + middle.encode('utf-16-le', 'surrogatepass') + b'\x00')):
             with self.subTest(case=f'utf-16 lone surrogate mid-document {label}'):
-                self.assertIn('H�i.', alignment.decode_epub_markup(
-                    payload, resource='x.xhtml'))
-                self.assertIsNone(alignment.get_epub_markup_refusal(payload, 'x.xhtml'))
-                with self.assertRaisesRegex(
-                        alignment.EpubMarkupRefusal,
-                        r"contains an unpaired UTF-16 surrogate.*'x\.xhtml'"):
-                    alignment.decode_epub_markup(
-                        payload, resource='x.xhtml', errors='strict')
+                self.assertRegex(
+                    str(alignment.get_epub_markup_refusal(payload, 'x.xhtml')),
+                    r"contains an unpaired UTF-16 surrogate.*'x\.xhtml'")
+                for errors in ('replace', 'strict'):
+                    with self.assertRaisesRegex(
+                            alignment.EpubMarkupRefusal,
+                            r"contains an unpaired UTF-16 surrogate.*'x\.xhtml'"):
+                        alignment.decode_epub_markup(
+                            payload, resource='x.xhtml', errors=errors)
         not_truncated = (
             # An incomplete final UTF-8 sequence is not UTF-16, whatever the
             # parity of the member's length.
@@ -1341,6 +1349,116 @@ class Utf32MarkupRefusalReaderTests(unittest.TestCase):
                     self.assertNotIn(b'\x00', page_bytes)
                     self.assertEqual(ET.tostring(ET.fromstring(twin)),
                                      ET.tostring(ET.fromstring(page_bytes)))
+
+    def test_a_retained_page_names_a_form_feed_or_noncharacter(self):
+        # #2662: U+000C, U+FFFE and U+FFFF are not XML characters, so the
+        # export's XHTML validation refused a retained page holding one as
+        # "Built EPUB XHTML is malformed." without naming it. The strict decode
+        # now names the character and the member. The refusal is unchanged.
+        base = _with_retained_pages(_make_source_epub(), 'utf-8')
+        with zipfile.ZipFile(io.BytesIO(base)) as archive:
+            page = archive.read('OEBPS/aux.xhtml').decode('utf-8')
+        declared = page.replace('encoding="utf-8"', 'encoding="utf-16"', 1)
+        for insert, kind in (('\x0c', r'contains U\+000C'),
+                             ('￾', r'contains U\+FFFE'),
+                             ('￿', r'contains U\+FFFF')):
+            for label, payload in (
+                    ('utf-8', page.replace('補助', '補' + insert + '助', 1)
+                     .encode('utf-8')),
+                    ('bom-le', codecs.BOM_UTF16_LE + declared.replace(
+                        '補助', '補' + insert + '助', 1).encode('utf-16-le'))):
+                with self.subTest(character=kind, case=label):
+                    with self.assertRaisesRegex(
+                            alignment.EpubMarkupRefusal,
+                            kind + r", which XML 1\.0 does not allow: "
+                                   r"'OEBPS/aux\.xhtml'"):
+                        build_epub_readaloud(
+                            retained_epub_bytes=_put_member(
+                                base, 'OEBPS/aux.xhtml', payload),
+                            audio_bytes=b'\xff\xfbx', audio_filename='audiobook.mp3',
+                            script_entries=_script_entries())
+        # Extraction's tolerant decode keeps a form feed, which HTML reads as
+        # whitespace.
+        self.assertIn('補\x0c助', alignment.decode_epub_markup(
+            page.replace('補助', '補\x0c助', 1).encode('utf-8'), resource='x'))
+
+    def test_the_export_refuses_a_page_its_codec_cannot_decode(self):
+        # #2449: a spine chapter declared ``utf-7`` over UTF-8 bytes reached
+        # the synchronizer as U+FFFD text, and a retained page declared UTF-8
+        # over cp1252 bytes failed as "Built EPUB XHTML is malformed.". Both
+        # are refused by the codec and the member.
+        base = _with_retained_pages(_make_source_epub(), 'utf-8')
+        with zipfile.ZipFile(io.BytesIO(base)) as archive:
+            chapter = archive.read('OEBPS/ch1.xhtml').decode('utf-8')
+        chapter = ('<?xml version="1.0" encoding="utf-7"?>'
+                   + chapter.split('?>', 1)[1]).replace('Hello', 'Héllo')
+        aux = ('<?xml version="1.0" encoding="utf-8"?>'
+               '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Aux</title>'
+               '</head><body><p>Café.</p></body></html>')
+        for member, payload, kind in (
+                ('OEBPS/ch1.xhtml', chapter.encode('utf-8'),
+                 'is not valid utf-7: it contains bytes utf-7 cannot decode'),
+                ('OEBPS/aux.xhtml', aux.encode('cp1252'),
+                 'is not valid utf-8: it contains bytes utf-8 cannot decode')):
+            with self.subTest(member=member):
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
+                                            kind + f": '{member}'"):
+                    build_epub_readaloud(
+                        retained_epub_bytes=_put_member(base, member, payload),
+                        audio_bytes=b'\xff\xfbx', audio_filename='audiobook.mp3',
+                        script_entries=_script_entries())
+
+    def test_a_page_whose_only_decode_damage_is_in_its_title_exports_as_on_main(self):
+        # #2449 owner decision: decode damage confined to a head title does
+        # not refuse the page. A retained cover page with it fails the
+        # strict export exactly as on main (the reader parses the bytes
+        # itself), and a narrated chapter with it exports with the same SMIL
+        # as its UTF-8 twin: no replacement reaches narrated or SMIL-referenced
+        # text, and the title is re-encoded into the page as decoded.
+        from routers.script import extract_epub_text
+        base = _with_retained_pages(_make_source_epub(), 'utf-8')
+        with zipfile.ZipFile(io.BytesIO(base)) as archive:
+            cover = archive.read('OEBPS/cover.xhtml').decode('utf-8')
+            chapter = archive.read('OEBPS/ch1.xhtml').decode('utf-8')
+        cover_body = cover.split('?>', 1)[1]
+        for codec, message in (('ascii', 'Spine document is malformed'),
+                               ('utf-7', 'Built EPUB XHTML is malformed')):
+            payload = (f'<?xml version="1.0" encoding="{codec}"?>'
+                       + cover_body).encode('utf-8')
+            raw = _put_member(base, 'OEBPS/cover.xhtml', payload)
+            with self.subTest(page='cover', codec=codec):
+                self.assertIsNone(alignment.get_epub_markup_refusal(payload, 'OEBPS/cover.xhtml'))
+                self.assertNotIn('\ufffd', extract_epub_text('s.epub', archive_bytes=raw))
+                with self.assertRaisesRegex(ValueError, message) as caught:
+                    build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                        audio_filename='audiobook.mp3',
+                        script_entries=_script_entries())
+                self.assertNotIsInstance(caught.exception, alignment.EpubMarkupRefusal)
+        titled = chapter.split('?>', 1)[1].replace(
+            '<title>Chapter One</title>', '<title>第一章 Café</title>')
+
+        def build(payload):
+            built, _report = build_epub_readaloud(
+                retained_epub_bytes=_put_member(base, 'OEBPS/ch1.xhtml', payload),
+                audio_bytes=b'\xff\xfbx', audio_filename='audiobook.mp3',
+                script_entries=_script_entries())
+            validate_epub_readaloud(built)
+            with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                return {name: archive.read(name) for name in archive.namelist()}
+
+        twin = build(('<?xml version="1.0" encoding="utf-8"?>' + titled).encode('utf-8'))
+        damaged = build(('<?xml version="1.0" encoding="utf-7"?>' + titled).encode('utf-8'))
+        self.assertEqual(twin['OEBPS/ch1.smil'], damaged['OEBPS/ch1.smil'])
+        for name, data in damaged.items():
+            if name.endswith('.smil'):
+                self.assertNotIn('\ufffd'.encode('utf-8'), data, name)
+        page = damaged['OEBPS/ch1.xhtml'].decode('utf-8')
+        title = page.split('<title>', 1)[1].split('</title>', 1)[0]
+        self.assertIn('\ufffd', title)
+        self.assertNotIn('\ufffd', page.split('</head>', 1)[1])
+        self.assertEqual(twin['OEBPS/ch1.xhtml'].decode('utf-8').split('</head>', 1)[1],
+                         page.split('</head>', 1)[1])
 
     def test_a_legal_utf16_navigation_document_exports_like_its_utf8_twin(self):
         # #2471: the retained nav was copied as UTF-16 bytes under a UTF-8
