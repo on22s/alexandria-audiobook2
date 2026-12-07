@@ -48,6 +48,9 @@ UNVOUCHED_SOURCES = {
     # #2709: the walkers record a mark whose two readings both fit.
     "2709 exhibit": "‘Yes’ she said, holding up ‘Exhibit «Q»’ to the jurors’ faces. Mara left.",
     "2709 elision": "‘He said “run” an’ went ’ome,’ she said.",
+    # #2709 review: an elision before the nested quote, and the no-comma form.
+    "2709 elision before the nested quote": "‘He was shoutin’ “Fire!” all night,’ she said.",
+    "2709 elision, no comma": "‘He said “run” an’ went ’ome’ she said.",
     # #2708: the same doubt with a double-quoted speech outside the span.
     "2708": HEAD + " “Run!” Mara yelled.",
 }
@@ -124,6 +127,10 @@ CORRECT_SKIPS = {
     "nest+closed quotation": (
         "‘The dogs’ ‘game “fetch”’ is fun,’ she said.",
         [("SPOKEN", "The dogs’ ‘game fetch’ is fun,"), ("NARRATOR", "she said.")]),
+    "nest+pairless label after a possessive": (
+        "‘We heard “fetch” in the dogs’ ‘game’ at the players’ park,’ she said.",
+        [("SPOKEN", "We heard fetch in the dogs’ ‘game’ at the players’ park,"),
+         ("NARRATOR", "she said.")]),
     "nest+possessive after a name": (
         "‘He said “run” and Tom’ she said, and the boys’ bikes were gone.",
         [("SPOKEN", "He said run and Tom"),
