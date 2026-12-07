@@ -2392,6 +2392,124 @@
         "title": "DateOrderChoice",
         "type": "object"
       },
+      "DeliveryClipRequest": {
+        "properties": {
+          "book_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Book Token",
+            "type": "string"
+          },
+          "ref_audio": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Ref Audio",
+            "type": "string"
+          },
+          "ref_text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Ref Text",
+            "type": "string"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          }
+        },
+        "required": [
+          "book_token",
+          "ref_audio",
+          "ref_text"
+        ],
+        "title": "DeliveryClipRequest",
+        "type": "object"
+      },
+      "DeliveryLineItem": {
+        "properties": {
+          "clip": {
+            "anyOf": [
+              {
+                "enum": [
+                  "whisper",
+                  "shout"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clip"
+          },
+          "from_index": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "From Index",
+            "type": "integer"
+          },
+          "from_uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Uid"
+          }
+        },
+        "required": [
+          "from_index"
+        ],
+        "title": "DeliveryLineItem",
+        "type": "object"
+      },
+      "DeliveryLinesRequest": {
+        "properties": {
+          "book_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Book Token",
+            "type": "string"
+          },
+          "expected_chunks_revision": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Chunks Revision"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryLineItem"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "book_token",
+          "lines"
+        ],
+        "title": "DeliveryLinesRequest",
+        "type": "object"
+      },
       "DeliveryRetryCancelRequest": {
         "properties": {
           "claim_id": {
@@ -12115,7 +12233,7 @@
     },
     "/api/generate_script/skip": {
       "post": {
-        "description": "'Skip' that loses nothing. Pass 1: the chunk goes in split only at its\nouter quote marks (the deterministic splitter pass 1's gate itself uses),\nso every word stays and quoted lines are still SPOKEN. Pass 2: the batch's\nspoken lines are labelled UNKNOWN - the fallback the run refused to apply\non its own because the LLM was unavailable, now applied by the user.",
+        "description": "'Skip' that loses nothing. Pass 1: the chunk goes in split only at its\nouter quote marks (the deterministic splitter pass 1's gate itself uses),\nso every word stays and quoted lines are still SPOKEN. A split the quote\ndecision cannot vouch for is refused instead (#2700). Pass 2: the batch's\nspoken lines are labelled UNKNOWN - the fallback the run refused to apply\non its own because the LLM was unavailable, now applied by the user.",
         "operationId": "generate_script_skip_api_generate_script_skip_post",
         "requestBody": {
           "content": {
@@ -18711,6 +18829,115 @@
           }
         },
         "summary": "Select Voice Candidate"
+      }
+    },
+    "/api/voices/{speaker}/delivery_clips/{clip}": {
+      "post": {
+        "description": "Register an existing clip file for a clone voice (or one of its versions).\n\nThe record binds the clip to the voice's current neutral reference by path\nand bytes, so a later reference change makes generation refuse its lines.",
+        "operationId": "register_delivery_clip_api_voices__speaker__delivery_clips__clip__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "speaker",
+            "required": true,
+            "schema": {
+              "title": "Speaker",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "clip",
+            "required": true,
+            "schema": {
+              "enum": [
+                "whisper",
+                "shout"
+              ],
+              "title": "Clip",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryClipRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Delivery Clip"
+      }
+    },
+    "/api/voices/{speaker}/delivery_lines": {
+      "post": {
+        "description": "Assign a clone voice's delivery clip to lines, or clear lines (clip null).\n\nA keyword match on Delivery only suggests; this stored choice decides.\nLines whose clip cannot be used are refused by generation, by name.",
+        "operationId": "save_delivery_lines_api_voices__speaker__delivery_lines_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "speaker",
+            "required": true,
+            "schema": {
+              "title": "Speaker",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryLinesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Delivery Lines"
       }
     },
     "/api/voices/{speaker}/design_lines": {
