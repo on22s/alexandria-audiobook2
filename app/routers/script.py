@@ -83,6 +83,7 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_named_from_answer,
                                   get_source_cut_plan, get_interrupted_checkpoint_cut,
                                   iter_chunk_quote_analyses, get_auto_quote_policy, get_saved_plan_fields,
+                                  get_segment_auto_quote_policy,
                                   get_segment_chunk_digests,
                                   get_segment_chunk_records,
                                   get_output_source_cut_plan, get_prepared_generation_text,
@@ -4546,9 +4547,7 @@ def get_native_checkpoint_plan(checkpoint):
 
 
 def get_spec_auto_quote_policy(spec):
-    params = spec["params"]
-    return (params.get("segmentation") == "auto" and params["quoted_must_be_spoken"]
-            and params["unquoted_must_be_narrator"] and get_auto_quote_policy(get_source_cut_plan(spec)))
+    return get_segment_auto_quote_policy(spec["params"], get_source_cut_plan(spec))
 
 
 def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=False):
@@ -4703,7 +4702,7 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
             prepared_text, llm.get('model_name'), settings['chunk_size'], identity_params, settings,
             **dict(fingerprint_controls, attribute_prompt_texts=identity_texts,
                    first_person_narrator=narrator, speaker_traits=is_speaker_traits_prompt(attribute_texts)))
-        native_fingerprint.update(get_saved_plan_fields(plan))
+        native_fingerprint.update(get_saved_plan_fields(plan, params=identity_params))
     else:
         native_fingerprint = three_pass_fingerprint(
             prepared_text, llm.get('model_name'), settings['chunk_size'], params,
@@ -4748,6 +4747,13 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
             'attribute_prompt_texts': attribute_texts,
             'delivery_direction': settings['delivery_direction']})
     spec = resolved['spec']
+    if (saved_receipt is not None
+            and 'auto_quote_parser' not in spec
+            and get_auto_quote_policy(plan) is True
+            and isinstance(saved_receipt['spec'].get('auto_quote_parser'), str)):
+        # Pre-#2733 receipts recorded auto_quote_parser even for modes that
+        # never consult the parser. Preserve the inert field so they still resume.
+        spec['auto_quote_parser'] = saved_receipt['spec']['auto_quote_parser']
     return run_spec_receipt.build_receipt(
         book_token=captured['book_token'], source_path=input_file,
         source_sha256=captured['source_sha256'],

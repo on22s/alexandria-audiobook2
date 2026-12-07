@@ -1206,6 +1206,407 @@ class ParseGatePolicyTests(unittest.TestCase):
                 worker.run_three_pass(make_client(fail_segment=True), "m", source, params, 6000, output_path=output)
         self.assertGreater(len(calls), 0)
 
+    def _route_fixture(self, source_text, *, segmentation="quotes", chunk_size=500,
+                       quoted_must_be_spoken=True, unquoted_must_be_narrator=True):
+        import core
+        from routers import script
+        from utils import atomic_json_write
+
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        source = root / "book.txt"
+        source.write_text(source_text, encoding="utf-8")
+        atomic_json_write({"input_file_path": str(source),
+                           "script_generation_input_file": str(source)},
+                          root / "state.json")
+        atomic_json_write({
+            "llm_mode": "local",
+            "generation": {
+                "three_pass_segmentation": segmentation,
+                "three_pass_chunk_size": chunk_size,
+                "three_pass_attribute_context_chars": 0,
+                "three_pass_attribute_prompt_variant": "default",
+                "three_pass_delivery_direction": "off",
+                "three_pass_quoted_must_be_spoken": quoted_must_be_spoken,
+                "three_pass_unquoted_must_be_narrator": unquoted_must_be_narrator,
+            },
+            "llm": {
+                "model_name": "fixture-model",
+                "base_url": "http://localhost:1234/v1",
+                "context_length": 8192,
+                "retry_initial_delay_seconds": 0.01,
+                "retry_multiplier": 1,
+                "retry_max_delay_seconds": 0.01,
+                "retry_jitter": 0,
+            },
+        }, root / "config.json")
+        states = {"script": {"running": False, "logs": [], "cancel": False}}
+        scheduled = []
+        claim_counter = {"n": 0}
+
+        def reserve(_name, **_kwargs):
+            claim_counter["n"] += 1
+            claim_id = f"{claim_counter['n']:032x}"
+            core._task_claims["script"] = {"id": claim_id, "phase": "pending"}
+            return claim_id
+
+        patches = [
+            patch.object(script, "DATA_DIR", str(root)),
+            patch.object(script, "SCRIPT_PATH", str(root / "annotated_script.json")),
+            patch.object(script, "CONFIG_PATH", str(root / "config.json")),
+            patch.object(script, "check_global_gpu_lock"),
+            patch.object(script, "get_active_reasoning_effort", return_value=None),
+            patch.object(script, "reserve_background_task", side_effect=reserve),
+            patch.object(script, "register_claimed_background_task",
+                         side_effect=lambda *a, **kw: scheduled.append(a)),
+            patch.object(core, "process_state", states),
+            patch.object(script, "process_state", states),
+            patch.object(core, "_task_claims", {}),
+            patch.object(core, "_gpu_leases", {}),
+            patch.object(core, "acquire_gpu_lock", return_value=None),
+            patch.object(worker, "get_runtime_data_dir", return_value=str(root)),
+        ]
+        for item in patches:
+            item.start()
+        self.addCleanup(tmp.cleanup)
+        for item in reversed(patches):
+            self.addCleanup(item.stop)
+        return root, source, scheduled, claim_counter
+
+    @staticmethod
+    def _run_admitted_worker(command, claim_counter, client, *, stop_after_chunk=None):
+        import sys
+        import core
+
+        argv = [command[0]] + list(command[3:])
+        orig_save = worker._save_three_pass_checkpoint
+
+        class _StopAfterChunk(BaseException):
+            pass
+
+        def wrapped_save(*args, **kwargs):
+            res = orig_save(*args, **kwargs)
+            if stop_after_chunk is not None and args[2] == "segment" and args[4] == stop_after_chunk:
+                raise _StopAfterChunk()
+            return res
+
+        out = io.StringIO()
+        save_patch = (patch.object(worker, "_save_three_pass_checkpoint", side_effect=wrapped_save)
+                      if stop_after_chunk is not None else contextlib.nullcontext())
+        with save_patch, patch.object(sys, "argv", argv), contextlib.redirect_stdout(out):
+            try:
+                worker.main(client_factory=lambda *_a: client)
+                return 0, out.getvalue()
+            except _StopAfterChunk:
+                return "stopped", out.getvalue()
+            except SystemExit as exc:
+                return exc.code, out.getvalue()
+            finally:
+                core.release_gpu_task_claim("script", f"{claim_counter['n']:032x}", pending_only=True)
+
+    @staticmethod
+    def _quotes_two_chunk_source():
+        p1 = ('"Where is the lantern?" asked Mara. "On the shelf," said Owen. '
+              + "Mara checked every wooden crate along the stone corridor while rain tapped on the glass. " * 6)
+        p2 = ('"Bring it quickly," asked Mara. "Right away," said Owen. '
+              + "Owen lifted the brass handle and carried the warm light toward the cellar stairs. " * 6)
+        return p1.strip() + "\n\n" + p2.strip()
+
+    @staticmethod
+    def _stub_attribution_client(calls, *, fail_attribute=False):
+        def create(**kwargs):
+            messages = kwargs.get("messages", [])
+            text = "\n".join(str(m.get("content", "")) for m in messages)
+            lower = text.lower()
+            calls.append(text)
+            if "source text:" in lower and "speaker" not in lower:
+                raise AssertionError("Quotes mode must not make Pass 1 LLM calls")
+            match = re.search(r'\[\s*\{\s*"n"\s*:.*?\}\s*\]', text, re.DOTALL)
+            batch = json.loads(match.group(0)) if match else []
+            if "instruct" in lower or "delivery" in lower:
+                payload = [{"n": row["n"], "instruct": "Calm and measured."} for row in batch]
+            else:
+                if fail_attribute:
+                    raise RuntimeError("deterministic attribution failure")
+                payload = [
+                    {"n": row["n"],
+                     "speaker": "NARRATOR" if row.get("type") != "SPOKEN"
+                     else ("Mara" if row["n"] % 2 == 0 else "Owen")}
+                    for row in batch
+                ]
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)),
+                                         finish_reason="stop")],
+                usage=None,
+            )
+        return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+    def test_quotes_mode_resume_after_parser_change_succeeds_and_omits_parser_policy(self):
+        import generation_checkpoint_deltas as ckpt_deltas
+        from routers import script
+
+        old_parser = "spacy==3.7.0;en_core_web_sm==3.7.1"
+        new_parser = "spacy==3.9.0;en_core_web_sm==3.9.0"
+        root, source, scheduled, claims = self._route_fixture(
+            self._quotes_two_chunk_source(), segmentation="quotes", chunk_size=500)
+        with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+                patch.object(quote_role_parser, "get_parser_identity", return_value=old_parser):
+            script.start_script_generation(script.BackgroundTasks(), str(source), None)
+        cmd1 = scheduled[-1][4]
+        receipt1 = json.loads(Path(cmd1[cmd1.index("--run-spec-receipt") + 1]).read_text(encoding="utf-8"))
+        self.assertEqual(worker.EVENT_PHRASE_RANK_CUT_PLAN, receipt1["spec"]["relocate_source_cuts"])
+        self.assertNotIn("auto_quote_parser", receipt1["spec"])
+        self.assertGreater(receipt1["chunk_count"], 1)
+
+        calls = []
+        with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+                patch.object(quote_role_parser, "get_parser_identity", return_value=old_parser), \
+                patch.object(quote_role_parser, "get_report_verb_disagreement",
+                             side_effect=AssertionError("Quotes mode must not call parser")):
+            code, _ = self._run_admitted_worker(cmd1, claims, self._stub_attribution_client(calls),
+                                                stop_after_chunk=1)
+        self.assertEqual("stopped", code)
+        self.assertEqual([], calls)
+        ckpt, _ = ckpt_deltas.get_generation_checkpoint_snapshot(
+            worker.three_pass_checkpoint_path(str(root / "annotated_script.json")))
+        self.assertEqual(("segment", 1), (ckpt["stage"], ckpt["chunks_done"]))
+
+        with patch.object(worker, "get_parser_identity", return_value=new_parser), \
+                patch.object(quote_role_parser, "get_parser_identity", return_value=new_parser), \
+                patch.object(quote_role_parser, "get_report_verb_disagreement",
+                             side_effect=AssertionError("Quotes mode must not call parser")):
+            script.start_script_generation(script.BackgroundTasks(), str(source), None)
+            cmd2 = scheduled[-1][4]
+            code, out = self._run_admitted_worker(cmd2, claims, self._stub_attribution_client(calls))
+        self.assertEqual(0, code, out)
+        final_ckpt, _ = ckpt_deltas.get_generation_checkpoint_snapshot(
+            worker.three_pass_checkpoint_path(str(root / "annotated_script.json")))
+        self.assertEqual("done", final_ckpt["stage"])
+
+    def test_old_quotes_receipt_holding_parser_field_resumes_after_parser_change(self):
+        import generation_checkpoint_deltas as ckpt_deltas
+        import run_spec_receipt
+        import three_pass_run_spec
+        from fastapi import FastAPI, HTTPException
+        from fastapi.testclient import TestClient
+        from routers import script
+        from utils import atomic_json_write
+
+        old_parser = "spacy==3.7.0;en_core_web_sm==3.7.1"
+        new_parser = "spacy==3.9.0;en_core_web_sm==3.9.0"
+        # Include a reporting-clause aside so any accidental parser call is caught.
+        source_text = f"{PARSED}{CARD} {QUOTE} {HEARD}\n\n{self._quotes_two_chunk_source()}"
+        root, source, scheduled, claims = self._route_fixture(
+            source_text, segmentation="quotes", chunk_size=500)
+
+        # Simulate a pre-#2733 receipt that already recorded AUTO_QUOTE_CUT_PLAN and auto_quote_parser.
+        with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+                patch.object(quote_role_parser, "get_parser_identity", return_value=old_parser):
+            script.start_script_generation(script.BackgroundTasks(), str(source), None)
+        cmd1 = scheduled[-1][4]
+        receipt_path = Path(cmd1[cmd1.index("--run-spec-receipt") + 1])
+        legacy_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        legacy_spec = dict(legacy_receipt["spec"],
+                           relocate_source_cuts=worker.AUTO_QUOTE_CUT_PLAN,
+                           auto_quote_parser=old_parser)
+        body = {k: v for k, v in legacy_receipt.items() if k != "sha256"}
+        body["spec"] = legacy_spec
+        body["settings"] = dict(legacy_receipt["settings"], digest=three_pass_run_spec.spec_digest(legacy_spec))
+        signed_legacy = run_spec_receipt._sign_receipt(body)
+        receipt_path.write_bytes(run_spec_receipt.receipt_bytes(signed_legacy))
+        state = json.loads((root / "state.json").read_text(encoding="utf-8"))
+        state[run_spec_receipt.STATE_DIGEST] = signed_legacy["sha256"]
+        atomic_json_write(state, root / "state.json")
+        cmd1 = list(cmd1)
+        cmd1[cmd1.index("--run-spec-digest") + 1] = signed_legacy["sha256"]
+
+        calls = []
+        with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+                patch.object(quote_role_parser, "get_parser_identity", return_value=old_parser), \
+                patch.object(quote_role_parser, "get_report_verb_disagreement",
+                             side_effect=AssertionError("Quotes mode must not call parser")):
+            code, _ = self._run_admitted_worker(cmd1, claims, self._stub_attribution_client(calls),
+                                                stop_after_chunk=1)
+        self.assertEqual("stopped", code)
+        self.assertEqual([], calls)
+
+        # Resume after spaCy upgrade through the real route and fail in Pass 2 to check recovery GET + retry too.
+        with patch.object(worker, "get_parser_identity", return_value=new_parser), \
+                patch.object(quote_role_parser, "get_parser_identity", return_value=new_parser), \
+                patch.object(quote_role_parser, "get_report_verb_disagreement",
+                             side_effect=AssertionError("Quotes mode must not call parser")):
+            script.start_script_generation(script.BackgroundTasks(), str(source), None)
+            cmd2 = scheduled[-1][4]
+            code, _ = self._run_admitted_worker(
+                cmd2, claims, self._stub_attribution_client(calls, fail_attribute=True))
+            self.assertEqual(1, code)
+
+            app = FastAPI()
+            app.include_router(script.router)
+            with TestClient(app, raise_server_exceptions=False) as client:
+                rec = client.get("/api/generate_script/recovery")
+                self.assertEqual(200, rec.status_code, rec.text)
+                self.assertTrue(rec.json()["recoverable"])
+                retry = client.post("/api/generate_script/retry", json={})
+                self.assertEqual(200, retry.status_code, retry.text)
+            cmd3 = scheduled[-1][4]
+            code, out = self._run_admitted_worker(cmd3, claims, self._stub_attribution_client(calls))
+        self.assertEqual(0, code, out)
+        final_ckpt, _ = ckpt_deltas.get_generation_checkpoint_snapshot(
+            worker.three_pass_checkpoint_path(str(root / "annotated_script.json")))
+        self.assertEqual("done", final_ckpt["stage"])
+
+        # Tampered receipts: attaching auto_quote_parser to a non-parse-agreement plan or with a non-string value must stay refused.
+        for bad_plan, bad_parser in (
+            (worker.EVENT_PHRASE_RANK_CUT_PLAN, old_parser),
+            (worker.AUTO_QUOTE_CUT_PLAN, 123),
+        ):
+            with self.subTest(bad_plan=bad_plan, bad_parser=bad_parser):
+                tampered_root, tampered_source, tampered_sched, tampered_claims = self._route_fixture(
+                    self._quotes_two_chunk_source(), segmentation="quotes", chunk_size=500)
+                with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+                        patch.object(quote_role_parser, "get_parser_identity", return_value=old_parser):
+                    script.start_script_generation(script.BackgroundTasks(), str(tampered_source), None)
+                    tcmd = list(tampered_sched[-1][4])
+                treceipt_path = Path(tcmd[tcmd.index("--run-spec-receipt") + 1])
+                treceipt = json.loads(treceipt_path.read_text(encoding="utf-8"))
+                tspec = dict(treceipt["spec"],
+                             relocate_source_cuts=bad_plan,
+                             auto_quote_parser=bad_parser)
+                tbody = {k: v for k, v in treceipt.items() if k != "sha256"}
+                tbody["spec"] = tspec
+                tbody["settings"] = dict(treceipt["settings"], digest=three_pass_run_spec.spec_digest(tspec))
+                tsigned = run_spec_receipt._sign_receipt(tbody)
+                treceipt_path.write_bytes(run_spec_receipt.receipt_bytes(tsigned))
+                tstate = json.loads((tampered_root / "state.json").read_text(encoding="utf-8"))
+                tstate[run_spec_receipt.STATE_DIGEST] = tsigned["sha256"]
+                atomic_json_write(tstate, tampered_root / "state.json")
+                tcmd[tcmd.index("--run-spec-digest") + 1] = tsigned["sha256"]
+                with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+                        patch.object(quote_role_parser, "get_parser_identity", return_value=old_parser):
+                    tcode, _ = self._run_admitted_worker(tcmd, tampered_claims, self._stub_attribution_client([]),
+                                                         stop_after_chunk=1)
+                self.assertEqual("stopped", tcode)
+                with patch.object(worker, "get_parser_identity", return_value=new_parser), \
+                        patch.object(quote_role_parser, "get_parser_identity", return_value=new_parser), \
+                        self.assertRaises(HTTPException) as exc:
+                    script.start_script_generation(script.BackgroundTasks(), str(tampered_source), None)
+                self.assertEqual(409, exc.exception.status_code)
+
+    def test_auto_mode_resume_after_parser_change_still_refuses(self):
+        from fastapi import HTTPException
+        from routers import script
+        from utils import atomic_json_write
+
+        old_parser = "spacy==3.7.0;en_core_web_sm==3.7.1"
+        new_parser = "spacy==3.9.0;en_core_web_sm==3.9.0"
+        chunk1 = f"{PARSED}{CARD} {QUOTE} {HEARD} " + "The gallery lamps flickered gently along the wall. " * 7
+        chunk2 = self._quotes_two_chunk_source()
+        source_text = chunk1.strip() + "\n\n" + chunk2
+        root, source, scheduled, claims = self._route_fixture(
+            source_text, segmentation="auto", chunk_size=500)
+
+        parser_calls = []
+        orig_disagreement = quote_role_parser.get_report_verb_disagreement
+
+        def spy_disagreement(*args, **kwargs):
+            parser_calls.append(args)
+            return orig_disagreement(*args, **kwargs)
+
+        def make_auto_stub(calls_log):
+            def create(**kwargs):
+                messages = json.dumps(kwargs.get("messages", []))
+                calls_log.append(messages)
+                match = re.search(r"SOURCE TEXT:\s*(.*)", kwargs["messages"][-1]["content"], re.DOTALL)
+                chunk_text = match.group(1).strip() if match else ""
+                payload = [{"type": "NARRATOR", "text": chunk_text}]
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)),
+                                             finish_reason="stop")],
+                    usage=None,
+                )
+            return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+        with patch.object(worker, "get_parser_identity", return_value=old_parser), \
+                patch.object(quote_role_parser, "get_parser_identity", return_value=old_parser), \
+                patch.object(quote_role_parser, "get_report_verb_disagreement", side_effect=spy_disagreement):
+            script.start_script_generation(script.BackgroundTasks(), str(source), None)
+            cmd1 = scheduled[-1][4]
+            receipt1 = json.loads(Path(cmd1[cmd1.index("--run-spec-receipt") + 1]).read_text(encoding="utf-8"))
+            self.assertEqual(worker.AUTO_QUOTE_CUT_PLAN, receipt1["spec"]["relocate_source_cuts"])
+            self.assertEqual(old_parser, receipt1["spec"]["auto_quote_parser"])
+            code, _ = self._run_admitted_worker(
+                cmd1, claims, make_auto_stub([]), stop_after_chunk=1)
+        self.assertEqual("stopped", code)
+        self.assertGreater(len(parser_calls), 0, "Auto job must actually consult the parser on chunk 1")
+
+        # After a parser upgrade, resuming through the real route and directly via the worker must refuse.
+        with patch.object(worker, "get_parser_identity", return_value=new_parser), \
+                patch.object(quote_role_parser, "get_parser_identity", return_value=new_parser):
+            with self.assertRaises(HTTPException) as exc:
+                script.start_script_generation(script.BackgroundTasks(), str(source), None)
+            self.assertEqual(409, exc.exception.status_code)
+            calls = []
+            wcode, wout = self._run_admitted_worker(cmd1, claims, self._stub_attribution_client(calls))
+            self.assertEqual(1, wcode)
+            self.assertIn("quote-role parser changed after admission", wout)
+            self.assertEqual([], calls)
+
+            # Switching Setup to Quotes mode cannot bypass the Auto parser refusal either.
+            cfg = json.loads((root / "config.json").read_text(encoding="utf-8"))
+            cfg["generation"]["three_pass_segmentation"] = "quotes"
+            atomic_json_write(cfg, root / "config.json")
+            with self.assertRaises(HTTPException) as exc2:
+                script.start_script_generation(script.BackgroundTasks(), str(source), None)
+            self.assertEqual(409, exc2.exception.status_code)
+
+    def test_non_parser_modes_omit_parser_identity_and_parse_agreement_policy(self):
+        from routers import script
+
+        identity = quote_role_parser.get_parser_identity()
+        auto_on = LLMGenParams(segmentation="auto", quoted_must_be_spoken=True, unquoted_must_be_narrator=True)
+        auto_spec_params = {k: v for k, v in vars(auto_on).items() if k != "auto_quote_roles"}
+        self.assertIs(True, worker.get_segment_auto_quote_policy(auto_on, True))
+        self.assertIs(True, worker.get_segment_auto_quote_policy(auto_spec_params, worker.AUTO_QUOTE_CUT_PLAN))
+        self.assertEqual(
+            pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES,
+            worker.get_segment_auto_quote_policy(auto_spec_params, worker.REPORT_SUBJECT_QUOTE_CUT_PLAN),
+        )
+        self.assertEqual(
+            {"relocate_source_cuts": worker.AUTO_QUOTE_CUT_PLAN, "auto_quote_parser": identity},
+            worker.get_saved_plan_fields(True, params=auto_on),
+        )
+        self.assertEqual(
+            pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES,
+            worker.get_segment_auto_quote_policy(auto_on, worker.REPORT_SUBJECT_QUOTE_CUT_PLAN),
+        )
+        self.assertEqual(
+            {"relocate_source_cuts": worker.REPORT_SUBJECT_QUOTE_CUT_PLAN},
+            worker.get_saved_plan_fields(worker.REPORT_SUBJECT_QUOTE_CUT_PLAN, params=auto_on),
+        )
+        self.assertIs(True, script.get_spec_auto_quote_policy({
+            "params": auto_spec_params, "relocate_source_cuts": worker.AUTO_QUOTE_CUT_PLAN}))
+
+        for label, params in (
+            ("quotes", LLMGenParams(segmentation="quotes")),
+            ("llm", LLMGenParams(segmentation="llm")),
+            ("auto_quoted_off", LLMGenParams(segmentation="auto", quoted_must_be_spoken=False)),
+            ("auto_unquoted_off", LLMGenParams(segmentation="auto", unquoted_must_be_narrator=False)),
+        ):
+            with self.subTest(label=label):
+                self.assertFalse(worker.get_segment_auto_quote_policy(params, True))
+                self.assertFalse(worker.get_segment_auto_quote_policy(vars(params), worker.AUTO_QUOTE_CUT_PLAN))
+                self.assertFalse(script.get_spec_auto_quote_policy({
+                    "params": vars(params), "relocate_source_cuts": worker.AUTO_QUOTE_CUT_PLAN}))
+                self.assertEqual(
+                    {"relocate_source_cuts": worker.EVENT_PHRASE_RANK_CUT_PLAN},
+                    worker.get_saved_plan_fields(True, params=params),
+                )
+                self.assertEqual(
+                    {"relocate_source_cuts": worker.AUTO_QUOTE_CUT_PLAN},
+                    worker.get_saved_plan_fields(worker.AUTO_QUOTE_CUT_PLAN, params=params),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

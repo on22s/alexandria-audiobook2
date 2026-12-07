@@ -19,6 +19,7 @@ import time
 import uuid
 from pathlib import Path
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import replace
 from types import MappingProxyType
 
@@ -1553,9 +1554,19 @@ def drop_whitespace_entries(entries, chunk):
     return kept, dropped
 
 
-def get_segment_auto_quote_policy(params):
-    return (params.segmentation == "auto" and params.quoted_must_be_spoken
-            and params.unquoted_must_be_narrator and params.auto_quote_roles)
+def get_segment_auto_quote_policy(params, plan=None):
+    """Return the active Auto quote-role policy, or False when this mode does not use it."""
+    if isinstance(params, Mapping):
+        segmentation = params.get("segmentation")
+        quoted = bool(params.get("quoted_must_be_spoken"))
+        unquoted = bool(params.get("unquoted_must_be_narrator"))
+        policy = get_auto_quote_policy(plan) if plan is not None else params.get("auto_quote_roles", False)
+    else:
+        segmentation = params.segmentation
+        quoted = params.quoted_must_be_spoken
+        unquoted = params.unquoted_must_be_narrator
+        policy = get_auto_quote_policy(plan) if plan is not None else params.auto_quote_roles
+    return segmentation == "auto" and quoted and unquoted and policy
 
 
 def _is_grounded_quote_policy(policy):
@@ -2380,18 +2391,23 @@ def is_verified_split_plan(plan):
     return plan is True or plan in (VERIFIED_SPLIT_CUT_PLAN, TITLE_AWARE_CUT_PLAN, *_RANK_BOUNDARY_POLICIES)
 
 
-def get_saved_cut_plan(plan):
+def get_saved_cut_plan(plan, *, params=None):
     if plan == LEGACY_CUT_PLAN:
         return True
-    return AUTO_QUOTE_CUT_PLAN if plan is True else plan
+    if plan is True:
+        if params is not None and get_segment_auto_quote_policy(params, plan) is not True:
+            return EVENT_PHRASE_RANK_CUT_PLAN
+        return AUTO_QUOTE_CUT_PLAN
+    return plan
 
 
-def get_saved_plan_fields(plan):
+def get_saved_plan_fields(plan, *, params=None):
     if plan in NATIVE_QUOTE_PLANS:
         fields = {"auto_quote_policy": plan}
     else:
-        fields = {"relocate_source_cuts": get_saved_cut_plan(plan)} if plan else {}
-    if plan and get_auto_quote_policy(plan) is True:
+        fields = {"relocate_source_cuts": get_saved_cut_plan(plan, params=params)} if plan else {}
+    policy = get_segment_auto_quote_policy(params, plan) if params is not None else get_auto_quote_policy(plan)
+    if plan and policy is True:
         # The parse gate's decisions depend on the parser, so its versions
         # are part of the policy: a different parser is a different job.
         fields["auto_quote_parser"] = get_parser_identity()
@@ -2543,7 +2559,7 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
             previous = pieces[offset - 1] if offset else prior_text(index - 1) if index else ""
             analysis = analyze_outer_quote_regions(
                 piece, initial_depth=piece_depth, allow_open_end=not is_last, mixed_siblings=mixed_siblings,
-                auto_quote_roles=params.auto_quote_roles, previous_tail=previous,
+                auto_quote_roles=get_segment_auto_quote_policy(params), previous_tail=previous,
                 next_head=pieces[offset + 1] if offset + 1 < len(pieces) else "")
             if not fits_pass_one(piece, analysis):
                 return False
@@ -2556,7 +2572,7 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         if params.segmentation == 'quotes':
             return True
         chunks = [record["text"] for record in records]
-        analyses = iter_chunk_quote_analyses(chunks, auto_quote_roles=params.auto_quote_roles,
+        analyses = iter_chunk_quote_analyses(chunks, auto_quote_roles=get_segment_auto_quote_policy(params),
                                              mixed_siblings=mixed_siblings)
         for text, analysis in zip(chunks, analyses):
             if not fits_pass_one(text, analysis):
@@ -2673,7 +2689,7 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
     unresolved_analyses = {}
     chunks_without_quote_marks = 0
     evidence = ParagraphCutEvidence(records) if check_source_cuts else None
-    analyses = iter_chunk_quote_analyses(chunks, auto_quote_roles=params.auto_quote_roles)
+    analyses = iter_chunk_quote_analyses(chunks, auto_quote_roles=get_segment_auto_quote_policy(params))
     for index, (chunk, analysis) in enumerate(zip(chunks, analyses)):
         if check_source_cuts:
             cut = get_admitted_segment_cut(
@@ -3702,7 +3718,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     plan = get_source_cut_plan(run_spec_receipt["spec"]) if run_spec_receipt else relocate_source_cuts
     if plan is None and output_path and get_segment_auto_quote_policy(params):
         plan, _, _ = get_output_source_cut_plan(output_path, source_text, NATIVE_AUTO_QUOTE_PLAN)
-    if (run_spec_receipt is not None and "auto_quote_parser" in run_spec_receipt["spec"]
+    if (run_spec_receipt is not None and get_segment_auto_quote_policy(params, plan) is True
+            and "auto_quote_parser" in run_spec_receipt["spec"]
             and run_spec_receipt["spec"]["auto_quote_parser"] != get_parser_identity()):
         # Auto's parse gate would now decide quotes differently from admission.
         raise RuntimeError('The quote-role parser changed after admission; saved progress was preserved.')
@@ -3742,7 +3759,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             len(chunks) != run_spec_receipt['chunk_count']
             or get_segment_chunk_digests(chunk_records) != run_spec_receipt['spec']['chunk_digests']):
         raise RuntimeError('The loaded chunk plan differs from admission; saved progress was preserved.')
-    quote_analyses = list(iter_chunk_quote_analyses(chunks, auto_quote_roles=params.auto_quote_roles))
+    quote_analyses = list(iter_chunk_quote_analyses(chunks, auto_quote_roles=get_segment_auto_quote_policy(params)))
     # The quotes Auto's parse gate left to Pass 2 (#2625), for the manifest.
     quote_abstentions = [{"chunk": index + 1, **abstention}
                          for index, analysis in enumerate(quote_analyses)
@@ -3762,7 +3779,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             attribution_votes=attribution_votes, vote_temperature=vote_temperature,
             first_person_narrator=narrator, speaker_traits=speaker_traits)
 
-        native.update(get_saved_plan_fields(plan))
+        native.update(get_saved_plan_fields(plan, params=params))
         return native
 
     if run_spec_receipt is not None:
