@@ -312,6 +312,16 @@ class DisputedQuoteFindingTests(unittest.TestCase):
         self.assertEqual(1, walk.call_count)
         self.assertEqual(2, report["rejection_evidence"][0]["entry_number"])
 
+    def test_other_findings_keep_their_own_evidence(self):
+        # Only the Auto quote finding reuses its record.
+        first = REPRO.split("\n\n")[0]
+        entries = [{"type": "NARRATOR", "text": first.split(", and ")[0] + ","}, *REPRO_CORRECT[1:]]
+        report = validate(REPRO, entries)
+        codes = [f["code"] for f in report["findings"]]
+        self.assertIn("quote_region_misclassified", codes)
+        self.assertGreater(len(codes), 1)
+        self.assertEqual(codes, [e["check"] for e in report["rejection_evidence"]])
+
 
 if __name__ == "__main__":
     unittest.main()
