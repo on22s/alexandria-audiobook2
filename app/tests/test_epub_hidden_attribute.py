@@ -3876,7 +3876,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         # a BOM-first UTF-16 nav label was read by Expat as a different
         # character and inserted into the narration. Damage in a label now
         # refuses the navigation document (extraction falls back as advisory
-        # and inserts no label); damage only in the nav's own title keeps it.
+        # and inserts no label); damage only in the nav's own title keeps it
+        # wherever the installed Expat can read the document (see below).
         def nav(title, label):
             return codecs.BOM_UTF16_LE + (
                 '<html xmlns="http://www.w3.org/1999/xhtml" '
@@ -3893,8 +3894,22 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         text, report = extract_epub_text(
             'synthetic.epub', include_report=True,
             archive_bytes=make_epub('', raw_document=chapter, nav_document=kept))
-        self.assertEqual('Opening\n\nHello there.\n\nAfter.', text)
-        self.assertNotIn('missing_or_malformed_navigation',
+        # The nav reader hands these bytes to Expat, so whether the table of
+        # contents survives depends on the installed Expat, not on this
+        # decision. Expat 2.8.5 (CVE-2026-93990), bundled with CPython
+        # 3.10.22, rejects a high surrogate that no low surrogate follows:
+        # the nav is malformed and extraction falls back without it, as
+        # origin/main does on that Expat. Older Expat (2.6.3 in the local
+        # 3.10.20 build) reads the pair as another character in the title,
+        # which nothing narrates. The title is narrated in neither case.
+        try:
+            ET.fromstring(kept)
+        except ET.ParseError:
+            expected, malformed = 'Hello there.\n\nAfter.', True
+        else:
+            expected, malformed = 'Opening\n\nHello there.\n\nAfter.', False
+        self.assertEqual(expected, text)
+        self.assertEqual(malformed, 'missing_or_malformed_navigation' in
                          {row.get('reason') for row in report['rows']})
         for label in ('Op\ud83dening', '第\ud83d二章'):
             with self.subTest(label=repr(label)):
