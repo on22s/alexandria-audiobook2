@@ -14,7 +14,11 @@ requests==2.34.2
 openai==3.33.0
 # llm_provider builds its timeouts with httpx2, the HTTP client openai 3 sends through.
 httpx2>=2.12.0,<3
-gradio_client==2.0.3
+# qwen-tts pulls in gradio unpinned, and each gradio release pins one exact
+# gradio_client. Pin both, as the pair gradio declares, so neither drifts (#2710).
+# gradio 6.18.0+ needs huggingface-hub>=1.2, which transformers==4.57.3 refuses.
+gradio==6.17.3
+gradio_client==2.5.0
 soundfile==0.14.0
 numpy==2.2.6
 # Exact word-level edit alignment without repetitive-book SequenceMatcher scans.
