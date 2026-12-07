@@ -82,7 +82,8 @@ from three_pass_generate import (_load_three_pass_checkpoint,
                                   get_receipt_checkpoint_fingerprint,
                                   get_named_from_answer,
                                   get_source_cut_plan, get_interrupted_checkpoint_cut,
-                                  iter_chunk_quote_analyses, get_auto_quote_policy, get_saved_plan_fields,
+                                  iter_chunk_quote_analyses, get_saved_plan_fields,
+                                  get_segment_auto_quote_policy, get_inert_parser_fields,
                                   get_segment_chunk_digests,
                                   get_segment_chunk_records,
                                   get_output_source_cut_plan, get_prepared_generation_text,
@@ -111,7 +112,6 @@ from cast_list import get_cast_list_path, get_cast_list_path_for_digest, save_ca
 from default_prompts import (load_segment_prompts, load_attribute_prompts,
                              load_instruct_prompts)
 from pass_quality import (analyze_outer_quote_regions, get_checkpoint_segment_cut, index_head_check,
-                          get_checkpoint_source_words as _source_words,
                           is_completed_prefix_matching as _completed_prefix_matches,
                           validate_attribution,
                           validate_instruct, validate_segment_quality)
@@ -122,6 +122,10 @@ from ruby_text import RUBY_FALLBACK_TAG, RUBY_READING_TAG, RUBY_TAG, RubyCollect
 from alexandria_alignment import (
     HTML_RCDATA_TAGS,
     HTML_SKIPPED_TAGS,
+    HTML_SKIP_OPEN_RE,
+    XHTML_HEAD_OPEN_RE,
+    Html5CommentMixin,
+    is_extraction_doctype_hazard,
     EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
@@ -526,7 +530,7 @@ def _get_anchor_id(tag, attrs):
             or (attributes.get('name') if tag == 'a' else None))
 
 
-class _HTMLTextExtractor(HTMLParser):
+class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
     """Strip HTML tags from EPUB content, preserving block-level structure.
 
     A real ``<hr/>`` scene break is written as ``speech_policy.SCENE_BREAK_MARKER``
@@ -962,15 +966,13 @@ class _HTMLTextExtractor(HTMLParser):
         return ''.join(text_parts), positions
 
 
-# Conservative hint for the XML pass below, derived from the same
-# SKIP_TAGS set: a resource with no possible '<skip-name' opening (XML
-# name boundary, case-insensitive) cannot contain a real ignored element
-# or a metadata literal that could become a phantom ignored start, so it
-# needs neither the UTF-8 copy nor the Expat pass. False positives (e.g.
+# Conservative hint for the XML pass below (``HTML_SKIP_OPEN_RE``,
+# imported from alexandria_alignment and built from the same SKIP_TAGS set,
+# so the #2449 decision shares it): a resource with no possible '<skip-name'
+# opening (XML name boundary, case-insensitive) cannot contain a real ignored
+# element or a metadata literal that could become a phantom ignored start, so
+# it needs neither the UTF-8 copy nor the Expat pass. False positives (e.g.
 # a literal opening inside CDATA/PI/DTD text) simply take the XML path.
-_POTENTIAL_SKIP_OPEN_RE = re.compile(
-    r'<(?:' + '|'.join(sorted(_HTMLTextExtractor.SKIP_TAGS)) +
-    r')(?=[\t\n\r\f />]|$)', re.IGNORECASE | re.ASCII)
 # Conservative linear hint for possible HTML `hidden` markup. Any occurrence of
 # the exact bytes `hidden` engages the strict pass, which then decides with the
 # one attribute predicate. This covers a literal `hidden="..."` attribute and a
@@ -981,13 +983,12 @@ _POTENTIAL_SKIP_OPEN_RE = re.compile(
 # unchanged when nothing is hidden. A plain substring test is linear and has
 # none of the backtracking memory a start-tag regex needs on a huge tag.
 _HIDDEN_MARKUP_HINT = 'hidden'
-# Conservative linear hint for a possible XHTML ``head`` element (#2561): a
-# start tag named ``head``, optionally prefixed, never prose that merely
-# contains the word. It engages the well-formedness probe and the XML pass,
-# which decide by namespace and exact name. The prefix class excludes ``<``,
-# so the scans started at different ``<`` never overlap and the search is
-# linear.
-_POTENTIAL_HEAD_OPEN_RE = re.compile(r'<(?:[^\s<>/:!?="\']+:)?head(?=[\t\n\r />])')
+# Conservative linear hint for a possible XHTML ``head`` element (#2561,
+# ``XHTML_HEAD_OPEN_RE``, imported from alexandria_alignment): a start
+# tag named ``head``, optionally prefixed, never prose that merely contains
+# the word. It engages the well-formedness probe and the XML pass, which
+# decide by namespace and exact name. The prefix class excludes ``<``, so the
+# scans started at different ``<`` never overlap and the search is linear.
 # HTML void elements omit no text of their own, so a hidden void element is
 # not counted as an omitted element in the extraction report.
 _XML_VOID_TAGS = frozenset({
@@ -1035,7 +1036,7 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     element (its lexical start is not directly reported by Expat).
     Resources with no possible skip opening (or hidden markup, when hidden
     handling applies) skip the copy and the XML pass entirely (see
-    _POTENTIAL_SKIP_OPEN_RE and _HIDDEN_MARKUP_HINT).
+    HTML_SKIP_OPEN_RE and _HIDDEN_MARKUP_HINT).
     This helper is invoked only for application/xhtml+xml resources (see
     extract_epub_text): if the resource is not XML well-formed, a genuine
     ExpatError rejects actionably with the pending ignored element named
@@ -1043,7 +1044,7 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
     failure.
     """
     has_hidden_attr = omit_hidden and _HIDDEN_MARKUP_HINT in html_content
-    if (not _POTENTIAL_SKIP_OPEN_RE.search(html_content) and not has_hidden_attr
+    if (not HTML_SKIP_OPEN_RE.search(html_content) and not has_hidden_attr
             and not omit_head):
         return html_content
 
@@ -1078,19 +1079,13 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
             return f'<a id={quoteattr(anchor_id)}></a>'
         return None
 
-    def doctype_hazard(name, system_id, public_id, has_internal_subset):
-        return (has_internal_subset
-                or bool(_POTENTIAL_SKIP_OPEN_RE.search(name or ''))
-                or bool(_POTENTIAL_SKIP_OPEN_RE.search(system_id or ''))
-                or bool(_POTENTIAL_SKIP_OPEN_RE.search(public_id or '')))
-
     try:
         cut = cut_xml_subtrees(
             html_content,
             skip_tags=_HTMLTextExtractor.SKIP_TAGS,
             omit_hidden=omit_hidden,
             omit_processing_instructions=True,
-            doctype_hazard=doctype_hazard,
+            doctype_hazard=is_extraction_doctype_hazard,
             on_element=track_hidden if stats is not None else None,
             omit_xhtml_head=omit_head,
             keep_subtree_at=keep_subtree_at,
@@ -1511,7 +1506,7 @@ def get_epub_resource_text_with_anchors(html_bytes, href, media_type, anchor_ids
     omit_hidden = False
     if media_type == 'application/xhtml+xml':
         has_hidden = _HIDDEN_MARKUP_HINT in html_content
-        has_head = bool(_POTENTIAL_HEAD_OPEN_RE.search(html_content))
+        has_head = bool(XHTML_HEAD_OPEN_RE.search(html_content))
         xml_semantics = (has_hidden or has_head) and html_hidden_handling_applies(
             media_type, xml_well_formed=is_well_formed_xml(html_content))
         apply_head = has_head and xml_semantics
@@ -3859,6 +3854,9 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                                 '--active-run-id', claim_id])
                 if require_recovery or resumes_checkpoint:
                     command.append('--require-matching-checkpoint')
+                if require_recovery:
+                    # Retry continues a failed run; the run_info says recovered (#2729).
+                    command.extend(['--run-intent', 'retry'])
             cast_publication = None
             if not require_recovery:
                 if cast_source:
@@ -3989,7 +3987,8 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                         prepared_text, input_file, options, captured,
                         saved_receipt.get('run_id') if saved_receipt is not None else claim_id,
                         legacy_runtime=legacy_runtime, saved_receipt=saved_receipt, verify_runtime=True,
-                        native_plan=get_native_checkpoint_plan(saved_checkpoint) if upgrade_legacy else False)
+                        native_plan=get_native_checkpoint_plan(saved_checkpoint) if upgrade_legacy else False,
+                        native_identity=saved_checkpoint.get('fingerprint') if upgrade_legacy else None)
                 except (OSError, ValueError) as error:
                     if saved_receipt is not None or upgrade_legacy:
                         _refuse_recovery_identity(error)
@@ -4546,9 +4545,7 @@ def get_native_checkpoint_plan(checkpoint):
 
 
 def get_spec_auto_quote_policy(spec):
-    params = spec["params"]
-    return (params.get("segmentation") == "auto" and params["quoted_must_be_spoken"]
-            and params["unquoted_must_be_narrator"] and get_auto_quote_policy(get_source_cut_plan(spec)))
+    return get_segment_auto_quote_policy(spec["params"], get_source_cut_plan(spec))
 
 
 def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=False):
@@ -4652,7 +4649,7 @@ def ensure_recovered_checkpoint_shape(checkpoint, fingerprint, chunk_count):
 
 def resolve_authoritative_run_spec(prepared_text, input_file, options, captured, run_id, *,
                                    legacy_runtime=False, saved_receipt=None, verify_runtime=False, legacy_layout=False,
-                                   native_plan=False):
+                                   native_plan=False, native_identity=None):
     """Rebuild the run identity from source + saved settings, not artifacts."""
     config = load_app_config(CONFIG_PATH)
     settings = resolve_three_pass_generation_settings(config)
@@ -4703,7 +4700,11 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
             prepared_text, llm.get('model_name'), settings['chunk_size'], identity_params, settings,
             **dict(fingerprint_controls, attribute_prompt_texts=identity_texts,
                    first_person_narrator=narrator, speaker_traits=is_speaker_traits_prompt(attribute_texts)))
-        native_fingerprint.update(get_saved_plan_fields(plan))
+        native_fingerprint.update(get_saved_plan_fields(plan, params=identity_params))
+        # The saved identity is the receipt's, or the native checkpoint's on upgrade.
+        saved_identity = saved_receipt['fingerprint'] if saved_receipt is not None else native_identity
+        if isinstance(saved_identity, dict):
+            native_fingerprint.update(get_inert_parser_fields(saved_identity, plan, identity_params))
     else:
         native_fingerprint = three_pass_fingerprint(
             prepared_text, llm.get('model_name'), settings['chunk_size'], params,
@@ -4748,6 +4749,8 @@ def resolve_authoritative_run_spec(prepared_text, input_file, options, captured,
             'attribute_prompt_texts': attribute_texts,
             'delivery_direction': settings['delivery_direction']})
     spec = resolved['spec']
+    if saved_receipt is not None:
+        spec.update(get_inert_parser_fields(saved_receipt['spec'], plan, spec['params']))
     return run_spec_receipt.build_receipt(
         book_token=captured['book_token'], source_path=input_file,
         source_sha256=captured['source_sha256'],
@@ -4854,7 +4857,7 @@ def _get_interrupted_legacy_cut(checkpoint, state):
     _ensure_checkpoint_admission_shape(checkpoint)
     _ensure_current_recovery_selection(state)
     prepared, verified = _get_verified_recovery_source(
-        state, None, legacy_runtime=True, native_plan=get_native_checkpoint_plan(checkpoint))
+        state, None, legacy_runtime=True, native_checkpoint=checkpoint)
     if get_run_fingerprint_identity(checkpoint['fingerprint']) != get_run_fingerprint_identity(
             get_receipt_checkpoint_fingerprint(verified)):
         # The worker owns resume with older settings that cannot be reconstructed.
@@ -4961,7 +4964,7 @@ def _ensure_current_recovery_selection(state):
         _refuse_recovery_identity()
 
 
-def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, native_plan=False):
+def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, native_checkpoint=None):
     legacy = receipt is None
     source_path = state.get('input_file_path')
     selection = state.get('script_generation_selection')
@@ -4981,7 +4984,8 @@ def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, nativ
             prepared_text, source_path, options, captured={
                 'book_token': book_token, 'source_sha256': source_sha256},
             run_id=_get_recovery_attempt_id(state, receipt), saved_receipt=receipt,
-            legacy_layout=legacy, native_plan=native_plan,
+            legacy_layout=legacy, native_plan=get_native_checkpoint_plan(native_checkpoint),
+            native_identity=(native_checkpoint or {}).get('fingerprint'),
             legacy_runtime=(legacy_runtime if legacy
                             else receipt['spec'].get('legacy_runtime', False)))
     except (OSError, ValueError, TypeError):
@@ -5023,7 +5027,7 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
         _refuse_recovery_identity()
     prepared_text, recomputed = _get_verified_recovery_source(
         state, receipt, legacy_runtime=isinstance(checkpoint.get('fingerprint'), dict),
-        native_plan=get_native_checkpoint_plan(checkpoint) if legacy else False)
+        native_checkpoint=checkpoint if legacy else None)
     fingerprint = recomputed['fingerprint'] if legacy else receipt['fingerprint']
     chunk_count = recomputed['chunk_count'] if legacy else receipt['chunk_count']
     checkpoint_fingerprint = checkpoint.get("fingerprint")
@@ -5583,7 +5587,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                         source_path_now, strip_now, owning_root=DATA_DIR)
                     admitted_chunks = _admitted_chunk_texts(prepared_now)
                 progress['source_words_completed'] = sum(
-                    len(_source_words(admitted_chunks[index]))
+                    len(admitted_chunks[index].split())
                     for index, resolution_value in enumerate(resolutions_now)
                     if resolution_value != 'fail' and index < len(admitted_chunks))
             except (OSError, ValueError, TypeError, RecursionError):

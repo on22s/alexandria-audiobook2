@@ -746,10 +746,13 @@ DOUBLE_QUOTED_FIXTURES = (
 
 def _decision_and_gate(chunk):
     """The user-visible results #2331 must not move for double-quoted chunks."""
-    analysis = analyze_outer_quote_regions(chunk)
+    # The pinned e71775d33 baseline predates #2690/#2735 Auto quote-role
+    # verification, where unpaired/repaired chunks intentionally defer in Auto.
+    analysis = analyze_outer_quote_regions(chunk, auto_quote_roles=False)
     decisions = []
     for mode in ("auto", "quotes", "lexical"):
-        entries, resolution = tp.quote_regions_decision(mode, chunk, analysis)
+        entries, resolution = tp.quote_regions_decision(
+            mode, chunk, analysis, auto_quote_roles=False)
         decisions.append({"mode": mode, "entries": entries, "resolution": resolution})
     report = validate_segment_quality(chunk, analysis["regions"],
                                       quote_analysis=analysis)
@@ -4679,7 +4682,7 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                 analysis = analyze_outer_quote_regions(text)
                 self.assertFalse(analysis.get("uncertain_single_quoted_speech"))
                 entries, resolution = tp.quote_regions_decision(
-                    "auto", text, analysis)
+                    "auto", text, analysis, auto_quote_roles=False)
                 self.assertIsNotNone(entries)
                 self.assertTrue(str(resolution).startswith("quote_presegmented"))
         for chunk in _stray_apostrophe_chunks():
@@ -4687,7 +4690,11 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                 analysis = analyze_outer_quote_regions(chunk)
                 self.assertFalse(analysis.get("uncertain_single_quoted_speech"))
                 self.assertIsNotNone(
-                    tp.quote_regions_decision("auto", chunk, analysis)[0])
+                    tp.quote_regions_decision(
+                        "auto", chunk, analysis, auto_quote_roles=False)[0])
+                if not analysis.get("repairs"):
+                    self.assertIsNotNone(
+                        tp.quote_regions_decision("auto", chunk, analysis)[0])
 
     def test_a_targeted_chunk_can_also_be_uncertain(self):
         # Rev4 finding 10: one adopted span plus one unresolved range that

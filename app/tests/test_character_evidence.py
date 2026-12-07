@@ -223,6 +223,25 @@ class TestAliases(unittest.TestCase):
         self.assertFalse(ce._has_unknown_name("saw Kil", "Kıl"))
         self.assertTrue(ce._has_unknown_name("saw Can", "Kıl"))
 
+    def test_a_respelling_edge_does_not_hide_the_edge_that_leaves_the_name(self):
+        # P1 (#2717 round 2): both spellings fold to one key since #2706. When
+        # `KILIÇ -> Kılıç` came after `Kılıç -> Hero`, it overwrote that edge
+        # and `Hero` lost both spellings. Synthetic names.
+        import core
+
+        old, atomic = "\u0d30\u0d3e\u0d1c\u0d28\u0d4d\u200d", "\u0d30\u0d3e\u0d1c\u0d7b"
+        for registry, spellings in (
+                ({"KILIÇ": "Kılıç", "Kılıç": "Hero"}, {"KILIÇ", "Kılıç"}),
+                ({"Kılıç": "Hero", "KILIÇ": "Kılıç"}, {"KILIÇ", "Kılıç"}),
+                ({old: atomic, atomic: "Hero"}, {old, atomic}),
+                ({atomic: "Hero", old: atomic}, {old, atomic})):
+            with self.subTest(registry=ascii(registry)):
+                self.assertEqual(spellings, aliases_for("Hero", registry))
+                labels = core.get_member_labels({"name": "Hero"}, registry)
+                self.assertEqual(2, len(labels), ascii(labels))
+                self.assertEqual("Hero", labels[0])
+                self.assertIn(labels[1], spellings)
+
 
 class TestNarrationText(unittest.TestCase):
 
