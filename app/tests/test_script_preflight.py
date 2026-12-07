@@ -2606,6 +2606,11 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
             # the comparison view, but they are still digits (#2701).
             ('"\u2165-\u2166," she said. "\u2165\u2166," he said.', "\u2165\u2166."),
             ('Pages \u216b-\u2160 fell. "\u216b\u2160," she said.', "\u216b\u2160."),
+            # The small numerals and the end of the range are numerals too
+            # (#2715).
+            ('"\u2175-\u2176," she said. "\u2175\u2176," he said.', "\u2175\u2176."),
+            ('Pages \u217b-\u2170 fell. "\u217b\u2170," she said.', "\u217b\u2170."),
+            ('"\u2187-\u2188," she said. "\u2187\u2188," he said.', "\u2187\u2188."),
         ):
             with self.subTest(numeric=source):
                 findings = self._duplicate_findings(
@@ -2626,6 +2631,30 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
             with self.subTest(mixed=source):
                 self.assertEqual([], self._duplicate_findings(
                     [_entry(line, "C0"), _entry(line, "C1")], source))
+
+    def test_numeral_guard_falls_back_to_digits_without_an_offset_map(self):
+        """Without the offset map, only a digit is a numeral (#2715).
+
+        A Roman numeral character is read through `_comparison_offset_map`.
+        When that map cannot be built, the guard keeps `isdigit` alone: Arabic
+        digits still never fuse across numeral punctuation, and a Roman pair
+        joins like letters, as it did before #2701.
+        """
+        roman = '"Ⅵ-Ⅶ," she said. "ⅥⅦ," he said.'
+        digits = 'The range is 5-6. "56," she said.'
+        with patch("script_preflight._comparison_offset_map",
+                   return_value=None) as offset_map:
+            self.assertEqual([], self._duplicate_findings(
+                [_entry("ⅥⅦ.", "C0"), _entry("ⅥⅦ.", "C1")], roman))
+            self.assertTrue(offset_map.called)
+            finding, = self._duplicate_findings(
+                [_entry("56.", "C0"), _entry("56.", "C1")], digits)
+        self.assertEqual(1, finding["details"]["source_occurrences"])
+        self.assertEqual(2, finding["details"]["all_text_occurrences"])
+        # With the map, the same Roman pair is a numeral and blocks 1/2.
+        finding, = self._duplicate_findings(
+            [_entry("ⅥⅦ.", "C0"), _entry("ⅥⅦ.", "C1")], roman)
+        self.assertEqual(1, finding["details"]["source_occurrences"])
 
     def test_single_spelling_counts_a_source_whose_every_copy_is_hyphenated(self):
         """No per-view copy still runs the shared capacity rule (#2701).
@@ -2774,24 +2803,43 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 self.assertEqual("blocking", finding["severity"])
                 self.assertEqual(2, finding["details"]["source_occurrences"])
                 self.assertEqual(3, finding["details"]["all_text_occurrences"])
-        # The same holds for a run that takes part of a body and spills into
-        # narration: the spaced spelling's per-view key already counted it,
-        # and the fused and mixed spellings now agree with it (#2701).
+        # A run that takes part of a body and spills into narration is not a
+        # copy, even when it is the only one (#2715). The spaced spelling's
+        # per-view key still counts it once and blocks 1/2. The fused and
+        # mixed spellings have no copy, so capacity 0 skips them: a known
+        # limit, unchanged from before #2701.
         spill = '"Ab cd ef" gh, she said.'
         self.assertEqual([], self._duplicate_findings([_entry("Efgh.", "C0")], spill))
-        for pair in (["Efgh.", "Efgh."], ["Ef gh.", "Ef gh."], ["Ef gh.", "Ef\u200bgh."]):
+        finding, = self._duplicate_findings(
+            [_entry("Ef gh.", "C0"), _entry("Ef gh.", "C1")], spill)
+        self.assertEqual("blocking", finding["severity"])
+        self.assertEqual(1, finding["details"]["source_occurrences"])
+        self.assertEqual(2, finding["details"]["all_text_occurrences"])
+        for pair in (["Efgh.", "Efgh."], ["Ef gh.", "Ef\u200bgh."]):
             with self.subTest(spill=pair):
-                finding, = self._duplicate_findings(
-                    [_entry(text, f"C{i}") for i, text in enumerate(pair)], spill)
-                self.assertEqual("blocking", finding["severity"])
-                self.assertEqual(1, finding["details"]["source_occurrences"])
-                self.assertEqual(2, finding["details"]["all_text_occurrences"])
+                self.assertEqual([], self._duplicate_findings(
+                    [_entry(text, f"C{i}") for i, text in enumerate(pair)], spill))
         # Overlapping rejected runs share tokens, so they are one copy, not
         # two: `"No" "no" "no"` holds `nono` at words 0-1 and at words 1-2.
         finding, = self._duplicate_findings(
             [_entry("Nono.", "C0"), _entry("Nono.", "C1")], '"No" "no" "no"')
         self.assertEqual(1, finding["details"]["source_occurrences"])
         self.assertEqual(2, finding["details"]["all_text_occurrences"])
+        # Among overlapping runs of different lengths, the earliest ending run
+        # leaves room for the most copies (#2715). `"No" "n" "o" "no" "no"`
+        # holds `nono` at words 0-2, 1-3 and 3-4: words 0-2 and 3-4 are two
+        # copies, while taking words 1-3 first would leave only one. The
+        # narration prefix moves the runs to words 6-8, 7-9 and 9-10, where an
+        # unsorted set yields the middle run first.
+        for source in ('"No" "n" "o" "no" "no"', '"No" "no" "no" "no"',
+                       'She waited by the old door. "No" "n" "o" "no" "no"'):
+            with self.subTest(overlap=source):
+                self.assertEqual([], self._duplicate_findings(
+                    [_entry("Nono.", f"C{i}") for i in range(2)], source))
+                finding, = self._duplicate_findings(
+                    [_entry("Nono.", f"C{i}") for i in range(3)], source)
+                self.assertEqual(2, finding["details"]["source_occurrences"])
+                self.assertEqual(3, finding["details"]["all_text_occurrences"])
         self.assertIn(
             "source_unsupported_contained_duplicate",
             {f["code"] for f in validate_chunk_quality(
@@ -2800,6 +2848,37 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
             "contained_source_duplicate",
             {f["code"] for f in audit_script(
                 mixed_pair, '"Go home!" "Wait" "here."')["findings"]})
+
+    def test_a_narration_spill_does_not_hide_a_duplicated_fragment_line(self):
+        """A spill is never credited as the line's only copy (#2715).
+
+        `"Run" "go home."` holds the line once, as two adjacent fragments.
+        `"r-un" go home` takes part of a body and spills into narration, which
+        is not a copy. Crediting it raised the capacity to two, so a duplicated
+        line passed in every spelling.
+        """
+        source = '"Run" "go home." She ran. "I had to r-un" go home, she said.'
+        for pair in (["Run go home.", "Run go home."], ["Rungohome.", "Rungohome."],
+                     ["Run go home.", "Rungohome."]):
+            with self.subTest(pair=pair):
+                entries = [_entry(text, f"C{i}") for i, text in enumerate(pair)]
+                self.assertEqual([], self._duplicate_findings(entries[:1], source))
+                finding, = self._duplicate_findings(entries, source)
+                self.assertEqual("blocking", finding["severity"])
+                self.assertEqual(1, finding["details"]["source_occurrences"])
+                self.assertEqual(2, finding["details"]["all_text_occurrences"])
+                self.assertIn(
+                    "source_unsupported_contained_duplicate",
+                    {f["code"] for f in validate_chunk_quality(source, entries)["findings"]})
+                self.assertIn(
+                    "contained_source_duplicate",
+                    {f["code"] for f in audit_script(entries, source)["findings"]})
+        # Spill sites alone add nothing to the one per-view copy.
+        finding, = self._duplicate_findings(
+            [_entry("Ef gh.", "C0"), _entry("Ef gh.", "C1")],
+            '"Ab ef" gh. "Cd e-f" gh. "Xy e-f" gh.')
+        self.assertEqual(1, finding["details"]["source_occurrences"])
+        self.assertEqual(2, finding["details"]["all_text_occurrences"])
 
     def test_seam_duplicate_narration_excludes_source_excluded_quotes_symmetrically(self):
         """Role-specific seam checks exclude source-excluded quotes from narrator counts (#2558)."""
@@ -3546,6 +3625,27 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
 
         self.assertEqual("blocking", finding["severity"])
         self.assertEqual(1, finding["details"]["unemitted_source_split_support"])
+
+    def test_the_fused_run_pass_stops_once_every_emission_has_a_copy(self):
+        """More copies cannot add a finding, so they are not checked (#2715).
+
+        Every copy of `Go home now, sir` reaches `Gohome now sir.` only through
+        the fused-run pass, which checked each run's quotation boundaries in
+        turn. With thousands of copies that was quadratic in the source.
+        """
+        import script_preflight
+        source = " ".join('"Go home now, sir," she said. The wind blew %d.' % index
+                          for index in range(200))
+        entries = [_entry("Gohome now sir.", f"C{index}") for index in range(3)]
+        with patch("script_preflight._claim_crosses_source_boundary",
+                   wraps=script_preflight._claim_crosses_source_boundary) as boundary:
+            self.assertEqual([], self._duplicate_findings(entries, source))
+        self.assertLessEqual(boundary.call_count, 3)
+        # The pass still counts every copy a finding needs.
+        two_copies = '"Go home now, sir," she said. "Go home now, sir," he said.'
+        finding, = self._duplicate_findings(entries, two_copies)
+        self.assertEqual(2, finding["details"]["source_occurrences"])
+        self.assertEqual(3, finding["details"]["all_text_occurrences"])
 
     def test_a_long_unspent_token_does_not_repeat_work_per_candidate_copy(self):
         source = "a " + "b" * 300000

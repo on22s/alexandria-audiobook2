@@ -2332,7 +2332,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # still a copy of its line (#2462 gate 5 B1, r9 F1, review 10 F1).
         #
         # Run the claim for EVERY spelling, not only the ones whose raw words
-        # occur in the source. A ZWNJ spelling ("Go‌home") has a zero
+        # occur in the source. A ZWNJ spelling ("Go\u200chome") has a zero
         # primary-key count while its normalized words still reach the space-
         # and hyphen-separated copies, and skipping it would make the verdict
         # depend on which spelling variant was emitted (#2462).
@@ -2434,6 +2434,11 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                         continue
                     capacity += 1
                     claimed.update(span)
+                    if capacity >= emitted_total:
+                        # Every emission already has a copy, and more copies
+                        # cannot add a finding. Stop before checking the rest
+                        # of a source with thousands of them (#2715).
+                        break
         # A sentence break can make the end of one source copy
         # and the start of the next spell the same line. Credit the deferred
         # match only if neither complete copy used its tokens. Among
@@ -2449,14 +2454,22 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # A run the quotation rules reject (adjacent fragments, or part of a
         # body spilling into narration) is never a second copy beside a real
         # one (#2462 gate 5 B1, r9 F1). When the group has no other copy,
-        # though, the run is the only place the source carries the line
-        # (`"Go home!" "Wait" "here."`), and the per-view key of a spaced
-        # spelling already counts it as one. Capacity 0 skips the finding, so
-        # without it any number of fused or mixed spellings passed (#2701).
-        if not capacity:
+        # though, a run of whole adjacent bodies is the only place the source
+        # carries the line (`"Go home!" "Wait" "here."`), and the per-view key
+        # of a spaced spelling already counts it as one. Capacity 0 skips the
+        # finding, so without it any number of fused or mixed spellings passed
+        # (#2701). A run that splits a body is still not a copy: crediting a
+        # spill such as `"r-un" go home` let it hide a duplicated line (#2715).
+        # Treating every body start as a sentence end leaves the boundary rule
+        # only the paragraph break and the split body to reject.
+        if not capacity and rejected_runs:
+            body_starts = [begin for begin, _stop in source_quotation_ranges]
             for start, stop in sorted(rejected_runs, key=lambda span: (span[1], span[0])):
                 span = range(start, stop)
-                if any(index in claimed for index in span):
+                if (any(index in claimed for index in span)
+                        or _claim_crosses_source_boundary(
+                            start, stop, source_hard_boundaries,
+                            source_quotation_ranges, body_starts)):
                     continue
                 capacity += 1
                 claimed.update(span)
