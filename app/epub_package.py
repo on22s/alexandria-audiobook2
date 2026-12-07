@@ -116,7 +116,7 @@ def get_epub_declaration_refusal(raw):
     return None
 
 
-def parse_epub_xml(raw, resource=None):
+def parse_epub_xml(raw, resource=None, *, package=False):
     """Parse bounded EPUB XML with the one encoding-refusal decision (Rule 15).
 
     UTF-32 markup is refused by
@@ -136,8 +136,11 @@ def parse_epub_xml(raw, resource=None):
     refusal, whose message names the real fault instead of a codec
     (#2452, review 3 N5). ``raw`` is read by the caller, so the member read
     stays size-bounded; ``resource`` names the member in a refusal.
+    ``package`` is True for the container and the package document, which
+    every reader reads alike when UTF-8 contradicts their declaration (#2707
+    review 3 L2).
     """
-    refusal = get_epub_markup_refusal(raw, resource)
+    refusal = get_epub_markup_refusal(raw, resource, package=package)
     if refusal is not None:
         raise refusal
     refusal = get_epub_declaration_refusal(raw)
@@ -328,7 +331,7 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     # LookupError and must not be reported as a broken declaration.
     container_xml = read_member('META-INF/container.xml')
     try:
-        container = parse_epub_xml(container_xml, 'META-INF/container.xml')
+        container = parse_epub_xml(container_xml, 'META-INF/container.xml', package=True)
     except EpubXmlEncodingError as error:
         if str(error) == _MISPLACED_DECLARATION:
             raise ValueError(
@@ -346,7 +349,7 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     opf_xml = read_member(opf_path)
     repaired_metadata = False
     try:
-        package = parse_epub_xml(opf_xml, opf_path)
+        package = parse_epub_xml(opf_xml, opf_path, package=True)
     except EpubXmlEncodingError as error:
         if str(error) == _MISPLACED_DECLARATION:
             raise ValueError(
@@ -360,7 +363,7 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
         if repaired == opf_xml:
             raise
         # bounded member read (size-capped, review mode).
-        package = parse_epub_xml(repaired, opf_path)
+        package = parse_epub_xml(repaired, opf_path, package=True)
         repaired_metadata = True
     if include_details:
         return opf_path, package, {'rootfile_count': len(rootfiles),

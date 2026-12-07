@@ -1064,6 +1064,11 @@ def _get_undecodable_refusal(encoding, resource=None, data=b''):
         if charset:
             hint = (f' (its <meta> charset {charset!r} applies only to HTML:'
                     ' name it in an XML declaration)')
+    if name == 'cp932':
+        # The cp932 text codec also refuses a unit Python's cp932 reads as a
+        # private-use character or U+0080 (#2707 review 3 N3).
+        hint = (' or reads as a private-use or control character no reader'
+                ' can narrate')
     message = (f'EPUB resource is not valid {name}: it contains bytes {name} '
                f'cannot decode{hint}')
     if resource:
@@ -1238,7 +1243,8 @@ class _ExtractionDamageScan(Html5CommentMixin, HTMLParser):
             self.narrated = True
 
 
-def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
+def _has_narrated_decode_damage(data, encoding, text, *, partial=False,
+                                unresolved_is_narrated=True):
     """Return whether a replacement the decode made reaches narrated text.
 
     "Narrated" is the union over the readers and both manifest media types,
@@ -1282,7 +1288,10 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
     The walk must be over the readers' own ``text``: when the marked decode,
     its marks put back, is not that text (a literal mark in the document) or
     the structure cannot be resolved (malformed XML), the damage counts as
-    narrated, so every reader refuses the member.
+    narrated, so every reader refuses the member. ``unresolved_is_narrated``
+    False (the contradicted-declaration refusal of a whole member, which
+    prefers reading) lets the HTML readers' tokenizers decide a page Expat
+    cannot resolve instead: the XML readers refuse such a page anyway.
     """
     marked = codecs.getincrementaldecoder(encoding)(
         _DECODE_DAMAGE_ERRORS).decode(data, final=not partial)
@@ -1393,7 +1402,20 @@ def _has_narrated_decode_damage(data, encoding, text, *, partial=False):
     try:
         parser.Parse(encoded, not partial)
     except expat.ExpatError:
-        return True
+        if unresolved_is_narrated or narrated:
+            return True
+        if xhtml_cut:
+            # Extraction tokenizes a malformed XHTML chapter without the cut.
+            scan = _ExtractionDamageScan(())
+            scan.feed(marked)
+            scan.close()
+            if scan.narrated:
+                return True
+        # The check above skipped load_epub's EpubHtml re-parse when a hidden
+        # cut was expected; this page may not get one.
+        return bool(hidden is not None and EPUB_AVAILABLE
+                    and _is_decode_damage_narrated_by_load_epub(
+                        marked, _utf8_markup(marked)))
     if narrated or partial:
         return bool(narrated)
     # XHTML extraction's own input when it cuts: the text its XML cut leaves
@@ -1664,6 +1686,21 @@ def _decode_epub_markup_text(raw: bytes, *, resource=None, partial=False,
 # itself, and ASCII, whose non-ASCII bytes are already decode damage.
 _UTF8_COMPATIBLE_DECLARATIONS = frozenset({'utf-8', 'utf-8-sig', 'utf-7', 'ascii'})
 
+# The fewest multi-byte UTF-8 sequences that outweigh a member's legacy
+# declaration (#2707 review 3 L2). Short legacy text is strict UTF-8 by
+# chance: 8.8% of single GBK characters are (``目录`` is C4 BF C2 BC), and so
+# are 7.1% of EUC-JP, 6.6% of Big5 and 5.3% of EUC-KR characters. Measured
+# exactly with a dynamic program over the UTF-8 decoder, for text of
+# independent characters drawn uniformly from each codec's repertoire or from
+# its frequent block, with 0, 20, 50 or 80% ASCII, up to 256 characters long:
+# the chance that legacy text is strict UTF-8 with at least this many
+# sequences first falls below 1 in 10**6 at 8 for GBK and GB18030 (GB2312
+# level 1 hanzi: 9.1e-7 at 8, 5.2e-6 at 7), and at 7 or fewer for EUC-JP,
+# Big5, EUC-KR, Shift_JIS, cp932, ISO-8859-1 and windows-1252.
+_UTF8_CONTRADICTION_MIN_SEQUENCES = 8
+# Lead bytes of a multi-byte UTF-8 sequence, one per sequence in valid UTF-8.
+_UTF8_LEAD_BYTES = bytes(range(0xC2, 0xF5))
+
 
 def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False):
     """Return the refusal for a declaration that UTF-8 bytes contradict, or None.
@@ -1673,12 +1710,16 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
     an error, so every reader would narrate the misreading (``CafÃ©``). Main's
     ``load_epub`` narrated the UTF-8 text while the other readers narrated the
     mojibake (#2707 review 2 L1). The chapter is refused in every reader
-    instead, but only when a non-ASCII byte reaches narrated text
-    (:func:`_has_narrated_decode_damage`, which marks every non-ASCII byte of
-    an ASCII decode). UTF-8 confined to a title, an attribute or a comment
-    reads as before. Real Shift_JIS, EUC-JP or Latin-1 text is almost never
-    strict UTF-8: a kana's lead byte 0x82 or 0xA4 cannot start a UTF-8
-    sequence, and a lone accented Latin-1 letter cannot either.
+    instead, but only when the bytes hold at least
+    :data:`_UTF8_CONTRADICTION_MIN_SEQUENCES` multi-byte UTF-8 sequences and a
+    non-ASCII byte reaches narrated text (:func:`_has_narrated_decode_damage`,
+    which marks every non-ASCII byte of an ASCII decode). Shorter legacy text,
+    such as a GBK ``目录`` or an EUC-JP ``八`` page, is too often strict UTF-8
+    by chance, so it reads with its declared codec as on main (review 3 L2).
+    UTF-8 confined to a title, an attribute or a comment reads as before, and
+    so does UTF-8 in a page whose structure only the HTML readers resolve when
+    they do not narrate it. One stray byte or a cut-off character at the end
+    of the member does not hide the rest of the evidence (review 3 N2).
     """
     encoding, usable = _decode_head_encoding(data)
     if not usable or data.isascii():
@@ -1686,21 +1727,32 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
     name = codecs.lookup(encoding).name
     if name in _UTF8_COMPATIBLE_DECLARATIONS or name in _UTF16_32_CODECS:
         return None
+    valid = data
     try:
         codecs.getincrementaldecoder('utf-8')().decode(data, final=not partial)
-    except UnicodeDecodeError:
+    except UnicodeDecodeError as error:
+        if error.end != len(data):
+            return None
+        valid = data[:error.start]
+    sequences = len(valid) - len(valid.translate(None, _UTF8_LEAD_BYTES))
+    if sequences < _UTF8_CONTRADICTION_MIN_SEQUENCES:
         return None
+    # A whole page Expat cannot resolve is decided by the HTML readers. A
+    # bounded slice is the streaming SVG probe's, whose XML parse refuses a
+    # malformed document anyway, so its malformed structure stays narrated.
     if not _has_narrated_decode_damage(
-            data, 'ascii', data.decode('ascii', 'replace'), partial=partial):
+            data, 'ascii', data.decode('ascii', 'replace'), partial=partial,
+            unresolved_is_narrated=partial):
         return None
-    message = f'EPUB resource declares {name} but its bytes are UTF-8'
+    message = (f'EPUB resource declares {name} but its bytes look like UTF-8, '
+               'so the declaration may be wrong')
     if resource:
         return EpubMarkupRefusal(f'{message}: {resource!r}')
     return EpubMarkupRefusal(f'{message}.')
 
 
 def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
-                                errors='replace'):
+                                errors='replace', package=False):
     """Return ``(text, declared_usable, bomless_utf16)`` or raise the refusal.
 
     The one member read: the structural refusals are decided on the bytes and
@@ -1710,8 +1762,12 @@ def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
     (reviews 5 N3 and 6 LOW-1). A whole BOM-less UTF-16 member whose final
     code unit is incomplete raises the truncated-UTF-16 refusal; ``partial``
     marks the streaming SVG probe's bounded slice, the only caller that may
-    end in the middle of a code unit (review 6 NIT-2). An unusable
-    declaration propagates :func:`_decode_epub_markup_text`'s ``ValueError``.
+    end in the middle of a code unit (review 6 NIT-2). ``package`` marks the
+    container and package document, which hold metadata, not narration: a
+    declaration UTF-8 contradicts there is read as declared, as ``load_epub``
+    reads it, instead of failing the whole book (#2707 review 3 L2). An
+    unusable declaration propagates :func:`_decode_epub_markup_text`'s
+    ``ValueError``.
     """
     data = bytes(raw)
     reading = _read_utf16_markup_for_decision(data)
@@ -1719,7 +1775,8 @@ def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
         data, resource, reading=reading)
     if refusal is not None:
         raise refusal
-    refusal = _get_contradicted_declaration_refusal(data, resource, partial=partial)
+    refusal = (None if package else
+               _get_contradicted_declaration_refusal(data, resource, partial=partial))
     if refusal is not None:
         raise refusal
     if errors == 'strict':
@@ -1761,7 +1818,7 @@ def _decode_epub_markup_checked(raw, resource=None, *, partial=False,
     return text, declared_usable, bomless_utf16
 
 
-def get_epub_markup_refusal(raw, resource=None, *, partial=False):
+def get_epub_markup_refusal(raw, resource=None, *, partial=False, package=False):
     """Return the named refusal for EPUB markup this pipeline will not read.
 
     One decision for extraction, ``load_epub``, every Expat reader, the
@@ -1777,10 +1834,11 @@ def get_epub_markup_refusal(raw, resource=None, *, partial=False):
     illegal XML, and none may reach narration (#2448, review 4 L2). Bytes a
     usable or absent declaration's codec cannot decode are refused by name too
     when a replacement would reach narrated text, instead of being narrated as
-    U+FFFD (#2449).
+    U+FFFD (#2449). ``package`` is True for the container and the package
+    document (:func:`_decode_epub_markup_checked`).
     """
     try:
-        _decode_epub_markup_checked(raw, resource, partial=partial)
+        _decode_epub_markup_checked(raw, resource, partial=partial, package=package)
     except EpubMarkupRefusal as refusal:
         return refusal
     except (LookupError, ValueError, UnicodeError):

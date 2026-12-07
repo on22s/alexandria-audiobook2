@@ -1,6 +1,8 @@
 """AA2 EPUB 3 read-aloud (#1779) — source-preserving SMIL, fail-closed mapping."""
 import codecs
 import io
+import os
+import tempfile
 import zipfile
 import unittest
 from unittest import mock
@@ -1067,6 +1069,57 @@ def _add_ncx(archive_bytes, ncx_bytes, *, keep_nav,
             target.writestr(info, data)
         target.writestr('OEBPS/toc.ncx', ncx_bytes)
     return buffer.getvalue()
+
+
+class MislabelledPackageDocumentTests(unittest.TestCase):
+    """#2707 review 3 L2: package metadata UTF-8 contradicts is read as declared."""
+
+    def test_a_package_document_or_container_its_utf8_contradicts_is_read(self):
+        # The contradicted-declaration refusal ran on the container and the
+        # package document too, so a book whose OPF declares ISO-8859-1 over
+        # UTF-8 in dc:title failed in extraction and read-aloud export while
+        # load_epub read it. They hold metadata, not narration, so every
+        # reader reads them as declared, as on main.
+        from routers.script import extract_epub_text
+        utf8 = 'Café señor, crème brûlée, Noël, ça, olé'
+        self.assertGreaterEqual(sum(character > '\x7f' for character in utf8),
+                                alignment._UTF8_CONTRADICTION_MIN_SEQUENCES)
+        def container(declaration, text=''):
+            # ebooklib needs the rootfile's media type.
+            return (f'<?xml version="1.0"{declaration}?><container version="1.0" '
+                    'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                    '<rootfiles><rootfile full-path="OEBPS/content.opf" '
+                    'media-type="application/oebps-package+xml"/></rootfiles>'
+                    f'{text}</container>').encode('utf-8')
+
+        source = _put_member(_make_source_epub(), 'META-INF/container.xml', container(''))
+        with zipfile.ZipFile(io.BytesIO(source)) as archive:
+            opf = archive.read('OEBPS/content.opf').decode('utf-8')
+        opf = opf.replace('encoding="UTF-8"', 'encoding="ISO-8859-1"').replace(
+            'Synthetic Title', utf8).encode('utf-8')
+        rows = (('package document', 'OEBPS/content.opf', opf),
+                ('container', 'META-INF/container.xml',
+                 container(' encoding="ISO-8859-1"', utf8)))
+        for case, name, member in rows:
+            with self.subTest(case=case):
+                # The shared decision still refuses the same bytes as a chapter.
+                self.assertRegex(str(alignment.get_epub_markup_refusal(member, name)),
+                                 'declares iso8859-1 but its bytes look like UTF-8')
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    member, name, package=True))
+                raw = _put_member(source, name, member)
+                self.assertIn('Hello synthetic world.',
+                              extract_epub_text('s.epub', archive_bytes=raw))
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = os.path.join(tmp, 'book.epub')
+                    with open(path, 'wb') as handle:
+                        handle.write(raw)
+                    self.assertIn('Hello synthetic world.', alignment.load_epub(path))
+                built, report = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                    audio_filename='audiobook.mp3', script_entries=_script_entries())
+                self.assertEqual(2, report['spine_documents'])
+                self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
 
 
 class Utf32MarkupRefusalReaderTests(unittest.TestCase):
