@@ -3141,9 +3141,18 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         raw = make_epub('', raw_document=doc, toc_links=[])
         with self.assertRaisesRegex(ValueError, '^Spine document is malformed: '):
             get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+        # When the retry fails too, the first parse's error is raised: Expat
+        # stops at the escape byte, the retry at the unclosed <b>.
+        import epub_package
+        doc = page('日本語 <b>Omega.', declaration='<?xml version="1.0" '
+                   'encoding="ISO-2022-JP"?>').encode('iso-2022-jp')
+        with self.assertRaises(ET.ParseError) as first:
+            epub_package.parse_epub_xml(doc, 'OEBPS/ch1.xhtml')
+        with self.assertRaises(ET.ParseError) as raised:
+            epub_package.parse_epub_xhtml_chapter(doc, 'OEBPS/ch1.xhtml')
+        self.assertEqual(first.exception.position, raised.exception.position)
         # The strict navigation read cannot decode the comment either, so it
         # keeps Expat's own error rather than the decode's.
-        import epub_package
         doc = page('Alpha<!-- 表紙 --> Omega.',
                    declaration='<?xml version="1.0" encoding="us-ascii"?>').encode()
         with self.assertRaisesRegex(ET.ParseError, 'not well-formed'):
