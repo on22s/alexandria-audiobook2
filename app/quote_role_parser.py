@@ -50,6 +50,12 @@ def _ensure_parser():
                       f"({type(exc).__name__}: {exc}). Every line whose quote role depends on the "
                       "verb of a reporting clause is left to Pass 2; only asides settled by their "
                       "opening words (\"according to\", \"while\", \"as soon as\") are still decided.", flush=True)
+            # Whether the parse gate can run decides which lines Auto leaves
+            # to Pass 2, so the diagnostics log records it on first use (#2729).
+            from review_startup import record_run_event
+            record_run_event("quote_parser_load", {"quote_parser": get_parser_identity(),
+                                                   "quote_parser_loaded": _loaded["nlp"] is not None},
+                             report=None)
         return _loaded["nlp"]
 
 

@@ -99,7 +99,9 @@ class Review14Regressions(unittest.TestCase):
     def _snapshot(self):
         return {str(path.relative_to(self.h.root)): hashlib.sha256(path.read_bytes()).hexdigest()
                 for path in self.h.root.rglob('*')
-                if path.is_file() and not path.name.endswith('.lock')}
+                if path.is_file() and not path.name.endswith('.lock')
+                # A refused run records resume=unknown in the diagnostics log (#2729).
+                and path.relative_to(self.h.root).as_posix() != 'logs/api/diagnostics-latest.log'}
 
     def _manual_refused(self, checkpoint):
         before = self._snapshot()
