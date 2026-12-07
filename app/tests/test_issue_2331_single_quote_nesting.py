@@ -1279,11 +1279,13 @@ class SingleQuotedSpeechTests(unittest.TestCase):
     def test_the_mixed_convention_scan_is_linear_and_bounded(self):
         # Gate review 3 finding 2: `‘a dogs’ 'b “c”' ` repeated was exponential
         # (300 characters took 6.3 s and 75 KB never finished). The per-scan
-        # memo must keep it near-linear. Measured here: 300 characters ~2 ms,
-        # 15,000 characters ~120 ms, 75 KB ~0.8 s. The ratio bound (5x the
-        # characters, at most 15x the time) is what makes this robust on a
-        # slower CI host; the absolute bound still fails a return to
-        # exponential behaviour.
+        # memo must keep it near-linear. Measured here (#2787): 300 characters
+        # ~1.2 ms, 15,000 characters ~0.155 s, 75 KB ~0.69 s, so 75 KB takes
+        # ~4.4x the 15,000-character time. The 300-character bound fails a
+        # return to exponential behaviour. The larger inputs are bounded by
+        # the 15,000-character time from this same run, not by seconds, so a
+        # slow or loaded CI host scales both sides (a fixed 2.0 s bound failed
+        # CI at 2.43 s, #2787).
         unit = "\u2018a dogs\u2019 'b \u201cc\u201d' "
         short = (unit * 200)[:300]
         mid = (unit * 1600)[:15000]
@@ -1297,18 +1299,25 @@ class SingleQuotedSpeechTests(unittest.TestCase):
                 times.append(time.perf_counter() - started)
             return min(times)
 
-        short_time = best(short)
+        # Checked before the larger inputs run: without the memo, one
+        # 300-character call took 73 s (#2787).
+        self.assertLess(best(short), 0.5)
         mid_time = best(mid)
         long_time = best(long, 2)
-        self.assertLess(short_time, 0.5)
-        self.assertLess(long_time, 2.0)
         self.assertLess(long_time, mid_time * 15)
         # No paired quote anywhere, so the possessive lookahead is pointless
         # and the scan can close at every `s’` immediately. Without that fast
         # path this input took 4.8 s at 75 KB (the ~500-character lookahead
-        # chain); with it, ~0.08 s.
+        # chain); with it, ~0.16 s, about the 15,000-character mixed time.
         dense = ("\u2018a s\u2019 " * 10000)[:75000]
-        self.assertLess(best(dense, 2), 1.0)
+        self.assertLess(best(dense, 2), mid_time * 4)
+        # Plain double-quoted prose in one long paragraph. Each closer once
+        # split a copy of the rest of the text at the next blank line, which
+        # made 5x the characters cost ~16x the time (#2787); linear is ~5x.
+        speech = "\u201cHello world\u201d said Bob. "
+        speech_mid = best((speech * 2000)[:30000])
+        speech_long = best((speech * 8000)[:150000], 2)
+        self.assertLess(speech_long, speech_mid * 10)
 
     def test_straight_elision_guard_without_an_outside_pair(self):
         # Rev2 finding 6: the earlier straight-elision cases all had a second
