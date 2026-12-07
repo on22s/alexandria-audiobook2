@@ -2303,5 +2303,61 @@ class DotlessIIdentityTests(unittest.TestCase):
                                  [row["speaker"] for row in stabilized["entries"]])
 
 
+class RespellingAliasChainTests(unittest.TestCase):
+    """#2717: a registry may chain two spellings that only the new fold joins.
+
+    Main read `{"KILIÇ": "Kılıç", "Kılıç": "Hero"}` and its chillu twin as one
+    chain to `Hero`. #2706 (`ı`) and #2705 (chillu) gave both spellings one
+    main key, after which the main-key conflict rule refused the file.
+    Synthetic names.
+    """
+
+    OLD, ATOMIC = "\u0d30\u0d3e\u0d1c\u0d28\u0d4d\u200d", "\u0d30\u0d3e\u0d1c\u0d7b"
+
+    def chains(self):
+        # (registry, the source whose edge leaves the name)
+        return (({"KILIÇ": "Kılıç", "Kılıç": "Hero"}, "Kılıç"),
+                ({"Kılıç": "KILIÇ", "KILIÇ": "Hero"}, "KILIÇ"),
+                ({self.OLD: self.ATOMIC, self.ATOMIC: "Hero"}, self.ATOMIC),
+                ({self.ATOMIC: self.OLD, self.OLD: "Hero"}, self.OLD))
+
+    def test_a_respelling_chain_loads_and_every_spelling_reaches_its_target(self):
+        from pass_quality import _resolve_alias_canonical
+        from repair_voice_config import canonical
+        from speaker_identity import get_alias_resolution_index, resolve_alias_source
+        for registry, leaving in self.chains():
+            with self.subTest(registry=ascii(registry)):
+                self.assertEqual(registry, get_validated_alias_graph(registry))
+                self.assertEqual(dict.fromkeys(registry, "Hero"),
+                                 get_resolved_speaker_merge_map(registry))
+                self.assertEqual([], get_alias_identity_review_rows(registry))
+                index = get_alias_resolution_index(registry)
+                for name in registry:
+                    self.assertEqual(leaving, resolve_alias_source(name, registry))
+                    self.assertEqual("Hero", _resolve_alias_canonical(name, registry, index))
+                    self.assertEqual(canonical("Hero", registry), canonical(name, registry))
+
+    def test_two_targets_across_a_respelling_still_refuse(self):
+        for registry in ({"Kılıç": "Ahmet", "KILIÇ": "Mehmet"},
+                         {self.ATOMIC: "Hero", self.OLD: "Mara"},
+                         # `Kılıç` and `kılıç` were one key before the fold.
+                         {"KILIÇ": "Kılıç", "Kılıç": "Hero", "kılıç": "Mara"},
+                         {"kılıç": "KILIÇ", "Kiliç": "KILIÇ", "KILIÇ": "Hero"},
+                         # Two main identities, though one folded one.
+                         {"Kılıç": "JOSE", "KILIÇ": "JOSÉ"}):
+            with self.subTest(registry=ascii(registry)):
+                with self.assertRaisesRegex(ValueError, "conflicting normalized targets"):
+                    get_validated_alias_graph(registry)
+
+    def test_a_pair_plain_casefold_joined_is_not_a_respelling(self):
+        # Main refused these: `casefold` alone already gave both one key.
+        for registry in ({"JOSE": "ALICE", "jose": "JOSE"},
+                         {"jose": "ALICE", "JOSE": "jose"},
+                         {"İbrahim": "Ibrahim", "Ibrahim": "Hero"}):
+            with self.subTest(registry=ascii(registry)):
+                with self.assertRaisesRegex(ValueError, "conflicting normalized targets"):
+                    get_validated_alias_graph(registry)
+
+
 if __name__ == "__main__":
     unittest.main()

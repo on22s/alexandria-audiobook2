@@ -139,7 +139,8 @@ def get_validated_alias_map(value):
         main_groups.setdefault(_main_identity_key(variant), []).append(
             (variant, canonical))
     for edges in main_groups.values():
-        if len({_main_identity_key(canonical) for _, canonical in edges}) > 1:
+        if len({_main_identity_key(canonical) for variant, canonical in edges
+                if not _is_respelling_edge(variant, canonical)}) > 1:
             raise ValueError(
                 f"alias registry has conflicting normalized targets for '{edges[-1][0]}'")
     # A pair that only the fold collapsed is different: a legacy registry may
@@ -648,8 +649,8 @@ def _fold_optional_accent(char):
     return char
 
 
-def _identity_key_impl(value, *, fold_optional_accents):
-    normalized = get_case_folded(unicodedata.normalize("NFC", str(value or "")))
+def _identity_key_impl(value, *, fold_optional_accents, case_fold=get_case_folded):
+    normalized = case_fold(unicodedata.normalize("NFC", str(value or "")))
     key = []
     marks = []
     for char in normalized:
@@ -692,6 +693,24 @@ def _main_identity_key(value):
     cycle refusal. Keep it in step with `_identity_key`; it is not persisted.
     """
     return _identity_key_impl(value, fold_optional_accents=False)
+
+
+def _is_respelling_edge(variant, canonical):
+    """True for an alias edge between two spellings that only the new fold joins.
+
+    `get_case_folded` gained the dotless `ı` fold (#2706) and the Malayalam
+    chillu fold (#2705), so `KILIÇ`/`Kılıç` and the two chillu spellings now
+    share main's key. Main read `{"KILIÇ": "Kılıç", "Kılıç": "Hero"}` as one
+    chain to `Hero` (#2717). Such an edge names one speaker twice, so the alias
+    map neither counts it as a second target nor follows it in place of the
+    edge that leaves the name. Pairs that plain `casefold` already joined
+    (`{"JOSE": "ALICE", "jose": "JOSE"}`) are not respellings: main refused them.
+    """
+    return (_main_identity_key(variant) == _main_identity_key(canonical)
+            and _identity_key_impl(variant, fold_optional_accents=False,
+                                   case_fold=str.casefold)
+            != _identity_key_impl(canonical, fold_optional_accents=False,
+                                  case_fold=str.casefold))
 
 
 def get_speaker_identity_key(value):
@@ -820,7 +839,10 @@ class _AliasResolutionIndex:
         self._known_index = None
         self._main_sources = {}
         self._folded_sources = {}
-        for source in sorted(aliases):
+        # A respelling edge (`KILIÇ` -> `Kılıç`) stays inside one main key, so
+        # the source whose edge leaves the name answers for that key (#2717).
+        for source in sorted(aliases, key=lambda name: (
+                _is_respelling_edge(name, aliases[name]), name)):
             main_key = _main_identity_key(source)
             if main_key:
                 self._main_sources.setdefault(main_key, source)

@@ -2056,9 +2056,25 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
                                      self._match(path, [original]))
 
     def test_members_saved_apart_before_the_upgrade_refuse_instead_of_choosing(self):
-        # Members are named in stored-key order.
-        for pair, named in ((("Kılıç", "KILIÇ"), "KILIÇ, Kılıç"), (("Strauß", "STRAUSS"), "STRAUSS, Strauß"),
-                            (("ſam", "Sam"), "Sam, ſam"), (("İbrahim", "Ibrahim"), "Ibrahim, İbrahim")):
+        # Members are named in stored-key order, each in double quotes. A
+        # non-ASCII name also shows its code points, so the two chillu
+        # spellings, which render alike, read apart, and a name with `, `
+        # stays one name (#2717).
+        for pair, named in (
+                (("Kılıç", "KILIÇ"), '"KILIÇ" (U+004B U+0049 U+004C U+0049 U+00C7), '
+                                     '"Kılıç" (U+004B U+0131 U+006C U+0131 U+00E7)'),
+                (("Strauß", "STRAUSS"), '"STRAUSS", "Strauß" (U+0053 U+0074 U+0072 U+0061 U+0075 U+00DF)'),
+                (("ſam", "Sam"), '"Sam", "ſam" (U+017F U+0061 U+006D)'),
+                (("İbrahim", "Ibrahim"),
+                 '"Ibrahim", "İbrahim" (U+0130 U+0062 U+0072 U+0061 U+0068 U+0069 U+006D)'),
+                (("\u0d30\u0d3e\u0d1c\u0d28\u0d4d\u200d", "\u0d30\u0d3e\u0d1c\u0d7b"),
+                 '"\u0d30\u0d3e\u0d1c\u0d28\u0d4d\u200d" (U+0D30 U+0D3E U+0D1C U+0D28 U+0D4D U+200D), '
+                 '"\u0d30\u0d3e\u0d1c\u0d7b" (U+0D30 U+0D3E U+0D1C U+0D7B)'),
+                (("Strauß, Anna", "STRAUSS, ANNA"),
+                 '"STRAUSS, ANNA", "Strauß, Anna" (U+0053 U+0074 U+0072 U+0061 U+0075 U+00DF '
+                 'U+002C U+0020 U+0041 U+006E U+006E U+0061)'),
+                (('O"Strauß', 'O"STRAUSS'),
+                 '"O\\"STRAUSS", "O\\"Strauß" (U+004F U+0022 U+0053 U+0074 U+0072 U+0061 U+0075 U+00DF)')):
             with self.subTest(pair=pair), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "voice_library.json"
                 self._write_main_library(path, pair + ("Hero",), "book1")
@@ -2093,7 +2109,8 @@ class VoiceLibraryCaseFoldUpgradeTests(unittest.TestCase):
             with self.assertRaises(voice_library_module.HTTPException) as refused:
                 self._match(path, ["Kilic"])
             self.assertEqual(409, refused.exception.status_code)
-            self.assertIn("KILIÇ, Kılıç", refused.exception.detail)
+            self.assertIn('"KILIÇ" (U+004B U+0049 U+004C U+0049 U+00C7), "Kılıç" (U+004B',
+                          refused.exception.detail)
             self.assertEqual(before, path.read_bytes())
             # With one member for the speaker, the same fuzzy match is kept.
             self._write_main_library(path, ("Kılıç", "Hero"), "book1")

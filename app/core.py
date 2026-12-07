@@ -264,6 +264,17 @@ def get_cast_member_identity(key: str) -> str:
     return get_case_folded(name) + scope + book
 
 
+def _get_member_spelling_label(name: str) -> str:
+    """`name` in double quotes, so a name that holds `, ` stays one name in the
+    joined list. A non-ASCII name also shows its code points, so two members
+    whose spellings render alike (the two Malayalam chillu encodings) still
+    read apart (#2717)."""
+    quoted = json.dumps(name, ensure_ascii=False)
+    if name.isascii():
+        return quoted
+    return quoted + " (" + " ".join(f"U+{ord(char):04X}" for char in name) + ")"
+
+
 def get_stored_member_key(pool: dict, key: str) -> str:
     """Return the key of the one member of `pool` that is the same speaker as
     `key`, or `key` itself when there is none. Several such members (saved
@@ -272,7 +283,7 @@ def get_stored_member_key(pool: dict, key: str) -> str:
     identity = get_cast_member_identity(key)
     found = sorted(k for k in pool if get_cast_member_identity(k) == identity)
     if len(found) > 1:
-        members = ", ".join(str(pool[k].get("name", k)) for k in found)
+        members = ", ".join(_get_member_spelling_label(str(pool[k].get("name", k))) for k in found)
         raise AppError(409, f"These cast members are now one speaker: {members}. "
                             "Remove the ones you do not want from the cast, then try again.",
                        key="error.voice.cast_members_one_speaker", values={"members": members})

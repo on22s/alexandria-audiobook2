@@ -101,7 +101,8 @@ class CastingApiTests(unittest.TestCase):
                     'cast': 'Collection', 'voice_id': 'persona/dh_1/abel_1', 'name': name})
                 self.assertEqual(409, response.status_code, response.text)
                 self.assertEqual(before, self.library.read_bytes())
-        self.assertIn("KILIÇ, Kılıç", response.json()['detail'])
+        self.assertIn('"KILIÇ" (U+004B U+0049 U+004C U+0049 U+00C7), "Kılıç" (U+004B',
+                      response.json()['detail'])
 
     def test_catalog_member_stores_a_new_member_under_mains_key(self):
         # #2665 compares the fold but stores main's `lower()` key: `strauß`, not `strauss`.
