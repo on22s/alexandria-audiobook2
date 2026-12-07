@@ -1080,6 +1080,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
     source_hard_boundaries = None
     source_quotation_ranges = ()
     source_quotation_reach = None
+    source_body_starts = source_adjacent_body_starts = None
     normalized_source_joinable = normalized_source_paragraphs = None
     normalized_source_hard = normalized_source_numeric_break = None
     digit_words_unemitted = None
@@ -1378,6 +1379,23 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                 reach.append(furthest)
             source_quotation_reach = reach
         return bisect_right(source_quotation_reach, span_start)
+
+    def get_source_body_starts():
+        """Start of every source quotation body, built once per source."""
+        nonlocal source_body_starts
+        if source_body_starts is None:
+            source_body_starts = [begin for begin, _stop in source_quotation_ranges]
+        return source_body_starts
+
+    def get_source_adjacent_body_starts():
+        """Starts of bodies that open right where the previous body ends."""
+        nonlocal source_adjacent_body_starts
+        if source_adjacent_body_starts is None:
+            source_adjacent_body_starts = {
+                begin for (_previous_begin, previous_stop), (begin, _stop)
+                in zip(source_quotation_ranges, source_quotation_ranges[1:])
+                if previous_stop == begin}
+        return source_adjacent_body_starts
 
     def ensure_normalized_source_joinable():
         """Whether the gap before each normalized source word may join a run.
@@ -2301,7 +2319,6 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         rejected_runs = set()
         line_sentence_offsets = None
         common_word_boundaries = None
-        adjacent_body_starts = None
 
         def get_line_sentence_offsets():
             """Offsets of sentence marks inside an emitted line in this group."""
@@ -2340,13 +2357,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
 
         def is_adjacent_body_cut(index):
             """Whether normalized word `index` opens a body right after another body."""
-            nonlocal adjacent_body_starts
-            if adjacent_body_starts is None:
-                adjacent_body_starts = {
-                    begin for (_previous_begin, previous_stop), (begin, _stop)
-                    in zip(source_quotation_ranges, source_quotation_ranges[1:])
-                    if previous_stop == begin}
-            return normalized_source_origins[index] in adjacent_body_starts
+            return normalized_source_origins[index] in get_source_adjacent_body_starts()
 
         raw_phrases = [needles[ident].split() for ident in group]
         normalized_phrases = [
@@ -2508,7 +2519,6 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # would do the same: the rule reads the breaks only for a run made of
         # nothing but bodies, where each body starts at the previous one's end.
         if not capacity and rejected_runs:
-            body_starts = [begin for begin, _stop in source_quotation_ranges]
             spill = None
             for start, stop in sorted(rejected_runs, key=lambda span: (span[1], span[0])):
                 span = range(start, stop)
@@ -2518,7 +2528,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                 # stops at a paragraph break, so no rejected run crosses one.
                 if _claim_crosses_source_boundary(
                         start, stop, source_hard_boundaries,
-                        source_quotation_ranges, body_starts,
+                        source_quotation_ranges, get_source_body_starts(),
                         first=get_quotation_scan_start(start)):
                     if spill is None:
                         spill = span
