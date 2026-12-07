@@ -9153,6 +9153,23 @@
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_skip_saves_what_quotes_mode_certifies"
     , "tests.test_issue_2700_skip_unvouched_split.SkipUnvouchedSplitTests.test_the_refusal_follows_the_quote_decision"
   ]
+  , "test_issue_2709_quote_walker_ambiguity": [
+    "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_cache_hit_replays_each_mark_once"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_cache_hit_replays_every_recorded_mark"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_chunk_entered_inside_a_straight_quoted_speech_is_certified"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_padded_straight_mark_opens_no_level"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_speech_closed_one_mark_early_still_holds_the_term"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_split_the_marks_settle_is_still_certified"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_split_the_walkers_cannot_settle_is_not_certified"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_term_in_narration_before_later_dialect_still_abstains"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_term_inside_one_speech_keeps_mains_regions"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_each_listed_elision_reads_as_one"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_known_limits_keep_mains_certification"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_the_closer_search_replays_each_mark_once"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_the_elision_words_are_a_closed_list"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_the_issue_splits_are_the_marks_own"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_unclosed_openers_keep_the_pair_cache_small"
+  ]
   , "test_issue_2735_unpaired_quote_auto_roles": [
     "tests.test_issue_2735_unpaired_quote_auto_roles.CheckpointBeforeUpgradeTests.test_interrupted_run_from_the_old_code_resumes_through_retry"
     , "tests.test_issue_2735_unpaired_quote_auto_roles.CheckpointBeforeUpgradeTests.test_saved_prefix_with_the_old_split_still_matches"
