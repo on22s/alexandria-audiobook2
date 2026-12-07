@@ -4119,7 +4119,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             unquoted_must_be_narrator=params.unquoted_must_be_narrator)
         by_marks = not needs_model[i]
         model_number += needs_model[i]
-        print(f"Step 1 decision: chunk {i + 1} of {len(chunks)}: " + (
+        print(f"Step 1 decision for chunk {i + 1} (of {len(chunks)}): " + (
             f"held by the cut plan (reason: {source_cut['code']})" if source_cut else
             f"{'resolved from quote marks' if by_marks else 'sent to the model'} (reason: {quote_reasons[i]})"),
               flush=True)

@@ -28,7 +28,7 @@ SOURCE = (f'{NAME} opened the lantern shop at dawn. The kettle hummed on the sto
 SECRET = 'sk-fixtureSECRETfixtureSECRET0123'
 CONFIG = {
     'llm_mode': 'remote',
-    'llm_remote': {'model_name': '/home/tester/models/Private-Model-Q4.gguf',
+    'llm_remote': {'model_name': '/srv/tester/models/Private-Model-Q4.gguf',
                    'base_url': f'https://tester:{SECRET}@llm.private-host.example:8443/v1?api_key={SECRET}',
                    'api_key': SECRET,
                    'provider_headers': {'Authorization': 'Bearer ' + SECRET}},
@@ -237,7 +237,7 @@ class ReviewRunInfoTests(unittest.TestCase):
 class RunInfoBuilderTests(unittest.TestCase):
     def test_hostile_values_are_redacted(self):
         info = review_startup.get_run_info('review', 'fresh', config=CONFIG, llm=CONFIG['llm_remote'], settings={
-            'source_path': '/home/tester/books/source.txt', 'windows_path': 'C:\\Users\\tester\\a.txt',
+            'source_path': '/srv/tester/books/source.txt', 'windows_path': 'C:\\Users\\tester\\a.txt',
             'endpoint': 'http://10.1.2.3:1234/v1', 'host': 'tester@private-host', 'key': SECRET,
             'speaker': NAME, 'text': SOURCE, 'Not A Key': 1, 'chunk_size': 3000, 'mode': 'auto'})
         self.assertEqual(3000, info['chunk_size'])
@@ -251,13 +251,13 @@ class RunInfoBuilderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, 'trace.log')
             review_startup.ReviewStartupTrace(path).event(
-                'run_info', run={'key': SECRET, 'path': '/home/tester/a.txt', 'chunk_size': 1})
+                'run_info', run={'key': SECRET, 'path': '/srv/tester/a.txt', 'chunk_size': 1})
             record = json.loads(path.read_text())
         self.assertEqual({'key': 'redacted', 'path': 'redacted', 'chunk_size': 1}, record['run'])
 
     def test_header_block_sanitizes_and_prints_plain_values(self):
         header = review_startup.format_run_info(
-            {'task': 'script', 'resume': 'fresh', 'app_dirty': None, 'key': SECRET, 'path': '/home/tester/a'})
+            {'task': 'script', 'resume': 'fresh', 'app_dirty': None, 'key': SECRET, 'path': '/srv/tester/a'})
         self.assertEqual('# Run info\n#   task=script resume=fresh app_dirty=null key=redacted path=redacted',
                          header)
 
@@ -271,7 +271,7 @@ class RunInfoBuilderTests(unittest.TestCase):
     def test_model_names_keep_their_id_and_drop_locations(self):
         get = review_startup.get_safe_model_name
         self.assertEqual('qwen/qwen3-14b', get('qwen/qwen3-14b'))
-        self.assertEqual('model.gguf', get('/home/tester/models/model.gguf'))
+        self.assertEqual('model.gguf', get('/srv/tester/models/model.gguf'))
         self.assertEqual('model.gguf', get('C:\\Users\\tester\\model.gguf'))
         self.assertEqual('model.gguf', get('org/dir/model.gguf'))
         self.assertEqual('redacted', get('tester@private-host'))
@@ -398,11 +398,11 @@ class Step1DecisionLogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             log = run_generation(tmp, text=UNPAIRED + '\n\n' + NARRATION, extra=('--chunk-size', '120'))
             summary = get_run_records(tmp, 'step1_summary')
-        decisions = [line for line in log.splitlines() if line.startswith('Step 1 decision:')]
+        decisions = [line for line in log.splitlines() if line.startswith('Step 1 decision for chunk ')]
         self.assertEqual([
-            'Step 1 decision: chunk 1 of 2: resolved from quote marks '
+            'Step 1 decision for chunk 1 (of 2): resolved from quote marks '
             '(reason: auto_quote_roles_skipped_no_auto_quote_spans)',
-            'Step 1 decision: chunk 2 of 2: sent to the model (reason: no_quote_boundaries)'], decisions)
+            'Step 1 decision for chunk 2 (of 2): sent to the model (reason: no_quote_boundaries)'], decisions)
         self.assertEqual([{'chunks_total': 2, 'sent_to_model': 1, 'resolved_from_quote_marks': 1,
                            'auto_skipped': 1, 'chunks_already_done': 0}], [record['run'] for record in summary])
         self.assertEqual(['#   chunks_total=2 sent_to_model=1 resolved_from_quote_marks=1 auto_skipped=1 '
@@ -422,13 +422,13 @@ class Step1DecisionLogTests(unittest.TestCase):
         self.assertEqual(0, first['chunks_already_done'])
         self.assertEqual(2, resumed['chunks_already_done'])
         self.assertEqual(0, first['auto_skipped'])
-        self.assertNotIn('Step 1 decision:', log)
+        self.assertNotIn('Step 1 decision', log)
 
     def test_preflight_sample_logs_decisions_but_writes_no_records(self):
         """Round 1 leftover 6 stays out of scope: preflight records nothing, not even a refusal."""
         with tempfile.TemporaryDirectory() as tmp:
             log = run_generation(tmp, extra=('--preflight',), expect_exit=True)
-            self.assertIn('Step 1 decision: chunk 1 of 1: sent to the model', log)
+            self.assertIn('Step 1 decision for chunk 1 (of 1): sent to the model', log)
             self.assertEqual([], [record for stage in ('run_info', 'step1_summary')
                                   for record in get_run_records(tmp, stage)])
         with tempfile.TemporaryDirectory() as tmp:
@@ -559,8 +559,8 @@ class RunEndTests(unittest.TestCase):
             stack.enter_context(patch.object(core, 'REPORTS_DIR', str(Path(tmp, 'reports'))))
             stack.enter_context(patch.object(core, '_stream_subprocess_to_logs', side_effect=stream))
             stack.enter_context(patch.object(core, '_llm_summarize_report', side_effect=AssertionError))
-            core.run_process([sys.executable, '-u', '/home/tester/app/three_pass_generate.py',
-                              '/home/tester/books/source.txt', '--first-person-narrator', NAME,
+            core.run_process([sys.executable, '-u', '/srv/tester/app/three_pass_generate.py',
+                              '/srv/tester/books/source.txt', '--first-person-narrator', NAME,
                               '--chunk-size', '3000', '--base-url', 'https://llm.private-host.example/v1'],
                              task)
             log = Path(tmp, f'{task}-latest.log').read_text(encoding='utf-8').splitlines()
