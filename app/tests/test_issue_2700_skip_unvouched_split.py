@@ -45,6 +45,11 @@ UNVOUCHED_SOURCES = {
     # Only `unadopted_single_quote_spans` is set: `‘Then go,’` would be NARRATOR.
     "unadopted only": "‘He said “run”,’ she said. ‘Then go,’ he said.",
     "open continuation": OPEN_CONTINUATION,
+    # #2709: the walkers record a mark whose two readings both fit.
+    "2709 exhibit": "‘Yes’ she said, holding up ‘Exhibit «Q»’ to the jurors’ faces. Mara left.",
+    "2709 elision": "‘He said “run” an’ went ’ome,’ she said.",
+    # #2708: the same doubt with a double-quoted speech outside the span.
+    "2708": HEAD + " “Run!” Mara yelled.",
 }
 
 # Correct Skips main saves; the rows are main's. Titles, nicknames, scare
@@ -115,6 +120,14 @@ CORRECT_SKIPS = {
         "‘He said “run” and got ’em out,’ she said.",
         [("SPOKEN", "He said run and got ’em out,"),
          ("NARRATOR", "she said.")]),
+    # #2709 controls: the walkers settle these, so no doubt is recorded.
+    "nest+closed quotation": (
+        "‘The dogs’ ‘game “fetch”’ is fun,’ she said.",
+        [("SPOKEN", "The dogs’ ‘game fetch’ is fun,"), ("NARRATOR", "she said.")]),
+    "nest+possessive after a name": (
+        "‘He said “run” and Tom’ she said, and the boys’ bikes were gone.",
+        [("SPOKEN", "He said run and Tom"),
+         ("NARRATOR", "she said, and the boys’ bikes were gone.")]),
     "nest x2": (
         "‘He said “run” and left,’ she said. ‘She said “stop” too,’ he said.",
         [("SPOKEN", "He said run and left,"),
@@ -275,25 +288,30 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
                 self._assert_saved(*self._failed_segment(source), rows)
 
     def test_skip_saves_what_quotes_mode_certifies(self):
-        # Where "quotes" mode certifies the marks' split, Skip saves it, so a
-        # fix to the analysis fixes both. Leftovers, filed separately: in the
-        # first two the analysis closes the single-quoted speech at the wrong
-        # mark (a closer it reads as a possessive, or a dialect elision); in
-        # the third every decision certifies the split the dropped closer
-        # leaves, the same as a chunk whose marks give a boundary.
+        # Where "quotes" mode certifies the marks' split, Skip saves it, and
+        # where it does not, Skip refuses, so a fix to the analysis fixes both.
+        # The first two were certified until #2709: the analysis closed the
+        # single-quoted speech at a closer it read as a possessive, or at a
+        # dialect elision. The walkers now record that doubt. Leftover, filed
+        # separately: in the third every decision certifies the split the
+        # dropped closer leaves, the same as a chunk whose marks give a boundary.
         for source, certified in (
                 ("‘Yes’ she said, holding up ‘Exhibit «Q»’ to the jurors’ faces. Mara left.",
-                 "quote_presegmented"),
-                ("‘He said “run” an’ went ’ome,’ she said.", "quote_presegmented"),
+                 "quote_forced"),
+                ("‘He said “run” an’ went ’ome,’ she said.", "quote_forced"),
                 (OPEN_CONTINUATION + " “Go,” he said.", "quote_presegmented_repaired")):
             with self.subTest(source=source):
                 analysis = analyze_outer_quote_regions(source)
                 with contextlib.redirect_stdout(io.StringIO()):
                     rows, resolution = quote_regions_decision("quotes", source, analysis)
                 self.assertEqual(certified, resolution)
-                self.assertFalse(is_marks_split_unvouched(analysis))
-                self._assert_saved(*self._failed_segment(source),
-                                   [(row["type"], row["text"]) for row in rows])
+                if resolution == "quote_forced":
+                    self.assertTrue(is_marks_split_unvouched(analysis))
+                    self._assert_refused(*self._failed_segment(source))
+                else:
+                    self.assertFalse(is_marks_split_unvouched(analysis))
+                    self._assert_saved(*self._failed_segment(source),
+                                       [(row["type"], row["text"]) for row in rows])
 
     def test_a_chunk_without_dialogue_keeps_its_gate_refusal(self):
         # Main refuses this Skip already (the marks give no regions); the new

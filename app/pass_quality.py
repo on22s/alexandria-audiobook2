@@ -208,6 +208,33 @@ def _walk_single_quote_closer(text, index, limit, opener, ambiguous, memo):
     return True
 
 
+def _has_orphan_single_closer(text, index, limit, memo):
+    """Is a later `text[index]` mark before `limit` a closer with no opener?
+
+    The mark must follow punctuation or a paired closer and must not start a
+    word. A real single-quote opener before it ends the search, because the
+    later mark may then close that opener's quotation.
+    """
+    char = text[index]
+    position = text.find(char, index + 1, limit)
+    if position == -1:
+        return False
+    from bisect import bisect_left
+    openers = _single_quote_opener_positions(text, memo)
+    at = bisect_left(openers, index + 1)
+    if at < len(openers) and openers[at] < limit:
+        limit = openers[at]
+    while position != -1 and position < limit:
+        following = text[position + 1] if position + 1 < len(text) else ""
+        if (not following.isalnum()
+                and (text[position - 1] in _SENTENCE_END
+                     or text[position - 1] in ",;:—–-"
+                     or text[position - 1] in _PAIRED_CLOSERS)):
+            return True
+        position = text.find(char, position + 1, limit)
+    return False
+
+
 def _find_single_quote_closer(text, start, limit, closer, ambiguous=None,
                               memo=None):
     """-> the first mark at or after `start` that can really close a span.
@@ -434,6 +461,18 @@ def _walk_single_quote_openers_between(text, start, end, ambiguous, limit,
             # Other convention: its own closer is before `end`, so the nested
             # reading keeps the span. Recording the mark above is enough to
             # abstain; do not force the sibling (#2381 gate 3, item 1).
+        elif (own == end and ambiguous is not None
+              and limit is not None and closer is not None
+              and _contains_paired_quote_cached(text, position + 1, own, memo)
+              and text[_find_single_quote_closer(
+                  text, end + 1, limit, closer, None, memo) - 1].isalpha()):
+            # A later mark closes the continuing span, but it is word-final
+            # (`jurors’`) and also reads as a possessive. Then the mark before
+            # the candidate can be the real closer and the candidate a quoted
+            # title in narration: `‘Yes’ she said, holding up ‘Exhibit «Q»’ to
+            # the jurors’ faces.` Both readings fit, so record the candidate and
+            # keep the nested reading (#2709).
+            ambiguous.append(position)
     return False
 
 
@@ -695,6 +734,14 @@ def _scan_single_quoted_speech_spans(text, *, mixed_siblings=True):
                 if not stack:
                     if text[index + 1:cursor].strip():
                         spans.append((index, index + 1, cursor, cursor))
+                    if (text[cursor - 1].isalpha()
+                            and _has_orphan_single_closer(text, cursor, limit, memo)):
+                        # A word-final elision (`an’`, `goin’`) also reads as
+                        # the closer. When a later mark follows punctuation with
+                        # no opener before it, the elision reading closes there
+                        # instead: `‘He said “run” an’ went ’ome,’ she said.`
+                        # Both readings fit, so record the mark (#2709).
+                        ambiguous.append(cursor)
                     index = cursor + 1
                     closed = True
                     break
@@ -822,6 +869,19 @@ def _is_plausible_uncertain_opener(text, index):
     if previous in _SENTENCE_END and following in "-\u2010\u2011\u2012\u2013\u2014\u2015\"":
         return False
     return True
+
+
+def _has_ambiguous_mark_in_paired_span(text, spans, marks):
+    """Does a recorded mark lie inside, or at the closer of, a span that holds
+    a paired quote? The marks are sorted once, so a chunk with many spans and
+    many marks is not checked pair by pair."""
+    if not marks:
+        return False
+    from bisect import bisect_right
+    marks = sorted(marks)
+    return any(bisect_right(marks, span[3]) > bisect_right(marks, span[0])
+               and _contains_paired_quote(text, span[1], span[2])
+               for span in spans)
 
 
 def _has_paired_quote_outside(text, excluded_ranges):
@@ -1099,6 +1159,14 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # The possessive lookahead could not choose between a nested quotation
         # and a sibling speech; the scan took the sibling reading so the spans
         # still split, but the chunk must not be certified (#2331 review 4).
+        uncertain_single = True
+    elif _has_ambiguous_mark_in_paired_span(
+            text, _all_single_spans, _ambiguous_single_marks):
+        # The same unsettled reading inside a span that holds a paired quote,
+        # or at its closer, in a chunk that also pairs quotes outside the
+        # spans: that pair may be a quoted title's, not speech (`‘Yes’ she
+        # said, holding up 'Exhibit «Q»' to the jurors’ faces. “Run!” Mara
+        # yelled.`), so nothing may be certified (#2708).
         uncertain_single = True
     plain_sibling = bool(adopted_single_spans) and any(
         not _contains_paired_quote(text, start, end) for _, start, end, _ in confirmed)
