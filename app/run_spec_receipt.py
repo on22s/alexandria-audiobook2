@@ -91,7 +91,7 @@ def rebind_attempt(receipt, run_id, *, prior_manifest_sha256=None,
     """Issue a verified spec to a new worker claim without changing its inputs."""
     from three_pass_run_spec import spec_digest
 
-    body = dict(_attempt_inputs(receipt), manifest_at_start=manifest_at_start)
+    body = dict(get_attempt_inputs(receipt), manifest_at_start=manifest_at_start)
     checkpoint_generation = run_id if start_over else receipt.get('checkpoint_generation')
     if checkpoint_generation is not None:
         body['checkpoint_generation'] = checkpoint_generation
@@ -107,7 +107,7 @@ def rebind_attempt(receipt, run_id, *, prior_manifest_sha256=None,
     return _sign_receipt(body)
 
 
-def _attempt_inputs(receipt):
+def get_attempt_inputs(receipt):
     return {key: value for key, value in receipt.items()
             if key not in ('sha256', 'prior_manifest_sha256', 'legacy_checkpoint_sha256',
                            'pending_manifest_recovery', 'manifest_at_start', 'checkpoint_generation')}
@@ -115,7 +115,7 @@ def _attempt_inputs(receipt):
 
 def has_same_attempt_inputs(saved, recomputed):
     """Compare all admitted inputs independently of predecessor evidence."""
-    return _attempt_inputs(saved) == _attempt_inputs(recomputed)
+    return get_attempt_inputs(saved) == get_attempt_inputs(recomputed)
 
 
 def get_checkpoint_spec_digest(receipt):
@@ -138,23 +138,37 @@ def receipt_bytes(receipt):
 def verify_receipt(receipt, *, book_token, source_path, source_sha256,
                    prepared_sha256, options, fingerprint, chunk_count, spec=None):
     """Every independently recomputable field must match the stored receipt."""
+    return get_receipt_mismatch(
+        receipt, book_token=book_token, source_path=source_path, source_sha256=source_sha256,
+        prepared_sha256=prepared_sha256, options=options, fingerprint=fingerprint,
+        chunk_count=chunk_count, spec=spec) is None
+
+
+def get_receipt_mismatch(receipt, *, book_token, source_path, source_sha256,
+                         prepared_sha256, options, fingerprint, chunk_count, spec=None):
+    """-> None when verify_receipt passes, else the first field that does not
+    match as {'field', 'expected', 'found'}: `expected` is what the receipt
+    recorded and `found` what was recomputed now (#2758)."""
     if not isinstance(receipt, dict) or receipt.get('schema') != SCHEMA:
-        return False
+        return {'field': 'receipt.schema', 'expected': SCHEMA,
+                'found': receipt.get('schema') if isinstance(receipt, dict) else None}
     expected = hashlib.sha256(json.dumps(
         {key: value for key, value in receipt.items() if key != 'sha256'},
         sort_keys=True, ensure_ascii=False, separators=(',', ':'),
         allow_nan=False).encode('utf-8')).hexdigest()
     if receipt.get('sha256') != expected:
-        return False
+        return {'field': 'receipt.sha256', 'expected': receipt.get('sha256'), 'found': expected}
     checks = (
-        receipt.get('book_token') == book_token,
-        receipt.get('source_path_sha256') == hashlib.sha256(
-            source_path.encode('utf-8')).hexdigest(),
-        receipt.get('source_sha256') == source_sha256,
-        receipt.get('prepared_text_sha256') == prepared_sha256,
-        receipt.get('options') == options,
-        receipt.get('fingerprint') == fingerprint,
-        receipt.get('chunk_count') == chunk_count,
-        receipt.get('spec') == (spec or {}),
+        ('book_token', book_token),
+        ('source_path_sha256', hashlib.sha256(source_path.encode('utf-8')).hexdigest()),
+        ('source_sha256', source_sha256),
+        ('prepared_text_sha256', prepared_sha256),
+        ('options', options),
+        ('fingerprint', fingerprint),
+        ('chunk_count', chunk_count),
+        ('spec', spec or {}),
     )
-    return all(checks)
+    for key, value in checks:
+        if receipt.get(key) != value:
+            return {'field': key, 'expected': receipt.get(key), 'found': value}
+    return None

@@ -1656,12 +1656,16 @@ def validate_segment_for_params(source_text, entries, params, quote_analysis=Non
         unquoted_must_be_narrator=params.unquoted_must_be_narrator)
     if getattr(params, "literal_source_preserving", False):
         from literal_fidelity import audit_literal_words
+        from pass_quality import get_segment_finding_evidence
         literal = audit_literal_words(source_text, entries)
         quality["literal_source_fidelity"] = literal
         if not literal["passed"]:
-            quality["findings"].append({"code": "literal_source_word_mismatch",
-                                        "message": "Segmentation changed ordered source words.",
-                                        "details": literal})
+            finding = {"code": "literal_source_word_mismatch",
+                       "message": "Segmentation changed ordered source words.",
+                       "details": literal}
+            quality["findings"].append(finding)
+            quality["rejection_evidence"] = [*quality.get("rejection_evidence", []),
+                                             get_segment_finding_evidence(source_text, entries, finding)]
             quality["passed"] = False
     return quality
 

@@ -45,7 +45,8 @@ from xml.sax.saxutils import quoteattr
 
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
-from review_startup import ReviewStartupTrace, CURRENT as REVIEW_STARTUP, read_trace, get_failure_log_path
+from review_startup import (ReviewStartupTrace, CURRENT as REVIEW_STARTUP, read_trace, get_failure_log_path,
+                            record_failure, record_run_event, report_diagnostic_sink_failure)
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from speaker_identity import get_normalized_speaker_label, get_saveable_alias_graph
@@ -3729,7 +3730,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                 if "cast_sha256" not in stored and saved_receipt is not None:
                     admitted_options = saved_receipt.get("options")
                     if not isinstance(admitted_options, dict):
-                        _refuse_recovery_identity()
+                        _refuse_recovery_identity(field='receipt.options')
                     options["cast_sha256"] = admitted_options.get("cast_sha256")
                 if options["cast_sha256"] and get_file_sha256(get_run_cast_path()) != options["cast_sha256"]:
                     raise HTTPException(status_code=409, detail=(
@@ -3759,7 +3760,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
             if saved_receipt is not None and not resumes_checkpoint:
                 _get_recovery_provenance(None, saved_manifest, current_state, saved_receipt)
                 if require_recovery:
-                    _refuse_recovery_identity()
+                    _refuse_recovery_identity(field='checkpoint')
                 saved_receipt = None
             saved_checkpoint = (get_current_generation_checkpoint(locked=True)
                                 if resumes_checkpoint and saved_receipt is None else None)
@@ -3996,17 +3997,25 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                         native_identity=saved_checkpoint.get('fingerprint') if upgrade_legacy else None)
                 except (OSError, ValueError) as error:
                     if saved_receipt is not None or upgrade_legacy:
-                        _refuse_recovery_identity(error)
+                        _refuse_recovery_identity(error, field='run_spec')
                     raise
                 if saved_receipt is not None:
-                    if (not run_spec_receipt.has_same_attempt_inputs(saved_receipt, receipt)
-                            or saved_receipt.get('run_id') != _get_recovery_attempt_id(current_state, saved_receipt)):
-                        _refuse_recovery_identity()
+                    if not run_spec_receipt.has_same_attempt_inputs(saved_receipt, receipt):
+                        _refuse_recovery_identity(
+                            field='receipt', expected=run_spec_receipt.get_attempt_inputs(saved_receipt),
+                            found=run_spec_receipt.get_attempt_inputs(receipt))
+                    attempt_id = _get_recovery_attempt_id(current_state, saved_receipt)
+                    if saved_receipt.get('run_id') != attempt_id:
+                        _refuse_recovery_identity(field='run_id', expected=saved_receipt.get('run_id'),
+                                                  found=attempt_id)
                     receipt = saved_receipt
                 if upgrade_legacy:
                     if get_run_fingerprint_identity(saved_checkpoint['fingerprint']) != (
                             get_run_fingerprint_identity(get_receipt_checkpoint_fingerprint(receipt))):
-                        _refuse_recovery_identity()
+                        _refuse_recovery_identity(
+                            field='fingerprint',
+                            expected=get_run_fingerprint_identity(saved_checkpoint['fingerprint']),
+                            found=get_run_fingerprint_identity(get_receipt_checkpoint_fingerprint(receipt)))
                     if '--require-matching-checkpoint' not in command:
                         command.append('--require-matching-checkpoint')
                 startup_manifest_digest = None
@@ -4015,7 +4024,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                         try:
                             startup_manifest_digest, _ = get_three_pass_manifest_snapshot(SCRIPT_PATH)
                         except (OSError, ValueError) as error:
-                            _refuse_recovery_identity(error)
+                            _refuse_recovery_identity(error, field='manifest')
                     receipt = run_spec_receipt.rebind_attempt(
                         receipt, claim_id, prior_manifest_sha256=prior_manifest_sha256,
                         legacy_checkpoint_sha256=legacy_checkpoint_sha256,
@@ -4032,28 +4041,32 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                                        key='safety.generation.admission_source_changed')
                     if ((saved_receipt is not None or upgrade_legacy)
                             and _get_regular_file_sha256(CONFIG_PATH) != config_sha256):
-                        _refuse_recovery_identity()
+                        _refuse_recovery_identity(field='config', expected=config_sha256,
+                                                  found=_get_regular_file_sha256(CONFIG_PATH))
                     if (prior_manifest_sha256 is not None
-                            and _strict_artifact(manifest_path) != saved_manifest):
-                        _refuse_recovery_identity()
+                            and _strict_artifact(manifest_path, 'manifest') != saved_manifest):
+                        _refuse_recovery_identity(field='manifest')
                     if receipt is not None and not explicit_discard:
                         try:
                             live_manifest_digest, _ = get_three_pass_manifest_snapshot(SCRIPT_PATH)
                         except (OSError, ValueError) as error:
-                            _refuse_recovery_identity(error)
+                            _refuse_recovery_identity(error, field='manifest')
                         if live_manifest_digest != startup_manifest_digest:
                             published_marker = (prior_admission_manifest is not None
                                                 and live_manifest_digest == replacement_marker_digest
                                                 and _get_regular_file_sha256(prior_receipt_path)
                                                 == replacement_receipt_digest)
                             if not published_marker:
-                                _refuse_recovery_identity()
+                                _refuse_recovery_identity(field='manifest', expected=startup_manifest_digest,
+                                                          found=live_manifest_digest)
                         if absent_manifest and live_manifest_digest is not None:
-                            _refuse_recovery_identity()
+                            _refuse_recovery_identity(field='manifest', expected=None,
+                                                      found=live_manifest_digest)
                     if legacy_checkpoint_sha256 is not None:
                         current = get_current_generation_checkpoint(locked=True)
                         if three_pass_run_spec.spec_digest(current) != legacy_checkpoint_sha256:
-                            _refuse_recovery_identity()
+                            _refuse_recovery_identity(field='checkpoint', expected=legacy_checkpoint_sha256,
+                                                      found=three_pass_run_spec.spec_digest(current))
                 replacements = {
                     os.path.relpath(state_path, DATA_DIR): json.dumps(
                         state, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8'),
@@ -4230,7 +4243,7 @@ def ensure_script_recovery_response(include_detail=False, *, detail_only=False):
                             "detail": source_cut["message"],
                             "message_key": "safety.generation.recovery_source_cut"}
                 if detail_only and retry_only and checkpoint.get('failed'):
-                    _refuse_recovery_identity()
+                    _refuse_recovery_identity(field='manifest')
                 # A missing manifest is a read-only Retry candidate. The
                 # worker still owns publication of the real failure evidence.
                 if manifest is None:
@@ -4291,41 +4304,41 @@ def _ensure_failed_unit_shape(checkpoint):
     """All recovery surfaces share one bounded saved-evidence contract."""
     failed = checkpoint["failed"]
     if "chunk" in failed and (type(failed["chunk"]) is not int or failed["chunk"] < 1):
-        _refuse_recovery_evidence()
+        _refuse_recovery_evidence(field='checkpoint.failed.chunk')
     if failed.get("pass") not in ("segment", "attribute", "instruct"):
-        _refuse_recovery_evidence()
+        _refuse_recovery_evidence(field='checkpoint.failed.pass')
     if failed["pass"] != "segment" and "chunk" in failed:
-        _refuse_recovery_evidence()
+        _refuse_recovery_evidence(field='checkpoint.failed.chunk')
     if failed["pass"] == "segment":
         chunks_done = checkpoint.get('chunks_done')
         if (not isinstance(failed.get("source"), str) or not failed["source"]
                 or type(failed.get("chunk")) is not int or failed["chunk"] < 1
                 or (type(chunks_done) is int
                     and failed["chunk"] > chunks_done + 1)):
-            _refuse_recovery_evidence()
+            _refuse_recovery_evidence(field='checkpoint.failed.source')
         return
     entries = failed.get("entries")
     if (not isinstance(entries, list) or not entries
             or any(not isinstance(row, dict) or not isinstance(row.get("text"), str)
                    or not row["text"] for row in entries)):
-        _refuse_recovery_evidence()
+        _refuse_recovery_evidence(field='checkpoint.failed.entries')
     for row in entries:
         if failed["pass"] == "attribute" and row.get("type") not in ("SPOKEN", "NARRATOR"):
-            _refuse_recovery_evidence()
+            _refuse_recovery_evidence(field='checkpoint.failed.entries')
         if failed["pass"] == "instruct" and not isinstance(row.get("speaker"), str):
-            _refuse_recovery_evidence()
+            _refuse_recovery_evidence(field='checkpoint.failed.entries')
     if "roster" in failed:
         roster = failed["roster"]
         if not isinstance(roster, list) or any(
                 not isinstance(name, str) or not get_normalized_speaker_label(name)
                 for name in roster):
-            _refuse_recovery_evidence()
+            _refuse_recovery_evidence(field='checkpoint.failed.roster')
     if "indices" in failed:
         indices = failed["indices"]
         if (not isinstance(indices, list) or len(indices) != len(entries)
                 or any(type(index) is not int or index < 0 for index in indices)
                 or len(set(indices)) != len(indices)):
-            _refuse_recovery_evidence()
+            _refuse_recovery_evidence(field='checkpoint.failed.indices')
 
 
 def _read_failure_admission(manifest, *, locked=False, allow_retry_only=False):
@@ -4348,7 +4361,7 @@ def _read_failure_admission(manifest, *, locked=False, allow_retry_only=False):
         return None
     stage = checkpoint.get('stage')
     if not isinstance(stage, str) and stage is not None:
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='checkpoint.stage')
     if manifest is None and receipt is None:
         _get_recovery_provenance(checkpoint, None, state, None)
         source_cut = _get_interrupted_legacy_cut(checkpoint, state)
@@ -4464,35 +4477,132 @@ def build_recovery_detail(checkpoint):
     }
 
 
-def _refuse_recovery_proof(cause=None):
+# Every recovery refusal names what it checked (#2758). Users post these logs
+# publicly: values appear only as get_identity_prefix shows them, never as paths.
+_NOT_COMPARED = object()
+_IDENTITY_MEMBER = re.compile(r'[a-z][a-z0-9_]{0,47}')
+_IDENTITY_DIGEST = re.compile(r'[0-9a-f]{64}')
+
+
+def get_identity_prefix(value):
+    """A refused value as the logs show it.
+
+    A SHA-256 digest shows its own first 12 characters, so it can be matched
+    against other records. Any other text or structure shows the first 12
+    characters of the SHA-256 of its canonical JSON, never the value itself.
+    None, booleans and integers carry no path or book text and show as is.
+    """
+    if value is None or type(value) in (bool, int):
+        return value
+    if isinstance(value, str) and _IDENTITY_DIGEST.fullmatch(value):
+        return value[:12]
+    try:
+        payload = json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        payload = repr(value)
+    return hashlib.sha256(payload.encode('utf-8', 'surrogatepass')).hexdigest()[:12]
+
+
+def get_identity_difference(field, expected, found):
+    """Name the first differing member of two dicts or equal-length lists.
+
+    Descends at most four levels, and only through keys shaped like
+    identifiers, so a name from the book never becomes part of a field name.
+    """
+    for _depth in range(4):
+        if isinstance(expected, dict) and isinstance(found, dict):
+            key = next((key for key in sorted(set(expected) | set(found), key=str)
+                        if expected.get(key) != found.get(key)), None)
+            if not isinstance(key, str) or not _IDENTITY_MEMBER.fullmatch(key):
+                break
+            field, expected, found = f'{field}.{key}', expected.get(key), found.get(key)
+        elif (isinstance(expected, list) and isinstance(found, list)
+              and len(expected) == len(found)):
+            index = next((index for index, (left, right) in enumerate(zip(expected, found))
+                          if left != right), None)
+            if index is None:
+                break
+            field, expected, found = f'{field}.{index}', expected[index], found[index]
+        else:
+            break
+    return field, expected, found
+
+
+def _append_script_log_line(line):
+    """Add one line to logs/api/script-latest.log unless it already ends with it."""
+    path = _task_log_path('script')
+    try:
+        try:
+            with open(path, 'rb') as stream:
+                stream.seek(max(0, os.fstat(stream.fileno()).st_size - 4096))
+                tail = stream.read().decode('utf-8', 'replace')
+        except FileNotFoundError:
+            tail = ''
+        if tail.rstrip('\n').rsplit('\n', 1)[-1] == line:
+            return
+        with open(path, 'a', encoding='utf-8') as handle:
+            handle.write(line + '\n')
+    except OSError as error:
+        record_failure('task_log_write_failed', error, task='script', resource=path)
+
+
+def record_recovery_refusal(refusal, field, expected=_NOT_COMPARED, found=_NOT_COMPARED):
+    """Write the recovery_refused record to the diagnostics log and the script log.
+
+    `expected` is the value the saved run recorded and `found` the value read
+    now. Recording never changes the refusal: a failure here is reported and
+    the caller still raises.
+    """
+    try:
+        fields = {'refusal': refusal, 'field': field or 'unspecified'}
+        if expected is not _NOT_COMPARED or found is not _NOT_COMPARED:
+            name, expected, found = get_identity_difference(
+                fields['field'], None if expected is _NOT_COMPARED else expected,
+                None if found is _NOT_COMPARED else found)
+            fields.update(field=name, expected=get_identity_prefix(expected),
+                          found=get_identity_prefix(found))
+        record_run_event('recovery_refused', fields, report=_append_script_log_line, one_line=True)
+    except Exception as error:
+        report_diagnostic_sink_failure(error)
+
+
+def _refuse_recovery_proof(cause=None, *, field=None, expected=_NOT_COMPARED, found=_NOT_COMPARED):
+    record_recovery_refusal('proof', field, expected, found)
     raise AppError(409,
                    'The failed batch source could not be verified; the checkpoint was preserved. '
                    'Start a new run.',
                    key='safety.generation.recovery_proof_refusal') from cause
 
 
-def _refuse_recovery_destination(cause=None):
+def _refuse_recovery_destination(cause=None, *, field=None, expected=_NOT_COMPARED,
+                                 found=_NOT_COMPARED):
+    record_recovery_refusal('destination', field, expected, found)
     raise AppError(409,
                    'The failed batch does not map to unique saved rows; the checkpoint was preserved. '
                    'Start a new run.',
                    key='safety.generation.recovery_destination_refusal') from cause
 
 
-def _refuse_recovery_shape(cause=None):
+def _refuse_recovery_shape(cause=None, *, field=None, expected=_NOT_COMPARED, found=_NOT_COMPARED):
+    record_recovery_refusal('shape', field, expected, found)
     raise AppError(409,
                    'The recovered checkpoint does not match the saved run shape; '
                    'the checkpoint was preserved. Start a new run.',
                    key='safety.generation.recovery_shape_refusal') from cause
 
 
-def _refuse_recovery_identity(cause=None):
+def _refuse_recovery_identity(cause=None, *, field=None, expected=_NOT_COMPARED,
+                              found=_NOT_COMPARED):
+    record_recovery_refusal('identity', field, expected, found)
     raise AppError(409,
                    'The recovery artifacts do not belong to the same saved run; '
                    'the checkpoint was preserved. Start a new run.',
                    key='safety.generation.recovery_identity_refusal') from cause
 
 
-def _refuse_recovery_evidence(cause=None):
+def _refuse_recovery_evidence(cause=None, *, field=None, expected=_NOT_COMPARED,
+                              found=_NOT_COMPARED):
+    record_recovery_refusal('evidence', field, expected, found)
     raise AppError(409,
                    'The failed batch evidence is malformed; the checkpoint was preserved. '
                    'Start a new run.',
@@ -4513,11 +4623,11 @@ def _strict_json(raw):
                           ValueError('invalid numeric constant')))
 
 
-def _strict_artifact(path):
+def _strict_artifact(path, field):
     try:
         return _strict_json(Path(path).read_bytes())
     except (OSError, UnicodeDecodeError, ValueError, RecursionError):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field=field)
 
 
 def _get_admitted_chunk_records(prepared_text, spec=None):
@@ -4546,7 +4656,7 @@ def get_native_checkpoint_plan(checkpoint):
     try:
         return get_source_cut_plan(identity) if isinstance(identity, dict) else False
     except ValueError as error:
-        _refuse_recovery_identity(error)
+        _refuse_recovery_identity(error, field='checkpoint.fingerprint')
 
 
 def get_spec_auto_quote_policy(spec):
@@ -4555,13 +4665,18 @@ def get_spec_auto_quote_policy(spec):
 
 def _get_verified_checkpoint_cut(checkpoint, admitted_records, spec, *, legacy=False):
     chunks_done = checkpoint.get('chunks_done')
-    if (get_segment_chunk_digests(admitted_records) != spec['chunk_digests']
-            or not is_valid_three_pass_segment_cursor(
-                checkpoint.get('stage'), chunks_done, len(admitted_records))
-            or not _completed_prefix_matches(
-                checkpoint.get('segmented'), [record['text'] for record in admitted_records],
-                chunks_done, auto_quote_roles=get_spec_auto_quote_policy(spec))):
-        _refuse_recovery_evidence()
+    chunk_digests = get_segment_chunk_digests(admitted_records)
+    if chunk_digests != spec['chunk_digests']:
+        _refuse_recovery_evidence(field='chunk_digests', expected=spec['chunk_digests'],
+                                  found=chunk_digests)
+    if not is_valid_three_pass_segment_cursor(
+            checkpoint.get('stage'), chunks_done, len(admitted_records)):
+        _refuse_recovery_evidence(field='checkpoint.chunks_done', expected=len(admitted_records),
+                                  found=chunks_done)
+    if not _completed_prefix_matches(
+            checkpoint.get('segmented'), [record['text'] for record in admitted_records],
+            chunks_done, auto_quote_roles=get_spec_auto_quote_policy(spec)):
+        _refuse_recovery_evidence(field='checkpoint.segmented')
     params = spec['params']
     # Older workers could save the failed unit's quote controls without a
     # receipt. Preserve that unit's own gate while checking the accepted prefix.
@@ -4583,15 +4698,16 @@ def _refuse_source_cut():
 
 def _ensure_checkpoint_admission_shape(checkpoint):
     if not isinstance(checkpoint, dict):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='checkpoint')
     stage = checkpoint.get('stage')
     if not isinstance(stage, str) and stage is not None:
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='checkpoint.stage')
     failed = checkpoint.get('failed')
     if failed is not None or stage in _FAILED_STAGE_PASSES:
         expected_pass = _FAILED_STAGE_PASSES.get(stage)
         if expected_pass is None or not isinstance(failed, dict) or failed.get('pass') != expected_pass:
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='checkpoint.failed.pass', expected=expected_pass,
+                                      found=failed.get('pass') if isinstance(failed, dict) else failed)
         _ensure_failed_unit_shape(checkpoint)
 
 
@@ -4621,7 +4737,7 @@ def get_recovery_state():
     try:
         return _read_selection_state(DATA_DIR, required=True)
     except (OSError, ValueError, RecursionError, UnicodeError):
-        _refuse_recovery_proof()
+        _refuse_recovery_proof(field='state')
 
 
 def _worker_reopens(checkpoint, fingerprint, chunk_count):
@@ -4649,7 +4765,7 @@ def _worker_reopens(checkpoint, fingerprint, chunk_count):
 def ensure_recovered_checkpoint_shape(checkpoint, fingerprint, chunk_count):
     """A 200 is possible only when the worker reopens the exact candidate."""
     if not _worker_reopens(checkpoint, fingerprint, chunk_count):
-        _refuse_recovery_shape()
+        _refuse_recovery_shape(field='checkpoint')
 
 
 def resolve_authoritative_run_spec(prepared_text, input_file, options, captured, run_id, *,
@@ -4812,10 +4928,11 @@ def _load_recovery_receipt(state):
     try:
         receipt = run_spec_receipt.load_receipt(DATA_DIR)
     except (OSError, ValueError) as error:
-        _refuse_recovery_identity(error)
+        _refuse_recovery_identity(error, field='receipt')
     if run_spec_receipt.STATE_DIGEST in state and (
             receipt is None or state[run_spec_receipt.STATE_DIGEST] != receipt['sha256']):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='receipt', expected=state[run_spec_receipt.STATE_DIGEST],
+                                  found=receipt['sha256'] if receipt is not None else None)
     return receipt
 
 
@@ -4858,7 +4975,7 @@ def _get_interrupted_legacy_cut(checkpoint, state):
             or state.get('script_generation_input_file') != state.get('input_file_path')
             or '_source_scope' in state):
         return None
-    _strict_artifact(three_pass_checkpoint_path(SCRIPT_PATH))
+    _strict_artifact(three_pass_checkpoint_path(SCRIPT_PATH), 'checkpoint')
     _ensure_checkpoint_admission_shape(checkpoint)
     _ensure_current_recovery_selection(state)
     prepared, verified = _get_verified_recovery_source(
@@ -4870,14 +4987,14 @@ def _get_interrupted_legacy_cut(checkpoint, state):
     try:
         validate_three_pass_checkpoint(checkpoint, verified['chunk_count'])
     except ValueError:
-        _refuse_recovery_evidence()
+        _refuse_recovery_evidence(field='checkpoint')
     spec = verified['spec']
     records = _get_admitted_chunk_records(prepared, spec)
     try:
         return get_interrupted_checkpoint_cut(records, checkpoint, dict(
             spec['params'], auto_quote_roles=get_spec_auto_quote_policy(spec)))
     except ValueError:
-        _refuse_recovery_evidence()
+        _refuse_recovery_evidence(field='checkpoint.segmented')
 
 
 def _can_upgrade_failed_legacy(checkpoint, manifest, state):
@@ -4895,62 +5012,76 @@ def _get_recovery_provenance(checkpoint, manifest, state, receipt):
     run_id = _get_recovery_attempt_id(state, receipt)
     manifest_id = manifest.get('run_id') if manifest is not None else None
     if receipt is None:
-        if (manifest is not None and 'run_spec_sha256' in manifest
-                or checkpoint is not None and not is_checkpoint_bound_to_spec(checkpoint, None)
-                or isinstance(run_id, str) and isinstance(manifest_id, str) and run_id != manifest_id):
-            _refuse_recovery_identity()
+        if manifest is not None and 'run_spec_sha256' in manifest:
+            _refuse_recovery_identity(field='manifest.run_spec_sha256', expected=None,
+                                      found=manifest['run_spec_sha256'])
+        if checkpoint is not None and not is_checkpoint_bound_to_spec(checkpoint, None):
+            _refuse_recovery_identity(field='checkpoint.run_spec_sha256')
+        if isinstance(run_id, str) and isinstance(manifest_id, str) and run_id != manifest_id:
+            _refuse_recovery_identity(field='manifest.run_id', expected=run_id, found=manifest_id)
         return 'legacy'
     if (run_spec_receipt.STATE_DIGEST in state
             and state[run_spec_receipt.STATE_DIGEST] != receipt['sha256']):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='receipt', expected=state[run_spec_receipt.STATE_DIGEST],
+                                  found=receipt['sha256'])
 
     path = three_pass_manifest_path(SCRIPT_PATH)
     if manifest is None and os.path.lexists(path):
-        _refuse_recovery_identity()
-    if manifest is not None and (_strict_artifact(path) != manifest or _has_nonfinite(manifest)):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='manifest')
+    if manifest is not None and (_strict_artifact(path, 'manifest') != manifest or _has_nonfinite(manifest)):
+        _refuse_recovery_identity(field='manifest')
     if (not isinstance(run_id, str) or not re.fullmatch(r'[0-9a-f]{32}', run_id)
             or run_id != receipt.get('run_id')):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='run_id', expected=receipt.get('run_id'), found=run_id)
 
     pin = receipt.get('prior_manifest_sha256')
     if pin is not None and not _digest_is_sha256(pin):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='receipt.prior_manifest_sha256')
     checkpoint_path = three_pass_checkpoint_path(SCRIPT_PATH)
     if checkpoint is None:
         if (manifest is not None or pin is not None or receipt.get('manifest_at_start') is not None
                 or os.path.lexists(checkpoint_path)
                 or get_generation_checkpoint_artifacts(checkpoint_path)[1:]):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='checkpoint')
         return 'pending'
-    _strict_artifact(checkpoint_path)
+    _strict_artifact(checkpoint_path, 'checkpoint')
     _ensure_checkpoint_admission_shape(checkpoint)
     try:
         expected_fingerprint = get_receipt_checkpoint_fingerprint(receipt)
         bound = is_checkpoint_bound_to_spec(checkpoint, receipt, manifest)
     except (KeyError, TypeError, AttributeError, ValueError) as error:
-        _refuse_recovery_identity(error)
-    if not bound or get_run_fingerprint_identity(
+        _refuse_recovery_identity(error, field='receipt.fingerprint')
+    if not bound:
+        _refuse_recovery_identity(field='checkpoint.run_spec_sha256')
+    if get_run_fingerprint_identity(
             checkpoint.get('fingerprint')) != get_run_fingerprint_identity(expected_fingerprint):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(
+            field='fingerprint', expected=get_run_fingerprint_identity(expected_fingerprint),
+            found=get_run_fingerprint_identity(checkpoint.get('fingerprint')))
     if checkpoint.get('stage') not in _FAILED_STAGE_PASSES:
         try:
             validate_three_pass_checkpoint(checkpoint, receipt['chunk_count'])
         except (ValueError, TypeError) as error:
-            _refuse_recovery_identity(error)
+            _refuse_recovery_identity(error, field='checkpoint')
     if manifest is None or (manifest.get('status') == 'incomplete' and 'progress' not in manifest):
         expected_start = 'marker' if manifest is not None else None
-        if (pin is not None
-                or ('manifest_at_start' in receipt and receipt['manifest_at_start'] != expected_start)
-                or (manifest is not None and not _is_admission_manifest(manifest, receipt))):
-            _refuse_recovery_identity()
+        if pin is not None:
+            _refuse_recovery_identity(field='receipt.prior_manifest_sha256', expected=None, found=pin)
+        if 'manifest_at_start' in receipt and receipt['manifest_at_start'] != expected_start:
+            _refuse_recovery_identity(field='receipt.manifest_at_start',
+                                      expected=receipt['manifest_at_start'], found=expected_start)
+        if manifest is not None and not _is_admission_manifest(manifest, receipt):
+            _refuse_recovery_identity(field='manifest')
         return 'pending'
     if manifest_id == run_id and manifest.get('run_spec_sha256') == receipt['sha256']:
         return 'current'
     if (pin is not None and isinstance(manifest_id, str) and re.fullmatch(r'[0-9a-f]{32}', manifest_id)
             and pin == three_pass_run_spec.spec_digest(manifest)):
         return 'predecessor'
-    _refuse_recovery_identity()
+    if manifest_id != run_id:
+        _refuse_recovery_identity(field='manifest.run_id', expected=run_id, found=manifest_id)
+    _refuse_recovery_identity(field='manifest.run_spec_sha256', expected=receipt['sha256'],
+                              found=manifest.get('run_spec_sha256'))
 
 
 _FAILED_STAGE_PASSES = {
@@ -4964,9 +5095,10 @@ def _ensure_current_recovery_selection(state):
     try:
         selection = capture_generation_selection(DATA_DIR, state['input_file_path'])
     except (OSError, ValueError) as error:
-        _refuse_recovery_identity(error)
+        _refuse_recovery_identity(error, field='selection')
     if selection != state.get('script_generation_selection'):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='selection', expected=state.get('script_generation_selection'),
+                                  found=selection)
 
 
 def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, native_checkpoint=None):
@@ -4977,10 +5109,10 @@ def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, nativ
     book_token = selection.get('book_token') if isinstance(selection, dict) else None
     if (not isinstance(source_path, str) or not _digest_is_sha256(source_sha256)
             or not isinstance(book_token, str) or not book_token):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='selection')
     options = state.get('script_generation_options')
     if not isinstance(options, dict):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='options')
     try:
         prepared_text, _ = get_prepared_source(
             source_path, options.get('strip_front_matter'), owning_root=DATA_DIR,
@@ -4994,42 +5126,49 @@ def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, nativ
             legacy_runtime=(legacy_runtime if legacy
                             else receipt['spec'].get('legacy_runtime', False)))
     except (OSError, ValueError, TypeError):
-        _refuse_recovery_identity()
-    if not legacy and not run_spec_receipt.verify_receipt(
+        _refuse_recovery_identity(field='prepared_source')
+    if not legacy:
+        mismatch = run_spec_receipt.get_receipt_mismatch(
             receipt, book_token=book_token, source_path=source_path,
             source_sha256=source_sha256,
             prepared_sha256=hashlib.sha256(prepared_text.encode('utf-8')).hexdigest(),
             options=options, fingerprint=recomputed['fingerprint'],
-            chunk_count=recomputed['chunk_count'], spec=recomputed['spec']):
-        _refuse_recovery_identity()
+            chunk_count=recomputed['chunk_count'], spec=recomputed['spec'])
+        if mismatch is not None:
+            _refuse_recovery_identity(field='receipt.' + mismatch['field'].removeprefix('receipt.'),
+                                      expected=mismatch['expected'], found=mismatch['found'])
     return prepared_text, recomputed
 
 
 def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_only=False):
     """Validate failure evidence and distinguish a pending manifest from manual recovery."""
     if _has_nonfinite(checkpoint) or _has_nonfinite(manifest) or _has_nonfinite(state):
-        _refuse_recovery_identity()
-    _strict_artifact(three_pass_checkpoint_path(SCRIPT_PATH))
+        _refuse_recovery_identity(field=('checkpoint' if _has_nonfinite(checkpoint)
+                                         else 'manifest' if _has_nonfinite(manifest) else 'state'))
+    _strict_artifact(three_pass_checkpoint_path(SCRIPT_PATH), 'checkpoint')
     receipt = _load_recovery_receipt(state)
     provenance = _get_recovery_provenance(checkpoint, manifest, state, receipt)
     if receipt is None and (manifest is None
-                            or _strict_artifact(three_pass_manifest_path(SCRIPT_PATH)) != manifest):
-        _refuse_recovery_identity()
+                            or _strict_artifact(three_pass_manifest_path(SCRIPT_PATH), 'manifest') != manifest):
+        _refuse_recovery_identity(field='manifest')
     manifest = manifest or {}
     failed = checkpoint.get("failed")
     if not isinstance(failed, dict):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='checkpoint.failed')
     expected_pass = _FAILED_STAGE_PASSES.get(checkpoint.get("stage"))
     if expected_pass is None or failed.get("pass") != expected_pass:
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='checkpoint.failed.pass', expected=expected_pass,
+                                  found=failed.get('pass'))
     if manifest.get("failed_pass") not in (None, expected_pass):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='manifest.failed_pass', expected=expected_pass,
+                                  found=manifest.get('failed_pass'))
     if manifest.get("failed_chunk") not in (None, failed.get("chunk")):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='manifest.failed_chunk', expected=failed.get('chunk'),
+                                  found=manifest.get('failed_chunk'))
     legacy = receipt is None
     if legacy and not (_is_legacy_recovery_shape(checkpoint, manifest, state)
                        or isinstance(checkpoint.get('fingerprint'), dict)):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='checkpoint.fingerprint')
     prepared_text, recomputed = _get_verified_recovery_source(
         state, receipt, legacy_runtime=isinstance(checkpoint.get('fingerprint'), dict),
         native_checkpoint=checkpoint if legacy else None)
@@ -5040,11 +5179,11 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
     retry_only = provenance in ('pending', 'predecessor')
     if retry_only:
         if not allow_retry_only or legacy or not isinstance(checkpoint_fingerprint, dict):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='manifest')
         try:
             validate_three_pass_checkpoint(checkpoint, chunk_count)
         except (OSError, ValueError) as error:
-            _refuse_recovery_identity(error)
+            _refuse_recovery_identity(error, field='checkpoint')
         _ensure_current_recovery_selection(state)
     spec = recomputed['spec']
     if isinstance(checkpoint_fingerprint, str) and checkpoint_fingerprint:
@@ -5052,69 +5191,91 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
     if isinstance(checkpoint_fingerprint, dict):
         if _recovery_fingerprint_identity(checkpoint_fingerprint) != _recovery_fingerprint_identity(
                 fingerprint):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='fingerprint',
+                                      expected=_recovery_fingerprint_identity(fingerprint),
+                                      found=_recovery_fingerprint_identity(checkpoint_fingerprint))
     elif checkpoint_fingerprint is not None and not (
             isinstance(checkpoint_fingerprint, str) and checkpoint_fingerprint):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='checkpoint.fingerprint')
     if isinstance(fingerprint, dict):
         if (not _digest_is_sha256(fingerprint.get("source_sha256"))
                 or not _digest_is_sha256(fingerprint.get("settings_sha256"))
                 or not isinstance(fingerprint.get("model_name"), str)
                 or not fingerprint["model_name"]):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='fingerprint')
         model = fingerprint["model_name"]
         nested_binding = fingerprint.get("model_binding")
         if isinstance(nested_binding, dict) and nested_binding.get("primary_model") != model:
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='fingerprint.model_binding.primary_model', expected=model,
+                                      found=nested_binding.get('primary_model'))
         if isinstance(checkpoint_fingerprint, dict):
             saved_binding = checkpoint_fingerprint.get("model_binding")
             if (saved_binding is not None
                     and (not isinstance(saved_binding, dict)
                          or saved_binding.get("primary_model") != model)):
-                _refuse_recovery_identity()
+                _refuse_recovery_identity(
+                    field='checkpoint.fingerprint.model_binding.primary_model', expected=model,
+                    found=(saved_binding.get('primary_model') if isinstance(saved_binding, dict)
+                           else saved_binding))
         binding = checkpoint.get("model_binding")
         if binding is not None and (
                 not isinstance(binding, dict) or binding.get("primary_model") != model
                 or binding.get("failover_model") != spec.get('secondary_model')):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(
+                field='checkpoint.model_binding',
+                expected={'primary_model': model, 'failover_model': spec.get('secondary_model')},
+                found=({'primary_model': binding.get('primary_model'),
+                        'failover_model': binding.get('failover_model')}
+                       if isinstance(binding, dict) else binding))
         telemetry = manifest.get("telemetry")
         if isinstance(telemetry, dict) and telemetry.get("model_name") not in (None, model):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='manifest.telemetry.model_name', expected=model,
+                                      found=telemetry.get('model_name'))
         if manifest.get("primary_model") not in (None, model):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='manifest.primary_model', expected=model,
+                                      found=manifest.get('primary_model'))
         failed_cast = failed.get("cast_sha256")
         if failed_cast is not None and not _digest_is_sha256(failed_cast):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='checkpoint.failed.cast_sha256')
         cast = telemetry.get("cast") if isinstance(telemetry, dict) else None
         if cast is not None and not isinstance(cast, dict):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='manifest.telemetry.cast')
         manifest_cast = cast.get("sha256") if isinstance(cast, dict) else None
         if manifest_cast is not None and not _digest_is_sha256(manifest_cast):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='manifest.telemetry.cast.sha256')
         if expected_pass == "attribute" and not pending_manifest:
             if (failed_cast is None) != (manifest_cast is None) or (
                     failed_cast is not None and failed_cast != manifest_cast):
-                _refuse_recovery_identity()
+                _refuse_recovery_identity(field='checkpoint.failed.cast_sha256', expected=manifest_cast,
+                                          found=failed_cast)
             if failed_cast is None and get_file_sha256(get_run_cast_path()) is not None:
-                _refuse_recovery_identity()
+                _refuse_recovery_identity(field='cast', expected=None,
+                                          found=get_file_sha256(get_run_cast_path()))
     progress = manifest.get("progress")
     if not pending_manifest and (isinstance(checkpoint_fingerprint, dict) or progress is not None):
         if (not isinstance(progress, dict) or progress.get("chunks_total") != chunk_count
                 or progress.get("chunks_attempted") != checkpoint.get("chunks_done")):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(
+                field='manifest.progress',
+                expected={'chunks_total': chunk_count, 'chunks_attempted': checkpoint.get('chunks_done')},
+                found=({'chunks_total': progress.get('chunks_total'),
+                        'chunks_attempted': progress.get('chunks_attempted')}
+                       if isinstance(progress, dict) else progress))
 
     manifest_fingerprint = manifest.get("fingerprint")
     if isinstance(manifest_fingerprint, dict) and _recovery_fingerprint_identity(
             manifest_fingerprint) != _recovery_fingerprint_identity(fingerprint):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='manifest.fingerprint',
+                                  expected=_recovery_fingerprint_identity(fingerprint),
+                                  found=_recovery_fingerprint_identity(manifest_fingerprint))
     recovered = manifest.get("recovered_units")
     if recovered is not None and (not isinstance(recovered, list)
                                   or any(not isinstance(row, dict) or not row
                                          for row in recovered)):
-        _refuse_recovery_identity()
+        _refuse_recovery_identity(field='manifest.recovered_units')
     if "attempts" in failed and (not isinstance(failed["attempts"], list)
                                  or any(not isinstance(row, dict) for row in failed["attempts"])):
-        _refuse_recovery_evidence()
+        _refuse_recovery_evidence(field='checkpoint.failed.attempts')
 
     admitted_records = None
     source_cut = None
@@ -5132,36 +5293,42 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
         if expected_pass == 'segment':
             chunk = failed.get('chunk')
             if type(chunk) is not int or not 1 <= chunk <= chunk_count:
-                _refuse_recovery_evidence()
-            if (chunk != checkpoint.get('chunks_done', 0) + 1
-                    or failed.get('source') != admitted_chunks[chunk - 1]):
-                _refuse_recovery_evidence()
+                _refuse_recovery_evidence(field='checkpoint.failed.chunk')
+            if chunk != checkpoint.get('chunks_done', 0) + 1:
+                _refuse_recovery_evidence(field='checkpoint.failed.chunk',
+                                          expected=checkpoint.get('chunks_done', 0) + 1, found=chunk)
+            if failed.get('source') != admitted_chunks[chunk - 1]:
+                _refuse_recovery_evidence(field='checkpoint.failed.source',
+                                          expected=admitted_chunks[chunk - 1], found=failed.get('source'))
             if not legacy and any(
                     failed.get(key, True) is not spec['params'][key]
                     for key in ('quoted_must_be_spoken', 'unquoted_must_be_narrator')):
-                _refuse_recovery_evidence()
+                controls = ('quoted_must_be_spoken', 'unquoted_must_be_narrator')
+                _refuse_recovery_evidence(field='checkpoint.failed.quote_controls',
+                                          expected={key: spec['params'][key] for key in controls},
+                                          found={key: failed.get(key, True) for key in controls})
         else:
             entries = failed.get('entries')
             indices = failed.get('indices')
             if (not isinstance(segmented, list) or not isinstance(entries, list)
                     or not isinstance(indices, list) or len(indices) != len(entries)):
-                _refuse_recovery_evidence()
+                _refuse_recovery_evidence(field='checkpoint.failed.indices')
             for index, entry in zip(indices, entries):
                 if (type(index) is not int or not 0 <= index < len(segmented)
                         or not isinstance(entry, dict)):
-                    _refuse_recovery_evidence()
+                    _refuse_recovery_evidence(field='checkpoint.failed.indices')
                 retained = segmented[index]
                 if (not isinstance(retained, dict) or retained.get('text') != entry.get('text')
                         or (expected_pass == 'attribute'
                             and retained.get('type') != entry.get('type'))):
-                    _refuse_recovery_evidence()
+                    _refuse_recovery_evidence(field='checkpoint.failed.entries')
             if not isinstance(named, list) or len(named) != len(segmented):
-                _refuse_recovery_evidence()
+                _refuse_recovery_evidence(field='checkpoint.named')
             if expected_pass == 'instruct':
                 if not isinstance(annotated, list) or len(annotated) > len(named):
-                    _refuse_recovery_evidence()
+                    _refuse_recovery_evidence(field='checkpoint.annotated')
                 if any(type(index) is not int or not 0 <= index < len(named) for index in indices):
-                    _refuse_recovery_evidence()
+                    _refuse_recovery_evidence(field='checkpoint.failed.indices')
                 for position, index in enumerate(indices):
                     retained = named[index]
                     frozen_entry = entries[position]
@@ -5169,7 +5336,7 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
                             not isinstance(retained, dict)
                             or retained.get('speaker') != frozen_entry.get('speaker')
                             or retained.get('text') != frozen_entry.get('text')):
-                        _refuse_recovery_evidence()
+                        _refuse_recovery_evidence(field='checkpoint.named')
 
 
         # The admitted cast is part of run identity. A replaced cast file cannot
@@ -5177,11 +5344,12 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
         admitted_cast = spec.get('cast_sha256')
         if (failed.get('cast_sha256') is not None
                 and failed.get('cast_sha256') != admitted_cast):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='checkpoint.failed.cast_sha256', expected=admitted_cast,
+                                      found=failed.get('cast_sha256'))
         cast_path = get_run_cast_path()
         live_cast = _get_regular_file_sha256(cast_path)
         if live_cast != admitted_cast:
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='cast', expected=admitted_cast, found=live_cast)
 
         # Manifest settlement: every representation of committed progress must
         # agree with the checkpoint that is about to be advanced.
@@ -5193,11 +5361,14 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
             }
             for key, actual in expected_counts.items():
                 if key in progress and progress[key] != actual:
-                    _refuse_recovery_identity()
+                    _refuse_recovery_identity(field='manifest.progress.' + key, expected=actual,
+                                              found=progress[key])
             if ('chunks_completed' in progress
                     and (type(progress['chunks_completed']) is not int
                          or progress['chunks_completed'] != checkpoint.get('chunks_done'))):
-                _refuse_recovery_identity()
+                _refuse_recovery_identity(field='manifest.progress.chunks_completed',
+                                          expected=checkpoint.get('chunks_done'),
+                                          found=progress['chunks_completed'])
             chunks = manifest.get('chunks')
             resolutions = checkpoint.get('resolutions') or []
             if isinstance(chunks, list):
@@ -5206,7 +5377,7 @@ def ensure_recovery_identity_pair(checkpoint, manifest, state, *, allow_retry_on
                             row.get('resolution') != value
                             and row.get('resolution') != 'pending')
                         for row, value in zip(chunks, resolutions)):
-                    _refuse_recovery_identity()
+                    _refuse_recovery_identity(field='manifest.chunks')
     return fingerprint, chunk_count, retry_only, admitted_records, source_cut, spec
 
 
@@ -5218,7 +5389,7 @@ def ensure_pass2_evidence_shape(frozen, entries):
             or not isinstance(entries, list) or len(entries) != len(frozen)
             or any(not isinstance(row, dict) or type(row.get("n")) is not int
                    or not isinstance(row.get("speaker"), str) for row in entries)):
-        _refuse_recovery_evidence()
+        _refuse_recovery_evidence(field='entries')
 
 
 def ensure_recovery_selection_unchanged(admission_selection=None):
@@ -5237,7 +5408,7 @@ def ensure_recovery_selection_unchanged(admission_selection=None):
             admission_selection = capture_generation_selection(
                 DATA_DIR, state.get("input_file_path"))
         except (OSError, ValueError):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='selection')
     if saved != admission_selection:
         raise AppError(409, 'The source or book selection changed since this recovery started; the checkpoint was preserved.',
                        key='safety.generation.recovery_selection_changed')
@@ -5258,7 +5429,7 @@ def get_pass2_recovery_source(checkpoint):
     if isinstance(fingerprint, dict) and "source_sha256" in fingerprint:
         expected = fingerprint["source_sha256"]
         if not _digest_is_sha256(expected):
-            _refuse_recovery_proof()
+            _refuse_recovery_proof(field='fingerprint.source_sha256')
         try:
             state = get_recovery_state()
             path, strip_front_matter = get_source_preparation(state)
@@ -5277,9 +5448,9 @@ def get_pass2_recovery_source(checkpoint):
                 **({'expected_source_sha256': raw} if raw is not None else {}))
             actual = hashlib.sha256(prepared.encode('utf-8')).hexdigest()
         except (ValueError, OSError, UnicodeError, RecursionError, TypeError):
-            _refuse_recovery_proof()
+            _refuse_recovery_proof(field='prepared_source')
         if actual != expected:
-            _refuse_recovery_proof()
+            _refuse_recovery_proof(field='prepared_source', expected=expected, found=actual)
         return prepared
     failed = checkpoint["failed"]
     segmented = checkpoint.get("segmented")
@@ -5299,7 +5470,7 @@ def get_pass2_recovery_source(checkpoint):
                         and entry["text"] for entry in entries)):
             texts = [entry["text"] for entry in entries]
     if not texts:
-        _refuse_recovery_proof()
+        _refuse_recovery_proof(field='checkpoint.failed.entries')
     return "\n".join(texts)
 
 
@@ -5318,13 +5489,13 @@ def get_pass2_recovery_destination(checkpoint, frozen, cast=None):
     has_segmented = "segmented" in checkpoint
     segmented = checkpoint.get("segmented")
     if not isinstance(named, list) or (has_segmented and not isinstance(segmented, list)):
-        _refuse_recovery_destination()
+        _refuse_recovery_destination(field='checkpoint.named')
     if "indices" in failed:
         indices = failed["indices"]
         if (not isinstance(indices, list) or len(indices) != len(frozen)
                 or any(type(i) is not int or not 0 <= i < len(named) for i in indices)
                 or len(set(indices)) != len(indices)):
-            _refuse_recovery_destination()
+            _refuse_recovery_destination(field='checkpoint.failed.indices')
         destinations = list(indices)
     else:
         # The only shape supported without saved indices is a genuinely old
@@ -5335,24 +5506,24 @@ def get_pass2_recovery_destination(checkpoint, frozen, cast=None):
         if ((isinstance(fingerprint, dict) and "source_sha256" in fingerprint)
                 or named and (len(named) != len(frozen)
                               or any(row is not None for row in named))):
-            _refuse_recovery_destination()
+            _refuse_recovery_destination(field='checkpoint.failed.indices')
         destinations = list(range(len(frozen)))
     for index, entry in zip(destinations, frozen):
         retained = None
         if has_segmented:
             if not 0 <= index < len(segmented):
-                _refuse_recovery_destination()
+                _refuse_recovery_destination(field='checkpoint.segmented')
             retained = segmented[index]
             if (not isinstance(retained, dict)
                     or retained.get("text") != entry.get("text")
                     or retained.get("type") != entry.get("type")):
-                _refuse_recovery_destination()
+                _refuse_recovery_destination(field='checkpoint.segmented')
         occupied = named[index] if index < len(named) else None
         if occupied is not None:
             allowed = (get_deterministic_named_entry(retained, cast)
                        if has_segmented else None)
             if occupied != allowed:
-                _refuse_recovery_destination()
+                _refuse_recovery_destination(field='checkpoint.named')
     return destinations
 
 
@@ -5367,7 +5538,7 @@ def get_pass2_recovery_evidence(checkpoint):
     failed = checkpoint["failed"]
     raw_roster = failed.get("roster") or []
     if not isinstance(raw_roster, list) or any(not isinstance(name, str) for name in raw_roster):
-        _refuse_recovery_evidence()
+        _refuse_recovery_evidence(field='checkpoint.failed.roster')
     roster = [name for name in raw_roster if name]
     cast = None
     expected = failed.get("cast_sha256")
@@ -5398,19 +5569,24 @@ def _recovery_boundary_guard(snapshot):
         receipt = _load_recovery_receipt(state)
         if snapshot.get('receipt_sha256') is None:
             if receipt is not None:
-                _refuse_recovery_identity()
+                _refuse_recovery_identity(field='receipt', expected=None, found=receipt.get('sha256'))
         elif receipt is None or receipt.get('sha256') != snapshot['receipt_sha256']:
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='receipt', expected=snapshot['receipt_sha256'],
+                                      found=receipt.get('sha256') if receipt is not None else None)
         if state.get('book_generation') != snapshot.get('book_generation'):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='book_generation', expected=snapshot.get('book_generation'),
+                                      found=state.get('book_generation'))
         if state.get('script_generation_selection') != snapshot.get('selection'):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='selection', expected=snapshot.get('selection'),
+                                      found=state.get('script_generation_selection'))
         source_path = state.get('input_file_path')
         if source_path != snapshot.get('source_path'):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='source_path', expected=snapshot.get('source_path'),
+                                      found=source_path)
         if ('options' in snapshot
                 and state.get('script_generation_options') != snapshot['options']):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='options', expected=snapshot['options'],
+                                      found=state.get('script_generation_options'))
         if 'config_sha256' in snapshot:
             try:
                 config_digest = hashlib.sha256(
@@ -5418,14 +5594,18 @@ def _recovery_boundary_guard(snapshot):
             except OSError:
                 config_digest = None
             if config_digest != snapshot['config_sha256']:
-                _refuse_recovery_identity()
+                _refuse_recovery_identity(field='config', expected=snapshot['config_sha256'],
+                                          found=config_digest)
         if 'source_sha256' in snapshot and _get_regular_file_sha256(source_path) != snapshot['source_sha256']:
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='source_sha256', expected=snapshot['source_sha256'],
+                                      found=_get_regular_file_sha256(source_path))
         if 'cast_sha256' in snapshot and _get_regular_file_sha256(
                 get_run_cast_path()) != snapshot['cast_sha256']:
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='cast', expected=snapshot['cast_sha256'],
+                                      found=_get_regular_file_sha256(get_run_cast_path()))
         if 'task_running' in snapshot and is_task_running('script', process_state) != snapshot['task_running']:
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='task_running', expected=snapshot['task_running'],
+                                      found=is_task_running('script', process_state))
     return guard
 
 
@@ -5613,9 +5793,10 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 live_selection = capture_generation_selection(
                     DATA_DIR, live_state.get("input_file_path"))
             except (OSError, ValueError):
-                _refuse_recovery_identity()
+                _refuse_recovery_identity(field='selection')
             if live_selection != admission_selection:
-                _refuse_recovery_identity()
+                _refuse_recovery_identity(field='selection', expected=admission_selection,
+                                          found=live_selection)
         apply_book_state_locked(DATA_DIR, replacements, removals,
                                 before_replace=_recovery_boundary_guard(admission_snapshot))
     return {"accepted": True, **unit, "chunks_done": checkpoint["chunks_done"],
@@ -5651,7 +5832,7 @@ def _require_failed_unit(chunk):
             admission_selection = capture_generation_selection(
                 DATA_DIR, state.get("input_file_path"))
         except (OSError, ValueError):
-            _refuse_recovery_identity()
+            _refuse_recovery_identity(field='selection')
     receipt = _load_recovery_receipt(state)
     try:
         config_digest = hashlib.sha256(Path(CONFIG_PATH).read_bytes()).hexdigest()
@@ -5691,7 +5872,7 @@ async def generate_script_inject(request: InjectSegmentationRequest):
         for i, e in enumerate(request.entries):
             if (not isinstance(e, dict) or type(e.get("n")) is not int
                     or e.get(field) is not None and not isinstance(e.get(field), str)):
-                _refuse_recovery_evidence()
+                _refuse_recovery_evidence(field='entries')
             value = (e.get(field) or "").strip()
             if needs_field and not value:
                 raise HTTPException(status_code=422,
@@ -5707,7 +5888,7 @@ async def generate_script_inject(request: InjectSegmentationRequest):
         for i, e in enumerate(request.entries):
             if (not isinstance(e, dict) or not isinstance(e.get("type"), str)
                     or not isinstance(e.get("text"), str)):
-                _refuse_recovery_evidence()
+                _refuse_recovery_evidence(field='entries')
             kind = e["type"].strip().upper()
             text = e["text"].strip()
             if kind not in ("NARRATOR", "SPOKEN") or not text:
