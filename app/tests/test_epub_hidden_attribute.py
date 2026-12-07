@@ -3182,6 +3182,15 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     self.assertEqual(dict.fromkeys(
                         ('extraction', 'load_epub', 'read-aloud'), text),
                         self._every_reader(doc, media_type))
+        # Narrated damage before a later private-use attribute is still
+        # narrated damage, so the chapter is refused.
+        for label in ('windows-31j', 'cp932', 'MS932'):
+            doc = page('①QQです。</p><p title="PP">x', declaration=(
+                f'<?xml version="1.0" encoding="{label}"?>')).encode('cp932').replace(
+                    b'QQ', b'\x85\x40').replace(b'PP', b'\xf0\x40')
+            with self.subTest(label=label, narrated_damage_first=True):
+                self.assertRegex(str(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml')), 'is not valid cp932: ')
 
     def test_the_cp932_text_codec_is_cp932_with_private_use_as_damage(self):
         # Every 1- and 2-byte input reads as Python's cp932 does, except that
@@ -3207,6 +3216,13 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         self.assertEqual((2, 4), (caught.exception.start, caught.exception.end))
         self.assertEqual('a﷐b', codecs.getincrementaldecoder(codec)(
             alignment._DECODE_DAMAGE_ERRORS).decode(b'a\xf0\x40b', final=True))
+        # cp932's own error before a private-use unit keeps the caller's
+        # handler: 0x85 0x40 is unassigned, so 0x85 is the first error.
+        with self.assertRaises(UnicodeDecodeError) as caught:
+            b'\x85\x40\xf0\x40'.decode(codec)
+        self.assertEqual((0, 1), (caught.exception.start, caught.exception.end))
+        self.assertEqual('﷐@﷐', codecs.getincrementaldecoder(codec)(
+            alignment._DECODE_DAMAGE_ERRORS).decode(b'\x85\x40\xf0\x40', final=True))
 
     def test_only_cp932_yields_a_private_use_character_among_japanese_codecs(self):
         # The cp932 text codec is the only guard because no other Japanese
@@ -3267,6 +3283,15 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     for reader, refusal in self._every_reader_refusal(
                             doc, media_type).items():
                         self.assertRegex(str(refusal), message, (reader, media_type))
+        # A bounded slice may end inside a UTF-8 character, and is still
+        # decided by the bytes before it.
+        doc = page('Café señor. Olé', declaration=(
+            '<?xml version="1.0" encoding="ISO-8859-1"?>')).encode()
+        cut = doc.index('Olé'.encode()) + 3
+        self.assertEqual(b'l\xc3', doc[cut - 2:cut])
+        self.assertRegex(str(alignment.get_epub_markup_refusal(
+            doc[:cut], 'OEBPS/ch1.xhtml', partial=True)),
+            'declares iso8859-1 but its bytes are UTF-8: ')
         # UTF-8 bytes confined to the head title, an attribute and a comment
         # reach no narrated text, so the chapter reads as before.
         doc = page('Plain text.<!-- é -->', '<meta name="note" content="señor"/>',
@@ -3287,6 +3312,19 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                          'is not valid ascii: ')
         doc = page(latin, declaration='<?xml version="1.0" encoding="utf-8"?>').encode()
         self.assertIsNone(alignment.get_epub_markup_refusal(doc, 'OEBPS/ch1.xhtml'))
+        # Nor is UTF-16, although BOM-less UTF-16-BE bytes can be strict UTF-8:
+        # U+C3A9 is the pair 0xC3 0xA9, and the NULs are UTF-8 too.
+        hangul = '쎩 쎩.'
+        doc = page(hangul).encode('utf-16-be')
+        doc.decode('utf-8')
+        self.assertFalse(doc.isascii())
+        for media_type in ('application/xhtml+xml', 'text/html'):
+            with self.subTest(case='BOM-less UTF-16-BE', media_type=media_type):
+                self.assertIsNone(alignment.get_epub_markup_refusal(
+                    doc, 'OEBPS/ch1.xhtml'))
+                self.assertEqual(dict.fromkeys(
+                    ('extraction', 'load_epub', 'read-aloud'), hangul),
+                    self._every_reader(doc, media_type))
 
     def test_read_aloud_reads_what_the_shared_decode_reads(self):
         # #2707 review 1: Expat reads iso-2022-jp as a single-byte codec and
