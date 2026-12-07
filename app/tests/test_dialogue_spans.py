@@ -6117,6 +6117,11 @@ class QuoteLineBreakRegionTests(unittest.TestCase):
             ('He said"Hello there my\nfriend," and left. "OK," she said.',
              ["Hello there my\nfriend,", "OK,"]),
             ('"I have been thinking\n", he said. "Come?"', ["I have been thinking", "Come?"]),
+            # An OCR-padded opener is not an unclosed opener to refuse.
+            ("She said: “ No.\n“Then “why,” he asked.", ["No.\n“Then “why,"]),
+            ("“Wait\n“ Stop. “Go,” she said.", ["Wait\n“ Stop. “Go,"]),
+            # A second reading that pairs no more marks does not replace the first.
+            ('"Wait\n"Stop\n"Listen to "me," she said.', ["Wait", "Listen to"]),
             # Stray marks, inches and nesting.
             ('He held a " thing up.\r\n"Go home," she said.', ["Go home,"]),
             ('"Wait\n"Stop\n"Listen to me," she said.', ["Wait", "Listen to me,"]),
