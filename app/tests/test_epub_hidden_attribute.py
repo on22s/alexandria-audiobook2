@@ -3368,6 +3368,9 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             # GBK 目录 is C4 BF C2 BC; GB2312 is read as GBK.
             ('GBK', 'gbk', '目录', '<title>目录</title>'),
             ('GBK', 'gbk', '一', ''),
+            # Twelve bytes that are four three-byte UTF-8 characters: eight
+            # continuation bytes, but only four sequences.
+            ('GBK', 'gbk', '岚变爱帷测保', ''),
             ('GB2312', 'gbk', '幕', ''),
             ('EUC-JP', 'euc_jp', '八', ''),
             ('EUC-JP', 'euc_jp', '了', ''),
@@ -3481,6 +3484,14 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         self.assertIsNone(alignment.get_epub_markup_refusal(
             doc[:cut], 'OEBPS/a.svg', partial=True))
         self.assertIsNone(alignment.get_epub_markup_refusal(doc, 'OEBPS/a.svg'))
+        # A slice that is malformed before the cut stays refused: the rest of
+        # the member is unread, and read-aloud names a refused SVG in its
+        # report where it skips a malformed one silently.
+        broken = doc.replace(b'<title>T</title>', b'<g><br></g>')
+        cut = broken.index(b'Plain') + 3
+        self.assertRegex(str(alignment.get_epub_markup_refusal(
+            broken[:cut], 'OEBPS/a.svg', partial=True)),
+            r'declares iso8859-1 but its bytes look like UTF-8')
 
     def test_read_aloud_reads_what_the_shared_decode_reads(self):
         # #2707 review 1: Expat reads iso-2022-jp as a single-byte codec and
