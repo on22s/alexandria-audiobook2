@@ -2312,16 +2312,20 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         body. A faithful claim partially overlaps that body and was blocked 1/3
         while a fourth emission over three copies was missed. The duplicate gate
         now keeps a body only when its own marks read as a quotation; balanced
-        straight and curly bodies and nested quotations still do. The parser is
-        unchanged here; its other callers are tracked in #2507.
+        straight and curly bodies and nested quotations still do. Since #2507
+        the parser drops the straight mark the unpaired `“` owns, so it returns
+        the balanced copy; the gate still refuses the old narration body.
         """
         mixed = ('She said gone away and left, he told them. '
                  'She said \u201cgone away" and left, he told them. '
                  'She said "gone away" and left, he told them.')
-        body = spoken_spans(mixed, "paired_quotes", strip_edges=False)[0]
+        narration = (mixed.index('"') + 1, mixed.index('"gone away"'))
         self.assertEqual(" and left, he told them. She said ",
-                         mixed[body[0]:body[1]])
-        self.assertIsNone(_trusted_quotation_range(mixed, *body))
+                         mixed[narration[0]:narration[1]])
+        self.assertIsNone(_trusted_quotation_range(mixed, *narration))
+        body = spoken_spans(mixed, "paired_quotes", strip_edges=False)[0]
+        self.assertEqual("gone away", mixed[body[0]:body[1]])
+        self.assertEqual(body, _trusted_quotation_range(mixed, *body))
         balanced = 'She said "gone away" and left, he told them.'
         balanced_body = spoken_spans(balanced, "paired_quotes")[0]
         self.assertEqual(balanced_body, _trusted_quotation_range(balanced, *balanced_body))
@@ -2360,8 +2364,14 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         straight_open = ('She said "gone away\u201d and left, he told them. '
                          'She said "gone away" and left, he told them. '
                          'She said "gone away" and left, he told them.')
-        bogus = spoken_spans(straight_open, "paired_quotes")[0]
+        first = straight_open.index('"')
+        bogus = (first + 1, straight_open.index('"', first + 1))
+        self.assertEqual("gone away\u201d and left, he told them. She said ",
+                         straight_open[bogus[0]:bogus[1]])
         self.assertIsNone(_trusted_quotation_range(straight_open, *bogus))
+        body = spoken_spans(straight_open, "paired_quotes")[0]
+        self.assertEqual("gone away", straight_open[body[0]:body[1]])
+        self.assertEqual(body, _trusted_quotation_range(straight_open, *body))
         entries = [_entry(spellings[0], "C0"), _entry(spellings[1], "C1"),
                    _entry(spellings[0], "C2")]
         self.assertEqual(
