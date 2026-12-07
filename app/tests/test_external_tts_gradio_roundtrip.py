@@ -83,13 +83,16 @@ class RealGradioServerTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.environment = patch.dict(os.environ, GRADIO_ANALYTICS_ENABLED="False",
-                                     HF_HUB_OFFLINE="1", GRADIO_SERVER_NAME="127.0.0.1")
-        cls.environment.start()
-        cls.addClassCleanup(cls.environment.stop)
         cls.temporary = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.temporary.cleanup)
         cls.root = Path(cls.temporary.name)
+        # gradio caches every served file under GRADIO_TEMP_DIR; keep it in
+        # this class's directory so a run leaves nothing in the shared temp dir.
+        cls.environment = patch.dict(os.environ, GRADIO_ANALYTICS_ENABLED="False",
+                                     HF_HUB_OFFLINE="1", GRADIO_SERVER_NAME="127.0.0.1",
+                                     GRADIO_TEMP_DIR=str(cls.root / "gradio-cache"))
+        cls.environment.start()
+        cls.addClassCleanup(cls.environment.stop)
         cls.calls = []
         import gradio as gr
 
