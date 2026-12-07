@@ -3676,7 +3676,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     defer_final_publication=False, require_matching_checkpoint=False,
                     run_id=None, run_spec_receipt=None, source_normalizations=None,
                     attribution_attempt_sink=None, on_completed_checkpoint=None,
-                    relocate_source_cuts=None):
+                    relocate_source_cuts=None, on_run_start=None):
     """Full flow. Returns the assembled [{speaker,text,instruct}] list, or raises
     RuntimeError if pass 1 exhausts a chunk. first_person_narrator optionally
     seeds that exact character into the pass-2 roster. When output_path is given, saves a
@@ -3800,6 +3800,11 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         # preflight and must start at the first chunk.
         if state['stage'] == 'segment' and state['chunks_done'] == 0:
             state = None
+    if on_run_start is not None:
+        # The checkpoint and cut plan this run actually uses (#2729). Failures
+        # an earlier attempt left in the checkpoint are retried, below.
+        on_run_start('fresh' if state is None else 'recovered' if (
+            state.get('diagnostic_failures') or state.get('diagnostic_segment_resume')) else 'resumed', plan)
     if instruct_context_chars and not state and not collect_all_failures:
         from llm_provider import FailoverClient
         # A later pass may switch to a more permissive serving profile. Do not
@@ -5538,6 +5543,28 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         finish_book_worker_handoff(data_dir, active_run_id)
     run_id = active_run_id if active_run_id is not None else uuid.uuid4().hex
     defer_publication = active_run_id is not None or args.batch_backup_output
+
+    def record_generation_run_info(resume, plan):
+        from review_startup import record_run_info
+        settings = {
+            'quote_mode': params.segmentation, 'auto_quote_classifier': get_auto_quote_policy(plan),
+            **get_saved_plan_fields(plan), 'quote_parser': get_parser_identity(),
+            'quoted_must_be_spoken': params.quoted_must_be_spoken,
+            'unquoted_must_be_narrator': params.unquoted_must_be_narrator,
+            'pass1': 'model' if planned_calls[1] else 'skipped', 'pass1_planned_calls': planned_calls[1],
+            'pass1_format': getattr(params, 'pass1_format', 'ordinary'),
+            'chunk_size': chunk_size, 'keep_scope': keep_scope, 'pass2_on_exhaustion': args.pass2_on_exhaustion,
+            'attribute_batch_size': attribute_batch_size, 'attribute_context_chars': attribute_context_chars,
+            'attribute_target_chars': attribute_target_chars, 'attribute_prompt_variant': attribute_prompt_variant,
+            'instruct_target_chars': instruct_target_chars, 'instruct_context_chars': instruct_context_chars,
+            'delivery_direction': generation_settings.get('delivery_direction'),
+            'reasoning_effort': args.reasoning_effort, 'attribution_votes': args.attribution_votes,
+            'speaker_traits': speaker_traits, 'cast_list': cast is not None,
+            'first_person_narrator_set': bool(narrator), 'strip_front_matter': args.strip_front_matter,
+            'literal_source_preserving': bool(params.literal_source_preserving)}
+        record_run_info('batch_script' if args.batch_source_snapshot else 'script', resume,
+                        config=config, llm=llm, settings=settings)
+
     try:
         entries = run_three_pass(client, model_name, book, params, chunk_size,
                                  output_path=output_path,
@@ -5554,6 +5581,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                                     if attribution_attempt_sink is not None else {}),
                                  **({'on_completed_checkpoint': on_completed_checkpoint}
                                     if on_completed_checkpoint is not None else {}),
+                                 on_run_start=record_generation_run_info,
                                  **run_options)
     except (RuntimeError, PassExhausted) as exc:
         print(f"Error: {exc}")

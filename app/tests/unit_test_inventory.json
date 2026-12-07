@@ -15791,6 +15791,26 @@
     , "tests.test_run_history_transactions.RunHistoryTransactionTests.test_startup_recovery_includes_records_older_than_the_ui_limit"
     , "tests.test_run_history_transactions.RunHistoryTransactionTests.test_summary_update_cannot_overwrite_a_concurrent_finish"
   ]
+  , "test_run_info_logging": [
+    "tests.test_run_info_logging.AppVersionTests.test_checkout_reports_commit_and_dirty_flag"
+    , "tests.test_run_info_logging.AppVersionTests.test_failing_or_hung_git_gives_unknown_without_sleeping"
+    , "tests.test_run_info_logging.AppVersionTests.test_missing_checkout_or_git_gives_unknown_and_the_run_continues"
+    , "tests.test_run_info_logging.AppVersionTests.test_run_continues_without_git"
+    , "tests.test_run_info_logging.GenerationRunInfoTests.test_fresh_then_resumed_runs_record_the_path_taken"
+    , "tests.test_run_info_logging.GenerationRunInfoTests.test_record_has_required_fields_and_nothing_private"
+    , "tests.test_run_info_logging.GenerationRunInfoTests.test_resumed_job_names_the_classifier_it_replays"
+    , "tests.test_run_info_logging.GenerationRunInfoTests.test_retry_of_recorded_failures_is_recovered"
+    , "tests.test_run_info_logging.QuoteParserLoadTests.test_first_use_records_whether_the_parser_loaded"
+    , "tests.test_run_info_logging.ReviewRunInfoTests.test_each_review_records_the_checkpoint_path_it_took"
+    , "tests.test_run_info_logging.ReviewRunInfoTests.test_retry_after_failed_or_skipped_batches_is_recovered"
+    , "tests.test_run_info_logging.RunInfoBuilderTests.test_diagnostics_writer_sanitizes_run_fields_itself"
+    , "tests.test_run_info_logging.RunInfoBuilderTests.test_header_block_sanitizes_and_prints_plain_values"
+    , "tests.test_run_info_logging.RunInfoBuilderTests.test_hostile_values_are_redacted"
+    , "tests.test_run_info_logging.RunInfoBuilderTests.test_model_names_keep_their_id_and_drop_locations"
+    , "tests.test_run_info_logging.RunInfoBuilderTests.test_provider_kind_and_mode"
+    , "tests.test_run_info_logging.RunInfoBuilderTests.test_settings_cannot_replace_the_core_fields"
+    , "tests.test_run_info_logging.RunInfoBuilderTests.test_unknown_resume_state_is_refused_and_recording_never_raises"
+  ]
   , "test_runtime_ab_tools": [
     "tests.test_runtime_ab_tools.RuntimeAbAnalyzerTests.test_failed_runs_do_not_lower_completed_wall_mean"
     , "tests.test_runtime_ab_tools.RuntimeAbAnalyzerTests.test_legacy_resume_excludes_incomplete_wall_metric"

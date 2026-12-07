@@ -84,6 +84,8 @@ class ReviewStartupTrace:
         for key in ('entries', 'batch', 'context_window', 'dedupe', 'force', 'exit_code', 'manual', 'child_pid', 'status_code'):
             if key in options and type(options[key]) in (int, bool):
                 record[key] = options[key]
+        if isinstance(options.get('run'), dict):
+            record['run'] = get_safe_run_fields(options['run'])
         line = json.dumps(record, ensure_ascii=True) + '\n'
         if options.get('failure') and not options.get('mirror'):
             emit_diagnostic_log('AlexandriaDiagnostics', options.get('level', logging.ERROR), '%s', line.rstrip())
@@ -225,3 +227,161 @@ def _persist_failure(stage, error=None, *, task, resource=None, level=logging.ER
             stage, error=error, failure=True, task=task, resource=resource, level=level,
             raise_persistence_error=True, mirror=True, **options)
     return persisted
+
+
+RUN_INFO_SCHEMA = 1
+# How a run met its checkpoint: none, one it continues, one whose earlier
+# attempt left failures it now retries, or a completed result it reuses.
+RUN_RESUME_STATES = ('fresh', 'resumed', 'recovered', 'reused')
+_RUN_INFO_KEY = re.compile(r'[a-z][a-z0-9_]{0,47}')
+# Setting values are short identifiers. A slash, space, '@' or '://' could
+# carry a path, a name from the book, an endpoint or a credential.
+_RUN_INFO_TEXT = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:;=+-]{0,127}')
+_MODEL_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:+-]{0,127}(/[A-Za-z0-9][A-Za-z0-9_.:+-]{0,127})?')
+_GIT_COMMIT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
+GIT_TIMEOUT_SECONDS = 10
+
+
+def get_app_version(root=None):
+    """Return the app checkout's commit and dirty flag, or 'unknown'.
+
+    Never raises: a missing checkout or git binary must not stop a run.
+    """
+    import subprocess
+    root = Path(root) if root is not None else Path(__file__).resolve().parent.parent
+    unknown = {'app_commit': 'unknown', 'app_dirty': None}
+    # Without its own .git, git -C would report an enclosing repository.
+    if not (root / '.git').exists():
+        return unknown
+    env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+
+    def run(*command):
+        process = subprocess.Popen(('git', '--no-optional-locks', '-C', str(root)) + command,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
+        # A timer, not communicate(timeout=): on POSIX that polls with
+        # time.sleep, which the review worker's watchdog accounting counts.
+        timer = threading.Timer(GIT_TIMEOUT_SECONDS, process.kill)
+        timer.start()
+        try:
+            output, _ = process.communicate()
+        finally:
+            timer.cancel()
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, command)
+        return output
+
+    try:
+        commit = run('rev-parse', 'HEAD').strip()
+        dirty = bool(run('status', '--porcelain', '--untracked-files=no').strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return unknown
+    if not _GIT_COMMIT.fullmatch(commit):
+        return unknown
+    return {'app_commit': commit, 'app_dirty': dirty}
+
+
+def get_safe_model_name(name):
+    """Return a model id without directories, endpoints or credentials."""
+    if not isinstance(name, str) or not name.strip():
+        return None
+    name = name.strip()
+    if '://' in name or '@' in name:
+        return 'redacted'
+    # A llama.cpp model can be named by its file path; keep the file name.
+    if '\\' in name or name.startswith(('/', '~', '.')) or re.match(r'[A-Za-z]:', name) or name.count('/') > 1:
+        name = re.split(r'[\\/]', name)[-1]
+    return name if _MODEL_NAME.fullmatch(name) and _is_credential_free(name) else 'redacted'
+
+
+def _is_credential_free(text):
+    from diagnostics import get_redacted_credentials
+    return get_redacted_credentials(text) == text
+
+
+def get_safe_run_fields(fields):
+    """Keep identifier-shaped keys with scalar values; replace any other text.
+
+    The run record is posted publicly, so free text never reaches it.
+    """
+    safe = {}
+    for key, value in (fields or {}).items():
+        if not isinstance(key, str) or not _RUN_INFO_KEY.fullmatch(key):
+            continue
+        if value is None or type(value) in (bool, int, float):
+            safe[key] = value
+        elif isinstance(value, str) and _RUN_INFO_TEXT.fullmatch(value) and _is_credential_free(value):
+            safe[key] = value
+        elif key == 'model' and isinstance(value, str) and value == get_safe_model_name(value):
+            safe[key] = value
+        else:
+            safe[key] = 'redacted'
+    return safe
+
+
+def get_run_info(task, resume, *, config, llm, settings=None):
+    """The one run-info record for generation and review runs (#2729).
+
+    `resume` is the checkpoint decision the run took; `settings` holds the
+    run's own output-changing values. Paths, endpoints, keys and book text
+    are never read into the record.
+    """
+    from lmstudio_settings import is_remote_llm
+    from llm_provider import is_official_openai_endpoint
+    if resume not in RUN_RESUME_STATES:
+        raise ValueError('Invalid run resume state')
+    llm = llm or {}
+    base_url = llm.get('base_url')
+    if llm.get('transport') == 'manual':
+        kind = 'manual'
+    else:
+        kind = 'openai' if is_official_openai_endpoint(base_url) else 'openai_compatible'
+    info = {'schema': RUN_INFO_SCHEMA, 'task': task, 'resume': resume, **get_app_version(),
+            'provider_mode': 'remote' if is_remote_llm((config or {}).get('llm_mode', 'local'), base_url)
+            else 'local',
+            'provider_kind': kind, 'model': get_safe_model_name(llm.get('model_name'))}
+    info.update({key: value for key, value in (settings or {}).items() if key not in info})
+    return get_safe_run_fields(info)
+
+
+def format_run_info(info, title='Run info'):
+    """The task-log header block: key=value fields, a few to a line."""
+    lines, line = ['# ' + title], ''
+    for key, value in get_safe_run_fields(info).items():
+        field = f'{key}={value if isinstance(value, str) else json.dumps(value)}'
+        if line and len(line) + len(field) >= 96:
+            lines.append('#   ' + line)
+            line = ''
+        line = f'{line} {field}' if line else field
+    if line:
+        lines.append('#   ' + line)
+    return '\n'.join(lines)
+
+
+def record_run_info(task, resume, *, config, llm, settings=None, report=print):
+    """Record one run's version and settings at its start; return the record.
+
+    Writes one diagnostics line (stage run_info) and the task-log header
+    block. Best-effort: a failure is reported and never stops the run.
+    """
+    try:
+        info = get_run_info(task, resume, config=config, llm=llm, settings=settings)
+    except Exception as error:
+        report_diagnostic_sink_failure(error)
+        return None
+    record_run_event('run_info', info, report=report, title='Run info')
+    return info
+
+
+def record_run_event(stage, fields, *, report=print, title=None):
+    """Write sanitized run fields to the diagnostics log and, via `report`, the task log."""
+    try:
+        current = CURRENT.get()
+        ReviewStartupTrace(get_failure_log_path(), current.correlation if current else None).event(
+            stage, run=fields)
+    except Exception as error:
+        report_diagnostic_sink_failure(error)
+    if report is not None:
+        try:
+            report(format_run_info(fields, title or stage))
+        except Exception as error:
+            report_diagnostic_sink_failure(error)

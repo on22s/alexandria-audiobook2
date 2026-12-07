@@ -73,7 +73,8 @@ from speaker_identity import (get_case_folded,
                               get_validated_alias_graph, get_safe_alias_proposals)
 
 
-from review_startup import event as startup_event, bind_current as bind_startup_trace, record_failure
+from review_startup import (event as startup_event, bind_current as bind_startup_trace, record_failure,
+                            record_run_info)
 from dialogue_spans import get_source_span_fragments, SourceSpanError
 
 # ── GPU VRAM watchdog ────────────────────────────────────────────────────────
@@ -1224,6 +1225,8 @@ def load_checkpoint(output_path, total_batches, batch_size, context_window, entr
         data["total_stats"]["batches_failed"] = max(
             0, data["total_stats"].get("batches_failed", 0) - len(failed_batches))
         data["failed_batches"] = []
+        # Not persisted: tells this run's record it retries failures (#2729).
+        data["rewound_failed_batches"] = len(failed_batches)
         plural = "es" if len(failed_batches) != 1 else ""
         print(f"Found {len(failed_batches)} previously-failed batch{plural} - "
               f"rewinding checkpoint to retry starting at batch {retry_from}.")
@@ -4214,6 +4217,17 @@ def main():
     legacy_fingerprints = (() if legacy_fingerprint in (None, receipt_fingerprint)
                            else (legacy_fingerprint,))
     direction = getattr(args, 'review_pass', 'forward')
+
+    def record_review_run_info(resume):
+        # The checkpoint decision this run took, after it took it (#2729).
+        record_run_info('review' if active_review else 'batch_review', resume, config=config,
+                        llm=llm_config, settings={
+                            'review_pass': direction, 'context_mode': context_mode,
+                            'context_size': context_value, 'batch_size': batch_size,
+                            'target_chars': target_chars, 'labels_only': labels_only,
+                            'literal_source_preserving': literal_policy is not None,
+                            'dedupe_speakers': args.dedupe_speakers, 'force_review': args.force_review})
+
     in_place = is_review_same_file(script_path, output_path)
     input_stat = os.stat(script_path)
     expected_source_identity = (original_script_bytes, input_stat.st_dev, input_stat.st_ino)
@@ -4266,6 +4280,7 @@ def main():
         output_entry_count=output_entry_count)
     if matched and not args.force_review:
         ensure_review_not_cancelled()
+        record_review_run_info('reused')
         ensure_reused_review_output_key_order(
             script_path, output_path, entries, original_script_bytes, current_output_sha,
             source_identity=review_source_identity, data_dir=data_dir,
@@ -4335,6 +4350,9 @@ def main():
             except Exception as close_error:
                 print(f"WARNING: client close failed: {type(close_error).__name__}")
         raise
+    # Failed batches the checkpoint recorded were rewound for this run to retry.
+    record_review_run_info('fresh' if not checkpoint else 'recovered'
+                           if failed_batches or checkpoint.get('rewound_failed_batches') else 'resumed')
     if direction == 'backward' and consumed_forward_sha256 is None and checkpoint is not None \
             and are_review_checkpoint_coordinates_valid(checkpoint, validate_lengths=False):
         forward_fact = read_durable_review_fact(output_path, 'forward')
