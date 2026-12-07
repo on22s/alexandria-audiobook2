@@ -221,10 +221,11 @@ def aliases_for(name, aliases):
     folded = {}
     for k, v in aliases.items():
         key = get_case_folded(str(k))
-        # A respelling edge folds onto itself (`KILIÇ` -> `Kılıç` since #2706).
-        # It must not overwrite the edge that leaves the name, whichever comes
-        # first in the file, or `Kılıç` -> `Hero` is lost (#2717).
-        if key in folded and get_case_folded(str(v)) == key:
+        # An edge that folds onto itself (`KILIÇ` -> `Kılıç` since #2706)
+        # names one spelling twice. Skip it, so it never overwrites the edge
+        # that leaves the name, or `Kılıç` -> `Hero` is lost (#2717). The
+        # name and its target are found without it.
+        if get_case_folded(str(v)) == key:
             continue
         folded[key] = str(v)
     folded_name = get_case_folded(str(name))
