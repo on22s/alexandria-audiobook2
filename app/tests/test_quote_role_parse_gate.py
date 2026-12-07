@@ -1608,5 +1608,386 @@ class ParseGatePolicyTests(unittest.TestCase):
                 )
 
 
+    def _make_pre_2733_legacy_receipt(self, receipt, source, *, parser):
+        """Re-issue an admitted receipt as a native legacy_runtime receipt, as main wrote it before #2733."""
+        import run_spec_receipt
+        import three_pass_run_spec
+        from routers import script
+
+        prepared = source.read_text(encoding="utf-8")
+        captured = {"book_token": receipt["book_token"], "source_sha256": receipt["source_sha256"]}
+        with patch.object(worker, "get_parser_identity", return_value=parser):
+            legacy = script.resolve_authoritative_run_spec(
+                prepared, str(source), receipt["options"], captured, receipt["run_id"],
+                legacy_runtime=True, native_plan=worker.AUTO_QUOTE_CUT_PLAN)
+        self.assertTrue(legacy["spec"]["legacy_runtime"])
+        self.assertEqual(worker.AUTO_QUOTE_CUT_PLAN, legacy["spec"]["relocate_source_cuts"])
+        spec = legacy["spec"]
+        fingerprint = legacy["fingerprint"]
+        if "auto_quote_parser" not in spec:
+            # The fixed code no longer writes the field for this mode; before
+            # #2733 the spec and the native fingerprint both held it.
+            spec = dict(spec, auto_quote_parser=parser)
+            fingerprint = dict(fingerprint, auto_quote_parser=parser)
+        body = {key: value for key, value in receipt.items() if key != "sha256"}
+        body.update(spec=spec, fingerprint=fingerprint,
+                    settings=dict(receipt["settings"], digest=three_pass_run_spec.spec_digest(spec)))
+        return run_spec_receipt._sign_receipt(body)
+
+    @staticmethod
+    def _verifies_legacy_receipt(receipt, source, *, parser):
+        import hashlib
+        import run_spec_receipt
+        from routers import script
+
+        prepared = source.read_text(encoding="utf-8")
+        captured = {"book_token": receipt["book_token"], "source_sha256": receipt["source_sha256"]}
+        with patch.object(worker, "get_parser_identity", return_value=parser):
+            recomputed = script.resolve_authoritative_run_spec(
+                prepared, str(source), receipt["options"], captured, receipt["run_id"],
+                legacy_runtime=True, saved_receipt=receipt)
+        return run_spec_receipt.verify_receipt(
+            receipt, book_token=receipt["book_token"], source_path=str(source),
+            source_sha256=receipt["source_sha256"],
+            prepared_sha256=hashlib.sha256(prepared.encode("utf-8")).hexdigest(),
+            options=receipt["options"], fingerprint=recomputed["fingerprint"],
+            chunk_count=recomputed["chunk_count"], spec=recomputed["spec"])
+
+    def test_pre_2733_legacy_runtime_quotes_receipt_verifies_and_resumes(self):
+        # Review 1 L1: a native receipt upgraded to legacy_runtime also holds
+        # the inert parser field in its fingerprint, which the worker compares.
+        import generation_checkpoint_deltas as ckpt_deltas
+        import run_spec_receipt
+        from routers import script
+        from utils import atomic_json_write
+
+        old_parser = "spacy==3.7.0;en_core_web_sm==3.7.1"
+        new_parser = "spacy==3.9.0;en_core_web_sm==3.9.0"
+        root, source, scheduled, claims = self._route_fixture(
+            self._quotes_two_chunk_source(), segmentation="quotes", chunk_size=500)
+        with patch.object(worker, "get_parser_identity", return_value=old_parser):
+            script.start_script_generation(script.BackgroundTasks(), str(source), None)
+        cmd1 = list(scheduled[-1][4])
+        receipt_path = Path(cmd1[cmd1.index("--run-spec-receipt") + 1])
+        legacy = self._make_pre_2733_legacy_receipt(
+            json.loads(receipt_path.read_text(encoding="utf-8")), source, parser=old_parser)
+        self.assertEqual(old_parser, legacy["spec"]["auto_quote_parser"])
+        self.assertEqual(old_parser, legacy["fingerprint"]["auto_quote_parser"])
+        self.assertTrue(self._verifies_legacy_receipt(legacy, source, parser=old_parser))
+        self.assertTrue(self._verifies_legacy_receipt(legacy, source, parser=new_parser))
+        # The carried field is the saved one: a different saved value is not
+        # replaced by the current parser, and a tampered value still fails.
+        for key in ("spec", "fingerprint"):
+            with self.subTest(tampered=key):
+                body = {k: v for k, v in legacy.items() if k != "sha256"}
+                body[key] = dict(legacy[key], auto_quote_parser=7)
+                self.assertFalse(self._verifies_legacy_receipt(
+                    run_spec_receipt._sign_receipt(body), source, parser=old_parser))
+
+        receipt_path.write_bytes(run_spec_receipt.receipt_bytes(legacy))
+        state = json.loads((root / "state.json").read_text(encoding="utf-8"))
+        state[run_spec_receipt.STATE_DIGEST] = legacy["sha256"]
+        atomic_json_write(state, root / "state.json")
+        cmd1[cmd1.index("--run-spec-digest") + 1] = legacy["sha256"]
+        calls = []
+        with patch.object(worker, "get_parser_identity", return_value=old_parser):
+            code, out = self._run_admitted_worker(cmd1, claims, self._stub_attribution_client(calls),
+                                                  stop_after_chunk=1)
+        self.assertEqual("stopped", code, out)
+
+        with patch.object(worker, "get_parser_identity", return_value=new_parser), \
+                patch.object(quote_role_parser, "get_report_verb_disagreement",
+                             side_effect=AssertionError("Quotes mode must not call parser")):
+            script.start_script_generation(script.BackgroundTasks(), str(source), None)
+            cmd2 = scheduled[-1][4]
+            code, out = self._run_admitted_worker(cmd2, claims, self._stub_attribution_client(calls))
+        self.assertEqual(0, code, out)
+        self.assertIn("Resuming saved progress", out)
+        final_ckpt, _ = ckpt_deltas.get_generation_checkpoint_snapshot(
+            worker.three_pass_checkpoint_path(str(root / "annotated_script.json")))
+        self.assertEqual("done", final_ckpt["stage"])
+
+    def test_legacy_runtime_auto_receipt_still_refuses_a_parser_change(self):
+        from routers import script
+
+        old_parser = "spacy==3.7.0;en_core_web_sm==3.7.1"
+        _, source, scheduled, _ = self._route_fixture(
+            self._quotes_two_chunk_source(), segmentation="auto", chunk_size=500)
+        with patch.object(worker, "get_parser_identity", return_value=old_parser):
+            script.start_script_generation(script.BackgroundTasks(), str(source), None)
+        cmd = scheduled[-1][4]
+        receipt = json.loads(Path(cmd[cmd.index("--run-spec-receipt") + 1]).read_text(encoding="utf-8"))
+        legacy = self._make_pre_2733_legacy_receipt(receipt, source, parser=old_parser)
+        self.assertTrue(self._verifies_legacy_receipt(legacy, source, parser=old_parser))
+        self.assertFalse(self._verifies_legacy_receipt(
+            legacy, source, parser="spacy==3.9.0;en_core_web_sm==3.9.0"))
+
+    def test_native_quotes_checkpoint_fingerprint_omits_parser(self):
+        # Review 1 L3: the native CLI checkpoint identity of a mode that never
+        # parses records the event-phrase plan and no parser version.
+        source = self._quotes_two_chunk_source()
+        for segmentation, plan, has_parser in (
+                ("quotes", worker.EVENT_PHRASE_RANK_CUT_PLAN, False),
+                ("auto", worker.AUTO_QUOTE_CUT_PLAN, True)):
+            with self.subTest(segmentation=segmentation), tempfile.TemporaryDirectory() as tmp:
+                output = os.path.join(tmp, "annotated_script.json")
+                params = LLMGenParams(max_tokens=500, temperature=0.0, segmentation=segmentation)
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises((worker.PassExhausted, RuntimeError)):
+                    # The run stops after the native checkpoint has been written.
+                    worker.run_three_pass(self._stub_attribution_client([], fail_attribute=True), "m",
+                                          source, params, 500, output_path=output, relocate_source_cuts=True)
+                ckpt = json.loads(Path(worker.three_pass_checkpoint_path(output)).read_text(encoding="utf-8"))
+                self.assertEqual(plan, ckpt["fingerprint"]["relocate_source_cuts"])
+                self.assertEqual(has_parser, "auto_quote_parser" in ckpt["fingerprint"])
+
+    def test_saved_plan_not_the_callers_flag_decides_the_parser_policy(self):
+        # Review 1 N2: the policy comes from the plan the run will use. A caller
+        # whose params.auto_quote_roles is stale cannot drop the parser field
+        # from a fresh Auto receipt or skip the parser-change refusal.
+        identity = quote_role_parser.get_parser_identity()
+        stale = LLMGenParams(segmentation="auto", auto_quote_roles=False)
+        self.assertEqual({"relocate_source_cuts": worker.AUTO_QUOTE_CUT_PLAN, "auto_quote_parser": identity},
+                         worker.get_saved_plan_fields(True, params=stale))
+        self.assertEqual(worker.AUTO_QUOTE_CUT_PLAN, worker.get_saved_cut_plan(True, params=stale))
+
+        def create(**kwargs):
+            raise AssertionError("no call may be dispatched")
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        receipt = {"spec": {"relocate_source_cuts": worker.AUTO_QUOTE_CUT_PLAN,
+                            "auto_quote_parser": "spacy==3.7.0;en_core_web_sm==3.7.1"}}
+        with self.assertRaisesRegex(RuntimeError, "quote-role parser changed after admission"):
+            worker.run_three_pass(client, "m", f"{RADIO}{CARD} {QUOTE}", stale, 6000, run_spec_receipt=receipt)
+
+    def test_mapping_controls_without_a_plan_use_their_policy_field(self):
+        # Review 1 N1 and L2: get_interrupted_checkpoint_cut passes vars(params)
+        # or the route's controls with no plan, so the Mapping branch reads the
+        # policy from the auto_quote_roles field.
+        on = {"segmentation": "auto", "quoted_must_be_spoken": True, "unquoted_must_be_narrator": True}
+        self.assertEqual("grounded_v1", worker.get_segment_auto_quote_policy(dict(on, auto_quote_roles="grounded_v1")))
+        self.assertFalse(worker.get_segment_auto_quote_policy(on))
+        self.assertFalse(worker.get_segment_auto_quote_policy(dict(on, auto_quote_roles=False)))
+        for label, controls in (
+                ("auto", dict(on, auto_quote_roles=True)),
+                ("auto_policy_off", dict(on, auto_quote_roles=False)),
+                ("quotes", dict(on, segmentation="quotes", auto_quote_roles=True)),
+                ("llm", dict(on, segmentation="llm", auto_quote_roles=True)),
+                ("auto_quoted_off", dict(on, quoted_must_be_spoken=False, auto_quote_roles=True)),
+                ("auto_unquoted_off", dict(on, unquoted_must_be_narrator=False, auto_quote_roles=True))):
+            with self.subTest(label=label), \
+                    patch.object(worker, "get_checkpoint_segment_cut", return_value={"message": "cut"}), \
+                    patch.object(worker, "is_completed_prefix_matching", return_value=True) as matching:
+                checkpoint = {"chunks_done": 1, "segmented": [], "stage": "segment"}
+                worker.get_interrupted_checkpoint_cut([{"text": "One."}], checkpoint, controls)
+                self.assertIs(label == "auto", matching.call_args.kwargs["auto_quote_roles"])
+
+    def test_non_parser_modes_never_run_the_parser_when_a_chunk_is_split(self):
+        # Review 1 N3: an old receipt's plan leaves params.auto_quote_roles set in
+        # LLM mode or in Auto with a gate off. Their quote analyses ignore the
+        # parser's spans, so an adaptive split must not run it.
+        chunk = (f"{PARSED}{CARD} {QUOTE} {HEARD} "
+                 + "The gallery lamps flickered gently along the wall. " * 20).strip()
+
+        def create(**kwargs):
+            return SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content="not json"), finish_reason="stop")], usage=None)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        for label, params, expect_parser in (
+                ("llm", LLMGenParams(segmentation="llm", auto_quote_roles=True, max_tokens=500), False),
+                ("auto_quoted_off", LLMGenParams(segmentation="auto", quoted_must_be_spoken=False,
+                                                 auto_quote_roles=True, max_tokens=500), False),
+                ("auto_unquoted_off", LLMGenParams(segmentation="auto", unquoted_must_be_narrator=False,
+                                                   auto_quote_roles=True, max_tokens=500), False),
+                ("auto", LLMGenParams(segmentation="auto", auto_quote_roles=True, max_tokens=500), True)):
+            first = worker.analyze_outer_quote_regions(
+                chunk, auto_quote_roles=worker.get_segment_auto_quote_policy(params))
+            for call in ("adaptive", "adaptive_unanalysed", "segment", "context"):
+                calls = []
+                original = quote_role_parser.get_report_verb_disagreement
+
+                def spy(*args, **kwargs):
+                    calls.append(args)
+                    return original(*args, **kwargs)
+                with self.subTest(label=label, call=call), \
+                        patch.object(quote_role_parser, "get_report_verb_disagreement", side_effect=spy), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    if call == "adaptive":
+                        worker.segment_chunk_adaptively(client, "m", chunk, params, quote_analysis=first)
+                        self.assertIn("Adaptive split", out.getvalue())
+                    elif call == "adaptive_unanalysed":
+                        worker.segment_chunk_adaptively(client, "m", chunk, params)
+                        self.assertIn("Adaptive split", out.getvalue())
+                    elif call == "segment":
+                        worker.segment_chunk(client, "m", chunk, params, max_retries=1)
+                    else:
+                        worker.segment_chunk_with_context(client, "m", chunk, "", "", params, max_retries=1)
+                    self.assertEqual(expect_parser, bool(calls))
+
+
+    def test_admission_chunking_runs_the_parser_only_for_auto_with_both_gates(self):
+        # Review 1 N3 (W5, W6): fitting a large target to the context analyses
+        # each proposed piece. Auto with a gate off never reads the parser's
+        # spans, so the layout is the same and the parser must not run.
+        para = (f"{PARSED}{CARD} {QUOTE} {HEARD} "
+                + "The gallery lamps flickered gently along the wall. " * 6).strip()
+        source = "\n\n".join([para] * 40)
+
+        def chunk(text, size, context, **gates):
+            calls = []
+            original = quote_role_parser.get_report_verb_disagreement
+
+            def spy(*args, **kwargs):
+                calls.append(args)
+                return original(*args, **kwargs)
+            params = LLMGenParams(segmentation="auto", context_length=context, max_tokens=300, **gates)
+            with patch.object(quote_role_parser, "get_report_verb_disagreement", side_effect=spy):
+                records = worker.get_segment_chunk_records(text, size, params, relocate_source_cuts=True)
+            return records, len(calls)
+
+        # The second layout moves a cut after "Rev." whose first piece does not
+        # fit a 1600-token context, so each proposed piece is analysed.
+        relocated = (f"{PARSED}{CARD} {QUOTE} {HEARD} " + "Mira saw the dog sleeping by the old gate. " * 40
+                     + "Mira hurried past the Rev.")
+        for label, text, size, context in (
+                ("bounded", source, 40000, 4096),
+                ("relocated_cut", relocated + " Alder. Mira went home.", len(relocated), 1600),
+                # A chunk before the moved cut is read only for its quote depth.
+                ("later_relocated_cut", f"{PARSED}{CARD} {QUOTE} {HEARD}\n\n{relocated} Alder. Mira went home.",
+                 len(relocated), 1600)):
+            auto_records, auto_calls = chunk(text, size, context)
+            self.assertGreater(len(auto_records), 1)
+            self.assertGreater(auto_calls, 0)
+            for gates in ({"quoted_must_be_spoken": False}, {"unquoted_must_be_narrator": False}):
+                with self.subTest(label, **gates):
+                    records, calls = chunk(text, size, context, **gates)
+                    self.assertEqual(0, calls)
+                    self.assertEqual(auto_records, records)
+
+
+    def test_native_checkpoint_upgrade_keeps_its_inert_parser_field(self):
+        # Review 1 L1, upgrade step: a native failure becomes a legacy_runtime
+        # receipt only when the rebuilt identity equals its checkpoint's.
+        from routers import script
+
+        old_parser = "spacy==3.7.0;en_core_web_sm==3.7.1"
+        new_parser = "spacy==3.9.0;en_core_web_sm==3.9.0"
+        for segmentation in ("quotes", "auto"):
+            with self.subTest(segmentation=segmentation):
+                _, source, _, _ = self._route_fixture(
+                    self._quotes_two_chunk_source(), segmentation=segmentation, chunk_size=500)
+                prepared = source.read_text(encoding="utf-8")
+                captured = {"book_token": "fixture-book", "source_sha256": "0" * 64}
+
+                def upgrade(parser, identity=None):
+                    with patch.object(worker, "get_parser_identity", return_value=parser):
+                        return script.resolve_authoritative_run_spec(
+                            prepared, str(source), {}, captured, "1" * 32, legacy_runtime=True,
+                            native_plan=worker.AUTO_QUOTE_CUT_PLAN, native_identity=identity)["fingerprint"]
+
+                current = upgrade(old_parser)
+                if segmentation == "quotes":
+                    self.assertNotIn("auto_quote_parser", current)
+                    # A checkpoint written before #2733 holds the field. One
+                    # written after it does not, and must not gain one.
+                    old_checkpoint = dict(current, auto_quote_parser=old_parser)
+                    for parser in (old_parser, new_parser):
+                        self.assertEqual(old_checkpoint, upgrade(parser, old_checkpoint))
+                        self.assertEqual(current, upgrade(parser, current))
+                    self.assertNotEqual(old_checkpoint, upgrade(old_parser, dict(current, auto_quote_parser=1)))
+                else:
+                    self.assertEqual(old_parser, current["auto_quote_parser"])
+                    self.assertEqual(current, upgrade(old_parser, current))
+                    self.assertNotEqual(current, upgrade(new_parser, current))
+
+
+    def test_legacy_recovery_readers_rebuild_from_the_checkpoint_identity(self):
+        # Review 1 L1: both readers of an unreceipted native checkpoint pass its
+        # plan and its saved fingerprint, so its inert parser field carries over.
+        from routers import script
+
+        class Rebuilt(Exception):
+            pass
+
+        fingerprint = {"relocate_source_cuts": worker.AUTO_QUOTE_CUT_PLAN,
+                       "auto_quote_parser": "spacy==3.7.0;en_core_web_sm==3.7.1"}
+        checkpoint = {"stage": "segment", "chunks_done": 1, "segmented": [], "fingerprint": fingerprint}
+        state = {"input_file_path": "book.txt", "script_generation_input_file": "book.txt",
+                 "script_generation_run_id": "1" * 32, "script_generation_options": {},
+                 "script_generation_selection": {"source_sha256": "0" * 64, "book_token": "fixture-book"}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(script, "SCRIPT_PATH", os.path.join(tmp, "annotated_script.json")), \
+                patch.object(script, "_strict_artifact"), \
+                patch.object(script, "_ensure_checkpoint_admission_shape"), \
+                patch.object(script, "_ensure_current_recovery_selection"), \
+                patch.object(script, "get_prepared_source", return_value=("Text.", None)), \
+                patch.object(script, "resolve_authoritative_run_spec", side_effect=Rebuilt) as rebuild:
+            with self.assertRaises(Rebuilt):
+                script._get_interrupted_legacy_cut(checkpoint, state)
+            with self.assertRaises(Rebuilt):
+                script._get_verified_recovery_source(state, None, legacy_runtime=True,
+                                                     native_checkpoint=checkpoint)
+        for call in rebuild.call_args_list:
+            self.assertTrue(call.kwargs["legacy_runtime"])
+            self.assertEqual(worker.AUTO_QUOTE_CUT_PLAN, call.kwargs["native_plan"])
+            self.assertIs(fingerprint, call.kwargs["native_identity"])
+        self.assertEqual(2, rebuild.call_count)
+
+
+
+# A native worker as main ran it before #2733: the plan fields ignore the
+# quote mode, so a Quotes checkpoint records the parse-agreement plan and the
+# parser. Pass 2 then fails, which leaves a native failure to upgrade.
+_PRE_2733_NATIVE_WORKER = """
+from contextlib import ExitStack
+from unittest.mock import patch
+
+import three_pass_generate as worker
+from tests import test_recovery_validation_matrix as fixtures
+
+fields = worker.get_saved_plan_fields
+with ExitStack() as stack:
+    stack.enter_context(patch.object(worker, 'ensure_ideal_settings', return_value=(None, {}, 'offline')))
+    stack.enter_context(patch.object(worker, 'get_saved_plan_fields',
+                                     side_effect=lambda plan, params=None: fields(plan)))
+    worker.main(client_factory=fixtures._factory(fixtures._payloads(), fail=('attribute',)))
+"""
+
+
+class Pre2733NativeUpgradeTests(unittest.TestCase):
+    def test_pre_2733_native_quotes_failure_upgrades_and_resumes(self):
+        # Review 1 L1, upgrade step, through the real routes.
+        from utils import atomic_json_write
+        from tests import test_review12_regressions as children
+        from tests import test_review14_regressions as gap
+        from tests import test_review15_regressions as http
+
+        case = http.Review15Regressions()
+        self.addCleanup(case.doCleanups)
+        case._harness(gap.fixtures.SOURCE)
+        h = case.h
+        h.config["generation"]["three_pass_segmentation"] = "quotes"
+        atomic_json_write(h.config, h.root / "config.json")
+        legacy = h.admit_legacy() + ["--relocate-source-cuts"]
+        failed = children.Review12Regressions()._child(h, _PRE_2733_NATIVE_WORKER, legacy[3:])
+        self.assertEqual(1, failed.returncode, failed.stdout + failed.stderr)
+        checkpoint = gap.script.get_current_generation_checkpoint()
+        self.assertEqual("attribute_failed", checkpoint["stage"])
+        self.assertEqual(worker.AUTO_QUOTE_CUT_PLAN, checkpoint["fingerprint"]["relocate_source_cuts"])
+        self.assertEqual(quote_role_parser.get_parser_identity(), checkpoint["fingerprint"]["auto_quote_parser"])
+        self.assertFalse(case.receipt.exists())
+
+        recovery = case._get("recovery")
+        self.assertEqual(200, recovery.status_code, recovery.text)
+        self.assertTrue(recovery.json()["recoverable"], recovery.text)
+        response = case._post("retry")
+        self.assertEqual(200, response.status_code, response.text)
+        receipt = gap.script.run_spec_receipt.load_receipt(h.root)
+        self.assertTrue(receipt["spec"]["legacy_runtime"])
+        self.assertEqual(checkpoint["fingerprint"], receipt["fingerprint"])
+        command = case.dispatched.call_args.args[0]
+        resumed = children.Review12Regressions()._child(h, gap._WORKER, ["", "settled", *command[3:]])
+        self.assertEqual(0, resumed.returncode, resumed.stdout + resumed.stderr)
+        self.assertEqual("done", gap.script.get_current_generation_checkpoint()["stage"])
+
+
 if __name__ == "__main__":
     unittest.main()

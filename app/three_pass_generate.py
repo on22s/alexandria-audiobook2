@@ -1784,7 +1784,7 @@ def segment_chunk(client, model_name, chunk, params, max_retries=4,
     segment fidelity gate. Captures a trigram-only near-miss into near_miss_sink
     (same mechanism call_llm_for_entries uses for single-pass). Returns [] on
     exhaustion."""
-    quote_analysis = quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=params.auto_quote_roles)
+    quote_analysis = quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=get_segment_auto_quote_policy(params))
     sys_prompt, usr_template = get_segment_request_prompts(params, chunk=chunk, quote_analysis=quote_analysis)
     user_prompt = usr_template.format(chunk=chunk)
     if params.segmentation == "lexical":
@@ -2111,13 +2111,13 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         regions, resolution = (quote_decision if quote_decision is not None else
             quote_regions_decision(
                 params.segmentation, chunk,
-                quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=params.auto_quote_roles),
+                quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=get_segment_auto_quote_policy(params)),
                 params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
                 auto_quote_roles=params.auto_quote_roles))
         if regions is not None:
             _record_resolution(resolution_sink, resolution)
             return regions
-    quote_analysis = quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=params.auto_quote_roles)
+    quote_analysis = quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=get_segment_auto_quote_policy(params))
     near_miss = []
     local_failures = []
     entries = segment_chunk(client, model_name, chunk, params,
@@ -2154,7 +2154,7 @@ def segment_chunk_adaptively(client, model_name, chunk, params,
         part_analysis = analyze_outer_quote_regions(
             part, initial_depth=depth,
             allow_open_end=index < len(parts) - 1 or bool(quote_analysis.get("final_depth")),
-            auto_quote_roles=params.auto_quote_roles,
+            auto_quote_roles=get_segment_auto_quote_policy(params),
             previous_tail=parts[index - 1] if index else "",
             next_head=parts[index + 1] if index + 1 < len(parts) else "")
         depth = part_analysis["final_depth"]
@@ -2464,6 +2464,21 @@ def get_saved_plan_fields(plan, *, params=None):
     return fields
 
 
+def get_inert_parser_fields(saved, plan, params):
+    """Return the parser field that a pre-#2733 record saved for a mode that never parses.
+
+    Before #2733, receipts recorded `auto_quote_parser` in their spec. Native
+    checkpoints and `legacy_runtime` receipts also recorded it in their
+    fingerprint. The field does not affect the job, so it is carried over
+    unchanged, and the record still verifies after a parser change. A mode
+    that uses the parser gets {}.
+    """
+    if (get_auto_quote_policy(plan) is True and get_segment_auto_quote_policy(params, plan) is not True
+            and isinstance(saved.get("auto_quote_parser"), str)):
+        return {"auto_quote_parser": saved["auto_quote_parser"]}
+    return {}
+
+
 def get_auto_quote_policy(plan):
     """Return the Auto classifier used when this layout was issued."""
     if plan == MIXED_QUOTE_CUT_PLAN:
@@ -2601,7 +2616,8 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
         # be tried again at another sentence without changing quote depth.
         while cursor < index:
             depth = analyze_outer_quote_regions(prior_text(cursor), initial_depth=depth,
-                                                allow_open_end=True, mixed_siblings=mixed_siblings)['final_depth']
+                                                allow_open_end=True, mixed_siblings=mixed_siblings,
+                                                auto_quote_roles=get_segment_auto_quote_policy(params))['final_depth']
             cursor += 1
         piece_depth = depth
         for offset, piece in enumerate(pieces):
@@ -2663,9 +2679,8 @@ def get_interrupted_checkpoint_cut(records, checkpoint, controls):
         quoted_must_be_spoken=controls['quoted_must_be_spoken'],
         unquoted_must_be_narrator=controls['unquoted_must_be_narrator'])
     if cut and not is_completed_prefix_matching(
-            segmented, [r['text'] for r in records], count, auto_quote_roles=(
-                controls.get('segmentation') == 'auto' and controls['quoted_must_be_spoken']
-                and controls['unquoted_must_be_narrator'] and controls.get('auto_quote_roles'))):
+            segmented, [r['text'] for r in records], count,
+            auto_quote_roles=get_segment_auto_quote_policy(controls)):
         raise ValueError('Saved segmentation does not match the interrupted source prefix.')
     return cut
 
@@ -3057,7 +3072,7 @@ def segment_chunk_with_context(client, model_name, chunk, before, after, params,
                                                after=after or "(end of book)",
                                                chunk=chunk)
 
-    quote_analysis = quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=params.auto_quote_roles)
+    quote_analysis = quote_analysis or analyze_outer_quote_regions(chunk, auto_quote_roles=get_segment_auto_quote_policy(params))
 
     def validate(entries):
         # Fidelity gate PLUS a context-bleed guard: a target-correct output that
@@ -3834,7 +3849,9 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
 
     if run_spec_receipt is not None:
         fingerprint = dict(run_spec_receipt['fingerprint'])
-        if run_spec_receipt['spec'].get('legacy_runtime') and make_fingerprint(keep_scope) != fingerprint:
+        if run_spec_receipt['spec'].get('legacy_runtime') and {
+                **make_fingerprint(keep_scope),
+                **get_inert_parser_fields(fingerprint, plan, params)} != fingerprint:
             raise RuntimeError('The native recovery settings changed; saved progress was preserved.')
         scope_fingerprints = {scope: dict(fingerprint) for scope in PASS2_KEEP_SCOPES}
         legacy_fingerprint = dict(fingerprint)
