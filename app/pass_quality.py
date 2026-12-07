@@ -906,8 +906,33 @@ def _has_clipped_single_continuation(text, failed_ranges):
     return False
 
 
-def _paired_quote_intervals(text, start, end):
-    """Return top-level balanced paired-quote `(open, close)` offsets, or None if unbalanced."""
+def _is_paragraph_continuation_opener(text, index):
+    """True when only whitespace holding a blank line, or the start of `text`, precedes `index`.
+
+    A blank line is `dialogue_spans.BLANK_LINE`, so a whitespace-only line is
+    one, as the single-quote walkers read it (#2709).
+    """
+    position = index
+    while position > 0 and text[position - 1].isspace():
+        position -= 1
+    return position == 0 or _BLANK_LINE.search(text, position, index) is not None
+
+
+def _paired_quote_intervals(text, start, end, continuations=None):
+    """Return top-level balanced paired-quote `(open, close)` offsets, or None if unbalanced.
+
+    The stack is strict unless `continuations` is a list (#2735). Then a
+    paragraph that opens with the open speech's own mark continues the speech,
+    and the list receives that mark's offset. Once a speech reopens, every
+    paragraph it runs into must open that way, or the text is unbalanced: a
+    paragraph without the mark means the one before it lost its closer. A
+    speech that never reopens is read as the strict stack reads it, so a
+    quoted verse or letter keeps its blank lines. In this reading a `”` after
+    a number is an inch mark where `analyze_outer_quote_regions` reads one:
+    outside speech, or by the shared predicate inside it.
+    """
+    reading = continuations is not None
+    reopened = set()  # the continuation marks of the open top-level quote
     guillemet_open, guillemet_close = _get_guillemet_direction(text[start:end])
     pairs = {"“": "”", "「": "」", "『": "』"}
     if guillemet_open:
@@ -923,27 +948,51 @@ def _paired_quote_intervals(text, start, end):
             if _is_inch_mark(text, pos, char):
                 continue
             if stack and stack[-1] == char:
+                if reading and stack == [char] and _is_paragraph_continuation_opener(text, pos):
+                    reopened.add(pos)
+                    continue
                 stack.pop()
             else:
                 stack.append(char)
         elif char == "„":
+            if reading and stack == ["„"] and _is_paragraph_continuation_opener(text, pos):
+                reopened.add(pos)
+                continue
             stack.append("„")
         elif char == "“":
             if stack and stack[-1] == "„":
                 stack.pop()
+            elif reading and stack == ["”"] and _is_paragraph_continuation_opener(text, pos):
+                reopened.add(pos)
+                continue
             else:
                 stack.append("”")
         elif char == "”" and stack and stack[-1] == "„":
             stack.pop()
         elif char in pairs:
+            if reading and stack == [pairs[char]] and _is_paragraph_continuation_opener(text, pos):
+                reopened.add(pos)
+                continue
             stack.append(pairs[char])
         elif char in closers:
+            if (reading and char == "”" and stack in ([], ["”"])
+                    and _is_inch_mark(text, pos, char, bool(stack), opener="“" if stack else None)):
+                continue
             if not stack or stack[-1] != char:
                 return None
             stack.pop()
         if was_empty and stack:
             outer_open = pos
+            reopened.clear()
         elif not was_empty and not stack:
+            if reopened:
+                for blank in _BLANK_LINE.finditer(text, outer_open, pos):
+                    following = blank.end()
+                    while text[following].isspace():
+                        following += 1
+                    if following not in reopened:
+                        return None
+                continuations.extend(sorted(reopened))
             intervals.append((outer_open, pos))
             outer_open = -1
     return intervals if not stack else None
@@ -1028,6 +1077,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     german_inner = False  # inside an English quote nested in a German speech
     skip_until = -1  # consumed by a line-dash dialogue region
     unverified_dash = False  # dash line had interior break without tag evidence
+    unpaired_opener = False  # stray mid-paragraph opening quote ignored without a repair
 
     # One guillemet direction per text: an opposite-direction closer must not
     # be parsed as an opener (HIGH in the app-wide review). Decided by the
@@ -1153,7 +1203,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     saw_quote = True
             skip_until = line_end
             continue
-        if char == "\n" and text[index:index + 2] == "\n\n" and depth:
+        if char in "\r\n" and depth and _BLANK_LINE.match(text, index):
             flush()
             current.append(char)
             continue
@@ -1222,9 +1272,6 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 outer_opener = None
             open_stack.pop()
             continue
-        if char in openers or char in _SELF_PAIRED:
-            paragraph_start = text.rfind("\n\n", 0, index)
-            paragraph_start = paragraph_start + 2 if paragraph_start >= 0 else 0
         if char in openers:
             # Source credits sometimes quote a chapter title. It is metadata,
             # not unattributed dialogue, and must remain narrator material.
@@ -1246,7 +1293,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 # A double quote nested inside single-quoted speech is inner
                 # speech, not a new top-level quote convention (#2331).
                 depth += 1
-            elif not text[paragraph_start:index].strip():
+            elif _is_paragraph_continuation_opener(text, index):
                 # Publishers repeat an opening quote at the start of each
                 # paragraph in one continuous, multi-paragraph speech.
                 saw_quote = True
@@ -1264,9 +1311,11 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                     pending_source_label = None
                     saw_quote = True
                     continue
-                paragraph_tail = text[index + 1:].split("\n\n", 1)[0]
+                paragraph_tail = _BLANK_LINE.split(text[index + 1:], 1)[0]
                 if paragraph_tail.count('”') >= 2:
                     depth += 1
+                else:
+                    unpaired_opener = True
             else:
                 depth += 1
             if char in ("„", "“") or char == guillemet_open:
@@ -1290,7 +1339,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 saw_quote = True
                 continue
             if char == '”' and depth == 1 and not german_inner:
-                paragraph_tail = text[index + 1:].split("\n\n", 1)[0]
+                paragraph_tail = _BLANK_LINE.split(text[index + 1:], 1)[0]
                 next_close = paragraph_tail.find('”')
                 next_open = paragraph_tail.find('“')
                 if (next_close >= 0 and (next_open < 0 or next_close < next_open)
@@ -1379,7 +1428,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             if depth == 0 and _is_metadata_paragraph(current):
                 saw_quote = True
                 continue
-            if depth and not text[paragraph_start:index].strip():
+            if depth and _is_paragraph_continuation_opener(text, index):
                 saw_quote = True
                 continue
             if depth == 0:
@@ -1455,17 +1504,18 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         # The gate can still vouch for the opening speech of each unverified
         # line (#2329 finding 5); the rest of the line is unchecked.
         result["unverified_dash_prefixes"] = _dash_prefixes(text)
-    if (auto_quote_roles and not initial_depth and not depth and not repairs and not unverified_dash
+    if (auto_quote_roles and not unverified_dash
             and not result.get("uncertain_single_quoted_speech") and not nested_single
-            and (_all_single_spans or any(r["type"] == "SPOKEN" for r in regions))):
-        abstentions = []
-        auto_spans = _get_auto_quote_spans(text, _all_single_spans, auto_quote_roles, previous_tail, next_head,
-                                           abstention_sink=abstentions)
-        if auto_spans:
-            result["auto_quote_spans"] = auto_spans
-        if abstentions:
-            # The quotes the parse gate left to Pass 2 (#2625), with the reason.
-            result["auto_quote_abstentions"] = abstentions
+            and (_all_single_spans or repairs or any(r["type"] == "SPOKEN" for r in regions))):
+        if not initial_depth and not depth and not repairs:
+            abstentions = []
+            result.update(_get_auto_quote_reading(text, _all_single_spans, auto_quote_roles, previous_tail,
+                                                  next_head, abstention_sink=abstentions))
+            if abstentions:
+                # The quotes the parse gate left to Pass 2 (#2625), with the reason.
+                result["auto_quote_abstentions"] = abstentions
+        elif repairs or unpaired_opener or _contains_paired_quote(text) or _all_single_spans:
+            result["auto_quote_unverified"] = True
     return result
 
 
@@ -1883,10 +1933,46 @@ def _get_auto_event_prefix(context, limit, reach, *, whole_sentences=True, adjac
     return context[cut:]
 
 
-def _get_auto_quote_spans(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None):
-    paired = _paired_quote_intervals(text, 0, len(text))
-    if paired is None:
-        return []
+def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None):
+    """-> the analysis keys that carry Auto quote roles for `text` (#2735).
+
+    The strict pairing is the one every build before #2735 used. The
+    continuation reading also accepts a speech that runs over several
+    paragraphs. It is used only where the strict pairing fails, and then
+    `auto_quote_strict_unbalanced` says so, because a checkpoint saved before
+    #2735 compared that chunk as plain text. Where both pairings balance and
+    differ, the marks have two readings, and a missing closer looks exactly
+    like a continued speech. Where neither balances, Auto cannot read the
+    chunk. Either way the chunk is `auto_quote_unverified`, so Step 1 asks the
+    model, and it keeps the strict pairing's spans for the Pass 1 gate.
+    """
+    strict = _paired_quote_intervals(text, 0, len(text))
+    continuations = []
+    paired = _paired_quote_intervals(text, 0, len(text), continuations)
+    if paired is not None and (strict is None or (paired == strict and not continuations)):
+        spans = _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after,
+                                      abstention_sink=abstention_sink)
+        if spans is None:
+            return {"auto_quote_unverified": True}
+        if not spans:
+            return {}
+        reading = {"auto_quote_spans": spans}
+        if strict is None:
+            reading["auto_quote_strict_unbalanced"] = True
+        if continuations:
+            reading["auto_quote_continuations"] = tuple(continuations)
+        return reading
+    spans = None if strict is None else _get_auto_quote_spans(
+        text, strict, single_spans, auto_quote_roles, before, after, abstention_sink=abstention_sink)
+    return {"auto_quote_unverified": True, **({"auto_quote_spans": spans} if spans else {})}
+
+
+def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None):
+    """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
+
+    The list is empty when every role is the default, and None when a single
+    span and a paired one cross.
+    """
     # Work on outer siblings only. The single-quote scanner also sees inner
     # quotes in double-quoted dialogue, and conversely a single can nest a pair.
     intervals = sorted(paired + [(a, b) for a, _, _, b in single_spans])
@@ -1894,7 +1980,7 @@ def _get_auto_quote_spans(text, single_spans, auto_quote_roles, before, after, *
     for start, end in intervals:
         if outer and start <= outer[-1][1]:
             if end > outer[-1][1]:
-                return []  # crossing, unverified boundaries
+                return None  # crossing, unverified boundaries
             continue
         outer.append((start, end))
     result = []
@@ -1955,8 +2041,12 @@ def _get_auto_quote_spans(text, single_spans, auto_quote_roles, before, after, *
     return result if changed else []
 
 
-def _get_auto_quote_rows_end(source, entries, spans, first):
-    """Consume complete rows covering the source in order and return their end index."""
+def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
+    """Consume complete rows covering the source in order and return their end index.
+
+    `continuations` are the offsets of the marks that reopen a continued speech
+    (`auto_quote_continuations`). A row may drop them with the outer marks.
+    """
     def output_words():
         for i in range(first, len(entries)):
             row = entries[i]
@@ -1975,9 +2065,11 @@ def _get_auto_quote_rows_end(source, entries, spans, first):
     previous_row = None
     previous_end = 0
 
-    def consume(start, end, role):
+    def consume(start, end, role, skip=()):
         nonlocal current, previous_row, previous_end
         for match in _AUTO_WORDS.finditer(source, start, end):
+            if match.start() in skip:
+                continue
             if current is None or current[:2] != (match.group(), role):
                 return False
             if current[2] == previous_row:
@@ -1997,7 +2089,8 @@ def _get_auto_quote_rows_end(source, entries, spans, first):
         if role == "SPOKEN" and previous_row == current[2]:
             return None
         keep_marks = role == "NARRATOR" and current[:2] == (source[start], role)
-        if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role):
+        if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role,
+                       () if keep_marks else continuations):
             return None
         pos = end + 1
     if (not consume(pos, len(source), "NARRATOR") or previous_row is None
@@ -2006,9 +2099,10 @@ def _get_auto_quote_rows_end(source, entries, spans, first):
     return previous_row + 1
 
 
-def matches_auto_quote_roles(source, entries, spans):
+def matches_auto_quote_roles(source, entries, spans, continuations=()):
     """Allow paired delimiters on mentions and one model-selected role per unresolved span."""
-    return isinstance(entries, list) and _get_auto_quote_rows_end(source, entries, spans, 0) == len(entries)
+    return isinstance(entries, list) and _get_auto_quote_rows_end(
+        source, entries, spans, 0, continuations) == len(entries)
 
 
 def _split_quote_regions(source_text):
@@ -3148,14 +3242,21 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             if not spans:
                 continue
             # Historical rows before this chunk retain their original comparison.
+            start = cursor
             if ordinary_start < index:
-                cursor = _get_ordinary_checkpoint_end(
+                start = _get_ordinary_checkpoint_end(
                     segmented, cursor, " ".join(admitted_chunks[ordinary_start:index]))
-                if cursor is None:
+                if start is None:
                     return False
-            cursor = _get_auto_quote_rows_end(chunk, segmented, spans, cursor)
-            if cursor is None:
+            end = _get_auto_quote_rows_end(
+                chunk, segmented, spans, start, analysis.get("auto_quote_continuations", ()))
+            if end is None and analysis.get("auto_quote_strict_unbalanced"):
+                # Before #2735 this chunk had no spans and was compared as text.
+                # A checkpoint saved then holds the rows it certified (#2735).
+                continue
+            if end is None:
                 return False
+            cursor = end
             ordinary_start = index + 1
         if ordinary_start:
             segmented = segmented[cursor:]
@@ -3248,7 +3349,8 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         spans = None
     if spans:
         quote_gate = "ran"
-        quote_findings = [] if matches_auto_quote_roles(source_text, entries, spans) else [{
+        quote_findings = [] if matches_auto_quote_roles(
+            source_text, entries, spans, analysis.get("auto_quote_continuations", ())) else [{
             "code": "quote_region_misclassified", "entry_number": 1,
             "message": "Preserve the source text and order, keeping spoken quotations separate from narration."}]
         if not quote_findings:

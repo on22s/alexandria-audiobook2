@@ -384,6 +384,10 @@ class AppVersionTests(unittest.TestCase):
 UNPAIRED = ('\u201cWe walked for days.\n\n\u201cThen we stopped,\u201d Tom said.\n\n'
             'He was known as \u201cthe Butcher\u201d in the north. \u201cRun,\u201d Mara said.')
 PAIRED = 'He was known as \u201cthe Butcher\u201d in the north. \u201cRun,\u201d Mara said.'
+# Every quote keeps its default role, so the marks settle the chunk (#2735).
+DEFAULT_ROLES = '\u201cWalk slowly,\u201d Kara said. \u201cStay close,\u201d Mara replied.'
+# A closer that faces the wrong way: Auto cannot pair the marks (#2735).
+WRONG_WAY = 'He said \u201cwait,\u201d and then \u201cstop.\u201c Mara nodded.'
 NARRATION = 'The rain kept on through the night. Nobody in the house slept much at all.'
 
 
@@ -399,19 +403,38 @@ class Step1DecisionLogTests(unittest.TestCase):
             log = run_generation(tmp, text=UNPAIRED + '\n\n' + NARRATION, extra=('--chunk-size', '120'))
             summary = get_run_records(tmp, 'step1_summary')
         decisions = [line for line in log.splitlines() if line.startswith('Step 1 decision for chunk ')]
+        # #2735: the multi-paragraph speech no longer switches Auto off, so
+        # `the Butcher` is read as a name and the chunk goes to the model.
         self.assertEqual([
-            'Step 1 decision for chunk 1 (of 2): resolved from quote marks '
-            '(reason: auto_quote_roles_skipped_no_auto_quote_spans)',
+            'Step 1 decision for chunk 1 (of 2): sent to the model (reason: auto_quote_roles_disagree)',
             'Step 1 decision for chunk 2 (of 2): sent to the model (reason: no_quote_boundaries)'], decisions)
-        self.assertEqual([{'chunks_total': 2, 'sent_to_model': 1, 'resolved_from_quote_marks': 1,
-                           'auto_skipped': 1, 'chunks_already_done': 0}], [record['run'] for record in summary])
-        self.assertEqual(['#   chunks_total=2 sent_to_model=1 resolved_from_quote_marks=1 auto_skipped=1 '
-                          'chunks_already_done=0'], get_block(log, 'Step 1 summary'))
+        self.assertEqual([{'chunks_total': 2, 'sent_to_model': 2, 'resolved_from_quote_marks': 0,
+                           'auto_skipped': 0, 'auto_unverified': 0, 'chunks_already_done': 0}],
+                         [record['run'] for record in summary])
+        self.assertEqual(['#   chunks_total=2 sent_to_model=2 resolved_from_quote_marks=0 auto_skipped=0 '
+                          'auto_unverified=0', '#   chunks_already_done=0'], get_block(log, 'Step 1 summary'))
         with tempfile.TemporaryDirectory() as tmp:
             log = run_generation(tmp, text=UNPAIRED + '\n\n' + NARRATION)
             summary = get_run_records(tmp, 'step1_summary')
-        self.assertEqual([{'chunks_total': 1, 'sent_to_model': 0, 'resolved_from_quote_marks': 1,
-                           'auto_skipped': 1, 'chunks_already_done': 0}], [record['run'] for record in summary])
+        self.assertEqual([{'chunks_total': 1, 'sent_to_model': 1, 'resolved_from_quote_marks': 0,
+                           'auto_skipped': 0, 'auto_unverified': 0, 'chunks_already_done': 0}],
+                         [record['run'] for record in summary])
+
+    def test_summary_counts_auto_skips_and_unverified_chunks(self):
+        """The two reasons Auto sets no roles each have their own count (#2735)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            log = run_generation(tmp, text='\n\n'.join((NARRATION, DEFAULT_ROLES, WRONG_WAY)),
+                                 extra=('--chunk-size', '80'))
+            summary = get_run_records(tmp, 'step1_summary')
+        decisions = [line for line in log.splitlines() if line.startswith('Step 1 decision for chunk ')]
+        self.assertEqual([
+            'Step 1 decision for chunk 1 (of 3): sent to the model (reason: no_quote_boundaries)',
+            'Step 1 decision for chunk 2 (of 3): resolved from quote marks '
+            '(reason: auto_quote_roles_skipped_no_auto_quote_spans)',
+            'Step 1 decision for chunk 3 (of 3): sent to the model (reason: auto_quote_unverified)'], decisions)
+        self.assertEqual([{'chunks_total': 3, 'sent_to_model': 2, 'resolved_from_quote_marks': 1,
+                           'auto_skipped': 1, 'auto_unverified': 1, 'chunks_already_done': 0}],
+                         [record['run'] for record in summary])
 
     def test_resumed_run_counts_the_chunks_it_skips(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -441,12 +464,23 @@ class Step1DecisionLogTests(unittest.TestCase):
         paired = analyze_outer_quote_regions(PAIRED, auto_quote_roles=tp.GROUNDED_AUTO_QUOTE_ROLES)
         decide = tp.quote_regions_decision
         roles = {'auto_quote_roles': tp.GROUNDED_AUTO_QUOTE_ROLES}
-        entries, resolution, reason = decide('auto', UNPAIRED, unpaired, with_reason=True, **roles)
-        self.assertEqual(('quote_presegmented', 'auto_quote_roles_skipped_no_auto_quote_spans'),
-                         (resolution, reason))
-        self.assertEqual((entries, resolution), decide('auto', UNPAIRED, unpaired, **roles))
+        # #2735: the multi-paragraph speech keeps Auto on, so the issue's own
+        # text now disagrees with the marks' split exactly as the short form does.
+        self.assertEqual((None, None, 'auto_quote_roles_disagree'),
+                         decide('auto', UNPAIRED, unpaired, with_reason=True, **roles))
+        self.assertEqual((None, None), decide('auto', UNPAIRED, unpaired, **roles))
         self.assertEqual((None, None, 'auto_quote_roles_disagree'),
                          decide('auto', PAIRED, paired, with_reason=True, **roles))
+        default = analyze_outer_quote_regions(DEFAULT_ROLES, auto_quote_roles=tp.GROUNDED_AUTO_QUOTE_ROLES)
+        entries, resolution, reason = decide('auto', DEFAULT_ROLES, default, with_reason=True, **roles)
+        self.assertEqual(('quote_presegmented', 'auto_quote_roles_skipped_no_auto_quote_spans'),
+                         (resolution, reason))
+        self.assertEqual((entries, resolution), decide('auto', DEFAULT_ROLES, default, **roles))
+        wrong_way = analyze_outer_quote_regions(WRONG_WAY, auto_quote_roles=tp.GROUNDED_AUTO_QUOTE_ROLES)
+        self.assertEqual((None, None, 'auto_quote_unverified'),
+                         decide('auto', WRONG_WAY, wrong_way, with_reason=True, **roles))
+        self.assertEqual('quote_presegmented_repaired',
+                         decide('auto', WRONG_WAY, wrong_way, with_reason=True, auto_quote_roles=False)[1])
         self.assertEqual('segment_gate_passed',
                          decide('auto', UNPAIRED, unpaired, with_reason=True, auto_quote_roles=False)[2])
         self.assertEqual((None, None, 'llm_mode'), decide('llm', UNPAIRED, unpaired, with_reason=True))

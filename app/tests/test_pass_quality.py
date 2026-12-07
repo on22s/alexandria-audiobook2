@@ -1113,15 +1113,21 @@ class InchMarkTests(unittest.TestCase):
                          self._regions('“I am 12”” she said.'))
 
     def test_a_crlf_paragraph_reprise_does_not_keep_the_delimiter(self):
-        # The analyzer reaches this final digit mark outside speech because
-        # its paragraph-start test only knows LF. The paragraph's odd earlier
-        # mark makes the mark the reprise closer, as main read it, instead of
-        # leaving a delimiter in the narration.
-        analysis = analyze_outer_quote_regions('"Part one.\r\n\r\n"Part two ends 5"')
-        self.assertEqual([("SPOKEN", "Part one."), ("NARRATOR", "Part two ends 5")],
-                         [(row["type"], row["text"]) for row in analysis["regions"]])
-        self.assertEqual(["inferred_missing_close_quote"],
-                         [repair["code"] for repair in analysis["repairs"]])
+        # The paragraph-start test reads a blank line as dialogue_spans.BLANK_LINE
+        # (#2735), so a CRLF or whitespace-only blank line continues the speech
+        # as an LF one does, and the speech's rows split at it as at an LF one.
+        # The final digit mark is then inside the speech and closes it, so the
+        # delimiter is not kept and nothing is repaired. Before #2735 the test
+        # knew only LF: it read this mark outside speech, and the paragraph's
+        # odd earlier mark made it a reprise closer, with `Part two ends 5` as
+        # NARRATOR.
+        for source in ('"Part one.\n\n"Part two ends 5"', '"Part one.\r\n\r\n"Part two ends 5"',
+                       '"Part one.\n \n"Part two ends 5"'):
+            with self.subTest(source=source):
+                analysis = analyze_outer_quote_regions(source)
+                self.assertEqual([("SPOKEN", "Part one."), ("SPOKEN", "Part two ends 5")],
+                                 [(row["type"], row["text"]) for row in analysis["regions"]])
+                self.assertEqual([], analysis["repairs"])
 
     def test_a_kept_real_closer_after_a_digit_is_still_mixed(self):
         # The gate may only accept a number+mark that the region also kept.
