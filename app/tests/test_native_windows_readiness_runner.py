@@ -96,6 +96,7 @@ def _report_fixture_state(path, descriptor, identity):
         'module_state': _PARENT_ONLY_STATE,
         'parent_module': 'aa2_parent_only_module' in sys.modules,
         'environment': os.environ.get('AA2_FIXTURE_CALLER_ENV'),
+        'removed': os.environ.get('AA2_FIXTURE_SERVER_ONLY'),
         'tempdir': os.path.normcase(tempfile.gettempdir()),
         'descriptor': inherited,
         'pid': os.getpid()}), encoding='utf-8')
@@ -105,25 +106,69 @@ def _wait_to_be_killed():
     time.sleep(60)
 
 
+def _report_hub_offline(path, started):
+    import huggingface_hub.constants
+    started.set()
+    Path(path).write_text(json.dumps(huggingface_hub.constants.HF_HUB_OFFLINE), encoding='utf-8')
+
+
 class AdapterFixtureStartupTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Present when this class starts the forkserver, so the server's
+        # environment holds a variable that a later caller can remove.
+        patcher = patch.dict(os.environ, {'AA2_FIXTURE_SERVER_ONLY': 'server'})
+        patcher.start()
+        cls.addClassCleanup(patcher.stop)
+
+    def test_start_method_is_forkserver_on_linux_only(self):
+        from tests import test_support
+        for platform, expected in (('linux', 'forkserver'), ('darwin', 'spawn'), ('win32', 'spawn')):
+            with self.subTest(platform=platform), patch.object(test_support.sys, 'platform', platform), \
+                 patch('multiprocessing.get_all_start_methods', return_value=['fork', 'spawn', 'forkserver']), \
+                 patch('multiprocessing.get_context') as get_context:
+                test_support.ensure_adapter_fixture_context()
+            get_context.assert_called_once_with(expected)
+
+    def test_stale_preload_environment_falls_back_to_a_spawned_child(self):
+        # The server's huggingface_hub read HF_HUB_OFFLINE when it started. A
+        # caller with the other value must get its own value, never the server's.
+        from tests.test_support import ensure_adapter_fixture_context, start_adapter_fixture_process
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            warm_started = ensure_adapter_fixture_context().Event()
+            warm = start_adapter_fixture_process(_report_hub_offline, str(root / 'warm.json'), warm_started)
+            warm.join(60)
+            self.assertEqual(0, warm.exitcode)
+            server_offline = json.loads((root / 'warm.json').read_text(encoding='utf-8'))
+            started = ensure_adapter_fixture_context().Event()
+            with patch.dict(os.environ, {'HF_HUB_OFFLINE': '0' if server_offline else '1'}):
+                child = start_adapter_fixture_process(_report_hub_offline, str(root / 'child.json'), started)
+                child.join(60)
+            self.assertEqual(0, child.exitcode)
+            self.assertTrue(started.is_set())
+            self.assertEqual(not server_offline, json.loads((root / 'child.json').read_text(encoding='utf-8')))
+
     def test_environment_and_dependencies_load_before_ready_and_transaction(self):
         from tests import test_support
         sequence = []
         def imported(name, *args, **kwargs):
             sequence.append((name, os.environ.get('AA2_FIXTURE_CALLER_ENV')))
         def loaded(payload):
-            sequence.append(('target', payload, os.environ.get('AA2_FIXTURE_CALLER_ENV')))
+            sequence.append(('target', payload, os.environ.get('AA2_FIXTURE_CALLER_ENV'),
+                             os.environ.get('AA2_FIXTURE_SERVER_ONLY')))
             return lambda value: sequence.append(value)
         ready = Mock()
         ready.set.side_effect = lambda: sequence.append('ready')
         environment = {**os.environ, 'AA2_FIXTURE_CALLER_ENV': 'caller'}
-        with patch.dict(os.environ, {'AA2_FIXTURE_CALLER_ENV': 'server'}), \
+        environment.pop('AA2_FIXTURE_SERVER_ONLY', None)
+        with patch.dict(os.environ, {'AA2_FIXTURE_CALLER_ENV': 'server', 'AA2_FIXTURE_SERVER_ONLY': 'server'}), \
              patch.object(test_support.tempfile, 'tempdir', 'server-tempdir'), \
              patch.object(test_support.pickle, 'loads', side_effect=loaded), \
              patch('builtins.__import__', side_effect=imported):
             test_support._run_adapter_fixture_process(ready, environment, b'target', ('transaction',))
             self.assertIsNone(test_support.tempfile.tempdir)
-        self.assertEqual([('peft', 'caller'), ('safetensors', 'caller'), ('target', b'target', 'caller'),
+        self.assertEqual([('peft', 'caller'), ('safetensors', 'caller'), ('target', b'target', 'caller', None),
                           'ready', 'transaction'], sequence)
 
     def test_dependency_failure_never_signals_ready_or_runs_transaction(self):
@@ -139,7 +184,9 @@ class AdapterFixtureStartupTests(unittest.TestCase):
 
     def test_real_child_takes_caller_environment_but_no_test_process_state(self):
         # Spawn and forkserver must both pass. A plain fork, or a forkserver
-        # child that kept the server's start-time environment, must fail.
+        # child that kept the server's start-time environment, must fail. The
+        # check on a removed variable needs the server to have started under
+        # setUpClass, which holds when this class starts it.
         import types
         from tests.test_support import start_adapter_fixture_process
         with tempfile.TemporaryDirectory() as tmp:
@@ -155,6 +202,7 @@ class AdapterFixtureStartupTests(unittest.TestCase):
                  patch(f'{__name__}._PARENT_ONLY_STATE', 'parent'), \
                  patch.dict(sys.modules, {'aa2_parent_only_module': types.ModuleType('aa2_parent_only_module')}), \
                  patch.dict(os.environ, {'AA2_FIXTURE_CALLER_ENV': 'caller', 'TMPDIR': str(child_tmp)}):
+                del os.environ['AA2_FIXTURE_SERVER_ONLY']
                 status = os.fstat(held.fileno())
                 child = start_adapter_fixture_process(
                     _report_fixture_state, str(report), held.fileno(), [status.st_dev, status.st_ino])
@@ -162,7 +210,7 @@ class AdapterFixtureStartupTests(unittest.TestCase):
             self.assertEqual(0, child.exitcode)
             state = json.loads(report.read_text(encoding='utf-8'))
             self.assertNotEqual(os.getpid(), state.pop('pid'))
-            self.assertEqual({'module_state': None, 'parent_module': False, 'environment': 'caller',
+            self.assertEqual({'module_state': None, 'parent_module': False, 'environment': 'caller', 'removed': None,
                               'tempdir': os.path.normcase(os.path.abspath(child_tmp)), 'descriptor': False},
                              state)
 
