@@ -3105,6 +3105,7 @@
   "safety.generation.recovery_manifest_mismatch": "保存済みの進捗とマニフェストが一致しません。チェックポイントは保持されています。",
   "safety.generation.recovery_proof_refusal": "失敗したバッチのソースを確認できませんでした。チェックポイントは保持されています。新しい実行を開始してください。",
   "safety.generation.recovery_selection_changed": "復旧開始後にソースまたは対象の本が変更されました。チェックポイントは保持されています。",
+  "safety.generation.recovery_setup_changed": "この実行の開始後にセットアップが変更されました: {settings}。再開するにはこれらの設定を元に戻すか、「最初からやり直す」をクリックしてください。チェックポイントは保持されています。",
   "safety.generation.recovery_shape_refusal": "復旧したチェックポイントが保存済みの実行構造と一致しません。チェックポイントは保持されています。新しい実行を開始してください。",
   "safety.generation.recovery_source_cut": "保存済みのチャンクの境界で、行き先を示す語句が分割されています。語句が同じチャンクに収まるサイズを指定し、「最初からやり直す」を選んでください。",
   "safety.generation.recovery_source_mismatch": "保存済みの進捗をソースと照合できませんでした。",

@@ -783,6 +783,7 @@
     "f'Read-along sidecar is invalid: {error}'",
     "f'Recover pending LoRA checkpoint swaps before Voice Lab starts: {adapters}'",
     "f'Saved publication provenance requires review: {error}'",
+    "f'Setup changed after this run started: {settings}. Restore those settings to resume, or click Start over. The checkpoint was preserved.'",
     "f'Signal failed: {e}'",
     "f'These cast members are now one speaker: {members}. Remove the ones you do not want from the cast, then try again.'",
     "f'Unknown built-in adapter: {adapter_id}'",

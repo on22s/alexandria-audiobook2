@@ -9289,6 +9289,26 @@
     , "tests.test_issue_2759_auto_quote_default_roles.QuotedNounModifierParseTests.test_without_a_lexicon_the_guess_binds"
     , "tests.test_issue_2759_auto_quote_default_roles.QuotedNounModifierParseTests.test_without_a_parse_nothing_is_a_modifier"
   ]
+  , "test_issue_2760_recovery_refusals": [
+    "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_a_step_1_change_names_the_setting_and_keeps_the_checkpoint"
+    , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_a_step_2_change_names_the_setting"
+    , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_another_book_still_refuses"
+    , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_another_upload_still_refuses"
+    , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_changed_bytes_at_the_same_path_still_refuse"
+    , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_reselecting_the_same_upload_resumes"
+    , "tests.test_issue_2760_recovery_refusals.CancelledRunTests.test_two_changes_are_both_named"
+    , "tests.test_issue_2760_recovery_refusals.FailedRunTests.test_reselecting_after_a_failed_run_still_recovers"
+    , "tests.test_issue_2760_recovery_refusals.ReceiptMismatchTests.test_only_a_spec_mismatch_is_a_setup_refusal"
+    , "tests.test_issue_2760_recovery_refusals.ReceiptMismatchTests.test_the_source_identity_is_named_before_the_spec"
+    , "tests.test_issue_2760_recovery_refusals.SelectionTransactionTests.test_another_book_id_starts_a_new_generation"
+    , "tests.test_issue_2760_recovery_refusals.SelectionTransactionTests.test_changed_bytes_at_the_same_path_start_a_new_generation"
+    , "tests.test_issue_2760_recovery_refusals.SelectionTransactionTests.test_the_same_selection_writes_nothing_and_keeps_the_token"
+    , "tests.test_issue_2760_recovery_refusals.SelectionUnchangedLogTests.test_the_recovery_write_check_names_the_member"
+    , "tests.test_issue_2760_recovery_refusals.SettingNameTests.test_a_model_change_is_named_without_its_value"
+    , "tests.test_issue_2760_recovery_refusals.SettingNameTests.test_a_setting_only_one_side_has_is_named"
+    , "tests.test_issue_2760_recovery_refusals.SettingNameTests.test_each_changed_setting_is_named_by_its_setup_label_saved_value_first"
+    , "tests.test_issue_2760_recovery_refusals.UnchangedSelectionTests.test_only_the_recorded_path_bytes_book_and_generation_match"
+  ]
   , "test_issue_2787_paragraph_tail_lookups": [
     "tests.test_issue_2787_paragraph_tail_lookups.ParagraphTailLookupTests.test_generated_text_gets_the_old_analysis"
     , "tests.test_issue_2787_paragraph_tail_lookups.ParagraphTailLookupTests.test_long_paragraphs_get_the_old_analysis"

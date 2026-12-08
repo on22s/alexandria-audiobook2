@@ -3813,6 +3813,7 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                 # to resume if the source/settings fingerprint does not match.
                 original = captured
             if original is not None and original != captured:
+                record_recovery_refusal('selection', 'selection', original, captured)
                 raise HTTPException(status_code=409, detail=(
                     'The source or book selection changed since this generation started; '
                     'the checkpoint was preserved.'))
@@ -3996,10 +3997,9 @@ def start_script_generation(background_tasks: BackgroundTasks, input_file: str,
                         _refuse_recovery_identity(error, field='run_spec')
                     raise
                 if saved_receipt is not None:
-                    if not run_spec_receipt.has_same_attempt_inputs(saved_receipt, receipt):
-                        _refuse_recovery_identity(
-                            field='receipt', expected=run_spec_receipt.get_attempt_inputs(saved_receipt),
-                            found=run_spec_receipt.get_attempt_inputs(receipt))
+                    mismatch = run_spec_receipt.get_attempt_inputs_mismatch(saved_receipt, receipt)
+                    if mismatch is not None:
+                        _refuse_recovery_receipt_mismatch(mismatch)
                     attempt_id = _get_recovery_attempt_id(current_state, saved_receipt)
                     if saved_receipt.get('run_id') != attempt_id:
                         _refuse_recovery_identity(field='run_id', expected=saved_receipt.get('run_id'),
@@ -4632,6 +4632,87 @@ def _refuse_recovery_evidence(cause=None, *, field=None, expected=_NOT_COMPARED,
                    key='safety.generation.recovery_evidence_refusal') from cause
 
 
+# Run-spec settings that have no row in GENERATION_SETUP_FIELDS, by the Setup
+# element whose label names them. Any other setting is named by its own key.
+_SETUP_SETTING_ELEMENTS = {
+    'segment_output_ratio': 'tp-segment-output-ratio',
+    'quoted_must_be_spoken': 'tp-quoted-must-be-spoken',
+    'unquoted_must_be_narrator': 'tp-unquoted-must-be-narrator',
+    'keep_scope': 'tp-keep-whole-batch',
+    'cast_aliases': 'incremental',
+    'profile_output_ceiling': 'llm-max-output-tokens',
+    'max_input_tokens': 'llm-max-input-tokens',
+    'profile_context_length': 'llm-context-length',
+}
+
+
+def _format_setup_value(value):
+    if isinstance(value, bool):
+        return 'on' if value else 'off'
+    if value is None:
+        return 'blank'
+    return str(value)
+
+
+def get_changed_setup_settings(saved_spec, current_spec):
+    """-> one line per Setup setting that differs between two run specs (#2760).
+
+    Each line names the setting by its Setup-tab label and shows the value the
+    saved run used, then the current one. The settings come from the specs'
+    `settings`; a model change is named too. Values that are not plain
+    numbers, switches or short words are named without their value.
+    """
+    from review_startup import get_setup_label
+    from three_pass_generate import GENERATION_SETUP_FIELDS, MODEL_PROFILE_SETTINGS
+    elements = {MODEL_PROFILE_SETTINGS.get(key, key): element
+                for key, (_field, element) in GENERATION_SETUP_FIELDS.items()}
+    elements.update(_SETUP_SETTING_ELEMENTS)
+    saved_spec = saved_spec if isinstance(saved_spec, dict) else {}
+    current_spec = current_spec if isinstance(current_spec, dict) else {}
+    saved = saved_spec.get('settings') if isinstance(saved_spec.get('settings'), dict) else {}
+    current = current_spec.get('settings') if isinstance(current_spec.get('settings'), dict) else {}
+    changes = [('model_name', 'llm-model', saved_spec.get('model_name'), current_spec.get('model_name'))]
+    changes += [(key, elements.get(key), saved.get(key), current.get(key))
+                for key in [*saved, *(key for key in current if key not in saved)]]
+    lines = []
+    for key, element, before, after in changes:
+        if before == after:
+            continue
+        label = (get_setup_label(element) if element else None) or key
+        shown = all(value is None or type(value) in (bool, int, float)
+                    or (isinstance(value, str) and len(value) <= 40 and '\n' not in value)
+                    for value in (before, after))
+        line = (f'{label} (was {_format_setup_value(before)}, now {_format_setup_value(after)})'
+                if shown and key != 'model_name' else label)
+        if line not in lines:
+            lines.append(line)
+    return lines
+
+
+def _refuse_recovery_setup_change(saved_spec, current_spec, *, field):
+    """The run's own artifacts match; the Setup it would resume with changed."""
+    record_recovery_refusal('setup', field, saved_spec, current_spec)
+    settings = '; '.join(get_changed_setup_settings(saved_spec, current_spec)) or 'other run settings'
+    raise AppError(409,
+                   f'Setup changed after this run started: {settings}. Restore those settings to '
+                   'resume, or click Start over. The checkpoint was preserved.',
+                   key='safety.generation.recovery_setup_changed', values={'settings': settings})
+
+
+def _refuse_recovery_receipt_mismatch(mismatch):
+    """The one decision on a receipt the current inputs do not reproduce.
+
+    A changed spec with the source identity unchanged is a Setup change: the
+    run's artifacts are its own, so it gets its own message. Anything else is
+    an identity refusal, as before. `mismatch` is the first differing field in
+    run_spec_receipt.RECOMPUTED_FIELDS order.
+    """
+    field = 'receipt.' + mismatch['field'].removeprefix('receipt.')
+    if field == 'receipt.spec':
+        _refuse_recovery_setup_change(mismatch['expected'], mismatch['found'], field=field)
+    _refuse_recovery_identity(field=field, expected=mismatch['expected'], found=mismatch['found'])
+
+
 def _strict_json(raw):
     """Reject duplicate keys and non-finite constants in persisted artifacts."""
     def unique(pairs):
@@ -5166,8 +5247,7 @@ def _get_verified_recovery_source(state, receipt, *, legacy_runtime=False, nativ
             options=options, fingerprint=recomputed['fingerprint'],
             chunk_count=recomputed['chunk_count'], spec=recomputed['spec'])
         if mismatch is not None:
-            _refuse_recovery_identity(field='receipt.' + mismatch['field'].removeprefix('receipt.'),
-                                      expected=mismatch['expected'], found=mismatch['found'])
+            _refuse_recovery_receipt_mismatch(mismatch)
     return prepared_text, recomputed
 
 
@@ -5449,6 +5529,7 @@ def ensure_recovery_selection_unchanged(admission_selection=None):
         except (OSError, ValueError):
             _refuse_recovery_identity(field='selection.read')
     if saved != admission_selection:
+        record_recovery_refusal('selection', 'selection', saved, admission_selection)
         raise AppError(409, 'The source or book selection changed since this recovery started; the checkpoint was preserved.',
                        key='safety.generation.recovery_selection_changed')
 

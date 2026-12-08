@@ -3105,6 +3105,7 @@
   "safety.generation.recovery_manifest_mismatch": "保存的进度与清单不一致。已保留检查点。",
   "safety.generation.recovery_proof_refusal": "无法验证失败批次的源文本。已保留检查点。请开始新的运行。",
   "safety.generation.recovery_selection_changed": "恢复开始后，源文本或所选书籍发生了变化。已保留检查点。",
+  "safety.generation.recovery_setup_changed": "此次运行开始后，设置发生了变化：{settings}。请恢复这些设置以继续，或点击“重新开始”。已保留检查点。",
   "safety.generation.recovery_shape_refusal": "恢复的检查点与保存的运行结构不匹配。已保留检查点。请开始新的运行。",
   "safety.generation.recovery_source_cut": "已保存的分块边界将表示目的地的短语分开了。请调整分块大小，使整个短语位于同一块中，然后选择“重新开始”。",
   "safety.generation.recovery_source_mismatch": "无法依据源文本验证保存的进度。",

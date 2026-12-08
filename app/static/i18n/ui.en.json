@@ -3542,6 +3542,7 @@
   "safety.generation.recovery_manifest_mismatch": "Saved progress and its manifest disagree; the checkpoint was preserved.",
   "safety.generation.recovery_proof_refusal": "The failed batch source could not be verified; the checkpoint was preserved. Start a new run.",
   "safety.generation.recovery_selection_changed": "The source or book selection changed since this recovery started; the checkpoint was preserved.",
+  "safety.generation.recovery_setup_changed": "Setup changed after this run started: {settings}. Restore those settings to resume, or click Start over. The checkpoint was preserved.",
   "safety.generation.recovery_shape_refusal": "The recovered checkpoint does not match the saved run shape; the checkpoint was preserved. Start a new run.",
   "safety.generation.recovery_source_cut": "A saved chunk boundary splits a destination. Use Start over with a chunk size that keeps the phrase together.",
   "safety.generation.recovery_source_mismatch": "Saved progress could not be verified against the source.",

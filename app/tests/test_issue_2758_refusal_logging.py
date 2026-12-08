@@ -277,6 +277,9 @@ SAVED_PATH = "/srv/tester/books/saved-source.txt"
 LIVE_PATH = "/srv/tester/books/other-source.txt"
 IDENTITY_DETAIL = ("The recovery artifacts do not belong to the same saved run; "
                    "the checkpoint was preserved. Start a new run.")
+# A spec with no `settings` member names no Setup row (#2760).
+SETUP_FALLBACK_DETAIL = ("Setup changed after this run started: other run settings. Restore those "
+                         "settings to resume, or click Start over. The checkpoint was preserved.")
 
 
 def hashed(value):
@@ -432,10 +435,14 @@ class VerifiedSourceRefusalTests(RefusalLogCase):
                  "receipt.fingerprint.settings_sha256", "5" * 12, "6" * 12),
                 ({"chunk_count": 5}, "receipt.chunk_count", 4, 5),
                 ({"spec": dict(SPEC, chunk_size=2000)}, "receipt.spec.chunk_size", 3000, 2000)):
+            # #2760: a changed spec is a Setup change, with its own message.
+            refusal = "setup" if field.startswith("receipt.spec") else "identity"
+            detail = SETUP_FALLBACK_DETAIL if refusal == "setup" else IDENTITY_DETAIL
             with self.subTest(field=field):
                 for name in ("script-latest.log", "logs/api/diagnostics-latest.log"):
                     Path(self.root, name).unlink(missing_ok=True)
-                self.assert_refusal(self.run_check(**kwargs), field, expected, found)
+                self.assert_refusal(self.run_check(**kwargs), field, expected, found,
+                                    refusal=refusal, detail=detail)
 
     def test_receipt_schema_and_seal(self):
         receipt = run_spec_receipt.build_receipt(
@@ -1078,7 +1085,13 @@ class StartRouteRefusalTests(TableRefusalCase):
         config = json.loads(self.config.read_text(encoding="utf-8"))
         config["generation"]["three_pass_chunk_size"] = 2000
         self.config.write_text(json.dumps(config), encoding="utf-8")
-        self.assert_named(self.retry, "receipt.spec.chunk_size", 3000, 2000)
+        record, line = self.refuse(self.retry, (
+            "Setup changed after this run started: Step 1: text per request (was 3000, now 2000). "
+            "Restore those settings to resume, or click Start over. The checkpoint was preserved."))
+        self.assertEqual({"refusal": "setup", "field": "receipt.spec.chunk_size",
+                          "expected": 3000, "found": 2000}, record)
+        self.assertEqual("# recovery_refused refusal=setup field=receipt.spec.chunk_size "
+                         "expected=3000 found=2000", line)
 
     def test_a_retry_without_its_checkpoint(self):
         self.checkpoint_path.unlink()
