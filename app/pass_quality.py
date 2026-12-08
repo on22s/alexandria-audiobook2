@@ -2060,6 +2060,18 @@ _AUTO_LOCATION = _get_auto_location_pattern(_AUTO_NOMINAL, _AUTO_LOCATION_PREP)
 # A following personal subject can start its own clause ("of polished brass
 # she read"). Consume the head and lower-case common words in its attachment.
 _AUTO_COMMON_WORD = rf"(?!(?i:he|she|they|we|you|i|it|who|which|that)\b){_AUTO_NP_WORD}"
+# #2759: a quoted term inside a noun phrase, as in "the infamous 'Hell' mode".
+# These patterns are a cheap first filter. They never free a quote on their
+# own: quote_role_parser.is_quoted_noun_modifier must also find the quote
+# modifying the noun after it. An article and exactly one word lead to the
+# quote. A second word can be a verb ("the girl screamed"), and a
+# demonstrative can be a pronoun or start a clause ("that she", "the crowd
+# that chanted"). A lower-case word follows the quote.
+# A body with clause punctuation or a dash anywhere, or a final full stop
+# before any nested closing mark or emphasis marker, is shaped like speech.
+_AUTO_TERM_MODIFIER_LEAD = re.compile(r"\b(?:the|an?)\s+[^\W\d_][\w’'-]*\s+$", re.I)
+_AUTO_TERM_MODIFIER_HEAD = re.compile(r"[ \t]+[a-z]")
+_AUTO_CLAUSE_SHAPED_BODY = re.compile(r"[,;:!?…。！？，、—–]|--|\.[\"'’”»」』)\]_*]*\s*$")
 _AUTO_COMMON_NOMINAL = rf"{_AUTO_COMMON_WORD}(?:\s+(?=(?-i:[a-z])){_AUTO_COMMON_WORD}){{0,3}}?"
 _AUTO_PLACEMENT_PREP = rf"(?:{_AUTO_LOCATION_PREP}|beneath|below)"
 _AUTO_QUALIFIED_LOCATION = (rf"(?:(?i:right|just|directly|immediately)\s+)?"
@@ -2225,7 +2237,17 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
 
 
 def _get_legacy_auto_quote_role(prefix, body, suffix, single, has_next):
+    return _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next)[0]
+
+
+def _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next):
+    """-> (role, is_default) from the rules every build before #2690 used.
+
+    `is_default` is True when no rule fired, so `role` is only the quote mark's
+    convention: SPOKEN for a double quote, NARRATOR for a single one (#2759).
+    """
     role = "NARRATOR" if single else "SPOKEN"
+    is_default = False
     marked = _PRINTED_LABEL.search(prefix.rstrip().removesuffix(","))
     # A tag introducing the next quotation does not also settle this one.
     following_tag = _AUTO_SPEECH_TAIL.match(suffix)
@@ -2247,7 +2269,9 @@ def _get_legacy_auto_quote_role(prefix, body, suffix, single, has_next):
                      or (not prefix.strip() or prefix.rstrip()[-1] in _SENTENCE_END)
                      and (not suffix.strip() or suffix.lstrip()[0].isupper())):
         role = None  # model chooses for this complete quotation only
-    return role
+    else:
+        is_default = True
+    return role, is_default
 
 
 _AUTO_SENTENCE_START = re.compile(r"(?<=[.!?…])[\"”’»)\]]*\s+(?=\S)|\n\s*(?=\S)")
@@ -2309,33 +2333,44 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
     like a continued speech. Where neither balances, Auto cannot read the
     chunk. Either way the chunk is `auto_quote_unverified`, so Step 1 asks the
     model, and it keeps the strict pairing's spans for the Pass 1 gate.
+
+    `auto_quote_defaults` lists the spans whose role no rule decided (#2759).
+    Every other span's role, or its None, came from a rule.
     """
     strict = _paired_quote_intervals(text, 0, len(text))
     continuations = []
     paired = _paired_quote_intervals(text, 0, len(text), continuations)
+    defaults = []
     if paired is not None and (strict is None or (paired == strict and not continuations)):
         spans = _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after,
-                                      abstention_sink=abstention_sink)
+                                      abstention_sink=abstention_sink, default_sink=defaults)
         if spans is None:
             return {"auto_quote_unverified": True}
         if not spans:
             return {}
         reading = {"auto_quote_spans": spans}
+        if defaults:
+            reading["auto_quote_defaults"] = tuple(defaults)
         if strict is None:
             reading["auto_quote_strict_unbalanced"] = True
         if continuations:
             reading["auto_quote_continuations"] = tuple(continuations)
         return reading
     spans = None if strict is None else _get_auto_quote_spans(
-        text, strict, single_spans, auto_quote_roles, before, after, abstention_sink=abstention_sink)
-    return {"auto_quote_unverified": True, **({"auto_quote_spans": spans} if spans else {})}
+        text, strict, single_spans, auto_quote_roles, before, after, abstention_sink=abstention_sink,
+        default_sink=defaults)
+    return {"auto_quote_unverified": True, **({"auto_quote_spans": spans} if spans else {}),
+            **({"auto_quote_defaults": tuple(defaults)} if spans and defaults else {})}
 
 
-def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None):
+def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after, *, abstention_sink=None,
+                          default_sink=None):
     """-> one `(open, close, role)` per outer quote of `paired` and `single_spans`.
 
     The list is empty when every role is the default, and None when a single
-    span and a paired one cross.
+    span and a paired one cross. `default_sink` receives `(open, close, role)`
+    for each span whose role no rule decided: the quote mark's default, or
+    None where Auto leaves a term-shaped guess to the model (#2759).
     """
     # Work on outer siblings only. The single-quote scanner also sees inner
     # quotes in double-quoted dialogue, and conversely a single can nest a pair.
@@ -2399,10 +2434,51 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                   and not (_AUTO_BARE_READ.search(prefix) and not _contains_paired_quote(body))):
                 # Bare "read" can be silent or aloud. Nested quotes retain the
                 # established convention and all other spans keep the older evidence.
-                role = _get_legacy_auto_quote_role(prefix, body, suffix, single, has_next)
+                role, is_default = _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next)
+                if is_default:
+                    if (auto_quote_roles is True and role == "SPOKEN" and _AUTO_TERM_MODIFIER_LEAD.search(prefix)
+                            and _AUTO_TERM_MODIFIER_HEAD.match(suffix) and not _AUTO_FINITE_PREDICATE.match(suffix)
+                            and not _AUTO_CLAUSE_SHAPED_BODY.search(body)
+                            and _is_auto_quoted_noun_modifier(text, start, end)):
+                        # #2759: no rule says this quote is speech, and the
+                        # parse reads it as a term that modifies a noun, as in
+                        # "the infamous 'Hell' mode". The gate must not hold
+                        # the model to the guess.
+                        role = None
+                    if default_sink is not None:
+                        default_sink.append((start, end, role))
         changed |= role != ("NARRATOR" if single else "SPOKEN")
         result.append((start, end, role))
     return result if changed else []
+
+
+# #2759: the sentence the parse reads around a quote ends at a sentence mark
+# or a paragraph break, and reaches at most this far on each side.
+_AUTO_SENTENCE_REACH = 300
+_AUTO_SENTENCE_BREAK = re.compile(r"[.!?…;:]+[\"'’”»)\]_*]*(?=\s)|\n[ \t]*\n")
+
+
+def _is_auto_quoted_noun_modifier(text, start, end):
+    """Whether the parse of its sentence reads the quote at text[start:end + 1]
+    as a modifier of the noun after it (#2759). No parser means False."""
+    first = max(0, start - _AUTO_SENTENCE_REACH)
+    for brk in _AUTO_SENTENCE_BREAK.finditer(text, first, start):
+        first = brk.end()
+    first += len(text[first:start]) - len(text[first:start].lstrip())
+    stop = min(len(text), end + 1 + _AUTO_SENTENCE_REACH)
+    brk = _AUTO_SENTENCE_BREAK.search(text, end + 1, stop)
+    if brk:
+        stop = brk.end()
+    import quote_role_parser
+    return quote_role_parser.is_quoted_noun_modifier(text[first:stop], start - first, end - first)
+
+
+def _is_unreadable_auto_row(row):
+    """True for a row the Auto gate cannot read, so its row walk stops there:
+    not a dict, no text, a source label, or a type other than SPOKEN or NARRATOR."""
+    return (not isinstance(row, dict) or not isinstance(row.get("text"), str)
+            or not row["text"].strip() or bool(row.get("source_label"))
+            or row.get("type") not in ("SPOKEN", "NARRATOR"))
 
 
 def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
@@ -2414,9 +2490,7 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
     def output_words():
         for i in range(first, len(entries)):
             row = entries[i]
-            if (not isinstance(row, dict) or not isinstance(row.get("text"), str)
-                    or not row["text"].strip() or row.get("source_label")
-                    or row.get("type") not in ("SPOKEN", "NARRATOR")):
+            if _is_unreadable_auto_row(row):
                 yield "", None, i, False
                 return
             text = row["text"]
@@ -3715,12 +3789,22 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
             quote_analysis = analysis
     else:
         spans = None
+    known_evidence = ()
     if spans:
         quote_gate = "ran"
-        quote_findings = [] if matches_auto_quote_roles(
-            source_text, entries, spans, analysis.get("auto_quote_continuations", ())) else [{
-            "code": "quote_region_misclassified", "entry_number": 1,
-            "message": "Preserve the source text and order, keeping spoken quotations separate from narration."}]
+        continuations = analysis.get("auto_quote_continuations", ())
+        quote_findings = []
+        if not matches_auto_quote_roles(source_text, entries, spans, continuations):
+            # #2759: number the row the rejection evidence (#2758) names, so the
+            # warning, the retry and the log name one row. The record is kept
+            # for the log. Entry 1 remains when the evidence names no row.
+            message = "Preserve the source text and order, keeping spoken quotations separate from narration."
+            auto_quote_evidence = get_segment_finding_evidence(
+                source_text, entries, {"code": "quote_region_misclassified", "message": message},
+                auto_quote_spans=spans, auto_quote_continuations=continuations)
+            quote_findings = [{"code": "quote_region_misclassified",
+                               "entry_number": auto_quote_evidence["entry_number"] or 1, "message": message}]
+            known_evidence = ((quote_findings[0], auto_quote_evidence),)
         if not quote_findings:
             # Exact positional matching established the roles of all source
             # occurrences, including repeated terms and model-resolved spans.
@@ -3744,7 +3828,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         report["rejection_evidence"] = get_segment_rejection_evidence(
             source_text, entries, findings, auto_quote_spans=spans,
             auto_quote_continuations=analysis.get("auto_quote_continuations", ()) if spans else (),
-            quote_analysis=quote_analysis, missing_source_spans=missing_runs)
+            quote_analysis=quote_analysis, missing_source_spans=missing_runs, known_evidence=known_evidence)
     return report
 
 
@@ -3767,8 +3851,9 @@ def _report(source_count, output_count, recall, trigram, ratio, findings,
 
 
 # Step 1 rejection evidence (#2758). The log names the rule, the row and the
-# source text behind each rejection. Nothing here is read by a gate or sent to
-# the model: it only describes a decision validate_segment_quality already made.
+# source text behind each rejection. No gate reads it: it only describes a
+# decision validate_segment_quality already made. The Auto quote finding takes
+# its entry number from it (#2759), so that number also reaches the retry.
 SEGMENT_EVIDENCE_SPAN_CHARS = 80
 # Per-row quote findings enforce the control that applies to the row's type
 # (see enforce_entry in _quote_region_findings).
@@ -3783,13 +3868,18 @@ _COVERAGE_CODES = frozenset({"low_source_token_recall", "low_ordered_trigram_rec
 
 def get_segment_rejection_evidence(source_text, entries, findings, *, auto_quote_spans=None,
                                    auto_quote_continuations=(), quote_analysis=None,
-                                   missing_source_spans=None):
-    """-> one evidence record per finding, in finding order."""
-    return [get_segment_finding_evidence(
-        source_text, entries, finding, auto_quote_spans=auto_quote_spans,
-        auto_quote_continuations=auto_quote_continuations,
-        quote_analysis=quote_analysis, missing_source_spans=missing_source_spans)
-        for finding in findings]
+                                   missing_source_spans=None, known_evidence=()):
+    """-> one evidence record per finding, in finding order.
+
+    `known_evidence` holds `(finding, record)` pairs already computed for some
+    of `findings` (the Auto quote finding, #2759). Those records are reused.
+    """
+    return [next((record for known, record in known_evidence if known is finding), None)
+            or get_segment_finding_evidence(
+                source_text, entries, finding, auto_quote_spans=auto_quote_spans,
+                auto_quote_continuations=auto_quote_continuations,
+                quote_analysis=quote_analysis, missing_source_spans=missing_source_spans)
+            for finding in findings]
 
 
 def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_spans=None,
@@ -3809,11 +3899,17 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
     number = finding.get("entry_number")
     span = offset = None
     if code == "quote_region_misclassified" and auto_quote_spans and rule is None:
-        # The Auto gate compares every row at once and reports entry 1.
+        # The Auto gate compares every row at once. Its finding's entry number
+        # comes from this walk (#2759).
         rule = "auto_quote_roles"
         number, offset = _get_first_role_divergence(
             entries, _get_auto_span_words(source_text, auto_quote_spans, auto_quote_continuations),
             len(source_text))
+        if number is None:
+            # The word walk passes over rows that hold no words, such as an
+            # empty row. The gate's row walk stops at the first one it cannot read.
+            number = next((index for index, entry in enumerate(entries, 1)
+                           if _is_unreadable_auto_row(entry)), None)
     elif rule in _CHUNK_QUOTE_RULES:
         regions = (quote_analysis or analyze_outer_quote_regions(source_text)).get("regions") or []
         number, offset = _get_first_role_divergence(

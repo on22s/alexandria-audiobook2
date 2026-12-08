@@ -115,6 +115,115 @@ def _get_matrix_verb_spans(text):
     return tuple(sorted((head.idx, head.idx + len(head.text)) for head in heads))
 
 
+# #2759: how en_core_web_sm attaches a quoted term to the noun it modifies.
+# "the infamous 'Hell' mode" gives Hell nmod, "an angry 'No' verdict" gives nmod,
+# and "the usual 'Not again' chant" gives again advmod.
+_NOUN_MODIFIER_DEPS = frozenset({"amod", "compound", "nmod", "advmod", "nummod"})
+_ARTICLES = frozenset({"the", "a", "an"})
+
+
+@lru_cache(maxsize=2)
+def _get_lexicon(pos):
+    """-> (base forms, irregular forms, suffix rules) for pos ("noun" or
+    "verb") from the parser model's own lemmatizer tables, or None when they
+    cannot be read."""
+    try:
+        from pathlib import Path
+        from spacy.lookups import Lookups
+        lookups = Lookups().from_disk(Path(_ensure_parser().path) / "lemmatizer" / "lookups")
+        return (frozenset(lookups.get_table("lemma_index")[pos]),
+                frozenset(lookups.get_table("lemma_exc")[pos]),
+                tuple(tuple(rule) for rule in lookups.get_table("lemma_rules")[pos]))
+    except Exception:  # noqa: BLE001 - no lexicon means no evidence about the word
+        return None
+
+
+def _is_listed(word, lexicon):
+    """Whether word is a form listed in lexicon: a base, an irregular form, or a base plus a suffix rule."""
+    bases, irregular, rules = lexicon
+    word = word.lower()
+    return (word in bases or word in irregular
+            or any(word.endswith(old) and word[:len(word) - len(old)] + new in bases for old, new in rules))
+
+
+def _can_be_verb(word):
+    """Whether word is a form of a verb in the model's lexicon. True without a lexicon."""
+    lexicon = _get_lexicon("verb")
+    return lexicon is None or _is_listed(word, lexicon)
+
+
+def _is_english_noun(word):
+    """Whether word is a form of a noun in the model's lexicon. False without a lexicon."""
+    lexicon = _get_lexicon("noun")
+    return lexicon is not None and _is_listed(word, lexicon)
+
+
+def is_quoted_noun_modifier(sentence, open_at, close_at):
+    """Whether the parse reads the quote in sentence[open_at:close_at + 1] as a
+    modifier of the noun after it, in "article, word, quote, noun" (#2759).
+
+    Every condition is positive evidence from one parse of sentence or from
+    the parser model's own tables:
+    - the token after the closing mark is a common noun (NN or NNS) and a
+      noun form in the model's lemmatizer tables, so it is an English noun
+      and not an unknown word the tagger defaulted to a noun ("doucement");
+    - the ROOT that noun hangs from is a verb, so the parse found a main
+      verb;
+    - the noun starts no clause: it is not the subject of a later verb, and
+      no verb follows it, past adverbs and particles;
+    - unless the noun is a singular subject of an earlier verb, the model's
+      lemmatizer tables do not list it as a verb form, so it is not a verb
+      read as a noun;
+    - the article before the quote hangs from the noun, and the word between
+      them is an adjective that also hangs from the noun ("the infamous",
+      not "told the child");
+    - every token in the quote hangs from the quote or from the noun, at
+      least one modifies the noun, and none is a verb.
+    False when there is no parser, the parse fails, the lemmatizer tables
+    cannot be read, or the marks are not separate tokens.
+    """
+    nlp = _ensure_parser()
+    if nlp is None:
+        return False
+    try:
+        with _parse_lock:
+            doc = nlp(sentence)
+    except Exception:  # noqa: BLE001 - a failed parse is no evidence
+        return False
+    tokens = [token for token in doc if not token.is_space]
+    marks = [i for i, token in enumerate(tokens) if token.idx in (open_at, close_at) and len(token) == 1]
+    if len(marks) != 2 or marks[0] < 2 or marks[1] + 1 >= len(tokens):
+        return False
+    article, word = tokens[marks[0] - 2:marks[0]]
+    body = tokens[marks[0] + 1:marks[1]]
+    noun = tokens[marks[1] + 1]
+    if noun.pos_ != "NOUN" or noun.tag_ not in ("NN", "NNS") or not _is_english_noun(noun.text):
+        return False
+    root = noun
+    while root.head.i != root.i:
+        root = root.head
+    if root.pos_ not in _VERBAL:
+        return False
+    if noun.dep_ in ("nsubj", "nsubjpass") and noun.head.i > noun.i:
+        return False
+    if _can_be_verb(noun.text) and not (noun.dep_ in ("nsubj", "nsubjpass") and noun.tag_ == "NN"):
+        # "We heard a faint 'Help' fade away": the parse reads the bare verb
+        # after a perception verb's object as a noun. A singular subject
+        # after its verb ("then came the usual 'Not again' chant") cannot be
+        # a verb. A plural one can be the verb's -s form ("then came a
+        # shrill 'Help' pierces").
+        return False
+    after = next((token for token in tokens[marks[1] + 2:] if token.pos_ not in ("ADV", "PART")), None)
+    if after is not None and after.pos_ in _VERBAL:
+        return False
+    if (article.lower_ not in _ARTICLES or article.head.i != noun.i
+            or word.head.i != noun.i or word.pos_ != "ADJ"):
+        return False
+    inside = {token.i for token in body}
+    return (not any(token.pos_ in _VERBAL or token.head.i not in (*inside, noun.i) for token in body)
+            and any(token.head.i == noun.i and token.dep_ in _NOUN_MODIFIER_DEPS for token in body))
+
+
 def get_report_verb_disagreement(clause, start, end, *, report_verb_pattern=None):
     """Return why the parse does not confirm clause[start:end] as the matrix report verb.
 
