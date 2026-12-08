@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 import sys
 from pathlib import Path
 import tempfile
@@ -13,6 +14,10 @@ def row(text, speaker='Alpha'):
 
 class IncrementalAliasReviewTests(unittest.TestCase):
     def setUp(self):
+        # runner.main() sets umask 077 and never restores it.
+        umask = os.umask(0o022)
+        os.umask(umask)
+        self.addCleanup(os.umask, umask)
         self.source = [row('Hello.'), row('Goodbye.')]
         self.reference = [row('Hello.', 'Beta'), row('Goodbye.', 'Beta')]
         self.prediction = [dict(self.source[0], entry_index=0)]
