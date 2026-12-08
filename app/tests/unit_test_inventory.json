@@ -9415,6 +9415,14 @@
     , "tests.test_judge_reason_log.JudgeReasonLogTests.test_full_pipeline_reuses_handle_across_judge_windows"
     , "tests.test_judge_reason_log.JudgeReasonLogTests.test_native_concurrent_processes_preserve_complete_batch_rows"
   ]
+  , "test_label_graphify_opencode": [
+    "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_build_community_summaries_ranks_by_file_frequency_and_degree_skipping_docstrings"
+    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_find_duplicate_labels_flags_collisions"
+    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_missing_only_skips_curated_labels_and_keeps_placeholders"
+    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_parse_label_response_extracts_wrapped_json_and_rejects_omissions_or_placeholders"
+    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_resolve_graphify_python_reads_shebang_and_fails_loudly_when_missing"
+    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_run_labeling_writes_atomically_and_preserves_existing_file_on_batch_error"
+  ]
   , "test_language_resume_guards": [
     "tests.test_language_resume_guards.EnglishASRGuardTests.test_actual_selector_uses_multilingual_whisperx_after_both_english_producers_reject"
     , "tests.test_language_resume_guards.EnglishASRGuardTests.test_existing_english_codes_reach_whisper_cpp_with_complete_pcm_and_same_limits"
