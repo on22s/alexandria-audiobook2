@@ -9416,12 +9416,12 @@
     , "tests.test_judge_reason_log.JudgeReasonLogTests.test_native_concurrent_processes_preserve_complete_batch_rows"
   ]
   , "test_label_graphify_opencode": [
-    "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_build_community_summaries_ranks_by_file_frequency_and_degree_skipping_docstrings"
+    "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_failed_batch_leaves_existing_labels_and_sig_untouched"
     , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_find_duplicate_labels_flags_collisions"
-    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_missing_only_skips_curated_labels_and_keeps_placeholders"
-    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_parse_label_response_extracts_wrapped_json_and_rejects_omissions_or_placeholders"
-    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_resolve_graphify_python_reads_shebang_and_fails_loudly_when_missing"
-    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_run_labeling_writes_atomically_and_preserves_existing_file_on_batch_error"
+    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_parse_label_response_extracts_wrapped_json_and_rejects_bad_answers"
+    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_refresh_fails_loudly_when_graphify_replaces_labels"
+    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_refresh_removes_stale_sig_before_cluster_only_and_preserves_file_mode"
+    , "tests.test_label_graphify_opencode.LabelGraphifyOpenCodeTests.test_summaries_rank_by_file_frequency_and_degree_and_skip_docstrings"
   ]
   , "test_language_resume_guards": [
     "tests.test_language_resume_guards.EnglishASRGuardTests.test_actual_selector_uses_multilingual_whisperx_after_both_english_producers_reject"
