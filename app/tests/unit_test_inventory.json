@@ -11209,8 +11209,12 @@
     , "tests.test_native_batch_saved_seeds.NativeBatchSavedSeedTests.test_version_selected_seeds_partition_sorted_original_chunks"
   ]
   , "test_native_windows_readiness_runner": [
-    "tests.test_native_windows_readiness_runner.AdapterFixtureStartupTests.test_dependencies_load_before_ready_and_transaction"
-    , "tests.test_native_windows_readiness_runner.AdapterFixtureStartupTests.test_dependency_failure_never_signals_ready_or_runs_transaction"
+    "tests.test_native_windows_readiness_runner.AdapterFixtureStartupTests.test_dependency_failure_never_signals_ready_or_runs_transaction"
+    , "tests.test_native_windows_readiness_runner.AdapterFixtureStartupTests.test_environment_and_dependencies_load_before_ready_and_transaction"
+    , "tests.test_native_windows_readiness_runner.AdapterFixtureStartupTests.test_kill_reaches_the_child_and_the_next_child_still_starts"
+    , "tests.test_native_windows_readiness_runner.AdapterFixtureStartupTests.test_real_child_takes_caller_environment_but_no_test_process_state"
+    , "tests.test_native_windows_readiness_runner.AdapterFixtureStartupTests.test_stale_preload_environment_falls_back_to_a_spawned_child"
+    , "tests.test_native_windows_readiness_runner.AdapterFixtureStartupTests.test_start_method_is_forkserver_on_linux_only"
     , "tests.test_native_windows_readiness_runner.AdapterFixtureStartupTests.test_startup_handshake_returns_worker_for_callers_operation_deadline"
     , "tests.test_native_windows_readiness_runner.AdapterFixtureStartupTests.test_startup_timeout_kills_and_joins_worker_instead_of_certifying_it"
     , "tests.test_native_windows_readiness_runner.EvidenceWriteFailureTests.test_exited_worker_reports_exit_instead_of_a_timeout"
