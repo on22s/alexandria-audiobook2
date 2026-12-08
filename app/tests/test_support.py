@@ -19,6 +19,7 @@ import logging
 import os
 from pathlib import Path
 from pathlib import PurePosixPath
+import pickle
 import shutil
 import signal
 import subprocess
@@ -551,29 +552,54 @@ def snapshot_fixture_files(root, *, lock_files=()):
 
 
 
-def _run_adapter_fixture_process(ready, target, args):
-    # Spawn starts a fresh interpreter. Warm the actual structural-validator
-    # dependencies before starting the transaction's existing hang deadline.
+def ensure_adapter_fixture_context():
+    """Return the one start method for adapter fixture children.
+
+    A forkserver child is forked from a server process that starts once per
+    test process, never from the test process itself, so it inherits no test
+    module state, open files or locks. The server preloads PEFT and safetensors,
+    which a spawned child would import cold. Windows has no forkserver and
+    spawns. Side effect: sets the process-wide forkserver preload list.
+    """
+    import multiprocessing
+    if 'forkserver' not in multiprocessing.get_all_start_methods():
+        return multiprocessing.get_context('spawn')
+    context = multiprocessing.get_context('forkserver')
+    context.set_forkserver_preload(['peft', 'safetensors'])
+    return context
+
+
+def _run_adapter_fixture_process(ready, environment, target_payload, args):
+    # A forkserver child keeps the server's start-time environment. Apply the
+    # caller's, as spawn would, before the target's module is imported.
+    os.environ.clear()
+    os.environ.update(environment)
+    tempfile.tempdir = None
+    # Warm the actual structural-validator dependencies before starting the
+    # transaction's existing hang deadline.
     import peft
     import safetensors
+    target = pickle.loads(target_payload)
     ready.set()
     target(*args)
 
 
 def start_adapter_fixture_process(target, *args, startup_timeout=60):
-    """Start a real spawned adapter worker; bound imports separately from work.
+    """Start a real adapter worker process; bound imports separately from work.
 
     Full-suite discovery followed by a cold Windows spawn can spend over ten
     seconds importing PEFT/Transformers. Callers still join with their original
     operation timeout after this handshake. Import failure and startup timeout
-    are failures, never skips or successful transaction evidence.
+    are failures, never skips or successful transaction evidence. The target
+    must be a module-level function; it is imported in the child only after
+    the caller's environment is applied. Arguments must be plain data or
+    synchronization objects from ensure_adapter_fixture_context().
     """
-    import multiprocessing
     import time
-    context = multiprocessing.get_context('spawn')
+    context = ensure_adapter_fixture_context()
     ready = context.Event()
     process = context.Process(target=_run_adapter_fixture_process,
-                              args=(ready, target, args))
+                              args=(ready, dict(os.environ), pickle.dumps(target), args))
     process.start()
     deadline = time.monotonic() + startup_timeout
     while not ready.wait(min(0.1, max(0, deadline - time.monotonic()))):

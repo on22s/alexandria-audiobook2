@@ -2,7 +2,6 @@
 import contextlib
 import importlib.util
 import json
-import multiprocessing
 import os
 from pathlib import Path
 import tempfile
@@ -15,7 +14,8 @@ import promote_adapters as promotion
 from adapter_publication import CLI_PUBLICATION_JOURNAL
 from fastapi import HTTPException
 from routers import lora
-from tests.test_support import write_test_adapter, use_private_cpu_fixture_lock, start_adapter_fixture_process
+from tests.test_support import (write_test_adapter, use_private_cpu_fixture_lock, start_adapter_fixture_process,
+                                ensure_adapter_fixture_context)
 from utils import file_lock
 
 # An isolated saved source can reproduce the old defect without editing the tree.
@@ -258,8 +258,9 @@ class PromotionPublicationTransactionTests(unittest.TestCase):
     def test_cli_checks_scores_only_after_shared_manifest_lock_admission(self):
         with tempfile.TemporaryDirectory() as tmp:
             fixture = self.fixture(Path(tmp)); models, _source, _gates, _backups = fixture
-            ready = multiprocessing.get_context("spawn").Event()
-            entered = multiprocessing.get_context("spawn").Event()
+            context = ensure_adapter_fixture_context()
+            ready = context.Event()
+            entered = context.Event()
             with self.configured(fixture):
                 child = None
                 try:
