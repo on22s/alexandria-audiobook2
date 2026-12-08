@@ -184,6 +184,10 @@ class UnpairedStretchTests(unittest.TestCase):
         reply = [narrator("The door shut."), spoken("Go home."), narrator("The door shut."),
                  narrator("The door shut. Rain fell."), spoken("Wait,"), narrator("Tom said.")]
         self.assertIn(("source_unsupported_duplicate", None), codes(validate(text, reply)))
+        # So is one beside a copy the model voiced: both sides count the stretch whole.
+        reply = [narrator("The door shut."), spoken("Go home. The door shut."),
+                 narrator("The door shut. Rain fell."), spoken("Wait,"), narrator("Tom said.")]
+        self.assertIn(("source_unsupported_duplicate", None), codes(validate(text, reply)))
 
 
 class DuplicateMessageTests(unittest.TestCase):
