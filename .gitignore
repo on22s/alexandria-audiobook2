@@ -15,6 +15,7 @@ mlx_env/
 !.github/
 !.gitignore
 !.dockerignore
+!.graphifyignore
 !.githooks/
 !.githooks/pre-commit
 !.claude/
@@ -319,3 +320,6 @@ chunagon.md
 chunagon.txt
 chunagon.txt.*
 alexandria-private-evaluation/
+
+# Graphify local knowledge graph artifacts (regenerable via `graphify extract . --code-only`)
+graphify-out/
