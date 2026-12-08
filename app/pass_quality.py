@@ -2061,26 +2061,16 @@ _AUTO_LOCATION = _get_auto_location_pattern(_AUTO_NOMINAL, _AUTO_LOCATION_PREP)
 # she read"). Consume the head and lower-case common words in its attachment.
 _AUTO_COMMON_WORD = rf"(?!(?i:he|she|they|we|you|i|it|who|which|that)\b){_AUTO_NP_WORD}"
 # #2759: a quoted term inside a noun phrase, as in "the infamous 'Hell' mode".
-# An article and exactly one word lead to it, so the word before the quote is
-# inside the noun phrase. A second word can be a verb ("the girl screamed"),
-# and a demonstrative can be a pronoun or start a clause ("that she", "the
-# crowd that chanted"), so neither leads to a term. A lower-case noun follows.
-# The word after the quote must be able to head a noun phrase, so the quote
-# modifies it. Without one the quote heads the phrase itself, and an utterance
-# can ("they heard the faint 'Help' again"). Adverbs not ending in "-ly",
-# determiners and question words are closed classes, so they are listed.
+# These patterns are a cheap first filter. They never free a quote on their
+# own: quote_role_parser.is_quoted_noun_modifier must also find the quote
+# modifying the noun after it. An article and exactly one word lead to the
+# quote. A second word can be a verb ("the girl screamed"), and a
+# demonstrative can be a pronoun or start a clause ("that she", "the crowd
+# that chanted"). A lower-case word follows the quote.
 # A body with clause punctuation or a dash anywhere, or a final full stop
 # before any nested closing mark or emphasis marker, is shaped like speech.
 _AUTO_TERM_MODIFIER_LEAD = re.compile(r"\b(?:the|an?)\s+[^\W\d_][\w’'-]*\s+$", re.I)
-_AUTO_TERM_MODIFIER_HEAD = re.compile(
-    r"[ \t]+(?!(?:or|but|nor|to|for|into|onto|upon|as|than|so|if|when|while|because|until|till|before|after"
-    r"|about|against|around|between|among|within|without|during|since)\b)"
-    r"(?!(?:again|twice|thrice|once|back|too|also|still|now|then|here|there|ever|never|yet|soon|later|even"
-    r"|just|only|almost|already|always|often|sometimes|seldom|perhaps|maybe|quite|rather|very|much|more|most"
-    r"|less|least|well|far|away|off|out|up|down|together|aloud|anew|instead|afterwards|forward|home|today"
-    r"|tonight|tomorrow|yesterday|where|whose|whom|what|why|how|all|every|each|some|any|no|not|both|either"
-    r"|neither|his|her|its|their|our|my|your|this|these|those)\b)"
-    rf"(?=[a-z]){_AUTO_COMMON_WORD}\b(?<!ly)")
+_AUTO_TERM_MODIFIER_HEAD = re.compile(r"[ \t]+[a-z]")
 _AUTO_CLAUSE_SHAPED_BODY = re.compile(r"[,;:!?…。！？，、—–]|--|\.[\"'’”»」』)\]_*]*\s*$")
 _AUTO_COMMON_NOMINAL = rf"{_AUTO_COMMON_WORD}(?:\s+(?=(?-i:[a-z])){_AUTO_COMMON_WORD}){{0,3}}?"
 _AUTO_PLACEMENT_PREP = rf"(?:{_AUTO_LOCATION_PREP}|beneath|below)"
@@ -2448,17 +2438,39 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                 if is_default:
                     if (auto_quote_roles is True and role == "SPOKEN" and _AUTO_TERM_MODIFIER_LEAD.search(prefix)
                             and _AUTO_TERM_MODIFIER_HEAD.match(suffix) and not _AUTO_FINITE_PREDICATE.match(suffix)
-                            and not _AUTO_CLAUSE_SHAPED_BODY.search(body)):
-                        # #2759: no rule says this quote is speech, and it is
-                        # shaped like a term that modifies a noun, as in "the
-                        # infamous 'Hell' mode". The gate must not hold the
-                        # model to the guess.
+                            and not _AUTO_CLAUSE_SHAPED_BODY.search(body)
+                            and _is_auto_quoted_noun_modifier(text, start, end)):
+                        # #2759: no rule says this quote is speech, and the
+                        # parse reads it as a term that modifies a noun, as in
+                        # "the infamous 'Hell' mode". The gate must not hold
+                        # the model to the guess.
                         role = None
                     if default_sink is not None:
                         default_sink.append((start, end, role))
         changed |= role != ("NARRATOR" if single else "SPOKEN")
         result.append((start, end, role))
     return result if changed else []
+
+
+# #2759: the sentence the parse reads around a quote ends at a sentence mark
+# or a paragraph break, and reaches at most this far on each side.
+_AUTO_SENTENCE_REACH = 300
+_AUTO_SENTENCE_BREAK = re.compile(r"[.!?…;:]+[\"'’”»)\]_*]*(?=\s)|\n[ \t]*\n")
+
+
+def _is_auto_quoted_noun_modifier(text, start, end):
+    """Whether the parse of its sentence reads the quote at text[start:end + 1]
+    as a modifier of the noun after it (#2759). No parser means False."""
+    first = max(0, start - _AUTO_SENTENCE_REACH)
+    for brk in _AUTO_SENTENCE_BREAK.finditer(text, first, start):
+        first = brk.end()
+    first += len(text[first:start]) - len(text[first:start].lstrip())
+    stop = min(len(text), end + 1 + _AUTO_SENTENCE_REACH)
+    brk = _AUTO_SENTENCE_BREAK.search(text, end + 1, stop)
+    if brk:
+        stop = brk.end()
+    import quote_role_parser
+    return quote_role_parser.is_quoted_noun_modifier(text[first:stop], start - first, end - first)
 
 
 def _is_unreadable_auto_row(row):

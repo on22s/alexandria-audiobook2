@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pass_quality as pq
+import quote_role_parser
 import three_pass_generate as tp
 from generate_script import LLMGenParams
 from validation_reporting import format_validation_findings
@@ -21,6 +22,7 @@ REPRO_CORRECT = [{"type": "NARRATOR", "text": REPRO.split("\n\n")[0]},
                  {"type": "SPOKEN", "text": "Not again,"}, {"type": "NARRATOR", "text": "Mara said."}]
 LEAD = 'Players could pick the “Extreme” mode. '
 TAIL = '\n\n“Quiet,” Mara said.'
+TAIL_CORRECT = [{"type": "SPOKEN", "text": "Quiet,"}, {"type": "NARRATOR", "text": "Mara said."}]
 
 
 def analyze(text, policy=POLICY):
@@ -64,11 +66,33 @@ class GuessedTermRoleTests(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertEqual(["quote_region_misclassified"], [f["code"] for f in report["findings"]])
 
-    def test_another_term_inside_a_noun_phrase_is_left_to_the_model(self):
-        text = LEAD + "Then came the usual “Not again” chant from the back row." + TAIL
-        analysis = analyze(text)
-        self.assertIsNone(get_role(text, analysis, "Not again"))
-        self.assertIn(None, [role for _, _, role in analysis["auto_quote_defaults"]])
+    def test_terms_that_modify_a_noun_are_left_to_the_model(self):
+        cases = {
+            "a phrase term": ("Then came the usual “Not again” chant from the back row.", "Not again"),
+            "the issue's term at a sentence end": ("He beat the infamous “Hell” mode at last.", "Hell"),
+            "a greeting as a modifier": ("He kept the old “Hello” routine.", "Hello"),
+            "an article other than the": ("He shouted an angry “No” verdict.", "No"),
+            "a plural noun": ("They heard the faint “Help” songs at night.", "Help"),
+        }
+        for label, (middle, body) in cases.items():
+            with self.subTest(label):
+                text = LEAD + middle + TAIL
+                analysis = analyze(text)
+                self.assertIsNone(get_role(text, analysis, body))
+                start = text.index("“" + body)
+                self.assertIn((start, start + len(body) + 1, None), analysis["auto_quote_defaults"])
+                self.assertTrue(validate(text, narrate(text)[:1] + TAIL_CORRECT, analysis)["passed"])
+
+    def test_without_a_parse_the_guess_binds(self):
+        # The shape filters never free a quote alone. No parser, or a parse
+        # that fails, keeps the guess bound.
+        def broken(text):
+            raise RuntimeError("parse failed")
+        for label, parser in (("no parser", None), ("a failing parse", broken)):
+            with self.subTest(label), patch.object(quote_role_parser, "_ensure_parser", return_value=parser):
+                analysis = analyze(REPRO)
+                self.assertEqual("SPOKEN", get_role(REPRO, analysis, "Hell"))
+                self.assertFalse(validate(REPRO, REPRO_CORRECT, analysis)["passed"])
 
     def test_clause_shaped_guesses_still_bind(self):
         cases = {
@@ -144,6 +168,79 @@ class GuessedTermRoleTests(unittest.TestCase):
             with self.subTest(label):
                 self.assert_guess_binds(LEAD + middle + TAIL, "Help")
 
+    # Every speech shape the second review found freed. Each reply that
+    # narrates the quote passed the gate there and failed on main.
+    REVIEW_SPEECH = {
+        "a speech verb after the quote": [
+            "Then a voice “Come in” spoke from behind the door.", "Then the clerk “Next” says to the line.",
+            "Then a voice “Hullo” replies from the dark.", "Then the raven “Nevermore” quoth he.",
+            "She looked at the sky “Rain again” thought Mara."],
+        "a subject after the quote": [
+            "Then the boy “Run” somebody yelled.", "Then the boy “Run” someone yelled.",
+            "Then the boy “Run” everyone yelled.", "Then the boy “Run” nobody yelled.",
+            "She told the child “Hush” mother said.", "She told the child “Hush” mother quietly said.",
+            "Then the boy “Run” tom said."],
+        "a quantity, time word or comparative after the quote": [
+            "She screamed at the boy “Run” three times.", "She screamed at the boy “Run” many times.",
+            "She screamed at the boy “Run” several times.", "She screamed at the boy “Run” last night.",
+            "She screamed at the boy “Run” next morning.", "She screamed at the boy “Run” first.",
+            "She screamed at the boy “Run” louder.", "She let out a shrill “Help” three times."],
+        "a conjunction or preposition after the quote": [
+            "She screamed at the boy “Run” though he could not hear.",
+            "She screamed at the boy “Run” although he could not hear.",
+            "She screamed at the boy “Run” unless he stopped.", "She screamed at the boy “Run” whenever he stopped.",
+            "She screamed at the boy “Run” like a madwoman.", "She screamed at the boy “Run” despite the noise.",
+            "She screamed at the boy “Run” past midnight."],
+        "a speech verb before the article": [
+            "He muttered a quiet “Thanks” though he meant none of it.", "He shouted an angry “No” whenever asked."],
+        "a greeting given as a speech act": [
+            "He gave a cheerful “Good morning” though nobody answered.", "He offered a quiet “Thanks” like always."],
+        "French a (has)": [
+            "Il a dit « Bonjour » doucement.", "Elle a crié « Au secours » plusieurs fois.",
+            "Il a murmuré “Merci” encore.", "Elle a hurlé “Non” trois fois."],
+        "Spanish, Italian or Portuguese a (to)": [
+            "Le dijo a Juan “Vete” otra vez.", "Gritó a María «Corre» varias veces.",
+            "Disse a Marco “Vieni” piano.", "Ele gritou a Maria “Corre” muitas vezes."],
+        "a present-tense verb after an utterance": [
+            "Then a shrill “Help” cuts through the night.", "Then a shrill “Help” sounds through the night.",
+            "Then a shrill “Help” floats through the night.", "Then a shrill “Help” reaches the night.",
+            "Then a shrill “Help” goes through the night."],
+        "dialect a (have)": ["I would a screamed “Help” louder."],
+        # Found by this round's fuzz: the parse reads the verb as a noun.
+        "a bare verb after a perception verb's object": [
+            "We heard a faint “Help” fade through the night.", "They heard a sharp “Help” boom through the night.",
+            "He heard the old “Help” shatter through the night.", "They heard a sharp “Help” trail through the night."],
+        "a verb's -s form after the quote": [
+            "Then came a shrill “Help” pierces through the night.", "They heard a sharp “Help” pierces through the night.",
+            "He heard the old “Help” shatters through the night."],
+        "an unknown word after the quote, tagged a noun": [
+            "He muttered a quiet “Thanks” doucement.", "She let out a shrill “Merci” doucement.",
+            "Then came the usual “Hell” doucement."],
+        "a speech verb and its addressee before the quote": [
+            "She told the child “Hush” verdict.", "She screamed at the boy “Run” mode.",
+            "She told the child “Run” song at night."],
+    }
+
+    def test_speech_shapes_from_the_reviews_still_bind(self):
+        for shape, sentences in self.REVIEW_SPEECH.items():
+            for middle in sentences:
+                with self.subTest(shape=shape, sentence=middle):
+                    mark = "«" if "«" in middle else "“"
+                    body = middle.split(mark)[1].split("»" if mark == "«" else "”")[0]
+                    self.assert_guess_binds(LEAD + middle + TAIL, body, mark)
+
+    def test_each_clause_mark_binds_a_quote_the_parse_would_free(self):
+        # For each sentence the parse alone reads the quote as a noun
+        # modifier, so the clause mark is the only reason the guess binds.
+        bodies = ("Hell, yes", "Very; hard", "Hell: yes", "Hell!", "Hell?", "Hell…", "Hell。", "Hell！", "Hell？",
+                  "Hell，", "Hell、", "Hell— yes", "Hell–", "Hell--", "Hell.", "Hell._")
+        for body in bodies:
+            with self.subTest(body):
+                middle = f"He beat the infamous “{body}” mode at last."
+                start = middle.index("“")
+                self.assertTrue(quote_role_parser.is_quoted_noun_modifier(middle, start, start + len(body) + 1))
+                self.assert_guess_binds(LEAD + middle + TAIL, body)
+
     def test_leads_that_are_not_an_article_and_one_word_still_bind(self):
         cases = {
             "a three-word lead": "The old man screamed “Help” slogans at them.",
@@ -174,9 +271,9 @@ class GuessedTermRoleTests(unittest.TestCase):
         self.assertTrue(analysis["auto_quote_unverified"])
         self.assertIn((start, start + 5, None), analysis["auto_quote_defaults"])
 
-    def assert_guess_binds(self, text, body):
+    def assert_guess_binds(self, text, body, mark="“"):
         analysis = analyze(text)
-        start = text.index("“" + body)
+        start = text.index(mark + body)
         self.assertEqual("SPOKEN", get_role(text, analysis, body))
         self.assertIn((start, start + len(body) + 1, "SPOKEN"), analysis["auto_quote_defaults"])
         self.assertFalse(validate(text, narrate(text), analysis)["passed"])
@@ -229,6 +326,109 @@ class GuessedTermRoleTests(unittest.TestCase):
             entries = tp.segment_chunk(client, "stub", REPRO, params, quote_analysis=analyze(REPRO))
         self.assertEqual(REPRO_CORRECT, entries)
         self.assertEqual(1, len(calls))
+
+
+class QuotedNounModifierParseTests(unittest.TestCase):
+    """quote_role_parser.is_quoted_noun_modifier, called directly so the
+    shape filters in pass_quality do not hide a condition. Each refused
+    sentence fails exactly one condition under en_core_web_sm 3.8.0."""
+
+    def is_modifier(self, sentence):
+        start = max(sentence.rfind("“"), sentence.rfind("«"))
+        close = sentence.index("»" if sentence[start] == "«" else "”", start)
+        return quote_role_parser.is_quoted_noun_modifier(sentence, start, close)
+
+    def test_a_term_that_modifies_the_noun_after_it(self):
+        for sentence in ("He beat the infamous “Hell” mode at last.",
+                         "Then came the usual “Not again” chant from the back row.",
+                         "He hated the old «Hell» mode."):
+            with self.subTest(sentence):
+                self.assertTrue(self.is_modifier(sentence))
+
+    def test_each_condition_refuses_on_its_own(self):
+        cases = {
+            "the word after the quote is not a common noun": "He beat the infamous “Hell” Mode.",
+            "the noun is not in the English lexicon": "He beat the infamous “Hell” doucement.",
+            "the parse has no verb at its root": "An old “Hell” mode, at last.",
+            "the noun is the subject of a later verb": "The old “Hell” mode of the game was hard.",
+            "a verb follows the noun, past an adverb": "He hated the old “Hell” mode once played.",
+            "the noun can be a verb": "He shouted an angry “No” vote.",
+            "a plural subject after its verb can be a verb": "Then came a shrill “Help” pierces through the night.",
+            "the lead is not an article": "He hated this infamous “Hell” mode.",
+            "the article belongs to another noun": "He read the dull “Not today” verdict.",
+            "the word before the quote modifies another noun": "He read the dull “Help” songs at night.",
+            "the word before the quote is a noun": "She told the child “Hush” verdict.",
+            "the word before the quote is a determiner": "He hated the a “Hell” mode.",
+            "the word before the quote is a verb": "He hated the running “Help” mode.",
+            "the quote holds a verb": "He hated the old “Go home” mode.",
+            "a quote token hangs from outside the phrase": "Then came a big “Not for sale” sign from the back.",
+            "no quote token modifies the noun": "He read the dull “His” verdict.",
+            "no article and word before the quote": "Old “Hell” mode was hard.",
+            "nothing follows the quote": "He beat the infamous “Hell”",
+        }
+        for label, sentence in cases.items():
+            with self.subTest(label):
+                self.assertFalse(self.is_modifier(sentence))
+
+    def test_a_singular_subject_after_its_verb_may_be_a_verb_word(self):
+        # "chant" is a verb form, but a singular subject after its verb is not a verb.
+        self.assertTrue(self.is_modifier("Then came the usual “Not again” chant from the back row."))
+        self.assertTrue(quote_role_parser._can_be_verb("chant"))
+
+    def test_the_lexicon_reads_word_forms(self):
+        for word, verb, noun in (("mode", False, True), ("fade", True, True), ("faded", True, False),
+                                 ("pierces", True, True), ("cries", True, True), ("rang", True, False),
+                                 ("carriage", False, True), ("songs", False, True), ("geese", False, True),
+                                 ("doucement", False, False)):
+            with self.subTest(word):
+                self.assertEqual((verb, noun), (quote_role_parser._can_be_verb(word),
+                                                quote_role_parser._is_english_noun(word)))
+
+    def test_without_a_lexicon_the_guess_binds(self):
+        sentence = "He beat the infamous “Hell” mode at last."
+        real = quote_role_parser._get_lexicon
+        for missing in ("verb", "noun"):
+            with self.subTest(missing), patch.object(quote_role_parser, "_get_lexicon",
+                                                     side_effect=lambda pos: None if pos == missing else real(pos)):
+                self.assertFalse(self.is_modifier(sentence))
+
+    def test_a_lexicon_that_cannot_be_read_is_no_lexicon(self):
+        quote_role_parser._get_lexicon.cache_clear()
+        self.addCleanup(quote_role_parser._get_lexicon.cache_clear)
+        with patch("spacy.lookups.Lookups.from_disk", side_effect=OSError("unreadable")):
+            self.assertIsNone(quote_role_parser._get_lexicon("verb"))
+            self.assertTrue(quote_role_parser._can_be_verb("mode"))
+            self.assertFalse(quote_role_parser._is_english_noun("mode"))
+            self.assertFalse(self.is_modifier("He beat the infamous “Hell” mode at last."))
+
+    def test_the_parse_reads_the_quotes_own_sentence(self):
+        # A sentence mark or a blank line ends the sentence. A single line
+        # break does not: wrapped text breaks lines inside sentences.
+        # Without a mark, the sentence reaches 300 characters on each side.
+        unbroken = "x " * 200 + "He took the comic “purdah” carriage " + "y " * 200
+        cases = (("First one here. Then came the usual “Not again” chant; and more.",
+                  "Then came the usual “Not again” chant;"),
+                 ("A line.\n\nHe took the comic\n“purdah” carriage away\n\nNext part.",
+                  "He took the comic\n“purdah” carriage away\n\n"),
+                 (unbroken, unbroken[unbroken.index("“") - 300:unbroken.index("”") + 301].lstrip()))
+        for text, sentence in cases:
+            with self.subTest(sentence[:40]), patch.object(quote_role_parser, "is_quoted_noun_modifier",
+                                                           return_value=False) as parse:
+                pq._is_auto_quoted_noun_modifier(text, text.index("“"), text.index("”"))
+                self.assertEqual((sentence, sentence.index("“"), sentence.index("”")), parse.call_args.args)
+
+    def test_marks_that_are_not_tokens_refuse(self):
+        sentence = "He beat the infamous “Hell” mode at last."
+        self.assertFalse(quote_role_parser.is_quoted_noun_modifier(sentence, sentence.index("“") + 1,
+                                                                   sentence.index("”")))
+
+    def test_without_a_parse_nothing_is_a_modifier(self):
+        def broken(text):
+            raise RuntimeError("parse failed")
+        sentence = "He beat the infamous “Hell” mode at last."
+        for parser in (None, broken):
+            with self.subTest(parser=parser), patch.object(quote_role_parser, "_ensure_parser", return_value=parser):
+                self.assertFalse(self.is_modifier(sentence))
 
 
 class DisputedQuoteFindingTests(unittest.TestCase):
