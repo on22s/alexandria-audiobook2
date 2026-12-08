@@ -12,6 +12,7 @@ from unittest.mock import patch
 import book_state_transaction as books
 import core
 import three_pass_generate as worker
+from config_settings import LLMConfig
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from fastapi import FastAPI
@@ -79,7 +80,8 @@ class AdmittedWorkerMatrix(unittest.TestCase):
                           root / 'state.json')
         atomic_json_write({'llm_mode': 'local', 'generation': {},
                            'llm': {'model_name': 'fixture-model',
-                                   'base_url': 'http://localhost:1234/v1'}},
+                                   'base_url': 'http://localhost:1234/v1',
+                                   'retry_initial_delay_seconds': 0}},
                           root / 'config.json')
         states = {'script': {'running': False, 'logs': [], 'cancel': False}}
         scheduled = []
@@ -258,6 +260,14 @@ class AdmittedWorkerMatrix(unittest.TestCase):
         self.assertNotEqual(0, code)
         checkpoint = Path(script.three_pass_checkpoint_path(str(root / 'annotated_script.json')))
         self.assertFalse(checkpoint.exists())
+
+    def test_unset_retry_delay_keeps_the_production_default(self):
+        # _fixture sets the backoff to 0 to skip its waits. A config that
+        # leaves the delay unset must still give the 1 s production default.
+        config = {'llm_mode': 'local', 'generation': {},
+                  'llm': {'model_name': 'fixture-model', 'base_url': 'http://localhost:1234/v1'}}
+        self.assertEqual(1, worker.get_three_pass_run_params(config, {}).retry_initial_delay_seconds)
+        self.assertEqual(1, LLMConfig.model_fields['retry_initial_delay_seconds'].default)
 
 
 if __name__ == '__main__':

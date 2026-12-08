@@ -166,7 +166,7 @@ def _config(*, custom_prompts=False, custom_chunk=None, context=32768,
             'base_url': 'http://localhost:1235/v1', 'context_length': context,
             'max_output_tokens': 4096}
     if small_retries:
-        config['llm'].update(retry_initial_delay_seconds=0.01, retry_multiplier=1,
+        config['llm'].update(retry_initial_delay_seconds=0, retry_multiplier=1,
                              retry_max_delay_seconds=0.01, retry_jitter=0)
     if custom_prompts:
         config['prompts'] = {
