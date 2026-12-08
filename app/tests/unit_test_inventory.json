@@ -14227,6 +14227,7 @@
     "tests.test_recovery_worker_matrix.AdmittedWorkerMatrix.test_admitted_attribute_failure_then_native_skip_resumes_to_control"
     , "tests.test_recovery_worker_matrix.AdmittedWorkerMatrix.test_admitted_cast_run_uses_receipt_cast_digest"
     , "tests.test_recovery_worker_matrix.AdmittedWorkerMatrix.test_admitted_instruct_failure_and_supported_cli_segment_failure_recover_natively"
+    , "tests.test_recovery_worker_matrix.AdmittedWorkerMatrix.test_unset_retry_delay_keeps_the_production_default"
     , "tests.test_recovery_worker_matrix.AdmittedWorkerMatrix.test_worker_refuses_mismatched_receipt_digest"
   ]
   , "test_reference_audio_boundary": [
