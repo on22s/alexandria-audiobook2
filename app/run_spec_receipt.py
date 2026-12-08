@@ -113,9 +113,26 @@ def get_attempt_inputs(receipt):
                            'pending_manifest_recovery', 'manifest_at_start', 'checkpoint_generation')}
 
 
-def has_same_attempt_inputs(saved, recomputed):
-    """Compare all admitted inputs independently of predecessor evidence."""
-    return get_attempt_inputs(saved) == get_attempt_inputs(recomputed)
+# The order a mismatch is named in: the source identity first, then the Setup
+# spec, then the values the spec derives. A Setup change alters all of the
+# last three, and only the spec names the setting (#2758, #2760).
+RECOMPUTED_FIELDS = ('book_token', 'source_path_sha256', 'source_sha256', 'prepared_text_sha256',
+                     'options', 'spec', 'fingerprint', 'chunk_count')
+
+
+def get_attempt_inputs_mismatch(saved, recomputed):
+    """Compare all admitted inputs independently of predecessor evidence.
+
+    -> None when every input matches, else the first differing input as
+    {'field', 'expected', 'found'}, in RECOMPUTED_FIELDS order and then by name.
+    """
+    saved, recomputed = get_attempt_inputs(saved), get_attempt_inputs(recomputed)
+    if saved == recomputed:
+        return None
+    others = sorted((set(saved) | set(recomputed)) - set(RECOMPUTED_FIELDS))
+    key = next(key for key in (*RECOMPUTED_FIELDS, *others)
+               if (key in saved, saved.get(key)) != (key in recomputed, recomputed.get(key)))
+    return {'field': key, 'expected': saved.get(key), 'found': recomputed.get(key)}
 
 
 def get_checkpoint_spec_digest(receipt):
@@ -154,17 +171,17 @@ def get_receipt_mismatch(receipt, *, book_token, source_path, source_sha256,
         allow_nan=False).encode('utf-8')).hexdigest()
     if receipt.get('sha256') != expected:
         return {'field': 'receipt.sha256', 'expected': receipt.get('sha256'), 'found': expected}
-    checks = (
-        ('book_token', book_token),
-        ('source_path_sha256', hashlib.sha256(source_path.encode('utf-8')).hexdigest()),
-        ('source_sha256', source_sha256),
-        ('prepared_text_sha256', prepared_sha256),
-        ('options', options),
-        ('spec', spec or {}),
-        ('fingerprint', fingerprint),
-        ('chunk_count', chunk_count),
-    )
-    for key, value in checks:
-        if receipt.get(key) != value:
-            return {'field': key, 'expected': receipt.get(key), 'found': value}
+    checks = {
+        'book_token': book_token,
+        'source_path_sha256': hashlib.sha256(source_path.encode('utf-8')).hexdigest(),
+        'source_sha256': source_sha256,
+        'prepared_text_sha256': prepared_sha256,
+        'options': options,
+        'spec': spec or {},
+        'fingerprint': fingerprint,
+        'chunk_count': chunk_count,
+    }
+    for key in RECOMPUTED_FIELDS:
+        if receipt.get(key) != checks[key]:
+            return {'field': key, 'expected': receipt.get(key), 'found': checks[key]}
     return None

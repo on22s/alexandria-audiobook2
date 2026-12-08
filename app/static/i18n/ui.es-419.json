@@ -3105,6 +3105,7 @@
   "safety.generation.recovery_manifest_mismatch": "El avance guardado y su manifiesto no coinciden; se conservó el punto de control.",
   "safety.generation.recovery_proof_refusal": "No se pudo verificar la fuente del lote fallido; se conservó el punto de control. Inicia una nueva ejecución.",
   "safety.generation.recovery_selection_changed": "La fuente o el libro seleccionado cambió desde que comenzó la recuperación; se conservó el punto de control.",
+  "safety.generation.recovery_setup_changed": "La configuración cambió después de que comenzó esta ejecución: {settings}. Restaura esos ajustes para continuar o haz clic en Empezar de nuevo. Se conservó el punto de control.",
   "safety.generation.recovery_shape_refusal": "El punto de control recuperado no coincide con la estructura de la ejecución guardada; se conservó el punto de control. Inicia una nueva ejecución.",
   "safety.generation.recovery_source_cut": "El límite de un fragmento guardado divide una expresión de destino. Usa «Empezar de nuevo» con un tamaño de fragmento que mantenga la expresión completa.",
   "safety.generation.recovery_source_mismatch": "No se pudo verificar el avance guardado con la fuente.",

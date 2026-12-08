@@ -6634,6 +6634,24 @@ def _plan_selection_chunk_snapshot_locked(data_dir, previous_identity, same_byte
     return replacements, removals
 
 
+def is_unchanged_input_selection(state, input_path, book_id, book_token, source_sha256):
+    """Whether selecting `input_path` as `book_id` repeats the current selection (#2760).
+
+    Decided from recorded facts only: the selected path and book id, and the
+    selection the current book generation's script run recorded, which holds
+    the path, the content digest and the book token. `source_sha256` is the
+    digest read now. Without a recorded run there is no recorded digest, and a
+    source-scope selection is a different selection, so both answer False.
+    """
+    return (isinstance(input_path, str) and isinstance(source_sha256, str)
+            and input_path == state.get('input_file_path')
+            and book_id == state.get('active_book_id')
+            and '_source_scope' not in state
+            and state.get('script_generation_selection') == {
+                'book_token': book_token, 'source_path': input_path,
+                'source_sha256': source_sha256})
+
+
 def apply_book_input_selection(data_dir, input_path, book_id, *, timeout=10, before_publication=None,
                                saved_books_root=None):
     """Select an input under the same book-operation contract as load/jobs.
@@ -6677,6 +6695,13 @@ def apply_book_input_selection(data_dir, input_path, book_id, *, timeout=10, bef
                 # pending-selection case; unexpected I/O must propagate with
                 # the book state unchanged so a retry can rebind cleanly.
                 pass
+            if is_unchanged_input_selection(state, input_path, book_id, previous_token, new_digest):
+                # #2760: selecting the run's own file again, with the same
+                # bytes and book, changes nothing. Keep the book generation so
+                # saved progress stays resumable; write nothing.
+                if before_publication is not None:
+                    before_publication()
+                return previous_token
             state.update(input_file_path=input_path, active_book_id=book_id,
                          book_generation=uuid.uuid4().hex)
             new_token = get_book_operation_token(data_dir, state=state)
