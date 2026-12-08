@@ -2,9 +2,13 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -77,26 +81,156 @@ class NativeReadinessEvidenceTests(unittest.TestCase):
         self.assertIn('nothing was verified', report['setup_error'])
 
 
+# Set only in the test process while a fixture child starts; a child that
+# inherited the test process's memory would report it.
+_PARENT_ONLY_STATE = None
+
+
+def _report_fixture_state(path, descriptor, identity):
+    try:
+        status = os.fstat(descriptor)
+        inherited = [status.st_dev, status.st_ino] == identity
+    except OSError:
+        inherited = False
+    Path(path).write_text(json.dumps({
+        'module_state': _PARENT_ONLY_STATE,
+        'parent_module': 'aa2_parent_only_module' in sys.modules,
+        'environment': os.environ.get('AA2_FIXTURE_CALLER_ENV'),
+        'removed': os.environ.get('AA2_FIXTURE_SERVER_ONLY'),
+        'tempdir': os.path.normcase(tempfile.gettempdir()),
+        'descriptor': inherited,
+        'pid': os.getpid()}), encoding='utf-8')
+
+
+def _wait_to_be_killed():
+    time.sleep(60)
+
+
+def _report_hub_offline(path, started):
+    import huggingface_hub.constants
+    started.set()
+    Path(path).write_text(json.dumps(huggingface_hub.constants.HF_HUB_OFFLINE), encoding='utf-8')
+
+
 class AdapterFixtureStartupTests(unittest.TestCase):
-    def test_dependencies_load_before_ready_and_transaction(self):
-        from tests.test_support import _run_adapter_fixture_process
+    @classmethod
+    def setUpClass(cls):
+        # Present when this class starts the forkserver, so the server's
+        # environment holds a variable that a later caller can remove.
+        patcher = patch.dict(os.environ, {'AA2_FIXTURE_SERVER_ONLY': 'server'})
+        patcher.start()
+        cls.addClassCleanup(patcher.stop)
+
+    def test_start_method_is_forkserver_on_linux_only(self):
+        from tests import test_support
+        for platform, expected in (('linux', 'forkserver'), ('darwin', 'spawn'), ('win32', 'spawn')):
+            with self.subTest(platform=platform), patch.object(test_support.sys, 'platform', platform), \
+                 patch('multiprocessing.get_all_start_methods', return_value=['fork', 'spawn', 'forkserver']), \
+                 patch('multiprocessing.get_context') as get_context:
+                test_support.ensure_adapter_fixture_context()
+            get_context.assert_called_once_with(expected)
+
+    def test_stale_preload_environment_falls_back_to_a_spawned_child(self):
+        # The server's huggingface_hub read HF_HUB_OFFLINE when it started. A
+        # caller with the other value must get its own value, never the server's.
+        from tests.test_support import ensure_adapter_fixture_context, start_adapter_fixture_process
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            warm_started = ensure_adapter_fixture_context().Event()
+            warm = start_adapter_fixture_process(_report_hub_offline, str(root / 'warm.json'), warm_started)
+            warm.join(60)
+            self.assertEqual(0, warm.exitcode)
+            server_offline = json.loads((root / 'warm.json').read_text(encoding='utf-8'))
+            started = ensure_adapter_fixture_context().Event()
+            with patch.dict(os.environ, {'HF_HUB_OFFLINE': '0' if server_offline else '1'}):
+                child = start_adapter_fixture_process(_report_hub_offline, str(root / 'child.json'), started)
+                child.join(60)
+            self.assertEqual(0, child.exitcode)
+            self.assertTrue(started.is_set())
+            self.assertEqual(not server_offline, json.loads((root / 'child.json').read_text(encoding='utf-8')))
+
+    def test_environment_and_dependencies_load_before_ready_and_transaction(self):
+        from tests import test_support
         sequence = []
         def imported(name, *args, **kwargs):
-            sequence.append(name)
+            sequence.append((name, os.environ.get('AA2_FIXTURE_CALLER_ENV')))
+        def loaded(payload):
+            sequence.append(('target', payload, os.environ.get('AA2_FIXTURE_CALLER_ENV'),
+                             os.environ.get('AA2_FIXTURE_SERVER_ONLY')))
+            return lambda value: sequence.append(value)
         ready = Mock()
         ready.set.side_effect = lambda: sequence.append('ready')
-        with patch('builtins.__import__', side_effect=imported):
-            _run_adapter_fixture_process(ready, lambda value: sequence.append(value), ('transaction',))
-        self.assertEqual(['peft', 'safetensors', 'ready', 'transaction'], sequence)
+        environment = {**os.environ, 'AA2_FIXTURE_CALLER_ENV': 'caller'}
+        environment.pop('AA2_FIXTURE_SERVER_ONLY', None)
+        with patch.dict(os.environ, {'AA2_FIXTURE_CALLER_ENV': 'server', 'AA2_FIXTURE_SERVER_ONLY': 'server'}), \
+             patch.object(test_support.tempfile, 'tempdir', 'server-tempdir'), \
+             patch.object(test_support.pickle, 'loads', side_effect=loaded), \
+             patch('builtins.__import__', side_effect=imported):
+            test_support._run_adapter_fixture_process(ready, environment, b'target', ('transaction',))
+            self.assertIsNone(test_support.tempfile.tempdir)
+        self.assertEqual([('peft', 'caller'), ('safetensors', 'caller'), ('target', b'target', 'caller', None),
+                          'ready', 'transaction'], sequence)
 
     def test_dependency_failure_never_signals_ready_or_runs_transaction(self):
-        from tests.test_support import _run_adapter_fixture_process
-        ready, target = Mock(), Mock()
-        with patch('builtins.__import__', side_effect=ImportError('missing dependency')):
+        from tests import test_support
+        ready = Mock()
+        with patch.dict(os.environ), patch.object(test_support.tempfile, 'tempdir', None), \
+             patch.object(test_support.pickle, 'loads') as loads, \
+             patch('builtins.__import__', side_effect=ImportError('missing dependency')):
             with self.assertRaises(ImportError):
-                _run_adapter_fixture_process(ready, target, ())
+                test_support._run_adapter_fixture_process(ready, dict(os.environ), b'target', ())
         ready.set.assert_not_called()
-        target.assert_not_called()
+        loads.assert_not_called()
+
+    def test_real_child_takes_caller_environment_but_no_test_process_state(self):
+        # Spawn and forkserver must both pass. A plain fork, or a forkserver
+        # child that kept the server's start-time environment, must fail. The
+        # check on a removed variable needs the server to have started under
+        # setUpClass, which holds when this class starts it.
+        import types
+        from tests.test_support import start_adapter_fixture_process
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Start the shared server, if any, before the parent changes state.
+            warm = start_adapter_fixture_process(_report_fixture_state, str(root / 'warm.json'), -1, [0, 0])
+            warm.join(60)
+            self.assertEqual(0, warm.exitcode)
+            child_tmp = root / 'child-tmp'
+            child_tmp.mkdir()
+            report = root / 'report.json'
+            with open(root / 'held', 'wb') as held, \
+                 patch(f'{__name__}._PARENT_ONLY_STATE', 'parent'), \
+                 patch.dict(sys.modules, {'aa2_parent_only_module': types.ModuleType('aa2_parent_only_module')}), \
+                 patch.dict(os.environ, {'AA2_FIXTURE_CALLER_ENV': 'caller', 'TMPDIR': str(child_tmp)}):
+                del os.environ['AA2_FIXTURE_SERVER_ONLY']
+                status = os.fstat(held.fileno())
+                child = start_adapter_fixture_process(
+                    _report_fixture_state, str(report), held.fileno(), [status.st_dev, status.st_ino])
+                child.join(60)
+            self.assertEqual(0, child.exitcode)
+            state = json.loads(report.read_text(encoding='utf-8'))
+            self.assertNotEqual(os.getpid(), state.pop('pid'))
+            self.assertEqual({'module_state': None, 'parent_module': False, 'environment': 'caller', 'removed': None,
+                              'tempdir': os.path.normcase(os.path.abspath(child_tmp)), 'descriptor': False},
+                             state)
+
+    def test_kill_reaches_the_child_and_the_next_child_still_starts(self):
+        from tests.test_support import start_adapter_fixture_process
+        child = start_adapter_fixture_process(_wait_to_be_killed)
+        try:
+            self.assertTrue(child.is_alive())
+            child.kill()
+            child.join(10)
+            self.assertFalse(child.is_alive())
+            self.assertEqual(-signal.SIGKILL if os.name != 'nt' else -signal.SIGTERM, child.exitcode)
+        finally:
+            if child.is_alive():
+                child.kill()
+            child.join(5)
+        with tempfile.TemporaryDirectory() as tmp:
+            after = start_adapter_fixture_process(_report_fixture_state, str(Path(tmp) / 'after.json'), -1, [0, 0])
+            after.join(60)
+            self.assertEqual(0, after.exitcode)
 
     def test_startup_timeout_kills_and_joins_worker_instead_of_certifying_it(self):
         from tests.test_support import start_adapter_fixture_process
@@ -107,7 +241,7 @@ class AdapterFixtureStartupTests(unittest.TestCase):
         with patch('multiprocessing.get_context', return_value=context), \
              patch('time.monotonic', side_effect=[0, 60, 60]):
             with self.assertRaisesRegex(AssertionError, 'timed out initializing'):
-                start_adapter_fixture_process(Mock())
+                start_adapter_fixture_process(_wait_to_be_killed)
         process.start.assert_called_once_with()
         process.kill.assert_called_once_with()
         process.join.assert_called_once_with(5)
@@ -117,7 +251,7 @@ class AdapterFixtureStartupTests(unittest.TestCase):
         context = Mock()
         context.Event.return_value.wait.return_value = True
         with patch('multiprocessing.get_context', return_value=context):
-            process = start_adapter_fixture_process(Mock())
+            process = start_adapter_fixture_process(_wait_to_be_killed)
         self.assertIs(process, context.Process.return_value)
         process.join.assert_not_called()
         process.kill.assert_not_called()
@@ -150,7 +284,7 @@ class EvidenceWriteFailureTests(unittest.TestCase):
         process.exitcode = 1
         with patch('multiprocessing.get_context', return_value=context):
             with self.assertRaisesRegex(AssertionError, 'exited before initialization.*exitcode=1'):
-                start_adapter_fixture_process(Mock())
+                start_adapter_fixture_process(_wait_to_be_killed)
         process.kill.assert_not_called()
         process.join.assert_called_once_with(5)
 

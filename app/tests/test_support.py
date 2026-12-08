@@ -19,6 +19,7 @@ import logging
 import os
 from pathlib import Path
 from pathlib import PurePosixPath
+import pickle
 import shutil
 import signal
 import subprocess
@@ -551,29 +552,86 @@ def snapshot_fixture_files(root, *, lock_files=()):
 
 
 
-def _run_adapter_fixture_process(ready, target, args):
-    # Spawn starts a fresh interpreter. Warm the actual structural-validator
-    # dependencies before starting the transaction's existing hang deadline.
+# Adapter fixture children on Linux fork from one forkserver per test process.
+# The server starts with the first child, and again with the next child after
+# it dies. A child applies the caller's environment, cwd and sys.path, so it
+# matches a spawned child except in what it copies from the server:
+# - Modules the preload imported (PEFT, safetensors and Torch, Transformers,
+#   huggingface_hub and numpy under them) keep the values they read from the
+#   environment when the server started. When a variable with one of
+#   _PRELOAD_ENVIRONMENT_PREFIXES differs between the server and the caller,
+#   the child exits with _STALE_PRELOAD_EXIT before ready and the helper
+#   spawns that call instead, so the child never reads a stale value. Other
+#   import-time variables are not checked: TORCHINDUCTOR_*, TORCHDYNAMO_*,
+#   XDG_*, OMP_* and similar. The preload itself sets KMP_INIT_AT_FORK,
+#   KMP_DUPLICATE_LIB_OK and TORCHINDUCTOR_CACHE_DIR in the server, which a
+#   spawned child would set on import, and the child drops them unless the
+#   caller has them.
+# - The numpy RNG state, the Torch seed and the str hash seed are the server's,
+#   so every child draws the same numpy and Torch numbers and hashes alike.
+#   `random` is reseeded after fork.
+# - The umask and descriptors 1 and 2 are the ones the test process had when
+#   the server started.
+# - When the server dies, a child still running reports exit code 255, not its
+#   own. The next start runs a new server.
+# macOS and Windows spawn: a fork after macOS system frameworks load can crash,
+# and Windows has no forkserver.
+_PRELOAD_ENVIRONMENT_PREFIXES = ('HF_', 'HUGGINGFACE_', 'TRANSFORMERS_', 'TORCH_', 'PYTORCH_',
+                                 'PEFT_', 'SAFETENSORS_', 'CUDA_', 'HIP_', 'ROCR_', 'ROCM_')
+_STALE_PRELOAD_EXIT = 75
+
+
+def ensure_adapter_fixture_context():
+    """Return the one start method for adapter fixture children.
+
+    Linux uses a forkserver: a child forks from a server process, never from
+    the test process, so it inherits no test module state, open files or
+    locks. The server preloads PEFT and safetensors, which a spawned child
+    would import cold. Every other platform spawns. Side effect: sets the
+    process-wide forkserver preload list.
+    """
+    import multiprocessing
+    if not sys.platform.startswith('linux') or 'forkserver' not in multiprocessing.get_all_start_methods():
+        return multiprocessing.get_context('spawn')
+    context = multiprocessing.get_context('forkserver')
+    context.set_forkserver_preload(['peft', 'safetensors'])
+    return context
+
+
+def get_stale_preload_variables(server_environment, caller_environment):
+    """Name the preload-read variables whose server value differs from the caller's."""
+    return sorted(name for name in server_environment.keys() | caller_environment.keys()
+                  if name.startswith(_PRELOAD_ENVIRONMENT_PREFIXES)
+                  and server_environment.get(name) != caller_environment.get(name))
+
+
+def _run_adapter_fixture_process(ready, environment, target_payload, args):
+    stale = get_stale_preload_variables(os.environ, environment)
+    if stale:
+        # Names only: values can be tokens such as HF_TOKEN.
+        print(f'Adapter fixture server started with different {", ".join(stale)}; '
+              'spawning this child instead', file=sys.stderr, flush=True)
+        sys.exit(_STALE_PRELOAD_EXIT)
+    # A forkserver child keeps the server's start-time environment. Apply the
+    # caller's, as spawn would, before the target's module is imported.
+    os.environ.clear()
+    os.environ.update(environment)
+    tempfile.tempdir = None
+    # Warm the actual structural-validator dependencies before starting the
+    # transaction's existing hang deadline.
     import peft
     import safetensors
+    target = pickle.loads(target_payload)
     ready.set()
     target(*args)
 
 
-def start_adapter_fixture_process(target, *args, startup_timeout=60):
-    """Start a real spawned adapter worker; bound imports separately from work.
-
-    Full-suite discovery followed by a cold Windows spawn can spend over ten
-    seconds importing PEFT/Transformers. Callers still join with their original
-    operation timeout after this handshake. Import failure and startup timeout
-    are failures, never skips or successful transaction evidence.
-    """
-    import multiprocessing
+def _start_adapter_fixture_child(context, payload, args, startup_timeout):
+    """Start one child; return None when its forkserver read a stale environment."""
     import time
-    context = multiprocessing.get_context('spawn')
     ready = context.Event()
     process = context.Process(target=_run_adapter_fixture_process,
-                              args=(ready, target, args))
+                              args=(ready, dict(os.environ), payload, args))
     process.start()
     deadline = time.monotonic() + startup_timeout
     while not ready.wait(min(0.1, max(0, deadline - time.monotonic()))):
@@ -582,9 +640,34 @@ def start_adapter_fixture_process(target, *args, startup_timeout=60):
             if alive:
                 process.kill()
             process.join(5)
+            if (not alive and process.exitcode == _STALE_PRELOAD_EXIT
+                    and context.get_start_method() != 'spawn'):
+                return None
             reason = (f'timed out initializing after {startup_timeout}s' if alive
                       else 'exited before initialization')
             raise AssertionError(f'Adapter fixture {reason} (exitcode={process.exitcode})')
+    return process
+
+
+def start_adapter_fixture_process(target, *args, startup_timeout=60):
+    """Start a real adapter worker process; bound imports separately from work.
+
+    Full-suite discovery followed by a cold Windows spawn can spend over ten
+    seconds importing PEFT/Transformers. Callers still join with their original
+    operation timeout after this handshake. Import failure and startup timeout
+    are failures, never skips or successful transaction evidence. The target
+    must be a module-level function; it is imported in the child only after
+    the caller's environment is applied. Arguments must be plain data or
+    synchronization objects from ensure_adapter_fixture_context(). See the
+    comment above _PRELOAD_ENVIRONMENT_PREFIXES for what a Linux child shares
+    with its forkserver.
+    """
+    import multiprocessing
+    payload = pickle.dumps(target)
+    process = _start_adapter_fixture_child(ensure_adapter_fixture_context(), payload, args, startup_timeout)
+    if process is None:
+        process = _start_adapter_fixture_child(multiprocessing.get_context('spawn'), payload, args,
+                                               startup_timeout)
     return process
 
 
