@@ -88,7 +88,8 @@ class RecoveryCase(unittest.TestCase):
         self.config = self.root / 'config.json'
         atomic_json_write({'llm_mode': 'local', 'generation': {'three_pass_chunk_size': 50000},
                            'llm': {'model_name': 'fixture-model', 'context_length': 262144,
-                                   'base_url': 'http://localhost:1234/v1'}}, self.config)
+                                   'base_url': 'http://localhost:1234/v1',
+                                   'retry_initial_delay_seconds': 0}}, self.config)
         self.output = self.root / 'annotated_script.json'
         self.states = {'script': {'running': False, 'logs': [], 'cancel': False}}
         self.scheduled = []
