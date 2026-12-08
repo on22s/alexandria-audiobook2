@@ -1,0 +1,35 @@
+# Exclude tests, fixtures, vendored assets, experiment archives, and runtime
+# artifacts so `graphify extract . --code-only` focuses on production code.
+# Remove `app/tests/` locally if you want `graphify tests <symbol>` (40 MB graph).
+ab_test_runtime/
+app/api_contract/
+app/env/
+app/experiments/
+app/fixtures/
+app/static/vendor/
+app/tests/
+codebase-analysis-docs/
+fork-adoption-evidence/
+graphify-out/
+reports/
+run_chains/
+
+# Exclude large generated/translated/archive docs so semantic LLM passes
+# focus on live architecture and design docs (CLAUDE.md, README.md, docs/design/).
+GOALS.md
+LEGACY_ATTRIBUTION_AUDIT_2026-08-05.md
+README_CN.md
+README_ES.md
+README_JA.md
+RECIPES.md
+RESULTS_INDEX.md
+THIRD_PARTY_NOTICES.md
+results_index.csv
+docs/audits/
+docs/benchmarks/
+docs/history/
+docs/remediation/
+docs/results/
+docs/screenshots/
+docs/superpowers/
+docs/wiki/
