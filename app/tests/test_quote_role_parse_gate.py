@@ -1234,7 +1234,7 @@ class ParseGatePolicyTests(unittest.TestCase):
                 "model_name": "fixture-model",
                 "base_url": "http://localhost:1234/v1",
                 "context_length": 8192,
-                "retry_initial_delay_seconds": 0.01,
+                "retry_initial_delay_seconds": 0,
                 "retry_multiplier": 1,
                 "retry_max_delay_seconds": 0.01,
                 "retry_jitter": 0,
