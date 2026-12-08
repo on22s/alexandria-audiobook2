@@ -351,6 +351,7 @@ class QuotedNounModifierParseTests(unittest.TestCase):
             "the noun is not in the English lexicon": "He beat the infamous “Hell” doucement.",
             "the parse has no verb at its root": "An old “Hell” mode, at last.",
             "the noun is the subject of a later verb": "The old “Hell” mode of the game was hard.",
+            "the noun is the passive subject of a later verb": "Then the usual “Help” cry of the crowd was heard.",
             "a verb follows the noun, past an adverb": "He hated the old “Hell” mode once played.",
             "the noun can be a verb": "He shouted an angry “No” vote.",
             "a plural subject after its verb can be a verb": "Then came a shrill “Help” pierces through the night.",
