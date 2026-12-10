@@ -193,6 +193,19 @@ class SoundDesignDecodeTests(unittest.TestCase):
                 result = self.decode(root, 'quiet.wav', 'quiet.pcm')
             self.assertEqual(f'{decoder.CONVERSION}:{resampler}', result['conversion'])
 
+    def test_only_samples_past_full_scale_count_as_clipped(self):
+        # Exactly full scale is a valid sample. Only the two values past it count.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            sf.write(root/'source.wav', np.zeros(48000), 48000)
+            output = np.zeros(24000)
+            output[:4] = (1., -1., 1.25, -1.25)
+            fake, _ = self.fake_decoder(resampled=output.astype('<f8').tobytes())
+            with patch.object(decoder, '_run_owned_check', side_effect=fake), \
+                    self.assertLogs(decoder.logger, 'WARNING'):
+                result = self.decode(root, 'source.wav')
+            self.assertEqual(f'{decoder.CONVERSION}:swr2:clipped=2', result['conversion'])
+
     def test_full_scale_resampled_source_clips_overshoot_and_is_not_refused(self):
         for rate in (48000, 22050):
             with self.subTest(rate=rate), tempfile.TemporaryDirectory() as directory:

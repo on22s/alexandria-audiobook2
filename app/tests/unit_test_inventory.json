@@ -17718,6 +17718,7 @@
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_nonfinite_or_overrange_float_sources_are_refused"
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_nonfinite_resampler_output_is_refused"
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_ogg_and_mp3_preserve_stereo_rate_and_full_length"
+    , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_only_samples_past_full_scale_count_as_clipped"
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_resampled_48k_source_records_its_resampler_and_target_clock"
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_resampler_choice_follows_the_ffmpeg_build"
     , "tests.test_sound_design_decode.SoundDesignDecodeTests.test_source_change_after_decode_refuses_success_and_retains_recovery_bytes"
