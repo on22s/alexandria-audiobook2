@@ -39,12 +39,17 @@ def time_suite():
 
 
 def get_module_seconds(test_times):
-    """Sum per-test seconds by module stem, rounded to 0.1 s."""
+    """Sum per-test seconds by module stem, rounded to 0.1 s and at least 0.1 s.
+
+    The floor keeps every module's weight above zero. The sharder puts a 0.0
+    module on the lightest shard, and adding 0.0 never changes which shard that
+    is, so hundreds of near-instant modules would all land on one shard.
+    """
     totals = collections.defaultdict(float)
     for identifier, seconds in test_times.items():
         parts = identifier.split(".")
         totals[parts[1] if parts[0] == "tests" and len(parts) > 1 else parts[0]] += seconds
-    return {module: round(seconds, 1) for module, seconds in sorted(totals.items())}
+    return {module: max(round(seconds, 1), 0.1) for module, seconds in sorted(totals.items())}
 
 
 def main(argv=None):
