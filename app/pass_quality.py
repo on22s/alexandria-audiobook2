@@ -1068,17 +1068,27 @@ def is_speech_shaped_single_span(text, span):
     can be speech (`‘I told him “go” before dawn.’ “Let me in,” Mara said.`)
     or a quotation in the narration of a double-quoted book (`He read ‘the
     sign said “closed”’ twice.`). Speech opens where a sentence or clause can
-    start: at the start of the text or a line, or after punctuation, never
-    straight after a word. A colon does not open it either: text quoted after
-    `read:` can be an inscription that takes either role (#2690). Its own
-    words also end on speech punctuation before the closer, not on a word or
-    on the nested quote's closer.
+    start: at the start of the text or a paragraph, or after punctuation,
+    never straight after a word. A single line break is a hard wrap, read as
+    a space, so a quotation wrapped onto the next line after `He read` is
+    still after a word. A blank line, as the quote walkers read one, or a
+    U+2029 starts a paragraph. A colon does not open speech either: text
+    quoted after `read:` can be an inscription that takes either role
+    (#2690). Its own words also end on speech punctuation before the closer,
+    not on a word or on the nested quote's closer.
+
+    The marks alone cannot tell a narration quotation that follows a comma, a
+    dash or a bracket and ends on that punctuation (`His motto, ‘never say
+    “never”,’ was gone.`) from speech, so such a quotation is adopted. No
+    measured corpus holds that shape.
     """
     opener, start, end, _closer = span
-    before = opener - 1
-    while before >= 0 and text[before] in " \t":
+    before = opener
+    while before and text[before - 1].isspace():
         before -= 1
-    if before >= 0 and (text[before].isalnum() or text[before] == ":"):
+    if (before and "\u2029" not in text[before:opener]
+            and not _is_paragraph_continuation_opener(text, opener)
+            and (text[before - 1].isalnum() or text[before - 1] == ":")):
         return False
     return text[start:end].rstrip()[-1:] in _SPEECH_SPAN_FINAL
 
@@ -1098,7 +1108,8 @@ def _get_adopted_single_quote_spans(text, spans, failed_ranges=(), confirmed=())
     if _has_paired_quote_outside(text, excluded):
         # The chunk pairs double quotes elsewhere, so a span is adopted only
         # when it reads as a speech of its own (#2568). A quotation inside the
-        # narration of a double-quoted book stays unadopted.
+        # narration of a double-quoted book stays unadopted unless the
+        # predicate cannot tell it from speech (see its docstring).
         return [span for span in adopted if is_speech_shaped_single_span(text, span)]
     # A confirmed sibling also anchors a plain lead whose own closer was
     # recovered across a scene ornament. Adopt it as one partitionable region.
