@@ -1,11 +1,11 @@
 ---
 name: alexandria-preparer-architecture
-description: High-level map of alexandria_preparer_rocm_compatible.py — what each pipeline phase does, which functions implement it, and where state files live. Use this BEFORE reading the preparer file for any edit, debug, or code question, so you can jump straight to the relevant 50–200 lines instead of scanning all ~4,000+ lines. Triggers when the user asks to modify, debug, explain, or extend the preparer, or asks about the dataset-prep pipeline, ASR, alignment, annotation, chunking, resume, or scratch directory.
+description: High-level map of alexandria_preparer_rocm_compatible.py — what each pipeline phase does, which functions implement it, and where state files live. Use this BEFORE reading the preparer file for any edit, debug, or code question, so you can jump straight to the relevant 50–200 lines instead of scanning all of its at least 3,900 lines. Triggers when the user asks to modify, debug, explain, or extend the preparer, or asks about the dataset-prep pipeline, ASR, alignment, annotation, chunking, resume, or scratch directory.
 ---
 
 # Alexandria preparer architecture
 
-`alexandria_preparer_rocm_compatible.py` is the dataset-prep pipeline. It takes one audiobook WAV + one EPUB/TXT source and emits a directory of aligned `(audio_chunk.wav, annotated_text)` pairs ready for TTS dataset use. The file is at least ~4,000 lines; this skill is the map.
+`alexandria_preparer_rocm_compatible.py` is the dataset-prep pipeline. It takes one audiobook WAV + one EPUB/TXT source and emits a directory of aligned `(audio_chunk.wav, annotated_text)` pairs ready for TTS dataset use. The file is at least 3,900 lines; this skill is the map.
 
 ## Pipeline phases
 

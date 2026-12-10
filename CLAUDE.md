@@ -14,7 +14,7 @@ renumber them.
 ### Rule 1 — Think Before Coding
 State assumptions explicitly. If uncertain, ask rather than guess.
 Push back when a simpler approach exists. Stop when confused.
-In an unattended delegated run nobody can answer: state the assumption in
+In an unattended delegated run, nobody can answer. State the assumption in
 your report and continue, unless the answer would change what gets built;
 then stop and report the question.
 
@@ -36,8 +36,9 @@ If unsure why code is structured a certain way, ask (in an unattended
 delegated run, follow Rule 1).
 
 ### Rule 7 — Know Where You Are
-Don't continue from a state you can't describe back: stop and restate it.
-When you hand off or finish, say what was done, what's verified, and what's left.
+Don't continue from a state you can't describe back. Stop and restate it.
+When you hand off or finish, say what was done, what's verified, and what's
+left.
 
 ### Rule 8 — Fail Loud
 "Completed" is wrong if anything was skipped silently.
@@ -271,8 +272,8 @@ and cost **an hour of idle GPU**.
 
 ### Rule 26 — Derived Files Are Never Merged; They Are Rebuilt
 
-`git` does it: `.gitattributes` marks every derived file `merge=ours`, so a merge
-takes this side instead of stopping, and the `post-merge` / `post-rewrite`
+Git rebuilds them. `.gitattributes` marks every derived file `merge=ours`, so a
+merge takes this side instead of stopping, and the `post-merge` / `post-rewrite`
 hooks rebuild it from the merged tree and commit the result. Merging and
 rebasing a branch that touched an index now needs nothing typed at all.
 
@@ -364,8 +365,9 @@ On one day, more queued jobs were refused for `uncommitted changes` than were
 run.
 
 - **Develop in `git coworktree add <scratch>/dev -b <branch> origin/main`**
-  (same arguments as `git worktree add`; it shares blocks on Btrfs). Run
-  tests there, commit there, push and PR from there.
+  (same arguments as `git worktree add`; it shares blocks on Btrfs). Where
+  `git coworktree` is not installed, `git worktree add` takes the same
+  arguments. Run tests there, commit there, push and PR from there.
 - **Keep the live checkout on `main` and clean**, and `git pull --ff-only`
   between stages. It exists to run the queue, not to hold work in progress.
 - Never `git checkout` another branch in the live tree while a chain runs: the
@@ -407,13 +409,14 @@ audiobook generation on Qwen3-TTS: LLM-annotate a script, assign a voice per
 character, generate audio per chunk, and export to MP3/Audacity/M4B. The
 frontend is a single-page app (no build step): `app/static/index.html` holds
 the markup and a small inline script, while the loaded behaviour lives in at
-least 46 modules under `app/static/js/` (wired up with `<script src="/static/js/...">`
-in the HTML). Core 5-step flow Setup → Script → Voices → Editor → Result, plus
-Designer/Dataset/Training/Preparer/Voice Lab tabs.
+least 46 modules under `app/static/js/` (wired up with
+`<script src="/static/js/...">` in the HTML). Core 5-step flow Setup → Script
+→ Voices → Editor → Result, plus Designer/Dataset/Training/Preparer/Voice Lab
+tabs.
 
 ### Key files
-Line numbers and counts below are floors that drift upward as code is added;
-search for the name rather than trusting the number.
+Line numbers and counts in this file are floors that drift upward as code is
+added; search for the name rather than trusting the number.
 
 - `RECIPES.md` — the training/serving settings that produced working
   results, each with its evidence and the look-alike failure. **Read it before
@@ -428,8 +431,9 @@ search for the name rather than trusting the number.
 - `app/routers/*.py` — the HTTP routes, grouped by feature (one module per
   area: system, script, speaker_review, voices, ...). Add or change endpoints
   here, not in `app.py`.
-- `app/core.py` — `process_state` (at or after line 616), `NON_GPU_TASKS`/`GPU_TASKS`
-  (at or after lines 660-662), `check_global_gpu_lock`, and the background-task helpers.
+- `app/core.py` — `process_state` (at or after line 683),
+  `NON_GPU_TASKS`/`GPU_TASKS` (at or after lines 727-729),
+  `check_global_gpu_lock`, and the background-task helpers.
 - `app/static/index.html` + `app/static/js/*.js` — the frontend: HTML markup
   plus at least 46 loaded JS modules (no bundler).
 - `app/generate_script.py` / `app/review_script.py` — LLM annotation and
@@ -464,27 +468,27 @@ search for the name rather than trusting the number.
 ### Concurrency model: `process_state` + GPU lock
 Every long-running task (script gen, review, persona, audio, LoRA training,
 dataset gen/builder, preparer, voicelab, nicknames, ...) has an entry in
-`process_state` (`app/core.py`, at or after line 616) tracking `running`/`logs`/`cancel`/
-`paused`/etc. New background tasks must register there and call
-`check_global_gpu_lock(name, *, cpu_only=False, llm_on_gpu=None)`
-(`app/core.py`, at or after line 763) before starting GPU/LLM work. It raises a 400 (it does not
-return a value) after two distinct admission checks:
+`process_state` (`app/core.py`, at or after line 683) tracking
+`running`/`logs`/`cancel`/`paused`/etc. New background tasks must register
+there and call `check_global_gpu_lock(name, *, cpu_only=False, llm_on_gpu=None)`
+(`app/core.py`, at or after line 847) before starting GPU/LLM work. It
+raises a 400 (it does not return a value) after two distinct admission checks:
 
 - **Same task:** reject if the task being started is already running
   (`error.task.already_running`). "Running" includes an owned claim in the
   pending/started/cleanup_failed phase, not just a `running` flag.
 - **Cross task:** reject if any task returned by `gpu_lock_conflicts`
-  (`app/core.py`, at or after line 700) is running (`error.task.gpu_busy`).
+  (`app/core.py`, at or after line 784) is running (`error.task.gpu_busy`).
 
 `gpu_lock_conflicts` returns an empty set — no cross-task conflicts — when the
 new task passes `cpu_only=True` or is one of the six CPU-only members of
-`NON_GPU_TASKS` (`app/core.py`, at or after line 660): `audacity_export`, `m4b_export`,
-`drift_check`, `outlier_check`, `chapter_export`, `readalong_sidecar`. The
-same-task check still applies to those tasks. Otherwise the candidates are the
-other members of `GPU_TASKS` (all `process_state` keys minus those six), minus
-any task holding an owned `cpu_only` claim. `voices` (`suggest_voices`)
-is deliberately in `GPU_TASKS`, not excluded, since it runs local LLM
-inference. `drift_check` is exempt because its ECAPA scorer pins CPU;
+`NON_GPU_TASKS` (`app/core.py`, at or after line 727): `audacity_export`,
+`m4b_export`, `drift_check`, `outlier_check`, `chapter_export`,
+`readalong_sidecar`. The same-task check still applies to those tasks. Otherwise
+the candidates are the other members of `GPU_TASKS` (all `process_state` keys
+minus those six), minus any task holding an owned `cpu_only` claim. `voices`
+(`suggest_voices`) is deliberately in `GPU_TASKS`, not excluded, since it runs
+local LLM inference. `drift_check` is exempt because its ECAPA scorer pins CPU;
 `readaloud_epub` is not exempt — its chunk-timing worker claims `cpu_only=True`
 while Qwen GPU inference claims through the lock, and the device is pinned at
 admission so a worker cannot auto-upgrade (#1844).
@@ -494,7 +498,8 @@ Which candidates actually conflict depends on LLM placement.
 endpoint is local, and treats a config-read failure as on-GPU (conservative).
 
 - **On this GPU:** every remaining candidate conflicts — the full VRAM lock.
-- **Off this GPU:** the classes split. `LLM_TASKS` (`app/core.py`, at or after line 667:
+- **Off this GPU:** the classes split. `LLM_TASKS` (`app/core.py`, at or
+  after line 734:
   `speaker_review`, `report_explanation`, `script`, `batch_script`, `review`,
   `batch_review`, `persona`, `voices`, `nicknames`, `cast_list`) conflict only
   with each other for the endpoint; every other GPU task conflicts only with
@@ -603,9 +608,9 @@ When a GPU/LLM job is running, **give the ETA in the same message that reports
 its status** — starting it, checking on it, or answering anything about it.
 Don't wait to be asked, and don't answer "it's running" alone.
 
-**The machine is on US Central (America/Chicago: CST in winter, CDT in summer), so quote local time**, not UTC —
-the queue log is in UTC and needs converting. `date '+%I:%M %p %Z'` is the
-check.
+**The machine is on US Central (America/Chicago: CST in winter, CDT in
+summer), so quote local time**, not UTC — the queue log is in UTC and needs
+converting. `date '+%I:%M %p %Z'` is the check.
 
 **Measure the rate, don't recall it.** Every job here writes timestamps; derive
 the per-unit rate from the ones already finished in *this* run rather than from
@@ -630,7 +635,7 @@ the GPU lock:
 | ASR arm, 10 clips, whisper base | **~36 s** | |
 | ASR arm, 50 clips, whisper base | **~4 min** | |
 | ASR arm, 50 clips, large-v3 | **~5 min** | 3.1 GB model |
-| full unit suite, unsharded (CPU) | **~1 hr** | at least 18,000 tests; run one shard instead |
+| full unit suite, unsharded (CPU) | **~1 hr** | at least 18,000 tests; from GUIDE.md, 2026-12, not the 08-16 runs; run one shard instead |
 | release verifier, quick (CPU) | **~2 min** | |
 | `voice_compare_view`, 4 lines (CPU) | **~1–2 min** | matplotlib, no GPU |
 
