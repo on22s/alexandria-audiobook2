@@ -295,10 +295,12 @@ class SoundDesignAssetStore:
                 display_name, cancel_check)
 
     def _import_source(self, document, facts, copy_into, display_name, cancel_check):
-        from sound_design_decode import decode_sound_design_asset, CONVERSION
+        from sound_design_decode import decode_sound_design_asset, get_sound_design_conversions
+        # An asset from an older conversion is kept for the cues that pin it,
+        # but re-importing its source builds a current one (#2841).
         for row in document['assets']:
             if (row['state'] == 'ready' and row['source'] == facts
-                    and row['canonical']['conversion'] == CONVERSION):
+                    and row['canonical']['conversion'] in get_sound_design_conversions()):
                 with self.open_canonical(row['asset_id'], cancel_check=cancel_check) as (_, descriptor):
                     return descriptor
         if (len(document['assets']) >= MAX_ASSETS or get_sound_asset_storage_bytes(document)

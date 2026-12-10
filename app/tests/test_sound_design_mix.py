@@ -97,14 +97,17 @@ class SoundDesignMixTests(unittest.TestCase):
         np.testing.assert_array_equal(actual, expected)
 
     def test_mono_asset_promotes_to_reviewed_stereo_clock_with_exact_frames(self):
-        facts = self.asset([2**28, 2**27, 0], rate=16000)
-        data, report = self.render(np.zeros((12, 2), dtype=np.int32), [self.cue(facts, start=3)], block_frames=2)
+        # Import stores cues at 24 kHz, so a 36 kHz book exercises the mixer's
+        # own conversion with the same 2:3 ratio.
+        facts = self.asset([2**28, 2**27, 0])
+        data, report = self.render(np.zeros((12, 2), dtype=np.int32),
+                                   [self.cue(facts, start=3, rate=36000)], block_frames=2, rate=36000)
         actual = np.frombuffer(data, dtype='<i4').reshape(-1, 2)
-        # Fresh audioop interpolation: N=3 at16k ->4frames at24k.
+        # Fresh audioop interpolation: N=3 at 24k -> 4 frames at 36k.
         expected = np.zeros((12, 2), dtype=np.int32)
         expected[3:7] = np.array([2**28, 178956970, 89478485, 0])[:, None]
         np.testing.assert_array_equal(actual, expected)
-        self.assertEqual((12, 2, 24000), (report['frames'], report['channels'], report['frame_rate']))
+        self.assertEqual((12, 2, 36000), (report['frames'], report['channels'], report['frame_rate']))
 
     def test_overlap_ducks_only_dry_with_strongest_explicit_attenuation(self):
         silent = self.asset([0] * 6)
@@ -281,15 +284,63 @@ class SoundDesignMixTests(unittest.TestCase):
     def test_multichunk_resampled_stereo_loop_matches_whole_conversion(self):
         import audioop
         values = np.column_stack((np.arange(50001), -np.arange(50001))).astype('<i4')
-        facts = self.asset(values, rate=44100)
-        whole = audioop.ratecv(values.tobytes(), 4, 2, 44100, 24000, None)[0]
+        facts = self.asset(values)
+        whole = audioop.ratecv(values.tobytes(), 4, 2, 24000, 44100, None)[0]
         native = len(whole)//8
-        cue = self.cue(facts, frames=native+9, crossfade=3)
-        data, _ = self.render(np.zeros((native+9,2),dtype=np.int32), [cue], block_frames=8192)
+        cue = self.cue(facts, frames=native+9, crossfade=3, rate=44100)
+        data, _ = self.render(np.zeros((native+9,2),dtype=np.int32), [cue], block_frames=8192, rate=44100)
         # Before the first crossfade, a loop is exactly the single converted asset.
         self.assertEqual(whole[:(native-3)*8], data[:(native-3)*8])
-        one, _ = self.render(np.zeros((native+9,2),dtype=np.int32), [cue], block_frames=257)
+        one, _ = self.render(np.zeros((native+9,2),dtype=np.int32), [cue], block_frames=257, rate=44100)
         self.assertEqual(data,one)
+
+    def tone_levels(self, data, frequencies, amplitude):
+        """Return (dBc of each requested tone, strongest other component in dBc)."""
+        from scipy.signal.windows import blackmanharris
+        samples = np.frombuffer(data, dtype='<i4') / 2**31
+        middle = samples[len(samples) // 5:len(samples) * 4 // 5]
+        window = blackmanharris(len(middle))
+        spectrum = np.abs(np.fft.rfft(middle * window)) / (amplitude * window.sum() / 2)
+        bins = np.fft.rfftfreq(len(middle), 1 / 24000)
+        levels, others = [], spectrum.copy()
+        for frequency in frequencies:
+            near = np.abs(bins - frequency) < 60
+            levels.append(20 * np.log10(spectrum[near].max()))
+            others[near] = 0
+        return levels, 20 * np.log10(max(others.max(), 1e-20))
+
+    def mix_two_tones(self, rate):
+        """A 4 kHz tone and a 15 kHz tone, each at -6 dBFS, imported and mixed at 24 kHz."""
+        times = np.arange(rate) / rate
+        signal = .5 * np.sin(2 * np.pi * 4000 * times) + .5 * np.sin(2 * np.pi * 15000 * times)
+        facts = self.asset(np.rint(signal / 2 * 2**31).astype(np.int32), rate=rate)
+        data, _ = self.render(np.zeros(24000, dtype=np.int32), [self.cue(facts, frames=24000)])
+        return facts, data
+
+    def test_48k_and_44k1_cues_mix_into_24k_book_without_aliases(self):
+        for rate in (48000, 44100):
+            with self.subTest(rate=rate):
+                facts, data = self.mix_two_tones(rate)
+                (passband,), worst = self.tone_levels(data, [4000], .25)
+                # Main folds the 15 kHz tone to 9 kHz at 0 dBc (48k) or -3 dBc (44.1k).
+                self.assertLess(worst, -60)
+                self.assertAlmostEqual(0, passband, delta=.1)
+                self.assertEqual(24000, facts['frame_rate'])
+
+    def test_cue_without_soxr_falls_back_to_ffmpeg_resampler_and_records_it(self):
+        import sound_design_decode as decoder
+        run = decoder._run_owned_check
+        def without_soxr(command, *args, **kwargs):
+            if command[1:] == ['-hide_banner', '-buildconf']:
+                return b'  configuration:\n    --enable-gpl\n    --enable-libmp3lame\n'
+            return run(command, *args, **kwargs)
+        with patch.object(decoder, '_run_owned_check', side_effect=without_soxr):
+            facts, data = self.mix_two_tones(48000)
+        row, = self.assets.list_assets()['assets']
+        self.assertEqual(decoder.CONVERSION + ':swr', row['canonical']['conversion'])
+        (passband,), worst = self.tone_levels(data, [4000], .25)
+        self.assertLess(worst, -60)
+        self.assertAlmostEqual(0, passband, delta=.1)
 
     def test_cancellation_during_conversion_and_render_preserves_originals(self):
         facts = self.asset([2**24] * 100)

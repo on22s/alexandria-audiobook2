@@ -68,6 +68,27 @@ class SoundDesignAssetStoreTests(unittest.TestCase):
                 self.fail('Unregistered artifact ignored')
             self.assertEqual(b'Recoverable interrupted metadata', orphan.read_bytes())
 
+    def test_legacy_conversion_asset_is_kept_and_reimport_builds_a_current_one(self):
+        from sound_design_decode import CONVERSION
+        with tempfile.TemporaryDirectory() as directory:
+            directory = str(Path(directory).resolve())
+            self.source(directory)
+            store = self.store(directory, total_limit=512000)
+            legacy = store.import_asset('input.wav')
+            with store._locked() as document:
+                document['assets'][0]['canonical']['conversion'] = 'ffmpeg-f64le-normalized-s32le-v1'
+                store._save(document)
+            before = store.list_assets()['assets'][0]
+            current = store.import_asset('input.wav')
+            self.assertNotEqual(legacy['asset_id'], current['asset_id'])
+            rows = store.list_assets()['assets']
+            self.assertEqual([before, rows[1]], rows)
+            self.assertEqual(CONVERSION + ':none', rows[1]['canonical']['conversion'])
+            # Cues that pin the legacy asset still open it unchanged.
+            with store.open_canonical(legacy['asset_id']) as (_stream, selected):
+                self.assertEqual(legacy, selected)
+            self.assertEqual(current, store.import_asset('input.wav'))
+
     def test_import_reopen_dedupe_and_verified_read_preserve_original_and_canonical(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = str(Path(directory).resolve())

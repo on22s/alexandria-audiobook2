@@ -35,6 +35,52 @@ class SoundDesignDecodeTests(unittest.TestCase):
                         tuple(result[k] for k in ('frames', 'frame_rate', 'channels', 'sample_width')))
                     self.assertEqual(hashlib.sha256(raw).hexdigest(), result['sha256'])
 
+    def test_24k_source_is_stored_unchanged_without_probing_a_resampler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            values = (np.arange(-3000, 3001) * 65537).astype('<i4')
+            sf.write(root/'source.wav', values, 24000, subtype='PCM_32')
+            run = decoder._run_owned_check
+            commands = []
+            def record(command, *args, **kwargs):
+                commands.append(command)
+                return run(command, *args, **kwargs)
+            with patch.object(decoder, '_run_owned_check', side_effect=record):
+                result = self.decode(root, 'source.wav')
+            self.assertEqual(values.tobytes(), (root/'asset.pcm').read_bytes())
+            self.assertEqual('ffmpeg-f64le-24000hz-normalized-s32le-v2:none', result['conversion'])
+            self.assertEqual(['ffprobe', 'ffmpeg'], [command[0] for command in commands])
+            self.assertNotIn('-af', commands[-1])
+
+    def test_resampler_choice_follows_the_ffmpeg_build(self):
+        for text, expected in ((b'  configuration:\n    --enable-gpl\n    --enable-libsoxr\n', 'soxr'),
+                               (b'  configuration:\n    --enable-gpl\n    --disable-libsoxr-extra\n', 'swr'),
+                               (b'', 'swr')):
+            with self.subTest(expected=expected), patch.object(decoder, '_run_owned_check', return_value=text) as run:
+                self.assertEqual(expected, decoder.get_sound_design_resampler())
+                self.assertEqual(['ffmpeg', '-hide_banner', '-buildconf'], run.call_args.args[0])
+
+    def test_resampled_48k_source_records_its_resampler_and_target_clock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            sf.write(root/'source.wav', .25 * np.sin(np.arange(48000) * 2 * np.pi * 1000 / 48000), 48000)
+            result = self.decode(root, 'source.wav')
+            self.assertEqual(f'{decoder.CONVERSION}:{decoder.get_sound_design_resampler()}', result['conversion'])
+            self.assertEqual((24000, 24000), (result['frames'], result['frame_rate']))
+
+    def test_full_scale_resampled_source_clips_overshoot_and_is_not_refused(self):
+        for rate in (48000, 22050):
+            with self.subTest(rate=rate), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                # Full-scale random signs: soxr and swr overshoot to about 2.3x at 22.05 kHz.
+                signs = np.sign(np.random.default_rng(1).standard_normal(rate))
+                values = np.where(signs > 0, 2**31 - 1, -2**31).astype('<i4')
+                sf.write(root/'noise.wav', values, rate, subtype='PCM_32')
+                result = self.decode(root, 'noise.wav')
+                actual = np.frombuffer((root/'asset.pcm').read_bytes(), dtype='<i4')
+                self.assertEqual((24000, 24000), (result['frame_rate'], result['frames']))
+                self.assertEqual((2**31 - 1, -2**31), (actual.max(), actual.min()))
+
     def test_mp3_matches_independent_single_read_without_block_boundary_corruption(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -49,14 +95,16 @@ class SoundDesignDecodeTests(unittest.TestCase):
             np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-6)
 
     def test_nonfinite_or_overrange_float_sources_are_refused(self):
-        for value in (float('nan'), float('inf'), 1.01, -1.01):
-            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory).resolve()
-                sf.write(root/'source.wav', np.array([0., value, 0.]), 24000, subtype='FLOAT')
-                before = (root/'source.wav').read_bytes()
-                with self.assertRaises(ValueError):
-                    self.decode(root, 'source.wav')
-                self.assertEqual(before, (root/'source.wav').read_bytes())
+        for rate in (24000, 48000):
+            for value in (float('nan'), float('inf'), 1.01, -1.01):
+                with self.subTest(rate=rate, value=value), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory).resolve()
+                    # The 48 kHz case is validated at its own rate before resampling.
+                    sf.write(root/'source.wav', np.array([0., value, 0.] * 1000), rate, subtype='FLOAT')
+                    before = (root/'source.wav').read_bytes()
+                    with self.assertRaisesRegex(ValueError, 'invalid or out-of-range'):
+                        self.decode(root, 'source.wav')
+                    self.assertEqual(before, (root/'source.wav').read_bytes())
 
     def test_excess_pcm_refuses_without_overwriting_existing_output(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -81,9 +129,18 @@ class SoundDesignDecodeTests(unittest.TestCase):
                     expected, _ = sf.read(root/'source', dtype='float64', always_2d=True)
                     result = self.decode(root, 'source')
                     actual = np.frombuffer((root/'asset.pcm').read_bytes(), dtype='<i4').reshape(-1, 2) / 2147483648
-                    self.assertEqual((len(expected), rate, 2),
+                    if rate != 24000:
+                        # The 440 Hz content survives resampling to the 24 kHz clock.
+                        expected = np.column_stack([np.interp(np.arange(len(actual)) * rate / 24000,
+                                                              np.arange(len(expected)), expected[:, k])
+                                                    for k in (0, 1)])
+                    self.assertEqual((len(expected), 24000, 2),
                         tuple(result[k] for k in ('frames', 'frame_rate', 'channels')))
-                    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-6)
+                    if rate == 24000:
+                        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-6)
+                    else:
+                        # Away from the resampler's edge transients.
+                        np.testing.assert_allclose(actual[50:-50], expected[50:-50], rtol=0, atol=1e-3)
 
     def test_truncated_wav_is_refused_before_starting_a_decoder(self):
         with tempfile.TemporaryDirectory() as directory:

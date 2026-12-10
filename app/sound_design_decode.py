@@ -13,7 +13,25 @@ from project_scope_files import capture_scope_file
 from sound_design_cues import MAX_RATE, MAX_SECONDS
 from tts import ensure_audio_export_active
 
-CONVERSION = 'ffmpeg-f64le-normalized-s32le-v1'
+# v2 stores every cue at the dry clock of a Qwen3-TTS book. The mixer's own
+# converter (audioop.ratecv) has no anti-alias filter, so a cue left at 44.1 or
+# 48 kHz aliased on every mix (#2841). A recorded identity is CONVERSION plus
+# the resampler that ran: 'soxr', 'swr' (ffmpeg built without libsoxr) or
+# 'none' (the source was already at TARGET_RATE).
+CONVERSION = 'ffmpeg-f64le-24000hz-normalized-s32le-v2'
+RESAMPLERS = ('soxr', 'swr', 'none')
+TARGET_RATE = 24000
+
+
+def get_sound_design_conversions():
+    return tuple(f'{CONVERSION}:{resampler}' for resampler in RESAMPLERS)
+
+
+def get_sound_design_resampler(cancel_check=None, timeout=60):
+    """Name the best resampler this ffmpeg build provides."""
+    raw = _run_owned_check(['ffmpeg', '-hide_banner', '-buildconf'],
+                           cancel_check, timeout, output_limit=65536)
+    return 'soxr' if b'--enable-libsoxr' in raw.split() else 'swr'
 
 
 def decode_sound_design_asset(root, source_name, output_name, *, source_limit,
@@ -68,13 +86,20 @@ def decode_sound_design_asset(root, source_name, output_name, *, source_limit,
             or not isinstance(codec, str) or not 0 < len(codec) <= 64):
         raise ValueError('Unsupported sound asset format or geometry')
     rate = int(rate)
-    maximum_frames = min(pcm_limit // (channels * 4), rate * MAX_SECONDS)
+    resampler = 'none' if rate == TARGET_RATE else get_sound_design_resampler(
+        cancel_check, min(timeout, 60))
+    maximum_frames = min(pcm_limit // (channels * 4), TARGET_RATE * MAX_SECONDS)
     if not maximum_frames:
         raise ValueError('Sound asset allowance cannot hold one frame')
     digest = hashlib.sha256()
-    frames = 0
-    pending = bytearray()
-    with output.open('xb') as destination:
+
+    def run_decoder(filters, limit, destination):
+        """Stream f64 PCM and return its frame count.
+
+        Without a destination this only validates the source. A resampler can
+        overshoot full scale, so its output is clipped instead of range-checked.
+        """
+        frames, pending = 0, bytearray()
         def consume(block):
             nonlocal frames
             check()
@@ -84,11 +109,14 @@ def decode_sound_design_asset(root, source_name, output_name, *, source_limit,
                 return
             values = np.frombuffer(bytes(pending[:count]), dtype='<f8')
             del pending[:count]
-            if not np.isfinite(values).all() or (values < -1).any() or (values > 1).any():
+            if not np.isfinite(values).all() or (not filters and (
+                    (values < -1).any() or (values > 1).any())):
                 raise ValueError('Sound asset contains invalid or out-of-range samples')
             frames += len(values) // channels
-            if frames > maximum_frames:
+            if frames > limit:
                 raise ValueError('Sound asset exceeds its decoded allowance')
+            if destination is None:
+                return
             canonical = np.clip(np.rint(values * 2147483648),
                                 -2147483648, 2147483647).astype('<i4').tobytes()
             if destination.write(canonical) != len(canonical):
@@ -96,12 +124,22 @@ def decode_sound_design_asset(root, source_name, output_name, *, source_limit,
             digest.update(canonical)
         _run_owned_check([
             'ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-err_detect', 'explode',
-            '-i', str(source), '-map', '0:a:0', '-vn', '-sn', '-dn',
+            '-i', str(source), '-map', '0:a:0', '-vn', '-sn', '-dn', *filters,
             '-threads', '1', '-c:a', 'pcm_f64le', '-f', 'f64le', 'pipe:1'],
-            cancel_check, timeout, output_limit=maximum_frames * channels * 8,
+            cancel_check, timeout, output_limit=limit * channels * 8,
             consume_output=consume)
         if pending or not frames:
             raise ValueError('Sound asset decoder returned incomplete PCM frames')
+        return frames
+
+    if resampler != 'none':
+        # Validate the source at its own rate first, with the same range check
+        # an unresampled source gets.
+        run_decoder([], min(rate * MAX_SECONDS, -(-maximum_frames * rate // TARGET_RATE) + 1), None)
+    filters = {'none': [], 'swr': ['-af', f'aresample={TARGET_RATE}'],
+               'soxr': ['-af', f'aresample={TARGET_RATE}:resampler=soxr:precision=28']}[resampler]
+    with output.open('xb') as destination:
+        frames = run_decoder(filters, maximum_frames, destination)
         check()
         destination.flush()
         os.fsync(destination.fileno())
@@ -110,6 +148,6 @@ def decode_sound_design_asset(root, source_name, output_name, *, source_limit,
     if after != before:
         raise ValueError('Sound asset source changed during import')
     check()
-    return dict(conversion=CONVERSION, source=before, sha256=digest.hexdigest(),
-                frames=frames, frame_rate=rate, channels=channels, sample_width=4,
+    return dict(conversion=f'{CONVERSION}:{resampler}', source=before, sha256=digest.hexdigest(),
+                frames=frames, frame_rate=TARGET_RATE, channels=channels, sample_width=4,
                 bytes=frames * channels * 4, codec=codec, format=format_name)
