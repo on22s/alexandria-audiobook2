@@ -113,6 +113,18 @@ class NestedQuoteBesideDoubleSpeechTests(unittest.TestCase):
              {"type": "NARRATOR", "text": "Mara said."}],
             analysis["regions"])
 
+    def test_a_plain_sibling_of_the_adopted_speech_stays_unadopted(self):
+        # Only a span that nests a pair can be adopted. The plain sibling is
+        # reported as unadopted, so "quotes" mode does not certify the split.
+        speech = f"‘{FIRST}’"
+        source = f"{speech} ‘Wait here.’{TAIL}"
+        analysis = analyze_outer_quote_regions(source)
+        sibling = len(speech) + 1
+        self.assertEqual([(0, 1, len(speech) - 1, len(speech) - 1)],
+                         analysis["adopted_single_quote_spans"])
+        self.assertEqual([(sibling, sibling + 1, sibling + 11, sibling + 11)],
+                         analysis["unadopted_single_quote_spans"])
+
     def test_a_title_or_narration_quotation_in_a_double_quoted_book_stays_unadopted(self):
         for source in (
             "He read ‘the sign said “closed”’ twice." + TAIL,
