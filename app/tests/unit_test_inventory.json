@@ -9433,6 +9433,7 @@
   ]
   , "test_issue_2852_inverted_paste_gate": [
     "tests.test_issue_2852_inverted_paste_gate.ClippedDestinationTests.test_a_clipped_chunk_is_not_settled"
+    , "tests.test_issue_2852_inverted_paste_gate.ClippedDestinationTests.test_a_clipped_chunk_keeps_the_display_refusing_without_a_possessive_target"
     , "tests.test_issue_2852_inverted_paste_gate.ClippedDestinationTests.test_a_speech_tagged_after_it_is_not_settled_at_a_cut_either"
     , "tests.test_issue_2852_inverted_paste_gate.ClippedDestinationTests.test_an_ordinary_destination_still_settles"
     , "tests.test_issue_2852_inverted_paste_gate.ClippedDestinationTests.test_both_pastes_of_a_clipped_chunk_are_refused"
@@ -9446,6 +9447,7 @@
     , "tests.test_issue_2852_inverted_paste_gate.LeadInTagTests.test_the_tail_after_the_speech_must_end_a_sentence"
     , "tests.test_issue_2852_inverted_paste_gate.LeadInTitleTests.test_a_speech_ending_on_a_comma_still_settles"
     , "tests.test_issue_2852_inverted_paste_gate.LeadInTitleTests.test_a_title_after_a_lead_in_settles_nothing"
+    , "tests.test_issue_2852_inverted_paste_gate.LeadInTitleTests.test_a_title_keeps_the_display_refusing_without_a_possessive_target"
     , "tests.test_issue_2852_inverted_paste_gate.LeadInTitleTests.test_both_readings_of_a_title_are_refused"
     , "tests.test_issue_2852_inverted_paste_gate.LeadInTitleTests.test_speech_punctuation_is_the_adoption_rule"
     , "tests.test_issue_2852_inverted_paste_gate.RecoveryRouteTests.test_a_clipped_chunk_refuses_skip_at_the_end_of_the_book_and_mid_book"

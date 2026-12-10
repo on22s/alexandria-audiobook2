@@ -239,6 +239,21 @@ class LeadInTitleTests(unittest.TestCase):
                     for report in _gates(source, rows):
                         self.assertEqual([UNRESOLVED], report["findings"])
 
+    def test_a_title_keeps_the_display_refusing_without_a_possessive_target(self):
+        # The display is still recognized, so its title refuses every reading
+        # even when no possessive-shaped mark could leave the closer in doubt.
+        # Without the display the marks would certify SPOKEN `Exhibit Q`.
+        for target in ("the window", "Mara’s face"):
+            with self.subTest(target=target):
+                source = ("‘Yes’ she said, holding up 'Exhibit «Q»' to " + target
+                          + ". The clerk said ‘Hamlet’ was sold out and left.")
+                analysis = analyze_outer_quote_regions(source)
+                self.assertTrue(analysis["unresolved_single_boundary"])
+                exhibit = _rows(("NARRATOR", "‘Yes’ she said, holding up"), ("SPOKEN", "Exhibit Q"),
+                                ("NARRATOR", "to " + target + ". The clerk said ‘Hamlet’ was sold out and left."))
+                for report in _gates(source, exhibit):
+                    self.assertEqual([UNRESOLVED], report["findings"])
+
     def test_a_speech_ending_on_a_comma_still_settles(self):
         source = HEAD + " Mara said ‘Go,’ and left."
         analysis = analyze_outer_quote_regions(source)
@@ -279,6 +294,25 @@ class ClippedDestinationTests(unittest.TestCase):
         analysis = analyze_outer_quote_regions(HEAD + " ‘Run!’ Mara shouted past the Rev.")
         self.assertNotIn("exact_displayed_object", analysis)
         self.assertTrue(analysis["unresolved_single_boundary"])
+
+    def test_a_clipped_chunk_keeps_the_display_refusing_without_a_possessive_target(self):
+        # The display is still recognized, so a clipped tail refuses every
+        # reading even when no possessive-shaped mark could leave the closer
+        # in doubt. Without the display the marks would certify SPOKEN
+        # `Exhibit Q`; main flagged the tagged form unresolved.
+        for target in ("the window", "Mara’s face"):
+            for tail in (" Mara yelled ‘Run!’ and dashed past the Rev.",
+                         " Mara yelled ‘Run!’ and ran across the flooded.",
+                         " ‘Run!’ Mara shouted past the Rev."):
+                with self.subTest(target=target, tail=tail):
+                    report = "to " + target + "." + tail
+                    source = "‘Yes’ she said, holding up 'Exhibit «Q»' " + report
+                    analysis = analyze_outer_quote_regions(source)
+                    self.assertTrue(analysis["unresolved_single_boundary"])
+                    exhibit = _rows(("NARRATOR", "‘Yes’ she said, holding up"), ("SPOKEN", "Exhibit Q"),
+                                    ("NARRATOR", report))
+                    for gate in _gates(source, exhibit):
+                        self.assertEqual([UNRESOLVED], gate["findings"])
 
     def test_an_ordinary_destination_still_settles(self):
         source = HEAD + LEAD + "ran to the door."

@@ -13179,16 +13179,19 @@ def _get_display_continuation(match):
         tag = trailing[closer + 1:].strip()
         prefix = trailing[:opener].rstrip()
         lead_in = bool(prefix) and prefix[-1] not in _SENTENCE_END
-        # A tail that ends where the planner may have cut a destination
-        # (`dashed past the Rev.`) does not end its sentence, whether the next
-        # chunk or the end of the book follows (#2571).
         if (trailing[opener] != match["open"] or (lead_in and not _is_display_lead_in_tag(prefix))
-                or not tag or tag[-1] not in _SENTENCE_END or _get_clippable_destination(tag)
+                or not tag or tag[-1] not in _SENTENCE_END
                 or not _has_balanced_inner_quotes(trailing, start, end)
                 or not _is_quote_free_trailing_narration(tag)):
             return None
         report_end = len(prefix)
-        if lead_in:
+        if _get_clippable_destination(tag):
+            # The tail ends where the planner may have cut a destination
+            # (`dashed past the Rev.`), whether the next chunk or the end of
+            # the book follows (#2571). The display stands, but the later
+            # speech is not settled, so every reading is refused.
+            is_speech = False
+        elif lead_in:
             # The lead-in names the speaker, so the rest of the sentence is
             # narration (`Mara yelled ‘Run!’ and left.`, #2852). Words that do
             # not end on speech punctuation can be a title (`The clerk said
