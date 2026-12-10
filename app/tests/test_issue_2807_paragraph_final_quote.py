@@ -24,12 +24,6 @@ TYPO = ("The crowd called out “Bravo,” and “Encore.“\n\n"
 TYPO_MARK = TYPO.index("“\n\n")
 NARRATION = ("The singer bowed and left the stage. The lights went down over the hall.\n\n"
              "The usher waited by the door until the last of the guests had gone.")
-# A closer dropped in mid-paragraph, which F1 does not read. The stretch from
-# `“Go` to the closer after `Wait,` is one that neither Auto pairing can read.
-DROPPED = ("“Go home. Mara turned away from the window. “Wait,” Tom said.\n\n"
-           "Later the rain stopped over the town.\n\n“We close at ten,” the usher said.")
-
-
 def narrator(text):
     return {"type": "NARRATOR", "text": text}
 
@@ -40,11 +34,6 @@ def spoken(text):
 
 TYPO_REPLY = [narrator("The crowd called out"), spoken("Bravo,"), narrator("and"), spoken("Encore."),
               narrator(NARRATION), spoken("We close at ten,"), narrator("Mara said.")]
-DROPPED_REPLY = [spoken("Go home."), narrator("Mara turned away from the window."), spoken("Wait,"),
-                 narrator("Tom said.\n\nLater the rain stopped over the town."),
-                 spoken("We close at ten,"), narrator("the usher said.")]
-
-
 def auto_params():
     params = LLMGenParams(segmentation="auto", quoted_must_be_spoken=True, unquoted_must_be_narrator=True)
     params.auto_quote_roles = tp.get_auto_quote_policy(PLAN)
@@ -94,17 +83,40 @@ class ParagraphFinalCloserTests(unittest.TestCase):
         self.assertTrue(pq.is_paragraph_final_closer(TYPO, TYPO_MARK))
 
     def test_only_that_shape_reads_as_a_closer(self):
-        cases = {
+        rejected = {
             "no sentence end before it": "She said “Encore,“\n\nThe lights went down.",
             "a space before it": "She said “Encore. “\n\nThe lights went down.",
             "text after it in the paragraph": "She said “Encore.“ The lights went down.\n\nLater.",
             "no blank line after it, as at a chunk cut": "She said “Encore.“",
+            "blank line at end of text": "She said “Encore.“\n\n",
             "a single line break after it": "She said “Encore.“\nThe lights went down.",
         }
-        for label, text in cases.items():
+        for label, text in rejected.items():
             with self.subTest(label):
                 self.assertFalse(pq.is_paragraph_final_closer(text, text.rindex("“")))
         self.assertFalse(pq.is_paragraph_final_closer("She said “Encore.”\n\nThen.", 9))
+
+        accepted = {
+            "CRLF blank line": "She said “Encore.“\r\n\r\nThe lights went down.",
+            "tab whitespace": "She said “Encore.“\t\n\t\nThe lights went down.",
+            "question mark": "She called “Encore?“\n\nThe lights went down.",
+            "exclamation mark": "She called “Encore!“\n\nThe lights went down.",
+            "ellipsis": "She called “Encore…“\n\nThe lights went down.",
+            "no later curly mark": "She said “Encore.“\n\nThe lights went down.",
+        }
+        for label, text in accepted.items():
+            with self.subTest(label):
+                self.assertTrue(pq.is_paragraph_final_closer(text, text.rindex("“")))
+
+        with self.subTest("nested quote stays unclosed"):
+            nested = "“He said “Go.“\n\nThe lights went down.\n\n“Wait,” she added.”"
+            self.assertIsNone(pq._paired_quote_intervals(nested, 0, len(nested)))
+            nested_analysis = analyze(nested)
+            self.assertTrue(nested_analysis.get("auto_quote_unverified"))
+            # W2: closing at depth 2 in analyze_outer_quote_regions would end
+            # the outer speech early and turn `"The lights went down."` into NARRATOR.
+            self.assertIn(("SPOKEN", "The lights went down."),
+                          [(r["type"], r["text"]) for r in nested_analysis["regions"]])
 
     def test_the_mark_stays_an_opener_when_a_closer_ends_the_next_paragraph(self):
         # The speech runs on into the next paragraph, which a `”` closes.
@@ -130,64 +142,70 @@ class ParagraphFinalCloserTests(unittest.TestCase):
                                     quote_analysis=analyze(TYPO))
         self.assertEqual(TYPO_REPLY, [{"type": row["type"], "text": row["text"]} for row in rows])
 
+    def test_the_repair_helper_requires_every_verbatim_copy_and_matching_opener(self):
+        # Copy 1 is mid-paragraph, copy 2 is paragraph-final: not every copy qualifies (R1).
+        row = "She called “Encore.“"
+        mark = row.rindex("“")
+        chunk = f"{row} The lights went down.\n\n{row}\n\nLater."
+        self.assertFalse(tp._is_row_mark_paragraph_final_closer(chunk, row, mark))
+        # A reworded row absent from the chunk is never treated as a closer (R2).
+        self.assertFalse(tp._is_row_mark_paragraph_final_closer(TYPO, "She called “Brava.“", mark))
+        # A `“` inside a row opened by straight `"` must not close the `"` speech (R3).
+        straight_chunk = 'He read "Encore.“\n\nLater." aloud.'
+        answer = json.dumps([narrator(straight_chunk)], ensure_ascii=False)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+            create=lambda **_: SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content=answer), finish_reason="stop")], usage=None))))
+        with contextlib.redirect_stdout(io.StringIO()):
+            rows = tp._call_segment(
+                client, "stub", straight_chunk, "sys", straight_chunk, auto_params(),
+                "test", 0, None, validate=lambda entries: {"passed": True, "findings": []})
+        self.assertEqual([narrator("He read"), spoken("Encore.“\n\nLater."), narrator("aloud.")],
+                         [{"type": item["type"], "text": item["text"]} for item in rows])
 
-class UnpairedStretchTests(unittest.TestCase):
-    """F2: the gate leaves the stretch no Auto pairing reads to the model."""
 
-    def test_the_stretch_runs_from_the_first_open_mark_to_the_next_closer(self):
-        analysis = analyze(DROPPED)
-        self.assertTrue(analysis.get("auto_quote_unverified"))
-        self.assertNotIn("auto_quote_spans", analysis)
-        end = DROPPED.index("” Tom") + 1
-        self.assertEqual([(0, end)], analysis["auto_quote_unpaired_ranges"])
-        # A balanced chunk, and a chunk read with its neighbours, have none.
-        self.assertNotIn("auto_quote_unpaired_ranges", analyze("“Go,” Tom said. “Stay,” Mara said."))
-        carried = analyze("home now.” Mara turned away. “Wait,” Tom said.", initial_depth=1)
-        self.assertNotIn("auto_quote_unpaired_ranges", carried)
-        open_end = analyze("Tom said “Go home. Mara turned away.", allow_open_end=True)
-        self.assertNotIn("auto_quote_unpaired_ranges", open_end)
+class UnverifiedRowPositionTests(unittest.TestCase):
+    """M1: a row is left to the model by where it is, not by its words."""
 
-    def test_a_correct_reply_passes(self):
-        report = validate(DROPPED, DROPPED_REPLY)
-        self.assertTrue(report["passed"], report["findings"])
+    def test_a_dash_tail_exempts_only_the_rows_inside_it(self):
+        # The tail of the first line says "nothing", which held `no` as a substring.
+        text = "— Wait — she said nothing at all.\n\n— No, répondit-il."
+        reply = [spoken("Wait"), narrator("she said nothing at all."), narrator("No,"), narrator("répondit-il.")]
+        analysis = pq.analyze_outer_quote_regions(text)
+        self.assertTrue(analysis.get("unverified_dash"))
+        self.assertEqual([("quote_region_misclassified", 3)],
+                         codes(pq.validate_segment_quality(text, reply, quote_analysis=analysis)))
+        # Rows inside the tail stay the model's. It may split the tail, or keep
+        # the break dash on its row.
+        for reply in ([spoken("Wait"), spoken("she said"), narrator("nothing at all."),
+                       spoken("No,"), narrator("répondit-il.")],
+                      [spoken("Wait"), narrator("— she said nothing at all."), spoken("No,"),
+                       narrator("répondit-il.")]):
+            with self.subTest(reply=reply):
+                report = pq.validate_segment_quality(text, reply, quote_analysis=analysis)
+                self.assertTrue(report["passed"], report["findings"])
 
-    def test_narrated_speech_outside_the_stretch_still_fails(self):
-        narrated = DROPPED_REPLY[:4] + [narrator("We close at ten, the usher said.")]
-        self.assertEqual([("crosses_quote_boundary", 5)], codes(validate(DROPPED, narrated)))
-        # A row that reaches past the stretch is checked in full.
-        merged = [narrator("Go home. Mara turned away from the window. Wait, Tom said.\n\n"
-                           "Later the rain stopped over the town."), *DROPPED_REPLY[4:]]
-        self.assertEqual([("crosses_quote_boundary", 1)], codes(validate(DROPPED, merged)))
+    def test_a_phrase_the_tail_repeats_is_placed_after_the_rows_before_it(self):
+        text = "— Wait — she said we close at ten.\n\n— We close at ten, répondit-il."
+        reply = [spoken("Wait"), narrator("she said we close at ten."), narrator("We close at ten,"),
+                 narrator("répondit-il.")]
+        analysis = pq.analyze_outer_quote_regions(text)
+        self.assertEqual([("quote_region_misclassified", 3)],
+                         codes(pq.validate_segment_quality(text, reply, quote_analysis=analysis)))
 
-    def test_the_stretch_is_the_part_both_pairings_fail_on(self):
-        """A speech that only the continuation pairing reads is not a stretch."""
-        text = "“We walked for days.\n\n“Then we stopped,” Tom said."
-        self.assertIsNone(pq._paired_quote_intervals(text, 0, len(text)))
-        self.assertEqual([], pq._get_unpaired_quote_stretches(text))
-        self.assertFalse(analyze(text).get("auto_quote_unverified"))
-
-    def test_an_unmatched_closer_starts_the_stretch_at_its_paragraph(self):
-        text = "The rain fell.\n\nGo home now,” Tom said. “Stay,” Mara said."
-        stretches = pq._get_unpaired_quote_stretches(text)
-        self.assertEqual([(text.index("Go"), text.index("” Tom") + 1)], stretches)
-
-    def test_the_duplicate_check_counts_the_stretch_whole(self):
-        text = ("The door shut. “Go home. The door shut.\n\n"
-                "The door shut. “Wait,” Tom said.")
-        reply = [narrator("The door shut."), spoken("Go home."), narrator("The door shut."),
-                 narrator("The door shut."), spoken("Wait,"), narrator("Tom said.")]
-        report = validate(text, reply)
-        self.assertNotIn("source_unsupported_duplicate", [code for code, _ in codes(report)])
-        self.assertTrue(report["passed"], report["findings"])
-        # A copy the source does not hold is still found inside the stretch.
-        text = "The door shut. “Go home. The door shut.\n\nRain fell. “Wait,” Tom said."
-        reply = [narrator("The door shut."), spoken("Go home."), narrator("The door shut."),
-                 narrator("The door shut. Rain fell."), spoken("Wait,"), narrator("Tom said.")]
-        self.assertIn(("source_unsupported_duplicate", None), codes(validate(text, reply)))
-        # So is one beside a copy the model voiced: both sides count the stretch whole.
-        reply = [narrator("The door shut."), spoken("Go home. The door shut."),
-                 narrator("The door shut. Rain fell."), spoken("Wait,"), narrator("Tom said.")]
-        self.assertIn(("source_unsupported_duplicate", None), codes(validate(text, reply)))
+    def test_the_position_rule(self):
+        source = "Mara said nothing at all. No, he said. Mara said nothing."
+        tail = [(0, source.index(" No,"))]
+        rows = [narrator("Mara said nothing at all."), narrator("No,"), narrator("he said."),
+                narrator("Mara said nothing."), narrator("—")]
+        # Row 4's words are also in the tail, but it comes after rows 2 and 3.
+        # A row with no words is exempt, as before.
+        self.assertEqual({1, 5}, pq._get_unverified_entry_numbers(source, rows, tail))
+        # A row that reaches outside the tail is checked in full.
+        self.assertEqual(set(), pq._get_unverified_entry_numbers(
+            source, [narrator("Mara said nothing at all. No,")], tail))
+        # A row the source does not hold is checked in full.
+        self.assertEqual(set(), pq._get_unverified_entry_numbers(source, [narrator("Mara said all.")], tail))
 
 
 class DuplicateMessageTests(unittest.TestCase):
@@ -209,8 +227,19 @@ class DuplicateMessageTests(unittest.TestCase):
         reply = [narrator("At the gate stood the [Silver Knight]."), narrator("Silver Knight"),
                  narrator(". He waited there quietly.")]
         finding, = find_seam_duplicate_narration(source, reply, role_specific=False)
-        self.assertEqual('The quoted term "silver knight" appears 2 times in the rows but once in the source; '
+        self.assertEqual("silver knight", finding["details"]["phrase"])
+        self.assertEqual('The quoted term "Silver Knight" appears 2 times in the rows but once in the source; '
                          'remove the extra copy near a split seam or inside one entry.', finding["message"])
+
+    def test_a_plain_phrase_uses_source_casing_in_the_message(self):
+        source = "Mara waited by the West Gate. Tom waited by the West Gate."
+        reply = [narrator("Mara waited"), narrator("by the West Gate."),
+                 narrator("by the West Gate. Tom waited by the West Gate.")]
+        finding, = find_seam_duplicate_narration(source, reply, source_narration_text=source)
+        self.assertEqual("by the west gate", finding["details"]["phrase"])
+        self.assertEqual('The phrase "by the West Gate" appears 3 times in narration rows but 2 times in the '
+                         'source narration; remove the extra copy near a split seam or inside one entry.',
+                         finding["message"])
 
     def test_the_rejection_line_logs_the_phrase_and_counts(self):
         report = pq.validate_segment_quality(self.SOURCE, self.REPLY)

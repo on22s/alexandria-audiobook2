@@ -2925,13 +2925,17 @@ def find_seam_duplicate_narration(source_text, entries, *, quote_analysis=None,
         if not numbers:
             continue
         if source_terms is None:
-            source_terms = {_normalize_words(term)
-                            for term in _iter_seam_source_terms(source_text, quote_analysis)}
-        # #2807: say what was counted. A phrase from a row's edge is not a
-        # quoted term, and nothing quoted was copied.
+            source_terms = {}
+            for term in _iter_seam_source_terms(source_text, quote_analysis):
+                key = _normalize_words(term)
+                if key and key not in source_terms:
+                    source_terms[key] = " ".join(str(term).split())
+        display = _source_phrase_surface(allowance_text, phrase, source_terms)
+        # #2807: say what was counted, in source casing. A phrase from a row's
+        # edge is not a quoted term, and nothing quoted was copied.
         findings.append(_finding(
             "blocking", "seam_duplicate_narration",
-            f'The {"quoted term" if phrase in source_terms else "phrase"} "{phrase}" appears '
+            f'The {"quoted term" if phrase in source_terms else "phrase"} "{display}" appears '
             f'{_count_times(emitted)} in {"narration rows" if role_specific else "the rows"} '
             f'but {_count_times(source_count)} in '
             f'{"the source narration" if use_narration_roles else "the source"}; '
@@ -2939,6 +2943,35 @@ def find_seam_duplicate_narration(source_text, entries, *, quote_analysis=None,
             sorted(numbers),
             phrase=phrase, source_occurrences=source_count, output_occurrences=emitted))
     return findings
+
+
+def _source_phrase_surface(text, phrase, source_terms):
+    """-> `phrase` in the casing `text` holds, falling back to `phrase` (#2807)."""
+    if phrase in source_terms:
+        return source_terms[phrase]
+    phrase_words = phrase.split()
+    size = len(phrase_words)
+    if not size:
+        return phrase
+    word_pattern = ensure_combining_mark_word_pattern().pattern
+    token_pattern = re.compile(
+        rf"(?:{word_pattern})(?:[{re.escape(_APOSTROPHE_VARIANTS)}](?:{word_pattern}))*")
+    raw_spans = []
+    norm_tokens = []
+    source = str(text or "")
+    for match in token_pattern.finditer(source):
+        norm = _normalize_words(match.group())
+        if not norm:
+            continue
+        for piece in norm.split():
+            raw_spans.append((match.start(), match.end()))
+            norm_tokens.append(piece)
+    for idx in range(len(norm_tokens) - size + 1):
+        if norm_tokens[idx:idx + size] == phrase_words:
+            start = raw_spans[idx][0]
+            end = raw_spans[idx + size - 1][1]
+            return " ".join(source[start:end].split())
+    return phrase
 
 
 def _count_times(count):

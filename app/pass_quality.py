@@ -2,6 +2,7 @@
 instruct). Segment reuses recall_core for source-fidelity scoring; attribute and
 instruct enforce a hard per-entry text freeze (they may only add fields)."""
 
+import bisect
 import copy
 import hashlib
 import json
@@ -841,6 +842,9 @@ def _get_scene_continuation_span(text, opener, boundary, spans, memo=None):
         search_limit = para_sep
     guillemet_open, guillemet_close = _get_guillemet_direction(
         text[marker.end():search_limit])
+    # Paragraph-bound (`search_limit` stops at the next paragraph break), so
+    # this double-quote stack cannot see the blank line `is_paragraph_final_closer`
+    # requires (#2807). Revisit if a future change widens its window.
     pairs = {"“": "”", "「": "」", "『": "』"}
     if guillemet_open:
         pairs[guillemet_open] = guillemet_close
@@ -1244,7 +1248,7 @@ def is_paragraph_final_closer(text, index):
 _CURLY_DOUBLE_MARK = re.compile("[“”]")
 
 
-def _paired_quote_intervals(text, start, end, continuations=None, unreadable=None):
+def _paired_quote_intervals(text, start, end, continuations=None):
     """Return top-level balanced paired-quote `(open, close)` offsets, or None if unbalanced.
 
     The stack is strict unless `continuations` is a list (#2735). Then a
@@ -1256,21 +1260,8 @@ def _paired_quote_intervals(text, start, end, continuations=None, unreadable=Non
     quoted verse or letter keeps its blank lines. In this reading a `”` after
     a number is an inch mark where `analyze_outer_quote_regions` reads one:
     outside speech, or by the shared predicate inside it.
-
-    When `unreadable` is a list, it receives a `(start, end)` stretch for each
-    place this reading fails (#2807), and the walk starts afresh after it:
-    - a closer that matches no open mark: from the open speech's first mark,
-      or with none open, from the later of the last close and the closer's
-      paragraph start, to the closer;
-    - a reopened speech with a paragraph that does not reopen it: the speech;
-    - marks left open at `end`: from the first of them to the next closing
-      mark after the last, else to `end`.
-    The return value does not change: None when anything failed.
     """
     reading = continuations is not None
-    failed = False
-    opened = []  # the offset of each mark on `stack`, kept only for `unreadable`
-    last_close = start
     reopened = set()  # the continuation marks of the open top-level quote
     guillemet_open, guillemet_close = _get_guillemet_direction(text[start:end])
     pairs = {"“": "”", "「": "」", "『": "』"}
@@ -1283,7 +1274,6 @@ def _paired_quote_intervals(text, start, end, continuations=None, unreadable=Non
     for pos in range(start, end):
         char = text[pos]
         was_empty = not stack
-        depth_before = len(stack)
         if char in _SELF_PAIRED:
             if _is_inch_mark(text, pos, char):
                 continue
@@ -1321,28 +1311,8 @@ def _paired_quote_intervals(text, start, end, continuations=None, unreadable=Non
                     and _is_inch_mark(text, pos, char, bool(stack), opener="“" if stack else None)):
                 continue
             if not stack or stack[-1] != char:
-                if unreadable is None:
-                    return None
-                if opened:
-                    begin = opened[0]
-                else:
-                    begin = last_close
-                    for blank in _BLANK_LINE.finditer(text, last_close, pos):
-                        begin = blank.end()
-                unreadable.append((begin, pos + 1))
-                failed = True
-                stack.clear()
-                opened.clear()
-                reopened.clear()
-                outer_open = -1
-                last_close = pos + 1
-                continue
+                return None
             stack.pop()
-        if unreadable is not None:
-            if len(stack) > depth_before:
-                opened.append(pos)
-            elif len(stack) < depth_before:
-                opened.pop()
         if was_empty and stack:
             outer_open = pos
             reopened.clear()
@@ -1353,39 +1323,11 @@ def _paired_quote_intervals(text, start, end, continuations=None, unreadable=Non
                     while text[following].isspace():
                         following += 1
                     if following not in reopened:
-                        if unreadable is None:
-                            return None
-                        unreadable.append((outer_open, pos + 1))
-                        failed = True
-                        break
-                else:
-                    continuations.extend(sorted(reopened))
+                        return None
+                continuations.extend(sorted(reopened))
             intervals.append((outer_open, pos))
             outer_open = -1
-            last_close = pos + 1
-    if stack and unreadable is not None:
-        closing = closers | _SELF_PAIRED | ({"“"} if "„" in stack else set())
-        stop = next((at + 1 for at in range(opened[-1] + 1, end) if text[at] in closing), end)
-        unreadable.append((opened[0], stop))
-    return intervals if not stack and not failed else None
-
-
-def _get_unpaired_quote_stretches(text):
-    """-> the sorted `(start, end)` stretches neither Auto pairing can read (#2807).
-
-    The strict and the continuation pairing each report where they fail. Where
-    both fail, Auto has no reading, so the walker's split there is a guess.
-    """
-    strict, continued = [], []
-    _paired_quote_intervals(text, 0, len(text), unreadable=strict)
-    _paired_quote_intervals(text, 0, len(text), [], unreadable=continued)
-    stretches = []
-    for strict_start, strict_end in strict:
-        for continued_start, continued_end in continued:
-            low, high = max(strict_start, continued_start), min(strict_end, continued_end)
-            if low < high:
-                stretches.append((low, high))
-    return sorted(stretches)
+    return intervals if not stack else None
 
 
 def _has_balanced_inner_quotes(text, start, end):
@@ -1980,14 +1922,6 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 result["auto_quote_abstentions"] = abstentions
         elif repairs or unpaired_opener or _contains_paired_quote(text) or _all_single_spans:
             result["auto_quote_unverified"] = True
-    if (result.get("auto_quote_unverified") and not result.get("auto_quote_spans")
-            and not initial_depth and not depth):
-        # The stretches the Pass 1 gate leaves to the model (#2807). A chunk
-        # that opens or ends inside a speech is read with its neighbours, so
-        # its marks are not the guess, and it keeps the full check.
-        stretches = _get_unpaired_quote_stretches(text)
-        if stretches:
-            result["auto_quote_unpaired_ranges"] = stretches
     return result
 
 
@@ -2856,8 +2790,8 @@ def _contiguous_spoken_groups(entries):
     return groups
 
 
-def _entry_in_unverified_tail(entry_text, source_text, ranges):
-    """Is this entry inside text the segmenter could not vouch for?
+def _get_unverified_entry_numbers(source_text, entries, ranges):
+    """-> the numbers of the entries that lie inside text the segmenter could not vouch for.
 
     Only containment of the ENTRY inside the tail is left to the model: a
     model may sentence-split an unverified tail, and each piece is unchecked.
@@ -2866,26 +2800,45 @@ def _entry_in_unverified_tail(entry_text, source_text, ranges):
     vouched text, so the quote-region gate must validate it, or a confident
     tag in the merged entry would escape validation. That is the same class as
     the rev3 chunk-wide downgrade, one entry narrower.
+
+    Each entry's words are placed in the source in reply order, each search
+    starting after the previous entry's words, and the entry is inside a tail
+    only when that position is (#2807). Matching its words anywhere in a tail
+    exempted a row outside it whose words a tail also held, such as `No,`
+    beside a tail that says "nothing". An entry with no words is exempt, as
+    before.
     """
-    needle = normalize_text(entry_text)
-    if not needle:
-        return True
-    for start, end in ranges:
-        tail = normalize_text(source_text[start:end])
-        if tail and needle in tail:
-            return True
-    return False
+    def words(text):
+        return [(match.start(), match.end(), match.group().replace("’", "'").casefold())
+                for match in _ROW_WORDS.finditer(text)]
+
+    source = words(source_text)
+    starts = {}
+    for index, (_start, _end, word) in enumerate(source):
+        starts.setdefault(word, []).append(index)
+    numbers = set()
+    cursor = 0
+    for number, entry in enumerate(entries, 1):
+        row = [word for _start, _end, word in words(
+            str(entry.get("text") or "") if isinstance(entry, dict) else "")]
+        if not row:
+            numbers.add(number)
+            continue
+        candidates = starts.get(row[0], [])
+        for index in candidates[bisect.bisect_left(candidates, cursor):]:
+            if [word for _start, _end, word in source[index:index + len(row)]] == row:
+                cursor = index + len(row)
+                begin, end = source[index][0], source[cursor - 1][1]
+                if any(low <= begin and end <= high for low, high in ranges):
+                    numbers.add(number)
+                break
+    return numbers
 
 
 def _quote_region_findings(source_text, entries, quote_analysis=None,
                            quoted_must_be_spoken=True,
-                           unquoted_must_be_narrator=True, unpaired_ranges=()):
+                           unquoted_must_be_narrator=True):
     """Return (findings, quote_gate) with telemetry local to this validation.
-
-    `unpaired_ranges` are the stretches of an `auto_quote_unverified` chunk
-    that neither Auto pairing could read (#2807). A row inside one is left to
-    the model, as the tail of an unverified dash line is. Every other row,
-    and a row that reaches outside the stretch, is checked in full.
 
     NOT A FINDING - TELEMETRY. A narration-only chunk legitimately contains no
     quotes and must still pass, so the skip cannot block. It is recorded in the
@@ -2914,7 +2867,6 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         # unverified tail is unchecked, and every confident line in the same
         # chunk keeps full region validation (#2390 review 3 finding 3).
         unverified_ranges = _dash_ranges(source_text)
-    unverified_ranges = [*unverified_ranges, *unpaired_ranges]
     if quote_analysis and not quote_analysis.get("regions"):
         quote_analysis = None
     if not quote_analysis and unverified_prefixes is None and \
@@ -3005,6 +2957,8 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
     # span's own words in NARRATOR is inside out (#2331 review 4 finding 3).
     nested_pair_only = (_nested_pair_only_entries(
         entries, adopted_spans, source_text) if adopted_spans else set())
+    unverified_numbers = (_get_unverified_entry_numbers(source_text, entries, unverified_ranges)
+                          if unverified_ranges else set())
     for number, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
             continue
@@ -3014,8 +2968,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         if not enforce_entry:
             continue
         text = str(entry.get("text") or "")
-        if unverified_ranges and _entry_in_unverified_tail(
-                text, source_text, unverified_ranges):
+        if number in unverified_numbers:
             continue
         if number in nested_pair_only:
             findings.append({"code": "quote_region_misclassified", "entry_number": number,
@@ -3050,7 +3003,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
 
 def _introduced_character_findings(source_text, output_text, entries, quote_analysis=None,
                                    quoted_must_be_spoken=True,
-                                   unquoted_must_be_narrator=True, unpaired_ranges=()):
+                                   unquoted_must_be_narrator=True):
     """Mirror the single-pass gate's introduced-character + adjacent-duplicate
     checks so pass 1 has the same fidelity bar (unsupported_cyrillic,
     unsupported_unicode_character, source_unsupported_duplicate). Text-only, so
@@ -3080,7 +3033,6 @@ def _introduced_character_findings(source_text, output_text, entries, quote_anal
     # compatible whole-source / whole-output counts instead.
     role_specific = quoted_must_be_spoken and unquoted_must_be_narrator
     source_narration_text = None
-    seam_entries = entries
     if role_specific:
         if (quote_analysis or {}).get("unverified_dash"):
             quote_regions = []
@@ -3089,22 +3041,10 @@ def _introduced_character_findings(source_text, output_text, entries, quote_anal
             if not quote_regions:
                 analyzed = analyze_outer_quote_regions(source_text)
                 quote_regions = [] if analyzed.get("unverified_dash") else analyzed.get("regions", [])
-
-        def in_unpaired(text):
-            return bool(unpaired_ranges) and _entry_in_unverified_tail(text, source_text, unpaired_ranges)
-
-        # Inside a stretch Auto could not pair (#2807), roles are the model's,
-        # so both sides count whole there, as the permissive path counts.
         source_narration_text = " ".join(region["text"] for region in quote_regions
-                                         if region.get("type") == "NARRATOR"
-                                         or in_unpaired(region["text"])) or source_text
-        if unpaired_ranges:
-            seam_entries = [{**entry, "type": "NARRATOR"}
-                            if isinstance(entry, dict) and entry.get("type") == "SPOKEN"
-                            and in_unpaired(str(entry.get("text") or "")) else entry
-                            for entry in entries]
+                                         if region.get("type") == "NARRATOR") or source_text
     for duplicate in find_seam_duplicate_narration(
-            source_text, seam_entries, quote_analysis=quote_analysis,
+            source_text, entries, quote_analysis=quote_analysis,
             role_specific=role_specific, source_narration_text=source_narration_text):
         if duplicate["severity"] == "blocking":
             findings.append({"code": "source_unsupported_duplicate",
@@ -3909,14 +3849,9 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         findings.append({"code": "missing_source_run",
                          "value": sum(span["token_count"] for span in missing_runs),
                          "message": "A run of source words is absent from the response."})
-    unpaired_ranges = ()
     if auto_quote_roles and quoted_must_be_spoken and unquoted_must_be_narrator:
         analysis = quote_analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
         spans = analysis.get("auto_quote_spans")
-        if not spans:
-            # #2807: Auto read no pairing in these stretches, so the gate does
-            # not hold the model to the walker's guess there.
-            unpaired_ranges = analysis.get("auto_quote_unpaired_ranges") or ()
         if is_attached_auto_quote_policy(auto_quote_roles):
             quote_analysis = analysis
     else:
@@ -3945,14 +3880,14 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         quote_findings, quote_gate = _quote_region_findings(
             source_text, entries, quote_analysis,
             quoted_must_be_spoken=quoted_must_be_spoken,
-            unquoted_must_be_narrator=unquoted_must_be_narrator, unpaired_ranges=unpaired_ranges)
+            unquoted_must_be_narrator=unquoted_must_be_narrator)
     findings.extend(quote_findings)
     if source_cut is not None:
         findings.append(source_cut)
     findings.extend(_introduced_character_findings(
         source_text, output_text, entries, quote_analysis=quote_analysis,
         quoted_must_be_spoken=quoted_must_be_spoken,
-        unquoted_must_be_narrator=unquoted_must_be_narrator, unpaired_ranges=unpaired_ranges))
+        unquoted_must_be_narrator=unquoted_must_be_narrator))
     report = _report(sc, oc, recall, trigram, ratio, findings,
                      quote_gate=quote_gate)
     report["missing_source_spans"] = missing_runs

@@ -9316,7 +9316,8 @@
     , "tests.test_issue_2787_paragraph_tail_lookups.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
   , "test_issue_2807_paragraph_final_quote": [
-    "tests.test_issue_2807_paragraph_final_quote.DuplicateMessageTests.test_a_quoted_term_is_still_called_one"
+    "tests.test_issue_2807_paragraph_final_quote.DuplicateMessageTests.test_a_plain_phrase_uses_source_casing_in_the_message"
+    , "tests.test_issue_2807_paragraph_final_quote.DuplicateMessageTests.test_a_quoted_term_is_still_called_one"
     , "tests.test_issue_2807_paragraph_final_quote.DuplicateMessageTests.test_the_message_names_the_phrase_and_both_counts"
     , "tests.test_issue_2807_paragraph_final_quote.DuplicateMessageTests.test_the_rejection_line_logs_the_phrase_and_counts"
     , "tests.test_issue_2807_paragraph_final_quote.ParagraphFinalCloserTests.test_a_reply_that_voices_the_narration_is_now_rejected"
@@ -9325,13 +9326,11 @@
     , "tests.test_issue_2807_paragraph_final_quote.ParagraphFinalCloserTests.test_only_that_shape_reads_as_a_closer"
     , "tests.test_issue_2807_paragraph_final_quote.ParagraphFinalCloserTests.test_the_issue_repro_closes_the_speech_at_the_mark"
     , "tests.test_issue_2807_paragraph_final_quote.ParagraphFinalCloserTests.test_the_mark_stays_an_opener_when_a_closer_ends_the_next_paragraph"
+    , "tests.test_issue_2807_paragraph_final_quote.ParagraphFinalCloserTests.test_the_repair_helper_requires_every_verbatim_copy_and_matching_opener"
     , "tests.test_issue_2807_paragraph_final_quote.ParagraphFinalCloserTests.test_the_repair_splits_a_narrator_row_at_the_mark"
-    , "tests.test_issue_2807_paragraph_final_quote.UnpairedStretchTests.test_a_correct_reply_passes"
-    , "tests.test_issue_2807_paragraph_final_quote.UnpairedStretchTests.test_an_unmatched_closer_starts_the_stretch_at_its_paragraph"
-    , "tests.test_issue_2807_paragraph_final_quote.UnpairedStretchTests.test_narrated_speech_outside_the_stretch_still_fails"
-    , "tests.test_issue_2807_paragraph_final_quote.UnpairedStretchTests.test_the_duplicate_check_counts_the_stretch_whole"
-    , "tests.test_issue_2807_paragraph_final_quote.UnpairedStretchTests.test_the_stretch_is_the_part_both_pairings_fail_on"
-    , "tests.test_issue_2807_paragraph_final_quote.UnpairedStretchTests.test_the_stretch_runs_from_the_first_open_mark_to_the_next_closer"
+    , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_a_dash_tail_exempts_only_the_rows_inside_it"
+    , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_a_phrase_the_tail_repeats_is_placed_after_the_rows_before_it"
+    , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_the_position_rule"
   ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
