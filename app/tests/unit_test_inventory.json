@@ -10250,6 +10250,7 @@
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_commondir_pointed_at_another_repository_answers_it"
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_commondir_respelled_asks_git_again"
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_git_directory_link_repointed_asks_git_again"
+    , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_git_directory_of_another_owner_is_never_cached"
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_gitfile_respelled_with_a_leading_space_is_refused_again"
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_head_link_repointed_outside_refs_answers_the_parent"
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_invalid_child_never_caches_its_own_directory"

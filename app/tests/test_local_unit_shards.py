@@ -1410,6 +1410,27 @@ class CommonDirectoryCacheTests(unittest.TestCase):
             self.assertEqual((own, 1), self.ask(self.child))
             self.assertEqual((own, 1), self.ask(self.child))
 
+    def test_git_directory_of_another_owner_is_never_cached(self):
+        # In a linked worktree the git directory is not the .git entry, so its
+        # owner is a check of its own. A normal user cannot give a directory
+        # away, so os.stat reports another owner for the git directory alone.
+        source, worktree, _commondir = self.linked_worktree()
+        gitdir = (source / '.git/worktrees/worktree').resolve()
+        if self.CACHING:
+            self.assertIsNotNone(self.local._get_common_directory_inputs(worktree))
+        real_stat = os.stat
+
+        def stat(path, *arguments, **options):
+            result = real_stat(path, *arguments, **options)
+            if Path(path) == gitdir:
+                return SimpleNamespace(st_uid=result.st_uid + 1)
+            return result
+        with patch.object(self.local.os, 'stat', stat):
+            self.assertIsNone(self.local._get_common_directory_inputs(worktree))
+            common = (source / '.git').resolve()
+            self.assertEqual((common, 1), self.ask(worktree))
+            self.assertEqual((common, 1), self.ask(worktree))
+
     def test_windows_never_caches(self):
         with patch.object(self.local, 'sys', SimpleNamespace(platform='win32')):
             self.assertIsNone(self.local._get_common_directory_inputs(self.child))
