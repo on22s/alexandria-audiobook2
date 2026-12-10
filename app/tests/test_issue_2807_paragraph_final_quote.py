@@ -309,6 +309,35 @@ class DuplicateMessageTests(unittest.TestCase):
                          'source narration; remove the extra copy near a split seam or inside one entry.',
                          finding["message"])
 
+    def test_the_message_shows_the_phrase_as_the_source_narration_spells_it(self):
+        # N3: casing and spacing come from the first source spelling.
+        cases = {
+            "line break and double space in the source": (
+                "Mara waited by the West\nGate. Tom waited by the West  Gate.",
+                [narrator("Mara waited"), narrator("by the West Gate."),
+                 narrator("by the West Gate. Tom waited by the West Gate.")], {}, "by the West Gate"),
+            "the first of two quoted spellings": (
+                "At the gate stood the [Silver Knight]. Later the [SILVER KNIGHT] left.",
+                [narrator("At the gate stood the [Silver Knight]."), narrator("Silver Knight"),
+                 narrator(". Later the [SILVER KNIGHT] left.")], {"role_specific": False}, "Silver Knight"),
+            "a phrase that ends the source": (
+                "Mara waited there. Tom waited by the West Gate",
+                [narrator("Mara waited there. Tom waited"), narrator("by the West Gate"),
+                 narrator("by the West Gate")], {}, "by the West Gate"),
+            "the narration's spelling, not the speech's": (
+                '"Meet me by the west gate," she said. Mara waited by the West Gate. Tom waited by the West Gate.',
+                [narrator("Mara waited"), narrator("by the West Gate."),
+                 narrator("by the West Gate. Tom waited by the West Gate.")],
+                {"source_narration_text": "she said. Mara waited by the West Gate. Tom waited by the West Gate."},
+                "by the West Gate"),
+        }
+        for label, (source, reply, options, shown) in cases.items():
+            with self.subTest(label):
+                if options.get("role_specific", True):
+                    options = {"source_narration_text": source, **options}
+                finding, = find_seam_duplicate_narration(source, reply, **options)
+                self.assertEqual(shown, finding["message"].split('"')[1])
+
     def test_the_rejection_line_logs_the_phrase_and_counts(self):
         report = pq.validate_segment_quality(self.SOURCE, self.REPLY)
         index = [finding["code"] for finding in report["findings"]].index("source_unsupported_duplicate")
