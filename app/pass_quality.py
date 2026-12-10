@@ -2,6 +2,7 @@
 instruct). Segment reuses recall_core for source-fidelity scoring; attribute and
 instruct enforce a hard per-entry text freeze (they may only add fields)."""
 
+import bisect
 import copy
 import hashlib
 import json
@@ -28,7 +29,8 @@ from chunk_quality import (MIN_SOURCE_TOKEN_RECALL, MIN_ORDERED_TRIGRAM_RECALL,
                            MIN_OUTPUT_SOURCE_RATIO, MAX_OUTPUT_SOURCE_RATIO,
                            get_introduced_non_ascii_letters,
                            get_unsupported_cyrillic_characters, get_missing_source_runs)
-from script_preflight import find_adjacent_duplicate_blocks, find_seam_duplicate_narration
+from script_preflight import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS, find_adjacent_duplicate_blocks,
+                              find_seam_duplicate_narration)
 
 _VALID_SEGMENT_TYPES = {"NARRATOR", "SPOKEN"}
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
@@ -841,6 +843,9 @@ def _get_scene_continuation_span(text, opener, boundary, spans, memo=None):
         search_limit = para_sep
     guillemet_open, guillemet_close = _get_guillemet_direction(
         text[marker.end():search_limit])
+    # Paragraph-bound (`search_limit` stops at the next paragraph break), so
+    # this double-quote stack cannot see the blank line `is_paragraph_final_closer`
+    # requires (#2807). Revisit if a future change widens its window.
     pairs = {"“": "”", "「": "」", "『": "』"}
     if guillemet_open:
         pairs[guillemet_open] = guillemet_close
@@ -1216,6 +1221,34 @@ def _is_paragraph_continuation_opener(text, index):
     return position == 0 or _BLANK_LINE.search(text, position, index) is not None
 
 
+def is_paragraph_final_closer(text, index):
+    """Is the opening-shaped `“` at `index` a closing mark printed as an opener? (#2807)
+
+    The caller has a `“` speech open. The mark directly follows sentence-ending
+    punctuation and is the last non-space character of its paragraph, so it
+    has nothing to open. A blank line must follow it: the end of `text` may be
+    a chunk cut, which says nothing about what comes next. The next curly
+    double mark after the paragraph must not be a closer: a `”` there would
+    close a speech this mark opened.
+    """
+    if text[index] != "“" or not index or text[index - 1] not in _SENTENCE_END:
+        return False
+    # Only the whitespace after the mark is read, so a long paragraph costs
+    # nothing per mark (#2787).
+    following = index + 1
+    while following < len(text) and text[following].isspace():
+        following += 1
+    if following == len(text) or _BLANK_LINE.search(text, index + 1, following) is None:
+        return False
+    for match in _CURLY_DOUBLE_MARK.finditer(text, following):
+        if not _is_inch_mark(text, match.start(), match.group()):
+            return match.group() == "“"
+    return True
+
+
+_CURLY_DOUBLE_MARK = re.compile("[“”]")
+
+
 def _paired_quote_intervals(text, start, end, continuations=None):
     """Return top-level balanced paired-quote `(open, close)` offsets, or None if unbalanced.
 
@@ -1259,6 +1292,8 @@ def _paired_quote_intervals(text, start, end, continuations=None):
             stack.append("„")
         elif char == "“":
             if stack and stack[-1] == "„":
+                stack.pop()
+            elif stack == ["”"] and is_paragraph_final_closer(text, pos):
                 stack.pop()
             elif reading and stack == ["”"] and _is_paragraph_continuation_opener(text, pos):
                 reopened.add(pos)
@@ -1642,6 +1677,14 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 # paragraph in one continuous, multi-paragraph speech.
                 saw_quote = True
             elif char == '“':
+                if (depth == 1 and outer_opener == '“' and open_stack == ['“']
+                        and is_paragraph_final_closer(text, index)):
+                    # A closer printed as an opener ends the speech (#2807).
+                    flush()
+                    depth = 0
+                    outer_opener = None
+                    open_stack.pop()
+                    continue
                 head = "".join(current).rstrip()
                 if depth == 1 and head and head[-1] in _SENTENCE_END and text[index - 1].isspace():
                     # The source dropped a closing quote: a second opening
@@ -2748,8 +2791,8 @@ def _contiguous_spoken_groups(entries):
     return groups
 
 
-def _entry_in_unverified_tail(entry_text, source_text, ranges):
-    """Is this entry inside text the segmenter could not vouch for?
+def _get_unverified_entry_numbers(source_text, entries, ranges):
+    """-> the numbers of the entries that lie inside text the segmenter could not vouch for.
 
     Only containment of the ENTRY inside the tail is left to the model: a
     model may sentence-split an unverified tail, and each piece is unchecked.
@@ -2758,15 +2801,60 @@ def _entry_in_unverified_tail(entry_text, source_text, ranges):
     vouched text, so the quote-region gate must validate it, or a confident
     tag in the merged entry would escape validation. That is the same class as
     the rev3 chunk-wide downgrade, one entry narrower.
+
+    Each entry's words are placed in the source in reply order, each search
+    starting after the previous entry's words, and the entry is inside a tail
+    only when that position is (#2807). Matching its words anywhere in a tail
+    exempted a row outside it whose words a tail also held, such as `No,`
+    beside a tail that says "nothing". An entry with no words is exempt, as
+    before.
+
+    A word is a run of word characters, joined across an apostrophe of any
+    form in `_APOSTROPHE_VARIANTS` or a hyphen. Its key is `normalize_text`
+    after every apostrophe form becomes `'`: lowercased (not casefolded, so
+    `STRASSE` is not `Straße`), with the apostrophes and hyphens dropped
+    (`don‘t`, `donʼt` and `dont` are one word). Inside a row, the gap between
+    two words must match the source's: glued by punctuation alone
+    (`она.Пойдём`), or holding whitespace, since `normalize_text` joins the
+    first kind into one word.
     """
-    needle = normalize_text(entry_text)
-    if not needle:
-        return True
-    for start, end in ranges:
-        tail = normalize_text(source_text[start:end])
-        if tail and needle in tail:
-            return True
-    return False
+    def words(text):
+        found, previous = [], None
+        for match in _ROW_PLACEMENT_WORDS.finditer(text):
+            glued = previous is not None and not any(
+                char.isspace() for char in text[previous:match.start()])
+            found.append((match.start(), match.end(),
+                          normalize_text(match.group().translate(_APOSTROPHE_FOLD)), glued))
+            previous = match.end()
+        return found
+
+    source = words(source_text)
+    starts = {}
+    for index, (_start, _end, word, _glued) in enumerate(source):
+        starts.setdefault(word, []).append(index)
+    numbers = set()
+    cursor = 0
+    for number, entry in enumerate(entries, 1):
+        row = [(word, glued) for _start, _end, word, glued in words(
+            str(entry.get("text") or "") if isinstance(entry, dict) else "")]
+        if not row:
+            numbers.add(number)
+            continue
+        candidates = starts.get(row[0][0], [])
+        for index in candidates[bisect.bisect_left(candidates, cursor):]:
+            # The gap before the row's first word lies outside the row.
+            if [(word, glued) for _start, _end, word, glued in source[index + 1:index + len(row)]] == row[1:]:
+                cursor = index + len(row)
+                begin, end = source[index][0], source[cursor - 1][1]
+                if any(low <= begin and end <= high for low, high in ranges):
+                    numbers.add(number)
+                break
+    return numbers
+
+
+# A word, joined across a hyphen or any apostrophe form `script_preflight`
+# lists (Rule 15). `_get_unverified_entry_numbers` keys it by `normalize_text`.
+_ROW_PLACEMENT_WORDS = re.compile(rf"\w+(?:[{re.escape(_APOSTROPHE_VARIANTS)}-]\w+)*")
 
 
 def _quote_region_findings(source_text, entries, quote_analysis=None,
@@ -2891,6 +2979,8 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
     # span's own words in NARRATOR is inside out (#2331 review 4 finding 3).
     nested_pair_only = (_nested_pair_only_entries(
         entries, adopted_spans, source_text) if adopted_spans else set())
+    unverified_numbers = (_get_unverified_entry_numbers(source_text, entries, unverified_ranges)
+                          if unverified_ranges else set())
     for number, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
             continue
@@ -2900,8 +2990,7 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         if not enforce_entry:
             continue
         text = str(entry.get("text") or "")
-        if unverified_ranges and _entry_in_unverified_tail(
-                text, source_text, unverified_ranges):
+        if number in unverified_numbers:
             continue
         if number in nested_pair_only:
             findings.append({"code": "quote_region_misclassified", "entry_number": number,
@@ -3898,6 +3987,7 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
     rule = finding.get("rule")
     number = finding.get("entry_number")
     span = offset = None
+    counted = {}
     if code == "quote_region_misclassified" and auto_quote_spans and rule is None:
         # The Auto gate compares every row at once. Its finding's entry number
         # comes from this walk (#2759).
@@ -3924,6 +4014,12 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
         offset = max(0, len(source_text) - SEGMENT_EVIDENCE_SPAN_CHARS)
     elif code == "source_unsupported_duplicate":
         number = (finding.get("entry_numbers") or [None])[-1]
+        details = finding.get("details") or {}
+        if "phrase" in details:
+            # #2807: the log names what was counted, not only the row, and
+            # spells the phrase as the message does.
+            counted = {"phrase": details.get("display_phrase", details["phrase"]),
+                       **{key: details.get(key) for key in ("source_occurrences", "output_occurrences")}}
     elif code in ("unsupported_cyrillic", "unsupported_unicode_character"):
         characters = [item["character"] if isinstance(item, dict) else item
                       for item in finding.get("characters") or []]
@@ -3952,7 +4048,7 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
     return {"rule": rule, "check": code,
             "entry_number": number if entry is not None else None,
             "entry_type": entry_type if isinstance(entry_type, str) else None,
-            "span": span, "offset": offset}
+            "span": span, "offset": offset, **counted}
 
 
 def _find_row_offset(source_text, text):

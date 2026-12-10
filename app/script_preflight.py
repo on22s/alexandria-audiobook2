@@ -2774,6 +2774,17 @@ def _phrase_near_edge(words, phrase_words, side):
     return any(region[i:i + size] == phrase_words for i in range(len(region) - size + 1))
 
 
+def _iter_seam_source_terms(source_text, quote_analysis):
+    """Yield the source's bracketed and quoted terms and lexical quote regions."""
+    for match in _BRACKETED_TERM.finditer(str(source_text or "")):
+        yield match.group(1)
+    for match in _QUOTED_TERM.finditer(str(source_text or "")):
+        yield match.group(1)
+    for region in (quote_analysis or {}).get("regions", []):
+        if region.get("quote_role") and region.get("type") == "NARRATOR":
+            yield region.get("text")
+
+
 def get_seam_duplicate_candidates(source_text, entries, *, quote_analysis=None):
     """Bounded short phrases grounded in source quotes or narrator row edges."""
     candidates = []
@@ -2786,13 +2797,8 @@ def get_seam_duplicate_candidates(source_text, entries, *, quote_analysis=None):
                 and len(candidates) < MAX_SEAM_DUPLICATE_CANDIDATES):
             candidates.append(phrase)
 
-    for match in _BRACKETED_TERM.finditer(str(source_text or "")):
-        add(match.group(1))
-    for match in _QUOTED_TERM.finditer(str(source_text or "")):
-        add(match.group(1))
-    for region in (quote_analysis or {}).get("regions", []):
-        if region.get("quote_role") and region.get("type") == "NARRATOR":
-            add(region.get("text"))
+    for term in _iter_seam_source_terms(source_text, quote_analysis):
+        add(term)
     for entry in entries:
         if not _is_narration_row(entry):
             continue
@@ -2896,6 +2902,7 @@ def find_seam_duplicate_narration(source_text, entries, *, quote_analysis=None,
                  for entry in entries]
     word_lists = [text.split() for text in texts]
     findings = []
+    source_terms = None
     for phrase in get_seam_duplicate_candidates(source_text, entries,
                                                 quote_analysis=quote_analysis):
         source_count = count_phrase(phrase)
@@ -2917,13 +2924,59 @@ def find_seam_duplicate_narration(source_text, entries, *, quote_analysis=None,
                 numbers.update((index + 1, index + 2))
         if not numbers:
             continue
+        if source_terms is None:
+            source_terms = {}
+            for term in _iter_seam_source_terms(source_text, quote_analysis):
+                key = _normalize_words(term)
+                if key and key not in source_terms:
+                    source_terms[key] = " ".join(str(term).split())
+        display = _source_phrase_surface(allowance_text, phrase, source_terms)
+        # #2807: say what was counted, in source casing. A phrase from a row's
+        # edge is not a quoted term, and nothing quoted was copied.
         findings.append(_finding(
             "blocking", "seam_duplicate_narration",
-            "A short quoted term is copied near a split seam or inside one "
-            "entry; the source does not carry the extra copy.",
+            f'The {"quoted term" if phrase in source_terms else "phrase"} "{display}" appears '
+            f'{_count_times(emitted)} in {"narration rows" if role_specific else "the rows"} '
+            f'but {_count_times(source_count)} in '
+            f'{"the source narration" if use_narration_roles else "the source"}; '
+            f'remove the extra copy near a split seam or inside one entry.',
             sorted(numbers),
-            phrase=phrase, source_occurrences=source_count, output_occurrences=emitted))
+            phrase=phrase, display_phrase=display, source_occurrences=source_count,
+            output_occurrences=emitted))
     return findings
+
+
+def _source_phrase_surface(text, phrase, source_terms):
+    """-> `phrase` in the casing `text` holds, falling back to `phrase` (#2807)."""
+    if phrase in source_terms:
+        return source_terms[phrase]
+    phrase_words = phrase.split()
+    size = len(phrase_words)
+    if not size:
+        return phrase
+    word_pattern = ensure_combining_mark_word_pattern().pattern
+    token_pattern = re.compile(
+        rf"(?:{word_pattern})(?:[{re.escape(_APOSTROPHE_VARIANTS)}](?:{word_pattern}))*")
+    raw_spans = []
+    norm_tokens = []
+    source = str(text or "")
+    for match in token_pattern.finditer(source):
+        norm = _normalize_words(match.group())
+        if not norm:
+            continue
+        for piece in norm.split():
+            raw_spans.append((match.start(), match.end()))
+            norm_tokens.append(piece)
+    for idx in range(len(norm_tokens) - size + 1):
+        if norm_tokens[idx:idx + size] == phrase_words:
+            start = raw_spans[idx][0]
+            end = raw_spans[idx + size - 1][1]
+            return " ".join(source[start:end].split())
+    return phrase
+
+
+def _count_times(count):
+    return "once" if count == 1 else f"{count} times"
 
 
 def find_adjacent_near_duplicate_entries(texts, source_text, minimum_ratio=0.90, *, exact_findings=None, source_normalized=None, count_phrase=None):
