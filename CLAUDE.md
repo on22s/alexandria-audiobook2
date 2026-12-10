@@ -508,6 +508,10 @@ endpoint is local, and treats a config-read failure as on-GPU (conservative).
   LLM annotates.
 
 **Lock order: book transaction lock, then GPU mutex (`core._gpu_lock`).**
+The Designer manifest lock (`file_lock(DESIGNED_VOICES_MANIFEST)`) comes before
+both: the clip-file sweep takes the book, library and saved-book locks under it,
+so never take the manifest lock while holding a book lock
+(`test_the_manifest_lock_is_never_taken_under_a_book_lock`).
 `start_script_generation` holds `ensure_book_state(DATA_DIR)` across its
 `reserve_background_task("script")` claim, so any path that needs both must
 take the book journal first. Chunk edits do this in `editor._apply_chunk_edit`;
