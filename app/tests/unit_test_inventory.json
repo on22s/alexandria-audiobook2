@@ -9332,6 +9332,7 @@
     , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_a_phrase_the_tail_repeats_is_placed_after_the_rows_before_it"
     , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_a_tail_row_with_another_apostrophe_form_stays_exempt"
     , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_the_position_rule"
+    , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_words_compare_no_looser_than_normalize_text"
   ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"

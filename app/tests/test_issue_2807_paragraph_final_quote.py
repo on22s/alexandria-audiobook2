@@ -226,6 +226,26 @@ class UnverifiedRowPositionTests(unittest.TestCase):
                 self.assertEqual({1}, pq._get_unverified_entry_numbers(
                     source, [narrator(f"Mara said she {row_word} know.")], [(0, source.index(" No,"))]))
 
+    def test_words_compare_no_looser_than_normalize_text(self):
+        # N1: main's `normalize_text` joins words that only punctuation
+        # separates, and lowercases without casefolding.
+        checked = {
+            "a space where the source glues": ("сказала она.Пойдём. Нет.", "сказала она. Пойдём."),
+            "glued where the source has a space": ("she said. Then she left. No.", "she said.Then she left."),
+            "ß against SS": ("sagte sie zur Straße. Nein.", "sagte sie zur STRASSE."),
+        }
+        for label, (source, row) in checked.items():
+            with self.subTest(label):
+                tail = [(0, source.rindex(" "))]
+                self.assertEqual(set(), pq._get_unverified_entry_numbers(source, [narrator(row)], tail))
+        # A row may still start or end where the source glues words together.
+        source = "she said—no more. Then he left. No."
+        rows = [narrator("she said—"), narrator("no more. Then he left.")]
+        self.assertEqual({1, 2}, pq._get_unverified_entry_numbers(source, rows, [(0, source.rindex(" "))]))
+        source = "sagte sie zur Straße. Nein."
+        self.assertEqual({1}, pq._get_unverified_entry_numbers(
+            source, [narrator("SAGTE SIE ZUR STRAßE.")], [(0, source.rindex(" "))]))
+
 
 class DuplicateMessageTests(unittest.TestCase):
     """F3: the finding says what it counted."""

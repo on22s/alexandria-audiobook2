@@ -2810,25 +2810,31 @@ def _get_unverified_entry_numbers(source_text, entries, ranges):
     before.
     """
     def words(text):
-        return [(match.start(), match.end(),
-                 match.group().translate(_APOSTROPHE_FOLD).replace("'", "").casefold())
-                for match in _ROW_PLACEMENT_WORDS.finditer(text)]
+        found, previous = [], None
+        for match in _ROW_PLACEMENT_WORDS.finditer(text):
+            glued = previous is not None and not any(
+                char.isspace() for char in text[previous:match.start()])
+            found.append((match.start(), match.end(),
+                          normalize_text(match.group().translate(_APOSTROPHE_FOLD)), glued))
+            previous = match.end()
+        return found
 
     source = words(source_text)
     starts = {}
-    for index, (_start, _end, word) in enumerate(source):
+    for index, (_start, _end, word, _glued) in enumerate(source):
         starts.setdefault(word, []).append(index)
     numbers = set()
     cursor = 0
     for number, entry in enumerate(entries, 1):
-        row = [word for _start, _end, word in words(
+        row = [(word, glued) for _start, _end, word, glued in words(
             str(entry.get("text") or "") if isinstance(entry, dict) else "")]
         if not row:
             numbers.add(number)
             continue
-        candidates = starts.get(row[0], [])
+        candidates = starts.get(row[0][0], [])
         for index in candidates[bisect.bisect_left(candidates, cursor):]:
-            if [word for _start, _end, word in source[index:index + len(row)]] == row:
+            # The gap before the row's first word lies outside the row.
+            if [(word, glued) for _start, _end, word, glued in source[index + 1:index + len(row)]] == row[1:]:
                 cursor = index + len(row)
                 begin, end = source[index][0], source[cursor - 1][1]
                 if any(low <= begin and end <= high for low, high in ranges):
