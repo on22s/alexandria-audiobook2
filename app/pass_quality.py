@@ -1057,6 +1057,31 @@ def is_double_quote_inside_span(text, start, end):
     return _contains_paired_quote(text, start, end)
 
 
+# The last mark of a speech's own words before its closer (#2568).
+_SPEECH_SPAN_FINAL = frozenset(".!?…,—–")
+
+
+def is_speech_shaped_single_span(text, span):
+    """Is this closed single-quoted span a speech of its own (#2568)?
+
+    In a chunk that also pairs double quotes, a single span that nests a pair
+    can be speech (`‘I told him “go” before dawn.’ “Let me in,” Mara said.`)
+    or a quotation in the narration of a double-quoted book (`He read ‘the
+    sign said “closed”’ twice.`). Speech opens where a sentence or clause can
+    start: at the start of the text or a line, or after punctuation, never
+    straight after a word. Its own words also end on speech punctuation
+    before the closer, not on a word or on the nested quote's closer.
+    """
+    opener, start, end, _closer = span
+    before = opener - 1
+    while before >= 0 and text[before] in " \t":
+        before -= 1
+    if before >= 0 and text[before].isalnum():
+        return False
+    words = text[start:end].rstrip()
+    return bool(words) and words[-1] in _SPEECH_SPAN_FINAL
+
+
 def _get_adopted_single_quote_spans(text, spans, failed_ranges=(), confirmed=()):
     """The adopted spans for a scan result; see get_adopted_single_quote_spans."""
     adopted = [span for span in spans
@@ -1070,7 +1095,10 @@ def _get_adopted_single_quote_spans(text, spans, failed_ranges=(), confirmed=())
     # and marking the chunk uncertain is the decided behaviour (#2331 review 4).
     excluded.extend(failed_ranges)
     if _has_paired_quote_outside(text, excluded):
-        return []
+        # The chunk pairs double quotes elsewhere, so a span is adopted only
+        # when it reads as a speech of its own (#2568). A quotation inside the
+        # narration of a double-quoted book stays unadopted.
+        return [span for span in adopted if is_speech_shaped_single_span(text, span)]
     # A confirmed sibling also anchors a plain lead whose own closer was
     # recovered across a scene ornament. Adopt it as one partitionable region.
     confirmed = set(confirmed)
@@ -1085,8 +1113,9 @@ def get_adopted_single_quote_spans(text):
     A nested pair or a confirmed mixed-convention sibling establishes speech. A
     quoted title in narration (`Later ‘Hamlet’ was banned.`) stays narration.
     A chunk that also pairs double quotes outside every single span and every
-    unresolved range is a double-quoted book whose narration quotes someone, so
-    nothing is adopted and the chunk keeps main's analysis. The same list is
+    unresolved range may be a double-quoted book whose narration quotes
+    someone. There only a span that `is_speech_shaped_single_span` accepts is
+    adopted, and a confirmed sibling is not (#2568). The same list is
     the gate's only source of allowed nested marks, so decision and gate cannot
     disagree.
     """
@@ -1478,10 +1507,9 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
     # Single-quoted speech that quotes someone in another convention (#2331).
     # Its outer convention is the single quote, so the other marks inside it
     # are nested speech, not the mark that opens this chunk's speech. Only
-    # spans that nest such a quote are adopted, and nothing is adopted when
-    # the chunk already pairs double quotes outside them (a double-quoted book
-    # quoting in its narration), so a double-quoted book keeps its analysis
-    # byte for byte.
+    # spans that nest such a quote are adopted. When the chunk already pairs
+    # double quotes outside them, only a speech-shaped span is adopted, so a
+    # double-quoted book quoting in its narration keeps its analysis (#2568).
     # The same scan supplies the failed ranges and the complete spans the
     # analysis did not adopt. A span-start scan is not repeated (#2331).
     (_all_single_spans, _failed_single_ranges, _ambiguous_single_marks,
