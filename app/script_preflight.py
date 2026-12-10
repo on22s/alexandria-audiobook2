@@ -2941,7 +2941,8 @@ def find_seam_duplicate_narration(source_text, entries, *, quote_analysis=None,
             f'{"the source narration" if use_narration_roles else "the source"}; '
             f'remove the extra copy near a split seam or inside one entry.',
             sorted(numbers),
-            phrase=phrase, source_occurrences=source_count, output_occurrences=emitted))
+            phrase=phrase, display_phrase=display, source_occurrences=source_count,
+            output_occurrences=emitted))
     return findings
 
 

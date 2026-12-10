@@ -4016,9 +4016,10 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
         number = (finding.get("entry_numbers") or [None])[-1]
         details = finding.get("details") or {}
         if "phrase" in details:
-            # #2807: the log names what was counted, not only the row.
-            counted = {key: details.get(key)
-                       for key in ("phrase", "source_occurrences", "output_occurrences")}
+            # #2807: the log names what was counted, not only the row, and
+            # spells the phrase as the message does.
+            counted = {"phrase": details.get("display_phrase", details["phrase"]),
+                       **{key: details.get(key) for key in ("source_occurrences", "output_occurrences")}}
     elif code in ("unsupported_cyrillic", "unsupported_unicode_character"):
         characters = [item["character"] if isinstance(item, dict) else item
                       for item in finding.get("characters") or []]

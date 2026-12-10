@@ -284,8 +284,8 @@ class DuplicateMessageTests(unittest.TestCase):
 
     def test_the_message_names_the_phrase_and_both_counts(self):
         finding, = find_seam_duplicate_narration(self.SOURCE, self.REPLY, source_narration_text=self.SOURCE)
-        self.assertEqual({"phrase": "by the door", "source_occurrences": 2, "output_occurrences": 3},
-                         finding["details"])
+        self.assertEqual({"phrase": "by the door", "display_phrase": "by the door", "source_occurrences": 2,
+                          "output_occurrences": 3}, finding["details"])
         self.assertEqual('The phrase "by the door" appears 3 times in narration rows but 2 times in the '
                          'source narration; remove the extra copy near a split seam or inside one entry.',
                          finding["message"])
@@ -344,6 +344,17 @@ class DuplicateMessageTests(unittest.TestCase):
         line = generate_script.get_rejection_evidence_lines(report)[index]
         self.assertTrue(line.endswith(' phrase="by the door" source_occurrences=2 output_occurrences=3'), line)
         self.assertIn("check=source_unsupported_duplicate entry=3 ", line)
+
+    def test_the_rejection_line_spells_the_phrase_as_the_message_does(self):
+        # N4: the log and the message both show the source casing.
+        source = "Mara waited by the West Gate. Tom waited by the West Gate."
+        reply = [narrator("Mara waited"), narrator("by the West Gate."),
+                 narrator("by the West Gate. Tom waited by the West Gate.")]
+        report = pq.validate_segment_quality(source, reply)
+        index = [finding["code"] for finding in report["findings"]].index("source_unsupported_duplicate")
+        self.assertIn('"by the West Gate"', report["findings"][index]["message"])
+        line = generate_script.get_rejection_evidence_lines(report)[index]
+        self.assertTrue(line.endswith(' phrase="by the West Gate" source_occurrences=2 output_occurrences=3'), line)
 
 
 if __name__ == "__main__":

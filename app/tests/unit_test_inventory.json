@@ -9321,6 +9321,7 @@
     , "tests.test_issue_2807_paragraph_final_quote.DuplicateMessageTests.test_the_message_names_the_phrase_and_both_counts"
     , "tests.test_issue_2807_paragraph_final_quote.DuplicateMessageTests.test_the_message_shows_the_phrase_as_the_source_narration_spells_it"
     , "tests.test_issue_2807_paragraph_final_quote.DuplicateMessageTests.test_the_rejection_line_logs_the_phrase_and_counts"
+    , "tests.test_issue_2807_paragraph_final_quote.DuplicateMessageTests.test_the_rejection_line_spells_the_phrase_as_the_message_does"
     , "tests.test_issue_2807_paragraph_final_quote.ParagraphFinalCloserTests.test_a_mark_opening_the_next_paragraph_is_read_as_the_next_mark"
     , "tests.test_issue_2807_paragraph_final_quote.ParagraphFinalCloserTests.test_a_reply_that_voices_the_narration_is_now_rejected"
     , "tests.test_issue_2807_paragraph_final_quote.ParagraphFinalCloserTests.test_an_inch_mark_after_the_paragraph_is_not_a_closer"
