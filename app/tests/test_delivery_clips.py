@@ -242,6 +242,32 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual({}, get_orphaned_delivery_lines(voices, rows(4)))
         self.assertEqual({"ALICE": 1}, get_orphaned_delivery_lines(voices, rows(2)))  # past the end
 
+    def test_a_null_uid_is_accepted_and_keeps_the_recorded_index(self):
+        # #2703 item 7: None is the stored form of "no uid", like an absent key.
+        point = {"from_index": 2, "from_uid": None, "clip": "whisper"}
+        self.assertEqual([point], delivery_clips.get_validated_delivery_lines([point]))
+        book = rows(4)
+        voices = {"ALICE": alice(delivery_lines=[point])}
+        resolved = resolve_timeline_anchors(voices, book)
+        self.assertEqual([NEUTRAL, NEUTRAL, WHISPER, NEUTRAL], [ref_at(resolved, book, i)["ref_audio"] for i in range(4)])
+        self.assertEqual({}, get_orphaned_delivery_lines(voices, book))
+        self.assertNotIn("lines_invalid", str(get_delivery_clip_problems(voices, book)))
+
+    def test_a_uid_point_without_a_uid_index_keeps_its_recorded_index(self):
+        # #2703 item 3: only a non-empty whole-book index can orphan a uid
+        # point. With no index to look the uid up in, it keeps from_index.
+        point = line(2, uid="u9")
+        voices = {"ALICE": alice(delivery_lines=[point])}
+        book = rows(4)
+        for label, uid_index, resolved in (
+                ("no rows and no bound index", None, resolve_timeline_anchors(voices)),
+                ("empty index", {}, resolve_timeline_anchors(voices, uid_index={}))):
+            with self.subTest(label):
+                self.assertEqual(2, delivery_clips.get_delivery_line_index(point, uid_index))
+                self.assertEqual([NEUTRAL, NEUTRAL, WHISPER, NEUTRAL],
+                                 [ref_at(resolved, book, i)["ref_audio"] for i in range(4)])
+                self.assertEqual(resolved, resolve_delivery_clips(voices, uid_index))
+
     def test_unmatched_delivery_suggests_nothing_and_stays_neutral(self):
         # Plan test 8 (negative): a suggestion never assigns.
         book = rows(3)
@@ -321,7 +347,10 @@ def bind_clips(voices):
 
 MALFORMED_LINES = ({"1": "whisper"}, "u1", [None], ["whisper@1"],
                    [{"from_index": "one", "clip": "whisper"}], [{"from_index": -1, "clip": "whisper"}],
-                   [{"from_index": 1.5, "clip": "whisper"}])
+                   [{"from_index": 1.5, "clip": "whisper"}],
+                   # #2703 item 7: a uid is absent, None or a non-empty string.
+                   [{"from_index": 1, "from_uid": 5, "clip": "whisper"}],
+                   [{"from_index": 1, "from_uid": "", "clip": "whisper"}])
 
 
 class PreflightTests(unittest.TestCase):
@@ -457,6 +486,35 @@ class GenerationRouteTests(unittest.TestCase):
                 Path(manager.voice_config_path).write_text("{")  # unreadable: admission as before
                 response = client.post("/api/generate_batch", json={"indices": [1]})
                 self.assertEqual(200, response.status_code, response.text)
+
+    def test_a_uid_that_is_not_a_non_empty_string_refuses_every_line_of_the_voice(self):
+        # #2703 item 7: before the fix, from_uid 5 resolved silently by index.
+        from routers import editor
+        with delivery_book({}, ["ALICE", "BOB", "ALICE"]) as (root, manager):
+            app = FastAPI(); app.include_router(editor.router)
+            app.add_exception_handler(AppError, handle_app_error)
+            with patch.object(editor, "project_manager", manager), \
+                    patch.object(editor, "check_global_gpu_lock"), \
+                    patch.object(editor, "load_app_config", return_value={}), \
+                    patch.object(editor, "register_claimed_background_task", side_effect=lambda _tasks, name, claim, _task:
+                                 editor.release_gpu_task_claim(name, claim, pending_only=True)) as schedule, \
+                    TestClient(app) as client:
+                reason = "ALICE: the saved delivery clip assignments are malformed"
+                for uid in (5, ""):
+                    voices = bind_clips({"ALICE": alice(delivery_lines=[{"from_index": 1, "from_uid": uid,
+                                                                         "clip": "whisper"}]),
+                                         "BOB": {"type": "custom", "voice": "Ryan"}})
+                    Path(manager.voice_config_path).write_text(json.dumps(voices))
+                    with self.subTest(from_uid=uid):
+                        response = client.post("/api/generate_batch", json={"indices": [0, 1, 2]})
+                        self.assertEqual(409, response.status_code, response.text)
+                        self.assertEqual("error.generation.delivery_clips_unusable", response.json()["message_key"])
+                        self.assertEqual(f"chunk 0 ({reason}); chunk 2 ({reason})",
+                                         response.json()["message_values"]["lines"])
+                        schedule.assert_not_called()
+                        response = client.post("/api/generate_batch", json={"indices": [1]})
+                        self.assertEqual(200, response.status_code, response.text)
+                        schedule.reset_mock()
 
 
 class OrphanedAssignmentTests(unittest.TestCase):
@@ -835,6 +893,76 @@ class EditorViewTests(unittest.TestCase):
                 views = client.get("/api/chunks").json()
             self.assertEqual([], [key for row in views for key in delivery_clips.DELIVERY_VIEW_FIELDS if key in row])
             self.assertEqual({}, get_delivery_clip_views(plain, book))
+
+
+@contextmanager
+def counted_reads():
+    """Count each file's digest reads; the real read still runs."""
+    reads, real = [], delivery_clips.get_voice_asset_sha256
+
+    def read(value):
+        reads.append(value)
+        return real(value)
+    with patch.object(delivery_clips, "get_voice_asset_sha256", side_effect=read):
+        yield reads
+
+
+class ViewDigestCacheTests(unittest.TestCase):
+    # #2703 item 6: the 2 s editor poll reuses digests; generation never does.
+    def test_two_view_calls_read_each_file_once(self):
+        with delivery_book({}, ["ALICE"] * 3) as (root, manager):
+            voices = bind_clips({"ALICE": alice(delivery_lines=[line(1, uid="u1")])})
+            book = manager.load_chunks()
+            with counted_reads() as reads:
+                for _ in range(2):
+                    self.assertEqual({1: {"delivery_clip": "whisper"}}, get_delivery_clip_views(voices, book))
+            self.assertEqual(sorted([WHISPER, NEUTRAL]), sorted(reads))
+
+    def test_a_changed_file_is_read_again_by_the_view(self):
+        with delivery_book({}, ["ALICE"] * 3) as (root, manager):
+            voices = bind_clips({"ALICE": alice(delivery_lines=[line(1, uid="u1")])})
+            book = manager.load_chunks()
+            get_delivery_clip_views(voices, book)
+            stat = os.stat(root / WHISPER)
+            with counted_reads() as reads:
+                os.utime(root / WHISPER, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+                self.assertEqual({1: {"delivery_clip": "whisper"}}, get_delivery_clip_views(voices, book))
+                self.assertEqual([WHISPER], reads)
+                (root / WHISPER).write_bytes(b"a different synthetic whisper")
+                self.assertEqual({1: {"delivery_clip_problem": {"speaker": "ALICE", "clip": "whisper",
+                                                                "reason": "clip_changed"}}},
+                                 get_delivery_clip_views(voices, book))
+                self.assertEqual([WHISPER, WHISPER], reads)
+
+    def test_generation_checks_read_every_file_on_every_call(self):
+        # Phase 1 mutant X1 (a memo shared across checks) must stay killed.
+        with delivery_book({}, ["ALICE"] * 3) as (root, manager):
+            voices = bind_clips({"ALICE": alice(delivery_lines=[line(1, uid="u1")])})
+            book = manager.load_chunks()
+            get_delivery_clip_views(voices, book)  # a warm view cache changes nothing here
+            with counted_reads() as reads:
+                for _ in range(2):
+                    self.assertEqual({}, get_delivery_clip_problems(voices, book))
+            self.assertEqual(sorted([WHISPER, NEUTRAL] * 2), sorted(reads))
+
+    def test_only_files_in_a_clip_folder_are_cached_and_the_cache_is_bounded(self):
+        other = "voices/alice.wav"
+        with delivery_book({}, ["ALICE"] * 3) as (root, manager):
+            (root / "voices").mkdir()
+            (root / other).write_bytes(b"neutral elsewhere")
+            moved = alice(ref_audio=other, delivery_lines=[line(1, uid="u1")])
+            moved["delivery_clips"]["whisper"]["for_ref_audio"] = other
+            voices = bind_clips({"ALICE": moved})
+            book = manager.load_chunks()
+            with counted_reads() as reads:
+                for _ in range(2):
+                    self.assertEqual({1: {"delivery_clip": "whisper"}}, get_delivery_clip_views(voices, book))
+            self.assertEqual(sorted([WHISPER, other, other]), sorted(reads))
+            with patch.object(delivery_clips, "VIEW_DIGEST_CACHE_SIZE", 1), \
+                    patch.dict(delivery_clips._view_digests, clear=True):
+                voices = bind_clips({"ALICE": alice(delivery_lines=[line(1, uid="u1"), line(2, "shout", uid="u2")])})
+                get_delivery_clip_views(voices, book)
+                self.assertEqual(1, len(delivery_clips._view_digests))
 
 
 class PollSnapshotTests(unittest.TestCase):
