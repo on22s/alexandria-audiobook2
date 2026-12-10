@@ -2708,6 +2708,7 @@ def _assert_real_census_reuse(case):
                 ('test file added', lambda: (tests / 'test_added.py').write_text(
                     'import unittest\n', encoding='utf-8')),
                 ('helper removed', helper.unlink),
+                ('helper added', lambda: helper.write_text('SLOW = True\n', encoding='utf-8')),
             )
             for name, change in changes:
                 built = len(builds)
