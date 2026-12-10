@@ -242,6 +242,17 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual({}, get_orphaned_delivery_lines(voices, rows(4)))
         self.assertEqual({"ALICE": 1}, get_orphaned_delivery_lines(voices, rows(2)))  # past the end
 
+    def test_a_null_uid_is_accepted_and_keeps_the_recorded_index(self):
+        # #2703 item 7: None is the stored form of "no uid", like an absent key.
+        point = {"from_index": 2, "from_uid": None, "clip": "whisper"}
+        self.assertEqual([point], delivery_clips.get_validated_delivery_lines([point]))
+        book = rows(4)
+        voices = {"ALICE": alice(delivery_lines=[point])}
+        resolved = resolve_timeline_anchors(voices, book)
+        self.assertEqual([NEUTRAL, NEUTRAL, WHISPER, NEUTRAL], [ref_at(resolved, book, i)["ref_audio"] for i in range(4)])
+        self.assertEqual({}, get_orphaned_delivery_lines(voices, book))
+        self.assertNotIn("lines_invalid", str(get_delivery_clip_problems(voices, book)))
+
     def test_a_uid_point_without_a_uid_index_keeps_its_recorded_index(self):
         # #2703 item 3: only a non-empty whole-book index can orphan a uid
         # point. With no index to look the uid up in, it keeps from_index.
@@ -336,7 +347,10 @@ def bind_clips(voices):
 
 MALFORMED_LINES = ({"1": "whisper"}, "u1", [None], ["whisper@1"],
                    [{"from_index": "one", "clip": "whisper"}], [{"from_index": -1, "clip": "whisper"}],
-                   [{"from_index": 1.5, "clip": "whisper"}])
+                   [{"from_index": 1.5, "clip": "whisper"}],
+                   # #2703 item 7: a uid is absent, None or a non-empty string.
+                   [{"from_index": 1, "from_uid": 5, "clip": "whisper"}],
+                   [{"from_index": 1, "from_uid": "", "clip": "whisper"}])
 
 
 class PreflightTests(unittest.TestCase):
@@ -472,6 +486,35 @@ class GenerationRouteTests(unittest.TestCase):
                 Path(manager.voice_config_path).write_text("{")  # unreadable: admission as before
                 response = client.post("/api/generate_batch", json={"indices": [1]})
                 self.assertEqual(200, response.status_code, response.text)
+
+    def test_a_uid_that_is_not_a_non_empty_string_refuses_every_line_of_the_voice(self):
+        # #2703 item 7: before the fix, from_uid 5 resolved silently by index.
+        from routers import editor
+        with delivery_book({}, ["ALICE", "BOB", "ALICE"]) as (root, manager):
+            app = FastAPI(); app.include_router(editor.router)
+            app.add_exception_handler(AppError, handle_app_error)
+            with patch.object(editor, "project_manager", manager), \
+                    patch.object(editor, "check_global_gpu_lock"), \
+                    patch.object(editor, "load_app_config", return_value={}), \
+                    patch.object(editor, "register_claimed_background_task", side_effect=lambda _tasks, name, claim, _task:
+                                 editor.release_gpu_task_claim(name, claim, pending_only=True)) as schedule, \
+                    TestClient(app) as client:
+                reason = "ALICE: the saved delivery clip assignments are malformed"
+                for uid in (5, ""):
+                    voices = bind_clips({"ALICE": alice(delivery_lines=[{"from_index": 1, "from_uid": uid,
+                                                                         "clip": "whisper"}]),
+                                         "BOB": {"type": "custom", "voice": "Ryan"}})
+                    Path(manager.voice_config_path).write_text(json.dumps(voices))
+                    with self.subTest(from_uid=uid):
+                        response = client.post("/api/generate_batch", json={"indices": [0, 1, 2]})
+                        self.assertEqual(409, response.status_code, response.text)
+                        self.assertEqual("error.generation.delivery_clips_unusable", response.json()["message_key"])
+                        self.assertEqual(f"chunk 0 ({reason}); chunk 2 ({reason})",
+                                         response.json()["message_values"]["lines"])
+                        schedule.assert_not_called()
+                        response = client.post("/api/generate_batch", json={"indices": [1]})
+                        self.assertEqual(200, response.status_code, response.text)
+                        schedule.reset_mock()
 
 
 class OrphanedAssignmentTests(unittest.TestCase):

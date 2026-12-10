@@ -89,6 +89,9 @@ def get_validated_delivery_lines(lines):
         raise ValueError("delivery_lines must be a list of points")
     for point in lines:
         get_style_timeline_index(point)
+        uid = point.get("from_uid")
+        if uid is not None and (not isinstance(uid, str) or not uid):
+            raise ValueError("delivery_lines from_uid must be a non-empty string")
     return lines
 
 
