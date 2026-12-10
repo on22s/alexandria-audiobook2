@@ -3,7 +3,9 @@
 ## Architecture and Development Rules
 
 These rules apply to every task in this project unless explicitly overridden.
-Bias: caution over speed on non-trivial work. Use judgment on trivial tasks.
+The rules that guard irreversible or shared things are 9 (safety nets), 22
+(killing processes), 23 (running scripts), 24 (the live checkout) and 27
+(copyrighted text). Take care there; elsewhere use judgment.
 The `### Rule N` headings are the canonical set; their numbering is historical
 and has gaps (there is no Rule 5, and Rules 24-27 were appended later out of
 numeric order). Cross-references elsewhere use these exact numbers, so do not
@@ -12,6 +14,9 @@ renumber them.
 ### Rule 1 — Think Before Coding
 State assumptions explicitly. If uncertain, ask rather than guess.
 Push back when a simpler approach exists. Stop when confused.
+In an unattended delegated run, nobody can answer. State the assumption in
+your report and continue, unless the answer would change what gets built;
+then stop and report the question.
 
 ### Rule 2 — Simplicity First
 Minimum code that solves the problem. Nothing speculative.
@@ -27,11 +32,13 @@ Don't follow steps. Define success and iterate independently.
 
 ### Rule 6 — Read Before You Write
 Before adding code, read exports, immediate callers, shared utilities.
-If unsure why code is structured a certain way, ask.
+If unsure why code is structured a certain way, ask (in an unattended
+delegated run, follow Rule 1).
 
-### Rule 7 — Checkpoint After Every Significant Step
-Summarize what was done, what's verified, what's left.
-Don't continue from a state you can't describe back. Stop and restate.
+### Rule 7 — Know Where You Are
+Don't continue from a state you can't describe back. Stop and restate it.
+When you hand off or finish, say what was done, what's verified, and what's
+left.
 
 ### Rule 8 — Fail Loud
 "Completed" is wrong if anything was skipped silently.
@@ -69,12 +76,18 @@ without confirming first.
 
 ### Rule 14 — Plan Before Implementing
 For non-trivial work (new features, multi-file changes, anything with more
-than one reasonable approach, or any architectural decision) use the
-`EnterPlanMode` tool: explore the codebase, design the approach, and get
-explicit approval via `ExitPlanMode` before writing or editing code. Skip
-this only for trivial, single-obvious-fix changes (typos, one-line bugfixes,
-a single function with already-fully-specified requirements) — if unsure
-which category a task falls into, default to planning.
+than one reasonable approach, or any architectural decision), explore the
+codebase and write the plan before writing or editing code. Skip this only
+for trivial, single-obvious-fix changes (typos, one-line bugfixes, a single
+function with already-fully-specified requirements). If unsure which
+category a task falls into, plan.
+
+- **Interactive session:** use the `EnterPlanMode` tool and get explicit
+  approval via `ExitPlanMode` before editing.
+- **Delegated, unattended run (a brief from the orchestrator):** nobody is
+  there to approve. Write the plan first, in your report or before your
+  first edit, and then proceed. Approval is granted once the plan is
+  written; the scorer checks the work against it.
 
 ### Rule 15 — Single Source of Dispatch, Never Parallel Copies
 If the same decision (e.g. "is this endpoint local or remote?", "what counts
@@ -165,7 +178,7 @@ look like other problems.
 not at the start of the session.
 
 Cost twice on 2026-08-07: one branch came out stacked on unmerged work (10
-commits instead of 1, the thing Rule "no stacked PRs" exists to prevent), and
+commits instead of 1, so its PR carried other branches' unmerged commits), and
 another lacked a fix already on main, so the same bug was hit and "fixed"
 again — shipping a duplicate of an upstream change.
 
@@ -229,9 +242,8 @@ Two corollaries, both paid for the same day:
 
 `pkill -f <pattern>` matches **every** command line containing the pattern —
 including the shell that is running `pkill`, whose own command line contains
-it. This has killed the working shell **four times in this session alone**
-(exit 144), each time in the middle of cleaning something up, and each time it
-looked like the target had died rather than the caller.
+it. It kills the working shell (exit 144), usually in the middle of cleaning
+something up, and it looks like the target died rather than the caller.
 
 - **Kill by PID.** `pgrep -a` first, read the list, then `kill <pid>`. If a
   whole tree must go, `kill -TERM -<pgid>` on the process group.
@@ -260,10 +272,8 @@ and cost **an hour of idle GPU**.
 
 ### Rule 26 — Derived Files Are Never Merged; They Are Rebuilt
 
-**Superseded the "one command" version on 2026-08-20.** One command was still a
-command someone had to remember, and the conflicts kept arriving. `git` now
-does it: `.gitattributes` marks every derived file `merge=ours`, so a merge
-takes this side instead of stopping, and the `post-merge` / `post-rewrite`
+Git rebuilds them. `.gitattributes` marks every derived file `merge=ours`, so a
+merge takes this side instead of stopping, and the `post-merge` / `post-rewrite`
 hooks rebuild it from the merged tree and commit the result. Merging and
 rebasing a branch that touched an index now needs nothing typed at all.
 
@@ -274,7 +284,7 @@ halves, which are **local git config and therefore not cloned**:
 Three ways this failed silently while looking perfectly correct, all measured
 the day it was built, all now pinned by `app/tests/test_derived_file_hooks.py`:
 
-- **`.gitignore` line 8 is `.*`**, which swallowed `.gitattributes`. `git add
+- **`.gitignore` has a `.*` rule**, which swallowed `.gitattributes`. `git add
   -A` reported nothing wrong, the file was never committed, and merges went on
   conflicting with no visible cause. A `!.gitattributes` negation holds it open.
 - **Hooks inherit `GIT_DIR`** — and in a worktree, a `GIT_DIR` with no
@@ -351,14 +361,13 @@ from uncommitted code cannot be reproduced. But the queue runs from THIS
 checkout, so every minute spent editing here is a minute the queue cannot
 start anything.
 
-Measured 2026-08-20 over 257 queue outcomes. On 2026-08-19 alone there were
-**16 REFUSED against 14 OK** — more jobs turned away than run — and all 22
-refusals in the log say the same thing, `uncommitted changes`. They cluster in
-three tight windows (9 at 11:00, 5 at 15:00, 2 at 19:00), which are exactly
-the hours spent editing while chains sat queued.
+On one day, more queued jobs were refused for `uncommitted changes` than were
+run.
 
-- **Develop in `git worktree add <scratch>/dev -b <branch> origin/main`.** Run
-  tests there, commit there, push and PR from there.
+- **Develop in `git coworktree add <scratch>/dev -b <branch> origin/main`**
+  (same arguments as `git worktree add`; it shares blocks on Btrfs). Where
+  `git coworktree` is not installed, `git worktree add` takes the same
+  arguments. Run tests there, commit there, push and PR from there.
 - **Keep the live checkout on `main` and clean**, and `git pull --ff-only`
   between stages. It exists to run the queue, not to hold work in progress.
 - Never `git checkout` another branch in the live tree while a chain runs: the
@@ -399,12 +408,16 @@ A FastAPI app (`app/app.py`, title "Alexandria Audiobook") for multi-voice AI
 audiobook generation on Qwen3-TTS: LLM-annotate a script, assign a voice per
 character, generate audio per chunk, and export to MP3/Audacity/M4B. The
 frontend is a single-page app (no build step): `app/static/index.html` holds
-the markup and a small inline script, while the loaded behaviour lives in 45
-modules under `app/static/js/` (wired up with `<script src="/static/js/...">`
-in the HTML). Core 5-step flow Setup → Script → Voices → Editor → Result, plus
-Designer/Dataset/Training/Preparer/Voice Lab tabs.
+the markup and a small inline script, while the loaded behaviour lives in at
+least 46 modules under `app/static/js/` (wired up with
+`<script src="/static/js/...">` in the HTML). Core 5-step flow Setup → Script
+→ Voices → Editor → Result, plus Designer/Dataset/Training/Preparer/Voice Lab
+tabs.
 
 ### Key files
+Line numbers and counts in this file are floors that drift upward as code is
+added; search for the name rather than trusting the number.
+
 - `RECIPES.md` — the training/serving settings that produced working
   results, each with its evidence and the look-alike failure. **Read it before
   copying any recipe out of a `training_meta.json`** — that file records what
@@ -418,10 +431,11 @@ Designer/Dataset/Training/Preparer/Voice Lab tabs.
 - `app/routers/*.py` — the HTTP routes, grouped by feature (one module per
   area: system, script, speaker_review, voices, ...). Add or change endpoints
   here, not in `app.py`.
-- `app/core.py` — `process_state` (line 604), `NON_GPU_TASKS`/`GPU_TASKS`
-  (lines 648-650), `check_global_gpu_lock`, and the background-task helpers.
+- `app/core.py` — `process_state` (at or after line 683),
+  `NON_GPU_TASKS`/`GPU_TASKS` (at or after lines 727-729),
+  `check_global_gpu_lock`, and the background-task helpers.
 - `app/static/index.html` + `app/static/js/*.js` — the frontend: HTML markup
-  plus 45 loaded JS modules (no bundler).
+  plus at least 46 loaded JS modules (no bundler).
 - `app/generate_script.py` / `app/review_script.py` — LLM annotation and
   review passes (single-book and batch variants).
 - `app/generate_personas.py`, `app/find_nicknames.py` — LLM-driven persona/
@@ -454,27 +468,27 @@ Designer/Dataset/Training/Preparer/Voice Lab tabs.
 ### Concurrency model: `process_state` + GPU lock
 Every long-running task (script gen, review, persona, audio, LoRA training,
 dataset gen/builder, preparer, voicelab, nicknames, ...) has an entry in
-`process_state` (`app/core.py`, line 604) tracking `running`/`logs`/`cancel`/
-`paused`/etc. New background tasks must register there and call
-`check_global_gpu_lock(name, *, cpu_only=False, llm_on_gpu=None)`
-(`app/core.py:748`) before starting GPU/LLM work. It raises a 400 (it does not
-return a value) after two distinct admission checks:
+`process_state` (`app/core.py`, at or after line 683) tracking
+`running`/`logs`/`cancel`/`paused`/etc. New background tasks must register
+there and call `check_global_gpu_lock(name, *, cpu_only=False, llm_on_gpu=None)`
+(`app/core.py`, at or after line 847) before starting GPU/LLM work. It
+raises a 400 (it does not return a value) after two distinct admission checks:
 
 - **Same task:** reject if the task being started is already running
   (`error.task.already_running`). "Running" includes an owned claim in the
   pending/started/cleanup_failed phase, not just a `running` flag.
 - **Cross task:** reject if any task returned by `gpu_lock_conflicts`
-  (`app/core.py:688`) is running (`error.task.gpu_busy`).
+  (`app/core.py`, at or after line 784) is running (`error.task.gpu_busy`).
 
 `gpu_lock_conflicts` returns an empty set — no cross-task conflicts — when the
 new task passes `cpu_only=True` or is one of the six CPU-only members of
-`NON_GPU_TASKS` at `app/core.py:648`: `audacity_export`, `m4b_export`,
-`drift_check`, `outlier_check`, `chapter_export`, `readalong_sidecar`. The
-same-task check still applies to those tasks. Otherwise the candidates are the
-other members of `GPU_TASKS` (all `process_state` keys minus those six), minus
-any task holding an owned `cpu_only` claim. `voices` (`suggest_voices`)
-is deliberately in `GPU_TASKS`, not excluded, since it runs local LLM
-inference. `drift_check` is exempt because its ECAPA scorer pins CPU;
+`NON_GPU_TASKS` (`app/core.py`, at or after line 727): `audacity_export`,
+`m4b_export`, `drift_check`, `outlier_check`, `chapter_export`,
+`readalong_sidecar`. The same-task check still applies to those tasks. Otherwise
+the candidates are the other members of `GPU_TASKS` (all `process_state` keys
+minus those six), minus any task holding an owned `cpu_only` claim. `voices`
+(`suggest_voices`) is deliberately in `GPU_TASKS`, not excluded, since it runs
+local LLM inference. `drift_check` is exempt because its ECAPA scorer pins CPU;
 `readaloud_epub` is not exempt — its chunk-timing worker claims `cpu_only=True`
 while Qwen GPU inference claims through the lock, and the device is pinned at
 admission so a worker cannot auto-upgrade (#1844).
@@ -484,7 +498,8 @@ Which candidates actually conflict depends on LLM placement.
 endpoint is local, and treats a config-read failure as on-GPU (conservative).
 
 - **On this GPU:** every remaining candidate conflicts — the full VRAM lock.
-- **Off this GPU:** the classes split. `LLM_TASKS` (`app/core.py:655`:
+- **Off this GPU:** the classes split. `LLM_TASKS` (`app/core.py`, at or
+  after line 734:
   `speaker_review`, `report_explanation`, `script`, `batch_script`, `review`,
   `batch_review`, `persona`, `voices`, `nicknames`, `cast_list`) conflict only
   with each other for the endpoint; every other GPU task conflicts only with
@@ -513,8 +528,8 @@ the deliberate `recover=False` refusal stays a 409.
 (`tools/voice_lab/voice_analysis.py --phase dedup`, not in UI) → LoRA training
 (`tools/voice_lab/batch_train_lora.py`, UI only does one dataset) → profiling
 (`tools/voice_lab/voice_profiler.py`, not in UI) → naming
-(`tools/voice_lab/name_voices.py`, pure stdlib). See memory
-`voice_lora_pipeline` for the full script-by-script map.
+(`tools/voice_lab/name_voices.py`, pure stdlib). See `tools/voice_lab/` for
+the full set of stage scripts.
 
 The Voice Lab's `rocm_python` defaults to the running interpreter since
 2026-09-11; `app/env` carries the whole stage stack except `llama_cpp`, which
@@ -593,9 +608,9 @@ When a GPU/LLM job is running, **give the ETA in the same message that reports
 its status** — starting it, checking on it, or answering anything about it.
 Don't wait to be asked, and don't answer "it's running" alone.
 
-**The machine is on US Central (CDT, UTC−5), so quote local time**, not UTC —
-the queue log is in UTC and needs converting. `date '+%I:%M %p %Z'` is the
-check.
+**The machine is on US Central (America/Chicago: CST in winter, CDT in
+summer), so quote local time**, not UTC — the queue log is in UTC and needs
+converting. `date '+%I:%M %p %Z'` is the check.
 
 **Measure the rate, don't recall it.** Every job here writes timestamps; derive
 the per-unit rate from the ones already finished in *this* run rather than from
@@ -610,7 +625,8 @@ python -c "import json;d=json.load(open('<artifact>'));print(d['completed'],'/',
 ls -l --time-style=+%H:%M:%S <work>/*/adapter/adapter_model.safetensors
 ```
 
-Measured 2026-08-16 on the RX 9070 XT, one job at a time under the GPU lock:
+First estimate, measured 2026-08-16 on the RX 9070 XT, one job at a time under
+the GPU lock:
 
 | work | rate | note |
 |---|---|---|
@@ -619,7 +635,7 @@ Measured 2026-08-16 on the RX 9070 XT, one job at a time under the GPU lock:
 | ASR arm, 10 clips, whisper base | **~36 s** | |
 | ASR arm, 50 clips, whisper base | **~4 min** | |
 | ASR arm, 50 clips, large-v3 | **~5 min** | 3.1 GB model |
-| full unit suite (CPU) | **~20 s** | 1592 tests |
+| full unit suite, unsharded (CPU) | **~1 hr** | at least 18,000 tests; from GUIDE.md, 2026-12, not the 08-16 runs; run one shard instead |
 | release verifier, quick (CPU) | **~2 min** | |
 | `voice_compare_view`, 4 lines (CPU) | **~1–2 min** | matplotlib, no GPU |
 
