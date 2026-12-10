@@ -1,5 +1,6 @@
 import hashlib
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -54,8 +55,8 @@ class SoundDesignDecodeTests(unittest.TestCase):
 
     def test_resampler_choice_follows_the_ffmpeg_build(self):
         for text, expected in ((b'  configuration:\n    --enable-gpl\n    --enable-libsoxr\n', 'soxr'),
-                               (b'  configuration:\n    --enable-gpl\n    --disable-libsoxr-extra\n', 'swr'),
-                               (b'', 'swr')):
+                               (b'  configuration:\n    --enable-gpl\n    --disable-libsoxr-extra\n', 'swr2'),
+                               (b'', 'swr2')):
             with self.subTest(expected=expected), patch.object(decoder, '_run_owned_check', return_value=text) as run:
                 self.assertEqual(expected, decoder.get_sound_design_resampler())
                 self.assertEqual(['ffmpeg', '-hide_banner', '-buildconf'], run.call_args.args[0])
@@ -67,6 +68,130 @@ class SoundDesignDecodeTests(unittest.TestCase):
             result = self.decode(root, 'source.wav')
             self.assertEqual(f'{decoder.CONVERSION}:{decoder.get_sound_design_resampler()}', result['conversion'])
             self.assertEqual((24000, 24000), (result['frames'], result['frame_rate']))
+
+    def fake_decoder(self, *, resampled=None, clock=None, step=0):
+        """Run ffprobe for real and stand in for every ffmpeg run.
+
+        A decode pass returns silence at the rate its arguments imply, or
+        `resampled` for the resampling pass. Each recorded run advances `clock`.
+        """
+        run, calls = decoder._run_owned_check, []
+        def fake(command, cancel_check, timeout, *, output_limit=0, consume_output=None, **options):
+            calls.append((command, timeout))
+            if command[0] == 'ffprobe':
+                return run(command, cancel_check, timeout, output_limit=output_limit, **options)
+            if clock is not None:
+                clock[0] += step
+            if command[1:] == ['-hide_banner', '-buildconf']:
+                return b''
+            if '-af' in command and resampled is not None:
+                consume_output(resampled)
+            else:
+                consume_output(bytes((24000 if '-af' in command else 48000) * 8))
+            return b''
+        return fake, calls
+
+    def test_each_resampler_runs_its_pinned_filter(self):
+        filters = {'soxr': 'aresample=24000:resampler=soxr:precision=28',
+                   'swr2': 'aresample=24000:resampler=swr:filter_size=256:cutoff=0.94:kaiser_beta=14'}
+        for resampler, expected in filters.items():
+            with self.subTest(resampler=resampler), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                sf.write(root/'source.wav', np.zeros(48000), 48000)
+                fake, calls = self.fake_decoder()
+                with patch.object(decoder, 'get_sound_design_resampler', return_value=resampler), \
+                        patch.object(decoder, '_run_owned_check', side_effect=fake):
+                    result = self.decode(root, 'source.wav')
+                validation, resampling = [command for command, _ in calls if command[0] == 'ffmpeg']
+                self.assertNotIn('-af', validation)
+                self.assertEqual(['-af', expected], resampling[resampling.index('-af'):][:2])
+                self.assertEqual(f'{decoder.CONVERSION}:{resampler}', result['conversion'])
+
+    def test_both_decode_passes_share_one_deadline(self):
+        # Each stand-in ffmpeg run takes `step` seconds of the 300 s deadline.
+        for step, expected in ((100, [60, 60, 200, 100]), (150, [60, 60, 150])):
+            with self.subTest(step=step), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                sf.write(root/'source.wav', np.zeros(48000), 48000)
+                clock = [1000.]
+                fake, calls = self.fake_decoder(clock=clock, step=step)
+                with patch.object(decoder, '_run_owned_check', side_effect=fake), \
+                        patch.object(decoder, 'time', type('Clock', (), {'monotonic': staticmethod(lambda: clock[0])})):
+                    if len(expected) == 4:
+                        self.decode(root, 'source.wav')
+                    else:
+                        # The validation pass used the rest of the deadline,
+                        # so the resampling pass never starts.
+                        with self.assertRaises(subprocess.TimeoutExpired):
+                            self.decode(root, 'source.wav')
+                self.assertEqual(expected, [timeout for _, timeout in calls])
+
+    def test_allowance_boundaries_follow_the_resampled_frame_count(self):
+        resamplers = ['swr2'] + (['soxr'] if decoder.get_sound_design_resampler() == 'soxr' else [])
+        # (source rate, source frames, PCM allowance in bytes, stored frames or None if refused)
+        cases = [(48000, 48000, 96000, 24000), (48000, 48001, 96000, None),
+                 (192000, 192003, 96000, 24000), (192000, 192004, 96000, None),
+                 # The allowance bounds the stored 24 kHz PCM, which is 1.5 times
+                 # the size of this 16 kHz source.
+                 (16000, 16000, 96000, 24000), (16000, 16000, 95996, None)]
+        for resampler in resamplers:
+            for rate, frames, pcm_limit, stored in cases:
+                with self.subTest(resampler=resampler, rate=rate, frames=frames, pcm_limit=pcm_limit), \
+                        tempfile.TemporaryDirectory() as directory, \
+                        patch.object(decoder, 'get_sound_design_resampler', return_value=resampler):
+                    root = Path(directory).resolve()
+                    sf.write(root/'source.wav', np.zeros(frames, dtype=np.int32), rate, subtype='PCM_32')
+                    if stored is None:
+                        with self.assertRaisesRegex(ValueError, 'allowance'):
+                            self.decode(root, 'source.wav', pcm_limit=pcm_limit)
+                    else:
+                        result = self.decode(root, 'source.wav', pcm_limit=pcm_limit)
+                        self.assertEqual((stored, 24000), (result['frames'], result['frame_rate']))
+            # The 24-hour cap counts seconds, so it allows 24 kHz frames per second.
+            for frames, stored in ((16000, 24000), (16001, None)):
+                with self.subTest(resampler=resampler, max_seconds=1, frames=frames), \
+                        tempfile.TemporaryDirectory() as directory, \
+                        patch.object(decoder, 'get_sound_design_resampler', return_value=resampler), \
+                        patch.object(decoder, 'MAX_SECONDS', 1):
+                    root = Path(directory).resolve()
+                    sf.write(root/'source.wav', np.zeros(frames, dtype=np.int32), 16000, subtype='PCM_32')
+                    if stored is None:
+                        with self.assertRaisesRegex(ValueError, 'allowance'):
+                            self.decode(root, 'source.wav')
+                    else:
+                        self.assertEqual(stored, self.decode(root, 'source.wav')['frames'])
+
+    def test_nonfinite_resampler_output_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            sf.write(root/'source.wav', np.zeros(48000), 48000)
+            output = np.zeros(24000)
+            output[100] = float('nan')
+            fake, _ = self.fake_decoder(resampled=output.astype('<f8').tobytes())
+            with patch.object(decoder, '_run_owned_check', side_effect=fake), \
+                    self.assertRaisesRegex(ValueError, 'invalid or out-of-range'):
+                self.decode(root, 'source.wav')
+
+    def test_clipped_overshoot_is_counted_in_the_identity_and_logged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            # Loud limited material: white noise driven 6 dB into a hard limiter.
+            limited = np.clip(2 * np.random.default_rng(3).standard_normal(48000), -1, 1)
+            sf.write(root/'loud.wav', limited, 48000, subtype='FLOAT')
+            with self.assertLogs(decoder.logger, 'WARNING') as logs:
+                result = self.decode(root, 'loud.wav')
+            actual = np.frombuffer((root/'asset.pcm').read_bytes(), dtype='<i4')
+            clipped = int(np.count_nonzero((actual == 2**31 - 1) | (actual == -2**31)))
+            self.assertGreater(clipped, 0)
+            resampler = decoder.get_sound_design_resampler()
+            self.assertEqual(f'{decoder.CONVERSION}:{resampler}:clipped={clipped}', result['conversion'])
+            self.assertIn(f'clipped {clipped} of 24000 samples', logs.output[0])
+            self.assertTrue(decoder.is_current_sound_design_conversion(result['conversion']))
+            # A source that stays inside full scale records nothing.
+            sf.write(root/'quiet.wav', .5 * limited, 48000, subtype='FLOAT')
+            with self.assertNoLogs(decoder.logger, 'WARNING'):
+                result = self.decode(root, 'quiet.wav', 'quiet.pcm')
+            self.assertEqual(f'{decoder.CONVERSION}:{resampler}', result['conversion'])
 
     def test_full_scale_resampled_source_clips_overshoot_and_is_not_refused(self):
         for rate in (48000, 22050):

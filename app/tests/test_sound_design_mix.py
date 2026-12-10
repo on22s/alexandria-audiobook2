@@ -294,29 +294,68 @@ class SoundDesignMixTests(unittest.TestCase):
         one, _ = self.render(np.zeros((native+9,2),dtype=np.int32), [cue], block_frames=257, rate=44100)
         self.assertEqual(data,one)
 
-    def tone_levels(self, data, frequencies, amplitude):
-        """Return (dBc of each requested tone, strongest other component in dBc)."""
+    def tone_levels(self, data, frequencies, amplitude, rate=24000):
+        """Return (dBc of each requested tone, strongest other component in dBc).
+
+        The reference is the analytic level of a tone of this amplitude. A
+        Kaiser window with beta 30 keeps leakage far below the -100 dBc checks.
+        """
         samples = np.frombuffer(data, dtype='<i4') / 2**31
         middle = samples[len(samples) // 5:len(samples) * 4 // 5]
-        # Four-term Blackman-Harris window (about -92 dB sidelobes).
-        phase = 2 * np.pi * np.arange(len(middle)) / (len(middle) - 1)
-        window = .35875 - .48829 * np.cos(phase) + .14128 * np.cos(2 * phase) - .01168 * np.cos(3 * phase)
+        window = np.kaiser(len(middle), 30)
         spectrum = np.abs(np.fft.rfft(middle * window)) / (amplitude * window.sum() / 2)
-        bins = np.fft.rfftfreq(len(middle), 1 / 24000)
+        bins = np.fft.rfftfreq(len(middle), 1 / rate)
         levels, others = [], spectrum.copy()
         for frequency in frequencies:
             near = np.abs(bins - frequency) < 60
             levels.append(20 * np.log10(spectrum[near].max()))
             others[near] = 0
+        others[bins < 30] = 0
         return levels, 20 * np.log10(max(others.max(), 1e-20))
 
-    def mix_two_tones(self, rate):
-        """A 4 kHz tone and a 15 kHz tone, each at -6 dBFS, imported and mixed at 24 kHz."""
+    def mix_tones(self, rate, frequencies=(4000, 15000), book_rate=24000):
+        """Tones at -12 dBFS each, imported at `rate` and mixed for one second."""
         times = np.arange(rate) / rate
-        signal = .5 * np.sin(2 * np.pi * 4000 * times) + .5 * np.sin(2 * np.pi * 15000 * times)
-        facts = self.asset(np.rint(signal / 2 * 2**31).astype(np.int32), rate=rate)
-        data, _ = self.render(np.zeros(24000, dtype=np.int32), [self.cue(facts, frames=24000)])
+        signal = sum(.25 * np.sin(2 * np.pi * frequency * times) for frequency in frequencies)
+        facts = self.asset(np.rint(signal * 2**31).astype(np.int32), rate=rate)
+        data, _ = self.render(np.zeros(book_rate, dtype=np.int32),
+                              [self.cue(facts, rate=book_rate)], rate=book_rate)
         return facts, data
+
+    def mix_two_tones(self, rate):
+        """A 4 kHz tone and a 15 kHz tone imported at `rate` and mixed at 24 kHz."""
+        return self.mix_tones(rate)
+
+    def test_12k5_tone_does_not_alias_with_either_resampler(self):
+        # ffmpeg's default swr filter folded 12.5 kHz to 11.5 kHz at -20 dBc.
+        # The 4 and 11 kHz tones check that the passband stays flat.
+        import sound_design_decode as decoder
+        resamplers = ['swr2'] + (['soxr'] if decoder.get_sound_design_resampler() == 'soxr' else [])
+        for resampler in resamplers:
+            for rate in (44100, 48000):
+                with self.subTest(resampler=resampler, rate=rate), \
+                        patch.object(decoder, 'get_sound_design_resampler', return_value=resampler):
+                    self.setUp()
+                    _, data = self.mix_tones(rate, (4000, 11000, 12500))
+                    row = self.assets.list_assets()['assets'][-1]
+                    self.assertEqual(f'{decoder.CONVERSION}:{resampler}', row['canonical']['conversion'])
+                    levels, worst = self.tone_levels(data, [4000, 11000], .25)
+                    for level in levels:
+                        self.assertAlmostEqual(0, level, delta=.1)
+                    self.assertLess(worst, -100)
+
+    def test_cue_in_a_48k_book_is_converted_up_from_its_24k_asset(self):
+        # Documents current behaviour, not a goal. Import stores every cue at
+        # 24 kHz because no book clock is known then, and the mixer converts
+        # up with audioop.ratecv. A 48 kHz cue in a 48 kHz book therefore loses
+        # its band above 12 kHz. Only an external TTS server that returns audio
+        # at another rate makes such a book. Update this test when a fix keeps
+        # that band.
+        facts, data = self.mix_tones(48000, book_rate=48000)
+        self.assertEqual(24000, facts['frame_rate'])
+        (low, high), _ = self.tone_levels(data, [4000, 15000], .25, rate=48000)
+        self.assertGreater(low, -1)
+        self.assertLess(high, -60)
 
     def test_48k_and_44k1_cues_mix_into_24k_book_without_aliases(self):
         for rate in (48000, 44100):
@@ -338,7 +377,7 @@ class SoundDesignMixTests(unittest.TestCase):
         with patch.object(decoder, '_run_owned_check', side_effect=without_soxr):
             facts, data = self.mix_two_tones(48000)
         row, = self.assets.list_assets()['assets']
-        self.assertEqual(decoder.CONVERSION + ':swr', row['canonical']['conversion'])
+        self.assertEqual(decoder.CONVERSION + ':swr2', row['canonical']['conversion'])
         (passband,), worst = self.tone_levels(data, [4000], .25)
         self.assertLess(worst, -60)
         self.assertAlmostEqual(0, passband, delta=.1)

@@ -81,6 +81,9 @@ class SoundDesignAssetStoreTests(unittest.TestCase):
             before = store.list_assets()['assets'][0]
             current = store.import_asset('input.wav')
             self.assertNotEqual(legacy['asset_id'], current['asset_id'])
+            # A 24 kHz source converts to the same bytes as before. The copy is
+            # the cost of never reusing a v1 asset, and it is paid once.
+            self.assertEqual(legacy['sha256'], current['sha256'])
             rows = store.list_assets()['assets']
             self.assertEqual([before, rows[1]], rows)
             self.assertEqual(CONVERSION + ':none', rows[1]['canonical']['conversion'])
@@ -88,6 +91,27 @@ class SoundDesignAssetStoreTests(unittest.TestCase):
             with store.open_canonical(legacy['asset_id']) as (_stream, selected):
                 self.assertEqual(legacy, selected)
             self.assertEqual(current, store.import_asset('input.wav'))
+
+    def test_reimport_reuses_only_assets_from_a_current_conversion(self):
+        from sound_design_decode import CONVERSION
+        # (recorded identity, reused). The 'swr' filter folded 12 to 13 kHz
+        # back at -12 to -34 dBc, so its assets are rebuilt like v1 assets.
+        cases = [(CONVERSION + ':none', True), (CONVERSION + ':soxr', True),
+                 (CONVERSION + ':swr2', True), (CONVERSION + ':swr2:clipped=7', True),
+                 (CONVERSION + ':swr', False), (CONVERSION + ':swr:clipped=7', False),
+                 ('ffmpeg-f64le-normalized-s32le-v1', False)]
+        for conversion, reused in cases:
+            with self.subTest(conversion=conversion), tempfile.TemporaryDirectory() as directory:
+                directory = str(Path(directory).resolve())
+                self.source(directory)
+                store = self.store(directory, total_limit=512000)
+                first = store.import_asset('input.wav')
+                with store._locked() as document:
+                    document['assets'][0]['canonical']['conversion'] = conversion
+                    store._save(document)
+                again = store.import_asset('input.wav')
+                self.assertEqual(reused, again == first)
+                self.assertEqual(1 if reused else 2, len(store.list_assets()['assets']))
 
     def test_import_reopen_dedupe_and_verified_read_preserve_original_and_canonical(self):
         with tempfile.TemporaryDirectory() as directory:
