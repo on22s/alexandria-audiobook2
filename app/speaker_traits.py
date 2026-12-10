@@ -40,6 +40,9 @@ PERSIST_LINES = 10
 # volume, and an anchor fought the text - with "toddler" on the roster,
 # Rudeus's labels swung toddler <-> child through ages 3-5 (time_skip_traits_v2).
 UNANCHORED_AGES = ("infant", "toddler", "young_child", "child")
+# Bands whose designed shout clip needs an explicit confirmation (#2688). Teens
+# count as adults here (#2688 owner decision 5). Same values as above, other meaning.
+CHILD_AGE_GROUPS = ("infant", "toddler", "young_child", "child")
 
 TRAITS_FIELDS = '{"n", "speaker", "gender", "age_group", "ageless"}'
 TRAITS_RULE = (
