@@ -13,8 +13,12 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 
+from unit_test_sharding import SHARD_HEAD_START_SECONDS
+
 
 APP = Path(__file__).resolve().parent.parent
+# Each fixture module outweighs shard 1's head start, so a 2-way split puts one on each shard.
+FIXTURE_WEIGHT = SHARD_HEAD_START_SECONDS.get(1, 0.0) + 60
 
 
 def receipt(shard, identifiers, **changes):
@@ -398,7 +402,7 @@ class LocalWorktreeTests(unittest.TestCase):
             f'test_{name}': [identifier] for name, identifier in
             zip(('first', 'second'), self.identifiers)}), encoding='utf-8')
         (tests / 'module_durations.json').write_text(json.dumps({
-            'test_first': 60, 'test_second': 60}), encoding='utf-8')
+            'test_first': FIXTURE_WEIGHT, 'test_second': FIXTURE_WEIGHT}), encoding='utf-8')
         (app / 'payload.txt').write_bytes(b'base\n')
         self.git('add', '-A')
         self.git('commit', '-qm', 'Synthetic baseline')
@@ -881,7 +885,8 @@ class LocalWorktreeTests(unittest.TestCase):
         (tests / 'unit_test_inventory.json').write_text(json.dumps(inventory), encoding='utf-8')
         (tests / 'test_empty.py').write_text('', encoding='utf-8')
         (tests / 'module_durations.json').write_text(json.dumps({
-            'test_first': 60, 'test_second': 60, 'test_empty': 120}), encoding='utf-8')
+            'test_first': FIXTURE_WEIGHT, 'test_second': FIXTURE_WEIGHT,
+            'test_empty': 2 * FIXTURE_WEIGHT}), encoding='utf-8')
         result = self.run_units()
         self.assertEqual('passed', result['status'], result['problems'])
         self.assertTrue(result['counts_complete'])

@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import check_shard_reports as checker
+import time_unit_suite
 import unit_test_sharding as sharding
 import verify_release
 
@@ -100,6 +101,16 @@ class AssignmentTests(unittest.TestCase):
         shards = sharding.get_test_shards(names, self.durations, 3)
         holders = [number for number, modules in shards.items() if "test_brand_new_module_without_a_weight" in modules]
         self.assertEqual(1, len(holders))
+
+    def test_near_instant_modules_get_a_floor_weight_and_spread_across_shards(self):
+        times = {f"tests.test_tiny_{n:02}.Case.test_it": 0.004 for n in range(12)}
+        times.update({"tests.test_slow.Case.test_a": 2.0, "tests.test_slow.Case.test_b": 1.14})
+        weights = time_unit_suite.get_module_seconds(times)
+        self.assertEqual(3.1, weights["test_slow"])
+        self.assertEqual({0.1}, {weights[f"test_tiny_{n:02}"] for n in range(12)})
+        tiny = sorted(name for name in weights if name.startswith("test_tiny_"))
+        shards = sharding.get_test_shards(tiny, weights, 3, head_start={})
+        self.assertEqual([4, 4, 4], [len(shards[number]) for number in (1, 2, 3)])
 
     def test_bad_inputs_are_refused(self):
         with self.assertRaises(ValueError):
