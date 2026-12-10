@@ -1078,8 +1078,7 @@ def is_speech_shaped_single_span(text, span):
         before -= 1
     if before >= 0 and text[before].isalnum():
         return False
-    words = text[start:end].rstrip()
-    return bool(words) and words[-1] in _SPEECH_SPAN_FINAL
+    return text[start:end].rstrip()[-1:] in _SPEECH_SPAN_FINAL
 
 
 def _get_adopted_single_quote_spans(text, spans, failed_ranges=(), confirmed=()):
