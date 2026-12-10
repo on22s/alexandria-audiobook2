@@ -25,7 +25,7 @@ from llm_provider import (FailoverClient, RunProfileChanged, RunRequestAdmission
                           is_failover_eligible)
 from chunk_quality import (validate_chunk_quality, is_trigram_only_near_miss, is_segment_near_miss,
                            get_near_miss_rank, get_chunk_schema_findings)
-from validation_reporting import format_validation_findings
+from validation_reporting import format_validation_findings, get_text_fingerprint
 from default_prompts import DEFAULT_SYSTEM_PROMPT, DEFAULT_USER_PROMPT
 from dialogue_spans import apply_dialogue_map
 from narrator_prompt import (add_first_person_awareness, add_narrator_prior,
@@ -178,21 +178,27 @@ def get_returned_values_note(quality):
 
 
 def get_rejection_evidence_lines(quality):
-    """Log-only lines naming the rule, row and source text behind each Step 1
-    rejection (#2758). Kept out of the retry feedback, like the returned note."""
+    """Log-only lines naming the rule, row and source span behind each Step 1
+    rejection (#2758). Kept out of the retry feedback, like the returned note.
+    The task log is posted publicly, so the span and phrase appear as
+    fingerprints with the span's length, never as book text (#2744)."""
     def show(value):
         return "none" if value is None else value
+    def fingerprint(text):
+        return "none" if text is None else get_text_fingerprint(text)
     def counted(item):
         # A duplicate names the phrase it counted and both counts (#2807).
         if "phrase" not in item:
             return ""
-        return (f" phrase={json.dumps(item.get('phrase'), ensure_ascii=False)}"
+        return (f" phrase={fingerprint(item.get('phrase'))}"
                 f" source_occurrences={show(item.get('source_occurrences'))}"
                 f" output_occurrences={show(item.get('output_occurrences'))}")
+    def span(text):
+        return "span=none" if text is None else f"span={fingerprint(text)} span_chars={len(text)}"
     return [f"  Rejected by rule={item.get('rule')} check={item.get('check')} "
             f"entry={show(item.get('entry_number'))} type={show(item.get('entry_type'))} "
             f"offset={show(item.get('offset'))} "
-            f"span={json.dumps(item.get('span'), ensure_ascii=False)}{counted(item)}"
+            f"{span(item.get('span'))}{counted(item)}"
             for item in quality.get("rejection_evidence") or []]
 
 
@@ -1379,20 +1385,23 @@ def _is_near_miss_recall(metrics):
     return recall is not None and recall >= NEAR_MISS_RECALL_THRESHOLD
 
 
-def _describe_missing_spans(spans):
+def _describe_missing_spans(spans, for_log=False):
     """Render chunk_quality.py's missing_source_spans as a plain-English
     clause quoting where the dropped source content begins, so the retry
     message points at specific text instead of only a coverage percentage.
-    Returns "" when there are no spans (message unchanged from before)."""
-    clauses = [f'the passage beginning "{span["preview"]} ..." '
-               f'(about {span["token_count"]} {span.get("unit", "words")})'
+    Returns "" when there are no spans (message unchanged from before).
+    The task log (`for_log`) names each span by its position, not its words."""
+    clauses = [(f'the passage at {"character" if span.get("unit") == "characters" else "word"} '
+                f'{span.get("start_token")} '
+                if for_log else f'the passage beginning "{span["preview"]} ..." ')
+               + f'(about {span["token_count"]} {span.get("unit", "words")})'
                for span in spans or [] if span.get("preview")]
     if not clauses:
         return ""
     return " The missing content includes " + "; ".join(clauses) + "."
 
 
-def _build_retry_feedback_message(quality):
+def _build_retry_feedback_message(quality, for_log=False):
     """Plain-English retry instruction instead of a raw JSON findings dump -
     the model has to act on this, not parse it. Diagnosed from a real
     production incident (2026-07-19): fresh single attempts against a known
@@ -1406,6 +1415,10 @@ def _build_retry_feedback_message(quality):
     types outside the dominant incomplete-output cluster, and to the
     original JSON dump only if no messages exist at all (never worse than
     before this change).
+
+    `for_log` renders the same message for the task log, which users post
+    (#2744): source text is named by position or fingerprint, never quoted.
+    The retry prompt itself is unchanged.
     """
     findings = quality.get("findings", [])
     truncation_codes = {"low_source_token_recall", "low_ordered_trigram_recall",
@@ -1415,7 +1428,7 @@ def _build_retry_feedback_message(quality):
         metrics = quality.get("metrics", {})
         recall = metrics.get("source_token_recall")
         coverage = f"about {recall * 100:.0f}%" if recall is not None else "too little"
-        spans_hint = _describe_missing_spans(quality.get("missing_source_spans"))
+        spans_hint = _describe_missing_spans(quality.get("missing_source_spans"), for_log)
         if _is_near_miss_recall(metrics):
             return (f"Your previous response was close but only covered {coverage} "
                     "of the source text, missing some content or phrasing precisely. "
@@ -1427,12 +1440,14 @@ def _build_retry_feedback_message(quality):
                 "and do not summarize any part of it." + spans_hint)
     if "missing_source_run" in codes:
         return ("Your previous response left out part of the source text."
-                + _describe_missing_spans(quality.get("missing_source_spans"))
+                + _describe_missing_spans(quality.get("missing_source_spans"), for_log)
                 + " Convert every sentence of the chunk, in order, keeping the author's "
                   "wording - do not drop or summarize any part of it.")
-    formatted = format_validation_findings(findings)
+    formatted = format_validation_findings(findings, quote_source=not for_log)
     if formatted:
         return formatted
+    if for_log:
+        return "findings: " + ", ".join(str(finding.get("code")) for finding in findings)
     return json.dumps(findings, ensure_ascii=False)
 
 
@@ -2034,7 +2049,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
             json_text = codec.raw_fallback(text)
             raw_fallback_used = True
             if not json_text:
-                print(f"Response preview: {text[:300]}...")
+                print(f"Response: {len(text)} chars, {get_text_fingerprint(text)}")
                 return []
             print("  Trying quality-gated raw-array salvage after retries exhausted")
 
@@ -2113,7 +2128,8 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                             requested_max = attempt_requested_max
                         print(f"  Retry policy: {retry_policy}; token budget remains {requested_max}")
                     print(f"Warning: {label} failed quality validation "
-                          f"(attempt {attempt_number}): {retry_feedback}; metrics={metrics}"
+                          f"(attempt {attempt_number}): "
+                          f"{_build_retry_feedback_message(quality, for_log=True)}; metrics={metrics}"
                           f"{get_returned_values_note(quality)}")
                     for line in get_rejection_evidence_lines(quality):
                         print(line)
@@ -2149,7 +2165,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
         if attempt_record is not None:
             attempt_record["outcome"] = "response_rejected"
             attempt_record["failure_codes"] = ["malformed_json"]
-        print(f"JSON preview: {json_text[:300]}...")
+        print(f"JSON: {len(json_text)} chars, {get_text_fingerprint(json_text)}")
 
         if _may_retry() and (finish_reason != "length" or truncation_retry_available):
             print(retry_line(attempt, max_retries))

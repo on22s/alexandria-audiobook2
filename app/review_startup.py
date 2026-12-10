@@ -424,11 +424,31 @@ def get_safe_command_line(command):
         name = re.split(r'[\\/]', arg)[-1]
         if _COMMAND_FLAG.fullmatch(arg) or _COMMAND_VALUE.fullmatch(arg):
             safe.append(arg)
-        elif name.endswith('.py') and get_safe_run_fields({'name': name}).get('name') == name:
+        elif name.endswith('.py') and get_safe_file_name(arg) == name:
             safe.append(name)
         else:
             safe.append('<redacted>')
     return ' '.join(safe)
+
+
+def get_safe_file_name(path):
+    """A file path for the task log: its file name only (#2744).
+
+    Directories never reach the log. A name that is not identifier-shaped
+    (spaces, quotes, a key) becomes '<redacted>' under the run-field rule.
+    """
+    name = re.split(r'[\\/]', str(path))[-1]
+    return name if get_safe_run_fields({'name': name}).get('name') == name else '<redacted>'
+
+
+def get_safe_error(error):
+    """An exception for the task log: its type, plus an OSError's reason.
+
+    The message is left out: an OSError's names the file and other errors
+    can quote paths or book text (#2744).
+    """
+    reason = error.strerror if isinstance(error, OSError) else None
+    return f'{type(error).__name__} ({reason})' if reason else type(error).__name__
 
 
 # The worker run this process is executing: what record_run_refusal needs to

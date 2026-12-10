@@ -19495,6 +19495,28 @@
     , "tests.test_task_guides.TaskGuideTests.test_single_narrator_hidden_target_gives_visible_feedback"
     , "tests.test_task_guides.TaskGuideTests.test_single_narrator_uses_generic_guide_navigation_without_interception"
   ]
+  , "test_task_log_redaction": [
+    "tests.test_task_log_redaction.BookTextLineTests.test_findings_without_messages_are_named_by_code_in_the_log"
+    , "tests.test_task_log_redaction.BookTextLineTests.test_log_rendering_names_the_line_by_fingerprint"
+    , "tests.test_task_log_redaction.BookTextLineTests.test_missing_spans_are_named_by_position_in_the_log"
+    , "tests.test_task_log_redaction.BookTextLineTests.test_quoted_phrases_in_messages_become_fingerprints_in_the_log"
+    , "tests.test_task_log_redaction.BookTextLineTests.test_retry_prompt_keeps_the_line_and_the_log_does_not"
+    , "tests.test_task_log_redaction.BookTextLineTests.test_unparseable_answers_are_logged_by_length_and_fingerprint"
+    , "tests.test_task_log_redaction.EndToEndTaskLogTests.test_review_task_log_names_no_directory_or_book_text"
+    , "tests.test_task_log_redaction.EndToEndTaskLogTests.test_three_pass_task_log_names_no_directory_or_book_text"
+    , "tests.test_task_log_redaction.HelperTests.test_error_keeps_its_type_and_reason_but_not_its_file"
+    , "tests.test_task_log_redaction.HelperTests.test_file_name_keeps_only_a_plain_name"
+    , "tests.test_task_log_redaction.ReviewLineTests.test_checkpoint_clear_failure_names_the_file_and_error_only"
+    , "tests.test_task_log_redaction.ReviewLineTests.test_companion_change_names_the_file_only"
+    , "tests.test_task_log_redaction.ReviewLineTests.test_missing_script_names_the_file_only"
+    , "tests.test_task_log_redaction.ReviewLineTests.test_output_line_names_the_file_only"
+    , "tests.test_task_log_redaction.ReviewLineTests.test_voice_remap_failures_name_the_file_and_error_only"
+    , "tests.test_task_log_redaction.ThreePassLineTests.test_cast_list_line_names_the_cast_file_only"
+    , "tests.test_task_log_redaction.ThreePassLineTests.test_non_utf8_source_notice_names_the_file_only"
+    , "tests.test_task_log_redaction.ThreePassLineTests.test_refusing_publication_names_the_partial_file_only"
+    , "tests.test_task_log_redaction.ThreePassLineTests.test_unreadable_or_invalid_cast_file_names_no_directory"
+    , "tests.test_task_log_redaction.ThreePassLineTests.test_wrote_line_names_the_output_file_only"
+  ]
   , "test_task_outcomes_js": [
     "tests.test_task_outcomes_js.TaskOutcomeJsTests.test_all_three_recovery_callers_reject_zero_failure_and_negated_summaries"
     , "tests.test_task_outcomes_js.TaskOutcomeJsTests.test_auto_pause_title_is_paused_and_notification_is_not_repeated"

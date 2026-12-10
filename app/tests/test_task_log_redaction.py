@@ -1,0 +1,438 @@
+"""Task logs name no directory and quote no book text (#2744).
+
+Testers post whole task logs publicly. #2729 made the run records safe; these
+tests cover the older lines that still printed absolute paths, OS error text
+and source lines. The end-to-end cases run a synthetic three-pass job and a
+review job through core.run_process into a data directory whose path holds a
+marker, on a book holding a marker sentence, and read every produced log.
+Fixtures are synthetic text only (Rule 27).
+"""
+import errno
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import generate_script
+import review_script as review
+import three_pass_generate as tp
+from review_startup import get_safe_error, get_safe_file_name
+from validation_reporting import format_validation_findings, get_text_fingerprint
+
+DIR_MARK = 'PrivDirMarkerQ7'
+SENTENCE = 'Zephyrine marmalade drifted over the cobalt harbour'
+BOOK = ('Quill Varnaby stood by the gate. Quill Varnaby waited.\n\n'
+        f'"{SENTENCE}," said Quill Varnaby.\n\n'
+        'The gulls circled once and the bell rang twice across the water.\n')
+SEGMENT_ROWS = [
+    {'type': 'NARRATOR', 'text': 'Quill Varnaby stood by the gate. Quill Varnaby waited.'},
+    {'type': 'SPOKEN', 'text': f'"{SENTENCE},"'},
+    {'type': 'NARRATOR', 'text': 'said Quill Varnaby.'},
+    {'type': 'NARRATOR', 'text': 'The gulls circled once and the bell rang twice across the water.'},
+]
+CONFIG = {'llm_mode': 'local', 'llm_local': {'model_name': 'fixture', 'base_url': 'http://127.0.0.1:9/v1'},
+          'generation': {'max_tokens': 4096}}
+
+
+def make_root(tmp):
+    root = Path(tmp, DIR_MARK)
+    root.mkdir()
+    return root
+
+
+def assert_private_free(case, text, root):
+    """No directory of the data root and no word of the marker sentence."""
+    case.assertNotIn(DIR_MARK, text)
+    case.assertNotIn(str(root.parent), text)
+    for word in ('zephyrine', 'marmalade', 'cobalt'):
+        case.assertNotIn(word, text.casefold())
+
+
+def scripted_client():
+    """One bad answer per pass, then good ones: Step 1 drops the quoted line,
+    Step 2 names a speaker the book never writes."""
+    calls = {'segment': 0, 'attribute': 0}
+
+    def create(**kw):
+        messages = kw.get('messages', [])
+        system = messages[0]['content'] if messages else ''
+        user = messages[-1]['content'] if messages else ''
+        batch = re.search(r'\[\{"n".*\}\]', user, re.S)
+        rows = json.loads(batch.group(0)) if batch else []
+        spoken = {int(n) for n in re.findall(r'\|(\d+)\|"', user)}
+        listed = spoken | {int(n) for n in re.findall(r'(?m)^\[(\d+)\] ', user)}
+        if 'instruct' in system.lower() and rows and 'speaker' in rows[0]:
+            payload = [{'n': row['n'], 'instruct': 'Neutral, even.'} for row in rows]
+        elif listed:
+            calls['attribute'] += 1
+            name = 'ISAAC' if calls['attribute'] == 1 else 'QUILL VARNABY'
+            payload = [{'n': n, 'speaker': name if n in spoken else 'NARRATOR'} for n in sorted(listed)]
+        else:
+            calls['segment'] += 1
+            payload = [row for index, row in enumerate(SEGMENT_ROWS)
+                       if calls['segment'] > 1 or index != 1]
+        return SimpleNamespace(choices=[SimpleNamespace(
+            message=SimpleNamespace(content=json.dumps(payload)), finish_reason='stop')], usage=None)
+
+    return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+
+REPLAY = 'import sys; sys.stdout.write(open(sys.argv[1], encoding="utf-8").read()); sys.exit(int(sys.argv[2]))'
+
+
+def run_task(task, root, command, worker):
+    """core.run_process with the worker run in this process; return every log it produced.
+
+    The worker's output is replayed by a child process through core's real
+    stream-to-log path, so the task-log file and live log are the ones users post.
+    """
+    import core
+    state = {'running': False, 'logs': [], 'cancel': False, 'pid': None, 'process': None,
+             'start_time': None, **({'status': 'idle'} if task == 'review' else {})}
+    logs = root / 'logs' / 'api'
+    logs.mkdir(parents=True, exist_ok=True)
+    real_stream = core._stream_subprocess_to_logs
+
+    def stream(_command, cwd, actual_state, **kwargs):
+        out = io.StringIO()
+        code = 0
+        with redirect_stdout(out), redirect_stderr(out):
+            try:
+                worker()
+            except SystemExit as exit_:
+                code = exit_.code or 0
+        replay = root / 'worker_output.txt'
+        replay.write_text(out.getvalue(), encoding='utf-8')
+        return real_stream([sys.executable, '-c', REPLAY, str(replay), str(code)], cwd, actual_state, **kwargs)
+
+    with ExitStack() as stack:
+        stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(root)}))
+        stack.enter_context(patch.dict(core.process_state, {task: state}))
+        stack.enter_context(patch.object(core, 'API_LOG_DIR', str(logs)))
+        stack.enter_context(patch.object(core, 'ROOT_DIR', str(root)))
+        stack.enter_context(patch.object(core, 'REPORTS_DIR', str(root / 'reports')))
+        stack.enter_context(patch.object(core, '_stream_subprocess_to_logs', side_effect=stream))
+        stack.enter_context(patch.object(core, '_llm_summarize_report', side_effect=AssertionError))
+        # The raw request/response log is a local debug file, not a task log.
+        stack.enter_context(patch.object(generate_script, 'get_response_log_path',
+                                         side_effect=lambda name: str(root / 'debug' / name)))
+        (root / 'debug').mkdir(exist_ok=True)
+        core.run_process(command, task)
+    files = sorted(path for path in (root / 'logs').rglob('*') if path.is_file())
+    return '\n'.join([path.read_text(encoding='utf-8') for path in files] + state['logs'])
+
+
+def run_three_pass(root, *, extra=(), client=None):
+    """The generation worker's own output (its task-log lines), run in process."""
+    source = root / 'book.txt'
+    if not source.exists():
+        source.write_text(BOOK, encoding='utf-8')
+    argv = ['three_pass_generate.py', str(source), '--output', str(root / 'out.json'), *extra]
+    out = io.StringIO()
+    with ExitStack() as stack:
+        stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(root)}))
+        stack.enter_context(patch.object(tp.sys, 'argv', argv))
+        stack.enter_context(patch.object(tp, 'load_app_config', return_value=CONFIG))
+        stack.enter_context(patch.object(tp, 'ensure_ideal_settings',
+                                         return_value=(None, {'context_length': 32768}, 'fixture')))
+        stack.enter_context(patch.object(generate_script, 'get_response_log_path',
+                                         side_effect=lambda name: str(root / name)))
+        stack.enter_context(redirect_stdout(out))
+        stack.enter_context(redirect_stderr(out))
+        try:
+            tp.main(client_factory=lambda *_a: client or scripted_client())
+        except SystemExit as exit_:
+            out.write(f'[exit {exit_.code}]\n')
+    return out.getvalue()
+
+
+def make_review_book(root):
+    scripts = root / 'scripts'
+    scripts.mkdir(exist_ok=True)
+    path = scripts / 'book.json'
+    path.write_text(json.dumps([
+        {'speaker': 'QUILL', 'text': f'{SENTENCE}.', 'instruct': '', 'type': 'SPOKEN', 'uid': 'a'},
+        {'speaker': 'NARRATOR', 'text': 'The bell rang twice.', 'instruct': '', 'type': 'NARRATOR', 'uid': 'b'},
+        {'speaker': 'NARRATOR', 'text': 'The gulls circled once.', 'instruct': '', 'type': 'NARRATOR',
+         'uid': 'c'}], indent=4))
+    return path
+
+
+class EndToEndTaskLogTests(unittest.TestCase):
+    def test_three_pass_task_log_names_no_directory_or_book_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            cast = root / 'cast.json'
+            cast.write_text(json.dumps([{'name': 'Quill Varnaby', 'aliases': []}]), encoding='utf-8')
+            extra = ['--segmentation', 'llm', '--cast-file', str(cast)]
+            command = ['python', '-u', str(Path(tp.__file__)), str(root / 'book.txt'),
+                       '--output', str(root / 'out.json'), *extra]
+            text = run_task('script', root, command, lambda: print(run_three_pass(root, extra=extra)))
+            # The run reached every line this test is about (Rule 21).
+            for line in ('Cast list: 1 characters from cast.json', 'SEGMENT failed quality validation',
+                         'the passage at word', 'Rejected by rule=', 'source line sha256:',
+                         'Wrote 4 entries to out.json', '# run_end task=script status=finished'):
+                self.assertIn(line, text)
+            assert_private_free(self, text, root)
+
+    def test_review_task_log_names_no_directory_or_book_text(self):
+        from tests.test_review_checkpoint_disposition import run_review
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            path = make_review_book(root)
+            command = ['python', '-u', 'review_script.py', '--input', str(path), '--output', str(path)]
+
+            def worker():
+                with patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(root)}):
+                    print('\n'.join(run_review(root, path, [True] * 4, ctx=0)['lines']))
+
+            text = run_task('review', root, command, worker)
+            self.assertIn('Output saved to: book.json', text)
+            assert_private_free(self, text, root)
+            # The local report still gets the diff preview the log no longer carries.
+            report, = (root / 'reports').glob('review_*.md')
+            self.assertIn('ACCEPTED1', report.read_text(encoding='utf-8'))
+
+
+class ThreePassLineTests(unittest.TestCase):
+    def test_wrote_line_names_the_output_file_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            log = run_three_pass(root)
+        self.assertIn('Wrote 3 entries to out.json\n', log)
+        assert_private_free(self, log, root)
+
+    def test_refusing_publication_names_the_partial_file_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            with patch.object(tp, 'get_three_pass_publication_blocker', return_value='fixture blocker'):
+                log = run_three_pass(root)
+        self.assertIn('Refusing publication: fixture blocker; wrote 3 entries to out.json.partial.json\n', log)
+        assert_private_free(self, log, root)
+
+    def test_cast_list_line_names_the_cast_file_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            cast = root / 'cast.json'
+            cast.write_text(json.dumps([{'name': 'Quill Varnaby', 'aliases': []}]), encoding='utf-8')
+            log = run_three_pass(root, extra=['--cast-file', str(cast)])
+        self.assertRegex(log, r'Cast list: 1 characters from cast\.json \(sha256 [0-9a-f]{12}\)')
+        assert_private_free(self, log, root)
+
+    def test_unreadable_or_invalid_cast_file_names_no_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            bad = root / 'bad_cast.json'
+            bad.write_text('{"cast": 7}', encoding='utf-8')
+            missing = run_three_pass(root, extra=['--cast-file', str(root / 'missing.json')])
+            invalid = run_three_pass(root, extra=['--cast-file', str(bad)])
+        self.assertIn('--cast-file: FileNotFoundError (No such file or directory)', missing)
+        self.assertIn('--cast-file: cast file bad_cast.json: ', invalid)
+        for log in (missing, invalid):
+            assert_private_free(self, log, root)
+
+    def test_non_utf8_source_notice_names_the_file_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            source = root / 'book.txt'
+            source.write_bytes('The caf\u00e9 bell rang twice across the water.\n'.encode('cp1252'))
+            lines = []
+            tp.get_prepared_source_with_preprocessing(str(source), report=lines.append)
+        self.assertEqual(1, len(lines), lines)
+        self.assertRegex(lines[0], r'^Read book\.txt as \S+ \(not valid UTF-8\)$')
+
+
+class ReviewLineTests(unittest.TestCase):
+    def test_missing_script_names_the_file_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            out = io.StringIO()
+            argv = ['review', '--input', str(root / 'scripts' / 'gone.json')]
+            with patch.object(review.sys, 'argv', argv), \
+                    patch.object(review, 'get_runtime_data_dir', return_value=str(root)), \
+                    patch.object(review, 'load_app_config', return_value=CONFIG), \
+                    patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(root)}), \
+                    redirect_stdout(out), self.assertRaises(SystemExit):
+                review.main()
+        self.assertIn('Error: script not found: gone.json. Generate a script first.', out.getvalue())
+        assert_private_free(self, out.getvalue(), root)
+
+    def test_output_line_names_the_file_only(self):
+        from tests.test_review_checkpoint_disposition import run_review
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            path = make_review_book(root)
+            with patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(root)}):
+                lines = run_review(root, path, [True] * 4, ctx=0)['lines']
+        self.assertIn('Output saved to: book.json', lines)
+        # Raw worker output: core keeps its diff-preview marker out of the log
+        # (the end-to-end test covers that), so check paths only here.
+        self.assertNotIn(DIR_MARK, '\n'.join(lines))
+
+    def test_checkpoint_clear_failure_names_the_file_and_error_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            output = str(root / 'book.json')
+            Path(review._checkpoint_path(output)).write_text('{}', encoding='utf-8')
+            error = PermissionError(errno.EACCES, 'fixture denied', review._checkpoint_path(output))
+            out = io.StringIO()
+            with patch.object(review, 'remove_generation_shard_checkpoint', side_effect=error), \
+                    redirect_stdout(out):
+                review.clear_checkpoint(output)
+        self.assertIn(f'WARNING: Failed to clear checkpoint {Path(review._checkpoint_path(output)).name}: '
+                      'PermissionError (fixture denied).', out.getvalue())
+        assert_private_free(self, out.getvalue(), root)
+
+    def test_companion_change_names_the_file_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            source = root / 'in.json'
+            source.write_text('[]', encoding='utf-8')
+            target = root / 'book.json'
+            voice = root / 'book.voice_config.json'
+            voice.write_text('{}', encoding='utf-8')
+            cases = {'changed': {'path': str(voice), 'sha256': '0' * 64},
+                     'created': {'path': str(voice), 'sha256': None}}
+            for label, identity in cases.items():
+                with self.subTest(label), self.assertRaises(ValueError) as caught:
+                    review.publish_standalone_review(str(source), str(target), [], {},
+                                                     expected_companions={'voice': identity})
+                self.assertEqual(f'Review companion was {label} during review: book.voice_config.json'
+                                 if label == 'created' else
+                                 'Review companion changed during review: book.voice_config.json',
+                                 str(caught.exception))
+
+    def test_voice_remap_failures_name_the_file_and_error_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            config = root / 'voice_config.json'
+
+            def remap(**options):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    try:
+                        review._remap_voice_config(str(config), {'ALICE': 'BETTY'}, **options)
+                    except (OSError, ValueError) as error:
+                        out.write(f'raised {error}')
+                return out.getvalue()
+
+            denied = PermissionError(errno.EACCES, 'fixture denied', str(config))
+            exdev = OSError(errno.EXDEV, 'fixture cross-device', str(config))
+            cases = {
+                'disappeared': ({'strict': True, 'expected_sha256': '0' * 64}, None, None,
+                                'required voice config voice_config.json disappeared'),
+                'invalid': ({'strict': True, 'expected_sha256': '0' * 64}, '[]', None,
+                            'Invalid voice configuration at voice_config.json'),
+                'exdev': ({}, '{"ALICE": {}}', ('atomic_json_write', exdev),
+                          'written atomically at voice_config.json (errno'),
+                'strict write': ({'strict': True}, '{"ALICE": {}}', ('atomic_json_write', denied),
+                                 'written to voice_config.json (PermissionError (fixture denied))'),
+                'warn write': ({}, '{"ALICE": {}}', ('atomic_json_write', denied),
+                               'failed to write voice_config.json: PermissionError (fixture denied)'),
+                'strict lock': ({'strict': True}, '{"ALICE": {}}', ('file_lock', TimeoutError('busy at ' + str(config))),
+                                'could not lock voice_config.json (TimeoutError)'),
+                'warn lock': ({}, '{"ALICE": {}}', ('file_lock', TimeoutError('busy at ' + str(config))),
+                              'could not lock voice_config.json for speaker remap (TimeoutError)'),
+            }
+            for label, (options, content, failure, expected) in cases.items():
+                with self.subTest(label), ExitStack() as stack:
+                    if content is None:
+                        config.unlink(missing_ok=True)
+                    else:
+                        config.write_text(content, encoding='utf-8')
+                    stack.enter_context(patch.object(review, 'record_failure'))
+                    if failure:
+                        stack.enter_context(patch.object(review, failure[0], side_effect=failure[1]))
+                    text = remap(**options)
+                    self.assertIn(expected, text)
+                    assert_private_free(self, text, root)
+
+
+class BookTextLineTests(unittest.TestCase):
+    FINDING = {'code': 'speaker_not_in_source', 'entry_number': 2, 'value': 'ISAAC',
+               'source_line': SENTENCE, 'expected': 'an attested name',
+               'message': 'The speaker does not appear in the source text.'}
+
+    def test_log_rendering_names_the_line_by_fingerprint(self):
+        rendered = format_validation_findings([self.FINDING], quote_source=False)
+        self.assertEqual('The speaker does not appear in the source text. (entry 2; source line '
+                         f'{get_text_fingerprint(SENTENCE)}; rejected="ISAAC"; expected=an attested name)',
+                         rendered)
+        # The fingerprint is what a local copy can be searched for.
+        self.assertRegex(get_text_fingerprint(SENTENCE), r'^sha256:[0-9a-f]{12}$')
+
+    def test_quoted_phrases_in_messages_become_fingerprints_in_the_log(self):
+        finding = {'code': 'seam_duplicate_narration', 'message': f'The phrase "{SENTENCE}" appears twice.'}
+        self.assertEqual(f'The phrase {get_text_fingerprint(SENTENCE)} appears twice.',
+                         format_validation_findings([finding], quote_source=False))
+
+    def test_retry_prompt_keeps_the_line_and_the_log_does_not(self):
+        quality = {'passed': False, 'findings': [self.FINDING]}
+        prompt = generate_script._build_retry_feedback_message(quality)
+        log = generate_script._build_retry_feedback_message(quality, for_log=True)
+        self.assertIn(f'source line={json.dumps(SENTENCE)}', prompt)
+        self.assertIn(f'source line {get_text_fingerprint(SENTENCE)}', log)
+        self.assertNotIn('Zephyrine', log)
+
+    def test_missing_spans_are_named_by_position_in_the_log(self):
+        quality = {'passed': False, 'metrics': {'source_token_recall': 0.8},
+                   'findings': [{'code': 'low_source_token_recall', 'value': 0.8, 'message': 'low'}],
+                   'missing_source_spans': [{'start_token': 9, 'token_count': 7, 'unit': 'words',
+                                             'preview': 'zephyrine marmalade drifted'}]}
+        prompt = generate_script._build_retry_feedback_message(quality)
+        log = generate_script._build_retry_feedback_message(quality, for_log=True)
+        self.assertIn('the passage beginning "zephyrine marmalade drifted ..."', prompt)
+        self.assertIn('the passage at word 9 (about 7 words)', log)
+        self.assertNotIn('zephyrine', log)
+
+    def test_findings_without_messages_are_named_by_code_in_the_log(self):
+        quality = {'passed': False, 'findings': [{'code': 'fixture_code', 'source_line': SENTENCE}]}
+        self.assertIn(SENTENCE, generate_script._build_retry_feedback_message(quality))
+        self.assertEqual('findings: fixture_code',
+                         generate_script._build_retry_feedback_message(quality, for_log=True))
+
+    def test_unparseable_answers_are_logged_by_length_and_fingerprint(self):
+        answers = [f'Here is the text: {SENTENCE}', f'[{{"n": 1, "text": "{SENTENCE}"']
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+            create=lambda **_kw: SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content=answers.pop(0) if answers else 'nothing'),
+                finish_reason='stop')], usage=None))))
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(out), \
+                patch.object(generate_script, 'get_response_log_path',
+                             side_effect=lambda name: str(Path(tmp, name))):
+            generate_script.call_llm_for_entries(
+                client, 'fixture', 'system', 'user', generate_script.LLMGenParams(),
+                'fixture.log', 'FIXTURE', max_retries=1)
+        log = out.getvalue()
+        self.assertRegex(log, r'(Response|JSON): \d+ chars, sha256:[0-9a-f]{12}')
+        self.assertNotIn('Zephyrine', log)
+
+
+class HelperTests(unittest.TestCase):
+    def test_file_name_keeps_only_a_plain_name(self):
+        cases = {'/srv/tester/books/out.json': 'out.json',
+                 'C:\\Users\\tester\\out.partial.json': 'out.partial.json',
+                 'relative/dir/cast.json': 'cast.json',
+                 '/srv/tester/My Secret Book.json': '<redacted>',
+                 '/srv/tester/sk-fixtureSECRETfixtureSECRET0123.json': '<redacted>'}
+        for path, expected in cases.items():
+            with self.subTest(path):
+                self.assertEqual(expected, get_safe_file_name(path))
+
+    def test_error_keeps_its_type_and_reason_but_not_its_file(self):
+        self.assertEqual('PermissionError (denied)',
+                         get_safe_error(PermissionError(errno.EACCES, 'denied', '/srv/tester/x.json')))
+        self.assertEqual('TimeoutError', get_safe_error(TimeoutError('lock on /srv/tester/x.json')))
+        self.assertEqual('ValueError', get_safe_error(ValueError('/srv/tester/x.json')))
+
+
+if __name__ == '__main__':
+    unittest.main()
