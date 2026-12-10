@@ -206,6 +206,10 @@ class UnverifiedRowPositionTests(unittest.TestCase):
             source, [narrator("Mara said nothing at all. No,")], tail))
         # A row the source does not hold is checked in full.
         self.assertEqual(set(), pq._get_unverified_entry_numbers(source, [narrator("Mara said all.")], tail))
+        # Case and the apostrophe's shape do not move a row, as before.
+        source = "Mara said she don’t know. No, he said."
+        self.assertEqual({1}, pq._get_unverified_entry_numbers(
+            source, [narrator("MARA SAID SHE DON'T KNOW.")], [(0, source.index(" No,"))]))
 
 
 class DuplicateMessageTests(unittest.TestCase):
