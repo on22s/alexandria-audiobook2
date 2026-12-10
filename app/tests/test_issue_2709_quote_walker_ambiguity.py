@@ -191,6 +191,11 @@ UNSETTLED = {
     "a term the analysis reads differently, then a settled term": (
         "Ma turned—“He wrote ‘6” board tea “courtin’” he we comin’?’ then fine goin’ goin’.” "
         "Pa said, still whittlin’. “They call it ‘courtin’ an’ «so» goin’,” Ma said."),
+    # The later double-quoted speech no longer keeps the speech-shaped second
+    # span unadopted (#2568). The recorded sibling mark then withholds the
+    # split. It was a #2709 known limit, certified wrong.
+    "sibling mark with later double-quoted speech": (
+        "‘Yes’ she said. ‘He said “run”,’ he said. “Go,” Ben said."),
 }
 
 # Splits the marks settle. Main certifies each, and so does the fix.
@@ -407,10 +412,6 @@ KNOWN_LIMITS = {
     # The orphan check runs only after a word-final closer. After `!’` the
     # dropped opener before `Go home,’` leaves the speech in narration.
     "dropped opener after punctuation": "‘He said “run”!’ she said. Go home,’ he said.",
-    # The recorded sibling mark opens the second span instead of lying inside
-    # one, and the later double-quoted speech keeps both spans unadopted.
-    "sibling mark with later double-quoted speech": (
-        "‘Yes’ she said. ‘He said “run”,’ he said. “Go,” Ben said."),
     # Review leftover 6: no possessive follows the label, so no walker records
     # a doubt. The later double-quoted speech keeps both spans unadopted, and
     # the label's `«Q»` is certified as speech.
