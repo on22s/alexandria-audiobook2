@@ -3,7 +3,9 @@
 ## Architecture and Development Rules
 
 These rules apply to every task in this project unless explicitly overridden.
-Bias: caution over speed on non-trivial work. Use judgment on trivial tasks.
+The rules that guard irreversible or shared things are 9 (safety nets), 22
+(killing processes), 23 (running scripts), 24 (the live checkout) and 27
+(copyrighted text). Take care there; elsewhere use judgment.
 The `### Rule N` headings are the canonical set; their numbering is historical
 and has gaps (there is no Rule 5, and Rules 24-27 were appended later out of
 numeric order). Cross-references elsewhere use these exact numbers, so do not
@@ -29,9 +31,9 @@ Don't follow steps. Define success and iterate independently.
 Before adding code, read exports, immediate callers, shared utilities.
 If unsure why code is structured a certain way, ask.
 
-### Rule 7 — Checkpoint After Every Significant Step
-Summarize what was done, what's verified, what's left.
-Don't continue from a state you can't describe back. Stop and restate.
+### Rule 7 — Know Where You Are
+Don't continue from a state you can't describe back: stop and restate it.
+When you hand off or finish, say what was done, what's verified, and what's left.
 
 ### Rule 8 — Fail Loud
 "Completed" is wrong if anything was skipped silently.
@@ -235,9 +237,8 @@ Two corollaries, both paid for the same day:
 
 `pkill -f <pattern>` matches **every** command line containing the pattern —
 including the shell that is running `pkill`, whose own command line contains
-it. This has killed the working shell **four times in this session alone**
-(exit 144), each time in the middle of cleaning something up, and each time it
-looked like the target had died rather than the caller.
+it. It kills the working shell (exit 144), usually in the middle of cleaning
+something up, and it looks like the target died rather than the caller.
 
 - **Kill by PID.** `pgrep -a` first, read the list, then `kill <pid>`. If a
   whole tree must go, `kill -TERM -<pgid>` on the process group.
@@ -266,9 +267,7 @@ and cost **an hour of idle GPU**.
 
 ### Rule 26 — Derived Files Are Never Merged; They Are Rebuilt
 
-**Superseded the "one command" version on 2026-08-20.** One command was still a
-command someone had to remember, and the conflicts kept arriving. `git` now
-does it: `.gitattributes` marks every derived file `merge=ours`, so a merge
+`git` does it: `.gitattributes` marks every derived file `merge=ours`, so a merge
 takes this side instead of stopping, and the `post-merge` / `post-rewrite`
 hooks rebuild it from the merged tree and commit the result. Merging and
 rebasing a branch that touched an index now needs nothing typed at all.
@@ -357,11 +356,8 @@ from uncommitted code cannot be reproduced. But the queue runs from THIS
 checkout, so every minute spent editing here is a minute the queue cannot
 start anything.
 
-Measured 2026-08-20 over 257 queue outcomes. On 2026-08-19 alone there were
-**16 REFUSED against 14 OK** — more jobs turned away than run — and all 22
-refusals in the log say the same thing, `uncommitted changes`. They cluster in
-three tight windows (9 at 11:00, 5 at 15:00, 2 at 19:00), which are exactly
-the hours spent editing while chains sat queued.
+On one day, more queued jobs were refused for `uncommitted changes` than were
+run.
 
 - **Develop in `git worktree add <scratch>/dev -b <branch> origin/main`.** Run
   tests there, commit there, push and PR from there.
