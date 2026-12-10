@@ -182,10 +182,17 @@ def get_rejection_evidence_lines(quality):
     rejection (#2758). Kept out of the retry feedback, like the returned note."""
     def show(value):
         return "none" if value is None else value
+    def counted(item):
+        # A duplicate names the phrase it counted and both counts (#2807).
+        if "phrase" not in item:
+            return ""
+        return (f" phrase={json.dumps(item.get('phrase'), ensure_ascii=False)}"
+                f" source_occurrences={show(item.get('source_occurrences'))}"
+                f" output_occurrences={show(item.get('output_occurrences'))}")
     return [f"  Rejected by rule={item.get('rule')} check={item.get('check')} "
             f"entry={show(item.get('entry_number'))} type={show(item.get('entry_type'))} "
             f"offset={show(item.get('offset'))} "
-            f"span={json.dumps(item.get('span'), ensure_ascii=False)}"
+            f"span={json.dumps(item.get('span'), ensure_ascii=False)}{counted(item)}"
             for item in quality.get("rejection_evidence") or []]
 
 

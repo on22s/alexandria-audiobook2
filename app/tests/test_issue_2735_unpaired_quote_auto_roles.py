@@ -16,7 +16,8 @@ from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _
 POLICY = tp.get_auto_quote_policy(tp.NATIVE_AUTO_QUOTE_PLAN)
 TAIL = 'He was known as “the Butcher” in the north. “Run,” Mara said.'
 REPRO_LONG = '“We walked for days.\n\n“Then we stopped,” Tom said.\n\n' + TAIL
-WRONG_WAY_REPAIRED = 'He said “wait,” and then “stop.“\n\n' + TAIL
+# A comma before the stray mark: #2807 reads `stop.“` before a blank line as a closer.
+WRONG_WAY_REPAIRED = 'He said “wait,” and then “stop,“\n\n' + TAIL
 WRONG_WAY_ZERO_REPAIRS = 'He said “stop.“ and “Run,” Mara said.'
 NARRATION = 'The rain kept on through the night. Nobody in the house slept much at all.'
 STYLES = (("curly", "“", "”"), ("straight", '"', '"'), ("full-width", "＂", "＂"), ("guillemet", "«", "»"),

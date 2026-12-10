@@ -60,7 +60,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           get_checkpoint_segment_cut, is_completed_prefix_matching,
                           ParagraphCutEvidence, get_admitted_segment_cut,
                           get_name_attestation_verdict,
-                          is_displayed_object_narrator_row,
+                          is_displayed_object_narrator_row, is_paragraph_final_closer,
                           strip_roster_alias_echo,
                           classify_lexical_quote_regions, matches_auto_quote_roles,
                           iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
@@ -1670,6 +1670,23 @@ def validate_segment_for_params(source_text, entries, params, quote_analysis=Non
     return quality
 
 
+def _is_row_mark_paragraph_final_closer(chunk, row, index):
+    """Is the `“` at `row[index]` a misprinted closer wherever the chunk holds `row`? (#2807)
+
+    The row alone cannot show the blank line after the mark, so each verbatim
+    copy of the row in the chunk is read with `is_paragraph_final_closer`. A
+    row the chunk does not hold verbatim is left as it is.
+    """
+    at = chunk.find(row)
+    if at == -1:
+        return False
+    while at != -1:
+        if not is_paragraph_final_closer(chunk, at + index):
+            return False
+        at = chunk.find(row, at + 1)
+    return True
+
+
 def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                   label, max_retries, near_miss_sink, validate=None,
                   attempt_observer=None, retry_decider=None, quote_analysis=None):
@@ -1728,7 +1745,11 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
                             current.append(char)
                             continue
                         opens = char in ('"', '“') and not quoted
-                        closes = char in ('"', '”') and quoted
+                        # The walkers' closer printed as an opener (#2807),
+                        # read where the source holds this row.
+                        closes = quoted and (char in ('"', '”') or (
+                            opener == '“' and char == '“'
+                            and _is_row_mark_paragraph_final_closer(chunk, text, char_index)))
                         if opens or closes:
                             part = "".join(current).strip()
                             if part:
