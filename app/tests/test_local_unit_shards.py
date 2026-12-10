@@ -1255,6 +1255,29 @@ class CommonDirectoryCacheTests(unittest.TestCase):
             self.child, lambda: (self.child / '.git/HEAD').write_bytes(b'ref: refs/heads/other\n'),
             answer_changes=False)
 
+    def test_head_link_repointed_outside_refs_answers_the_parent(self):
+        child = self.init(self.parent / 'linked-head', commit=True)
+        head = child / '.git/HEAD'
+        branch = self.git(child, 'symbolic-ref', 'HEAD').strip()
+        if not self.CACHING:
+            # Windows never caches, so there is no stored answer to go stale.
+            self.assertIsNone(self.local._get_common_directory_inputs(child))
+            return
+        head.unlink()
+        head.symlink_to(branch)
+
+        def repoint():
+            outside = child / '.git/outside'
+            outside.write_bytes(head.read_bytes())
+            head.unlink()
+            head.symlink_to(outside.name)
+        # HEAD still reads the same bytes, but git accepts a symlinked HEAD only
+        # when it points inside refs/, so the child stops being a repository.
+        content = head.read_bytes()
+        self.assertEqual((self.parent / '.git').resolve(), self.assert_asks_git_again(
+            child, repoint, answer_changes=True))
+        self.assertEqual(content, head.read_bytes())
+
     def test_objects_replaced_by_a_file_answers_the_parent(self):
         def replace():
             shutil.rmtree(self.child / '.git/objects')

@@ -10250,6 +10250,7 @@
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_commondir_pointed_at_another_repository_answers_it"
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_commondir_respelled_asks_git_again"
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_git_directory_link_repointed_asks_git_again"
+    , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_head_link_repointed_outside_refs_answers_the_parent"
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_invalid_child_never_caches_its_own_directory"
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_memo_keeps_only_the_newest_answers"
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_objects_or_refs_without_search_permission_answers_what_git_answers"

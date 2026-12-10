@@ -87,7 +87,8 @@ def _get_common_directory_inputs(repo):
     """What `rev-parse --git-common-dir` reads in repo, led by the answer they imply.
 
     That is repo's own .git entry, the git directory it names, that directory's
-    HEAD, commondir and config.worktree, the common directory's config, whether
+    HEAD (its link text too, since git accepts a symlinked HEAD only inside
+    refs/), commondir and config.worktree, the common directory's config, whether
     its objects and refs pass access(X_OK) as git requires, and the owners git
     checks. Returns None when git's answer could depend on anything else: no
     .git entry here (git searches upward), an owner other than this user (git
@@ -111,7 +112,9 @@ def _get_common_directory_inputs(repo):
         commondir = _read_optional_bytes(gitdir / 'commondir')
         common = (gitdir if commondir is None else
                   Path(os.path.realpath(gitdir / os.fsdecode(commondir.strip()))))
-        return (common, content, gitdir, commondir, _read_optional_bytes(gitdir / 'HEAD'),
+        head = gitdir / 'HEAD'
+        return (common, content, gitdir, commondir, _read_optional_bytes(head),
+                os.readlink(head) if head.is_symlink() else None,
                 _read_optional_bytes(gitdir / 'config.worktree'),
                 os.access(common / 'objects', os.X_OK), os.access(common / 'refs', os.X_OK),
                 _read_optional_bytes(common / 'config'))
