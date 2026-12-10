@@ -2392,6 +2392,99 @@
         "title": "DateOrderChoice",
         "type": "object"
       },
+      "DeliveryClipDesignRequest": {
+        "properties": {
+          "book_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Book Token",
+            "type": "string"
+          },
+          "confirm_child_shout": {
+            "default": false,
+            "title": "Confirm Child Shout",
+            "type": "boolean"
+          },
+          "phrase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phrase"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          }
+        },
+        "required": [
+          "book_token"
+        ],
+        "title": "DeliveryClipDesignRequest",
+        "type": "object"
+      },
+      "DeliveryClipFreezeRequest": {
+        "properties": {
+          "book_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Book Token",
+            "type": "string"
+          },
+          "confirm_child_shout": {
+            "default": false,
+            "title": "Confirm Child Shout",
+            "type": "boolean"
+          },
+          "phrase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phrase"
+          },
+          "preview_file": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Preview File",
+            "type": "string"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          }
+        },
+        "required": [
+          "book_token",
+          "preview_file"
+        ],
+        "title": "DeliveryClipFreezeRequest",
+        "type": "object"
+      },
       "DeliveryClipRequest": {
         "properties": {
           "book_token": {
@@ -18832,6 +18925,93 @@
       }
     },
     "/api/voices/{speaker}/delivery_clips/{clip}": {
+      "delete": {
+        "description": "Unbind a clip from a voice or version. Never deletes a file.\n\nLines still using it refuse the delete with their count unless\n``clear_lines`` removes those assignments in the same write.",
+        "operationId": "delete_delivery_clip_api_voices__speaker__delivery_clips__clip__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "speaker",
+            "required": true,
+            "schema": {
+              "title": "Speaker",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "clip",
+            "required": true,
+            "schema": {
+              "enum": [
+                "whisper",
+                "shout"
+              ],
+              "title": "Clip",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "book_token",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Book Token",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "clear_lines",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Clear Lines",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Delivery Clip"
+      },
       "post": {
         "description": "Register an existing clip file for a clone voice (or one of its versions).\n\nThe record binds the clip to the voice's current neutral reference by path\nand bytes, so a later reference change makes generation refuse its lines.",
         "operationId": "register_delivery_clip_api_voices__speaker__delivery_clips__clip__post",
@@ -18890,6 +19070,128 @@
           }
         },
         "summary": "Register Delivery Clip"
+      }
+    },
+    "/api/voices/{speaker}/delivery_clips/{clip}/freeze": {
+      "post": {
+        "description": "Keep a delivery preview: publish its file, catalogue it on the Designer\nrow, and bind it to this voice. CPU only.",
+        "operationId": "freeze_delivery_clip_api_voices__speaker__delivery_clips__clip__freeze_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "speaker",
+            "required": true,
+            "schema": {
+              "title": "Speaker",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "clip",
+            "required": true,
+            "schema": {
+              "enum": [
+                "whisper",
+                "shout"
+              ],
+              "title": "Clip",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryClipFreezeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Freeze Delivery Clip"
+      }
+    },
+    "/api/voices/{speaker}/delivery_clips/{clip}/preview": {
+      "post": {
+        "description": "Render a delivery clip from the voice's own design, through the Designer's preview worker.\n\nThe worker holds the ``voice_design`` GPU claim, so the global GPU lock and\n``process_state[\"voice_design\"]`` apply. The preview is not bound to anything.",
+        "operationId": "preview_delivery_clip_api_voices__speaker__delivery_clips__clip__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "speaker",
+            "required": true,
+            "schema": {
+              "title": "Speaker",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "clip",
+            "required": true,
+            "schema": {
+              "enum": [
+                "whisper",
+                "shout"
+              ],
+              "title": "Clip",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryClipDesignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Delivery Clip"
       }
     },
     "/api/voices/{speaker}/delivery_lines": {

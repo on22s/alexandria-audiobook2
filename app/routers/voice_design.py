@@ -281,6 +281,7 @@ def _save_voice_design(request):
                                     f".{dest_filename}.{get_unique_id('stage')}.tmp")
         backup_path = staging_path + ".backup"
         retain_backup = False
+        stale_clips = None
         try:
             shutil.copy2(preview_path, staging_path)
             if receipt is not None:
@@ -294,14 +295,19 @@ def _save_voice_design(request):
                 had_audio = os.path.exists(dest_path)
                 if had_audio:
                     shutil.copy2(dest_path, backup_path)
+                new_waveform = not had_audio or not filecmp.cmp(dest_path, staging_path, shallow=False)
                 # Listening provenance describes the reviewed waveform and prompt.
                 # A redesign must not retain the old audit or the labels recorded with it.
                 if existing.get("synthetic_design") and (
-                        not had_audio or not filecmp.cmp(dest_path, staging_path, shallow=False)
-                        or any(existing.get(key) != entry[key]
-                               for key in ("description", "sample_text"))):
+                        new_waveform or any(existing.get(key) != entry[key]
+                                            for key in ("description", "sample_text"))):
                     for key in ("synthetic_design", "gender", "age_group"):
                         existing.pop(key, None)
+                # Delivery clips were rendered from this design and bound to this
+                # neutral (#2688); a redesign leaves every bound book refusing them.
+                if new_waveform or any(existing.get(key) != entry.get(key)
+                                       for key in ("description", "sample_text", "seed")):
+                    stale_clips = existing.pop("delivery_clips", None)
                 # A new entry without provenance must not inherit a stale
                 # seed/language from the voice being replaced.
                 for key in ("seed", "language"):
@@ -323,6 +329,7 @@ def _save_voice_design(request):
                             f"Designed voice rollback failed; recovery audio kept at {backup_path}: "
                             f"{rollback_error}") from error
                     raise
+                _remove_delivery_clip_files(stale_clips, keep=dest_path)
             else:
                 os.replace(staging_path, dest_path)
                 manifest.append(entry)
@@ -353,6 +360,21 @@ def get_voice_asset_path(base_dir, entry):
     return _safe_subpath(base_dir, name)
 
 
+def _remove_delivery_clip_files(clips, *, keep):
+    """Delete a row's catalogue clip files once the manifest no longer lists them.
+
+    Runs after the manifest save, so a failure leaves an unlisted file, which
+    is logged; nothing lists the folder, so it is never offered again.
+    """
+    for clip in (clips.values() if isinstance(clips, dict) else ()):
+        try:
+            path = get_voice_asset_path(DESIGNED_VOICES_DIR, clip if isinstance(clip, dict) else {})
+            if path != os.path.realpath(keep) and os.path.isfile(path):
+                os.remove(path)
+        except (HTTPException, OSError) as error:
+            logger.warning("Could not remove a delivery clip file: %s", error)
+
+
 @router.delete("/api/voice_design/{voice_id}")
 async def voice_design_delete(voice_id: str):
     """Delete a saved designed voice."""
@@ -370,6 +392,7 @@ def _delete_voice_design(voice_id):
                        [v for v in manifest if v["id"] != voice_id])
         if os.path.exists(wav_path):
             os.remove(wav_path)
+        _remove_delivery_clip_files(entry.get("delivery_clips"), keep=wav_path)
 
     logger.info(f"Designed voice deleted: {voice_id}")
     return {"status": "deleted", "voice_id": voice_id}
