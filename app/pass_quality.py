@@ -1057,7 +1057,9 @@ def is_double_quote_inside_span(text, start, end):
     return _contains_paired_quote(text, start, end)
 
 
-# The last mark of a speech's own words before its closer (#2568).
+# The last mark of a speech's own words before its closer (#2568). An ASCII
+# `--` is the plain-text dash and also ends one; a lone `-` does not, because
+# before `’` it is usually an elision (`a-’owling`).
 _SPEECH_SPAN_FINAL = frozenset(".!?…,—–")
 
 
@@ -1090,7 +1092,8 @@ def is_speech_shaped_single_span(text, span):
             and not _is_paragraph_continuation_opener(text, opener)
             and (text[before - 1].isalnum() or text[before - 1] == ":")):
         return False
-    return text[start:end].rstrip()[-1:] in _SPEECH_SPAN_FINAL
+    words = text[start:end].rstrip()
+    return words[-1:] in _SPEECH_SPAN_FINAL or words.endswith("--")
 
 
 def _get_adopted_single_quote_spans(text, spans, failed_ranges=(), confirmed=()):

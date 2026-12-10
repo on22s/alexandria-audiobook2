@@ -200,6 +200,15 @@ class NestedQuoteBesideDoubleSpeechTests(unittest.TestCase):
              {"type": "SPOKEN", "text": "She said stay after."}] + ENDING,
             analysis["regions"])
 
+    def test_a_speech_broken_off_on_an_ascii_dash_is_adopted(self):
+        words = "I told him “go” and--"
+        source = f"‘{words}’{TAIL}"
+        analysis = analyze_outer_quote_regions(source)
+        closer = 1 + len(words)
+        self.assertEqual([(0, 1, closer, closer)], analysis["adopted_single_quote_spans"])
+        self.assertEqual([{"type": "SPOKEN", "text": "I told him go and--"}] + ENDING,
+                         analysis["regions"])
+
     def test_a_confirmed_sibling_is_not_adopted_beside_double_speech(self):
         # The plain straight-quoted sibling is a confirmed mixed-convention
         # sibling, but a double-quoted speech pairs outside both spans, so only
@@ -290,6 +299,9 @@ class SpeechShapePredicateTests(unittest.TestCase):
             (".", True), ("!", True), ("?", True), ("…", True), (",", True),
             ("—", True), ("–", True), (". ", True), (".\n", True),
             ("", False), (";", False), (":", False), ("”", False),
+            # The plain-text dash ends speech; a lone hyphen before the
+            # closer is usually an elision (`a-’owling`), so it does not.
+            ("--", True), (" --", True), ("---", True), ("-", False),
         ):
             with self.subTest(ending=ending):
                 self.assertEqual(
