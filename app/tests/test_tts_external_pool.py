@@ -34,9 +34,10 @@ class _FakeClient:
         if self.behaviour == "raise":
             raise RuntimeError("server exploded")
         if self.behaviour == "hang":
-            # Hung until the test or tearDown releases it; the cap only keeps a
-            # broken teardown from leaving a worker thread blocked for ever.
-            _FakeClient.release.wait(60)
+            # Hung until the test or tearDown releases it, and never longer than
+            # the 5 s the server used to sleep: far past the 1 s deadline, yet an
+            # engine that never times out still fails in base's time.
+            _FakeClient.release.wait(5)
         out = os.path.join(_FakeClient.tmp, f"gen_{threading.get_ident()}_{len(self.calls)}.wav")
         with wave.open(out, "wb") as f:
             f.setnchannels(1)
