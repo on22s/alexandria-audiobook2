@@ -1069,14 +1069,16 @@ def is_speech_shaped_single_span(text, span):
     or a quotation in the narration of a double-quoted book (`He read ‘the
     sign said “closed”’ twice.`). Speech opens where a sentence or clause can
     start: at the start of the text or a line, or after punctuation, never
-    straight after a word. Its own words also end on speech punctuation
-    before the closer, not on a word or on the nested quote's closer.
+    straight after a word. A colon does not open it either: text quoted after
+    `read:` can be an inscription that takes either role (#2690). Its own
+    words also end on speech punctuation before the closer, not on a word or
+    on the nested quote's closer.
     """
     opener, start, end, _closer = span
     before = opener - 1
     while before >= 0 and text[before] in " \t":
         before -= 1
-    if before >= 0 and text[before].isalnum():
+    if before >= 0 and (text[before].isalnum() or text[before] == ":"):
         return False
     return text[start:end].rstrip()[-1:] in _SPEECH_SPAN_FINAL
 

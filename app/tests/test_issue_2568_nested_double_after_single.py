@@ -132,6 +132,8 @@ class NestedQuoteBesideDoubleSpeechTests(unittest.TestCase):
             "He read\t‘Who Said “No”?’ twice." + TAIL,
             "Later, ‘the sign said “closed”’ was all he read." + TAIL,
             "Room 9 ‘the sign said “closed” first.’ was shut." + TAIL,
+            # Text quoted after a colon may be an inscription (#2690).
+            "The sign read: \u2018Use the \u201cEast\u201d door!\u2019" + TAIL,
             # A plain single-quoted speech nests no pair: still unadopted (#2331).
             "‘Wait here.’" + TAIL,
         ):
@@ -154,7 +156,8 @@ class SpeechShapePredicateTests(unittest.TestCase):
     def test_where_the_span_may_open(self):
         for before, accepted in (
             ("", True), ("\n", True), (" ", True), ("Saying, ", True),
-            ("he said; ", True), ("At last: ", True), ("He left. ", True),
+            ("he said; ", True), ("At last: ", False), ("At last:\t", False),
+            ("He left. ", True),
             ("“No,” ", True), ("He read ", False), ("He read\t", False),
             ("He read", False), ("Room 9 ", False), ("I ", False),
         ):
