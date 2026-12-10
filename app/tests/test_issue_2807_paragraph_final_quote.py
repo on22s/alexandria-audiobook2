@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import generate_script
 import pass_quality as pq
 import three_pass_generate as tp
+from dialogue_spans import dash_line_unverified_ranges
 from generate_script import LLMGenParams
 from script_preflight import find_seam_duplicate_narration
 
@@ -89,6 +90,7 @@ class ParagraphFinalCloserTests(unittest.TestCase):
             "text after it in the paragraph": "She said “Encore.“ The lights went down.\n\nLater.",
             "no blank line after it, as at a chunk cut": "She said “Encore.“",
             "blank line at end of text": "She said “Encore.“\n\n",
+            "three line breaks at end of text": "She said “Encore.“\n\n\n",
             "a single line break after it": "She said “Encore.“\nThe lights went down.",
         }
         for label, text in rejected.items():
@@ -126,6 +128,16 @@ class ParagraphFinalCloserTests(unittest.TestCase):
         self.assertIn(("SPOKEN", "And do not come back,"), regions)
         self.assertEqual(("NARRATOR", "he added."), regions[-1])
 
+    def test_a_mark_opening_the_next_paragraph_is_read_as_the_next_mark(self):
+        # A10: the search for the next mark starts at the next paragraph's first character.
+        text = "Tom called out, “Go home.“\n\n“And do not come back,” he added."
+        self.assertTrue(pq.is_paragraph_final_closer(text, text.index("“\n\n")))
+        analysis = analyze(text)
+        self.assertFalse(analysis.get("auto_quote_unverified"))
+        self.assertEqual([("NARRATOR", "Tom called out,"), ("SPOKEN", "Go home."),
+                          ("SPOKEN", "And do not come back,"), ("NARRATOR", "he added.")],
+                         [(r["type"], r["text"]) for r in analysis["regions"]])
+
     def test_an_inch_mark_after_the_paragraph_is_not_a_closer(self):
         text = "Tom called out, “Go home.“\n\nThe board was 6” wide. “Stay,” Mara said."
         self.assertTrue(pq.is_paragraph_final_closer(text, text.index("“\n\n")))
@@ -148,6 +160,10 @@ class ParagraphFinalCloserTests(unittest.TestCase):
         mark = row.rindex("“")
         chunk = f"{row} The lights went down.\n\n{row}\n\nLater."
         self.assertFalse(tp._is_row_mark_paragraph_final_closer(chunk, row, mark))
+        # The same copies in the other order: the later copy is checked too.
+        chunk = f"{row}\n\nThe lights went down.\n\n{row} The usher left.\n\nLater."
+        self.assertFalse(tp._is_row_mark_paragraph_final_closer(chunk, row, mark))
+        self.assertTrue(tp._is_row_mark_paragraph_final_closer(f"{row}\n\nLater.\n\n{row}\n\nEnd.", row, mark))
         # A reworded row absent from the chunk is never treated as a closer (R2).
         self.assertFalse(tp._is_row_mark_paragraph_final_closer(TYPO, "She called “Brava.“", mark))
         # A `“` inside a row opened by straight `"` must not close the `"` speech (R3).
@@ -225,6 +241,19 @@ class UnverifiedRowPositionTests(unittest.TestCase):
                 source = f"Mara said she {source_word} know. No, he said."
                 self.assertEqual({1}, pq._get_unverified_entry_numbers(
                     source, [narrator(f"Mara said she {row_word} know.")], [(0, source.index(" No,"))]))
+
+    def test_the_position_rule_at_its_edges(self):
+        # M6: a tail that ends on a word holds a row that ends with it.
+        text = "— Wait — she said. Then she left\n\n— No, he said."
+        rows = [spoken("Wait"), narrator("she said."), narrator("Then she left"), spoken("No,"),
+                narrator("he said.")]
+        ranges = dash_line_unverified_ranges(text)
+        self.assertEqual(["Then she left"], [text[low:high] for low, high in ranges])
+        self.assertEqual({3}, pq._get_unverified_entry_numbers(text, rows, ranges))
+        # M8: a row is placed once, at its first position after the rows before it.
+        text = "— No, he said.\n\n— Wait — she said no more."
+        rows = [spoken("No,"), narrator("he said."), spoken("Wait"), narrator("she said no more.")]
+        self.assertEqual({4}, pq._get_unverified_entry_numbers(text, rows, dash_line_unverified_ranges(text)))
 
     def test_words_compare_no_looser_than_normalize_text(self):
         # N1: main's `normalize_text` joins words that only punctuation
