@@ -70,9 +70,67 @@ def get_git_environment():
             'GIT_OPTIONAL_LOCKS': '0'}
 
 
+_COMMON_DIRECTORIES = {}
+
+
+def _read_optional_bytes(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _get_common_directory_inputs(repo):
+    """What `rev-parse --git-common-dir` reads in repo, led by the answer they imply.
+
+    That is repo's own .git entry, the git directory it names, that directory's
+    HEAD, commondir and config.worktree, the common directory's objects, refs
+    and config, and the owners git checks. Returns None when git's answer could
+    depend on anything else: no .git entry here (git searches upward), an owner
+    other than this user (git consults safe.directory), or Windows, where
+    os.stat shows no owner.
+    """
+    if sys.platform == 'win32':
+        return None
+    entry = repo / '.git'
+    try:
+        if entry.is_file():
+            content = entry.read_bytes()
+            if not content.startswith(b'gitdir: '):
+                return None
+            gitdir = Path(os.path.realpath(repo / os.fsdecode(content[8:].strip())))
+        elif entry.is_dir():
+            content, gitdir = None, Path(os.path.realpath(entry))
+        else:
+            return None
+        if {os.stat(path).st_uid for path in (repo, entry, gitdir)} != {os.geteuid()}:
+            return None
+        commondir = _read_optional_bytes(gitdir / 'commondir')
+        common = (gitdir if commondir is None else
+                  Path(os.path.realpath(gitdir / os.fsdecode(commondir.strip()))))
+        return (common, content, gitdir, commondir, _read_optional_bytes(gitdir / 'HEAD'),
+                _read_optional_bytes(gitdir / 'config.worktree'),
+                (common / 'objects').is_dir(), (common / 'refs').is_dir(),
+                _read_optional_bytes(common / 'config'))
+    except OSError:
+        return None
+
+
 def get_common_directory(repo):
-    return Path(os.fsdecode(run_git(
+    # Git's answer is reused only for the same physical checkout, the same git
+    # environment and byte-identical repository inputs, and only after git
+    # itself gave the answer those inputs imply.
+    physical = Path(os.path.realpath(repo))
+    key = (physical, frozenset(get_git_environment().items()))
+    inputs = _get_common_directory_inputs(physical)
+    if inputs is not None and _COMMON_DIRECTORIES.get(key) == inputs:
+        return inputs[0]
+    common = Path(os.fsdecode(run_git(
         repo, 'rev-parse', '--path-format=absolute', '--git-common-dir')).strip()).resolve()
+    if (inputs is not None and inputs[0] == common
+            and _get_common_directory_inputs(physical) == inputs):
+        _COMMON_DIRECTORIES[key] = inputs
+    return common
 
 
 def run_git(repo, *arguments, environment=None, _locked=False, include_stderr=False, stdin=None):
