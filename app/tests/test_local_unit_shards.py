@@ -1252,6 +1252,22 @@ class CommonDirectoryCacheTests(unittest.TestCase):
             (self.child / '.git/refs').write_bytes(b'')
         self.assert_asks_git_again(self.child, replace, answer_changes=True)
 
+    def test_objects_or_refs_without_search_permission_answers_what_git_answers(self):
+        for name in ('objects', 'refs'):
+            with self.subTest(name):
+                child = self.init(self.parent / ('denied-' + name))
+                target = child / '.git' / name
+                self.addCleanup(os.chmod, target, target.stat().st_mode)
+                before = self.prime(child)
+                os.chmod(target, 0)
+                expected = self.fresh(child)
+                # Git needs access(X_OK) on both, so it answers the parent. Where
+                # chmod cannot remove that access (root, or Windows), git keeps
+                # answering the child.
+                denied = not os.access(target, os.X_OK)
+                self.assertEqual((self.parent / '.git').resolve() if denied else before, expected)
+                self.assertEqual((expected, 1), self.ask(child))
+
     def test_unsupported_repository_format_is_refused_again(self):
         self.assertEqual('git refused', self.assert_asks_git_again(
             self.child, lambda: self.git(self.child, 'config', 'core.repositoryformatversion', '99'),

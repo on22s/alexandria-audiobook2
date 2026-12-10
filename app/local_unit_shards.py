@@ -84,11 +84,11 @@ def _get_common_directory_inputs(repo):
     """What `rev-parse --git-common-dir` reads in repo, led by the answer they imply.
 
     That is repo's own .git entry, the git directory it names, that directory's
-    HEAD, commondir and config.worktree, the common directory's objects, refs
-    and config, and the owners git checks. Returns None when git's answer could
-    depend on anything else: no .git entry here (git searches upward), an owner
-    other than this user (git consults safe.directory), or Windows, where
-    os.stat shows no owner.
+    HEAD, commondir and config.worktree, the common directory's config, whether
+    its objects and refs pass access(X_OK) as git requires, and the owners git
+    checks. Returns None when git's answer could depend on anything else: no
+    .git entry here (git searches upward), an owner other than this user (git
+    consults safe.directory), or Windows, where os.stat shows no owner.
     """
     if sys.platform == 'win32':
         return None
@@ -110,7 +110,7 @@ def _get_common_directory_inputs(repo):
                   Path(os.path.realpath(gitdir / os.fsdecode(commondir.strip()))))
         return (common, content, gitdir, commondir, _read_optional_bytes(gitdir / 'HEAD'),
                 _read_optional_bytes(gitdir / 'config.worktree'),
-                (common / 'objects').is_dir(), (common / 'refs').is_dir(),
+                os.access(common / 'objects', os.X_OK), os.access(common / 'refs', os.X_OK),
                 _read_optional_bytes(common / 'config'))
     except OSError:
         return None
