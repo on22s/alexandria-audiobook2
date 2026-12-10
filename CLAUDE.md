@@ -14,6 +14,9 @@ renumber them.
 ### Rule 1 — Think Before Coding
 State assumptions explicitly. If uncertain, ask rather than guess.
 Push back when a simpler approach exists. Stop when confused.
+In an unattended delegated run nobody can answer: state the assumption in
+your report and continue, unless the answer would change what gets built;
+then stop and report the question.
 
 ### Rule 2 — Simplicity First
 Minimum code that solves the problem. Nothing speculative.
@@ -29,7 +32,8 @@ Don't follow steps. Define success and iterate independently.
 
 ### Rule 6 — Read Before You Write
 Before adding code, read exports, immediate callers, shared utilities.
-If unsure why code is structured a certain way, ask.
+If unsure why code is structured a certain way, ask (in an unattended
+delegated run, follow Rule 1).
 
 ### Rule 7 — Know Where You Are
 Don't continue from a state you can't describe back: stop and restate it.
@@ -359,7 +363,8 @@ start anything.
 On one day, more queued jobs were refused for `uncommitted changes` than were
 run.
 
-- **Develop in `git worktree add <scratch>/dev -b <branch> origin/main`.** Run
+- **Develop in `git coworktree add <scratch>/dev -b <branch> origin/main`**
+  (same arguments as `git worktree add`; it shares blocks on Btrfs). Run
   tests there, commit there, push and PR from there.
 - **Keep the live checkout on `main` and clean**, and `git pull --ff-only`
   between stages. It exists to run the queue, not to hold work in progress.
@@ -518,8 +523,8 @@ the deliberate `recover=False` refusal stays a 409.
 (`tools/voice_lab/voice_analysis.py --phase dedup`, not in UI) → LoRA training
 (`tools/voice_lab/batch_train_lora.py`, UI only does one dataset) → profiling
 (`tools/voice_lab/voice_profiler.py`, not in UI) → naming
-(`tools/voice_lab/name_voices.py`, pure stdlib). See memory
-`voice_lora_pipeline` for the full script-by-script map.
+(`tools/voice_lab/name_voices.py`, pure stdlib). See `tools/voice_lab/` for
+the full set of stage scripts.
 
 The Voice Lab's `rocm_python` defaults to the running interpreter since
 2026-09-11; `app/env` carries the whole stage stack except `llama_cpp`, which
@@ -615,7 +620,8 @@ python -c "import json;d=json.load(open('<artifact>'));print(d['completed'],'/',
 ls -l --time-style=+%H:%M:%S <work>/*/adapter/adapter_model.safetensors
 ```
 
-Measured 2026-08-16 on the RX 9070 XT, one job at a time under the GPU lock:
+First estimate, measured 2026-08-16 on the RX 9070 XT, one job at a time under
+the GPU lock:
 
 | work | rate | note |
 |---|---|---|

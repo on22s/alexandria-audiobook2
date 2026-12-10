@@ -31,25 +31,16 @@ The preparer's `_wav_overflow_info()` in `alexandria_preparer_rocm_compatible.py
 
 ## Chunks-per-hour rate
 
-From the in-flight run on Spice and Wolf 10 (6.80 hr audiobook → 5,618 annotation chunks):
+From a May 2026 run (a 6.80 hr audiobook → 5,618 annotation chunks):
 
 - **~826 annotation chunks per hour of audio**
 - **~12–13 s per chunk**, measured in May 2026 on an RX 7900 XTX (this machine now has an RX 9070 XT; measure the current run) with Qwen 2.5 14B Q6_K (CPU-LLM bound, GPU mostly idle)
 
 Per-book wall = `chunks × seconds_per_chunk`. Cross-book this is roughly linear with audio duration.
 
-## Current subset (May 2026 run)
+## Current subset
 
-Encoded for quick reference — confirm against `run_subset.sh` if it's been edited:
-
-| # | Book | True audio | ~Chunks | ~Wall @12.5 s/ch |
-|---|---|---:|---:|---:|
-| 1 | J Michael Tatum — Spice and Wolf Vol. 10 | 6.80 hr | 5,618 | ~19.5 hr |
-| 2 | Cliff Kurt — Mushoku Tensei Vol. 01 | 7.29 hr | ~6,020 | ~20.9 hr |
-| 3 | Cherami Leigh — Cyberpunk 2077 | 14.06 hr | ~11,610 | ~40.3 hr |
-| 4 | Michael Kramer — The Hero of Ages | 27.42 hr | ~22,650 | ~78.6 hr |
-
-Total ~159 hr ≈ **6.5 days from book-1 start**. Hero of Ages alone is ~half the wall clock.
+Read the book list from `run_subset.sh`. Per-book wall ≈ true audio hours × ~826 chunks per hour × the measured seconds per chunk.
 
 ## Report format
 
