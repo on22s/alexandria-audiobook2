@@ -130,6 +130,14 @@ class SettledDisplayTests(unittest.TestCase):
         for report in _gates(source, inside):
             self.assertFalse(report["passed"])
 
+    def test_a_speech_tagged_after_it_is_settled_as_before(self):
+        # The existing order: the speech opens a sentence and its tag follows.
+        source = HEAD + " ‘Run!’ Mara shouted."
+        self.assertTrue(analyze_outer_quote_regions(source)["exact_displayed_object"])
+        rows = _rows(("SPOKEN", "Yes"), ("NARRATOR", REPORT), ("SPOKEN", "Run!"), ("NARRATOR", "Mara shouted."))
+        for report in _gates(source, rows):
+            self.assertTrue(report["passed"], report["findings"])
+
     def test_the_later_speech_must_be_spoken(self):
         source = SETTLED["2571b completed"]
         narrated = _rows(("SPOKEN", "Yes"),
@@ -215,6 +223,15 @@ class UnsettledCloserTests(unittest.TestCase):
                 self.assertIs(expected, bool(analysis.get("unresolved_single_boundary")),
                               analysis.get("adopted_single_quote_spans"))
 
+    def test_only_a_span_the_analysis_opens_is_checked(self):
+        # A narration quotation in a double-quoted book is not adopted (#2568),
+        # so its own pairing certifies nothing and main's regions stay.
+        source = "He read ‘the dogs’ “bones” are the boys’ twice. “Let me in,” Mara said."
+        analysis = analyze_outer_quote_regions(source)
+        self.assertEqual([], analysis["adopted_single_quote_spans"])
+        self.assertNotIn("unresolved_single_boundary", analysis)
+        self.assertEqual("bones", analysis["regions"][1]["text"])
+
     def test_the_predicate_reads_the_closer_and_the_span_content(self):
         text = "‘Yes’ she said «Q» to the jurors’ faces."
         span = (0, 1, 32, 32)
@@ -230,6 +247,18 @@ class UnsettledCloserTests(unittest.TestCase):
         # Nothing precedes the first mark and nothing follows the last one.
         self.assertFalse(pass_quality._is_possessive_shaped_mark("’ is",  0))
         self.assertFalse(pass_quality._is_possessive_shaped_mark("dogs’", 4))
+
+
+class KnownLimitTests(unittest.TestCase):
+    def test_a_closer_before_punctuation_is_not_in_doubt(self):
+        # The walker reads `jurors’,` as a closer, not a possessive, so only
+        # `Yes’` is in doubt and the scan keeps its nested reading. The marks'
+        # split is still certified here; filed as a leftover of #2852.
+        source = "‘Yes’ she said, holding «Q» up to the jurors’, and left. Mara yelled ‘Run!’ and left."
+        analysis = analyze_outer_quote_regions(source)
+        self.assertEqual([(0, 1, 44, 44)], analysis["adopted_single_quote_spans"])
+        self.assertNotIn("unresolved_single_boundary", analysis)
+        self.assertEqual("Yes’ she said, holding Q up to the jurors", analysis["regions"][0]["text"])
 
 
 class RecoveryRouteTests(unittest.TestCase):
