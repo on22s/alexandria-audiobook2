@@ -1,11 +1,12 @@
 ---
 name: aa2-ci-triage
-description: Triage failing GitHub Actions CI on an alexandria-audiobook2 PR - list the exact failing unit tests per shard, label each against main, and separate PR-caused failures from flakes and local-environment noise before fixing anything. Use when a PR's checks are red, when the user pastes failing checks ("tests / unit (2/3) failing"), asks why CI failed or whether a failure is real, or before re-running CI or pushing a fix.
+description: Triage failing GitHub Actions CI on an alexandria-audiobook2 PR - list the exact failing unit tests per shard, label each against main, and separate PR-caused failures from flakes and local-environment noise before fixing anything. Use when a PR's checks are red, when the user pastes failing checks ("tests / unit (2/6) failing"), asks why CI failed or whether a failure is real, or before re-running CI or pushing a fix.
 ---
 
 # aa2 CI triage
 
-CI here is three `unit (N/3)` shards plus a `test` job that only reports
+CI here is at least six `unit (N/M)` shards (the matrix in
+`.github/workflows/tests.yml` has the current count) plus a `test` job that only reports
 whether the shards passed, all in one run. A run-level log therefore shows the
 `test` job's "The unit shards finished as 'failure'" line, not the failing
 test. The unit tests and the release verifier both run inside each shard's
@@ -81,5 +82,5 @@ real GPU present and pass in CI); they fail identically on main.
 - A fix is verified when the failing test fails before it and passes after it,
   and the full suite shows nothing new against main (Rule 21), not when the
   focused tests pass. Focused runs miss what other modules cover.
-- Report the rate or ETA from this run's own job timings: shards take roughly
-  10-14 minutes.
+- Report the rate or ETA from this run's own job timings. For scale, shards
+  took 9 to 19 minutes each on `main` in December 2026.
