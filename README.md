@@ -1242,7 +1242,7 @@ Request bodies are Pydantic models in `app/routers/*.py` — `GenerateScriptRequ
 <!-- api-reference-start -->
 ### Routes
 
-356 API operations across 19 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
+359 API operations across 19 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
 
 #### System, config and status (`app/routers/system.py`)
 
@@ -1386,6 +1386,9 @@ Request bodies are Pydantic models in `app/routers/*.py` — `GenerateScriptRequ
 | `DELETE` | `/api/voices/{speaker}/version_timeline` | Clear a voice timeline using the required timeline revision from the State snapshot. |
 | `POST` | `/api/voices/{speaker}/delivery_lines` | Assign a clone voice's delivery clip to lines, or clear lines (clip null). |
 | `POST` | `/api/voices/{speaker}/delivery_clips/{clip}` | Register an existing clip file for a clone voice (or one of its versions). |
+| `POST` | `/api/voices/{speaker}/delivery_clips/{clip}/preview` | Render a delivery clip from the voice's own design, through the Designer's preview worker. |
+| `POST` | `/api/voices/{speaker}/delivery_clips/{clip}/freeze` | Keep a delivery preview as this voice's clip. CPU only. |
+| `DELETE` | `/api/voices/{speaker}/delivery_clips/{clip}` | Unbind a clip from a voice or version. Never deletes a file. |
 | `DELETE` | `/api/voices/{speaker}/style_timeline/{from_index}` | Remove a style change by live index or by its exact saved badge identity. |
 | `POST` | `/api/voices/{speaker}/approval` | Set persona and voice approval independently for a character. |
 | `POST` | `/api/voices/{speaker}/persona-voice-audit` | Allow a user to correct the provenance note for an assignment. |
