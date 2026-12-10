@@ -276,6 +276,24 @@ class ReviewLineTests(unittest.TestCase):
         # (the end-to-end test covers that), so check paths only here.
         self.assertNotIn(DIR_MARK, '\n'.join(lines))
 
+    def test_checkpoint_save_failures_name_the_file_and_error_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            output = str(root / 'book.json')
+            name = Path(review._checkpoint_path(output)).name
+            denied = PermissionError(errno.EACCES, 'fixture denied', review._checkpoint_path(output))
+            exdev = OSError(errno.EXDEV, 'fixture cross-device', review._checkpoint_path(output))
+            out = io.StringIO()
+            with patch.object(review, 'atomic_json_write', side_effect=denied), redirect_stdout(out):
+                review.save_checkpoint(output, 1, 2, 10, 5, [{'text': 'x'}], {}, None, [1], [], 'source-hash')
+            with patch.object(review, 'atomic_json_write', side_effect=exdev), \
+                    patch.object(review, 'record_failure'), self.assertRaises(OSError) as caught:
+                review.save_checkpoint(output, 1, 2, 10, 5, [{'text': 'x'}], {}, None, [1], [], 'source-hash')
+        self.assertIn('WARNING: Failed to save checkpoint: PermissionError (fixture denied).', out.getvalue())
+        self.assertIn(f'could not be written atomically at {name} (errno', str(caught.exception))
+        for text in (out.getvalue(), str(caught.exception)):
+            assert_private_free(self, text, root)
+
     def test_checkpoint_clear_failure_names_the_file_and_error_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_root(tmp)
@@ -355,6 +373,53 @@ class ReviewLineTests(unittest.TestCase):
                     assert_private_free(self, text, root)
 
 
+class NicknameLineTests(unittest.TestCase):
+    """find_nicknames runs inside batch review and writes to its task log."""
+
+    def run_main(self, root, script, aliases, append=True):
+        import find_nicknames
+        out = io.StringIO()
+        argv = ['find_nicknames.py', '--input', str(script), '--aliases-file', str(aliases)] + ['--append'] * append
+        llm = {'model_name': '/srv/tester/models/Private-Model-Q4.gguf', 'base_url': 'http://127.0.0.1:9/v1'}
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(find_nicknames.sys, 'argv', argv))
+            stack.enter_context(patch.object(find_nicknames, 'get_runtime_data_dir', return_value=str(root)))
+            stack.enter_context(patch.object(find_nicknames, 'load_app_config', return_value=CONFIG))
+            stack.enter_context(patch.object(find_nicknames, 'get_active_llm_config', return_value=llm))
+            stack.enter_context(patch.object(find_nicknames, 'ensure_ideal_settings',
+                                             return_value=(None, {'loaded': True, 'context_length': 8192}, 'fixture')))
+            stack.enter_context(patch.object(find_nicknames, 'make_run_client', return_value=object()))
+            stack.enter_context(patch.object(find_nicknames, 'ensure_cached_or_benchmarked_concurrency',
+                                             return_value=1))
+            stack.enter_context(patch.object(find_nicknames, 'find_nicknames', return_value=({}, {})))
+            stack.enter_context(redirect_stdout(out))
+            try:
+                find_nicknames.main()
+            except SystemExit as exit_:
+                out.write(f'[exit {exit_.code}]')
+        return out.getvalue()
+
+    def test_nickname_lines_name_files_and_model_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            script = root / 'book.json'
+            script.write_text(json.dumps([{'speaker': 'QUILL', 'text': 'Hello.'}]), encoding='utf-8')
+            missing = self.run_main(root, root / 'gone.json', root / 'aliases.json')
+            unreadable = self.run_main(root, script, root)
+            unreadable_new = self.run_main(root, script, root, append=False)
+            saved = self.run_main(root, script, root / 'aliases.json')
+        self.assertIn('Error: script not found: gone.json', missing)
+        self.assertIn('Error: invalid alias registry: IsADirectoryError (Is a directory)', unreadable)
+        # Without --append the registry loader reports its own ValueError.
+        self.assertIn('Error: invalid alias registry: Alias registry must contain a valid JSON object',
+                      unreadable_new)
+        self.assertIn('Using model: Private-Model-Q4.gguf', saved)
+        self.assertIn('Alias file saved to: aliases.json (0 total entries)', saved)
+        for log in (missing, unreadable, unreadable_new, saved):
+            assert_private_free(self, log, root)
+            self.assertNotIn('/srv/tester', log)
+
+
 class BookTextLineTests(unittest.TestCase):
     FINDING = {'code': 'speaker_not_in_source', 'entry_number': 2, 'value': 'ISAAC',
                'source_line': SENTENCE, 'expected': 'an attested name',
@@ -399,21 +464,22 @@ class BookTextLineTests(unittest.TestCase):
                          generate_script._build_retry_feedback_message(quality, for_log=True))
 
     def test_unparseable_answers_are_logged_by_length_and_fingerprint(self):
-        answers = [f'Here is the text: {SENTENCE}', f'[{{"n": 1, "text": "{SENTENCE}"']
-        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
-            create=lambda **_kw: SimpleNamespace(choices=[SimpleNamespace(
-                message=SimpleNamespace(content=answers.pop(0) if answers else 'nothing'),
-                finish_reason='stop')], usage=None))))
-        out = io.StringIO()
-        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(out), \
-                patch.object(generate_script, 'get_response_log_path',
-                             side_effect=lambda name: str(Path(tmp, name))):
-            generate_script.call_llm_for_entries(
-                client, 'fixture', 'system', 'user', generate_script.LLMGenParams(),
-                'fixture.log', 'FIXTURE', max_retries=1)
-        log = out.getvalue()
-        self.assertRegex(log, r'(Response|JSON): \d+ chars, sha256:[0-9a-f]{12}')
-        self.assertNotIn('Zephyrine', log)
+        cases = {'Response': f'Here is the text: {SENTENCE}',
+                 'JSON': f'[{{"n": 1, "text": "{SENTENCE}"'}
+        for label, answer in cases.items():
+            client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+                create=lambda answer=answer, **_kw: SimpleNamespace(choices=[SimpleNamespace(
+                    message=SimpleNamespace(content=answer), finish_reason='stop')], usage=None))))
+            out = io.StringIO()
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp, redirect_stdout(out), \
+                    patch.object(generate_script, 'get_response_log_path',
+                                 side_effect=lambda name, tmp=tmp: str(Path(tmp, name))):
+                generate_script.call_llm_for_entries(
+                    client, 'fixture', 'system', 'user', generate_script.LLMGenParams(),
+                    'fixture.log', 'FIXTURE', max_retries=0)
+            log = out.getvalue()
+            self.assertIn(f'{label}: {len(answer)} chars, {get_text_fingerprint(answer)}', log)
+            self.assertNotIn('Zephyrine', log)
 
 
 class HelperTests(unittest.TestCase):
