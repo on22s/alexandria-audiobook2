@@ -487,5 +487,26 @@ except TimeoutError:
         self.assertEqual(2, attempt.returncode, attempt.stderr)
 
 
+class ShortBookLockShimTests(unittest.TestCase):
+    def test_shim_shortens_only_the_book_journal_lock(self):
+        waits = []
+        fake_utils = type(sys)('utils')
+        fake_utils.file_lock = lambda target_path, timeout=10, *args, **kwargs: waits.append(
+            (os.path.basename(target_path), timeout))
+        with patch.dict(sys.modules, {'utils': fake_utils}):
+            exec(SHORT_BOOK_LOCK, {})
+        directory = Path(tempfile.gettempdir())
+        fake_utils.file_lock(directory / JOURNAL)
+        fake_utils.file_lock(str(directory / JOURNAL), timeout=0.5)
+        fake_utils.file_lock(directory / JOURNAL, 30)
+        for other in ('chunks.json', 'state.json', 'copy' + JOURNAL):
+            fake_utils.file_lock(directory / other)
+            fake_utils.file_lock(directory / other, timeout=30)
+        self.assertEqual([(JOURNAL, 1), (JOURNAL, 0.5), (JOURNAL, 1),
+                          ('chunks.json', 10), ('chunks.json', 30),
+                          ('state.json', 10), ('state.json', 30),
+                          ('copy' + JOURNAL, 10), ('copy' + JOURNAL, 30)], waits)
+
+
 if __name__ == '__main__':
     unittest.main()
