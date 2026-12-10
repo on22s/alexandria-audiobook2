@@ -13108,6 +13108,7 @@
   , "test_pronunciation_panel": [
     "tests.test_pronunciation_panel.PronunciationPanelTests.test_atomic_failure_preserves_file_and_preview_uses_production_matching"
     , "tests.test_pronunciation_panel.PronunciationPanelTests.test_audition_produces_playable_audio_without_rewriting_script_or_lexicon"
+    , "tests.test_pronunciation_panel.PronunciationPanelTests.test_audition_refuses_an_unusable_delivery_clip_before_the_engine"
     , "tests.test_pronunciation_panel.PronunciationPanelTests.test_audition_resolves_a_dynamic_narrator_ensemble_member_like_generation"
     , "tests.test_pronunciation_panel.PronunciationPanelTests.test_audition_uses_real_dispatch_with_draft_at_production_substitution_stage"
     , "tests.test_pronunciation_panel.PronunciationPanelTests.test_date_order_choice_is_saved_in_book_state_and_refused_when_stale_or_busy"

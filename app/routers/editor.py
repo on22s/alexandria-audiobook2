@@ -1029,13 +1029,17 @@ def ensure_audio_generation_requests(indices, expected_book_token=None, expected
         return selected, get_chunk_generation_requests(chunks, selected)
 
 
-def _refuse_unusable_delivery_clips(chunks, selected):
-    """Refuse, by line, assigned delivery clips generation could not use (Rule 8)."""
-    try:
-        voices = project_manager.get_voice_config_for_update()
-    except (ValueError, OSError):
-        # Unreadable voices fail every line at generation, as before.
-        return
+def _refuse_unusable_delivery_clips(chunks, selected, voices=None):
+    """Refuse, by line, assigned delivery clips generation could not use (Rule 8).
+
+    A caller that already loaded the voice config passes it as ``voices``.
+    """
+    if voices is None:
+        try:
+            voices = project_manager.get_voice_config_for_update()
+        except (ValueError, OSError):
+            # Unreadable voices fail every line at generation, as before.
+            return
     problems = get_delivery_clip_problems(voices, chunks, selected)
     if problems:
         lines = get_delivery_clip_refused_lines(problems)

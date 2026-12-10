@@ -287,6 +287,63 @@ class PronunciationPanelTests(unittest.TestCase):
         self.assertFalse(core.process_state['audio']['running'])
 
     @use_private_cpu_fixture_lock()
+    def test_audition_refuses_an_unusable_delivery_clip_before_the_engine(self):
+        # #2703 item 5: one refusal and one key with generation (Rule 15).
+        import delivery_clips
+        neutral, whisper = 'designed_voices/hero.wav', 'designed_voices/hero__whisper.wav'
+        (self.root/'designed_voices').mkdir()
+        (self.root/neutral).write_bytes(b'synthetic neutral')
+        (self.root/whisper).write_bytes(b'synthetic whisper')
+        active = patch.dict('os.environ', {'ALEXANDRIA_DATA_DIR': self.tmp.name}); active.start(); self.addCleanup(active.stop)
+        rows = self.pm.load_chunks()
+        self.pm.save_chunks([rows[0], {'id': 1, 'uid': 'b', 'speaker': 'Hero', 'text': 'Rom again.'}])
+        (self.root/'voice_config.json').write_text(json.dumps({'Hero': {
+            'type': 'clone', 'ref_audio': neutral, 'ref_text': 'A plain synthetic sample.',
+            'delivery_clips': {'whisper': {
+                'ref_audio': whisper, 'ref_text': 'A soft synthetic sample.',
+                'sha256': delivery_clips.get_voice_asset_sha256(whisper),
+                'for_ref_audio': neutral, 'for_ref_sha256': delivery_clips.get_voice_asset_sha256(neutral)}},
+            'delivery_lines': [{'from_index': 0, 'from_uid': 'a', 'clip': 'whisper'}]}}))
+        token = editor.get_snapshot_digest(editor.get_editor_book_identity(self.tmp.name))
+        app = FastAPI(); app.include_router(panel.router)
+        app.add_exception_handler(core.AppError, core.handle_app_error)
+        client = TestClient(app)
+        seen = []
+
+        class Engine:
+            def generate_voice(inner, text, instruct, speaker, voices, output):
+                seen.append(voices['Hero']['ref_audio'])
+                sf.write(output, np.ones(800) * 0.1, 8000)
+                return True
+
+        def audition(index, uid):
+            return client.post('/api/pronunciation/audition', json={
+                **self.request, 'expected_book_token': token, 'index': index, 'expected_uid': uid})
+
+        # The refusal checks the voice config this audition loaded; it never reads another copy.
+        with patch.object(self.pm, 'get_engine', return_value=Engine()), \
+                patch.object(self.pm, 'get_voice_config_for_update', side_effect=AssertionError('second read')):
+            for label, index, uid, ref in (('usable clip', 0, 'a', whisper), ('unassigned line', 1, 'b', neutral)):
+                with self.subTest(label):
+                    response = audition(index, uid)
+                    self.assertEqual(200, response.status_code, response.text if response.status_code != 200 else '')
+                    self.assertEqual(ref, seen.pop())
+            (self.root/whisper).write_bytes(b'synthetic other')  # rewritten after it was registered
+            response = audition(0, 'a')
+            self.assertEqual(409, response.status_code, response.text)
+            lines = 'chunk 0 (Hero whisper: the clip file changed after it was registered)'
+            self.assertEqual({'detail': f'Delivery clips cannot be used on {lines}. Fix the clip or clear '
+                                        'these assignments, then generate again.',
+                              'message_key': 'error.generation.delivery_clips_unusable',
+                              'message_values': {'lines': lines}}, response.json())
+            self.assertEqual([], seen)
+            self.assertEqual('failed', core.process_state['audio']['status'])
+            self.assertFalse(core.process_state['audio']['running'])
+            response = audition(1, 'b')
+            self.assertEqual(200, response.status_code, response.text if response.status_code != 200 else '')
+            self.assertEqual([neutral], seen)
+
+    @use_private_cpu_fixture_lock()
     def test_invalid_voice_config_releases_claim_before_engine_or_output(self):
         for data in ('{broken', '[]', 'null'):
             with self.subTest(data=data), patch.object(self.pm, 'get_engine') as engine:
