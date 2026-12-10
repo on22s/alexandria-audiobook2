@@ -1122,6 +1122,11 @@ class DesignerLifecycleTests(unittest.TestCase):
             response = book.client.post("/api/voices/BOB/delivery_clips/shout", json={
                 "book_token": book.token, "ref_audio": "designed_voices/" + shout.name, "ref_text": SAMPLE})
             self.assertEqual(200, response.status_code, response.text)
+            # An Edit that keeps the neutral's bytes keeps every file, the superseded one too:
+            # books of this voice bound to it still work (mutant S12).
+            response = self.designer_edit(book, description="A calm synthetic narrator, retitled.")
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertTrue(all(path.is_file() for path in (superseded, whisper, shout)))
             response = self.designer_edit(book, waveform=("A different synthetic take.", 5))
             self.assertEqual(200, response.status_code, response.text)
             self.assertNotIn("delivery_clips", book.rows()[0])
@@ -1253,7 +1258,8 @@ class DeleteTests(unittest.TestCase):
             saved["delivery_lines"] = [assignment(0, "whisper")] + saved["delivery_lines"]
             book.config.write_text(json.dumps({"ALICE": saved}))
             response = book.delete("shout", clear_lines="true")
-            self.assertEqual((2, []), (response.json()["cleared_lines"], response.json()["fallback_lines"]))
+            self.assertEqual((2, [], []), (response.json()["cleared_lines"], response.json()["fallback_lines"],
+                                           response.json()["refusing_lines"]))
 
     def test_a_state_s_last_clip_delete_reports_only_lines_the_base_really_serves(self):
         # Score-2 L-B: state "older" (from line 2) owns only whisper, and line 3 asks
