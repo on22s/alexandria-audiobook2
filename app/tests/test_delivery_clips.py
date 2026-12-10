@@ -242,6 +242,21 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual({}, get_orphaned_delivery_lines(voices, rows(4)))
         self.assertEqual({"ALICE": 1}, get_orphaned_delivery_lines(voices, rows(2)))  # past the end
 
+    def test_a_uid_point_without_a_uid_index_keeps_its_recorded_index(self):
+        # #2703 item 3: only a non-empty whole-book index can orphan a uid
+        # point. With no index to look the uid up in, it keeps from_index.
+        point = line(2, uid="u9")
+        voices = {"ALICE": alice(delivery_lines=[point])}
+        book = rows(4)
+        for label, uid_index, resolved in (
+                ("no rows and no bound index", None, resolve_timeline_anchors(voices)),
+                ("empty index", {}, resolve_timeline_anchors(voices, uid_index={}))):
+            with self.subTest(label):
+                self.assertEqual(2, delivery_clips.get_delivery_line_index(point, uid_index))
+                self.assertEqual([NEUTRAL, NEUTRAL, WHISPER, NEUTRAL],
+                                 [ref_at(resolved, book, i)["ref_audio"] for i in range(4)])
+                self.assertEqual(resolved, resolve_delivery_clips(voices, uid_index))
+
     def test_unmatched_delivery_suggests_nothing_and_stays_neutral(self):
         # Plan test 8 (negative): a suggestion never assigns.
         book = rows(3)

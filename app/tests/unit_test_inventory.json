@@ -5005,6 +5005,7 @@
     , "tests.test_delivery_clips.PreflightTests.test_clip_deleted_after_preflight_fails_the_row_as_missing_asset"
     , "tests.test_delivery_clips.PreflightTests.test_malformed_stored_lines_refuse_that_voice_s_lines"
     , "tests.test_delivery_clips.PreflightTests.test_missing_clip_and_rewritten_reference_refuse_the_named_line"
+    , "tests.test_delivery_clips.ResolverTests.test_a_uid_point_without_a_uid_index_keeps_its_recorded_index"
     , "tests.test_delivery_clips.ResolverTests.test_assigned_line_uses_clip_and_neighbours_stay_neutral"
     , "tests.test_delivery_clips.ResolverTests.test_assignment_on_a_narrator_row_is_refused"
     , "tests.test_delivery_clips.ResolverTests.test_assignment_on_an_ensemble_member_line_is_refused"
