@@ -2808,6 +2808,15 @@ def _get_unverified_entry_numbers(source_text, entries, ranges):
     exempted a row outside it whose words a tail also held, such as `No,`
     beside a tail that says "nothing". An entry with no words is exempt, as
     before.
+
+    A word is a run of word characters, joined across an apostrophe of any
+    form in `_APOSTROPHE_VARIANTS` or a hyphen. Its key is `normalize_text`
+    after every apostrophe form becomes `'`: lowercased (not casefolded, so
+    `STRASSE` is not `Straße`), with the apostrophes and hyphens dropped
+    (`don‘t`, `donʼt` and `dont` are one word). Inside a row, the gap between
+    two words must match the source's: glued by punctuation alone
+    (`она.Пойдём`), or holding whitespace, since `normalize_text` joins the
+    first kind into one word.
     """
     def words(text):
         found, previous = [], None
@@ -2843,8 +2852,8 @@ def _get_unverified_entry_numbers(source_text, entries, ranges):
     return numbers
 
 
-# A word with every apostrophe form inside it, as `script_preflight` spells
-# the set (Rule 15). `_get_unverified_entry_numbers` drops the apostrophes.
+# A word, joined across a hyphen or any apostrophe form `script_preflight`
+# lists (Rule 15). `_get_unverified_entry_numbers` keys it by `normalize_text`.
 _ROW_PLACEMENT_WORDS = re.compile(rf"\w+(?:[{re.escape(_APOSTROPHE_VARIANTS)}-]\w+)*")
 
 
