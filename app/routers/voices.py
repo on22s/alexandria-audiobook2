@@ -1799,8 +1799,11 @@ def _freeze_delivery_clip(speaker, clip, request):
 
 @router.post("/api/voices/{speaker}/delivery_clips/{clip}/freeze")
 async def freeze_delivery_clip(speaker: str, clip: DeliveryClipName, request: DeliveryClipFreezeRequest):
-    """Keep a delivery preview: publish its file, catalogue it on the Designer
-    row, and bind it to this voice. CPU only."""
+    """Keep a delivery preview as this voice's clip. CPU only.
+
+    Publishes the preview's file, catalogues it on the Designer row, and
+    binds it to the voice or version.
+    """
     return await asyncio.to_thread(_freeze_delivery_clip, speaker, clip, request)
 
 

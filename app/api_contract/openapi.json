@@ -19074,7 +19074,7 @@
     },
     "/api/voices/{speaker}/delivery_clips/{clip}/freeze": {
       "post": {
-        "description": "Keep a delivery preview: publish its file, catalogue it on the Designer\nrow, and bind it to this voice. CPU only.",
+        "description": "Keep a delivery preview as this voice's clip. CPU only.\n\nPublishes the preview's file, catalogues it on the Designer row, and\nbinds it to the voice or version.",
         "operationId": "freeze_delivery_clip_api_voices__speaker__delivery_clips__clip__freeze_post",
         "parameters": [
           {
