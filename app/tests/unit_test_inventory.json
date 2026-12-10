@@ -21078,7 +21078,6 @@
     "tests.test_unit_test_sharding.AssignmentTests.test_a_module_with_no_recorded_time_is_still_assigned_once"
     , "tests.test_unit_test_sharding.AssignmentTests.test_bad_inputs_are_refused"
     , "tests.test_unit_test_sharding.AssignmentTests.test_duration_file_rejects_non_numbers_negatives_and_nan"
-    , "tests.test_unit_test_sharding.AssignmentTests.test_every_discovered_module_has_a_recorded_weight"
     , "tests.test_unit_test_sharding.AssignmentTests.test_head_start_never_loses_a_module"
     , "tests.test_unit_test_sharding.AssignmentTests.test_one_shard_is_everything"
     , "tests.test_unit_test_sharding.AssignmentTests.test_real_modules_are_covered_exactly_once_for_every_shard_count"

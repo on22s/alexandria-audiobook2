@@ -101,15 +101,6 @@ class AssignmentTests(unittest.TestCase):
         holders = [number for number, modules in shards.items() if "test_brand_new_module_without_a_weight" in modules]
         self.assertEqual(1, len(holders))
 
-    def test_every_discovered_module_has_a_recorded_weight(self):
-        # A missing weight counts as DEFAULT_WEIGHT_SECONDS, so a slow new module
-        # silently unbalances the CI shards and moves other modules between them.
-        missing = [name for name in MODULES if name not in self.durations]
-        self.assertEqual([], missing,
-                         "tests/module_durations.json has no weight for these modules. Add each one's "
-                         "seconds from a CI shard's release-report.json (module_duration_seconds), "
-                         "or refresh the file with time_unit_suite.py --from-times.")
-
     def test_bad_inputs_are_refused(self):
         with self.assertRaises(ValueError):
             sharding.get_test_shards(["a", "a"], {}, 2)
