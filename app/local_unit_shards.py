@@ -116,7 +116,9 @@ def _get_common_directory_inputs(repo):
         return None
 
 
-def get_common_directory(repo):
+def cache_common_directory(repo):
+    # Returns git's common directory for repo and records it in
+    # _COMMON_DIRECTORIES (Rule 16: the name says it writes the memo).
     # Git's answer is reused only for the same physical checkout, the same git
     # environment and byte-identical repository inputs, and only after git
     # itself gave the answer those inputs imply.
@@ -141,7 +143,7 @@ def run_git(repo, *arguments, environment=None, _locked=False, include_stderr=Fa
     command = arguments[command_index] if command_index < len(arguments) else None
     lock = contextlib.nullcontext()
     if command == 'worktree' and not _locked:
-        lock = file_lock(get_common_directory(repo) / 'alexandria-local-unit-git', timeout=120)
+        lock = file_lock(cache_common_directory(repo) / 'alexandria-local-unit-git', timeout=120)
     with lock:
         result = run_owned_capture(
             ['git', '-c', 'core.hooksPath=' + os.devnull, '-c', 'core.fsmonitor=false',
@@ -350,7 +352,7 @@ def validate_artifact_directory(repo, artifacts, *, _locked=False):
     artifacts, root = Path(artifacts), get_artifact_root()
     validate_path_without_links(root)
     validate_path_without_links(artifacts)
-    common = get_common_directory(repo)
+    common = cache_common_directory(repo)
     if (not artifacts.is_relative_to(root) or artifacts == root
             or artifacts.is_relative_to(common) or common.is_relative_to(artifacts)
             or any(os.path.lexists(parent / '.git') for parent in (artifacts, *artifacts.parents)
@@ -360,7 +362,7 @@ def validate_artifact_directory(repo, artifacts, *, _locked=False):
 
 
 def get_worktree_admin(repo, path, snapshot_commit, *, _locked=False):
-    common = get_common_directory(repo)
+    common = cache_common_directory(repo)
     validate_path_without_links(path)
     registration = get_registered_worktrees(repo, _locked=_locked).get(path)
     if (registration is None or 'detached' not in registration
@@ -386,7 +388,7 @@ def get_worktree_admin(repo, path, snapshot_commit, *, _locked=False):
 
 
 def validate_worktree_ownership(repo, path, ownership, *, _locked=False):
-    common = get_common_directory(repo)
+    common = cache_common_directory(repo)
     validate_path_without_links(path)
     if not isinstance(ownership, dict) or ownership.get('path') != str(path):
         raise ValueError(f'Worktree ownership mismatch: no recorded identity for {path}')
@@ -414,7 +416,7 @@ def validate_worktree_ownership(repo, path, ownership, *, _locked=False):
 
 def add_snapshot_worktree(repo, snapshot, path, *, ownership=None, manifest=None):
     path = Path(path)
-    with file_lock(get_common_directory(repo) / 'alexandria-local-unit-git', timeout=120):
+    with file_lock(cache_common_directory(repo) / 'alexandria-local-unit-git', timeout=120):
         validate_path_without_links(path)
         if os.path.lexists(path) or path in get_registered_worktrees(repo, _locked=True):
             raise ValueError(f'Refusing occupied shard worktree path: {path}')
@@ -462,7 +464,7 @@ def add_snapshot_worktree(repo, snapshot, path, *, ownership=None, manifest=None
 
 def remove_snapshot_worktree(repo, path, owned_root, *, ownership=None, _locked=False):
     if not _locked:
-        with file_lock(get_common_directory(repo) / 'alexandria-local-unit-git', timeout=120):
+        with file_lock(cache_common_directory(repo) / 'alexandria-local-unit-git', timeout=120):
             return remove_snapshot_worktree(repo, path, owned_root, ownership=ownership, _locked=True)
     path, owned_root = Path(path), Path(owned_root).resolve()
     validate_path_without_links(path)
@@ -534,7 +536,7 @@ def is_owner_alive(pid, start_time):
 
 
 def register_run(repo, artifacts, expected_ids, count, *, snapshot_commit=None):
-    common = get_common_directory(repo)
+    common = cache_common_directory(repo)
     with file_lock(common / 'alexandria-local-unit-git', timeout=120):
         validate_artifact_directory(repo, artifacts, _locked=True)
         start_time = get_process_start_time(os.getpid())
@@ -562,7 +564,7 @@ def register_run(repo, artifacts, expected_ids, count, *, snapshot_commit=None):
 
 
 def cleanup_stale_runs(repo):
-    common = get_common_directory(repo)
+    common = cache_common_directory(repo)
     recovered = []
     with file_lock(common / 'alexandria-local-unit-git', timeout=120):
         registry = common / 'alexandria-local-unit-runs'
@@ -934,7 +936,7 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
         result['fallback_reason'] = fallback
     atomic_json_write(result, str(artifacts / 'aggregate.json'), allow_nonatomic_fallback=False)
     if manifest is not None and not worktrees:
-        with file_lock(get_common_directory(repo) / 'alexandria-local-unit-git', timeout=120):
+        with file_lock(cache_common_directory(repo) / 'alexandria-local-unit-git', timeout=120):
             manifest.unlink()
     print(f"Ran {result['tests_ran']} tests in {result['duration_seconds']:.3f}s; "
           f"failures={result['failures']}, errors={result['errors']}, skips={result['skips']} "

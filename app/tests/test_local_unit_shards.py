@@ -440,8 +440,8 @@ class LocalWorktreeTests(unittest.TestCase):
         subprocess.run(['git', 'init', '-q', str(checkout)], check=True, env=get_isolated_git_environment())
         own = (checkout / '.git').resolve()
         with patch.object(self.local, 'run_git', wraps=self.local.run_git) as run_git:
-            self.assertEqual(own, self.local.get_common_directory(checkout))
-            self.assertEqual(own, self.local.get_common_directory(checkout))
+            self.assertEqual(own, self.local.cache_common_directory(checkout))
+            self.assertEqual(own, self.local.cache_common_directory(checkout))
             self.assertEqual(1 if caching else 2, run_git.call_count)
             # The same path now holds a linked worktree of the fixture repository.
             linked = self.root / 'linked'
@@ -449,10 +449,10 @@ class LocalWorktreeTests(unittest.TestCase):
             shutil.rmtree(checkout / '.git')
             shutil.copyfile(linked / '.git', checkout / '.git')
             common = (self.repo / '.git').resolve()
-            self.assertEqual(common, self.local.get_common_directory(checkout))
+            self.assertEqual(common, self.local.cache_common_directory(checkout))
             # A different git environment asks git again.
             with patch.dict(os.environ, {'GIT_CEILING_DIRECTORIES': str(self.root)}):
-                self.assertEqual(common, self.local.get_common_directory(checkout))
+                self.assertEqual(common, self.local.cache_common_directory(checkout))
             self.assertEqual(3 if caching else 4, run_git.call_count)
 
     def test_rapid_same_size_edit_is_captured_without_trusting_copied_index_stats(self):
@@ -1213,7 +1213,7 @@ class CommonDirectoryCacheTests(unittest.TestCase):
     def ask(self, checkout):
         """The cached answer, and how many times git ran to give it."""
         with patch.object(self.local, 'run_git', wraps=self.local.run_git) as run_git:
-            result = self.answer(self.local.get_common_directory, checkout)
+            result = self.answer(self.local.cache_common_directory, checkout)
         return result, run_git.call_count
 
     def prime(self, checkout):
@@ -1336,7 +1336,7 @@ class CommonDirectoryCacheTests(unittest.TestCase):
 
         own = (self.child / '.git').resolve()
         with patch.object(self.local, 'run_git', side_effect=changing_git):
-            self.assertEqual(own, self.local.get_common_directory(self.child))
+            self.assertEqual(own, self.local.cache_common_directory(self.child))
         # The repository is back to what the first call read before git ran.
         config.unlink()
         self.assertEqual((own, 1), self.ask(self.child))
