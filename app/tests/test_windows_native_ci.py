@@ -2,6 +2,7 @@
 import ast
 import builtins
 import contextlib
+import copy
 import ctypes
 import fnmatch
 import hashlib
@@ -1734,6 +1735,45 @@ def _census(files, sources, declarations=None):
     return result
 
 
+_REAL_CENSUS = {}
+
+
+def _copy_census(census):
+    """A census whose containers and sites belong to the caller alone."""
+    copied = copy.copy(census)
+    for name, value in vars(census).items():
+        if isinstance(value, (dict, list)):
+            setattr(copied, name, copy.copy(value))
+    copied.sites = {key: copy.copy(site) for key, site in census.sites.items()}
+    return copied
+
+
+def _real_census(declarations):
+    """The census of the real tree, computed once while its inputs stay the same.
+
+    The whole-repo walk is most of this module's run time, and two checks need
+    the same answer. The cached result is reused only when the declarations and
+    every source the walk read are unchanged, and each caller gets a copy, so
+    one check cannot change what the next one sees.
+    """
+    sources, files = _scan_sources(ROOT)
+    loader = sources.loader
+    cached = _REAL_CENSUS.get(ROOT)
+    if (cached is not None and cached[0] == declarations and set(files) <= set(cached[1])
+            and all(loader(relpath) == text for relpath, text in cached[1].items())):
+        return _copy_census(cached[2])
+    reads = {}
+
+    def recording_loader(relpath):
+        reads[relpath] = loader(relpath)
+        return reads[relpath]
+
+    sources.loader = recording_loader
+    result = _census(files, sources, declarations)
+    _REAL_CENSUS[ROOT] = (dict(declarations), reads, result)
+    return _copy_census(result)
+
+
 def _source_paths(root):
     pending = [(root / 'app/tests', frozenset())]
     directories = 0
@@ -2478,10 +2518,8 @@ def _assert_alias_rows(case):
     case.assertFalse(skip_registry.is_registered_skip(source_id, alias_sites))
 
     # The five real pooled aliases carry rows whose digests pin their own sites.
-    real_sources, real_files = _scan_sources(ROOT)
     real_rows = _parse_registry(SKIP_REGISTRY.read_text(encoding='utf-8'))
-    real_result = _census(real_files, real_sources,
-                          {key: value[1] for key, value in real_rows.items()})
+    real_result = _real_census({key: value[1] for key, value in real_rows.items()})
     for name in ('test_original_bytes_and_full_proof',
                  'test_failed_selection_keeps_current',
                  'test_cancelled_and_replaced_owner',
@@ -2497,9 +2535,8 @@ def _assert_alias_rows(case):
 
 
 def _assert_skip_registry(case):
-    sources, files = _scan_sources(ROOT)
     rows = _parse_registry(SKIP_REGISTRY.read_text(encoding='utf-8'))
-    result = _census(files, sources, {key: value[1] for key, value in rows.items()})
+    result = _real_census({key: value[1] for key, value in rows.items()})
     case.assertEqual([], _verify_registry(result, rows))
     decorator_rows = _decorator_rows(rows)
     runtime_rows = {key: value for key, value in rows.items()

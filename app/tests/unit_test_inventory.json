@@ -10238,6 +10238,7 @@
     , "tests.test_local_unit_shards.LocalVerifierRouteTests.test_ready_defaults_to_windows_workers_and_serial_on_other_hosts"
     , "tests.test_local_unit_shards.LocalVerifierRouteTests.test_successful_local_units_run_each_nonunit_gate_once"
     , "tests.test_local_unit_shards.LocalWorktreeTests.test_checkout_failure_keeps_a_failed_shard_artifact_and_cleans_prior_workers"
+    , "tests.test_local_unit_shards.LocalWorktreeTests.test_common_directory_cache_never_answers_for_a_replaced_repository"
     , "tests.test_local_unit_shards.LocalWorktreeTests.test_ctrl_c_reaps_owned_processes_and_removes_every_registered_worktree"
     , "tests.test_local_unit_shards.LocalWorktreeTests.test_dirty_staged_untracked_and_crlf_inputs_are_frozen_without_index_or_ref_changes"
     , "tests.test_local_unit_shards.LocalWorktreeTests.test_empty_inventory_module_does_not_change_discovery_assignment"
