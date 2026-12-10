@@ -466,6 +466,8 @@ class BookTextLineTests(unittest.TestCase):
         names = {'ISAAC': '"ISAAC"', 'MR. QUILL VARNABY': '"MR. QUILL VARNABY"',
                  'O\u2019VARNABY': '"O\u2019VARNABY"', '\u30ad\u30eb\u30fb\u30d0\u30eb': '"\u30ad\u30eb\u30fb\u30d0\u30eb"',
                  copied: f'{get_text_fingerprint(copied)} chars={len(copied)}',
+                 # A short line keeps its full stop, which no name ends with.
+                 'It rang twice.': f'{get_text_fingerprint("It rang twice.")} chars=14',
                  # Four words: longer than a speaker label, so hashed.
                  'Zephyrine marmalade drifted over': f'{get_text_fingerprint("Zephyrine marmalade drifted over")} '
                                                      'chars=32'}
