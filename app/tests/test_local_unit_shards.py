@@ -1321,11 +1321,34 @@ class CommonDirectoryCacheTests(unittest.TestCase):
             self.child, lambda: (self.child / '.git/config.worktree').write_bytes(b'[core]\n'),
             answer_changes=False)
 
-    def linked_worktree(self):
-        source = self.init(self.root / 'source', commit=True)
-        worktree = self.root / 'worktree'
+    def linked_worktree(self, suffix=''):
+        source = self.init(self.root / ('source' + suffix), commit=True)
+        worktree = self.root / ('worktree' + suffix)
         self.git(source, 'worktree', 'add', '-q', '--detach', str(worktree))
-        return source, worktree, source / '.git/worktrees/worktree/commondir'
+        return source, worktree, source / '.git/worktrees' / worktree.name / 'commondir'
+
+    def test_gitfile_respelled_with_a_leading_space_is_refused_again(self):
+        _source, worktree, _commondir = self.linked_worktree()
+        gitfile = worktree / '.git'
+        # Python strips the extra space and finds the same git directory, but
+        # git reads ' <path>' as the path, which names no repository.
+        self.assertEqual('git refused', self.assert_asks_git_again(
+            worktree, lambda: gitfile.write_bytes(
+                gitfile.read_bytes().replace(b'gitdir: ', b'gitdir:  ', 1)),
+            answer_changes=True))
+
+    def test_shared_objects_or_refs_replaced_by_a_file_is_refused_again(self):
+        # A linked worktree's git directory has no objects or refs of its own.
+        # Git checks the shared ones in the common directory.
+        for name in ('objects', 'refs'):
+            with self.subTest(name):
+                source, worktree, _commondir = self.linked_worktree('-' + name)
+
+                def replace():
+                    shutil.rmtree(source / '.git' / name)
+                    (source / '.git' / name).write_bytes(b'')
+                self.assertEqual('git refused', self.assert_asks_git_again(
+                    worktree, replace, answer_changes=True))
 
     def test_commondir_respelled_asks_git_again(self):
         source, worktree, commondir = self.linked_worktree()
