@@ -1754,7 +1754,8 @@ def _publish_delivery_clip(staging, receipt, name):
     freezes of one preview cannot both publish: the second reuses the file.
     A file system without hard links (FAT, exFAT, some network shares) gets
     the same rule from an exclusive create that reserves the name; the staged
-    file then replaces only that empty reservation.
+    file then replaces only that empty reservation. An empty reservation that
+    a crash left is replaced on either path. The caller holds the manifest lock.
     """
     from routers.voice_design import DESIGNED_VOICES_DIR, _sha256_file
     dest = os.path.join(DESIGNED_VOICES_DIR, name)
@@ -1773,11 +1774,26 @@ def _publish_delivery_clip(staging, receipt, name):
                     os.remove(dest)  # this call's empty reservation, nothing else
                 raise
     except FileExistsError:
+        if _is_crash_left_reservation(dest, name):
+            logger.warning("Replacing the empty delivery clip file %s that an interrupted freeze left", name)
+            os.replace(staging, dest)
+            return True
         if os.path.islink(dest) or not os.path.isfile(dest) or _sha256_file(dest) != receipt["sha256"]:
             raise AppError(409, "Another file already has this delivery clip's name.",
                            key="error.voice.delivery_clip_name_taken") from None
         return False
     return True
+
+
+def _is_crash_left_reservation(dest, name):
+    """True for an empty regular file under a clip name that no catalogue names.
+
+    The caller holds the manifest lock, so no freeze is between its
+    reservation and its replace: such a file is what a crash in that gap
+    left, and it holds no bytes to lose.
+    """
+    return (not os.path.islink(dest) and os.path.isfile(dest) and os.path.getsize(dest) == 0
+            and not _is_catalogued_clip_file(name))
 
 
 def _is_catalogued_clip_file(name):
@@ -1846,7 +1862,8 @@ def _freeze_delivery_clip(speaker, clip, request):
             if os.path.exists(staging):
                 os.remove(staging)
         except OSError:
-            # The clip is already published and catalogued; a left hidden staging file costs only disk.
+            # After a failed freeze its own error still propagates. After a successful one the
+            # clip is published and catalogued, so a left hidden staging file costs only disk.
             logger.warning("Could not remove delivery clip staging file %s", staging, exc_info=True)
     # The catalogue clip stays valid on its own if this bind is refused.
     return _bind_delivery_clip(speaker, clip, request, "designed_voices/" + name, row["sample_text"],
@@ -1873,12 +1890,13 @@ async def delete_delivery_clip(speaker: str, clip: DeliveryClipName,
     Lines still using it refuse the delete with their count unless
     ``clear_lines`` removes those assignments in the same write. Deleting a
     state version's last clip makes that state read its base voice's clips, so
-    ``fallback_lines`` lists the state's other assigned lines whose clip now
-    comes from the base voice, and ``refusing_lines`` those whose clip neither
-    has. Those lines refused before the delete (the state had only this clip)
-    and still do, so they do not block it.
+    ``fallback_lines`` lists the state's other assigned lines that generation
+    will now render from a base voice clip, and ``refusing_lines`` those it
+    still refuses, such as a base clip made for another neutral than the
+    state's. Those lines refused before the delete (the state had only this
+    clip), so they do not block it. Both lists are sorted.
     """
-    from delivery_clips import _get_line_assignments, _get_timed_config
+    from delivery_clips import _get_line_assignments, _get_timed_config, get_delivery_clip_problems
     cleared = []
     fallback = []
     refusing = []
@@ -1904,17 +1922,21 @@ async def delete_delivery_clip(speaker: str, clip: DeliveryClipName,
         else:
             current.pop("delivery_lines", None)
         remaining = {name: record for name, record in clips.items() if name != clip}
+        moved = []
         if version_id is not None and not remaining:  # before the pop: ``timed`` shares the version dict
-            base = current.get("delivery_clips")
-            for name in set(assignments.values()) - {clip}:
-                users_of_name = get_clip_record_users(timed, assignments, name, version_id)
-                (fallback if isinstance(base, dict) and name in base else refusing).extend(users_of_name)
-            fallback.sort()
-            refusing.sort()
+            moved = sorted(index for name in set(assignments.values()) - {clip}
+                           for index in get_clip_record_users(timed, assignments, name, version_id))
         if remaining:
             target["delivery_clips"] = remaining
         else:
             target.pop("delivery_clips")
+        if moved:
+            # Generation's own refusal check decides, on the config this write saves (Rule 15).
+            problems = get_delivery_clip_problems({**read_voice_config(VOICE_CONFIG_PATH), speaker: current},
+                                                  chunks, moved)
+            for index in moved:
+                refused = any(problem["speaker"] == speaker for problem in problems.get(index, ()))
+                (refusing if refused else fallback).append(index)
     try:
         entry, revision = await asyncio.to_thread(
             _mutate_book_voice_entry, speaker, _TimelineMutation(remove), book_token)

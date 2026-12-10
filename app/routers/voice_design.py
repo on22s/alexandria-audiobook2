@@ -362,60 +362,63 @@ def get_voice_asset_path(base_dir, entry):
     return _safe_subpath(base_dir, name)
 
 
-def _read_reference_document(path):
-    """-> one saved JSON document, or {} when it does not exist. Raises when it cannot be read."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            return json.load(handle)
-    except FileNotFoundError:
-        return {}
+def _get_listed_filenames(manifest):
+    """-> every file name a Designer row lists, as its voice or in its catalogue.
 
-
-def _get_references_in_use(released_reference):
-    """-> resolved paths the active book, every saved book and the voice library still read."""
-    from routers import voices as voice_routes
-    try:
-        books = sorted(name for name in os.listdir(core.SCRIPTS_DIR) if name.endswith(".voice_config.json"))
-    except FileNotFoundError:
-        books = []
-    used = set()
-    for path in [voice_routes.VOICE_CONFIG_PATH, core.VOICE_LIBRARY_PATH,
-                 *(os.path.join(core.SCRIPTS_DIR, name) for name in books)]:
-        used |= get_references_in_use(_read_reference_document(path), released_reference,
-                                      voice_routes.get_clone_reference_path)
-    return used
+    A name that is not text is skipped and logged: it can name no file.
+    """
+    listed = set()
+    for row in manifest:
+        if not isinstance(row, dict):
+            continue
+        clips = row.get("delivery_clips")
+        entries = [clip for clip in clips.values() if isinstance(clip, dict)] if isinstance(clips, dict) else []
+        for name in (row.get("filename"), *(clip.get("filename") for clip in entries)):
+            if isinstance(name, str):
+                listed.add(name)
+            elif name is not None:
+                logger.warning("Skipped a file name that is not text in Designer row %r", row.get("id"))
+    return listed
 
 
 def _remove_delivery_clip_files(row_id, manifest, released_reference):
     """Delete every clip file a freeze of this row wrote, after the manifest save.
 
     That is the catalogue's files and the ones a re-freeze left behind. A file
-    that a remaining Designer row lists, or that a voice in a book or the voice
-    library still reads, is kept; when one of those cannot be read, every file
-    is kept. A failure is logged and leaves an unlisted file.
+    that a remaining Designer row lists, or that a voice in the active book, a
+    saved book or the voice library still reads, is kept; when one of those
+    cannot be read, every file is kept. A failure is logged and leaves an
+    unlisted file.
+
+    The reads and the removals hold the book, saved-book and library locks of
+    the LoRA delete's reference snapshot, so a register or a book switch runs
+    wholly before them (and is read) or wholly after them (and finds the file
+    gone). The caller holds the Designer manifest lock; nothing takes that
+    lock while it holds one of these.
     """
     from routers import voices as voice_routes
+    from routers.lora import ensure_lora_reference_snapshot
     try:
         names = sorted(name for name in os.listdir(DESIGNED_VOICES_DIR) if is_delivery_clip_filename(row_id, name))
         if not names:
             return
-        listed = {row.get("filename") for row in manifest if isinstance(row, dict)}
-        listed.update(clip.get("filename") for row in manifest if isinstance(row, dict)
-                      and isinstance(row.get("delivery_clips"), dict)
-                      for clip in row["delivery_clips"].values() if isinstance(clip, dict))
-        used = _get_references_in_use(released_reference)
-    except (OSError, ValueError, RecursionError) as error:
-        logger.warning("Kept the delivery clip files of %s: %s", row_id, error)
-        return
-    for name in names:
-        path = os.path.join(DESIGNED_VOICES_DIR, name)
-        if name in listed or voice_routes.get_clone_reference_path("designed_voices/" + name) in used:
-            continue
-        try:
-            if os.path.isfile(path) and not os.path.islink(path):
-                os.remove(path)
-        except OSError as error:
-            logger.warning("Could not remove delivery clip file %s: %s", name, error)
+        listed = _get_listed_filenames(manifest)
+        with ensure_lora_reference_snapshot() as documents:
+            used = set()
+            for document in documents.values():
+                used |= get_references_in_use(document, released_reference, voice_routes.get_clone_reference_path)
+            for name in names:
+                path = os.path.join(DESIGNED_VOICES_DIR, name)
+                if name in listed or voice_routes.get_clone_reference_path("designed_voices/" + name) in used:
+                    continue
+                try:
+                    if os.path.isfile(path) and not os.path.islink(path):
+                        os.remove(path)
+                except OSError as error:
+                    logger.warning("Could not remove delivery clip file %s: %s", name, error)
+    except (OSError, ValueError, RecursionError, HTTPException) as error:
+        # HTTPException: a document the snapshot cannot read (409).
+        logger.warning("Kept the delivery clip files of %s: %s", row_id, getattr(error, "detail", error))
 
 
 @router.delete("/api/voice_design/{voice_id}")
