@@ -296,10 +296,11 @@ class SoundDesignMixTests(unittest.TestCase):
 
     def tone_levels(self, data, frequencies, amplitude):
         """Return (dBc of each requested tone, strongest other component in dBc)."""
-        from scipy.signal.windows import blackmanharris
         samples = np.frombuffer(data, dtype='<i4') / 2**31
         middle = samples[len(samples) // 5:len(samples) * 4 // 5]
-        window = blackmanharris(len(middle))
+        # Four-term Blackman-Harris window (about -92 dB sidelobes).
+        phase = 2 * np.pi * np.arange(len(middle)) / (len(middle) - 1)
+        window = .35875 - .48829 * np.cos(phase) + .14128 * np.cos(2 * phase) - .01168 * np.cos(3 * phase)
         spectrum = np.abs(np.fft.rfft(middle * window)) / (amplitude * window.sum() / 2)
         bins = np.fft.rfftfreq(len(middle), 1 / 24000)
         levels, others = [], spectrum.copy()
