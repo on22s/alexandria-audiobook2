@@ -29,7 +29,8 @@ from chunk_quality import (MIN_SOURCE_TOKEN_RECALL, MIN_ORDERED_TRIGRAM_RECALL,
                            MIN_OUTPUT_SOURCE_RATIO, MAX_OUTPUT_SOURCE_RATIO,
                            get_introduced_non_ascii_letters,
                            get_unsupported_cyrillic_characters, get_missing_source_runs)
-from script_preflight import find_adjacent_duplicate_blocks, find_seam_duplicate_narration
+from script_preflight import (_APOSTROPHE_FOLD, _APOSTROPHE_VARIANTS, find_adjacent_duplicate_blocks,
+                              find_seam_duplicate_narration)
 
 _VALID_SEGMENT_TYPES = {"NARRATOR", "SPOKEN"}
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
@@ -2809,8 +2810,9 @@ def _get_unverified_entry_numbers(source_text, entries, ranges):
     before.
     """
     def words(text):
-        return [(match.start(), match.end(), match.group().replace("’", "'").casefold())
-                for match in _ROW_WORDS.finditer(text)]
+        return [(match.start(), match.end(),
+                 match.group().translate(_APOSTROPHE_FOLD).replace("'", "").casefold())
+                for match in _ROW_PLACEMENT_WORDS.finditer(text)]
 
     source = words(source_text)
     starts = {}
@@ -2833,6 +2835,11 @@ def _get_unverified_entry_numbers(source_text, entries, ranges):
                     numbers.add(number)
                 break
     return numbers
+
+
+# A word with every apostrophe form inside it, as `script_preflight` spells
+# the set (Rule 15). `_get_unverified_entry_numbers` drops the apostrophes.
+_ROW_PLACEMENT_WORDS = re.compile(rf"\w+(?:[{re.escape(_APOSTROPHE_VARIANTS)}-]\w+)*")
 
 
 def _quote_region_findings(source_text, entries, quote_analysis=None,

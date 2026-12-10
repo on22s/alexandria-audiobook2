@@ -9330,6 +9330,7 @@
     , "tests.test_issue_2807_paragraph_final_quote.ParagraphFinalCloserTests.test_the_repair_splits_a_narrator_row_at_the_mark"
     , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_a_dash_tail_exempts_only_the_rows_inside_it"
     , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_a_phrase_the_tail_repeats_is_placed_after_the_rows_before_it"
+    , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_a_tail_row_with_another_apostrophe_form_stays_exempt"
     , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_the_position_rule"
   ]
   , "test_issue_628_whitespace_entries": [

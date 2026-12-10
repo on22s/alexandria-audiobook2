@@ -185,6 +185,14 @@ class UnverifiedRowPositionTests(unittest.TestCase):
                 report = pq.validate_segment_quality(text, reply, quote_analysis=analysis)
                 self.assertTrue(report["passed"], report["findings"])
 
+    def test_a_tail_row_with_another_apostrophe_form_stays_exempt(self):
+        # L1: the source prints `‘` as the apostrophe; the reply types `'`.
+        text = "— Wait — she said. I don‘t know.\n\n— No, répondit-il."
+        reply = [spoken("Wait"), narrator("she said."), spoken("I don't know."), spoken("No,"),
+                 narrator("répondit-il.")]
+        report = pq.validate_segment_quality(text, reply, quote_analysis=pq.analyze_outer_quote_regions(text))
+        self.assertTrue(report["passed"], report["findings"])
+
     def test_a_phrase_the_tail_repeats_is_placed_after_the_rows_before_it(self):
         text = "— Wait — she said we close at ten.\n\n— We close at ten, répondit-il."
         reply = [spoken("Wait"), narrator("she said we close at ten."), narrator("We close at ten,"),
@@ -210,6 +218,13 @@ class UnverifiedRowPositionTests(unittest.TestCase):
         source = "Mara said she don’t know. No, he said."
         self.assertEqual({1}, pq._get_unverified_entry_numbers(
             source, [narrator("MARA SAID SHE DON'T KNOW.")], [(0, source.index(" No,"))]))
+        # L1: every apostrophe form folds, on either side, and a dropped one too.
+        for source_word, row_word in (("don‘t", "don't"), ("don`t", "don't"), ("don´t", "don't"),
+                                      ("don’t", "dont"), ("dont", "don’t"), ("donʼt", "don't")):
+            with self.subTest(source=source_word, row=row_word):
+                source = f"Mara said she {source_word} know. No, he said."
+                self.assertEqual({1}, pq._get_unverified_entry_numbers(
+                    source, [narrator(f"Mara said she {row_word} know.")], [(0, source.index(" No,"))]))
 
 
 class DuplicateMessageTests(unittest.TestCase):
