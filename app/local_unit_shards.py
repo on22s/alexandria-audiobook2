@@ -71,6 +71,9 @@ def get_git_environment():
 
 
 _COMMON_DIRECTORIES = {}
+# A process normally asks about one checkout; the test suite asks about a few
+# dozen, each once. The oldest answer goes first, so the memo stays small.
+_COMMON_DIRECTORY_LIMIT = 32
 
 
 def _read_optional_bytes(path):
@@ -131,6 +134,9 @@ def cache_common_directory(repo):
         repo, 'rev-parse', '--path-format=absolute', '--git-common-dir')).strip()).resolve()
     if (inputs is not None and inputs[0] == common
             and _get_common_directory_inputs(physical) == inputs):
+        _COMMON_DIRECTORIES.pop(key, None)
+        while len(_COMMON_DIRECTORIES) >= _COMMON_DIRECTORY_LIMIT:
+            del _COMMON_DIRECTORIES[next(iter(_COMMON_DIRECTORIES))]
         _COMMON_DIRECTORIES[key] = inputs
     return common
 

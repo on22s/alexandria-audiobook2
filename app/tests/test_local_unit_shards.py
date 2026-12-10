@@ -1353,6 +1353,16 @@ class CommonDirectoryCacheTests(unittest.TestCase):
         with patch.object(self.local, 'sys', SimpleNamespace(platform='win32')):
             self.assertIsNone(self.local._get_common_directory_inputs(self.child))
 
+    def test_memo_keeps_only_the_newest_answers(self):
+        checkouts = [self.init(self.root / name) for name in ('first', 'second', 'third')]
+        with patch.object(self.local, '_COMMON_DIRECTORY_LIMIT', 2):
+            for checkout in checkouts:
+                self.prime(checkout)
+            self.assertLessEqual(len(self.local._COMMON_DIRECTORIES), 2)
+            first, _second, third = [(path / '.git').resolve() for path in checkouts]
+            self.assertEqual((third, 0 if self.CACHING else 1), self.ask(checkouts[2]))
+            self.assertEqual((first, 1), self.ask(checkouts[0]))
+
     def test_second_path_to_the_same_checkout_reuses_the_answer(self):
         own = self.prime(self.child)
         alias = self.root / 'alias'
