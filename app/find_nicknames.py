@@ -25,7 +25,7 @@ from llm_provider import get_effective_authorization, make_run_client
 from generate_script import LLMGenParams, call_llm_for_object, ensure_run_request_params
 from utils import safe_load_json, file_lock, atomic_json_write, extract_json_object, warn_unparseable_llm_json, get_runtime_data_dir, get_app_config_path
 from llm_bench import ensure_cached_or_benchmarked_concurrency
-from review_startup import get_safe_error, get_safe_file_name, get_safe_model_name
+from review_startup import get_safe_file_name, get_safe_load_error, get_safe_model_name
 from lmstudio_settings import ensure_ideal_settings, get_active_llm_config, TokenBudgetError
 from silent_word_characters import (ZERO_WIDTH_JOINER, ZERO_WIDTH_NON_JOINER,
                                     remove_silent_word_characters)
@@ -476,12 +476,6 @@ def save_discovered_aliases(path, aliases, roster=()):
     return merged
 
 
-def get_safe_registry_error(error):
-    """A registry error for the task log: a ValueError's own text, or an OS
-    error's type and reason without the file it names (#2744)."""
-    return error if isinstance(error, ValueError) else get_safe_error(error)
-
-
 def main():
     parser = argparse.ArgumentParser(description="Discover character nickname/alias mappings")
     parser.add_argument("--input", help="Script JSON to scan (default: ../annotated_script.json)")
@@ -511,12 +505,12 @@ def main():
             with open(aliases_path, "r", encoding="utf-8") as f:
                 existing = get_validated_alias_map(json.load(f))
         except (OSError, ValueError) as error:
-            print(f"Error: invalid alias registry: {get_safe_registry_error(error)}")
+            print(f"Error: invalid alias registry: {get_safe_load_error(error)}")
             sys.exit(1)
     try:
         get_existing_aliases(aliases_path)
     except (OSError, ValueError) as error:
-        print(f"Error: invalid alias registry: {get_safe_registry_error(error)}")
+        print(f"Error: invalid alias registry: {get_safe_load_error(error)}")
         sys.exit(1)
 
     config_path = get_app_config_path(data_dir, root, base)

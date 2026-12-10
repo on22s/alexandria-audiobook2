@@ -251,4 +251,6 @@ class ReviewCheckpointWriteLockTests(unittest.TestCase):
             self.assertEqual(prior, path.read_bytes())
             self.assertIn('Failed to save checkpoint', str(diagnostic.call_args))
             self.assertIn('TimeoutError', str(diagnostic.call_args))
+            # The lock's file name and wait stay; its directory does not (#2744).
+            self.assertIn(f'lock on {path.name}.lock within 1 seconds', str(diagnostic.call_args))
             self.assertNotIn(tmp, str(diagnostic.call_args))

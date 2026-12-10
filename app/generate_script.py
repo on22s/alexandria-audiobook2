@@ -25,7 +25,7 @@ from llm_provider import (FailoverClient, RunProfileChanged, RunRequestAdmission
                           is_failover_eligible)
 from chunk_quality import (validate_chunk_quality, is_trigram_only_near_miss, is_segment_near_miss,
                            get_near_miss_rank, get_chunk_schema_findings)
-from validation_reporting import format_validation_findings, get_text_fingerprint
+from validation_reporting import format_validation_findings, get_log_safe_value, get_text_fingerprint
 from default_prompts import DEFAULT_SYSTEM_PROMPT, DEFAULT_USER_PROMPT
 from dialogue_spans import apply_dialogue_map
 from narrator_prompt import (add_first_person_awareness, add_narrator_prior,
@@ -171,8 +171,7 @@ def get_llm_request_log_metadata(request_id, model_name, params, requested_max,
 def get_returned_values_note(quality):
     """Log-only note of what the model answered for each finding that records
     it; kept out of the retry feedback so logging never changes the prompt."""
-    returned = [f"entry {finding.get('entry_number')}: "
-                f"{json.dumps(finding['returned'], ensure_ascii=False)}"
+    returned = [f"entry {finding.get('entry_number')}: {get_log_safe_value(finding['returned'])}"
                 for finding in quality.get("findings", []) if "returned" in finding]
     return f"; returned=[{', '.join(returned)}]" if returned else ""
 
@@ -2013,7 +2012,8 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
                 attempt_record["failure_codes"] = ["adjacent_array_overlap"]
             retry_feedback = f"adjacent_array_overlap: {exc}"
             print(f"Warning: {label} repeats text across adjacent arrays "
-                  f"(attempt {attempt_number}): {exc}")
+                  f"(attempt {attempt_number}): {len(str(exc).split())} words, "
+                  f"{get_text_fingerprint(exc)}")
             if attempt < max_retries and (finish_reason != "length" or truncation_retry_available):
                 print(retry_line(attempt, max_retries))
                 continue

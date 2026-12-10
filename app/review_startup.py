@@ -434,21 +434,55 @@ def get_safe_command_line(command):
 def get_safe_file_name(path):
     """A file path for the task log: its file name only (#2744).
 
-    Directories never reach the log. A name that is not identifier-shaped
-    (spaces, quotes, a key) becomes '<redacted>' under the run-field rule.
+    Directories never reach the log: they name the user's home and folders.
+    The file name stays, spaces and non-Latin letters included, because it is
+    the user's own name for the file, not book text, and the batch lines
+    beside it already print the same book name. A name that is empty, holds
+    a control character (which could forge a log line) or looks like a
+    credential becomes '<redacted>'.
     """
     name = re.split(r'[\\/]', str(path))[-1]
-    return name if get_safe_run_fields({'name': name}).get('name') == name else '<redacted>'
+    return name if name and name.isprintable() and _is_credential_free(name) else '<redacted>'
+
+
+# A path inside free text: from a token holding a separator to the last
+# separator on the line, then that file name. Spanning to the last separator
+# also takes directories whose names hold spaces. A quoted path is matched
+# by its quotes, so text after it stays.
+_QUOTED_PATH = re.compile(r"""(['"])([^'"\n]*[\\/][^'"\n]*)\1""")
+_BARE_PATH = re.compile(r"""[^\s'"]*[\\/](?:[^'"\n]*[\\/])?[^\s'"]*""")
+
+
+def get_path_free_text(text):
+    """Free text with every path in it cut to its file name (#2744)."""
+    text = _QUOTED_PATH.sub(lambda match: match.group(1) + get_safe_file_name(match.group(2))
+                            + match.group(1), str(text))
+    return _BARE_PATH.sub(lambda match: get_safe_file_name(match.group(0)), text)
 
 
 def get_safe_error(error):
-    """An exception for the task log: its type, plus an OSError's reason.
+    """An exception for the task log: its type and reason, without paths.
 
-    The message is left out: an OSError's names the file and other errors
-    can quote paths or book text (#2744).
+    An OSError's reason is its `strerror`; the file it names is left out.
+    Any other exception keeps its first message line with each path cut to
+    its file name, so a lock timeout still says which lock and how long it
+    waited (#2744). The callers catch file and JSON errors, whose messages
+    hold paths, counts and codes, not book text.
     """
     reason = error.strerror if isinstance(error, OSError) else None
+    if not reason:
+        lines = str(error).strip().splitlines()
+        reason = get_path_free_text(lines[0]) if lines else None
     return f'{type(error).__name__} ({reason})' if reason else type(error).__name__
+
+
+def get_safe_load_error(error):
+    """Why a file failed to load, for the task log and a parser error.
+
+    A ValueError is the loader's own validation message, kept as written
+    minus paths; any other error goes through `get_safe_error` (#2744).
+    """
+    return get_path_free_text(error) if isinstance(error, ValueError) else get_safe_error(error)
 
 
 # The worker run this process is executing: what record_run_refusal needs to

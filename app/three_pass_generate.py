@@ -81,7 +81,7 @@ from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_effective_max_tokens, get_failover_llm_config, TokenBudgetError)
 from utils import (backup_file_with_timestamp, get_runtime_data_dir, get_app_config_path,
                    atomic_json_write, safe_load_json, is_nonverbal_text, file_lock)
-from review_startup import get_safe_error, get_safe_file_name, record_run_refusal
+from review_startup import get_safe_file_name, get_safe_load_error, record_run_refusal
 
 BATCH_SIZE = 25
 NARRATOR_DEFAULT_INSTRUCT = "Neutral, even narration."
@@ -5467,7 +5467,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         try:
             cast = load_cast(args.cast_file)
         except (OSError, ValueError) as exc:
-            parser.error(f"--cast-file: {exc if isinstance(exc, ValueError) else get_safe_error(exc)}")
+            parser.error(f"--cast-file: {get_safe_load_error(exc)}")
         if admitted_receipt is not None and cast is not None:
             admitted_cast = admitted_receipt['spec'].get('cast_sha256')
             if admitted_cast is not None and cast['sha256'] != admitted_cast:
