@@ -5011,6 +5011,7 @@
     , "tests.test_delivery_clip_design.FreezeTests.test_a_clip_file_is_never_overwritten"
     , "tests.test_delivery_clip_design.FreezeTests.test_a_failed_catalogue_write_removes_only_a_file_it_created_and_no_row_names"
     , "tests.test_delivery_clip_design.FreezeTests.test_a_failed_freeze_keeps_the_clip_file_another_freeze_bound"
+    , "tests.test_delivery_clip_design.FreezeTests.test_a_file_that_appears_just_before_publication_is_not_overwritten"
     , "tests.test_delivery_clip_design.FreezeTests.test_a_preview_file_outside_the_previews_folder_is_refused_with_a_key"
     , "tests.test_delivery_clip_design.FreezeTests.test_a_refused_bind_keeps_the_catalogue_clip_and_the_voice_config"
     , "tests.test_delivery_clip_design.FreezeTests.test_a_version_freezes_against_its_own_reference"

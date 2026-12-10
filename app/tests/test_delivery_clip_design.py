@@ -561,6 +561,28 @@ class FreezeTests(unittest.TestCase):
             self.assertEqual("designed_voices/" + clips[0], book.voices()["ALICE"]["delivery_clips"]["whisper"]["ref_audio"])
             self.assertEqual({}, get_delivery_clip_problems(book.voices(), book.manager.load_chunks()))
 
+    def test_a_file_that_appears_just_before_publication_is_not_overwritten(self):
+        # #2703 item 4: a writer outside the manifest lock (another app process, a
+        # manual copy) creates the clip's name just before this freeze publishes it.
+        with design_book() as book:
+            preview = book.preview_file()
+            foreign = []
+            def spy(real):
+                def write(src, dst, *args, **kwargs):
+                    if "__whisper__" in os.fspath(dst) and not foreign:
+                        Path(dst).write_bytes(b"another writer's bytes")
+                        foreign.append(Path(dst))
+                    return real(src, dst, *args, **kwargs)
+                return write
+            with patch.object(os, "replace", side_effect=spy(os.replace)), \
+                    patch.object(os, "link", side_effect=spy(os.link)):
+                response = book.freeze(preview)
+            self.assertEqual(409, response.status_code, response.text)
+            self.assertEqual("error.voice.delivery_clip_name_taken", response.json()["message_key"])
+            self.assertEqual(b"another writer's bytes", foreign[0].read_bytes())
+            self.assertNotIn("delivery_clips", book.rows()[0])
+            self.assertNotIn("delivery_clips", book.voices()["ALICE"])
+
     def test_a_failed_freeze_keeps_the_clip_file_another_freeze_bound(self):
         # Score-1 L1: freeze A publishes the file; freeze B of the same preview
         # starts; then A's catalogue write fails. B's clip must survive A's rollback.
@@ -898,7 +920,11 @@ class DeleteTests(unittest.TestCase):
             self.assertEqual(200, response.status_code, response.text)
             self.assertEqual((0, [3]), (response.json()["cleared_lines"], response.json()["fallback_lines"]))
             self.assertEqual({}, get_delivery_clip_problems(book.voices(), book.manager.load_chunks()))
-            response = book.delete("shout", clear_lines="true")  # a base delete moves no line
+            # A base delete moves no line, even when the base keeps no clip and line 0 asks for another.
+            saved = book.voices()["ALICE"]
+            saved["delivery_lines"] = [assignment(0, "whisper")] + saved["delivery_lines"]
+            book.config.write_text(json.dumps({"ALICE": saved}))
+            response = book.delete("shout", clear_lines="true")
             self.assertEqual((2, []), (response.json()["cleared_lines"], response.json()["fallback_lines"]))
 
     def test_the_in_use_refusal_reads_correctly_for_one_line(self):
