@@ -70,9 +70,78 @@ def get_git_environment():
             'GIT_OPTIONAL_LOCKS': '0'}
 
 
-def get_common_directory(repo):
-    return Path(os.fsdecode(run_git(
+_COMMON_DIRECTORIES = {}
+# A process normally asks about one checkout; the test suite asks about a few
+# dozen, each once. The oldest answer goes first, so the memo stays small.
+_COMMON_DIRECTORY_LIMIT = 32
+
+
+def _read_optional_bytes(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _get_common_directory_inputs(repo):
+    """What `rev-parse --git-common-dir` reads in repo, led by the answer they imply.
+
+    That is repo's own .git entry, the git directory it names, that directory's
+    HEAD (its link text too, since git accepts a symlinked HEAD only inside
+    refs/), commondir and config.worktree, the common directory's config, whether
+    its objects and refs pass access(X_OK) as git requires, and the owners git
+    checks. Returns None when git's answer could depend on anything else: no
+    .git entry here (git searches upward), an owner other than this user (git
+    consults safe.directory), or Windows, where os.stat shows no owner.
+    """
+    if sys.platform == 'win32':
+        return None
+    entry = repo / '.git'
+    try:
+        if entry.is_file():
+            content = entry.read_bytes()
+            if not content.startswith(b'gitdir: '):
+                return None
+            gitdir = Path(os.path.realpath(repo / os.fsdecode(content[8:].strip())))
+        elif entry.is_dir():
+            content, gitdir = None, Path(os.path.realpath(entry))
+        else:
+            return None
+        if {os.stat(path).st_uid for path in (repo, entry, gitdir)} != {os.geteuid()}:
+            return None
+        commondir = _read_optional_bytes(gitdir / 'commondir')
+        common = (gitdir if commondir is None else
+                  Path(os.path.realpath(gitdir / os.fsdecode(commondir.strip()))))
+        head = gitdir / 'HEAD'
+        return (common, content, gitdir, commondir, _read_optional_bytes(head),
+                os.readlink(head) if head.is_symlink() else None,
+                _read_optional_bytes(gitdir / 'config.worktree'),
+                os.access(common / 'objects', os.X_OK), os.access(common / 'refs', os.X_OK),
+                _read_optional_bytes(common / 'config'))
+    except OSError:
+        return None
+
+
+def cache_common_directory(repo):
+    # Returns git's common directory for repo and records it in
+    # _COMMON_DIRECTORIES (Rule 16: the name says it writes the memo).
+    # Git's answer is reused only for the same physical checkout, the same git
+    # environment and byte-identical repository inputs, and only after git
+    # itself gave the answer those inputs imply.
+    physical = Path(os.path.realpath(repo))
+    key = (physical, frozenset(get_git_environment().items()))
+    inputs = _get_common_directory_inputs(physical)
+    if inputs is not None and _COMMON_DIRECTORIES.get(key) == inputs:
+        return inputs[0]
+    common = Path(os.fsdecode(run_git(
         repo, 'rev-parse', '--path-format=absolute', '--git-common-dir')).strip()).resolve()
+    if (inputs is not None and inputs[0] == common
+            and _get_common_directory_inputs(physical) == inputs):
+        _COMMON_DIRECTORIES.pop(key, None)
+        while len(_COMMON_DIRECTORIES) >= _COMMON_DIRECTORY_LIMIT:
+            del _COMMON_DIRECTORIES[next(iter(_COMMON_DIRECTORIES))]
+        _COMMON_DIRECTORIES[key] = inputs
+    return common
 
 
 def run_git(repo, *arguments, environment=None, _locked=False, include_stderr=False, stdin=None):
@@ -83,7 +152,7 @@ def run_git(repo, *arguments, environment=None, _locked=False, include_stderr=Fa
     command = arguments[command_index] if command_index < len(arguments) else None
     lock = contextlib.nullcontext()
     if command == 'worktree' and not _locked:
-        lock = file_lock(get_common_directory(repo) / 'alexandria-local-unit-git', timeout=120)
+        lock = file_lock(cache_common_directory(repo) / 'alexandria-local-unit-git', timeout=120)
     with lock:
         result = run_owned_capture(
             ['git', '-c', 'core.hooksPath=' + os.devnull, '-c', 'core.fsmonitor=false',
@@ -292,7 +361,7 @@ def validate_artifact_directory(repo, artifacts, *, _locked=False):
     artifacts, root = Path(artifacts), get_artifact_root()
     validate_path_without_links(root)
     validate_path_without_links(artifacts)
-    common = get_common_directory(repo)
+    common = cache_common_directory(repo)
     if (not artifacts.is_relative_to(root) or artifacts == root
             or artifacts.is_relative_to(common) or common.is_relative_to(artifacts)
             or any(os.path.lexists(parent / '.git') for parent in (artifacts, *artifacts.parents)
@@ -302,7 +371,7 @@ def validate_artifact_directory(repo, artifacts, *, _locked=False):
 
 
 def get_worktree_admin(repo, path, snapshot_commit, *, _locked=False):
-    common = get_common_directory(repo)
+    common = cache_common_directory(repo)
     validate_path_without_links(path)
     registration = get_registered_worktrees(repo, _locked=_locked).get(path)
     if (registration is None or 'detached' not in registration
@@ -328,7 +397,7 @@ def get_worktree_admin(repo, path, snapshot_commit, *, _locked=False):
 
 
 def validate_worktree_ownership(repo, path, ownership, *, _locked=False):
-    common = get_common_directory(repo)
+    common = cache_common_directory(repo)
     validate_path_without_links(path)
     if not isinstance(ownership, dict) or ownership.get('path') != str(path):
         raise ValueError(f'Worktree ownership mismatch: no recorded identity for {path}')
@@ -356,7 +425,7 @@ def validate_worktree_ownership(repo, path, ownership, *, _locked=False):
 
 def add_snapshot_worktree(repo, snapshot, path, *, ownership=None, manifest=None):
     path = Path(path)
-    with file_lock(get_common_directory(repo) / 'alexandria-local-unit-git', timeout=120):
+    with file_lock(cache_common_directory(repo) / 'alexandria-local-unit-git', timeout=120):
         validate_path_without_links(path)
         if os.path.lexists(path) or path in get_registered_worktrees(repo, _locked=True):
             raise ValueError(f'Refusing occupied shard worktree path: {path}')
@@ -404,7 +473,7 @@ def add_snapshot_worktree(repo, snapshot, path, *, ownership=None, manifest=None
 
 def remove_snapshot_worktree(repo, path, owned_root, *, ownership=None, _locked=False):
     if not _locked:
-        with file_lock(get_common_directory(repo) / 'alexandria-local-unit-git', timeout=120):
+        with file_lock(cache_common_directory(repo) / 'alexandria-local-unit-git', timeout=120):
             return remove_snapshot_worktree(repo, path, owned_root, ownership=ownership, _locked=True)
     path, owned_root = Path(path), Path(owned_root).resolve()
     validate_path_without_links(path)
@@ -476,7 +545,7 @@ def is_owner_alive(pid, start_time):
 
 
 def register_run(repo, artifacts, expected_ids, count, *, snapshot_commit=None):
-    common = get_common_directory(repo)
+    common = cache_common_directory(repo)
     with file_lock(common / 'alexandria-local-unit-git', timeout=120):
         validate_artifact_directory(repo, artifacts, _locked=True)
         start_time = get_process_start_time(os.getpid())
@@ -504,7 +573,7 @@ def register_run(repo, artifacts, expected_ids, count, *, snapshot_commit=None):
 
 
 def cleanup_stale_runs(repo):
-    common = get_common_directory(repo)
+    common = cache_common_directory(repo)
     recovered = []
     with file_lock(common / 'alexandria-local-unit-git', timeout=120):
         registry = common / 'alexandria-local-unit-runs'
@@ -876,7 +945,7 @@ def run_local_unit_tests(repo, *, workers, shard_count=LOCAL_SHARDS, report_dir=
         result['fallback_reason'] = fallback
     atomic_json_write(result, str(artifacts / 'aggregate.json'), allow_nonatomic_fallback=False)
     if manifest is not None and not worktrees:
-        with file_lock(get_common_directory(repo) / 'alexandria-local-unit-git', timeout=120):
+        with file_lock(cache_common_directory(repo) / 'alexandria-local-unit-git', timeout=120):
             manifest.unlink()
     print(f"Ran {result['tests_ran']} tests in {result['duration_seconds']:.3f}s; "
           f"failures={result['failures']}, errors={result['errors']}, skips={result['skips']} "

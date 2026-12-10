@@ -2,6 +2,7 @@
 import ast
 import builtins
 import contextlib
+import copy
 import ctypes
 import fnmatch
 import hashlib
@@ -1734,6 +1735,51 @@ def _census(files, sources, declarations=None):
     return result
 
 
+_REAL_CENSUS = {}
+
+
+def _copy_census(census):
+    """A census whose containers, sites and site entries belong to the caller alone.
+
+    Each site's parsed condition module is still shared; no check changes it.
+    """
+    copied = copy.copy(census)
+    for name, value in vars(census).items():
+        if isinstance(value, (dict, list)):
+            setattr(copied, name, copy.copy(value))
+    copied.sites = {}
+    for key, site in census.sites.items():
+        copied.sites[key] = copy.copy(site)
+        copied.sites[key].entries = list(site.entries)
+    return copied
+
+
+def _real_census(declarations):
+    """The census of the real tree, computed once while its inputs stay the same.
+
+    The whole-repo walk is most of this module's run time, and two checks need
+    the same answer. The cached result is reused only when the declarations and
+    every source the walk read are unchanged, and each caller gets a copy, so
+    one check cannot change what the next one sees.
+    """
+    sources, files = _scan_sources(ROOT)
+    loader = sources.loader
+    cached = _REAL_CENSUS.get(ROOT)
+    if (cached is not None and cached[0] == declarations and set(files) <= set(cached[1])
+            and all(loader(relpath) == text for relpath, text in cached[1].items())):
+        return _copy_census(cached[2])
+    reads = {}
+
+    def recording_loader(relpath):
+        reads[relpath] = loader(relpath)
+        return reads[relpath]
+
+    sources.loader = recording_loader
+    result = _census(files, sources, declarations)
+    _REAL_CENSUS[ROOT] = (dict(declarations), reads, result)
+    return _copy_census(result)
+
+
 def _source_paths(root):
     pending = [(root / 'app/tests', frozenset())]
     directories = 0
@@ -2478,10 +2524,8 @@ def _assert_alias_rows(case):
     case.assertFalse(skip_registry.is_registered_skip(source_id, alias_sites))
 
     # The five real pooled aliases carry rows whose digests pin their own sites.
-    real_sources, real_files = _scan_sources(ROOT)
     real_rows = _parse_registry(SKIP_REGISTRY.read_text(encoding='utf-8'))
-    real_result = _census(real_files, real_sources,
-                          {key: value[1] for key, value in real_rows.items()})
+    real_result = _real_census({key: value[1] for key, value in real_rows.items()})
     for name in ('test_original_bytes_and_full_proof',
                  'test_failed_selection_keeps_current',
                  'test_cancelled_and_replaced_owner',
@@ -2497,9 +2541,8 @@ def _assert_alias_rows(case):
 
 
 def _assert_skip_registry(case):
-    sources, files = _scan_sources(ROOT)
     rows = _parse_registry(SKIP_REGISTRY.read_text(encoding='utf-8'))
-    result = _census(files, sources, {key: value[1] for key, value in rows.items()})
+    result = _real_census({key: value[1] for key, value in rows.items()})
     case.assertEqual([], _verify_registry(result, rows))
     decorator_rows = _decorator_rows(rows)
     runtime_rows = {key: value for key, value in rows.items()
@@ -2600,6 +2643,86 @@ def _assert_scan_sources_reuse(case):
             with mock.patch.dict(globals(), {limit: 1}):
                 with case.assertRaisesRegex(AssertionError, 'source scan exceeded ' + message):
                     _scan_sources(root)
+
+
+def _census_view(result):
+    """Everything a census reports, in a form two censuses can be compared by."""
+    view = {name: value for name, value in vars(result).items() if name != 'sites'}
+    view['sites'] = {key: (site.kind, site.digest(''), site.declaration, site.metrics)
+                     for key, site in result.sites.items()}
+    return view
+
+
+def _assert_real_census_reuse(case):
+    """Each caller owns its copy, and a changed input rebuilds the census."""
+    real_census = _census
+    builds = []
+
+    def counted_census(*args, **kwargs):
+        builds.append(args)
+        return real_census(*args, **kwargs)
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        tests = root / 'app/tests'
+        tests.mkdir(parents=True)
+        helper = root / 'app/skip_helper.py'
+        helper.write_text('SLOW = True\n', encoding='utf-8')
+        fixture = tests / 'test_fixture.py'
+        source = ('import unittest\nimport skip_helper\n'
+                  'class ProbeCase(unittest.TestCase):\n'
+                  "    @unittest.skipIf(skip_helper.SLOW, 'synthetic')\n"
+                  '    def test_probe(self): pass\n'
+                  '    def test_runtime(self):\n'
+                  "        self.skipTest('synthetic runtime')\n")
+        fixture.write_text(source, encoding='utf-8')
+        key = 'test_fixture.py:ProbeCase.test_probe:0'
+
+        def fresh(declarations):
+            sources, files = _scan_sources(root)
+            return _census_view(real_census(files, sources, declarations))
+
+        with mock.patch.dict(globals(), {'ROOT': root, '_REAL_CENSUS': {},
+                                         '_census': counted_census}):
+            declarations = {key: 'first'}
+            # Mutating one caller's copy, on the computing and the cached path,
+            # must not reach the next caller.
+            for expected_builds in (1, 1):
+                result = _real_census(declarations)
+                case.assertEqual(expected_builds, len(builds), 'unchanged inputs must reuse the census')
+                case.assertEqual(fresh(declarations), _census_view(result))
+                result.sites[key].declaration = 'tampered'
+                result.sites[key].metrics = (99, 99, 99, True)
+                result.sites[key].entries.append(('tampered.py', 'Tampered', 'digest'))
+                result.sites.pop(key)
+                result.refused.append('tampered')
+                result.runtime[('tampered.py', 'Tampered.test')] = ()
+                result.runtime_unowned.append('tampered.py:Tampered.test')
+                result.max_depth = 99
+            case.assertEqual(fresh(declarations), _census_view(_real_census(declarations)))
+            case.assertEqual(1, len(builds))
+
+            declarations = {key: 'second'}
+            result = _real_census(declarations)
+            case.assertEqual(2, len(builds), 'changed declarations must rebuild the census')
+            case.assertEqual('second', result.sites[key].declaration)
+
+            changes = (
+                ('helper edited', lambda: helper.write_text('SLOW = False\n', encoding='utf-8')),
+                ('test file edited', lambda: fixture.write_text(
+                    source + "    @unittest.skipIf(True, 'second')\n    def test_more(self): pass\n",
+                    encoding='utf-8')),
+                ('test file added', lambda: (tests / 'test_added.py').write_text(
+                    'import unittest\n', encoding='utf-8')),
+                ('helper removed', helper.unlink),
+                ('helper added', lambda: helper.write_text('SLOW = True\n', encoding='utf-8')),
+            )
+            for name, change in changes:
+                built = len(builds)
+                change()
+                result = _real_census(declarations)
+                case.assertEqual(built + 1, len(builds), name + ' must rebuild the census')
+                case.assertEqual(fresh(declarations), _census_view(result), name)
 
 
 def _assert_alias_gate_contract(case):
@@ -4942,6 +5065,9 @@ class NativeWindowsCiTests(unittest.TestCase):
         _assert_alias_receipt(self)
         _assert_alias_containment(self)
         _assert_alias_junction_primitive(self)
+
+    def test_real_census_is_copied_per_caller_and_rebuilt_on_change(self):
+        _assert_real_census_reuse(self)
 
     def test_native_transaction_checks_refuse_a_non_windows_host(self):
         probe = (

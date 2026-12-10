@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from book_recovery_inventory import CHECKPOINTS, STATIC_ARTIFACTS
+from book_state_transaction import JOURNAL
 from export_file_io import (EXPORT_RETIREMENT_DIRECTORY, PUBLICATION_JOURNAL,
                             PUBLICATION_SET_JOURNAL)
 from project_scope_exports import EXPORTS, PUBLICATIONS_FILE
@@ -45,6 +46,17 @@ def _blocked(path, *args, **kwargs):
         raise PermissionError(13, 'Permission denied', os.fspath(path))
     return _real(path, *args, **kwargs)
 shutil.rmtree = _blocked
+'''
+# The Reset child would wait the full 10 s for a held book lock. The test needs
+# the refusal, not the wait, so its children give up on that one lock after
+# 1 s. utils.py itself stays byte-identical (saved takes hash it).
+SHORT_BOOK_LOCK = f'''import os, utils
+_file_lock = utils.file_lock
+def _short_book_lock(target_path, timeout=10, *args, **kwargs):
+    if os.path.basename(os.fspath(target_path)) == {JOURNAL!r}:
+        timeout = min(timeout, 1)
+    return _file_lock(target_path, timeout, *args, **kwargs)
+utils.file_lock = _short_book_lock
 '''
 PRESERVED = {
     'scripts/saved.json': b'SAVED BOOK',
@@ -212,6 +224,7 @@ class ResetBookArtifactTests(unittest.TestCase):
 
     def test_held_book_lock_refuses_before_any_removal(self):
         config = seed(self.install, self.install)
+        (self.install / 'app' / 'sitecustomize.py').write_text(SHORT_BOOK_LOCK)
         code = ('import sys,time\n'
                 'from book_state_transaction import ensure_book_state\n'
                 'print("held",flush=True)\n'
@@ -227,6 +240,7 @@ class ResetBookArtifactTests(unittest.TestCase):
             before = snapshot(self.install)
             result = run_reset(self.install, PYTHON)
             self.assertNotEqual(0, result.returncode, result.stdout[:800])
+            self.assertIn(JOURNAL + '.lock within 1 seconds', result.stderr)
             after = snapshot(self.install)
             self.assertEqual(before, after)
             self.assertTrue(config.exists())
@@ -471,6 +485,27 @@ except TimeoutError:
         self.assertEqual([], list(root.glob(header.name + '.parts-*')))
         [attempt] = attempts
         self.assertEqual(2, attempt.returncode, attempt.stderr)
+
+
+class ShortBookLockShimTests(unittest.TestCase):
+    def test_shim_shortens_only_the_book_journal_lock(self):
+        waits = []
+        fake_utils = type(sys)('utils')
+        fake_utils.file_lock = lambda target_path, timeout=10, *args, **kwargs: waits.append(
+            (os.path.basename(target_path), timeout))
+        with patch.dict(sys.modules, {'utils': fake_utils}):
+            exec(SHORT_BOOK_LOCK, {})
+        directory = Path(tempfile.gettempdir())
+        fake_utils.file_lock(directory / JOURNAL)
+        fake_utils.file_lock(str(directory / JOURNAL), timeout=0.5)
+        fake_utils.file_lock(directory / JOURNAL, 30)
+        for other in ('chunks.json', 'state.json', 'copy' + JOURNAL):
+            fake_utils.file_lock(directory / other)
+            fake_utils.file_lock(directory / other, timeout=30)
+        self.assertEqual([(JOURNAL, 1), (JOURNAL, 0.5), (JOURNAL, 1),
+                          ('chunks.json', 10), ('chunks.json', 30),
+                          ('state.json', 10), ('state.json', 30),
+                          ('copy' + JOURNAL, 10), ('copy' + JOURNAL, 30)], waits)
 
 
 if __name__ == '__main__':

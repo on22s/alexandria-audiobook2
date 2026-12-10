@@ -2,6 +2,7 @@
 import os
 import glob
 import sys
+from concurrent.futures import wait
 import tempfile
 import threading
 import time
@@ -33,7 +34,10 @@ class _FakeClient:
         if self.behaviour == "raise":
             raise RuntimeError("server exploded")
         if self.behaviour == "hang":
-            time.sleep(5)
+            # Hung until the test or tearDown releases it, and never longer than
+            # the 5 s the server used to sleep: far past the 1 s deadline, yet an
+            # engine that never times out still fails in base's time.
+            _FakeClient.release.wait(5)
         out = os.path.join(_FakeClient.tmp, f"gen_{threading.get_ident()}_{len(self.calls)}.wav")
         with wave.open(out, "wb") as f:
             f.setnchannels(1)
@@ -72,19 +76,37 @@ class ExternalPoolTests(unittest.TestCase):
         _FakeClient.tmp = self.tmp.name
         _FakeClient.instances = []
         _FakeClient.behaviour_for = {}
+        _FakeClient.release = threading.Event()
         self._mod = patch.dict(sys.modules, {"gradio_client": _FakeGradio})
         self._mod.start()
         self._factory = patch.object(tts_module, "create_external_client", side_effect=lambda url, timeout: _FakeClient(url))
         self._factory.start()
+        self._external_calls = []
+        submit = tts_module.TTSEngine._submit_external
+
+        def tracked_submit(engine, *args):
+            future = submit(engine, *args)
+            self._external_calls.append(future)
+            return future
+        self._submit = patch.object(tts_module.TTSEngine, "_submit_external", tracked_submit)
+        self._submit.start()
         self.voice_config = {"NARR": {"type": "custom", "voice": "Ryan", "seed": 1},
                              "HOLO": {"type": "clone", "ref_audio": os.path.join(self.tmp.name, "ref.wav"),
                                       "ref_text": "hi", "seed": 1}}
         Path(self.voice_config["HOLO"]["ref_audio"]).write_bytes(b"RIFF")
 
     def tearDown(self):
+        self._finish_late_calls()
+        self._submit.stop()
         self._factory.stop()
         self._mod.stop()
         self.tmp.cleanup()
+
+    def _finish_late_calls(self):
+        """Let every hung request return, then wait until the engine has handled it."""
+        _FakeClient.release.set()
+        _done, pending = wait(self._external_calls, timeout=30)
+        self.assertEqual(set(), pending, "a released external call did not finish")
 
     def _chunks(self, n, speaker="NARR"):
         return [{"index": i, "text": f"line {i}", "instruct": "", "speaker": speaker} for i in range(n)]
@@ -192,7 +214,7 @@ class ExternalPoolTests(unittest.TestCase):
 
         # The client writes only after its delayed request returns. The batch
         # has already declared failure, so that late result must stay private.
-        time.sleep(5.2)
+        self._finish_late_calls()
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "temp_batch_0.wav")))
 
     def test_single_custom_and_clone_timeout_preserve_prior_audio(self):
@@ -210,7 +232,7 @@ class ExternalPoolTests(unittest.TestCase):
         self.assertLess(time.time() - started, 3.5)
         self.assertEqual(b"previous", Path(custom).read_bytes())
         self.assertEqual(b"previous", Path(clone).read_bytes())
-        time.sleep(5.2)
+        self._finish_late_calls()
         self.assertEqual([], glob.glob(os.path.join(self.tmp.name, "*.pending.*")))
 
 
