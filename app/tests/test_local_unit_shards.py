@@ -434,6 +434,27 @@ class LocalWorktreeTests(unittest.TestCase):
         return (common.joinpath('config').read_bytes(), index.read_bytes(),
                 self.git('rev-parse', 'HEAD'), self.git('show-ref'))
 
+    def test_common_directory_cache_never_answers_for_a_replaced_repository(self):
+        caching = sys.platform != 'win32'
+        checkout = self.root / 'replaced'
+        subprocess.run(['git', 'init', '-q', str(checkout)], check=True, env=get_isolated_git_environment())
+        own = (checkout / '.git').resolve()
+        with patch.object(self.local, 'run_git', wraps=self.local.run_git) as run_git:
+            self.assertEqual(own, self.local.cache_common_directory(checkout))
+            self.assertEqual(own, self.local.cache_common_directory(checkout))
+            self.assertEqual(1 if caching else 2, run_git.call_count)
+            # The same path now holds a linked worktree of the fixture repository.
+            linked = self.root / 'linked'
+            self.git('worktree', 'add', '--detach', str(linked), self.head)
+            shutil.rmtree(checkout / '.git')
+            shutil.copyfile(linked / '.git', checkout / '.git')
+            common = (self.repo / '.git').resolve()
+            self.assertEqual(common, self.local.cache_common_directory(checkout))
+            # A different git environment asks git again.
+            with patch.dict(os.environ, {'GIT_CEILING_DIRECTORIES': str(self.root)}):
+                self.assertEqual(common, self.local.cache_common_directory(checkout))
+            self.assertEqual(3 if caching else 4, run_git.call_count)
+
     def test_rapid_same_size_edit_is_captured_without_trusting_copied_index_stats(self):
         self.git('config', 'core.checkStat', 'minimal')
         self.git('config', 'core.trustctime', 'false')
@@ -1131,6 +1152,312 @@ class LocalWorktreeTests(unittest.TestCase):
         self.assertEqual([], result['remaining_worktrees'])
         saved = json.loads((self.root / 'reports/shard-1/shard.json').read_text(encoding='utf-8'))
         self.assertEqual('failed', saved['status'])
+
+
+class CommonDirectoryCacheTests(unittest.TestCase):
+    """Each input the common-directory cache compares makes it ask git again.
+
+    Every scenario primes the cache, changes one thing git reads, and then
+    requires exactly one new git call whose answer matches a fresh
+    `rev-parse --git-common-dir`. The child repository is nested in a parent,
+    so a child that stops being a valid git directory makes git answer the
+    parent, and a stale cached answer would name the child.
+    """
+    CACHING = sys.platform != 'win32'
+
+    def setUp(self):
+        isolate_git_environment(self)
+        self.local = importlib.import_module('local_unit_shards')
+        memo = patch.dict(self.local._COMMON_DIRECTORIES, clear=True)
+        memo.start()
+        self.addCleanup(memo.stop)
+        # Real git with run_git's command line and environment, minus the owned
+        # process wrapper (about 80 ms a call against 1 ms). These tests are
+        # about what the cache stores, not about how git is started.
+        git = patch.object(self.local, 'run_git', self.run_plain_git)
+        git.start()
+        self.addCleanup(git.stop)
+        directory = tempfile.TemporaryDirectory(prefix='common-directory-')
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.parent = self.init(self.root / 'parent')
+        self.child = self.init(self.parent / 'child')
+
+    def git(self, cwd, *arguments):
+        return subprocess.run(['git', *arguments], cwd=cwd, check=True, capture_output=True,
+                              text=True, timeout=30, env=get_isolated_git_environment()).stdout
+
+    def run_plain_git(self, repo, *arguments):
+        result = subprocess.run(
+            ['git', '-c', 'core.hooksPath=' + os.devnull, '-c', 'core.fsmonitor=false',
+             '-c', 'core.longpaths=true', *map(str, arguments)],
+            cwd=repo, env=self.local.get_git_environment(), capture_output=True, timeout=30)
+        if result.returncode:
+            raise RuntimeError(f'git {arguments[0]} failed: {os.fsdecode(result.stderr).strip()}')
+        return result.stdout
+
+    def init(self, path, commit=False):
+        path.mkdir(parents=True)
+        self.git(path, 'init', '-q')
+        if commit:
+            (path / 'file.txt').write_text('content\n', encoding='utf-8')
+            self.git(path, 'add', 'file.txt')
+            self.git(path, '-c', 'user.name=Synthetic Fixture',
+                     '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Synthetic')
+        return path
+
+    def link(self, path, target):
+        if sys.platform == 'win32':
+            subprocess.run(['cmd', '/c', 'mklink', '/J', str(path), str(target)],
+                           check=True, capture_output=True, env=get_isolated_git_environment())
+            self.addCleanup(os.rmdir, path)
+        else:
+            path.symlink_to(target, target_is_directory=True)
+
+    def answer(self, ask, checkout):
+        try:
+            return ask(checkout)
+        except RuntimeError:
+            return 'git refused'
+
+    def fresh(self, checkout):
+        return self.answer(lambda repo: Path(os.fsdecode(self.local.run_git(
+            repo, 'rev-parse', '--path-format=absolute', '--git-common-dir')).strip()).resolve(),
+            checkout)
+
+    def ask(self, checkout):
+        """The cached answer, and how many times git ran to give it."""
+        with patch.object(self.local, 'run_git', wraps=self.local.run_git) as run_git:
+            result = self.answer(self.local.cache_common_directory, checkout)
+        return result, run_git.call_count
+
+    def prime(self, checkout):
+        expected = self.fresh(checkout)
+        self.assertEqual((expected, 1), self.ask(checkout))
+        self.assertEqual((expected, 0 if self.CACHING else 1), self.ask(checkout))
+        return expected
+
+    def assert_asks_git_again(self, checkout, change, *, answer_changes):
+        before = self.prime(checkout)
+        change()
+        expected = self.fresh(checkout)
+        # The scenario must really change (or really keep) git's answer.
+        self.assertEqual(answer_changes, expected != before, (before, expected))
+        self.assertEqual((expected, 1), self.ask(checkout))
+        return expected
+
+    def test_removed_head_answers_the_parent(self):
+        self.assertEqual((self.parent / '.git').resolve(), self.assert_asks_git_again(
+            self.child, (self.child / '.git/HEAD').unlink, answer_changes=True))
+
+    def test_rewritten_head_asks_git_again(self):
+        self.assert_asks_git_again(
+            self.child, lambda: (self.child / '.git/HEAD').write_bytes(b'ref: refs/heads/other\n'),
+            answer_changes=False)
+
+    def test_head_link_repointed_outside_refs_answers_the_parent(self):
+        child = self.init(self.parent / 'linked-head', commit=True)
+        head = child / '.git/HEAD'
+        branch = self.git(child, 'symbolic-ref', 'HEAD').strip()
+        if not self.CACHING:
+            # Windows never caches, so there is no stored answer to go stale.
+            self.assertIsNone(self.local._get_common_directory_inputs(child))
+            return
+        head.unlink()
+        head.symlink_to(branch)
+
+        def repoint():
+            outside = child / '.git/outside'
+            outside.write_bytes(head.read_bytes())
+            head.unlink()
+            head.symlink_to(outside.name)
+        # HEAD still reads the same bytes, but git accepts a symlinked HEAD only
+        # when it points inside refs/, so the child stops being a repository.
+        content = head.read_bytes()
+        self.assertEqual((self.parent / '.git').resolve(), self.assert_asks_git_again(
+            child, repoint, answer_changes=True))
+        self.assertEqual(content, head.read_bytes())
+
+    def test_objects_replaced_by_a_file_answers_the_parent(self):
+        def replace():
+            shutil.rmtree(self.child / '.git/objects')
+            (self.child / '.git/objects').write_bytes(b'')
+        self.assert_asks_git_again(self.child, replace, answer_changes=True)
+
+    def test_refs_replaced_by_a_file_answers_the_parent(self):
+        def replace():
+            shutil.rmtree(self.child / '.git/refs')
+            (self.child / '.git/refs').write_bytes(b'')
+        self.assert_asks_git_again(self.child, replace, answer_changes=True)
+
+    def test_objects_or_refs_without_search_permission_answers_what_git_answers(self):
+        for name in ('objects', 'refs'):
+            with self.subTest(name):
+                child = self.init(self.parent / ('denied-' + name))
+                target = child / '.git' / name
+                self.addCleanup(os.chmod, target, target.stat().st_mode)
+                before = self.prime(child)
+                os.chmod(target, 0)
+                expected = self.fresh(child)
+                # Git needs access(X_OK) on both, so it answers the parent. Where
+                # chmod cannot remove that access (root, or Windows), git keeps
+                # answering the child.
+                denied = not os.access(target, os.X_OK)
+                self.assertEqual((self.parent / '.git').resolve() if denied else before, expected)
+                self.assertEqual((expected, 1), self.ask(child))
+
+    def test_unsupported_repository_format_is_refused_again(self):
+        self.assertEqual('git refused', self.assert_asks_git_again(
+            self.child, lambda: self.git(self.child, 'config', 'core.repositoryformatversion', '99'),
+            answer_changes=True))
+
+    def test_rewritten_config_asks_git_again(self):
+        self.assert_asks_git_again(
+            self.child, lambda: self.git(self.child, 'config', 'user.name', 'Changed'),
+            answer_changes=False)
+
+    def test_written_worktree_config_asks_git_again(self):
+        self.assert_asks_git_again(
+            self.child, lambda: (self.child / '.git/config.worktree').write_bytes(b'[core]\n'),
+            answer_changes=False)
+
+    def linked_worktree(self, suffix=''):
+        source = self.init(self.root / ('source' + suffix), commit=True)
+        worktree = self.root / ('worktree' + suffix)
+        self.git(source, 'worktree', 'add', '-q', '--detach', str(worktree))
+        return source, worktree, source / '.git/worktrees' / worktree.name / 'commondir'
+
+    def test_gitfile_respelled_with_a_leading_space_is_refused_again(self):
+        _source, worktree, _commondir = self.linked_worktree()
+        gitfile = worktree / '.git'
+        # Python strips the extra space and finds the same git directory, but
+        # git reads ' <path>' as the path, which names no repository.
+        self.assertEqual('git refused', self.assert_asks_git_again(
+            worktree, lambda: gitfile.write_bytes(
+                gitfile.read_bytes().replace(b'gitdir: ', b'gitdir:  ', 1)),
+            answer_changes=True))
+
+    def test_shared_objects_or_refs_replaced_by_a_file_is_refused_again(self):
+        # A linked worktree's git directory has no objects or refs of its own.
+        # Git checks the shared ones in the common directory.
+        for name in ('objects', 'refs'):
+            with self.subTest(name):
+                source, worktree, _commondir = self.linked_worktree('-' + name)
+
+                def replace():
+                    shutil.rmtree(source / '.git' / name)
+                    (source / '.git' / name).write_bytes(b'')
+                self.assertEqual('git refused', self.assert_asks_git_again(
+                    worktree, replace, answer_changes=True))
+
+    def test_commondir_respelled_asks_git_again(self):
+        source, worktree, commondir = self.linked_worktree()
+        # The same directory, spelled as an absolute path instead of '../..'.
+        self.assert_asks_git_again(
+            worktree, lambda: commondir.write_text(str((source / '.git').resolve()) + '\n'),
+            answer_changes=False)
+
+    def test_commondir_pointed_at_another_repository_answers_it(self):
+        _source, worktree, commondir = self.linked_worktree()
+        other = self.init(self.root / 'other', commit=True)
+        self.assertEqual((other / '.git').resolve(), self.assert_asks_git_again(
+            worktree, lambda: commondir.write_text(str(other / '.git') + '\n'), answer_changes=True))
+
+    def test_git_directory_link_repointed_asks_git_again(self):
+        source = self.init(self.root / 'source', commit=True)
+        for name in ('first', 'second'):
+            self.git(source, 'worktree', 'add', '-q', '--detach', str(self.root / name))
+        checkout = self.root / 'linked'
+        checkout.mkdir()
+        self.link(checkout / '.git', source / '.git/worktrees/first')
+
+        def repoint():
+            if sys.platform == 'win32':
+                os.rmdir(checkout / '.git')
+            else:
+                (checkout / '.git').unlink()
+            self.link(checkout / '.git', source / '.git/worktrees/second')
+        # Only the git directory changes: same common directory, same HEAD.
+        self.assert_asks_git_again(checkout, repoint, answer_changes=False)
+
+    def test_invalid_child_never_caches_its_own_directory(self):
+        (self.child / '.git/HEAD').unlink()
+        parent = (self.parent / '.git').resolve()
+        self.assertEqual((parent, 1), self.ask(self.child))
+        self.assertEqual((parent, 1), self.ask(self.child))
+
+    def test_change_during_the_git_call_is_not_stored(self):
+        config = self.child / '.git/config.worktree'
+        run_git = self.local.run_git
+
+        def changing_git(*arguments, **options):
+            result = run_git(*arguments, **options)
+            config.write_bytes(b'[core]\n')
+            return result
+
+        own = (self.child / '.git').resolve()
+        with patch.object(self.local, 'run_git', side_effect=changing_git):
+            self.assertEqual(own, self.local.cache_common_directory(self.child))
+        # The repository is back to what the first call read before git ran.
+        config.unlink()
+        self.assertEqual((own, 1), self.ask(self.child))
+
+    def test_other_owner_is_never_cached(self):
+        owner = os.geteuid() + 1 if hasattr(os, 'geteuid') else 1
+        with patch.object(self.local.os, 'geteuid', return_value=owner, create=True):
+            self.assertIsNone(self.local._get_common_directory_inputs(self.child))
+            own = (self.child / '.git').resolve()
+            self.assertEqual((own, 1), self.ask(self.child))
+            self.assertEqual((own, 1), self.ask(self.child))
+
+    def test_git_directory_of_another_owner_is_never_cached(self):
+        # In a linked worktree the git directory is not the .git entry, so its
+        # owner is a check of its own. A normal user cannot give a directory
+        # away, so os.stat reports another owner for the git directory alone.
+        source, worktree, _commondir = self.linked_worktree()
+        gitdir = (source / '.git/worktrees/worktree').resolve()
+        if self.CACHING:
+            self.assertIsNotNone(self.local._get_common_directory_inputs(worktree))
+        real_stat = os.stat
+
+        def stat(path, *arguments, **options):
+            result = real_stat(path, *arguments, **options)
+            if Path(path) == gitdir:
+                return SimpleNamespace(st_uid=result.st_uid + 1)
+            return result
+        with patch.object(self.local.os, 'stat', stat):
+            self.assertIsNone(self.local._get_common_directory_inputs(worktree))
+            common = (source / '.git').resolve()
+            self.assertEqual((common, 1), self.ask(worktree))
+            self.assertEqual((common, 1), self.ask(worktree))
+
+    def test_variables_git_never_sees_keep_the_stored_answer(self):
+        own = self.prime(self.child)
+        # run_git strips these before git starts, so they cannot change its answer.
+        with patch.dict(os.environ, {'GIT_DIR': str(self.parent / '.git'),
+                                     'GIT_WORK_TREE': str(self.parent)}):
+            self.assertEqual(own, self.fresh(self.child))
+            self.assertEqual((own, 0 if self.CACHING else 1), self.ask(self.child))
+
+    def test_windows_never_caches(self):
+        with patch.object(self.local, 'sys', SimpleNamespace(platform='win32')):
+            self.assertIsNone(self.local._get_common_directory_inputs(self.child))
+
+    def test_memo_keeps_only_the_newest_answers(self):
+        checkouts = [self.init(self.root / name) for name in ('first', 'second', 'third')]
+        with patch.object(self.local, '_COMMON_DIRECTORY_LIMIT', 2):
+            for checkout in checkouts:
+                self.prime(checkout)
+            self.assertLessEqual(len(self.local._COMMON_DIRECTORIES), 2)
+            first, _second, third = [(path / '.git').resolve() for path in checkouts]
+            self.assertEqual((third, 0 if self.CACHING else 1), self.ask(checkouts[2]))
+            self.assertEqual((first, 1), self.ask(checkouts[0]))
+
+    def test_second_path_to_the_same_checkout_reuses_the_answer(self):
+        own = self.prime(self.child)
+        alias = self.root / 'alias'
+        self.link(alias, self.child)
+        self.assertEqual((own, 0 if self.CACHING else 1), self.ask(alias))
 
 
 class LocalVerifierRouteTests(unittest.TestCase):
