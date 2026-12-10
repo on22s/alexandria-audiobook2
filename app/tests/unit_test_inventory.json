@@ -10265,6 +10265,7 @@
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_second_path_to_the_same_checkout_reuses_the_answer"
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_shared_objects_or_refs_replaced_by_a_file_is_refused_again"
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_unsupported_repository_format_is_refused_again"
+    , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_variables_git_never_sees_keep_the_stored_answer"
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_windows_never_caches"
     , "tests.test_local_unit_shards.CommonDirectoryCacheTests.test_written_worktree_config_asks_git_again"
     , "tests.test_local_unit_shards.LocalAggregationTests.test_crash_timeout_skip_and_forged_exit_fail_closed"

@@ -1431,6 +1431,14 @@ class CommonDirectoryCacheTests(unittest.TestCase):
             self.assertEqual((common, 1), self.ask(worktree))
             self.assertEqual((common, 1), self.ask(worktree))
 
+    def test_variables_git_never_sees_keep_the_stored_answer(self):
+        own = self.prime(self.child)
+        # run_git strips these before git starts, so they cannot change its answer.
+        with patch.dict(os.environ, {'GIT_DIR': str(self.parent / '.git'),
+                                     'GIT_WORK_TREE': str(self.parent)}):
+            self.assertEqual(own, self.fresh(self.child))
+            self.assertEqual((own, 0 if self.CACHING else 1), self.ask(self.child))
+
     def test_windows_never_caches(self):
         with patch.object(self.local, 'sys', SimpleNamespace(platform='win32')):
             self.assertIsNone(self.local._get_common_directory_inputs(self.child))
