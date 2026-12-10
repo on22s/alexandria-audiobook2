@@ -1739,12 +1739,18 @@ _REAL_CENSUS = {}
 
 
 def _copy_census(census):
-    """A census whose containers and sites belong to the caller alone."""
+    """A census whose containers, sites and site entries belong to the caller alone.
+
+    Each site's parsed condition module is still shared; no check changes it.
+    """
     copied = copy.copy(census)
     for name, value in vars(census).items():
         if isinstance(value, (dict, list)):
             setattr(copied, name, copy.copy(value))
-    copied.sites = {key: copy.copy(site) for key, site in census.sites.items()}
+    copied.sites = {}
+    for key, site in census.sites.items():
+        copied.sites[key] = copy.copy(site)
+        copied.sites[key].entries = list(site.entries)
     return copied
 
 
@@ -2687,6 +2693,7 @@ def _assert_real_census_reuse(case):
                 case.assertEqual(fresh(declarations), _census_view(result))
                 result.sites[key].declaration = 'tampered'
                 result.sites[key].metrics = (99, 99, 99, True)
+                result.sites[key].entries.append(('tampered.py', 'Tampered', 'digest'))
                 result.sites.pop(key)
                 result.refused.append('tampered')
                 result.runtime[('tampered.py', 'Tampered.test')] = ()
