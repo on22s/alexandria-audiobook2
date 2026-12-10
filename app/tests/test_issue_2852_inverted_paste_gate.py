@@ -12,7 +12,10 @@ Now an opened span that closes on a possessive-shaped mark after skipping an
 earlier one is `unresolved_single_boundary`, so every reader refuses both
 readings. The displayed-object recognizer settles a later speech that a
 lead-in tag introduces, so the #2571 completed controls admit the truthful
-rows. All text is synthetic (Rule 27).
+rows. It settles nothing when the quoted words do not end on speech
+punctuation (a title), or when the chunk ends where a destination may be cut,
+whether the next chunk or the end of the book follows (#2571). All text is
+synthetic (Rule 27).
 """
 import contextlib
 import io
@@ -24,21 +27,31 @@ import pass_quality
 from pass_quality import analyze_outer_quote_regions, validate_segment_quality
 from routers import script
 from three_pass_generate import three_pass_checkpoint_path
+from generate_script import split_into_chunk_records
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
 
 HEAD = "‘Yes’ she said, holding up 'Exhibit «Q»' to the jurors’ faces."
 REPORT = "she said, holding up 'Exhibit «Q»' to the jurors’ faces."
 LEAD = " Mara yelled ‘Run!’ (her sole warning) and "
-# The #2571 sources: the issue's clipped endings and the completed controls.
-# The #2852 source is the first completed control.
+# The #2571 completed controls. The #2852 source is the first.
 TAILS = {
     "2571a completed (#2852)": "dashed past the Rev. Green.",
     "2571b completed": "ran across the flooded road.",
-    "2571a clipped": "dashed past the Rev.",
-    "2571b clipped": "ran across the flooded.",
 }
 SETTLED = {label: HEAD + LEAD + tail for label, tail in TAILS.items()}
 SETTLED["2700"] = HEAD + " Mara yelled ‘Run!’ and left."
+# The #2571 clipped endings, and the text a later chunk would continue with.
+# Owner decision 2026-12-10: the end of the book is a cut like any other.
+CLIPPED = {
+    "2571a clipped": (HEAD + LEAD + "dashed past the Rev.", " Green,"),
+    "2571b clipped": (HEAD + LEAD + "ran across the flooded.", " road,"),
+}
+# #2852 review: the words after a lead-in are a title, not a speech.
+TITLES = {
+    "Hamlet": (HEAD + " The clerk said ‘Hamlet’ was sold out and left.", "Hamlet"),
+    "called": (HEAD + " Mara called ‘The Crown’ a dump and left.", "The Crown"),
+    "said": (HEAD + " Mara said ‘The Crown’ was shut and left.", "The Crown"),
+}
 PASSWORD = HEAD + " She said the password ‘Silver birch’"
 # #2569: the clipped chunk, the completed sentence, and the numbered
 # handbook controls. The marks do not settle which `s’` closes `‘Yes`.
@@ -84,6 +97,16 @@ def _password_readings(source):
                                  ("SPOKEN", "Silver birch"), ("NARRATOR", ending)),
         "password narrated": _rows(("SPOKEN", "Yes"),
                                    ("NARRATOR", REPORT + " She said the password ‘Silver birch’ " + ending)),
+    }
+
+
+def _title_readings(source, title):
+    """The title as SPOKEN (the marks' reading), and inside the narration."""
+    before, after = source.split(" ‘" + title + "’ ")
+    report = before.split("’ ", 1)[1]
+    return {
+        "title spoken": _rows(("SPOKEN", "Yes"), ("NARRATOR", report), ("SPOKEN", title), ("NARRATOR", after)),
+        "title narrated": _rows(("SPOKEN", "Yes"), ("NARRATOR", source.split("’ ", 1)[1])),
     }
 
 
@@ -155,6 +178,12 @@ class LeadInTagTests(unittest.TestCase):
                 (" He waited. Mara yelled", True),
                 (" Mara yelled,", True),
                 (" Then Mara yelled", False),
+                # The sentence must start at the tag, not after a comma or a
+                # semicolon.
+                (" He waited, Mara yelled", False),
+                (" He waited; Mara yelled", False),
+                # A role that can name a thing needs a vocal verb or manner.
+                (" The guide said", False),
                 (" The clerk saw that Mara yelled", False),
                 (" Mara waved", False),
                 (" The rock said", False),
@@ -173,6 +202,117 @@ class LeadInTagTests(unittest.TestCase):
         analysis = analyze_outer_quote_regions(HEAD + " Mara yelled ‘Run!’ and left")
         self.assertNotIn("exact_displayed_object", analysis)
         self.assertTrue(analysis["unresolved_single_boundary"])
+
+    def test_a_lead_in_the_display_does_not_know_settles_nothing(self):
+        # A sentence that starts after a comma or a semicolon, a role that can
+        # name a thing, and a speech in the other glyph from the reply.
+        for tail in (" He waited, Mara yelled ‘Run!’ and left.",
+                     " He waited; Mara yelled ‘Run!’ and left.",
+                     " The guide said ‘Run!’ and left.",
+                     " Mara yelled 'Run!' and left."):
+            with self.subTest(tail=tail):
+                analysis = analyze_outer_quote_regions(HEAD + tail)
+                self.assertNotIn("exact_displayed_object", analysis)
+                self.assertTrue(analysis["unresolved_single_boundary"])
+
+    def test_a_tail_holding_a_quote_settles_nothing(self):
+        # The tail after a lead-in speech must be quote-free narration.
+        analysis = analyze_outer_quote_regions(HEAD + " Mara yelled ‘Run!’ and read “Exit” aloud.")
+        self.assertNotIn("exact_displayed_object", analysis)
+
+
+class LeadInTitleTests(unittest.TestCase):
+    """#2852 review finding 1: a title after a lead-in is not certified as speech."""
+
+    def test_a_title_after_a_lead_in_settles_nothing(self):
+        for label, (source, _title) in TITLES.items():
+            with self.subTest(source=label):
+                analysis = analyze_outer_quote_regions(source)
+                self.assertNotIn("exact_displayed_object", analysis)
+                self.assertTrue(analysis["unresolved_single_boundary"])
+                self.assertTrue(analysis["uncertain_single_quoted_speech"])
+
+    def test_both_readings_of_a_title_are_refused(self):
+        for label, (source, title) in TITLES.items():
+            for reading, rows in _title_readings(source, title).items():
+                with self.subTest(source=label, reading=reading):
+                    for report in _gates(source, rows):
+                        self.assertEqual([UNRESOLVED], report["findings"])
+
+    def test_a_speech_ending_on_a_comma_still_settles(self):
+        source = HEAD + " Mara said ‘Go,’ and left."
+        analysis = analyze_outer_quote_regions(source)
+        self.assertTrue(analysis["exact_displayed_object"])
+        self.assertEqual(_truthful(source), analysis["regions"])
+
+    def test_speech_punctuation_is_the_adoption_rule(self):
+        # One decision with `is_speech_shaped_single_span` (Rule 15).
+        for words, expected in (("Run!", True), ("Go,", True), ("Wait.", True), ("Why?", True),
+                                ("Well…", True), ("But—", True), ("But –", True), ("Stop --", True),
+                                ("Run! ", True), ("Hamlet", False), ("The Crown", False),
+                                ("a-", False), ("", False)):
+            with self.subTest(words=words):
+                text = "‘" + words + "’"
+                self.assertIs(expected, pass_quality._ends_on_speech_punctuation(text, 1, len(text) - 1))
+                span = (0, 1, len(text) - 1, len(text) - 1)
+                self.assertIs(expected, pass_quality.is_speech_shaped_single_span(text, span))
+
+
+class ClippedDestinationTests(unittest.TestCase):
+    """#2571, owner decision 2026-12-10: the end of the book is a cut like any other."""
+
+    def test_a_clipped_chunk_is_not_settled(self):
+        for label, (source, _following) in CLIPPED.items():
+            with self.subTest(source=label):
+                analysis = analyze_outer_quote_regions(source)
+                self.assertNotIn("exact_displayed_object", analysis)
+                self.assertTrue(analysis["unresolved_single_boundary"])
+
+    def test_both_pastes_of_a_clipped_chunk_are_refused(self):
+        for label, (source, _following) in CLIPPED.items():
+            with self.subTest(source=label):
+                for rows in (_truthful(source), _inverted(source)):
+                    for report in _gates(source, rows):
+                        self.assertEqual([UNRESOLVED], report["findings"])
+
+    def test_a_speech_tagged_after_it_is_not_settled_at_a_cut_either(self):
+        analysis = analyze_outer_quote_regions(HEAD + " ‘Run!’ Mara shouted past the Rev.")
+        self.assertNotIn("exact_displayed_object", analysis)
+        self.assertTrue(analysis["unresolved_single_boundary"])
+
+    def test_an_ordinary_destination_still_settles(self):
+        source = HEAD + LEAD + "ran to the door."
+        analysis = analyze_outer_quote_regions(source)
+        self.assertTrue(analysis["exact_displayed_object"])
+        for report in _gates(source, _truthful(source)):
+            self.assertTrue(report["passed"], report["findings"])
+
+    def test_the_clippable_destination_is_the_planner_cut_rule(self):
+        # The half of `get_risky_destination_cut` that reads only the text
+        # before the cut: a capitalized title abbreviation, or an article and
+        # a path condition.
+        for left, expected in (
+                ("dashed past the Rev.", ("the", "Rev")),
+                ("ran over to Dr.", (None, "Dr")),
+                ("ran across the flooded.", ("the", "flooded")),
+                ("ran across a blocked.", ("a", "blocked")),
+                ("dashed past the rev.", None),
+                ("ran across flooded.", None),
+                ("ran to the door.", None),
+                ("dashed past the Rev. Green.", None),
+                ("ran across the flooded road.", None),
+                ("dashed past the Rev", None)):
+            with self.subTest(left=left):
+                self.assertEqual(expected, pass_quality._get_clippable_destination(left))
+        for left, right, expected in (
+                ("dashed past the Rev.", "Green.", ("Rev", "Green")),
+                ("ran across the flooded.", "road.", ("flooded", "road")),
+                ("dashed past the rev.", "Green.", None),
+                ("ran across flooded.", "road.", None),
+                ("ran across the flooded.", "road,", None),
+                ("dashed past the Rev.", "The", None)):
+            with self.subTest(left=left, right=right):
+                self.assertEqual(expected, pass_quality.get_risky_destination_cut(left, right))
 
 
 class UnsettledCloserTests(unittest.TestCase):
@@ -223,6 +363,31 @@ class UnsettledCloserTests(unittest.TestCase):
                 self.assertIs(expected, bool(analysis.get("unresolved_single_boundary")),
                               analysis.get("adopted_single_quote_spans"))
 
+    def test_any_whitespace_after_the_mark_counts(self):
+        # A hard-wrapped line puts a line break after `jurors’`.
+        for space in ("\n", "\t"):
+            with self.subTest(space=space):
+                source = ("‘Yes’ she said, raising 'Exhibit «Q»' to the jurors’" + space
+                          + "faces. Mara yelled ‘Run!’ and left.")
+                self.assertTrue(analyze_outer_quote_regions(source)["unresolved_single_boundary"])
+                self.assertTrue(pass_quality._is_possessive_shaped_mark(source, source.index("’" + space)))
+
+    def test_the_check_runs_without_the_sibling_reading(self):
+        source = UNSETTLED_2569["2569 clipped"]
+        analysis = analyze_outer_quote_regions(source, mixed_siblings=False)
+        self.assertTrue(analysis["unresolved_single_boundary"])
+        self.assertTrue(analysis["uncertain_single_quoted_speech"])
+
+    def test_a_contraction_before_the_possessive_does_not_hide_it(self):
+        # The first same-glyph mark in the span is `Don’t`; the second,
+        # `boys’`, is the one that can close the speech.
+        source = "‘Don’t show the boys’ dad «Q» or the jurors’ faces. Mara yelled ‘Run!’ and left."
+        self.assertTrue(analyze_outer_quote_regions(source)["unresolved_single_boundary"])
+        inverted = _rows(("SPOKEN", "Don’t show the boys’ dad Q or the jurors"),
+                         ("NARRATOR", "faces. Mara yelled ‘Run!’ and left."))
+        for report in _gates(source, inverted):
+            self.assertEqual([UNRESOLVED], report["findings"])
+
     def test_only_a_span_the_analysis_opens_is_checked(self):
         # A narration quotation in a double-quoted book is not adopted (#2568),
         # so its own pairing certifies nothing and main's regions stay.
@@ -259,6 +424,23 @@ class KnownLimitTests(unittest.TestCase):
         self.assertEqual([(0, 1, 44, 44)], analysis["adopted_single_quote_spans"])
         self.assertNotIn("unresolved_single_boundary", analysis)
         self.assertEqual("Yes’ she said, holding Q up to the jurors", analysis["regions"][0]["text"])
+
+
+class KnownLimitNestedSpeechTests(unittest.TestCase):
+    def test_a_nested_speech_ending_on_a_plural_possessive_is_refused(self):
+        # Known limit (#2852 review finding 2): `Smiths’` and `Joneses’` can
+        # each close the speech, so the truthful rows are refused with the
+        # marks' split. Base passed the truthful rows. No measured corpus
+        # holds this shape (0 chunks in 60 Gutenberg novels, PDNC and a
+        # British-convention copy of PDNC).
+        source = "‘We fixed the Smiths’ fence and shouted “Done!” for the Joneses’ she said. Mara left."
+        analysis = analyze_outer_quote_regions(source)
+        self.assertTrue(analysis["unresolved_single_boundary"])
+        self.assertTrue(analysis["uncertain_single_quoted_speech"])
+        truthful = _rows(("SPOKEN", "We fixed the Smiths’ fence and shouted Done! for the Joneses"),
+                         ("NARRATOR", "she said. Mara left."))
+        for report in _gates(source, truthful):
+            self.assertEqual([UNRESOLVED], report["findings"])
 
 
 class RecoveryRouteTests(unittest.TestCase):
@@ -327,6 +509,73 @@ class RecoveryRouteTests(unittest.TestCase):
         for rows in (_truthful(source), _inverted(source)):
             with self.subTest(rows=rows[0]["text"]):
                 self._assert_refused(source, rows, [("mixed_quote_region", "unresolved_single_boundary")])
+
+    def _failed_mid_book(self, source, following):
+        """Fail Pass 1 on `source` as the second chunk of a book that goes on."""
+        filler = "The jury reviewed the documents and heard further details from the clerk. " * 5
+        rest = following + " and they kept running" + " far along the wide and windy street" * 12 + " until dusk."
+        book = filler.strip() + "\n\n" + source + rest
+        self.assertEqual(source, split_into_chunk_records(book, 500)[1]["text"])
+        harness = _Harness({}, config=_config(force_segment_llm=True, custom_chunk=500), source_text=book)
+        self.addCleanup(harness.close)
+        command, *_ = harness.admit()
+        factory = _factory(dict(_payloads(), segment_by_source={source: _inverted(source)}))
+        with contextlib.redirect_stdout(io.StringIO()):
+            harness.worker(command, factory, policy="fail")
+        path = Path(three_pass_checkpoint_path(str(harness.script_path)))
+        checkpoint = json.loads(path.read_text())
+        self.assertEqual(("segment", 2, source),
+                         (checkpoint["failed"]["pass"], checkpoint["failed"]["chunk"], checkpoint["failed"]["source"]))
+        return harness, path, checkpoint
+
+    def _assert_kept(self, harness, path, checkpoint, response, findings):
+        self.assertEqual(422, response.status_code, response.text)
+        self.assertEqual(findings, [(f["code"], f.get("rule")) for f in response.json()["detail"]["findings"]])
+        after = json.loads(path.read_text())
+        self.assertEqual(script.get_script_recovery_token(checkpoint), script.get_script_recovery_token(after))
+        self.assertEqual("segment_failed", after["stage"])
+        self.assertEqual(checkpoint.get("segmented") or [], after.get("segmented") or [])
+
+    def test_a_clipped_chunk_refuses_the_paste_at_the_end_of_the_book_and_mid_book(self):
+        # The literal #2571 repro: `Yes` and `Run!` as speech. The chunk that
+        # ends the book and the chunk a later chunk continues are refused alike.
+        unresolved = [("mixed_quote_region", "unresolved_single_boundary")]
+        for label, (source, following) in CLIPPED.items():
+            with self.subTest(source=label, layout="end of book"):
+                self._assert_refused(source, _truthful(source), unresolved)
+            with self.subTest(source=label, layout="mid-book cut"):
+                harness, path, checkpoint = self._failed_mid_book(source, following)
+                before = harness.snapshot()
+                response = self._paste(harness, checkpoint, _truthful(source))
+                self._assert_kept(harness, path, checkpoint, response, unresolved)
+                self.assertEqual(before, harness.snapshot())
+
+    def test_a_clipped_chunk_refuses_skip_at_the_end_of_the_book_and_mid_book(self):
+        unresolved = [("mixed_quote_region", "unresolved_single_boundary")]
+        for label, (source, following) in CLIPPED.items():
+            for layout, fail in (("end of book", lambda: self._failed(source)),
+                                 ("mid-book cut", lambda: self._failed_mid_book(source, following))):
+                with self.subTest(source=label, layout=layout):
+                    # One harness at a time: they share the app's state.
+                    harness, path, checkpoint = fail()
+                    before = harness.snapshot()
+                    response = harness.api("post", "/api/generate_script/skip",
+                                           {"chunk": checkpoint["failed"]["chunk"]})
+                    self._assert_kept(harness, path, checkpoint, response, unresolved)
+                    self.assertEqual(before, harness.snapshot())
+
+    def test_a_title_after_a_lead_in_is_not_saved_as_speech(self):
+        # #2852 review finding 1: Skip saved SPOKEN `The Crown` with 200, and
+        # the paste that made it speech rotated the token.
+        unresolved = [("mixed_quote_region", "unresolved_single_boundary")]
+        for label, (source, title) in TITLES.items():
+            with self.subTest(source=label, action="skip"):
+                harness, path, checkpoint = self._failed(source)
+                response = harness.api("post", "/api/generate_script/skip",
+                                       {"chunk": checkpoint["failed"]["chunk"]})
+                self._assert_kept(harness, path, checkpoint, response, unresolved)
+            with self.subTest(source=label, action="paste"):
+                self._assert_refused(source, _title_readings(source, title)["title spoken"], unresolved)
 
     def test_native_pass_1_follows_the_gate(self):
         source = SETTLED["2571a completed (#2852)"]
