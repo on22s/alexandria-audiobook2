@@ -1237,6 +1237,39 @@ def _has_unclosed_nested_prefix(text, failed_ranges):
 _SINGLE_LINE_BREAK = re.compile(r"(?:\r\n|[\r\n\u2028\u2029])[ \t]*")
 
 
+def _is_possessive_shaped_mark(text, index):
+    """Does the mark at `index` follow an `s` and precede whitespace (`dogs’ `)?
+
+    This is the shape the closer predicate sends to the possessive lookahead
+    (`_walk_single_quote_closer`): the mark can be a plural possessive or the
+    end of a speech whose last word ends in `s`.
+    """
+    return (index > 0 and text[index - 1].lower() == "s"
+            and index + 1 < len(text) and text[index + 1].isspace())
+
+
+def _has_unsettled_possessive_closer(text, spans):
+    """Does a span close on a possessive-shaped mark after skipping an earlier one?
+
+    In `‘Yes’ she said, holding up 'Exhibit «Q»' to the jurors’ faces.` both
+    `Yes’` and `jurors’` can close the speech or be possessives. The scan reads
+    the first as a possessive because a paired quote lies before the second,
+    and the second as the closer because a later speech follows it. Either
+    mark can close the span, so the marks do not settle where the speech ends
+    (#2852).
+    """
+    for _opener, start, end, closer in spans:
+        if not _is_possessive_shaped_mark(text, closer):
+            continue
+        mark = text[closer]
+        position = text.find(mark, start, end)
+        while position != -1:
+            if _is_possessive_shaped_mark(text, position):
+                return True
+            position = text.find(mark, position + 1, end)
+    return False
+
+
 def _has_clipped_single_continuation(text, failed_ranges):
     """An unclosed speech, an inner quotation, then a line reopening the speech."""
     for start, _ in failed_ranges:
@@ -1949,6 +1982,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
               or _has_clipped_single_continuation(text, _failed_single_ranges)):
             result.update(unresolved_single_boundary=True,
                           uncertain_single_quoted_speech=True)
+    if (not result.get("exact_displayed_object")
+            and _has_unsettled_possessive_closer(text, opened_single_spans)):
+        # The regions above take one of two readings the marks support equally,
+        # so no reader may certify either (#2852).
+        result.update(unresolved_single_boundary=True,
+                      uncertain_single_quoted_speech=True)
     if unverified_dash:
         result["unverified_dash"] = True
         # The gate can still vouch for the opening speech of each unverified
@@ -13079,6 +13118,25 @@ def _is_quote_free_trailing_narration(trailing):
 _DISPLAY_TITLE = re.compile(r'(?P<open>["“])(?P<body>[^"“”\r\n]{1,120})(?P<close>["”])')
 
 
+def _is_display_lead_in_tag(prefix):
+    """Is `prefix` a sentence that is only a speaker and a speech verb (`Mara yelled`)?
+
+    The speaker needs the positive evidence a closing sibling tag needs
+    (`_is_standalone_sibling_tag`), and the sentence starts at the tag, so a
+    verb inside a longer clause (`The clerk saw that Mara yelled`) does not
+    introduce the quotation.
+    """
+    match = _AUTO_GROUNDED_LEAD.search(prefix)
+    if match is None:
+        return False
+    before = prefix[:match.start()].rstrip()
+    if before and before[-1] not in _SENTENCE_END:
+        return False
+    return _is_positive_mixed_sibling_speaker(
+        match["subject"].split(), before, is_physical_vocal_verb=False,
+        has_human_voice_manner=False)
+
+
 def _get_display_continuation(match):
     """Keep lexical titles in the report and a separately tagged speech in its own region."""
     trailing = match["trailing"] or ""
@@ -13093,13 +13151,18 @@ def _get_display_continuation(match):
         opener, start, end, closer = spans[0]
         tag = trailing[closer + 1:].strip()
         prefix = trailing[:opener].rstrip()
-        if (trailing[opener] != match["open"] or (prefix and prefix[-1] not in _SENTENCE_END)
+        lead_in = bool(prefix) and prefix[-1] not in _SENTENCE_END
+        if (trailing[opener] != match["open"] or (lead_in and not _is_display_lead_in_tag(prefix))
                 or not tag or tag[-1] not in _SENTENCE_END
                 or not _has_balanced_inner_quotes(trailing, start, end)
                 or not _is_quote_free_trailing_narration(tag)):
             return None
         report_end = len(prefix)
-        if (_is_standalone_sibling_tag(tag, prefix)
+        if lead_in:
+            # The lead-in names the speaker, so the rest of the sentence is
+            # narration (`Mara yelled ‘Run!’ and left.`, #2852).
+            dialogue = [{"type": "SPOKEN", "text": trailing[start:end]}, {"type": "NARRATOR", "text": tag}]
+        elif (_is_standalone_sibling_tag(tag, prefix)
                 and _get_sibling_source_kind(prefix, tag) != "conflict"):
             dialogue = [{"type": "SPOKEN", "text": trailing[start:end]}, {"type": "NARRATOR", "text": tag}]
         else:
