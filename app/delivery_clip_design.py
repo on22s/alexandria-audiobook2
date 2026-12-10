@@ -7,6 +7,9 @@ routes in ``routers/voices.py`` run the render through the Designer's own
 preview worker and publish the result. This module holds the decisions they
 share; it reads no file and imports no router.
 """
+import re
+
+from delivery_clips import DELIVERY_CLIP_NAMES
 from speaker_traits import CHILD_AGE_GROUPS, get_normalized_age_group
 from utils import secure_filename
 
@@ -15,6 +18,44 @@ DEFAULT_DELIVERY_PHRASES = {"whisper": "whispering softly", "shout": "shouting a
 MAX_DELIVERY_PHRASE = 200
 # A catalogue clip is valid only for the design these row fields describe.
 DESIGN_IDENTITY_KEYS = ("filename", "seed", "description", "sample_text", "language")
+
+
+def get_delivery_clip_filename(row_id, clip, sha256):
+    """-> the file name a freeze of this Designer row writes for one clip's bytes."""
+    return f"{row_id}__{clip}__{sha256[:12]}.wav"
+
+
+def is_delivery_clip_filename(row_id, name):
+    """True when ``name`` has the form ``get_delivery_clip_filename`` gives this row."""
+    clips = "|".join(re.escape(clip) for clip in DELIVERY_CLIP_NAMES)
+    return re.fullmatch(f"{re.escape(row_id)}__(?:{clips})__[0-9a-f]{{12}}\\.wav", name) is not None
+
+
+def get_references_in_use(document, released_reference, resolve_reference):
+    """-> the resolved paths one saved document's voices read.
+
+    Every dict with a ``ref_audio`` counts: a voice, a state version, a clip
+    record or a cast member. A clip record whose ``for_ref_audio`` is
+    ``released_reference`` does not: it refuses once that neutral is gone or
+    rewritten, so it keeps no file in use.
+    """
+    released = resolve_reference(released_reference)
+    used, pending = set(), [document]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, list):
+            pending.extend(node)
+            continue
+        if not isinstance(node, dict):
+            continue
+        pending.extend(node.values())
+        reference, bound_to = node.get("ref_audio"), node.get("for_ref_audio")
+        if not isinstance(reference, str) or not reference:
+            continue
+        if isinstance(bound_to, str) and bound_to and resolve_reference(bound_to) == released:
+            continue
+        used.add(resolve_reference(reference))
+    return used
 
 
 def get_validated_delivery_phrase(phrase):
@@ -91,8 +132,12 @@ def is_child_voice(target, voice, row):
 
     A state version without an ``age_group`` of its own has its base voice's,
     which the materialized ``voice`` carries (``age_group`` is not overlaid).
+    An ``unknown`` age is no age of its own either.
     """
-    ages = ((target or {}).get("age_group") or (voice or {}).get("age_group"),
+    own = (target or {}).get("age_group")
+    if get_normalized_age_group(own) == "unknown":
+        own = None
+    ages = (own or (voice or {}).get("age_group"),
             (voice or {}).get("reference_age_group"), (row or {}).get("age_group"))
     return any(get_normalized_age_group(age) in CHILD_AGE_GROUPS for age in ages)
 

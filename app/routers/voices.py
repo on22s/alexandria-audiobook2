@@ -73,8 +73,9 @@ from delivery_clips import (DELIVERY_CLIP_NAMES, MAX_DELIVERY_LINES, DeliveryCli
                             get_delivery_clip_record, get_delivery_line_index,
                             get_validated_delivery_lines, is_delivery_version_id)
 from delivery_clip_design import (DESIGN_IDENTITY_KEYS, get_catalogue_clip, get_clip_record_users,
-                                  get_delivery_design_description, get_delivery_phrase, get_design_availability,
-                                  get_designed_row, get_validated_delivery_phrase, is_child_voice)
+                                  get_delivery_clip_filename, get_delivery_design_description,
+                                  get_delivery_phrase, get_design_availability, get_designed_row,
+                                  get_validated_delivery_phrase, is_child_voice)
 from timeline_anchors import (TIMELINE_KEYS, TIMELINE_VIEW_FIELDS, ambiguous_uids, build_uid_index, delete_style_points,
                               canonical_point_payload,
                               get_anchor_uid, get_timeline_index_spelling, replace_style_point,
@@ -1751,11 +1752,26 @@ def _publish_delivery_clip(staging, receipt, name):
 
     ``os.link`` fails on an existing name instead of replacing it, so two
     freezes of one preview cannot both publish: the second reuses the file.
+    A file system without hard links (FAT, exFAT, some network shares) gets
+    the same rule from an exclusive create that reserves the name; the staged
+    file then replaces only that empty reservation.
     """
     from routers.voice_design import DESIGNED_VOICES_DIR, _sha256_file
     dest = os.path.join(DESIGNED_VOICES_DIR, name)
     try:
-        os.link(staging, dest)
+        try:
+            os.link(staging, dest)
+        except FileExistsError:
+            raise
+        except OSError as exc:
+            logger.info("No hard link for delivery clip %s (%s); publishing through a reserved name", name, exc)
+            os.close(os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)))
+            try:
+                os.replace(staging, dest)
+            except BaseException:
+                if not os.path.islink(dest) and os.path.isfile(dest) and os.path.getsize(dest) == 0:
+                    os.remove(dest)  # this call's empty reservation, nothing else
+                raise
     except FileExistsError:
         if os.path.islink(dest) or not os.path.isfile(dest) or _sha256_file(dest) != receipt["sha256"]:
             raise AppError(409, "Another file already has this delivery clip's name.",
@@ -1783,7 +1799,7 @@ def _save_delivery_clip_catalogue(row, clip, staging, design, receipt):
     """
     from routers.voice_design import DESIGNED_VOICES_DIR, DESIGNED_VOICES_MANIFEST
     from delivery_clips import get_voice_asset_sha256
-    name = f"{row['id']}__{clip}__{receipt['sha256'][:12]}.wav"
+    name = get_delivery_clip_filename(row["id"], clip, receipt["sha256"])
     with file_lock(DESIGNED_VOICES_MANIFEST):
         manifest = _load_manifest(DESIGNED_VOICES_MANIFEST, for_update=True)
         current = next((item for item in manifest if item.get("id") == row["id"]), None)
@@ -1826,8 +1842,12 @@ def _freeze_delivery_clip(speaker, clip, request):
     try:
         name = _save_delivery_clip_catalogue(row, clip, staging, design, receipt)
     finally:
-        if os.path.exists(staging):
-            os.remove(staging)
+        try:
+            if os.path.exists(staging):
+                os.remove(staging)
+        except OSError:
+            # The clip is already published and catalogued; a left hidden staging file costs only disk.
+            logger.warning("Could not remove delivery clip staging file %s", staging, exc_info=True)
     # The catalogue clip stays valid on its own if this bind is refused.
     return _bind_delivery_clip(speaker, clip, request, "designed_voices/" + name, row["sample_text"],
                                design_row_id=row["id"])
@@ -1854,11 +1874,14 @@ async def delete_delivery_clip(speaker: str, clip: DeliveryClipName,
     ``clear_lines`` removes those assignments in the same write. Deleting a
     state version's last clip makes that state read its base voice's clips, so
     ``fallback_lines`` lists the state's other assigned lines whose clip now
-    comes from the base voice.
+    comes from the base voice, and ``refusing_lines`` those whose clip neither
+    has. Those lines refused before the delete (the state had only this clip)
+    and still do, so they do not block it.
     """
     from delivery_clips import _get_line_assignments, _get_timed_config
     cleared = []
     fallback = []
+    refusing = []
     def remove(current, chunks):
         target, _voice = _get_delivery_clip_target(speaker, current, version_id)
         clips = target.get("delivery_clips")
@@ -1882,8 +1905,12 @@ async def delete_delivery_clip(speaker: str, clip: DeliveryClipName,
             current.pop("delivery_lines", None)
         remaining = {name: record for name, record in clips.items() if name != clip}
         if version_id is not None and not remaining:  # before the pop: ``timed`` shares the version dict
-            fallback.extend(sorted(index for name in set(assignments.values()) - {clip}
-                                   for index in get_clip_record_users(timed, assignments, name, version_id)))
+            base = current.get("delivery_clips")
+            for name in set(assignments.values()) - {clip}:
+                users_of_name = get_clip_record_users(timed, assignments, name, version_id)
+                (fallback if isinstance(base, dict) and name in base else refusing).extend(users_of_name)
+            fallback.sort()
+            refusing.sort()
         if remaining:
             target["delivery_clips"] = remaining
         else:
@@ -1896,7 +1923,7 @@ async def delete_delivery_clip(speaker: str, clip: DeliveryClipName,
     target = entry if version_id is None else entry["versions"][version_id]
     return {"status": "deleted", "speaker": speaker, "clip": clip,
             "delivery_clips": target.get("delivery_clips", {}), "cleared_lines": len(cleared),
-            "fallback_lines": fallback, "revision": revision}
+            "fallback_lines": fallback, "refusing_lines": refusing, "revision": revision}
 
 
 @router.delete("/api/voices/{speaker}/style_timeline/{from_index}")

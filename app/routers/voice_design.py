@@ -32,6 +32,7 @@ from core import (
     process_state,
     project_manager,
 )
+from delivery_clip_design import get_references_in_use, is_delivery_clip_filename
 from utils import atomic_json_write, file_lock, get_unique_id
 from voice_reference_import import import_reference_audio
 from audio_channel_staging import AudioChannelStaging
@@ -281,7 +282,6 @@ def _save_voice_design(request):
                                     f".{dest_filename}.{get_unique_id('stage')}.tmp")
         backup_path = staging_path + ".backup"
         retain_backup = False
-        stale_clips = None
         try:
             shutil.copy2(preview_path, staging_path)
             if receipt is not None:
@@ -308,7 +308,7 @@ def _save_voice_design(request):
                 # An Edit of the description, sample text or seed alone keeps them;
                 # each catalogue entry records the design it was rendered from.
                 if new_waveform:
-                    stale_clips = existing.pop("delivery_clips", None)
+                    existing.pop("delivery_clips", None)
                 # A new entry without provenance must not inherit a stale
                 # seed/language from the voice being replaced.
                 for key in ("seed", "language"):
@@ -330,7 +330,8 @@ def _save_voice_design(request):
                             f"Designed voice rollback failed; recovery audio kept at {backup_path}: "
                             f"{rollback_error}") from error
                     raise
-                _remove_delivery_clip_files(stale_clips, keep=dest_path)
+                if new_waveform:
+                    _remove_delivery_clip_files(voice_id, manifest, "designed_voices/" + dest_filename)
             else:
                 os.replace(staging_path, dest_path)
                 manifest.append(entry)
@@ -361,19 +362,60 @@ def get_voice_asset_path(base_dir, entry):
     return _safe_subpath(base_dir, name)
 
 
-def _remove_delivery_clip_files(clips, *, keep):
-    """Delete a row's catalogue clip files once the manifest no longer lists them.
+def _read_reference_document(path):
+    """-> one saved JSON document, or {} when it does not exist. Raises when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return {}
 
-    Runs after the manifest save, so a failure leaves an unlisted file, which
-    is logged; nothing lists the folder, so it is never offered again.
+
+def _get_references_in_use(released_reference):
+    """-> resolved paths the active book, every saved book and the voice library still read."""
+    from routers import voices as voice_routes
+    try:
+        books = sorted(name for name in os.listdir(core.SCRIPTS_DIR) if name.endswith(".voice_config.json"))
+    except FileNotFoundError:
+        books = []
+    used = set()
+    for path in [voice_routes.VOICE_CONFIG_PATH, core.VOICE_LIBRARY_PATH,
+                 *(os.path.join(core.SCRIPTS_DIR, name) for name in books)]:
+        used |= get_references_in_use(_read_reference_document(path), released_reference,
+                                      voice_routes.get_clone_reference_path)
+    return used
+
+
+def _remove_delivery_clip_files(row_id, manifest, released_reference):
+    """Delete every clip file a freeze of this row wrote, after the manifest save.
+
+    That is the catalogue's files and the ones a re-freeze left behind. A file
+    that a remaining Designer row lists, or that a voice in a book or the voice
+    library still reads, is kept; when one of those cannot be read, every file
+    is kept. A failure is logged and leaves an unlisted file.
     """
-    for clip in (clips.values() if isinstance(clips, dict) else ()):
+    from routers import voices as voice_routes
+    try:
+        names = sorted(name for name in os.listdir(DESIGNED_VOICES_DIR) if is_delivery_clip_filename(row_id, name))
+        if not names:
+            return
+        listed = {row.get("filename") for row in manifest if isinstance(row, dict)}
+        listed.update(clip.get("filename") for row in manifest if isinstance(row, dict)
+                      and isinstance(row.get("delivery_clips"), dict)
+                      for clip in row["delivery_clips"].values() if isinstance(clip, dict))
+        used = _get_references_in_use(released_reference)
+    except (OSError, ValueError, RecursionError) as error:
+        logger.warning("Kept the delivery clip files of %s: %s", row_id, error)
+        return
+    for name in names:
+        path = os.path.join(DESIGNED_VOICES_DIR, name)
+        if name in listed or voice_routes.get_clone_reference_path("designed_voices/" + name) in used:
+            continue
         try:
-            path = get_voice_asset_path(DESIGNED_VOICES_DIR, clip if isinstance(clip, dict) else {})
-            if path != os.path.realpath(keep) and os.path.isfile(path):
+            if os.path.isfile(path) and not os.path.islink(path):
                 os.remove(path)
-        except (HTTPException, OSError) as error:
-            logger.warning("Could not remove a delivery clip file: %s", error)
+        except OSError as error:
+            logger.warning("Could not remove delivery clip file %s: %s", name, error)
 
 
 @router.delete("/api/voice_design/{voice_id}")
@@ -389,11 +431,11 @@ def _delete_voice_design(voice_id):
         if not entry:
             raise HTTPException(status_code=404, detail="Voice not found")
         wav_path = get_voice_asset_path(DESIGNED_VOICES_DIR, entry)
-        _save_manifest(DESIGNED_VOICES_MANIFEST,
-                       [v for v in manifest if v["id"] != voice_id])
+        remaining = [v for v in manifest if v["id"] != voice_id]
+        _save_manifest(DESIGNED_VOICES_MANIFEST, remaining)
         if os.path.exists(wav_path):
             os.remove(wav_path)
-        _remove_delivery_clip_files(entry.get("delivery_clips"), keep=wav_path)
+        _remove_delivery_clip_files(voice_id, remaining, "designed_voices/" + entry["filename"])
 
     logger.info(f"Designed voice deleted: {voice_id}")
     return {"status": "deleted", "voice_id": voice_id}

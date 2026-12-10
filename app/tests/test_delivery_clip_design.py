@@ -9,8 +9,10 @@ published, catalogued and bound, and the clip-file lifecycle.
 """
 from contextlib import ExitStack, contextmanager
 import copy
+import errno
 import hashlib
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -36,6 +38,7 @@ from routers import voice_design
 from routers import voices as voice_routes
 from speaker_traits import CHILD_AGE_GROUPS, UNANCHORED_AGES
 from tests.test_delivery_clips import delivery_book
+from tests.test_support import create_test_symlink_or_skip
 
 
 SEED = 733
@@ -110,6 +113,8 @@ class DesignBook:
         for target, name, value in (
                 (core, "process_state", self.state), (core, "_task_claims", {}), (core, "_gpu_leases", {}),
                 (core, "DATA_DIR", str(self.root)), (core, "llm_is_on_this_gpu", lambda *a, **k: True),
+                (core, "SCRIPTS_DIR", str(self.root / "scripts")),
+                (core, "VOICE_LIBRARY_PATH", str(self.root / "voice_library.json")),
                 (voice_design, "DESIGNED_VOICES_DIR", str(self.designed)),
                 (voice_design, "DESIGNED_VOICES_MANIFEST", str(self.manifest)),
                 (voice_routes, "DESIGNED_VOICES_DIR", str(self.designed))):
@@ -288,6 +293,10 @@ class ChildGuardTests(unittest.TestCase):
         # A state with an age of its own uses it (a time skip past childhood).
         grown_state = {"ALICE": designed_voice(age_group="child", versions={"grown": designed_voice(age_group="adult")})}
         cases.append(("adult state of a child entry", grown_state, None, "grown", "shout", False, 200))
+        # Score-2 N-A: an "unknown" age is no age of its own, so the state keeps the child's.
+        unknown_state = {"ALICE": designed_voice(age_group="child", versions={"upset": designed_voice(age_group="unknown")})}
+        cases += [("unknown state of a child entry", unknown_state, None, "upset", "shout", False, 422),
+                  ("unknown state of a child entry", unknown_state, None, "upset", "shout", True, 200)]
         for label, voices, rows, version, clip, confirm, status in cases:
             with self.subTest(label, clip=clip, confirm=confirm), design_book(voices, rows=rows) as book:
                 body = {"confirm_child_shout": confirm, **({"version_id": version} if version else {})}
@@ -314,6 +323,9 @@ class ChildGuardTests(unittest.TestCase):
         self.assertTrue(is_child_voice({}, {"reference_age_group": "Young Child"}, None))
         self.assertTrue(is_child_voice({}, {"age_group": "child"}, None))
         self.assertFalse(is_child_voice({"age_group": "adult"}, {"age_group": "child"}, None))
+        self.assertTrue(is_child_voice({"age_group": "unknown"}, {"age_group": "child"}, None))
+        self.assertTrue(is_child_voice({"age_group": " Unknown "}, {"age_group": "toddler"}, None))
+        self.assertFalse(is_child_voice({"age_group": "unknown"}, {"age_group": "unknown"}, None))
 
 
 class PreviewAdmissionTests(unittest.TestCase):
@@ -445,6 +457,15 @@ class FreezeTests(unittest.TestCase):
             return edit_row_after_staging(book, sample_text="An edited synthetic sample.")
         def edited_language(book):
             return edit_row_after_staging(book, language="Chinese")
+        def deleted_row(book):
+            # Score-2 N-D (S05): the row is deleted, not edited, before the catalogue write.
+            preview = book.preview_file()
+            real = audio_validation.validate_generated_audio
+            def validate(*args, **kwargs):
+                result = real(*args, **kwargs)
+                book.manifest.write_text("[]")
+                return result
+            return preview, {"patch": patch.object(audio_validation, "validate_generated_audio", side_effect=validate)}
         def name_taken(book):
             preview = book.preview_file()
             sha = hashlib.sha256((book.designed / "previews" / preview).read_bytes()).hexdigest()
@@ -463,6 +484,7 @@ class FreezeTests(unittest.TestCase):
             (unusable_audio, 422, "error.voice.delivery_clip_audio_invalid"),
             (edited_row, 409, "error.voice.delivery_clip_design_changed"),
             (edited_language, 409, "error.voice.delivery_clip_design_changed"),
+            (deleted_row, 409, "error.voice.delivery_clip_design_changed"),
             (name_taken, 409, "error.voice.delivery_clip_name_taken"),
             (manifest_save_fails, 500, None),
         )
@@ -477,9 +499,9 @@ class FreezeTests(unittest.TestCase):
                 if key is not None:
                     self.assertEqual(key, response.json()["message_key"])
                 self.assertEqual(files, listing(book.root))
-                if setup not in (edited_row, edited_language):
+                if setup not in (edited_row, edited_language, deleted_row):
                     self.assertEqual(rows, book.manifest.read_bytes())
-                self.assertNotIn("delivery_clips", json.loads(book.manifest.read_text())[0])
+                self.assertFalse(any("delivery_clips" in row for row in json.loads(book.manifest.read_text())))
                 self.assertEqual(voices, book.config.read_bytes())
 
     def test_a_clip_file_is_never_overwritten(self):
@@ -645,6 +667,196 @@ class FreezeTests(unittest.TestCase):
                 if failure is saved_then_failed:
                     self.assertEqual(clips[0], book.rows()[0]["delivery_clips"]["whisper"]["filename"])
 
+    def test_freeze_publishes_without_hard_links(self):
+        # Score-2 L-A: FAT, exFAT and some network shares refuse os.link with one of
+        # these. The freeze still publishes, and still never replaces a file.
+        voices = {"ALICE": designed_voice(delivery_lines=[assignment(1)])}
+        for code in (errno.EPERM, errno.ENOTSUP, errno.EXDEV, errno.EINVAL, None):
+            with self.subTest(errno.errorcode.get(code, "no errno")), design_book(voices) as book:
+                preview = book.preview_file()
+                preview_bytes = (book.designed / "previews" / preview).read_bytes()
+                real_replace, replaced = os.replace, []
+                def replace(src, dst, *args, **kwargs):
+                    if "__whisper__" in os.fspath(dst):
+                        replaced.append(os.path.exists(dst) and os.path.getsize(dst))
+                    return real_replace(src, dst, *args, **kwargs)
+                with patch.object(os, "link", side_effect=OSError(code, "synthetic: no hard links")), \
+                        patch.object(os, "replace", side_effect=replace):
+                    response = book.freeze(preview)
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertEqual([0], replaced)  # only onto this call's empty reservation
+                    clip = book.designed / book.rows()[0]["delivery_clips"]["whisper"]["filename"]
+                    self.assertEqual(preview_bytes, clip.read_bytes())
+                    self.assertEqual("designed_voices/" + clip.name,
+                                     book.voices()["ALICE"]["delivery_clips"]["whisper"]["ref_audio"])
+                    self.assertEqual({}, get_delivery_clip_problems(book.voices(), book.manager.load_chunks()))
+                    self.assertEqual([], [name for name in listing(book.root) if name.endswith(".tmp")])
+                    # The same preview again reuses the file without writing it.
+                    self.assertEqual(200, book.freeze(preview).status_code)
+                    self.assertEqual([0], replaced)
+                    self.assertEqual(preview_bytes, clip.read_bytes())
+                    # Another file under the next clip's name is refused, not replaced.
+                    third = book.preview_file(phrase="breathing")
+                    sha = hashlib.sha256((book.designed / "previews" / third).read_bytes()).hexdigest()
+                    taken = book.designed / f"ada_1__whisper__{sha[:12]}.wav"
+                    taken.write_bytes(b"other bytes")
+                    response = book.freeze(third, phrase="breathing")
+                    self.assertEqual(409, response.status_code, response.text)
+                    self.assertEqual("error.voice.delivery_clip_name_taken", response.json()["message_key"])
+                    self.assertEqual(b"other bytes", taken.read_bytes())
+                    self.assertEqual([0], replaced)
+
+    def test_without_hard_links_a_file_that_appears_before_the_reservation_is_kept(self):
+        # Score-2 L-A: the outside writer of the round-2 test, on the reserved-name path.
+        with design_book() as book:
+            preview = book.preview_file()
+            real_open, foreign = os.open, []
+            def open_(path, flags, *args, **kwargs):
+                if "__whisper__" in os.fspath(path) and flags & os.O_EXCL and not foreign:
+                    Path(path).write_bytes(b"another writer's bytes")
+                    foreign.append(Path(path))
+                return real_open(path, flags, *args, **kwargs)
+            with patch.object(os, "link", side_effect=OSError(errno.EPERM, "synthetic: no hard links")), \
+                    patch.object(os, "open", side_effect=open_):
+                response = book.freeze(preview)
+            self.assertEqual(409, response.status_code, response.text)
+            self.assertEqual("error.voice.delivery_clip_name_taken", response.json()["message_key"])
+            self.assertEqual(b"another writer's bytes", foreign[0].read_bytes())
+            self.assertNotIn("delivery_clips", book.rows()[0])
+            self.assertNotIn("delivery_clips", book.voices()["ALICE"])
+
+    def test_two_freezes_without_hard_links_publish_one_file_and_replace_none(self):
+        # Score-2 L-A: the round-2 race, on the reserved-name path. A freeze writes
+        # only into the empty name it reserved itself.
+        voices = {"ALICE": designed_voice(delivery_lines=[assignment(1)])}
+        with design_book(voices) as book:
+            preview = book.preview_file()
+            staged = threading.Barrier(2)
+            real_validate, real_open, real_replace = audio_validation.validate_generated_audio, os.open, os.replace
+            reserved, writes, violations = {}, [], []
+            def is_clip(path):
+                return "__whisper__" in os.fspath(path) and not os.fspath(path).endswith(".tmp")
+            def validate(*args, **kwargs):
+                result = real_validate(*args, **kwargs)
+                try:
+                    staged.wait(timeout=5)
+                except threading.BrokenBarrierError:
+                    pass
+                return result
+            def open_(path, flags, *args, **kwargs):
+                fd = real_open(path, flags, *args, **kwargs)
+                if is_clip(path) and flags & os.O_EXCL:
+                    reserved[threading.get_ident()] = os.fspath(path)
+                return fd
+            def replace(src, dst, *args, **kwargs):
+                if is_clip(dst):
+                    writes.append(os.fspath(dst))
+                    if reserved.get(threading.get_ident()) != os.fspath(dst) or os.path.getsize(dst) != 0:
+                        violations.append(os.fspath(dst))
+                return real_replace(src, dst, *args, **kwargs)
+            statuses = []
+            with patch.object(os, "link", side_effect=OSError(errno.EPERM, "synthetic: no hard links")), \
+                    patch.object(audio_validation, "validate_generated_audio", side_effect=validate), \
+                    patch.object(os, "open", side_effect=open_), patch.object(os, "replace", side_effect=replace):
+                threads = [threading.Thread(target=lambda: statuses.append(book.freeze(preview).status_code))
+                           for _ in range(2)]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(timeout=60)
+            self.assertEqual([200, 200], sorted(statuses))
+            self.assertEqual((1, []), (len(writes), violations))
+            clips = [name for name in listing(book.root) if "__whisper__" in name]
+            self.assertEqual(1, len(clips))
+            self.assertEqual(clips[0], book.rows()[0]["delivery_clips"]["whisper"]["filename"])
+            self.assertEqual({}, get_delivery_clip_problems(book.voices(), book.manager.load_chunks()))
+
+    def test_a_freeze_waits_for_the_manifest_lock_before_reusing_a_file(self):
+        # Score-2 L-C (mutant S03). Without the lock, freeze B reuses the file freeze A
+        # just published, then A's failed catalogue write removes it before B
+        # catalogues and binds it. With the lock, B publishes after A's rollback.
+        voices = {"ALICE": designed_voice(delivery_lines=[assignment(1)])}
+        with design_book(voices) as book:
+            preview = book.preview_file()
+            other, a_done, b_moved = {}, threading.Event(), threading.Event()
+            real_lock, real_publish = voice_routes.file_lock, voice_routes._publish_delivery_clip
+            real_save = voice_routes._save_manifest
+            manifest_locks, publishes, saves = [], [], []
+            @contextmanager
+            def lock(path, *args, **kwargs):
+                if os.fspath(path) == str(book.manifest):
+                    manifest_locks.append(1)
+                    if len(manifest_locks) == 2:
+                        b_moved.set()  # B is about to wait for A's lock
+                with real_lock(path, *args, **kwargs):
+                    yield
+            def publish(*args):
+                created = real_publish(*args)
+                publishes.append(created)
+                if len(publishes) == 2:
+                    b_moved.set()
+                    a_done.wait(timeout=10)  # B holds between its publish and its catalogue write
+                return created
+            def run_other():
+                other["status"] = book.freeze(preview).status_code
+            def save(*args):
+                saves.append(1)
+                if len(saves) == 1:
+                    other["thread"] = threading.Thread(target=run_other)
+                    other["thread"].start()
+                    b_moved.wait(timeout=10)
+                    raise OSError("synthetic write failure")
+                return real_save(*args)
+            with patch.object(voice_routes, "file_lock", lock), \
+                    patch.object(voice_routes, "_publish_delivery_clip", side_effect=publish), \
+                    patch.object(voice_routes, "_save_manifest", side_effect=save):
+                first = book.freeze(preview)
+                a_done.set()
+                other["thread"].join(timeout=60)
+            self.assertEqual(500, first.status_code, first.text)
+            self.assertEqual(200, other.get("status"))
+            self.assertEqual([True, True], publishes)  # B published again after A's rollback
+            record = book.voices()["ALICE"]["delivery_clips"]["whisper"]
+            self.assertTrue((book.root / record["ref_audio"]).is_file())
+            self.assertEqual({}, get_delivery_clip_problems(book.voices(), book.manager.load_chunks()))
+
+    def test_a_staging_file_that_cannot_be_removed_does_not_fail_the_freeze(self):
+        # Score-2 N-C: the clip is published and catalogued; the hidden staging file
+        # only costs disk, so the freeze binds and returns 200.
+        voices = {"ALICE": designed_voice(delivery_lines=[assignment(1)])}
+        with design_book(voices) as book:
+            preview = book.preview_file()
+            real_remove = os.remove
+            def remove(path, *args, **kwargs):
+                if os.fspath(path).endswith(".tmp") and "__whisper." in os.fspath(path):
+                    raise PermissionError(errno.EACCES, "synthetic: held by a scanner")
+                return real_remove(path, *args, **kwargs)
+            with patch.object(os, "remove", side_effect=remove), \
+                    self.assertLogs("AlexandriaUI", logging.WARNING) as logs:
+                response = book.freeze(preview)
+                self.assertEqual(200, response.status_code, response.text)
+            self.assertIn("staging file", "\n".join(logs.output))
+            record = book.voices()["ALICE"]["delivery_clips"]["whisper"]
+            self.assertTrue((book.root / record["ref_audio"]).is_file())
+            self.assertEqual({}, get_delivery_clip_problems(book.voices(), book.manager.load_chunks()))
+            self.assertEqual(1, len([name for name in listing(book.root) if name.endswith(".tmp")]))
+
+    def test_a_symlink_with_the_clip_s_bytes_is_refused_not_reused(self):
+        # Score-2 N-D (mutant S01): a reused clip must be a regular file.
+        with design_book() as book:
+            preview = book.preview_file()
+            preview_bytes = (book.designed / "previews" / preview).read_bytes()
+            target = book.root / "elsewhere.wav"
+            target.write_bytes(preview_bytes)
+            link = book.designed / f"ada_1__whisper__{hashlib.sha256(preview_bytes).hexdigest()[:12]}.wav"
+            create_test_symlink_or_skip(link, target)
+            response = book.freeze(preview)
+            self.assertEqual(409, response.status_code, response.text)
+            self.assertEqual("error.voice.delivery_clip_name_taken", response.json()["message_key"])
+            self.assertTrue(link.is_symlink())
+            self.assertNotIn("delivery_clips", book.rows()[0])
+            self.assertNotIn("delivery_clips", book.voices()["ALICE"])
+
     def test_a_preview_file_outside_the_previews_folder_is_refused_with_a_key(self):
         # Score-1 N3.
         with design_book() as book:
@@ -717,6 +929,23 @@ class RegisterReuseTests(unittest.TestCase):
                 "book_token": book.token, "ref_audio": "clone_voices/plain.wav", "ref_text": SAMPLE})
             self.assertEqual(200, response.status_code, response.text)
             self.assertEqual("register", book.voices()["BOB"]["delivery_clips"]["shout"]["source"])
+
+
+class BindValidationTests(unittest.TestCase):
+    def test_a_clip_bound_to_a_stale_character_state_is_refused(self):
+        # Score-2 N-D (mutant S22): the bind runs the shared voice-write checks, so a
+        # clip cannot be added to a state version whose script source changed.
+        state_id = "state_" + "0" * 24
+        voices = {"ALICE": designed_voice(versions={state_id: {"persona_state": {"segment": "gone"}}})}
+        with design_book(voices) as book:
+            write_tone(book.root / "clone_voices" / "plain.wav", "plain", 1)
+            original = book.config.read_bytes()
+            response = book.client.post("/api/voices/ALICE/delivery_clips/whisper", json={
+                "book_token": book.token, "version_id": state_id, "ref_audio": "clone_voices/plain.wav",
+                "ref_text": SAMPLE})
+            self.assertEqual(409, response.status_code, response.text)
+            self.assertIn("State source changed", response.json()["detail"])
+            self.assertEqual(original, book.config.read_bytes())
 
 
 class DesignerLifecycleTests(unittest.TestCase):
@@ -824,6 +1053,103 @@ class DesignerLifecycleTests(unittest.TestCase):
             schedule.assert_not_called()
 
 
+    def freeze_three_files(self, book):
+        """Whisper frozen twice (the first file superseded) and shout once; -> the three files."""
+        self.assertEqual(200, book.freeze(book.preview_file()).status_code)
+        first = book.designed / book.rows()[0]["delivery_clips"]["whisper"]["filename"]
+        self.assertEqual(200, book.freeze(book.preview_file(phrase="murmuring"), phrase="murmuring").status_code)
+        self.assertEqual(200, book.freeze(book.preview_file("shout"), "shout").status_code)
+        clips = book.rows()[0]["delivery_clips"]
+        return first, book.designed / clips["whisper"]["filename"], book.designed / clips["shout"]["filename"]
+
+    def test_deleting_the_designed_voice_removes_every_file_it_froze_that_no_other_voice_reads(self):
+        # Score-2 N-B. BOB is another clone voice with its own neutral; a saved book
+        # and a library cast hold clip records too. A record bound to the deleted
+        # neutral refuses once it is gone, so it keeps no file.
+        voices = {"ALICE": designed_voice(), "BOB": {"type": "clone", "ref_audio": "designed_voices/alice.wav",
+                                                      "ref_text": SAMPLE}}
+        with design_book(voices, speakers=("ALICE", "BOB")) as book:
+            superseded, whisper, old_shout = self.freeze_three_files(book)
+            self.assertEqual(200, book.freeze(book.preview_file("shout", phrase="yelling"), "shout",
+                                              phrase="yelling").status_code)
+            shout = book.designed / book.rows()[0]["delivery_clips"]["shout"]["filename"]
+            self.assertTrue(superseded.is_file() and old_shout.is_file())
+            response = book.client.post("/api/voices/BOB/delivery_clips/whisper", json={
+                "book_token": book.token, "ref_audio": "designed_voices/" + whisper.name, "ref_text": SAMPLE})
+            self.assertEqual(200, response.status_code, response.text)
+            (book.root / "scripts").mkdir(exist_ok=True)
+            (book.root / "scripts" / "other.voice_config.json").write_text(json.dumps({
+                "CAROL": designed_voice(delivery_clips={
+                    "whisper": {"ref_audio": "designed_voices/" + superseded.name, "for_ref_audio": NEUTRAL}}),
+                "FRANK": {"type": "clone", "ref_audio": "clone_voices/frank.wav", "delivery_clips": {
+                    "shout": {"ref_audio": "designed_voices/" + old_shout.name,
+                              "for_ref_audio": "clone_voices/frank.wav"}}}}))
+            (book.root / "voice_library.json").write_text(json.dumps({"casts": {"cast": {"DAVE": {"config": {
+                "type": "clone", "ref_audio": "clone_voices/dave.wav",
+                "delivery_clips": {"shout": {"ref_audio": "designed_voices/" + shout.name,
+                                             "for_ref_audio": "clone_voices/dave.wav"}}}}}}}))
+            other_row = book.designed / "ada_1__shout__000000000000.wav"  # another row's neutral
+            other_row.write_bytes(b"another designed voice")
+            rows = book.rows() + [designed_row(id="eve_2", filename=other_row.name)]
+            book.manifest.write_text(json.dumps(rows))
+            response = book.client.delete(f"/api/voice_design/{ROW_ID}")
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertFalse(superseded.exists())  # only a record bound to the deleted neutral names it
+            self.assertTrue(whisper.is_file())  # BOB, in the active book, reads it
+            self.assertTrue(old_shout.is_file())  # FRANK, in a saved book, reads it
+            self.assertTrue(shout.is_file())  # the library's DAVE reads it
+            self.assertTrue(other_row.is_file())  # a remaining row lists it
+            self.assertFalse((book.designed / "ada_1.wav").exists())
+
+    def test_voice_delete_keeps_every_clip_file_when_a_book_cannot_be_read(self):
+        # Score-2 N-B: an unreadable document must not read as "nobody uses it" (Rule 21).
+        for damaged in ("scripts/other.voice_config.json", "voice_library.json", "voice_config.json"):
+            with self.subTest(damaged), design_book() as book:
+                files = self.freeze_three_files(book)
+                (book.root / damaged).parent.mkdir(exist_ok=True)
+                (book.root / damaged).write_text("{not json")
+                response = book.client.delete(f"/api/voice_design/{ROW_ID}")
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertTrue(all(path.is_file() for path in files))
+                self.assertEqual([], book.rows())
+
+    def test_an_edit_with_a_new_waveform_removes_every_file_it_froze_that_no_other_voice_reads(self):
+        # Score-2 N-B, the same rule for the Edit that drops the clips (owner decision 3).
+        voices = {"ALICE": designed_voice(), "BOB": {"type": "clone", "ref_audio": "designed_voices/alice.wav",
+                                                      "ref_text": SAMPLE}}
+        with design_book(voices, speakers=("ALICE", "BOB")) as book:
+            superseded, whisper, shout = self.freeze_three_files(book)
+            response = book.client.post("/api/voices/BOB/delivery_clips/shout", json={
+                "book_token": book.token, "ref_audio": "designed_voices/" + shout.name, "ref_text": SAMPLE})
+            self.assertEqual(200, response.status_code, response.text)
+            response = self.designer_edit(book, waveform=("A different synthetic take.", 5))
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertNotIn("delivery_clips", book.rows()[0])
+            self.assertEqual((False, False, True), (superseded.exists(), whisper.exists(), shout.is_file()))
+            self.assertTrue((book.designed / "ada_1.wav").is_file())
+
+    def test_an_edit_over_a_missing_neutral_drops_the_clips(self):
+        # Score-2 N-D (mutant S10): with no old neutral to compare, the waveform counts as new.
+        voices = {"ALICE": designed_voice(delivery_lines=[assignment(1)])}
+        with design_book(voices) as book:
+            self.assertEqual(200, book.freeze(book.preview_file()).status_code)
+            clip = book.designed / book.rows()[0]["delivery_clips"]["whisper"]["filename"]
+            (book.designed / "ada_1.wav").unlink()
+            response = self.designer_edit(book, waveform=(DESCRIPTION, SEED))
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertNotIn("delivery_clips", book.rows()[0])
+            self.assertFalse(clip.exists())
+
+    def test_a_voice_delete_that_fails_to_save_keeps_the_clip_files(self):
+        # Score-2 N-D (mutant S11): files go only after the manifest no longer lists the row.
+        with design_book() as book:
+            files = self.freeze_three_files(book)
+            with patch.object(voice_design, "_save_manifest", side_effect=OSError("synthetic write failure")):
+                self.assertEqual(500, book.client.delete(f"/api/voice_design/{ROW_ID}").status_code)
+            self.assertTrue(all(path.is_file() for path in files))
+            self.assertEqual(ROW_ID, book.rows()[0]["id"])
+
+
 class DeleteTests(unittest.TestCase):
     def bound_book(self, voices, **kwargs):
         return design_book(voices, **kwargs)
@@ -875,6 +1201,8 @@ class DeleteTests(unittest.TestCase):
                 body = {"version_id": version} if version else {}
                 self.assertEqual(200, book.freeze(book.preview_file(**body), **body).status_code)
             files = listing(book.root)
+            # Score-2 L-C (mutant S14): line 3 reads the state's own whisper, not the base's.
+            self.assertEqual({"count": 2}, book.delete("whisper").json()["message_values"])
             response = book.delete("whisper", version_id="older")
             self.assertEqual(409, response.status_code, response.text)
             self.assertEqual({"count": 1}, response.json()["message_values"])
@@ -927,6 +1255,33 @@ class DeleteTests(unittest.TestCase):
             response = book.delete("shout", clear_lines="true")
             self.assertEqual((2, []), (response.json()["cleared_lines"], response.json()["fallback_lines"]))
 
+    def test_a_state_s_last_clip_delete_reports_only_lines_the_base_really_serves(self):
+        # Score-2 L-B: state "older" (from line 2) owns only whisper, and line 3 asks
+        # for shout. Line 3 refused before the delete; afterwards it reads the base
+        # voice's shout when the base has one, and otherwise still refuses.
+        for base_clips, fallback, refusing in ((("whisper", "shout"), [3], []), (("whisper",), [], [3]),
+                                               ((), [], [3])):
+            timeline = [{"from_index": 2, "from_uid": "u2", "version_id": "older"}]
+            voices = {"ALICE": designed_voice(versions={"older": designed_voice(age_group="adult")},
+                                              version_timeline=timeline)}
+            with self.subTest(base_clips), design_book(voices) as book:
+                body = {"version_id": "older"}
+                self.assertEqual(200, book.freeze(book.preview_file("whisper", **body), "whisper", **body).status_code)
+                for clip in base_clips:
+                    self.assertEqual(200, book.freeze(book.preview_file(clip), clip).status_code)
+                saved = book.voices()
+                saved["ALICE"]["delivery_lines"] = [assignment(3, "shout")]
+                book.config.write_text(json.dumps(saved))
+                self.assertEqual(["clip_missing"], [problem["reason"] for problem in get_delivery_clip_problems(
+                    book.voices(), book.manager.load_chunks())[3]])
+                response = book.delete("whisper", version_id="older")
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual((0, fallback, refusing), (response.json()["cleared_lines"],
+                                                           response.json()["fallback_lines"],
+                                                           response.json()["refusing_lines"]))
+                problems = get_delivery_clip_problems(book.voices(), book.manager.load_chunks())
+                self.assertEqual([3] if refusing else [], sorted(problems))
+
     def test_the_in_use_refusal_reads_correctly_for_one_line(self):
         # Score-1 N1: no "1 lines". English and Spanish put the count after a colon;
         # Japanese and Chinese do not inflect for number.
@@ -958,8 +1313,20 @@ class DeleteTests(unittest.TestCase):
             response = book.client.delete("/api/voices/ALICE/delivery_clips/whisper",
                                           params={"book_token": "f" * 64})
             self.assertEqual(409, response.status_code, response.text)
+            self.assertEqual("safety.voice.book_changed_before_save", response.json()["message_key"])
             self.assertEqual(422, book.client.delete("/api/voices/ALICE/delivery_clips/whisper").status_code)
             self.assertEqual(original, book.config.read_bytes())
+        # Score-2 L-C (mutant S15): a stale token alone, against a well-formed config
+        # where the delete would otherwise succeed.
+        with design_book() as book:
+            self.assertEqual(200, book.freeze(book.preview_file()).status_code)
+            original = book.config.read_bytes()
+            response = book.client.delete("/api/voices/ALICE/delivery_clips/whisper",
+                                          params={"book_token": "f" * 64})
+            self.assertEqual(409, response.status_code, response.text)
+            self.assertEqual("safety.voice.book_changed_before_save", response.json()["message_key"])
+            self.assertEqual(original, book.config.read_bytes())
+            self.assertEqual(200, book.delete("whisper").status_code)
 
 
 if __name__ == "__main__":
