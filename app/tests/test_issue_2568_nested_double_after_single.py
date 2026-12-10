@@ -7,8 +7,8 @@ span and adopted nothing, so `“go”` became top-level speech: the inside-out
 rows passed both gate paths and `/api/generate_script/inject` saved them,
 while the completed outer speech was refused. A span that
 `is_speech_shaped_single_span` accepts is now adopted beside double-quoted
-speech; a quotation in a double-quoted book's narration is not. All text is
-synthetic.
+speech; a quotation in a double-quoted book's narration is not, apart from
+the shapes `KnownLimitTests` pins. All text is synthetic.
 """
 import contextlib
 import io
@@ -16,8 +16,10 @@ import json
 import unittest
 from pathlib import Path
 
+import pass_quality as pq
 from pass_quality import analyze_outer_quote_regions, validate_segment_quality
 from routers import script
+from three_pass_generate import quote_regions_decision
 
 try:
     from pass_quality import is_speech_shaped_single_span
@@ -44,6 +46,14 @@ COMPLETED = [{"type": "SPOKEN", "text": f"{FIRST} {SECOND}"}] + ENDING
 
 def _codes(report):
     return {finding["code"] for finding in report["findings"]}
+
+
+def _decide(source):
+    analysis = analyze_outer_quote_regions(source)
+    with contextlib.redirect_stdout(io.StringIO()):
+        decisions = {mode: quote_regions_decision(mode, source, analysis)
+                     for mode in ("auto", "lexical", "quotes")}
+    return analysis, decisions
 
 
 class NestedQuoteBesideDoubleSpeechTests(unittest.TestCase):
@@ -130,6 +140,10 @@ class NestedQuoteBesideDoubleSpeechTests(unittest.TestCase):
             "He read ‘the sign said “closed”’ twice." + TAIL,
             "He read ‘Who Said “No”?’ twice." + TAIL,
             "He read\t‘Who Said “No”?’ twice." + TAIL,
+            # Hard-wrapped text: one line break after a word is a space.
+            "He read\n‘Who Said “No”?’ twice." + TAIL,
+            "He read the old\n‘Who Said “No”?’ poster twice." + TAIL,
+            "He read\r\n‘Who Said “No”?’ twice." + TAIL,
             "Later, ‘the sign said “closed”’ was all he read." + TAIL,
             "Room 9 ‘the sign said “closed” first.’ was shut." + TAIL,
             # Text quoted after a colon may be an inscription (#2690).
@@ -141,6 +155,103 @@ class NestedQuoteBesideDoubleSpeechTests(unittest.TestCase):
                 analysis = analyze_outer_quote_regions(source)
                 self.assertEqual([], analysis["adopted_single_quote_spans"])
                 self.assertFalse(analysis.get("nested_single_quoted_speech"))
+
+
+    def test_a_speech_that_starts_a_paragraph_is_adopted(self):
+        # A blank line or U+2029 ends the heading's paragraph, so the speech
+        # opens at a paragraph start, not after the word `One`.
+        for label, gap in (("blank line", "\n\n"), ("CRLF blank line", "\r\n\r\n"),
+                           ("whitespace line", "\n \t\n"), ("U+2029", "\u2029")):
+            with self.subTest(gap=label):
+                lead = "Chapter One" + gap
+                source = f"{lead}‘{FIRST}’{TAIL}"
+                analysis = analyze_outer_quote_regions(source)
+                opener = len(lead)
+                closer = opener + 1 + len(FIRST)
+                self.assertEqual([(opener, opener + 1, closer, closer)],
+                                 analysis["adopted_single_quote_spans"])
+                self.assertEqual(
+                    [{"type": "NARRATOR", "text": "Chapter One"},
+                     {"type": "SPOKEN", "text": "I told him go before dawn."}] + ENDING,
+                    analysis["regions"])
+
+    def test_punctuation_against_the_opener_opens_speech(self):
+        for lead in ("He stopped—", "He kept the note (", "“No,”"):
+            with self.subTest(lead=lead):
+                source = f"{lead}‘{FIRST}’{TAIL}"
+                opener = len(lead)
+                closer = opener + 1 + len(FIRST)
+                self.assertEqual([(opener, opener + 1, closer, closer)],
+                                 analyze_outer_quote_regions(source)["adopted_single_quote_spans"])
+
+    def test_two_speeches_beside_double_speech_are_both_adopted(self):
+        second = "She said “stay” after."
+        source = f"‘{FIRST}’ Then: no. ‘{second}’{TAIL}"
+        first_close = 1 + len(FIRST)
+        second_open = first_close + len("’ Then: no. ")
+        second_close = second_open + 1 + len(second)
+        analysis = analyze_outer_quote_regions(source)
+        self.assertEqual([(0, 1, first_close, first_close),
+                          (second_open, second_open + 1, second_close, second_close)],
+                         analysis["adopted_single_quote_spans"])
+        self.assertEqual(
+            [{"type": "SPOKEN", "text": "I told him go before dawn."},
+             {"type": "NARRATOR", "text": "Then: no."},
+             {"type": "SPOKEN", "text": "She said stay after."}] + ENDING,
+            analysis["regions"])
+
+    def test_a_confirmed_sibling_is_not_adopted_beside_double_speech(self):
+        # The plain straight-quoted sibling is a confirmed mixed-convention
+        # sibling, but a double-quoted speech pairs outside both spans, so only
+        # the speech-shaped span that nests a pair is adopted.
+        lead = f"‘{FIRST}’ "
+        source = lead + "'Wait here.' She left. Then “Let me in!” came from the hall."
+        sibling = (len(lead), len(lead) + 1, len(lead) + 11, len(lead) + 11)
+        spans = pq._scan_single_quoted_speech_spans(source)[0]
+        # The fixture must keep confirming the sibling, or it tests nothing.
+        self.assertEqual([sibling], pq._get_mixed_sibling_evidence(source, spans)[1])
+        analysis = analyze_outer_quote_regions(source)
+        self.assertEqual([(0, 1, len(lead) - 2, len(lead) - 2)],
+                         analysis["adopted_single_quote_spans"])
+        self.assertIn(sibling, analysis["unadopted_single_quote_spans"])
+
+
+class KnownLimitTests(unittest.TestCase):
+    """Shapes the speech-shape predicate reads wrongly today, pinned so a change is noticed (#2568)."""
+
+    def test_a_narration_quotation_after_a_comma_is_read_as_speech(self):
+        # The marks cannot tell this motto from speech: it follows a comma and
+        # its words end on one. `quotes` certifies the motto as SPOKEN and the
+        # gate refuses the truthful all-narration reading. `auto` and `lexical`
+        # abstain. No measured corpus holds this shape.
+        source = "His motto, ‘never say “never”,’ was gone." + TAIL
+        analysis, decisions = _decide(source)
+        self.assertEqual([(11, 12, 30, 30)], analysis["adopted_single_quote_spans"])
+        regions = [{"type": "NARRATOR", "text": "His motto,"},
+                   {"type": "SPOKEN", "text": "never say never,"},
+                   {"type": "NARRATOR", "text": "was gone."}] + ENDING
+        self.assertEqual(regions, analysis["regions"])
+        self.assertEqual((regions, "quote_presegmented"), decisions["quotes"])
+        self.assertEqual((None, None), decisions["auto"])
+        self.assertEqual((None, None), decisions["lexical"])
+        narration = [{"type": "NARRATOR", "text": "His motto, ‘never say “never”,’ was gone."}] + ENDING
+        self.assertFalse(validate_segment_quality(source, narration)["passed"])
+        self.assertFalse(validate_segment_quality(
+            source, narration, quote_analysis=analysis)["passed"])
+
+    def test_a_speech_ending_on_its_nested_closer_stays_unadopted(self):
+        # Undecided: the ending check keeps `the sign said “closed”` in
+        # narration, and the same check leaves this speech unadopted, so
+        # `quotes` and `lexical` still certify the inside-out split.
+        source = "‘I told him “go.”’" + TAIL
+        analysis, decisions = _decide(source)
+        self.assertEqual([], analysis["adopted_single_quote_spans"])
+        inside_out = [{"type": "NARRATOR", "text": "‘I told him"},
+                      {"type": "SPOKEN", "text": "go."},
+                      {"type": "NARRATOR", "text": "’"}] + ENDING
+        self.assertEqual(inside_out, analysis["regions"])
+        self.assertEqual((inside_out, "quote_presegmented"), decisions["quotes"])
+        self.assertEqual((None, None), decisions["auto"])
 
 
 class SpeechShapePredicateTests(unittest.TestCase):
@@ -160,6 +271,15 @@ class SpeechShapePredicateTests(unittest.TestCase):
             ("He left. ", True),
             ("“No,” ", True), ("He read ", False), ("He read\t", False),
             ("He read", False), ("Room 9 ", False), ("I ", False),
+            # A single line break is a hard wrap: still after a word.
+            ("He read\n", False), ("He read\r\n", False), ("He read \n\t", False),
+            ("He read\u2028", False), ("At last:\n", False),
+            # A blank line or U+2029 starts a paragraph.
+            ("Chapter One\n\n", True), ("Chapter One\r\n\r\n", True),
+            ("Chapter One\n \t\n", True), ("Chapter One\u2029", True),
+            ("Chapter One \u2029 ", True),
+            # Punctuation right against the opener.
+            ("He stopped—", True), ("He kept the note (", True), ("“No,”", True),
         ):
             with self.subTest(before=before):
                 self.assertEqual(
@@ -175,6 +295,8 @@ class SpeechShapePredicateTests(unittest.TestCase):
                 self.assertEqual(
                     accepted, self._accepts(f"‘I told him “go” first{ending}’"))
         self.assertFalse(self._accepts("‘I told him “go”’"))
+        # The nested closer is the last mark, even after speech punctuation.
+        self.assertFalse(self._accepts("‘I told him “go.”’"))
 
 
 class PastedRecoveryTests(unittest.TestCase):
