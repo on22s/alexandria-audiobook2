@@ -20,7 +20,7 @@ from book_state_transaction import ensure_book_state, get_book_operation_token
 from core import (project_manager, run_claimed_task_worker, process_state, ensure_book_switch_allowed,
                   is_task_running, _gpu_lock)
 from routers.editor import (check_chunk_identity, SCRIPT_PATH, _ensure_editor_chunks,
-                            get_editor_book_identity, get_snapshot_digest)
+                            _refuse_unusable_delivery_clips, get_editor_book_identity, get_snapshot_digest)
 from project import get_speaker, get_occurrence_speech_projection
 from speech_numbers import STATE_KEY as DATE_ORDER_KEY, get_book_date_order_status
 from speech_text import get_prelexicon_speech_normalization
@@ -160,6 +160,8 @@ def generate_pronunciation_audition(request):
                 raise HTTPException(status_code=422, detail='Repair invalid voice configuration before auditioning.') from error
             if not isinstance(voices, dict):
                 raise HTTPException(status_code=422, detail='Voice configuration must contain an object.')
+            # A line whose delivery clip cannot be used is refused, as generation refuses it.
+            _refuse_unusable_delivery_clips(chunks, [request.index], voices=voices)
             voices = resolve_timeline_anchors(voices, chunks)
             speaker, voices, _ = get_chunk_render_voice_selection(
                 voices, get_speaker(row), row, request.index)
