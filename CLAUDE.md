@@ -69,12 +69,18 @@ without confirming first.
 
 ### Rule 14 — Plan Before Implementing
 For non-trivial work (new features, multi-file changes, anything with more
-than one reasonable approach, or any architectural decision) use the
-`EnterPlanMode` tool: explore the codebase, design the approach, and get
-explicit approval via `ExitPlanMode` before writing or editing code. Skip
-this only for trivial, single-obvious-fix changes (typos, one-line bugfixes,
-a single function with already-fully-specified requirements) — if unsure
-which category a task falls into, default to planning.
+than one reasonable approach, or any architectural decision), explore the
+codebase and write the plan before writing or editing code. Skip this only
+for trivial, single-obvious-fix changes (typos, one-line bugfixes, a single
+function with already-fully-specified requirements). If unsure which
+category a task falls into, plan.
+
+- **Interactive session:** use the `EnterPlanMode` tool and get explicit
+  approval via `ExitPlanMode` before editing.
+- **Delegated, unattended run (a brief from the orchestrator):** nobody is
+  there to approve. Write the plan first, in your report or before your
+  first edit, and then proceed. Approval is granted once the plan is
+  written; the scorer checks the work against it.
 
 ### Rule 15 — Single Source of Dispatch, Never Parallel Copies
 If the same decision (e.g. "is this endpoint local or remote?", "what counts
@@ -165,7 +171,7 @@ look like other problems.
 not at the start of the session.
 
 Cost twice on 2026-08-07: one branch came out stacked on unmerged work (10
-commits instead of 1, the thing Rule "no stacked PRs" exists to prevent), and
+commits instead of 1, so its PR carried other branches' unmerged commits), and
 another lacked a fix already on main, so the same bug was hit and "fixed"
 again — shipping a duplicate of an upstream change.
 
@@ -274,7 +280,7 @@ halves, which are **local git config and therefore not cloned**:
 Three ways this failed silently while looking perfectly correct, all measured
 the day it was built, all now pinned by `app/tests/test_derived_file_hooks.py`:
 
-- **`.gitignore` line 8 is `.*`**, which swallowed `.gitattributes`. `git add
+- **`.gitignore` has a `.*` rule**, which swallowed `.gitattributes`. `git add
   -A` reported nothing wrong, the file was never committed, and merges went on
   conflicting with no visible cause. A `!.gitattributes` negation holds it open.
 - **Hooks inherit `GIT_DIR`** — and in a worktree, a `GIT_DIR` with no
@@ -399,12 +405,15 @@ A FastAPI app (`app/app.py`, title "Alexandria Audiobook") for multi-voice AI
 audiobook generation on Qwen3-TTS: LLM-annotate a script, assign a voice per
 character, generate audio per chunk, and export to MP3/Audacity/M4B. The
 frontend is a single-page app (no build step): `app/static/index.html` holds
-the markup and a small inline script, while the loaded behaviour lives in 45
-modules under `app/static/js/` (wired up with `<script src="/static/js/...">`
+the markup and a small inline script, while the loaded behaviour lives in at
+least 46 modules under `app/static/js/` (wired up with `<script src="/static/js/...">`
 in the HTML). Core 5-step flow Setup → Script → Voices → Editor → Result, plus
 Designer/Dataset/Training/Preparer/Voice Lab tabs.
 
 ### Key files
+Line numbers and counts below are floors that drift upward as code is added;
+search for the name rather than trusting the number.
+
 - `RECIPES.md` — the training/serving settings that produced working
   results, each with its evidence and the look-alike failure. **Read it before
   copying any recipe out of a `training_meta.json`** — that file records what
@@ -418,10 +427,10 @@ Designer/Dataset/Training/Preparer/Voice Lab tabs.
 - `app/routers/*.py` — the HTTP routes, grouped by feature (one module per
   area: system, script, speaker_review, voices, ...). Add or change endpoints
   here, not in `app.py`.
-- `app/core.py` — `process_state` (line 604), `NON_GPU_TASKS`/`GPU_TASKS`
-  (lines 648-650), `check_global_gpu_lock`, and the background-task helpers.
+- `app/core.py` — `process_state` (at or after line 616), `NON_GPU_TASKS`/`GPU_TASKS`
+  (at or after lines 660-662), `check_global_gpu_lock`, and the background-task helpers.
 - `app/static/index.html` + `app/static/js/*.js` — the frontend: HTML markup
-  plus 45 loaded JS modules (no bundler).
+  plus at least 46 loaded JS modules (no bundler).
 - `app/generate_script.py` / `app/review_script.py` — LLM annotation and
   review passes (single-book and batch variants).
 - `app/generate_personas.py`, `app/find_nicknames.py` — LLM-driven persona/
@@ -454,21 +463,21 @@ Designer/Dataset/Training/Preparer/Voice Lab tabs.
 ### Concurrency model: `process_state` + GPU lock
 Every long-running task (script gen, review, persona, audio, LoRA training,
 dataset gen/builder, preparer, voicelab, nicknames, ...) has an entry in
-`process_state` (`app/core.py`, line 604) tracking `running`/`logs`/`cancel`/
+`process_state` (`app/core.py`, at or after line 616) tracking `running`/`logs`/`cancel`/
 `paused`/etc. New background tasks must register there and call
 `check_global_gpu_lock(name, *, cpu_only=False, llm_on_gpu=None)`
-(`app/core.py:748`) before starting GPU/LLM work. It raises a 400 (it does not
+(`app/core.py`, at or after line 763) before starting GPU/LLM work. It raises a 400 (it does not
 return a value) after two distinct admission checks:
 
 - **Same task:** reject if the task being started is already running
   (`error.task.already_running`). "Running" includes an owned claim in the
   pending/started/cleanup_failed phase, not just a `running` flag.
 - **Cross task:** reject if any task returned by `gpu_lock_conflicts`
-  (`app/core.py:688`) is running (`error.task.gpu_busy`).
+  (`app/core.py`, at or after line 700) is running (`error.task.gpu_busy`).
 
 `gpu_lock_conflicts` returns an empty set — no cross-task conflicts — when the
 new task passes `cpu_only=True` or is one of the six CPU-only members of
-`NON_GPU_TASKS` at `app/core.py:648`: `audacity_export`, `m4b_export`,
+`NON_GPU_TASKS` (`app/core.py`, at or after line 660): `audacity_export`, `m4b_export`,
 `drift_check`, `outlier_check`, `chapter_export`, `readalong_sidecar`. The
 same-task check still applies to those tasks. Otherwise the candidates are the
 other members of `GPU_TASKS` (all `process_state` keys minus those six), minus
@@ -484,7 +493,7 @@ Which candidates actually conflict depends on LLM placement.
 endpoint is local, and treats a config-read failure as on-GPU (conservative).
 
 - **On this GPU:** every remaining candidate conflicts — the full VRAM lock.
-- **Off this GPU:** the classes split. `LLM_TASKS` (`app/core.py:655`:
+- **Off this GPU:** the classes split. `LLM_TASKS` (`app/core.py`, at or after line 667:
   `speaker_review`, `report_explanation`, `script`, `batch_script`, `review`,
   `batch_review`, `persona`, `voices`, `nicknames`, `cast_list`) conflict only
   with each other for the endpoint; every other GPU task conflicts only with
@@ -593,7 +602,7 @@ When a GPU/LLM job is running, **give the ETA in the same message that reports
 its status** — starting it, checking on it, or answering anything about it.
 Don't wait to be asked, and don't answer "it's running" alone.
 
-**The machine is on US Central (CDT, UTC−5), so quote local time**, not UTC —
+**The machine is on US Central (America/Chicago: CST in winter, CDT in summer), so quote local time**, not UTC —
 the queue log is in UTC and needs converting. `date '+%I:%M %p %Z'` is the
 check.
 
@@ -619,7 +628,7 @@ Measured 2026-08-16 on the RX 9070 XT, one job at a time under the GPU lock:
 | ASR arm, 10 clips, whisper base | **~36 s** | |
 | ASR arm, 50 clips, whisper base | **~4 min** | |
 | ASR arm, 50 clips, large-v3 | **~5 min** | 3.1 GB model |
-| full unit suite (CPU) | **~20 s** | 1592 tests |
+| full unit suite, unsharded (CPU) | **~1 hr** | at least 18,000 tests; run one shard instead |
 | release verifier, quick (CPU) | **~2 min** | |
 | `voice_compare_view`, 4 lines (CPU) | **~1–2 min** | matplotlib, no GPU |
 

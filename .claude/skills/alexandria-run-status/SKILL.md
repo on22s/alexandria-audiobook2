@@ -11,7 +11,7 @@ The user runs `alexandria_batch_processor.py` (or `run_subset.sh` driving `run_w
 
 1. **tmux session alive?** — `tmux has-session -t prep 2>&1`
    - Session name is usually `prep` for the subset run; `batch` if started by the full `build_test_corpus.sh`. If neither, ask.
-2. **Watchdog alive?** — `ps -p $(pgrep -f watch_subset.sh) -o pid,etime,cmd 2>&1` (or `pgrep -f build_test_corpus`)
+2. **Watchdog alive?** — `pgrep -a -f 'watch_subset[.]sh'` (or `pgrep -a -f 'build_test_corpus[.]sh'`). The `[.]` keeps the pattern from matching this command's own line (Rule 22)
 3. **Watchdog log** — `cat test_corpus_output/watchdog.log` for start time and any completion records
 4. **Sentinel** — `ls test_corpus_output/{DONE.flag,ABORTED.flag} 2>&1` — if `DONE.flag` exists the run completed; if `ABORTED.flag` the wrapper was stopped early
 5. **In-flight scratch state** — `ls test_corpus_output/*.zip 2>&1 | wc -l` for finished books, `ls dataset_temp/ | tail -5` for current book's sample count
@@ -27,14 +27,14 @@ true_seconds ≈ filesize_bytes / 176400         # 44100 × 2 channels × 2 byte
 
 (176400 = byte rate for s16le stereo @ 44.1k. Change if the WAV is mono or a different rate, but the project's converted WAVs are all stereo 44.1k.)
 
-The preparer's `_wav_overflow_info()` at `alexandria_preparer_rocm_compatible.py:243` does the same calculation; if it's already logged the "implies XXXXs (Y hr)" line, use that number directly.
+The preparer's `_wav_overflow_info()` in `alexandria_preparer_rocm_compatible.py` (at or after line 353) does the same calculation; if it's already logged the "implies XXXXs (Y hr)" line, use that number directly.
 
 ## Chunks-per-hour rate
 
 From the in-flight run on Spice and Wolf 10 (6.80 hr audiobook → 5,618 annotation chunks):
 
 - **~826 annotation chunks per hour of audio**
-- **~12–13 s per chunk on RX 7900 XTX** with the current Qwen 2.5 14B Q6_K LLM (CPU-LLM bound, GPU mostly idle)
+- **~12–13 s per chunk**, measured in May 2026 on an RX 7900 XTX (this machine now has an RX 9070 XT; measure the current run) with Qwen 2.5 14B Q6_K (CPU-LLM bound, GPU mostly idle)
 
 Per-book wall = `chunks × seconds_per_chunk`. Cross-book this is roughly linear with audio duration.
 

@@ -5,7 +5,8 @@ description: Triage failing GitHub Actions CI on an alexandria-audiobook2 PR - l
 
 # aa2 CI triage
 
-CI here is three `unit (N/3)` shards plus a `test` job that only reports
+CI here is at least six `unit (N/M)` shards (the matrix in
+`.github/workflows/tests.yml` has the current count) plus a `test` job that only reports
 whether the shards passed, all in one run. A run-level log therefore shows the
 `test` job's "The unit shards finished as 'failure'" line, not the failing
 test. The unit tests and the release verifier both run inside each shard's
@@ -82,4 +83,4 @@ real GPU present and pass in CI); they fail identically on main.
   and the full suite shows nothing new against main (Rule 21), not when the
   focused tests pass. Focused runs miss what other modules cover.
 - Report the rate or ETA from this run's own job timings: shards take roughly
-  10-14 minutes.
+  at least 13-18 minutes each.

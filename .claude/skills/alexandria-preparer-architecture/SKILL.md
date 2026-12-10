@@ -1,11 +1,11 @@
 ---
 name: alexandria-preparer-architecture
-description: High-level map of alexandria_preparer_rocm_compatible.py — what each pipeline phase does, which functions implement it, and where state files live. Use this BEFORE reading the preparer file for any edit, debug, or code question, so you can jump straight to the relevant 50–200 lines instead of scanning all ~2,000+ lines. Triggers when the user asks to modify, debug, explain, or extend the preparer, or asks about the dataset-prep pipeline, ASR, alignment, annotation, chunking, resume, or scratch directory.
+description: High-level map of alexandria_preparer_rocm_compatible.py — what each pipeline phase does, which functions implement it, and where state files live. Use this BEFORE reading the preparer file for any edit, debug, or code question, so you can jump straight to the relevant 50–200 lines instead of scanning all ~4,000+ lines. Triggers when the user asks to modify, debug, explain, or extend the preparer, or asks about the dataset-prep pipeline, ASR, alignment, annotation, chunking, resume, or scratch directory.
 ---
 
 # Alexandria preparer architecture
 
-`alexandria_preparer_rocm_compatible.py` is the dataset-prep pipeline. It takes one audiobook WAV + one EPUB/TXT source and emits a directory of aligned `(audio_chunk.wav, annotated_text)` pairs ready for TTS dataset use. The file is ~2,000+ lines; this skill is the map.
+`alexandria_preparer_rocm_compatible.py` is the dataset-prep pipeline. It takes one audiobook WAV + one EPUB/TXT source and emits a directory of aligned `(audio_chunk.wav, annotated_text)` pairs ready for TTS dataset use. The file is at least ~4,000 lines; this skill is the map.
 
 ## Pipeline phases
 
@@ -65,7 +65,7 @@ When the user asks for a fix in one of these areas, jump straight to the named f
 | "alignment drifted" / "wrong chunk boundary" | `_find_best_cut`, then `find_best_match`/`realign`/`find_anchor_position` |
 | "LLM annotation is empty / weird" | `_sanitize_annotation`, then `annotate_chunks()` |
 | "resume isn't picking up" / "scratch was wiped" | `_check_source_marker`, `_load_existing_checkpoint`, `_wipe_temp_dir` |
-| "ETA in the progress line is wrong" | `ProgressTracker` class (~line 71) |
+| "ETA in the progress line is wrong" | `ProgressTracker` class (at or after line 180) |
 
 ## Companions
 
