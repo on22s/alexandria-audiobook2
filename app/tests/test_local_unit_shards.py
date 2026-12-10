@@ -1171,6 +1171,12 @@ class CommonDirectoryCacheTests(unittest.TestCase):
         memo = patch.dict(self.local._COMMON_DIRECTORIES, clear=True)
         memo.start()
         self.addCleanup(memo.stop)
+        # Real git with run_git's command line and environment, minus the owned
+        # process wrapper (about 80 ms a call against 1 ms). These tests are
+        # about what the cache stores, not about how git is started.
+        git = patch.object(self.local, 'run_git', self.run_plain_git)
+        git.start()
+        self.addCleanup(git.stop)
         directory = tempfile.TemporaryDirectory(prefix='common-directory-')
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
@@ -1180,6 +1186,15 @@ class CommonDirectoryCacheTests(unittest.TestCase):
     def git(self, cwd, *arguments):
         return subprocess.run(['git', *arguments], cwd=cwd, check=True, capture_output=True,
                               text=True, timeout=30, env=get_isolated_git_environment()).stdout
+
+    def run_plain_git(self, repo, *arguments):
+        result = subprocess.run(
+            ['git', '-c', 'core.hooksPath=' + os.devnull, '-c', 'core.fsmonitor=false',
+             '-c', 'core.longpaths=true', *map(str, arguments)],
+            cwd=repo, env=self.local.get_git_environment(), capture_output=True, timeout=30)
+        if result.returncode:
+            raise RuntimeError(f'git {arguments[0]} failed: {os.fsdecode(result.stderr).strip()}')
+        return result.stdout
 
     def init(self, path, commit=False):
         path.mkdir(parents=True)
