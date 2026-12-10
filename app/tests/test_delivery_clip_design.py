@@ -19,6 +19,7 @@ from pathlib import Path
 import struct
 import tempfile
 import threading
+import time
 import unittest
 import uuid
 import wave
@@ -1633,6 +1634,162 @@ class DeleteTests(unittest.TestCase):
             self.assertEqual("safety.voice.book_changed_before_save", response.json()["message_key"])
             self.assertEqual(original, book.config.read_bytes())
             self.assertEqual(200, book.delete("whisper").status_code)
+
+
+def _clip_name(book, preview):
+    data = (book.designed / "previews" / preview).read_bytes()
+    return data, f"ada_1__whisper__{hashlib.sha256(data).hexdigest()[:12]}.wav"
+
+
+class LockOrderTests(unittest.TestCase):
+    def test_a_freeze_holding_the_book_lock_does_not_stall_a_designer_delete(self):
+        # The sweep holds the manifest lock and waits for the book lock that a freeze holds.
+        # The freeze releases the book lock before it asks for the manifest lock, so both finish
+        # at once and the sweep is not skipped. An inverted path would stall both for 10 s and the
+        # sweep's fail-safe would quietly keep every file.
+        with design_book() as book:
+            self.assertEqual(200, book.freeze(book.preview_file()).status_code)
+            clip = book.designed / book.rows()[0]["delivery_clips"]["whisper"]["filename"]
+            preview = book.preview_file("shout")
+            f_in_book, d_waiting = threading.Event(), threading.Event()
+            real_require, real_ensure, paused, results = voice_routes._require_script_speaker, \
+                lora_routes.ensure_book_state, [], {}
+
+            def require(*a, **k):
+                if not paused:
+                    paused.append(1)
+                    f_in_book.set()
+                    d_waiting.wait(15)
+                    time.sleep(0.3)
+                return real_require(*a, **k)
+
+            @contextmanager
+            def ensure(*a, **k):
+                d_waiting.set()
+                with real_ensure(*a, **k) as root:
+                    yield root
+
+            def delete():
+                f_in_book.wait(15)
+                results["D"] = book.client.delete("/api/voice_design/ada_1")
+
+            with patch.object(voice_routes, "_require_script_speaker", side_effect=require), \
+                    patch.object(lora_routes, "ensure_book_state", ensure), \
+                    self.assertNoLogs("AlexandriaUI", logging.WARNING):
+                threads = [threading.Thread(target=lambda: results.setdefault("F", book.freeze(preview, "shout"))),
+                           threading.Thread(target=delete)]
+                start = time.perf_counter()
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(30)
+                elapsed = time.perf_counter() - start
+            self.assertLess(elapsed, 5)
+            self.assertEqual(200, results["D"].status_code, results["D"].text)
+            self.assertEqual(422, results["F"].status_code, results["F"].text)  # its row is gone
+            self.assertFalse(clip.exists())
+
+    def test_the_manifest_lock_is_never_taken_under_a_book_lock(self):
+        # Every manifest-lock acquisition (freeze, Designer delete and its sweep) happens with no
+        # book scope held on that thread: the manifest lock stays first in the order.
+        held = []
+        real_lock = voice_design.file_lock
+
+        def spy(path, *a, **k):
+            if os.fspath(path) == voice_design.DESIGNED_VOICES_MANIFEST:
+                from book_state_transaction import _held_books
+                held.append(tuple(_held_books.get()))
+            return real_lock(path, *a, **k)
+
+        with design_book() as book, patch.object(voice_design, "file_lock", side_effect=spy), \
+                patch.object(voice_routes, "file_lock", side_effect=spy):
+            self.assertEqual(200, book.freeze(book.preview_file()).status_code)
+            self.assertEqual(200, book.client.delete("/api/voice_design/ada_1").status_code)
+        self.assertTrue(held)
+        self.assertTrue(all(scopes == () for scopes in held), held)
+
+
+class CrashLeftoverBoundaryTests(unittest.TestCase):
+    def test_a_one_byte_file_under_the_clip_name_is_not_a_leftover(self):
+        with design_book() as book:
+            preview = book.preview_file()
+            _data, name = _clip_name(book, preview)
+            (book.designed / name).write_bytes(b"x")
+            response = book.freeze(preview)
+            self.assertEqual(409, response.status_code, response.text)
+            self.assertEqual(b"x", (book.designed / name).read_bytes())
+
+    def test_an_empty_folder_under_the_clip_name_is_not_a_leftover(self):
+        with design_book() as book:
+            preview = book.preview_file()
+            _data, name = _clip_name(book, preview)
+            (book.designed / name).mkdir()
+            response = book.freeze(preview)
+            self.assertEqual(409, response.status_code, response.text)
+            self.assertTrue((book.designed / name).is_dir())
+
+    def test_a_replaced_leftover_is_removed_when_the_catalogue_write_fails(self):
+        with design_book() as book:
+            preview = book.preview_file()
+            _data, name = _clip_name(book, preview)
+            (book.designed / name).write_bytes(b"")
+            def failing(path, manifest):
+                raise OSError(errno.ENOSPC, "synthetic: disk full")
+            with patch.object(voice_routes, "_save_manifest", side_effect=failing):
+                response = book.freeze(preview)
+            self.assertEqual(500, response.status_code)
+            self.assertFalse((book.designed / name).exists())
+
+
+class SplitTests(unittest.TestCase):
+    timeline = [{"from_index": 2, "from_uid": "u2", "version_id": "older"}]
+
+    def test_an_aliased_speaker_line_falls_back_like_generation(self):
+        voices = {"ALICE": designed_voice(versions={"older": designed_voice(age_group="adult")},
+                                          version_timeline=self.timeline), "Al": {"alias_of": "ALICE"}}
+        with design_book(voices, speakers=("ALICE", "ALICE", "ALICE", "Al", "ALICE")) as book:
+            body = {"version_id": "older"}
+            self.assertEqual(200, book.freeze(book.preview_file(**body), **body).status_code)
+            self.assertEqual(200, book.freeze(book.preview_file("shout"), "shout").status_code)
+            saved = book.voices()
+            saved["ALICE"]["delivery_lines"] = [assignment(3, "shout")]
+            book.config.write_text(json.dumps(saved))
+            response = book.delete("whisper", version_id="older")
+            self.assertEqual(([3], []), (response.json()["fallback_lines"], response.json()["refusing_lines"]))
+            self.assertEqual({}, get_delivery_clip_problems(book.voices(), book.manager.load_chunks()))
+
+    def test_a_state_that_keeps_a_clip_reports_nothing(self):
+        voices = {"ALICE": designed_voice(versions={"older": designed_voice(age_group="adult")},
+                                          version_timeline=self.timeline)}
+        with design_book(voices) as book:
+            body = {"version_id": "older"}
+            self.assertEqual(200, book.freeze(book.preview_file(**body), **body).status_code)
+            self.assertEqual(200, book.freeze(book.preview_file("shout", **body), "shout", **body).status_code)
+            saved = book.voices()
+            saved["ALICE"]["delivery_lines"] = [assignment(3, "shout")]
+            book.config.write_text(json.dumps(saved))
+            response = book.delete("whisper", version_id="older")
+            self.assertEqual(([], []), (response.json()["fallback_lines"], response.json()["refusing_lines"]))
+
+
+class SweepFailSafeTests(unittest.TestCase):
+    def test_a_saved_book_too_deep_to_parse_keeps_every_file(self):
+        with design_book() as book:
+            self.assertEqual(200, book.freeze(book.preview_file()).status_code)
+            clip = book.designed / book.rows()[0]["delivery_clips"]["whisper"]["filename"]
+            (book.root / "scripts" / "deep.voice_config.json").write_text("[" * 100000 + "]" * 100000)
+            response = book.client.delete("/api/voice_design/ada_1")
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertTrue(clip.is_file())
+
+    def test_a_remaining_row_with_a_non_object_clip_entry_does_not_fail_a_delete(self):
+        rows = [designed_row(), designed_row(id="zed_1", filename="zed_1.wav", delivery_clips={"whisper": 5})]
+        with design_book(rows=rows) as book:
+            self.assertEqual(200, book.freeze(book.preview_file()).status_code)
+            clip = book.designed / book.rows()[0]["delivery_clips"]["whisper"]["filename"]
+            response = book.client.delete("/api/voice_design/ada_1")
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertFalse(clip.exists())
 
 
 if __name__ == "__main__":
