@@ -18926,7 +18926,7 @@
     },
     "/api/voices/{speaker}/delivery_clips/{clip}": {
       "delete": {
-        "description": "Unbind a clip from a voice or version. Never deletes a file.\n\nLines still using it refuse the delete with their count unless\n``clear_lines`` removes those assignments in the same write.",
+        "description": "Unbind a clip from a voice or version. Never deletes a file.\n\nLines still using it refuse the delete with their count unless\n``clear_lines`` removes those assignments in the same write. Deleting a\nstate version's last clip makes that state read its base voice's clips, so\n``fallback_lines`` lists the state's other assigned lines whose clip now\ncomes from the base voice.",
         "operationId": "delete_delivery_clip_api_voices__speaker__delivery_clips__clip__delete",
         "parameters": [
           {

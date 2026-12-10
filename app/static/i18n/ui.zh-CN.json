@@ -6649,6 +6649,7 @@
   "error.voice.delivery_clip_not_designed": "只有在设计器中保存的声音才能拥有设计的演绎片段。",
   "error.voice.delivery_clip_not_found": "此声音没有该演绎片段。",
   "error.voice.delivery_clip_preview_missing": "预览文件已不存在。请生成新的预览。",
+  "error.voice.delivery_clip_preview_path": "预览文件必须位于设计器的预览文件夹中。",
   "error.voice.delivery_clip_seed_unknown": "此设计声音没有记录种子，因此其演绎片段无法与之匹配。请从指定种子的预览重新保存该声音。",
   "error.voice.delivery_version_reserved": "以 delivery: 开头的版本 ID 保留给演绎片段使用。",
   "error.voice.version_not_found": "未找到声音版本。"

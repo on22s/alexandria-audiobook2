@@ -87,9 +87,13 @@ def get_design_availability(voice, row, *, max_seed):
 
 
 def is_child_voice(target, voice, row):
-    """True when the target, the materialized voice or the designed row is a child band."""
-    ages = ((target or {}).get("age_group"), (voice or {}).get("reference_age_group"),
-            (row or {}).get("age_group"))
+    """True when the target, the materialized voice or the designed row is a child band.
+
+    A state version without an ``age_group`` of its own has its base voice's,
+    which the materialized ``voice`` carries (``age_group`` is not overlaid).
+    """
+    ages = ((target or {}).get("age_group") or (voice or {}).get("age_group"),
+            (voice or {}).get("reference_age_group"), (row or {}).get("age_group"))
     return any(get_normalized_age_group(age) in CHILD_AGE_GROUPS for age in ages)
 
 

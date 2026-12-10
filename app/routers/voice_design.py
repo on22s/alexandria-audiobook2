@@ -303,10 +303,11 @@ def _save_voice_design(request):
                                             for key in ("description", "sample_text"))):
                     for key in ("synthetic_design", "gender", "age_group"):
                         existing.pop(key, None)
-                # Delivery clips were rendered from this design and bound to this
-                # neutral (#2688); a redesign leaves every bound book refusing them.
-                if new_waveform or any(existing.get(key) != entry.get(key)
-                                       for key in ("description", "sample_text", "seed")):
+                # Delivery clips are bound to this neutral's bytes (#2688 owner
+                # decision 3): a new waveform leaves every bound book refusing them.
+                # An Edit of the description, sample text or seed alone keeps them;
+                # each catalogue entry records the design it was rendered from.
+                if new_waveform:
                     stale_clips = existing.pop("delivery_clips", None)
                 # A new entry without provenance must not inherit a stale
                 # seed/language from the voice being replaced.

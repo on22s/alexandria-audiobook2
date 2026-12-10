@@ -1726,10 +1726,10 @@ async def preview_delivery_clip(speaker: str, clip: DeliveryClipName, request: D
             "clip": clip}
 
 
-def _publish_delivery_clip(preview_path, receipt, row_id, clip):
-    """-> (file name, created). Content-addressed and never overwritten (#2703 item 4)."""
+def _stage_delivery_clip(preview_path, receipt, row_id, clip):
+    """-> a hidden staging copy of the preview, checked against its receipt and validated."""
     from audio_validation import GeneratedAudioError, validate_generated_audio
-    from routers.voice_design import DESIGNED_VOICES_DIR, _sha256_file, _verify_staged_preview
+    from routers.voice_design import DESIGNED_VOICES_DIR, _verify_staged_preview
     staging = os.path.join(DESIGNED_VOICES_DIR, f".{row_id}__{clip}.{get_unique_id('stage')}.tmp")
     try:
         shutil.copy2(preview_path, staging)
@@ -1739,43 +1739,80 @@ def _publish_delivery_clip(preview_path, receipt, row_id, clip):
         except GeneratedAudioError as exc:
             raise AppError(422, "The preview audio is not usable as a delivery clip. Generate a new preview.",
                            key="error.voice.delivery_clip_audio_invalid") from exc
-        name = f"{row_id}__{clip}__{receipt['sha256'][:12]}.wav"
-        dest = os.path.join(DESIGNED_VOICES_DIR, name)
-        if os.path.lexists(dest):
-            if os.path.islink(dest) or not os.path.isfile(dest) or _sha256_file(dest) != receipt["sha256"]:
-                raise AppError(409, "Another file already has this delivery clip's name.",
-                               key="error.voice.delivery_clip_name_taken")
-            return name, False
-        os.replace(staging, dest)
-        return name, True
-    finally:
+    except BaseException:
         if os.path.exists(staging):
             os.remove(staging)
+        raise
+    return staging
 
 
-def _save_delivery_clip_catalogue(row, clip, name, design, receipt):
-    """Record the clip in its Designer row; -> the saved manifest."""
+def _publish_delivery_clip(staging, receipt, name):
+    """-> True when this call created the file. Never overwrites one (#2703 item 4).
+
+    ``os.link`` fails on an existing name instead of replacing it, so two
+    freezes of one preview cannot both publish: the second reuses the file.
+    """
+    from routers.voice_design import DESIGNED_VOICES_DIR, _sha256_file
+    dest = os.path.join(DESIGNED_VOICES_DIR, name)
+    try:
+        os.link(staging, dest)
+    except FileExistsError:
+        if os.path.islink(dest) or not os.path.isfile(dest) or _sha256_file(dest) != receipt["sha256"]:
+            raise AppError(409, "Another file already has this delivery clip's name.",
+                           key="error.voice.delivery_clip_name_taken") from None
+        return False
+    return True
+
+
+def _is_catalogued_clip_file(name):
+    """True when a Designer row's catalogue names this file, or the manifest cannot be read."""
     from routers.voice_design import DESIGNED_VOICES_MANIFEST
+    try:
+        manifest = _load_manifest(DESIGNED_VOICES_MANIFEST, for_update=True)  # raises when unreadable
+    except Exception:
+        logger.warning("Kept delivery clip %s: the Designer manifest could not be read", name, exc_info=True)
+        return True
+    return any(get_catalogue_clip(row, "designed_voices/" + name) is not None for row in manifest)
+
+
+def _save_delivery_clip_catalogue(row, clip, staging, design, receipt):
+    """Publish the staged clip and record it in its Designer row; -> the clip's file name.
+
+    Both happen under the manifest lock, so a freeze that fails can tell
+    whether another one catalogued the same file, and keeps it if so.
+    """
+    from routers.voice_design import DESIGNED_VOICES_DIR, DESIGNED_VOICES_MANIFEST
     from delivery_clips import get_voice_asset_sha256
+    name = f"{row['id']}__{clip}__{receipt['sha256'][:12]}.wav"
     with file_lock(DESIGNED_VOICES_MANIFEST):
         manifest = _load_manifest(DESIGNED_VOICES_MANIFEST, for_update=True)
         current = next((item for item in manifest if item.get("id") == row["id"]), None)
         if current is None or any(current.get(key) != row.get(key) for key in DESIGN_IDENTITY_KEYS):
             _refuse_changed_design()
-        clips = current.get("delivery_clips")
-        current["delivery_clips"] = {**(clips if isinstance(clips, dict) else {}), clip: {
-            "filename": name, "description": design.description, "phrase": design.phrase, "seed": row["seed"],
-            "language": receipt["language"], "sha256": receipt["sha256"],
-            "for_sha256": get_voice_asset_sha256("designed_voices/" + current["filename"])}}
-        _save_manifest(DESIGNED_VOICES_MANIFEST, manifest)
-    return manifest
+        created = _publish_delivery_clip(staging, receipt, name)
+        try:
+            clips = current.get("delivery_clips")
+            current["delivery_clips"] = {**(clips if isinstance(clips, dict) else {}), clip: {
+                "filename": name, "description": design.description, "phrase": design.phrase, "seed": row["seed"],
+                "language": receipt["language"], "sha256": receipt["sha256"],
+                "for_sha256": get_voice_asset_sha256("designed_voices/" + current["filename"])}}
+            _save_manifest(DESIGNED_VOICES_MANIFEST, manifest)
+        except BaseException:
+            if created and not _is_catalogued_clip_file(name):
+                os.remove(os.path.join(DESIGNED_VOICES_DIR, name))
+            raise
+    return name
 
 
 def _freeze_delivery_clip(speaker, clip, request):
     from routers.voice_design import DESIGNED_VOICES_DIR, _load_checked_preview_receipt
     design = _get_delivery_design(speaker, clip, request)
     row = design.row
-    preview_path = _safe_subpath(os.path.join(DESIGNED_VOICES_DIR, "previews"), request.preview_file)
+    try:
+        preview_path = _safe_subpath(os.path.join(DESIGNED_VOICES_DIR, "previews"), request.preview_file)
+    except HTTPException as exc:
+        raise AppError(400, "The preview file must be inside the Voice Designer's previews folder.",
+                       key="error.voice.delivery_clip_preview_path") from exc
     receipt = _load_checked_preview_receipt(SimpleNamespace(
         description=design.description, sample_text=row["sample_text"], seed=row["seed"]),
         os.path.basename(preview_path))
@@ -1785,13 +1822,12 @@ def _freeze_delivery_clip(speaker, clip, request):
     if not os.path.isfile(preview_path):
         raise AppError(404, "The preview file no longer exists. Generate a new preview.",
                        key="error.voice.delivery_clip_preview_missing")
-    name, created = _publish_delivery_clip(preview_path, receipt, row["id"], clip)
+    staging = _stage_delivery_clip(preview_path, receipt, row["id"], clip)
     try:
-        _save_delivery_clip_catalogue(row, clip, name, design, receipt)
-    except BaseException:
-        if created:
-            os.remove(os.path.join(DESIGNED_VOICES_DIR, name))
-        raise
+        name = _save_delivery_clip_catalogue(row, clip, staging, design, receipt)
+    finally:
+        if os.path.exists(staging):
+            os.remove(staging)
     # The catalogue clip stays valid on its own if this bind is refused.
     return _bind_delivery_clip(speaker, clip, request, "designed_voices/" + name, row["sample_text"],
                                design_row_id=row["id"])
@@ -1815,10 +1851,14 @@ async def delete_delivery_clip(speaker: str, clip: DeliveryClipName,
     """Unbind a clip from a voice or version. Never deletes a file.
 
     Lines still using it refuse the delete with their count unless
-    ``clear_lines`` removes those assignments in the same write.
+    ``clear_lines`` removes those assignments in the same write. Deleting a
+    state version's last clip makes that state read its base voice's clips, so
+    ``fallback_lines`` lists the state's other assigned lines whose clip now
+    comes from the base voice.
     """
     from delivery_clips import _get_line_assignments, _get_timed_config
     cleared = []
+    fallback = []
     def remove(current, chunks):
         target, _voice = _get_delivery_clip_target(speaker, current, version_id)
         clips = target.get("delivery_clips")
@@ -1827,10 +1867,12 @@ async def delete_delivery_clip(speaker: str, clip: DeliveryClipName,
         stored = _get_stored_delivery_lines(current)
         uid_index = build_uid_index(chunks)
         timed = _get_timed_config({speaker: current}, uid_index)[speaker]
-        users = get_clip_record_users(timed, _get_line_assignments(stored, uid_index), clip, version_id)
+        assignments = _get_line_assignments(stored, uid_index)
+        users = get_clip_record_users(timed, assignments, clip, version_id)
         if users and not clear_lines:
             count = len(users)
-            raise AppError(409, f"{count} lines use this delivery clip. Remove it together with those lines' assignments, or keep it.",
+            raise AppError(409, f"Lines using this delivery clip: {count}. Remove the clip together with those "
+                                "lines' assignments, or keep it.",
                            key="error.voice.delivery_clip_in_use", values={"count": count})
         cleared.extend(users)
         kept = [point for point in stored if get_delivery_line_index(point, uid_index) not in users]
@@ -1839,6 +1881,9 @@ async def delete_delivery_clip(speaker: str, clip: DeliveryClipName,
         else:
             current.pop("delivery_lines", None)
         remaining = {name: record for name, record in clips.items() if name != clip}
+        if version_id is not None and not remaining:  # before the pop: ``timed`` shares the version dict
+            fallback.extend(sorted(index for name in set(assignments.values()) - {clip}
+                                   for index in get_clip_record_users(timed, assignments, name, version_id)))
         if remaining:
             target["delivery_clips"] = remaining
         else:
@@ -1851,7 +1896,7 @@ async def delete_delivery_clip(speaker: str, clip: DeliveryClipName,
     target = entry if version_id is None else entry["versions"][version_id]
     return {"status": "deleted", "speaker": speaker, "clip": clip,
             "delivery_clips": target.get("delivery_clips", {}), "cleared_lines": len(cleared),
-            "revision": revision}
+            "fallback_lines": fallback, "revision": revision}
 
 
 @router.delete("/api/voices/{speaker}/style_timeline/{from_index}")

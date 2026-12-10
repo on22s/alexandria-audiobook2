@@ -6649,6 +6649,7 @@
   "error.voice.delivery_clip_not_designed": "デザインした演技クリップを作れるのは、デザイナーで保存した声だけです。",
   "error.voice.delivery_clip_not_found": "この声にはその演技クリップがありません。",
   "error.voice.delivery_clip_preview_missing": "プレビューファイルがもう存在しません。新しいプレビューを生成してください。",
+  "error.voice.delivery_clip_preview_path": "プレビューファイルはデザイナーのプレビューフォルダー内にある必要があります。",
   "error.voice.delivery_clip_seed_unknown": "このデザインした声にはシードが記録されていないため、演技クリップを声に合わせられません。シードを指定したプレビューから声を保存し直してください。",
   "error.voice.delivery_version_reserved": "delivery: で始まるバージョン ID は演技クリップ用に予約されています。",
   "error.voice.version_not_found": "声のバージョンが見つかりません。"
