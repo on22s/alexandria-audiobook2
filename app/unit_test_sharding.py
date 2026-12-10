@@ -20,11 +20,11 @@ from pathlib import Path
 DURATIONS_PATH = Path(__file__).parent / "tests" / "module_durations.json"
 # A module with no recorded time (a new test file) counts as this many seconds.
 DEFAULT_WEIGHT_SECONDS = 1.0
-# Shard 1 also runs every non-unit gate. In the green PR #1558 run these
-# took 72.447 CI seconds; the same suite's measured local/CI unit ratio
-# was 0.627. After removing the separate repeated evidence step, reserve
-# 45 local-weight seconds for those gates. Weights affect balance only.
-SHARD_HEAD_START_SECONDS = {1: 45.0}
+# Shard 1 also does work the other shards don't, counted here in CI seconds
+# like the weights. Measured in main run 48504981373 (2026-12-10): 88.1 s of
+# non-unit verifier gates, 16 s for "Verify timeout contracts" and 1 s for
+# ty, about 105 s in all. Weights affect balance only.
+SHARD_HEAD_START_SECONDS = {1: 105.0}
 _SPEC = re.compile(r"(\d+)/(\d+)")
 
 
