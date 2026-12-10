@@ -274,6 +274,15 @@ class UnverifiedRowPositionTests(unittest.TestCase):
         source = "sagte sie zur Straße. Nein."
         self.assertEqual({1}, pq._get_unverified_entry_numbers(
             source, [narrator("SAGTE SIE ZUR STRAßE.")], [(0, source.rindex(" "))]))
+        # As on main: a line break is whitespace, and a hyphen joins one word.
+        exempt = {
+            "a line break where the row has a space": ("she said.\nThen she left. No.", "she said. Then she left."),
+            "a hyphenated word written fused": ("a well-known man came. No.", "a wellknown man came."),
+        }
+        for label, (source, row) in exempt.items():
+            with self.subTest(label):
+                self.assertEqual({1}, pq._get_unverified_entry_numbers(
+                    source, [narrator(row)], [(0, source.rindex(" "))]))
 
 
 class DuplicateMessageTests(unittest.TestCase):
