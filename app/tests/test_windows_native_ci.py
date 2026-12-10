@@ -2639,6 +2639,84 @@ def _assert_scan_sources_reuse(case):
                     _scan_sources(root)
 
 
+def _census_view(result):
+    """Everything a census reports, in a form two censuses can be compared by."""
+    view = {name: value for name, value in vars(result).items() if name != 'sites'}
+    view['sites'] = {key: (site.kind, site.digest(''), site.declaration, site.metrics)
+                     for key, site in result.sites.items()}
+    return view
+
+
+def _assert_real_census_reuse(case):
+    """Each caller owns its copy, and a changed input rebuilds the census."""
+    real_census = _census
+    builds = []
+
+    def counted_census(*args, **kwargs):
+        builds.append(args)
+        return real_census(*args, **kwargs)
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        tests = root / 'app/tests'
+        tests.mkdir(parents=True)
+        helper = root / 'app/skip_helper.py'
+        helper.write_text('SLOW = True\n', encoding='utf-8')
+        fixture = tests / 'test_fixture.py'
+        source = ('import unittest\nimport skip_helper\n'
+                  'class ProbeCase(unittest.TestCase):\n'
+                  "    @unittest.skipIf(skip_helper.SLOW, 'synthetic')\n"
+                  '    def test_probe(self): pass\n'
+                  '    def test_runtime(self):\n'
+                  "        self.skipTest('synthetic runtime')\n")
+        fixture.write_text(source, encoding='utf-8')
+        key = 'test_fixture.py:ProbeCase.test_probe:0'
+
+        def fresh(declarations):
+            sources, files = _scan_sources(root)
+            return _census_view(real_census(files, sources, declarations))
+
+        with mock.patch.dict(globals(), {'ROOT': root, '_REAL_CENSUS': {},
+                                         '_census': counted_census}):
+            declarations = {key: 'first'}
+            # Mutating one caller's copy, on the computing and the cached path,
+            # must not reach the next caller.
+            for expected_builds in (1, 1):
+                result = _real_census(declarations)
+                case.assertEqual(expected_builds, len(builds), 'unchanged inputs must reuse the census')
+                case.assertEqual(fresh(declarations), _census_view(result))
+                result.sites[key].declaration = 'tampered'
+                result.sites[key].metrics = (99, 99, 99, True)
+                result.sites.pop(key)
+                result.refused.append('tampered')
+                result.runtime[('tampered.py', 'Tampered.test')] = ()
+                result.runtime_unowned.append('tampered.py:Tampered.test')
+                result.max_depth = 99
+            case.assertEqual(fresh(declarations), _census_view(_real_census(declarations)))
+            case.assertEqual(1, len(builds))
+
+            declarations = {key: 'second'}
+            result = _real_census(declarations)
+            case.assertEqual(2, len(builds), 'changed declarations must rebuild the census')
+            case.assertEqual('second', result.sites[key].declaration)
+
+            changes = (
+                ('helper edited', lambda: helper.write_text('SLOW = False\n', encoding='utf-8')),
+                ('test file edited', lambda: fixture.write_text(
+                    source + "    @unittest.skipIf(True, 'second')\n    def test_more(self): pass\n",
+                    encoding='utf-8')),
+                ('test file added', lambda: (tests / 'test_added.py').write_text(
+                    'import unittest\n', encoding='utf-8')),
+                ('helper removed', helper.unlink),
+            )
+            for name, change in changes:
+                built = len(builds)
+                change()
+                result = _real_census(declarations)
+                case.assertEqual(built + 1, len(builds), name + ' must rebuild the census')
+                case.assertEqual(fresh(declarations), _census_view(result), name)
+
+
 def _assert_alias_gate_contract(case):
     alias_source = ALIAS_SCRIPT.read_text(encoding='utf-8')
     alias_tree = ast.parse(alias_source)
@@ -4979,6 +5057,9 @@ class NativeWindowsCiTests(unittest.TestCase):
         _assert_alias_receipt(self)
         _assert_alias_containment(self)
         _assert_alias_junction_primitive(self)
+
+    def test_real_census_is_copied_per_caller_and_rebuilt_on_change(self):
+        _assert_real_census_reuse(self)
 
     def test_native_transaction_checks_refuse_a_non_windows_host(self):
         probe = (
