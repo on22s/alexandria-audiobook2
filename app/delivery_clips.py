@@ -19,10 +19,12 @@ assignment whose uid is missing from a non-empty whole-book uid index applies
 to no line (``get_delivery_line_index``); ``get_orphaned_delivery_lines``
 counts those so the editor can show them.
 """
+from collections import OrderedDict
 import copy
 import hashlib
 import os
 import re
+import threading
 from typing import NamedTuple
 
 from timeline_anchors import build_uid_index, get_style_timeline_index, resolve_timeline_index
@@ -32,6 +34,7 @@ DELIVERY_VERSION_PREFIX = "delivery:"
 DELIVERY_CLIP_DIRS = ("designed_voices", "clone_voices")
 MAX_DELIVERY_LINES = 500
 DELIVERY_VIEW_FIELDS = ("delivery_clip", "delivery_clip_problem", "delivery_clip_suggestion")
+VIEW_DIGEST_CACHE_SIZE = 256
 
 _KEYWORDS = (("whisper", ("whisper", "hush")),
              ("shout", ("shout", "yell", "scream", "bellow", "roar")))
@@ -229,23 +232,68 @@ def get_voice_asset_sha256(value):
     return hashlib.sha256(get_adapter_asset_snapshot(path)[1]).hexdigest()
 
 
-def _get_memo_sha256(value, digests):
-    """One read per file per check; never reused across checks (in-place rewrites)."""
+def _get_clip_dir_path(value):
+    """-> "<dir>/<name>" when ``value`` names a file directly inside a clip
+    folder (designed_voices/ or clone_voices/), else None."""
+    if not isinstance(value, str):
+        return None
+    parts = value.replace("\\", "/").split("/")
+    return "/".join(parts) if len(parts) == 2 and parts[0] in DELIVERY_CLIP_DIRS else None
+
+
+_view_digests = OrderedDict()  # file key -> sha256, least recently used first
+_view_digests_lock = threading.Lock()
+
+
+def _get_file_key(path):
+    stat = os.stat(path)
+    return os.path.realpath(path), stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns
+
+
+def _get_view_sha256(value):
+    """The editor view's digest: cached by file identity, at most
+    ``VIEW_DIGEST_CACHE_SIZE`` files (#2703 item 6).
+
+    Only a file directly inside a clip folder is cached: its own stat key
+    describes the bytes read. Any other path, such as an adapter bundle
+    asset read from its current checkpoint, is read every time. Generation
+    admission never calls this: it reads every file fresh.
+    """
+    relative = _get_clip_dir_path(value)
+    if relative is None:
+        return get_voice_asset_sha256(value)
+    from tts import _resolve_asset_path
+    key = _get_file_key(_resolve_asset_path(relative))
+    with _view_digests_lock:
+        if key in _view_digests:
+            _view_digests.move_to_end(key)
+            return _view_digests[key]
+    digest = get_voice_asset_sha256(value)
+    with _view_digests_lock:
+        _view_digests[key] = digest
+        while len(_view_digests) > VIEW_DIGEST_CACHE_SIZE:
+            _view_digests.popitem(last=False)
+    return digest
+
+
+def _get_memo_sha256(value, digests, cached):
+    """One read per file per check; never reused across checks (in-place
+    rewrites). Only the editor view (``cached``) may reuse a digest."""
     if value not in digests:
         try:
-            digests[value] = get_voice_asset_sha256(value)
+            digests[value] = _get_view_sha256(value) if cached else get_voice_asset_sha256(value)
         except (OSError, ValueError, TypeError):
             digests[value] = None
     return digests[value]
 
 
-def _get_asset_reason(record, voice, digests):
-    digest = _get_memo_sha256(record["ref_audio"], digests)
+def _get_asset_reason(record, voice, digests, cached):
+    digest = _get_memo_sha256(record["ref_audio"], digests, cached)
     if digest is None:
         return "file_missing"
     if digest != record["sha256"]:
         return "clip_changed"
-    reference = _get_memo_sha256(voice.get("ref_audio"), digests)
+    reference = _get_memo_sha256(voice.get("ref_audio"), digests, cached)
     return None if reference is not None and reference == record.get("for_ref_sha256") else "reference_changed"
 
 
@@ -270,8 +318,11 @@ def _get_timed_config(voice_config, uid_index):
     return resolve_timeline_anchors(stripped, uid_index=uid_index)
 
 
-def _iter_delivery_lines(voice_config, chunks, indices):
-    """Yield (index, voice name, clip, reason-or-None) per assignment in range."""
+def _iter_delivery_lines(voice_config, chunks, indices, *, cached=False):
+    """Yield (index, voice name, clip, reason-or-None) per assignment in range.
+
+    ``cached`` lets the editor view reuse file digests between polls.
+    """
     uid_index = build_uid_index(chunks)
     timed = _get_timed_config(voice_config, uid_index)
     wanted = None if indices is None else set(indices)
@@ -298,7 +349,7 @@ def _iter_delivery_lines(voice_config, chunks, indices):
             if reason is None:
                 from tts import get_materialized_voice_entry
                 voice = get_materialized_voice_entry(timed, name, index)
-                reason = _get_asset_reason(voice["delivery_clips"][clip], voice, digests)
+                reason = _get_asset_reason(voice["delivery_clips"][clip], voice, digests, cached)
             yield index, name, clip, reason
 
 
@@ -343,7 +394,7 @@ def get_delivery_clip_views(voice_config, chunks):
     if not isinstance(voice_config, dict) or not isinstance(chunks, list):
         return views
     if has_delivery_lines(voice_config):
-        for index, name, clip, reason in _iter_delivery_lines(voice_config, chunks, None):
+        for index, name, clip, reason in _iter_delivery_lines(voice_config, chunks, None, cached=True):
             view = views.setdefault(index, {})
             if reason is None:
                 view["delivery_clip"] = clip
@@ -431,13 +482,13 @@ def get_delivery_clip_record(voice, ref_audio, ref_text):
     from tts import voice_category
     if voice_category(voice) != "clone" or not isinstance(voice.get("ref_audio"), str) or not voice["ref_audio"]:
         raise DeliveryClipRecordError("not_clone")
-    parts = ref_audio.replace("\\", "/").split("/")
-    if len(parts) != 2 or parts[0] not in DELIVERY_CLIP_DIRS:
+    relative = _get_clip_dir_path(ref_audio)
+    if relative is None:
         raise DeliveryClipRecordError("path")
     from tts import _resolve_asset_path
     try:
         # Refuses a traversing name and a real path outside the data root.
-        path = _resolve_asset_path("/".join(parts))
+        path = _resolve_asset_path(relative)
     except ValueError as exc:
         raise DeliveryClipRecordError("path") from exc
     if os.path.islink(path):
@@ -449,8 +500,8 @@ def get_delivery_clip_record(voice, ref_audio, ref_text):
     except (OSError, ValueError) as exc:
         raise DeliveryClipRecordError("reference_unreadable") from exc
     try:
-        digest = get_voice_asset_sha256("/".join(parts))
+        digest = get_voice_asset_sha256(relative)
     except (OSError, ValueError) as exc:
         raise DeliveryClipRecordError("clip_unreadable") from exc
-    return {"ref_audio": "/".join(parts), "ref_text": ref_text, "sha256": digest,
+    return {"ref_audio": relative, "ref_text": ref_text, "sha256": digest,
             "for_ref_audio": voice["ref_audio"], "for_ref_sha256": reference, "source": "register"}

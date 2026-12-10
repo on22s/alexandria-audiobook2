@@ -895,6 +895,76 @@ class EditorViewTests(unittest.TestCase):
             self.assertEqual({}, get_delivery_clip_views(plain, book))
 
 
+@contextmanager
+def counted_reads():
+    """Count each file's digest reads; the real read still runs."""
+    reads, real = [], delivery_clips.get_voice_asset_sha256
+
+    def read(value):
+        reads.append(value)
+        return real(value)
+    with patch.object(delivery_clips, "get_voice_asset_sha256", side_effect=read):
+        yield reads
+
+
+class ViewDigestCacheTests(unittest.TestCase):
+    # #2703 item 6: the 2 s editor poll reuses digests; generation never does.
+    def test_two_view_calls_read_each_file_once(self):
+        with delivery_book({}, ["ALICE"] * 3) as (root, manager):
+            voices = bind_clips({"ALICE": alice(delivery_lines=[line(1, uid="u1")])})
+            book = manager.load_chunks()
+            with counted_reads() as reads:
+                for _ in range(2):
+                    self.assertEqual({1: {"delivery_clip": "whisper"}}, get_delivery_clip_views(voices, book))
+            self.assertEqual(sorted([WHISPER, NEUTRAL]), sorted(reads))
+
+    def test_a_changed_file_is_read_again_by_the_view(self):
+        with delivery_book({}, ["ALICE"] * 3) as (root, manager):
+            voices = bind_clips({"ALICE": alice(delivery_lines=[line(1, uid="u1")])})
+            book = manager.load_chunks()
+            get_delivery_clip_views(voices, book)
+            stat = os.stat(root / WHISPER)
+            with counted_reads() as reads:
+                os.utime(root / WHISPER, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+                self.assertEqual({1: {"delivery_clip": "whisper"}}, get_delivery_clip_views(voices, book))
+                self.assertEqual([WHISPER], reads)
+                (root / WHISPER).write_bytes(b"a different synthetic whisper")
+                self.assertEqual({1: {"delivery_clip_problem": {"speaker": "ALICE", "clip": "whisper",
+                                                                "reason": "clip_changed"}}},
+                                 get_delivery_clip_views(voices, book))
+                self.assertEqual([WHISPER, WHISPER], reads)
+
+    def test_generation_checks_read_every_file_on_every_call(self):
+        # Phase 1 mutant X1 (a memo shared across checks) must stay killed.
+        with delivery_book({}, ["ALICE"] * 3) as (root, manager):
+            voices = bind_clips({"ALICE": alice(delivery_lines=[line(1, uid="u1")])})
+            book = manager.load_chunks()
+            get_delivery_clip_views(voices, book)  # a warm view cache changes nothing here
+            with counted_reads() as reads:
+                for _ in range(2):
+                    self.assertEqual({}, get_delivery_clip_problems(voices, book))
+            self.assertEqual(sorted([WHISPER, NEUTRAL] * 2), sorted(reads))
+
+    def test_only_files_in_a_clip_folder_are_cached_and_the_cache_is_bounded(self):
+        other = "voices/alice.wav"
+        with delivery_book({}, ["ALICE"] * 3) as (root, manager):
+            (root / "voices").mkdir()
+            (root / other).write_bytes(b"neutral elsewhere")
+            moved = alice(ref_audio=other, delivery_lines=[line(1, uid="u1")])
+            moved["delivery_clips"]["whisper"]["for_ref_audio"] = other
+            voices = bind_clips({"ALICE": moved})
+            book = manager.load_chunks()
+            with counted_reads() as reads:
+                for _ in range(2):
+                    self.assertEqual({1: {"delivery_clip": "whisper"}}, get_delivery_clip_views(voices, book))
+            self.assertEqual(sorted([WHISPER, other, other]), sorted(reads))
+            with patch.object(delivery_clips, "VIEW_DIGEST_CACHE_SIZE", 1), \
+                    patch.dict(delivery_clips._view_digests, clear=True):
+                voices = bind_clips({"ALICE": alice(delivery_lines=[line(1, uid="u1"), line(2, "shout", uid="u2")])})
+                get_delivery_clip_views(voices, book)
+                self.assertEqual(1, len(delivery_clips._view_digests))
+
+
 class PollSnapshotTests(unittest.TestCase):
     def test_delivery_view_fields_change_rows_not_the_book_content(self):
         from editor_poll_snapshot import EditorPollSnapshots
