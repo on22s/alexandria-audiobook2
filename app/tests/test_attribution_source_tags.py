@@ -95,6 +95,73 @@ class SourceTagTests(unittest.TestCase):
         self.assertTrue(self.report(source, 'LOUISE')['passed'])
         self.assertTrue(self.report(source, 'UNKNOWN')['passed'])
 
+    def test_batches_reuse_only_the_current_books_quote_index(self):
+        import dialogue_spans
+        source = '“Wait,” Mara said. “Go\u00adod.” Elena said.'
+        second = [{'type': 'SPOKEN', 'text': 'Good.'}]
+        with patch.object(dialogue_spans, 'spoken_spans', wraps=dialogue_spans.spoken_spans) as scan:
+            first, _ = get_attribution_tag_proofs([{'type': 'SPOKEN', 'text': 'Wait,'}], source, self.NAMES)
+            proof, _ = get_attribution_tag_proofs(second, source, self.NAMES)
+            self.assertEqual('MARA', first[0]['speaker'])
+            self.assertEqual('ELENA', proof[0]['speaker'])
+            self.assertEqual('Go\u00adod.', source[slice(*proof[0]['quote_bounds'])])
+            self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
+                second, source, {'MARA'}, {'ELENA': 'MARA'}))
+            self.assertEqual(1, scan.call_count)
+            self.assertEqual({}, get_attribution_tag_evidence(second, source + ' Good.', self.NAMES))
+            self.assertEqual(2, scan.call_count)
+
+    def test_an_abbreviated_title_never_supplies_the_speaker(self):
+        names = {'VALE', 'BEN', 'KIT'}
+        for title in ('Col.', 'Capt.', 'Gen.', 'Rev.', 'St.', 'Prof.', 'Lt.', 'Sgt.', 'Maj.', 'M.'):
+            for tag in (f'says {title} Ben.', f'says {title}\nBen with a nod,'):
+                with self.subTest(tag=tag):
+                    source = f'“Wait,” returns Vale, “{self.TEXT}” {tag}'
+                    self.assertEqual(({}, {}), get_attribution_tag_proofs(self.FROZEN, source, names))
+                    self.assertTrue(self.report(source, 'BEN', names)['passed'])
+        source = f'“{self.TEXT}” says Mlle. Anne.'
+        proof, _ = get_attribution_tag_proofs(self.FROZEN, source, {'MLLE ANNE', 'MLLE LUCY'})
+        self.assertIn(0, proof)
+        self.assertEqual('MLLE ANNE', proof[0]['speaker'])
+        self.assertEqual('Mlle. Anne', source[slice(*proof[0]['name_bounds'])])
+        source = f'“{self.TEXT}” says Kit. Vale left.'
+        self.assertEqual({0: 'KIT'}, get_attribution_tag_evidence(self.FROZEN, source, names))
+        source = f'“First,” says Col. Ben with a nod. “Wait,” returns Vale, “{self.TEXT}”'
+        self.assertEqual(({}, {}), get_attribution_tag_proofs(self.FROZEN, source, names, {'COL': 'VALE'}))
+
+    def test_a_short_tail_keeps_only_same_speaker_continuations(self):
+        names = {'VALE', 'BEN'}
+        frozen = [{'type': 'SPOKEN', 'text': 'go on,'}]
+        for tag, expected in (('Vale with a nod', {0: 'VALE'}), ('Ben with a nod', {}),
+                              ('Vale and Ben', {}), ('Vale de Vere', {}),
+                              ('Vale with a smile', {0: 'VALE'})):
+            with self.subTest(tag=tag):
+                source = f'“Wait,” returns Vale, “go on,” says {tag}, “and stop.”'
+                self.assertEqual(({}, expected), get_attribution_tag_proofs(frozen, source, names))
+        source = '“Wait,” returns Vale, “go on,” says Mary Vale, “and stop.”'
+        proof, continuation = get_attribution_tag_proofs(frozen, source, names | {'MARY VALE'})
+        self.assertEqual('MARY VALE', proof[0]['speaker'])
+        self.assertEqual('Mary Vale', source[slice(*proof[0]['name_bounds'])])
+        self.assertEqual({}, continuation)
+
+    def test_own_tag_boundaries_after_an_inverted_verb(self):
+        # A hard wrap leaves the folded name unattested as a literal string.
+        for earlier, subject, outside, names, aliases, expected in (
+                ('Vale', 'Vale or Ben', False, {'VALE', 'BEN'}, {}, {}),
+                ('Vale', 'Ben', True, {'VALE', 'BEN'}, {}, {}),
+                ('Vale', 'Vale', True, {'VALE', 'BEN'}, {}, {0: 'VALE'}),
+                ('Kit Vale', 'Kit Vale and Ben', False, {'KIT VALE', 'BEN'}, {}, {}),
+                ('Vale', 'Kit\nVale', False, (), {}, {}),
+                ('Vale', 'Kit Vale', False, (), {}, {0: 'VALE'}),
+                ('Tom', 'Ben', False, (), {'TOM': 'VALE', 'BEN': 'KIT VALE'}, {})):
+            with self.subTest(earlier=earlier, subject=subject, outside=outside):
+                text = 'go on' if outside else 'go on,'
+                quote = '“go on”,' if outside else '“go on,”'
+                source = (f'“Wait,” returns {earlier}, {quote} says {subject} '
+                          'with the air of a tired man, “and stop.”')
+                self.assertEqual(({}, expected), get_attribution_tag_proofs(
+                    [{'type': 'SPOKEN', 'text': text}], source, names, aliases))
+
     def test_matching_is_shared_across_the_batch(self):
         with patch('dialogue_spans.get_source_match_positions', wraps=__import__('dialogue_spans').get_source_match_positions) as locate:
             evidence = get_attribution_tag_evidence(self.FROZEN * 2,
@@ -322,11 +389,8 @@ class SourceTagTests(unittest.TestCase):
                 ('M.', 'Vale'), ('Mlle.', 'Vale'), ('Mme.', 'Vale'),
                 ('Fr.', 'Vale'), ('Hon.', 'Vale'), ('Sr.', 'Vale'),
                 ('Messrs.', 'Vale')):
-            # #2386: a dotted title in the identity vocabulary is part of the
-            # direct name now, so the quotation's speaker resolves instead of
-            # abstaining. Titles outside it keep main's behavior: subject-first
-            # still abstains through the own-tag guard, and verb-first is read
-            # as the bare title-shaped word, exactly as before.
+            # Unknown titles block inheritance in either order. The
+            # abbreviation alone can never name the speaker (#2918).
             source = f'“Go,” Nita said. “No,” {title} {subject} said.'
             expected = ({0: 'NITA', 2: titled_name[title]}
                         if title in in_vocabulary else {0: 'NITA'})
@@ -334,9 +398,6 @@ class SourceTagTests(unittest.TestCase):
                 self.assertEqual(expected, get_attribution_tag_evidence(
                     frozen, source, names))
             source = f'“Go,” Nita said. “No,” said {title} {subject}.'
-            expected = ({0: 'NITA', 2: titled_name[title]}
-                        if title in in_vocabulary else
-                        {0: 'NITA', 2: title.rstrip('.').upper()})
             with self.subTest(title=title, source=source):
                 self.assertEqual(expected, get_attribution_tag_evidence(
                     frozen, source, names))
@@ -358,12 +419,10 @@ class SourceTagTests(unittest.TestCase):
         # #2391 r6 BLOCKER 2: the coordinated form has a lowercase "and" after
         # the first dotted title. Stripping the period only before a capitalised
         # word was how r4 lost the gate-2 fix, so every title is pinned in both
-        # orders here. Verb-first keeps main's direct read: a title outside
-        # #2388's vocabulary is still read there as a bare name.
+        # orders here. A coordinated tag never identifies a single speaker.
         # #2391 r7 LOW 2: "&" is the same coordinated form; the guard
         # normalises it to "and" before matching, so every title and both orders
         # must behave exactly as for "and".
-        in_vocabulary = {'Mr.', 'Mrs.', 'Ms.', 'Dr.'}
         titles = [title for title, _subject in (
                 ('Mr.', 'Bennet'), ('Mrs.', 'Bennet'), ('Ms.', 'Bennet'),
                 ('Dr.', 'Kit'), ('St.', 'John'), ('Prof.', 'Vale'),
@@ -383,8 +442,7 @@ class SourceTagTests(unittest.TestCase):
                                          frozen, source, names))
                 source = (f'“Go,” Nita said. “No,” said {title} '
                           f'{conjunction} Mrs. Brandon.')
-                expected = ({0: 'NITA'} if title in in_vocabulary else
-                            {0: 'NITA', 2: title.rstrip('.').upper()})
+                expected = {0: 'NITA'}
                 with self.subTest(title=title, conjunction=conjunction,
                                   source=source):
                     self.assertEqual(expected, get_attribution_tag_evidence(

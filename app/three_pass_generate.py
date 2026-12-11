@@ -2627,18 +2627,19 @@ def get_segment_chunk_records(source_text, chunk_size, params, *, relocate_sourc
     rank_policy = _RANK_BOUNDARY_POLICIES.get(get_saved_cut_plan(relocate_source_cuts))
     mixed_siblings = is_scene_quote_policy(rank_policy)
 
+    grounded = _is_grounded_quote_policy(get_segment_auto_quote_policy(params))
+
     def fits_pass_one(text, analysis):
         regions, _ = quote_regions_decision(params.segmentation, text, analysis,
                                              params.quoted_must_be_spoken, params.unquoted_must_be_narrator,
                                              title_context=mixed_siblings, auto_quote_roles=params.auto_quote_roles)
         return regions is not None or fits_context(
-            text, analysis if _is_grounded_quote_policy(params.auto_quote_roles) else None)
+            text, analysis if grounded else None)
 
     def fits_pieces(pieces, index, prior_text, last):
         nonlocal cursor, depth
         if params.segmentation == 'quotes':
             return True
-        grounded = _is_grounded_quote_policy(get_segment_auto_quote_policy(params))
         if not grounded and all(fits_context(piece) for piece in pieces):
             return True
         if params.segmentation == 'llm':
