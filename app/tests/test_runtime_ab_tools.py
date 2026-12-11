@@ -55,6 +55,18 @@ class RuntimeAbAnalyzerTests(unittest.TestCase):
             row = analyzer.load_run(rep)
         self.assertIsNone(row["wall_s"])
 
+    def test_productive_rate_reads_the_completed_word_count(self):
+        # #2741: the recovery route and the worker both write
+        # source_words_completed; this reader is its consumer outside the tests.
+        with tempfile.TemporaryDirectory() as rep:
+            manifest = {"status": "complete", "passes": {"segment": {"elapsed_s": 10.0}},
+                        "counts": {}, "progress": {"source_words": 120, "source_words_completed": 90}}
+            with open(os.path.join(rep, "book.threepass_manifest.json"), "w") as fh:
+                json.dump(manifest, fh)
+            row = analyzer.load_run(rep)
+        self.assertEqual((120, 90, 9.0), (row["source_words"], row["source_words_completed"],
+                                          row["productive_words_per_s"]))
+
 
 class RuntimeAbRunnerTests(unittest.TestCase):
     def _write_executable(self, path, body):

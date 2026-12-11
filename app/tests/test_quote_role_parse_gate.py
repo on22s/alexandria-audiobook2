@@ -1983,6 +1983,20 @@ class Pre2733NativeUpgradeTests(unittest.TestCase):
         receipt = gap.script.run_spec_receipt.load_receipt(h.root)
         self.assertTrue(receipt["spec"]["legacy_runtime"])
         self.assertEqual(checkpoint["fingerprint"], receipt["fingerprint"])
+        # The upgraded receipt keeps the parser in its fingerprint only. Pass 2
+        # fails again, and a second Retry must still verify it (#2754).
+        self.assertNotIn("auto_quote_parser", receipt["spec"])
+        self.assertIn("auto_quote_parser", receipt["fingerprint"])
+        command = case.dispatched.call_args.args[0]
+        failed_again = children.Review12Regressions()._child(
+            h, gap._WORKER, ["attribute", "settled", *command[3:]])
+        self.assertEqual(1, failed_again.returncode, failed_again.stdout + failed_again.stderr)
+        self.assertEqual("attribute_failed", gap.script.get_current_generation_checkpoint()["stage"])
+        recovery = case._get("recovery")
+        self.assertEqual(200, recovery.status_code, recovery.text)
+        self.assertTrue(recovery.json()["recoverable"], recovery.text)
+        response = case._post("retry")
+        self.assertEqual(200, response.status_code, response.text)
         command = case.dispatched.call_args.args[0]
         resumed = children.Review12Regressions()._child(h, gap._WORKER, ["", "settled", *command[3:]])
         self.assertEqual(0, resumed.returncode, resumed.stdout + resumed.stderr)
