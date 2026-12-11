@@ -3044,8 +3044,11 @@ def _get_unverified_entry_numbers(source_text, entries, ranges):
             continue
         candidates = starts.get(row[0][0], [])
         for index in candidates[bisect.bisect_left(candidates, cursor):]:
-            # The gap before the row's first word lies outside the row.
-            if [(word, glued) for _start, _end, word, glued in source[index + 1:index + len(row)]] == row[1:]:
+            # The gap before the row's first word lies outside the row. The
+            # words are compared one at a time, so a row that does not fit
+            # stops at its first unequal word (#2825).
+            if index + len(row) <= len(source) and all(
+                    source[index + offset][2:] == row[offset] for offset in range(1, len(row))):
                 cursor = index + len(row)
                 begin, end = source[index][0], source[cursor - 1][1]
                 if any(low <= begin and end <= high for low, high in ranges):
