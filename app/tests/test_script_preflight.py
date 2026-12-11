@@ -2019,16 +2019,19 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
             "house then-bye{sep}then-dayhomeold!",
             "house-then-bye-then day{sep}home-old?",
         )
-        for sep in ("\u200c", "\u200b"):
+        # U+2060 is a third invisible separator: the length guard does not
+        # depend on which Cf character splits the run (#2525).
+        for sep in ("\u200c", "\u200b", "\u2060"):
             with self.subTest(separator=hex(ord(sep))):
                 text = source.format(sep=sep)
                 entries = [_entry(spelling.format(sep=sep), f"C{i}")
                            for i, spelling in enumerate(spellings)]
                 findings = self._duplicate_findings(entries, text)
                 self.assertEqual(
-                    [(2, 3)], [(f["details"]["source_occurrences"],
-                                f["details"]["all_text_occurrences"])
-                               for f in findings])
+                    [(2, 3, 0)], [(f["details"]["source_occurrences"],
+                                   f["details"]["all_text_occurrences"],
+                                   f["details"]["unemitted_source_split_support"])
+                                  for f in findings])
                 self.assertIn(
                     "source_unsupported_contained_duplicate",
                     {f["code"] for f in validate_chunk_quality(text, entries)["findings"]})
@@ -2479,6 +2482,45 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         roles = classify_german_high_marks(source)[:2]
         self.assertEqual((source.index("Inner"), inner[1]),
                          _trusted_quotation_range(source, *inner, roles, limit=following[0] - 1))
+
+    def test_the_closing_scan_keeps_its_three_bounds(self):
+        """A paragraph, surplus closers and a German opener end the scan (#2518).
+
+        Each bound is checked on the helper itself, with the parser's span,
+        because no gate verdict tells them apart today.
+        """
+        # A closer after a blank line never ends a body that opened before it.
+        source = "«a «b» c\n\nd» e"
+        self.assertEqual([(1, 5)], spoken_spans(source, "paired_quotes"))
+        self.assertEqual((4, 5), _trusted_quotation_range(source, 1, 5))
+        self.assertEqual((1, 10), _trusted_quotation_range("«a «b» c d» e", 1, 5))
+        # Two openings take two closers. The surplus `»` closes nothing.
+        source = "«a «b» c» d»"
+        self.assertEqual([(1, 5)], spoken_spans(source, "paired_quotes"))
+        self.assertEqual((1, 8), _trusted_quotation_range(source, 1, 5))
+        # A German `“` that opens an English quotation closes nothing.
+        source = "„Outer „Inner“ and “English” before the end.“"
+        roles = classify_german_high_marks(source)[:2]
+        self.assertEqual({source.index("“English")}, roles[1])
+        inner = spoken_spans(source, "paired_quotes")[0]
+        self.assertEqual((1, len(source) - 1),
+                         _trusted_quotation_range(source, *inner, roles))
+
+    def test_surplus_closers_after_a_multi_opener_body_keep_faithful_copies(self):
+        """The duplicate gate reads a body with surplus closers (#2518).
+
+        Two copies stay clean and a third emission blocks 2/3. Without the
+        closer bound, the scan ran past the body's openings and raised.
+        """
+        for source, line in (('«Wait «go» home.» away» «Wait go home.»', "Wait go home."),
+                             ('«Go «home» now» she said» «Go home now» he said.', "Go home now.")):
+            with self.subTest(source=source):
+                entries = [_entry(line, f"C{i}") for i in range(3)]
+                self.assertEqual([], self._duplicate_findings(entries[:2], source))
+                finding, = self._duplicate_findings(entries, source)
+                self.assertEqual("blocking", finding["severity"])
+                self.assertEqual(2, finding["details"]["source_occurrences"])
+                self.assertEqual(3, finding["details"]["all_text_occurrences"])
 
     def test_a_claim_contains_whole_quotation_bodies(self):
         """The containment rule behind both gates, case by case (#2462 r9, r10).
@@ -2941,6 +2983,27 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual([], self._duplicate_findings(
                     [_entry("Cdrunrun!", f"C{i}") for i in range(2)], source))
+
+    def test_a_zwnj_split_word_before_a_fragment_copy_keeps_the_body_cut(self):
+        """The body cut is read at the body's own source token (#2727).
+
+        A ZWNJ inside an earlier source word splits it into two normalized
+        words, so every later normalized index is one ahead of its source
+        token. Reading the cut at the normalized index then misses the dropped
+        mark between `"Cd!"` and `"run run."`, and the fused and U+200B
+        spellings lose the copy or gain a false block.
+        """
+        lines = ("Cdrunrun!", "Cd​run‌run!", "Cd​run run!")
+        for prefix in ("She went to‌day. ", '"Ab‌cd." '):
+            one = prefix + '"Cd!" "run run."'
+            two = prefix + '"Cd-run!" "run." "Cd!" "run run."'
+            for line in lines:
+                with self.subTest(source=one, line=line):
+                    self._assert_capacity(one, line, 1, 1)
+                    self._assert_capacity(one, line, 2, 1)
+                with self.subTest(source=two, line=line):
+                    self._assert_capacity(two, line, 2, 2)
+                    self._assert_capacity(two, line, 3, 2)
 
     INTERRUPTED_SPELLINGS = ("Go home.", "Gohome.", "Go​home.",
                              "Go‌home.", "Go-home.")
@@ -3490,6 +3553,15 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         base = _boundary_insensitive_key("And then")
         for character in ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad"):
             self.assertEqual(base, _boundary_insensitive_key("And" + character + "then"))
+
+    def test_the_boundary_counter_reads_every_listed_format_character_alike(self):
+        """The counter's documented Cf list holds in the phrase and the source (#2486)."""
+        for character in ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad"):
+            with self.subTest(character=hex(ord(character))):
+                count = get_boundary_insensitive_counter(
+                    "She said go%shome and left. Then gohome again. Then go home." % character)
+                for phrase in ("go home", "gohome", "go%shome" % character):
+                    self.assertEqual(3, count(phrase))
 
     def test_spelling_variant_of_a_different_line_is_not_summed(self):
         """Variants belonging to distinct lines must never be summed together (#2353)."""
@@ -4251,6 +4323,24 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         extra = entries + [_entry("a b", "C4")]
         self.assertEqual("blocking", self._duplicate_findings(extra, source)[0]["severity"])
 
+    def test_a_run_shorter_than_the_line_supports_a_straddled_copy(self):
+        # "cd" and "za" each render as two output words, one fewer than the
+        # three-word line. Neither run can hold a whole copy, but each
+        # completes the straddled one beside whole words, so the second
+        # emission is explained and a third still blocks (#2525).
+        for source, words in (("a b c x a b cd y", ("a b c", "x", "a b c", "d", "y")),
+                              ("a b c x za b c y", ("a b c", "x", "z", "a b c", "y"))):
+            with self.subTest(source=source):
+                entries = [_entry(text, "C%d" % index if text == "a b c" else "Narrator")
+                           for index, text in enumerate(words)]
+                finding, = self._duplicate_findings(entries, source)
+                self.assertEqual("manual_review", finding["severity"])
+                self.assertEqual(1, finding["details"]["source_occurrences"])
+                self.assertEqual(1, finding["details"]["unemitted_source_split_support"])
+                self.assertEqual(0, audit_script(entries, source)["counts"]["blocking"])
+                extra, = self._duplicate_findings(entries + [_entry("a b c", "C3")], source)
+                self.assertEqual("blocking", extra["severity"])
+
     def test_one_fused_token_can_explain_a_copy_on_each_side(self):
         # それいいえ splits to それ いいえ; the line "いいえ それ" straddles it
         # on the left (one word before) and on the right (one word after).
@@ -4844,6 +4934,12 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 self.assertEqual(1, len(self._duplicate_findings(
                     [_entry("Zero minutes", "C0"),
                      _entry("Zero minutes", "C1")], source)))
+        # U+001E is a line ending in `str.splitlines`, so it ends the numeral
+        # where U+001F does not: "000" is then a whole number that spells
+        # "Zero", and the source holds two copies of the line (#2488).
+        source = '"Zero minutes," she said. "1\u001e000 minutes," he said.'
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Zero minutes", "C0"), _entry("Zero minutes", "C1")], source))
 
         source = ('"Five minutes later," she said. In 1999 5 minutes later, '
                   'he left.')
