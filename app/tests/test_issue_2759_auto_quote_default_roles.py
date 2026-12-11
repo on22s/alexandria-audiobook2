@@ -43,6 +43,12 @@ def narrate(text):
     return [{"type": "NARRATOR", "text": paragraph} for paragraph in text.split("\n\n")]
 
 
+def narrate_guess(text):
+    """Every line narrated except the tagged speech in TAIL, which is typed
+    right. Only the quote under test can make the gate refuse this reply."""
+    return narrate(text)[:-1] + TAIL_CORRECT
+
+
 class GuessedTermRoleTests(unittest.TestCase):
     def test_issue_repro_passes_and_the_guess_is_recorded(self):
         analysis = analyze(REPRO)
@@ -117,7 +123,7 @@ class GuessedTermRoleTests(unittest.TestCase):
             with self.subTest(label):
                 self.assert_guess_binds(LEAD + middle + TAIL, body)
 
-    def test_guesses_outside_a_noun_phrase_still_bind(self):
+    def test_guesses_outside_a_noun_phrase_stay_guesses(self):
         cases = {
             "no article before it": ("He kept saying “Hullo” to everyone.", "Hullo"),
             "a comma before it": ("He paused, “Ugh” on his lips, and left.", "Ugh"),
@@ -129,9 +135,15 @@ class GuessedTermRoleTests(unittest.TestCase):
             "an adverb after it": ("She gave the old “Hello” cheerfully to everyone.", "Hello"),
             "a capital letter after it": ("He beat the infamous “Hell” Mode at last.", "Hell"),
         }
+        # The parse frees none of these. Two words with a lowercase one bind;
+        # one bare word inside a sentence is only a hint to the model (#2791).
+        binds = {"Not again", "Come in"}
         for label, (middle, body) in cases.items():
             with self.subTest(label):
-                self.assert_guess_binds(LEAD + middle + TAIL, body)
+                if body in binds:
+                    self.assert_guess_binds(LEAD + middle + TAIL, body)
+                else:
+                    self.assert_guess_is_hint(LEAD + middle + TAIL, body)
 
     # Speech verbs that no rule lists. The ones past "breathed" are in no list
     # in the code at all.
@@ -139,24 +151,29 @@ class GuessedTermRoleTests(unittest.TestCase):
                       "snapped growled gasped sighed breathed warbled keened croaked rasped squeaked trilled wailed "
                       "bawled").split()
 
-    def test_speech_after_a_subject_and_its_verb_still_binds(self):
+    # In the tests below the parse keeps the guess, and the body is one bare
+    # word inside a sentence, so since #2791 the guess is only a hint: the gate
+    # lets the model type the word. That is the trade-off the PDNC
+    # narrate-everything stub measured (no speech line lost). A change to the
+    # bare-word hint shape fails these tests.
+    def test_speech_after_a_subject_and_its_verb_keeps_its_guess(self):
         # A lead of an article and two words can end in a verb no rule lists.
         # Only an article and one word lead to a term. A noun after the quote
-        # leaves the lead as the only reason these bind.
+        # leaves the lead as the only reason the parse keeps these.
         for verb in self.UNLISTED_VERBS:
             for tail in ("slogans", "noises", "songs"):
                 with self.subTest(verb=verb, tail=tail):
-                    self.assert_guess_binds(f"{LEAD}The girl {verb} “Help” {tail} at them.{TAIL}", "Help")
+                    self.assert_guess_is_hint(f"{LEAD}The girl {verb} “Help” {tail} at them.{TAIL}", "Help")
 
-    def test_speech_followed_by_an_adverb_still_binds(self):
+    def test_speech_followed_by_an_adverb_keeps_its_guess(self):
         # The scorer's set: 17 verbs (plus 8 more) times 7 endings. With no noun
         # after it, the quote heads its phrase and can be an utterance.
         for verb in self.UNLISTED_VERBS:
             for tail in ("again", "twice", "all night", "every time", "once more", "back", "too"):
                 with self.subTest(verb=verb, tail=tail):
-                    self.assert_guess_binds(f"{LEAD}The girl {verb} “Help” {tail}.{TAIL}", "Help")
+                    self.assert_guess_is_hint(f"{LEAD}The girl {verb} “Help” {tail}.{TAIL}", "Help")
 
-    def test_a_quote_that_heads_its_phrase_still_binds(self):
+    def test_a_quote_that_heads_its_phrase_keeps_its_guess(self):
         # An article and one word lead to these, but no noun follows the quote.
         cases = {
             "again": "They heard the faint “Help” again.",
@@ -169,10 +186,14 @@ class GuessedTermRoleTests(unittest.TestCase):
         }
         for label, middle in cases.items():
             with self.subTest(label):
-                self.assert_guess_binds(LEAD + middle + TAIL, "Help")
+                self.assert_guess_is_hint(LEAD + middle + TAIL, "Help")
 
     # Every speech shape the second review found freed. Each reply that
-    # narrates the quote passed the gate there and failed on main.
+    # narrates the quote passed the gate there and failed on main. The parse
+    # keeps every guess here. Since #2791 most of them are one bare word inside
+    # a sentence, a known trade-off: the guess is only a hint to the model.
+    # Two words with a lowercase one still bind.
+    REVIEW_SPEECH_THAT_BINDS = {"Come in", "Rain again", "Good morning", " Au secours "}
     REVIEW_SPEECH = {
         "a speech verb after the quote": [
             "Then a voice “Come in” spoke from behind the door.", "Then the clerk “Next” says to the line.",
@@ -224,13 +245,19 @@ class GuessedTermRoleTests(unittest.TestCase):
             "She told the child “Run” song at night."],
     }
 
-    def test_speech_shapes_from_the_reviews_still_bind(self):
+    def test_speech_shapes_from_the_reviews_keep_their_guess(self):
+        bound = set()
         for shape, sentences in self.REVIEW_SPEECH.items():
             for middle in sentences:
                 with self.subTest(shape=shape, sentence=middle):
                     mark = "«" if "«" in middle else "“"
                     body = middle.split(mark)[1].split("»" if mark == "«" else "”")[0]
-                    self.assert_guess_binds(LEAD + middle + TAIL, body, mark)
+                    if body in self.REVIEW_SPEECH_THAT_BINDS:
+                        bound.add(body)
+                        self.assert_guess_binds(LEAD + middle + TAIL, body, mark)
+                    else:
+                        self.assert_guess_is_hint(LEAD + middle + TAIL, body, mark)
+        self.assertEqual(self.REVIEW_SPEECH_THAT_BINDS, bound)
 
     def test_each_clause_mark_binds_a_quote_the_parse_would_free(self):
         # For each sentence the parse alone reads the quote as a noun
@@ -244,7 +271,7 @@ class GuessedTermRoleTests(unittest.TestCase):
                 self.assertTrue(quote_role_parser.is_quoted_noun_modifier(middle, start, start + len(body) + 1))
                 self.assert_guess_binds(LEAD + middle + TAIL, body)
 
-    def test_leads_that_are_not_an_article_and_one_word_still_bind(self):
+    def test_leads_that_are_not_an_article_and_one_word_keep_the_guess(self):
         cases = {
             "a three-word lead": "The old man screamed “Help” slogans at them.",
             "a relative clause": "It was the crowd that chanted “Help” slogans at them.",
@@ -256,7 +283,7 @@ class GuessedTermRoleTests(unittest.TestCase):
         for label, middle in cases.items():
             with self.subTest(label):
                 body = middle.split("“")[1].split("”")[0]
-                self.assert_guess_binds(LEAD + middle + TAIL, body)
+                self.assert_guess_is_hint(LEAD + middle + TAIL, body)
 
     def test_a_single_quote_guess_stays_narration(self):
         # A single quote's default is NARRATOR, and #2759 frees only SPOKEN.
@@ -274,12 +301,25 @@ class GuessedTermRoleTests(unittest.TestCase):
         self.assertTrue(analysis["auto_quote_unverified"])
         self.assertIn((start, start + 5, None), analysis["auto_quote_defaults"])
 
-    def assert_guess_binds(self, text, body, mark="“"):
+    def assert_guess_recorded(self, text, body, mark="“"):
+        """The parse did not free the guess: it stays SPOKEN and is recorded as a guess."""
         analysis = analyze(text)
         start = text.index(mark + body)
         self.assertEqual("SPOKEN", get_role(text, analysis, body))
         self.assertIn((start, start + len(body) + 1, "SPOKEN"), analysis["auto_quote_defaults"])
-        self.assertFalse(validate(text, narrate(text), analysis)["passed"])
+        return analysis
+
+    def assert_guess_binds(self, text, body, mark="“"):
+        """The guess binds: narrating only this quote is refused."""
+        analysis = self.assert_guess_recorded(text, body, mark)
+        report = validate(text, narrate_guess(text), analysis)
+        self.assertEqual(["quote_region_misclassified"], [f["code"] for f in report["findings"]])
+
+    def assert_guess_is_hint(self, text, body, mark="“"):
+        """The guess is only a hint (#2791): narrating only this quote passes."""
+        analysis = self.assert_guess_recorded(text, body, mark)
+        report = validate(text, narrate_guess(text), analysis)
+        self.assertTrue(report["passed"], report["findings"])
 
     def test_term_shaped_roles_with_evidence_still_bind(self):
         cases = {
@@ -294,7 +334,8 @@ class GuessedTermRoleTests(unittest.TestCase):
                 self.assertEqual("SPOKEN", get_role(text, analysis, body))
                 self.assertNotIn(text.index("“" + body),
                                  [start for start, _, _ in analysis.get("auto_quote_defaults", ())])
-                self.assertFalse(validate(text, narrate(text), analysis)["passed"])
+                report = validate(text, narrate_guess(text), analysis)
+                self.assertEqual(["quote_region_misclassified"], [f["code"] for f in report["findings"]])
 
     def test_saved_policies_keep_binding_the_guess(self):
         # A run admitted under an older plan resumes with the roles it was issued.

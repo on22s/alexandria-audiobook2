@@ -3,7 +3,9 @@ import io
 import json
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pass_quality as pq
 import three_pass_generate as tp
@@ -77,6 +79,17 @@ class GuessedRoleHintTests(unittest.TestCase):
         self.assertEqual([("quote_region_misclassified", 2)],
                          [(f["code"], f["entry_number"]) for f in report["findings"]])
 
+    def test_a_single_quoted_guess_is_a_hint_too(self):
+        # A single quote's guess is NARRATOR. In a hint shape the model may
+        # type it either way; an older policy still binds it.
+        text = LEAD + "He beat the boss ‘Grimfang’ at last." + TAIL
+        self.assertEqual("NARRATOR", guessed(text, analyze(text))["Grimfang"])
+        start = text.index("‘")
+        rows = [{"type": "NARRATOR", "text": text[:start].rstrip()}, {"type": "SPOKEN", "text": "Grimfang"},
+                {"type": "NARRATOR", "text": "at last."}] + TAIL_CORRECT
+        self.assertTrue(validate(text, rows)["passed"])
+        self.assertFalse(validate(text, rows, pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES)["passed"])
+
     def test_older_policies_keep_binding_the_guess(self):
         # A run admitted under an older plan resumes with the roles it was issued.
         text = LEAD + "He beat the boss “Grimfang” at last." + TAIL
@@ -89,37 +102,66 @@ class GuessedRoleHintTests(unittest.TestCase):
                 self.assertFalse(pq.is_completed_prefix_matching(rows, [text], 1, auto_quote_roles=policy))
 
 
+class RecoveryPolicyTests(unittest.TestCase):
+    """A pasted recovery reply is checked with the policy the run was admitted under (#2791 F4)."""
+
+    TEXT = LEAD + "He beat the boss “Grimfang” at last." + TAIL
+    ROWS = [{"type": "NARRATOR", "text": TEXT.split("\n\n")[0]}] + TAIL_CORRECT
+
+    def _paste(self, plan):
+        from tests.test_recovery_validation_matrix import _Harness, _config, _factory
+        from routers import script
+
+        harness = _Harness({}, config=_config(), source_text=self.TEXT)
+        self.addCleanup(harness.close)
+        canonical = script.three_pass_run_spec.canonical_spec
+        with patch.object(script, "get_script_sizing_settings",
+                          return_value=dict(script.get_script_sizing_settings(harness.config),
+                                            relocate_source_cuts=plan)), \
+                patch.object(script.three_pass_run_spec, "canonical_spec",
+                             side_effect=lambda **kw: canonical(**dict(kw, relocate_source_cuts=plan))):
+            command, _, _, receipt = harness.admit()
+        self.assertEqual(tp.get_auto_quote_policy(plan), script.get_spec_auto_quote_policy(receipt["spec"]))
+        with redirect_stdout(io.StringIO()):
+            harness.worker(command, _factory({}, fail=("segment", "attribute", "instruct")), policy="fail")
+        checkpoint = json.loads(Path(tp.three_pass_checkpoint_path(str(harness.script_path))).read_text())
+        self.assertEqual(("segment", 1), (checkpoint["failed"]["pass"], checkpoint["failed"]["chunk"]))
+        return harness.api("post", "/api/generate_script/inject", {"chunk": 1, "entries": self.ROWS})
+
+    def test_the_current_plan_accepts_a_narrated_hint(self):
+        response = self._paste(tp.AUTO_QUOTE_CUT_PLAN)
+        self.assertEqual(200, response.status_code, response.text)
+
+    def test_an_older_plan_keeps_binding_the_guess(self):
+        for plan in (tp.REPORT_SUBJECT_QUOTE_CUT_PLAN, tp.UTTERANCE_QUOTE_CUT_PLAN):
+            with self.subTest(plan):
+                response = self._paste(plan)
+                self.assertEqual(422, response.status_code, response.text)
+                self.assertEqual(["quote_region_misclassified"],
+                                 [f["code"] for f in response.json()["detail"]["findings"]])
+
+
 class LoneEllipsisTests(unittest.TestCase):
+    """A lone “…” reply is the character's pause, a speech turn. Its guess
+    binds: a lone quote opens its paragraph, and an ellipsis is a clause mark."""
+
     QUESTION = [{"type": "NARRATOR", "text": "Players could pick the “Extreme” mode."},
                 {"type": "SPOKEN", "text": "Where were you?"}, {"type": "NARRATOR", "text": "Mara asked."}]
 
-    def test_a_lone_ellipsis_is_a_speech_turn_that_binds(self):
-        for body in ("…", "...", ". . .", "……", " … "):
-            with self.subTest(body=body):
-                text = f"Players could pick the “Extreme” mode.\n\n“Where were you?” Mara asked.\n\n“{body}”\n\nShe sighed."
-                analysis = analyze(text)
-                start = text.index("“" + body)
-                self.assertIn((start, start + len(body) + 1, "SPOKEN"), analysis["auto_quote_spans"])
-                self.assertNotIn(body, guessed(text, analysis))
-                narrated = validate(text, self.QUESTION + [{"type": "NARRATOR", "text": f"“{body}”"},
-                                                           {"type": "NARRATOR", "text": "She sighed."}])
-                self.assertEqual(["quote_region_misclassified"], [f["code"] for f in narrated["findings"]])
-                spoken = validate(text, self.QUESTION + [{"type": "SPOKEN", "text": body.strip()},
-                                                         {"type": "NARRATOR", "text": "She sighed."}])
-                self.assertTrue(spoken["passed"], spoken["findings"])
-
-    def test_other_ellipsis_shapes_are_still_guesses(self):
-        cases = {
-            "a single period": "“.”",
-            "words in the quote": "“Well…”",
-            "text before it in the paragraph": "She waited. “…”",
-            "text after it in the paragraph": "“…” She waited.",
-        }
-        for label, paragraph in cases.items():
-            with self.subTest(label):
+    def test_an_ellipsis_guess_binds_as_speech(self):
+        paragraphs = ("“…”", "“...”", "“. . .”", "“……”", "“ … ”", "She waited. “…”", "She only managed “…” then.")
+        for paragraph in paragraphs:
+            with self.subTest(paragraph):
                 text = f"Players could pick the “Extreme” mode.\n\n“Where were you?” Mara asked.\n\n{paragraph}"
                 body = paragraph.split("“")[1].split("”")[0]
                 self.assertEqual("SPOKEN", guessed(text, analyze(text)).get(body))
+                narrated = validate(text, self.QUESTION + [{"type": "NARRATOR", "text": paragraph}])
+                self.assertEqual(["quote_region_misclassified"], [f["code"] for f in narrated["findings"]])
+                before, after = paragraph.split("“" + body + "”")
+                rows = [{"type": "NARRATOR", "text": before.strip()}, {"type": "SPOKEN", "text": body.strip()},
+                        {"type": "NARRATOR", "text": after.strip()}]
+                spoken = validate(text, self.QUESTION + [row for row in rows if row["text"]])
+                self.assertTrue(spoken["passed"], spoken["findings"])
 
 
 class HintShapeTests(unittest.TestCase):
@@ -144,6 +186,38 @@ class HintShapeTests(unittest.TestCase):
         "a word with a clause mark": ("He kept saying “Hullo!” to everyone.", "Hullo!", False),
         "a hyphenated word": ("He kept saying “hullo-hullo” to everyone.", "hullo-hullo", False),
         "two lowercase words": ("He kept saying “come in” to everyone.", "come in", False),
+        # Boundaries of each shape. Each near miss binds.
+        "a capital letter with two signs opening its paragraph": ("\n\n“B++” was all she got.", "B++", True),
+        "a capital letter with three signs opening its paragraph": ("\n\n“B+++” was all she got.", "B+++", False),
+        "a lowercase letter opening its paragraph": ("\n\n“b” was all she got.", "b", False),
+        "a capital letter, a space, then a dash": ("\n\n“I” —he coughed.", "I", False),
+        "a capital letter, then an en dash": ("\n\n“I” – he coughed.", "I", False),
+        "a capital letter, then a hyphen": ("\n\n“I”-he coughed.", "I", False),
+        "a hyphenated name": ("They marched toward “Iron-Gate Wastes” at dawn.", "Iron-Gate Wastes", True),
+        "a name with two spaces": ("They marched toward “Iron  Wastes” at dawn.", "Iron  Wastes", False),
+        "a name with a number after a hyphen": ("They took “Old Route-7” north at dawn.", "Old Route-7", False),
+        "a name ending in a hyphen": ("They marched toward “Iron Wastes-” at dawn.", "Iron Wastes-", False),
+        "a name after saying": ("He kept saying “Mister Grey” to everyone.", "Mister Grey", False),
+        "a capitalised hyphenated word": ("He signed it “AS-IS” and left.", "AS-IS", False),
+        "a word in asterisks": ("He kept saying “*Help*” to everyone.", "*Help*", False),
+        "a word in tildes": ("He kept saying “~Help~” to everyone.", "~Help~", False),
+        "a word with a full-width semicolon": ("He kept saying “Hullo；” to everyone.", "Hullo；", False),
+        "a word after a closing quote": ("“Stop!” “Run” over and over.", "Run", False),
+        "a word after an ellipsis": ("He waited… “Run” was all.", "Run", False),
+        "a word after a CJK full stop": ("He looked up。“Grimfang” was gone.", "Grimfang", False),
+        "a word after a full-width exclamation mark": ("He looked up！“Grimfang” was gone.", "Grimfang", False),
+        # The shapes were measured on English text only. A paragraph with a
+        # letter outside the Latin script keeps every guess (#2791 F1).
+        "a Chinese line after a colon": ("他看着她说：“我们走吧。”她点了点头。", "我们走吧。", False),
+        "a Chinese exclamation after a comma": ("他看着她，“快跑！”然后转身离开。", "快跑！", False),
+        "a Chinese line after a full stop": ("她笑了。“走吧”他说。", "走吧", False),
+        "a Chinese line with no mark": ("他看着她“走吧”然后转身离开。", "走吧", False),
+        "a Japanese line in corner brackets": ("彼は「行こう。」と言った。", "行こう。", False),
+        "a Japanese line with no mark": ("彼は「行こう」と言った。", "行こう", False),
+        "a Latin word in a Chinese sentence": ("他说“OK”然后走了。", "OK", False),
+        "a Latin name in a Chinese sentence": ("他们走向“Iron Wastes”然后停下。", "Iron Wastes", False),
+        "a Cyrillic word": ("He heard “Привет” from the door.", "Привет", False),
+        "an accented Latin word": ("He heard “Olá” from the door.", "Olá", True),
     }
 
     def test_hint_shapes_and_their_near_misses(self):

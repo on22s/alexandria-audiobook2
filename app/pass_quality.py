@@ -2157,7 +2157,9 @@ _AUTO_COMMON_WORD = rf"(?!(?i:he|she|they|we|you|i|it|who|which|that)\b){_AUTO_N
 # before any nested closing mark or emphasis marker, is shaped like speech.
 _AUTO_TERM_MODIFIER_LEAD = re.compile(r"\b(?:the|an?)\s+[^\W\d_][\w’'-]*\s+$", re.I)
 _AUTO_TERM_MODIFIER_HEAD = re.compile(r"[ \t]+[a-z]")
-_AUTO_CLAUSE_SHAPED_BODY = re.compile(r"[,;:!?…。！？，、—–]|--|\.[\"'’”»」』)\]_*]*\s*$")
+# One set of clause marks for the #2759 term check and the #2791 hint shapes (Rule 15).
+_AUTO_CLAUSE_MARKS = ",;:!?…。！？，、—–"
+_AUTO_CLAUSE_SHAPED_BODY = re.compile(rf"[{_AUTO_CLAUSE_MARKS}]|--|\.[\"'’”»」』)\]_*]*\s*$")
 _AUTO_COMMON_NOMINAL = rf"{_AUTO_COMMON_WORD}(?:\s+(?=(?-i:[a-z])){_AUTO_COMMON_WORD}){{0,3}}?"
 _AUTO_PLACEMENT_PREP = rf"(?:{_AUTO_LOCATION_PREP}|beneath|below)"
 _AUTO_QUALIFIED_LOCATION = (rf"(?:(?i:right|just|directly|immediately)\s+)?"
@@ -2521,11 +2523,6 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                 # Bare "read" can be silent or aloud. Nested quotes retain the
                 # established convention and all other spans keep the older evidence.
                 role, is_default = _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next)
-                if is_default and _is_auto_lone_ellipsis(text, start, end):
-                    # #2791: an ellipsis alone in its paragraph is the
-                    # character's pause, a speech turn. The role is a rule's,
-                    # so it binds the reply.
-                    is_default = False
                 if is_default:
                     if (auto_quote_roles is True and role == "SPOKEN" and _AUTO_TERM_MODIFIER_LEAD.search(prefix)
                             and _AUTO_TERM_MODIFIER_HEAD.match(suffix) and not _AUTO_FINITE_PREDICATE.match(suffix)
@@ -2541,18 +2538,6 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
         changed |= role != ("NARRATOR" if single else "SPOKEN")
         result.append((start, end, role))
     return result if changed else []
-
-
-_AUTO_ELLIPSIS_BODY = re.compile(r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+")
-
-
-def _is_auto_lone_ellipsis(text, start, end):
-    """Whether the quote at text[start:end + 1] holds only an ellipsis and is
-    the only text in its paragraph (#2791)."""
-    line_end = text.find("\n", end + 1)
-    return (_AUTO_ELLIPSIS_BODY.fullmatch(text, start + 1, end) is not None
-            and not text[text.rfind("\n", 0, start) + 1:start].strip()
-            and not text[end + 1:len(text) if line_end < 0 else line_end].strip())
 
 
 # #2759: the sentence the parse reads around a quote ends at a sentence mark
@@ -2642,16 +2627,26 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
 
 # #2791: the term shapes whose guessed role is only a hint. On PDNC the
 # narrate-everything stub lost no speech line when these stopped binding.
+# They were measured on English text only, so a paragraph with a letter
+# outside the Latin script keeps every guess, and CJK and full-width marks
+# count as clause marks and sentence ends.
 _AUTO_HINT_LETTER = re.compile(r"[A-Z][+\-−]{0,2}")
 _AUTO_HINT_NAME_WORD = re.compile(r"[A-Z][a-z0-9'’]*(?:[A-Z][a-z0-9'’]*)*(?:-[A-Za-z][A-Za-z0-9'’]*)*")
-_AUTO_HINT_WORD_MARK = re.compile(r"[.,!?;:…—–\-~*]")
+_AUTO_HINT_WORD_MARK = re.compile(rf"[{_AUTO_CLAUSE_MARKS}.\-~*；：「」『』]")
 _AUTO_HINT_DASH_AFTER = re.compile(r"\s*[—–-]")
-_AUTO_HINT_SENTENCE_END = '.!?…"”’»'
+_AUTO_HINT_SENTENCE_END = '.!?…"”’»。！？」』'
 # A name right after one of these verbs may be what was said ("he went 'Mister Grey'").
+# `_REPORTING_VERBS` stays narrow for quote recovery, so the other tenses and
+# the utterance verbs that can introduce a name are added here.
 _AUTO_HINT_SPEECH_VERB = re.compile(
-    r"\b(?:said|says|say|saying|mumbled|mumbles|muttered|mutters|whispered|whispers|shouted|shouts|yelled|yells|"
-    r"cried|cries|called|calls|replied|replies|answered|answers|asked|asks|murmured|murmurs|exclaimed|screamed|"
-    r"screams|uttered|utters|groaned|sighed|gasped|added|repeated|went)[ \t]*[,:]?[ \t]*$", re.IGNORECASE)
+    rf"\b(?:{_REPORTING_VERBS}|says|say|saying|mumbled|mumbles|muttered|mutters|whispers|shouts|yelled|yells|"
+    r"cries|called|calls|replies|answers|asks|murmurs|screamed|screams|uttered|utters|groaned|sighed|gasped|"
+    r"added|repeated|went)[ \t]*[,:]?[ \t]*$", re.IGNORECASE)
+
+
+def _is_latin_script(text):
+    """Whether every letter in `text` is in the Latin script (#2791)."""
+    return all(char < "\u0250" or "\u1e00" <= char <= "\u1eff" for char in text if char.isalpha())
 
 
 def _is_auto_quote_hint(text, start, end):
@@ -2660,12 +2655,15 @@ def _is_auto_quote_hint(text, start, end):
 
     It is for a capital letter not followed by a dash, and, inside a sentence,
     for a name of two to four capitalised words not led by a speech verb and
-    for one bare word. Every other guess binds.
+    for one bare word, in a paragraph written in the Latin script. Every other
+    guess binds.
     """
     line_end = text.find("\n", end + 1)
     before = text[text.rfind("\n", 0, start) + 1:start]
     after = text[end + 1:len(text) if line_end < 0 else line_end]
     body = text[start + 1:end]
+    if not _is_latin_script(before + body + after):
+        return False
     if (_AUTO_HINT_LETTER.fullmatch(body.strip()) and (before.strip() or after.strip())
             and not _AUTO_HINT_DASH_AFTER.match(after)):
         return True
