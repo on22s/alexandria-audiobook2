@@ -3,14 +3,16 @@ if __name__ == '__main__':
     import sys as _startup_sys
     from pathlib import Path as _StartupPath
     from utils import get_runtime_data_dir as _startup_data_dir
-    from review_startup import ReviewStartupTrace, CURRENT as _STARTUP_CURRENT, ENV_ID, ENV_PATH
+    from review_startup import (ReviewStartupTrace, CURRENT as _STARTUP_CURRENT, ENV_ID, ENV_PATH,
+                                get_path_free_traceback as _startup_traceback)
     _startup_path = _startup_os.environ.get(ENV_PATH) or str(_StartupPath(_startup_data_dir(str(_StartupPath(__file__).resolve().parent.parent))) / 'logs' / 'api' / 'review-startup.log')
     _startup_trace = ReviewStartupTrace(_startup_path, _startup_os.environ.get(ENV_ID))
     _STARTUP_CURRENT.set(_startup_trace)
     _startup_trace.event('cli_imports_started')
     def _startup_exception(kind, error, traceback):
         _startup_trace.event('cli_failed', error=error)
-        _startup_sys.__excepthook__(kind, error, traceback)
+        # The task log gets file names, not the folders above them (#2869).
+        _startup_sys.stderr.write(_startup_traceback(error))
     _startup_sys.excepthook = _startup_exception
 
 from chunk_status_journal import remove_chunk_snapshot
@@ -75,7 +77,8 @@ from speaker_identity import (get_case_folded,
 
 from review_startup import (event as startup_event, bind_current as bind_startup_trace, record_failure,
                             record_run_info, record_run_refusal, bind_run_context, get_provider_mode,
-                            get_safe_model_name, get_safe_file_name, get_safe_error)
+                            get_safe_model_name, get_safe_file_name, get_safe_error,
+                            get_path_free_text)
 from dialogue_spans import get_source_span_fragments, SourceSpanError
 
 # ── GPU VRAM watchdog ────────────────────────────────────────────────────────
@@ -3936,8 +3939,17 @@ RESUME_MISALIGNED_KIND = 'resume_misaligned'
 
 
 def get_review_failure_message(error):
-    """Return the first line of a fatal error as plain, user-facing text."""
-    return (str(error).strip().splitlines() or [''])[0]
+    """Return the first line of a fatal error as plain, user-facing text.
+
+    The marker goes to the task log, so no directory reaches it (#2869). An
+    OSError gives its type, reason and file name; any other message keeps
+    its first line with each path cut to its file name.
+    """
+    if isinstance(error, OSError):
+        names = [get_safe_file_name(name) for name in (error.filename, error.filename2)
+                 if name is not None]
+        return get_safe_error(error) + (': ' + ' -> '.join(names) if names else '')
+    return get_path_free_text((str(error).strip().splitlines() or [''])[0])
 
 
 def emit_review_failure(error):
