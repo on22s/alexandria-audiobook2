@@ -50,6 +50,7 @@ sys.path.insert(0, APP)
 from experiments.provenance import provenance  # noqa: E402
 from experiments.trait_usage import CHECKPOINT_SUFFIX, get_legacy_usage_revision, get_log_tokens  # noqa: E402
 from generation_checkpoint_deltas import load_generation_delta_checkpoint  # noqa: E402
+from llm_request_budget import get_usage_count  # noqa: E402
 from utils import atomic_json_write  # noqa: E402
 
 GENDERS = ("male", "female", "genderless", "unknown")
@@ -119,8 +120,8 @@ def run_cast(args):
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump({"cast": cast, "provenance": provenance(
             __file__, args, attempts=attempt, elapsed_s=round(time.time() - started, 1),
-            usage={"prompt_tokens": getattr(usage, "prompt_tokens", None),
-                   "completion_tokens": getattr(usage, "completion_tokens", None)})},
+            usage={"prompt_tokens": get_usage_count(usage, "prompt_tokens"),
+                   "completion_tokens": get_usage_count(usage, "completion_tokens")})},
             handle, indent=1)
     print(f"{len(cast)} characters -> {args.out}")
 
