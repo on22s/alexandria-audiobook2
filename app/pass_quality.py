@@ -2625,6 +2625,17 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
     `continuations` are the offsets of the marks that reopen a continued speech
     (`auto_quote_continuations`). A row may drop them with the outer marks.
     """
+    return _walk_auto_quote_rows(source, entries, spans, first, continuations)[0]
+
+
+def _walk_auto_quote_rows(source, entries, spans, first, continuations=()):
+    """-> (end, stop): `_get_auto_quote_rows_end`'s end index, and where the walk stopped (#2792).
+
+    `stop` is None when the rows cover the source. Otherwise it is
+    (row index, offset): the row the walk could not match, and the offset of
+    the source word it was matching. The offset is None when that row runs
+    past the end of the source.
+    """
     def output_words():
         for i in range(first, len(entries)):
             row = entries[i]
@@ -2640,12 +2651,14 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
     current = next(output, None)
     previous_row = None
     previous_end = 0
+    failed_at = None
 
     def consume(start, end, role, skip=()):
-        nonlocal current, previous_row, previous_end
+        nonlocal current, previous_row, previous_end, failed_at
         for match in _AUTO_WORDS.finditer(source, start, end):
             if match.start() in skip:
                 continue
+            failed_at = match.start()
             if current is None or current[:2] != (match.group(), role):
                 return False
             if current[2] == previous_row:
@@ -2657,22 +2670,30 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
             current = next(output, None)
         return True
 
+    def stopped(offset):
+        # Rows that run out stop at the last row; otherwise at the current one.
+        row = current[2] if current is not None else len(entries) - 1 if previous_row is None else previous_row
+        return None, (row, offset)
+
     pos = 0
     for start, end, role in spans:
-        if not consume(pos, start, "NARRATOR") or current is None:
-            return None
+        if not consume(pos, start, "NARRATOR"):
+            return stopped(failed_at)
+        if current is None:
+            return stopped(start)
         role = role or current[1]
         if role == "SPOKEN" and previous_row == current[2]:
-            return None
+            return stopped(start)
         keep_marks = role == "NARRATOR" and current[:2] == (source[start], role)
         if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role,
                        () if keep_marks else continuations):
-            return None
+            return stopped(failed_at)
         pos = end + 1
-    if (not consume(pos, len(source), "NARRATOR") or previous_row is None
-            or (current and current[2] == previous_row)):
-        return None
-    return previous_row + 1
+    if not consume(pos, len(source), "NARRATOR"):
+        return stopped(failed_at)
+    if previous_row is None or (current and current[2] == previous_row):
+        return stopped(None)
+    return previous_row + 1, None
 
 
 # #2791: the term shapes whose guessed role is only a hint. On PDNC the
@@ -4197,22 +4218,27 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
     number = finding.get("entry_number")
     span = offset = None
     counted = {}
+    walked = False
     if code == "quote_region_misclassified" and auto_quote_spans and rule is None:
         # The Auto gate compares every row at once. Its finding's entry number
         # comes from this walk (#2759).
         rule = "auto_quote_roles"
+        walked = True
         number, offset = _get_first_role_divergence(
-            entries, _get_auto_span_words(source_text, auto_quote_spans, auto_quote_continuations),
-            len(source_text))
+            entries, _get_auto_span_words(source_text, auto_quote_spans, auto_quote_continuations))
         if number is None:
-            # The word walk passes over rows that hold no words, such as an
-            # empty row. The gate's row walk stops at the first one it cannot read.
-            number = next((index for index, entry in enumerate(entries, 1)
-                           if _is_unreadable_auto_row(entry)), None)
+            # The word walk does not model row spacing, and it passes over rows
+            # that hold no words. The gate's own row walk names the row where
+            # it stopped (#2792).
+            end, stop = _walk_auto_quote_rows(source_text, entries, auto_quote_spans, 0, auto_quote_continuations)
+            if stop is not None:
+                number, offset = stop[0] + 1, stop[1]
+            elif end is not None and end < len(entries):
+                number = end + 1
     elif rule in _CHUNK_QUOTE_RULES:
+        walked = True
         regions = (quote_analysis or analyze_outer_quote_regions(source_text)).get("regions") or []
-        number, offset = _get_first_role_divergence(
-            entries, _get_region_words(source_text, regions), len(source_text))
+        number, offset = _get_first_role_divergence(entries, _get_region_words(source_text, regions))
     elif code == "output_source_ratio" and _is_above(finding.get("value"), finding.get("maximum")):
         # Extra text, not missing text: name the row that adds the most unsourced words.
         number = _get_unsourced_entry_number(source_text, entries)
@@ -4249,36 +4275,59 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
     entry_text = str(entry.get("text") or "") if isinstance(entry, dict) else None
     if span is None and offset is not None and offset < len(source_text):
         span = source_text[offset:offset + SEGMENT_EVIDENCE_SPAN_CHARS]
-    elif span is None and entry_text is not None and offset is not None:
-        span = entry_text[:SEGMENT_EVIDENCE_SPAN_CHARS]
     elif span is None and entry_text is not None:
         span = entry_text[:SEGMENT_EVIDENCE_SPAN_CHARS]
-        offset = _find_row_offset(source_text, entry_text)
+        if offset is None and not walked:
+            # A row walk that names no offset found the row past the source's
+            # end. Any other row is placed after the rows before it (#2782),
+            # else at its first copy: a repeated row points at the text it repeats.
+            offset = _find_row_offset(source_text, entry_text, _get_placed_rows_end(source_text, entries[:number - 1]))
+            if offset is None:
+                offset = _find_row_offset(source_text, entry_text)
     return {"rule": rule, "check": code,
             "entry_number": number if entry is not None else None,
             "entry_type": entry_type if isinstance(entry_type, str) else None,
             "span": span, "offset": offset, **counted}
 
 
-def _find_row_offset(source_text, text):
-    """First offset of a row's text in the chunk, with or without its quote marks.
+def _find_row_offset(source_text, text, start=0):
+    """First offset of a row's text in the chunk at or after `start`, with or without its quote marks.
 
     A row that is not verbatim in the chunk is placed at its first source
     word: the longest run of its opening words (two to six) found in order.
     One word alone is not evidence: a row the source does not hold can open
     with a word the chunk happens to contain.
     """
+    placed = _place_row(source_text, text, start)
+    return placed[0] if placed else None
+
+
+def _place_row(source_text, text, start=0):
+    """-> (offset, end) of `_find_row_offset`'s placement, or None."""
     for candidate in (text.strip(), text.strip().strip("".join(_QUOTE_CHARS)).strip()):
         if candidate:
-            offset = source_text.find(candidate)
+            offset = source_text.find(candidate, start)
             if offset != -1:
-                return offset
+                return offset, offset + len(candidate)
     words = _ROW_WORDS.findall(text)[:6]
     for count in range(len(words), 1, -1):
-        match = re.search(r"(?<!\w)" + r"\W+".join(map(re.escape, words[:count])), source_text)
+        match = re.compile(r"(?<!\w)" + r"\W+".join(map(re.escape, words[:count]))).search(source_text, start)
         if match:
-            return match.start()
+            return match.start(), match.end()
     return None
+
+
+def _get_placed_rows_end(source_text, entries):
+    """-> where the last of `entries` that `_place_row` places in order ends, or 0 (#2782).
+
+    A row that cannot be placed leaves the position where it was.
+    """
+    end = 0
+    for entry in entries:
+        placed = _place_row(source_text, str(entry.get("text") or "") if isinstance(entry, dict) else "", end)
+        if placed:
+            end = placed[1]
+    return end
 
 
 _ROW_WORDS = re.compile(r"\w+(?:['’-]\w+)*")
@@ -4353,9 +4402,10 @@ def _get_region_words(source_text, regions):
     return words
 
 
-def _get_first_role_divergence(entries, expected, source_length):
+def _get_first_role_divergence(entries, expected):
     """-> (entry_number, offset) where the rows first leave the expected words or roles.
 
+    The offset is None when a row runs past the end of the source (#2782).
     (None, None) when the words and roles agree throughout: the gate then
     refused something this walk does not model, such as row spacing.
     """
@@ -4373,7 +4423,7 @@ def _get_first_role_divergence(entries, expected, source_length):
         elif not optional:
             return (output[cursor][2] if cursor < len(output) else len(entries) or None), offset
     if cursor < len(output):
-        return output[cursor][2], source_length
+        return output[cursor][2], None
     return None, None
 
 

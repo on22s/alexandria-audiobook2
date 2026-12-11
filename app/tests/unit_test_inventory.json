@@ -9330,6 +9330,8 @@
     , "tests.test_issue_2758_refusal_logging.ReceiptAndRunRefusalTests.test_missing_receipt"
     , "tests.test_issue_2758_refusal_logging.ReceiptAndRunRefusalTests.test_receipt_digest_in_book_state"
     , "tests.test_issue_2758_refusal_logging.ReceiptAndRunRefusalTests.test_run_id"
+    , "tests.test_issue_2758_refusal_logging.RowOffsetTests.test_a_row_is_placed_after_the_rows_before_it"
+    , "tests.test_issue_2758_refusal_logging.RowOffsetTests.test_a_row_past_the_end_of_the_source_has_no_offset"
     , "tests.test_issue_2758_refusal_logging.RowOffsetTests.test_offsets"
     , "tests.test_issue_2758_refusal_logging.SegmentLogLineTests.test_the_failed_validation_warning_is_followed_by_the_rule_line"
     , "tests.test_issue_2758_refusal_logging.SegmentRuleEvidenceTests.test_a_row_across_the_quote_boundary_names_the_control_it_breaks"
@@ -9365,8 +9367,8 @@
   ]
   , "test_issue_2759_auto_quote_default_roles": [
     "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_a_row_the_gate_cannot_read_is_named"
+    , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_a_spacing_only_refusal_names_the_row"
     , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_continued_speech_does_not_stop_the_count"
-    , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_entry_1_remains_when_the_evidence_finds_no_row"
     , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_narrated_quote_names_its_row"
     , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_other_findings_keep_their_own_evidence"
     , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_rows_that_run_out_name_the_last_row"

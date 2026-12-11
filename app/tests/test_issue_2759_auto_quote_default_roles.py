@@ -538,15 +538,23 @@ class DisputedQuoteFindingTests(unittest.TestCase):
                                                            report["rejection_evidence"][index]["entry_number"]))
                 self.assertIn("(entry 2)", format_validation_findings(report["findings"][index:index + 1]))
 
-    def test_entry_1_remains_when_the_evidence_finds_no_row(self):
-        # Only row spacing differs here. Neither walk in the evidence models it,
-        # so the evidence names no row and the finding keeps entry 1.
-        first = REPRO.split("\n\n")[0].replace("one clear,", "one clear ,")
-        report = validate(REPRO, [{"type": "NARRATOR", "text": first}, *REPRO_CORRECT[1:]])
-        self.assertEqual([{"code": "quote_region_misclassified", "entry_number": 1,
-                           "message": "Preserve the source text and order, keeping spoken quotations separate "
-                                      "from narration."}], report["findings"])
-        self.assertIsNone(report["rejection_evidence"][0]["entry_number"])
+    def test_a_spacing_only_refusal_names_the_row(self):
+        # #2792: only row spacing differs. The word walk does not model it, so
+        # the gate's own row walk names the row and the offset where it stopped.
+        first = REPRO.split("\n\n")[0]
+        message = "Preserve the source text and order, keeping spoken quotations separate from narration."
+        for number, rows, offset in (
+                (1, [{"type": "NARRATOR", "text": first.replace("one clear,", "one clear ,")}, *REPRO_CORRECT[1:]],
+                 REPRO.index("one clear,") + len("one clear")),
+                (3, [*REPRO_CORRECT[:2], {"type": "NARRATOR", "text": "Mara said ."}],
+                 REPRO.index("Mara said.") + len("Mara said"))):
+            with self.subTest(number):
+                report = validate(REPRO, rows)
+                self.assertEqual([{"code": "quote_region_misclassified", "entry_number": number,
+                                   "message": message}], report["findings"])
+                evidence = report["rejection_evidence"][0]
+                self.assertEqual(("auto_quote_roles", number, offset),
+                                 (evidence["rule"], evidence["entry_number"], evidence["offset"]))
 
     def test_the_log_reuses_the_finding_evidence(self):
         # The evidence walk runs once for a rejected Auto chunk.
