@@ -4018,6 +4018,56 @@ class DashDialogueTagTests(unittest.TestCase):
                 self.assertIn(("NARRATOR", verb), parts)
                 self.assertEqual(expected, parts)
 
+    def test_a_french_incise_stays_routed_when_a_later_tag_splits(self):
+        """#2442: a later tag vouches for its own clause, not for the incise.
+
+        `— Je viens —disait—, mais attends.` is routed because the subjectless
+        French-only `disait` may be a dropped-subject incise. A later
+        `dit Emma` on the same line used to make the whole line confident, so
+        the route was lost. The line stays routed; the parts are unchanged,
+        so the source map keeps `disait` inside the speech as before.
+        """
+        for line, expected in (
+            ("— Je viens —disait—, mais attends.",
+             [("SPOKEN", "Je viens —disait—, mais attends.")]),
+            ("— Je viens —disait—, mais attends, dit Emma.",
+             [("SPOKEN", "Je viens —disait—, mais attends,"),
+              ("NARRATOR", "dit Emma.")]),
+            ("— Je viens, disait, mais attends, dit Emma.",
+             [("SPOKEN", "Je viens, disait, mais attends,"),
+              ("NARRATOR", "dit Emma.")]),
+            ("— Je viens —disait—, mais attends —dit Emma—. Va.",
+             [("SPOKEN", "Je viens —disait—, mais attends"),
+              ("NARRATOR", "dit Emma"), ("SPOKEN", "Va.")]),
+        ):
+            with self.subTest(routed=line):
+                ambiguous, parts = self._parts(line)
+                self.assertIs(True, ambiguous)
+                self.assertEqual(expected, parts)
+        # The quote gate stops vouching at the incise's dash, so a model that
+        # splits `disait` out is not refused there.
+        line = "— Je viens —disait—, mais attends, dit Emma."
+        book = "\n".join(["— Oui, dit-il."] * 5 + [line])
+        self.assertEqual(
+            ["—disait—, mais attends, dit Emma."],
+            [book[a:b].strip() for a, b in
+             dialogue_spans.dash_line_unverified_ranges(book, "dash_lines")])
+        # Controls: a speech-only break that is not a French-only incise (a
+        # Spanish or French imperative, a plain interior dash) still lets the
+        # later tag make the line confident, as on main.
+        for line, expected in (
+            ("— Sí, contesta, dijo Ana.",
+             [("SPOKEN", "Sí, contesta,"), ("NARRATOR", "dijo Ana.")]),
+            ("— Allons! avoue, dit Emma.",
+             [("SPOKEN", "Allons! avoue,"), ("NARRATOR", "dit Emma.")]),
+            ("— Wait — I forgot, said John.",
+             [("SPOKEN", "Wait — I forgot,"), ("NARRATOR", "said John.")]),
+        ):
+            with self.subTest(confident=line):
+                ambiguous, parts = self._parts(line)
+                self.assertIs(False, ambiguous)
+                self.assertEqual(expected, parts)
+
     def test_imperatives_after_speech_punctuation_are_still_imperatives(self):
         """`!`/`?`/`…` introduce the same subjectless imperative as a comma.
 
