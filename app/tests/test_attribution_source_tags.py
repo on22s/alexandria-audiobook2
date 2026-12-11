@@ -723,6 +723,47 @@ class SourceTagTests(unittest.TestCase):
         self.assertNotIn(4, get_attribution_tag_evidence(
             frozen, '“Go,” said Nita. “No,” said Kit. “Yes.”', names))
 
+    def test_a_dotted_title_period_does_not_end_the_tag_name(self):
+        # Leftover A of #2387: when the words after "Mr. Vale" do not complete
+        # a direct tag, the name used to back off to the bare title "Mr", with
+        # the title's period read as the tag's full stop. The unresolvable
+        # title then counted as the quotation's own tag and blocked the
+        # continuation the previous tag gives.
+        import pass_quality as pq
+        names = {'VALE', 'BEN', 'KIT'}
+        frozen = [
+            {'type': 'SPOKEN', 'text': 'Wait,'},
+            {'type': 'NARRATOR', 'text': 'returns Vale,'},
+            {'type': 'SPOKEN', 'text': 'go on,'},
+            {'type': 'NARRATOR', 'text': 'says Vale with the air of a man,'},
+            {'type': 'SPOKEN', 'text': 'and stop.'},
+        ]
+        for title in ('Mr', 'Mrs', 'Ms', 'Dr'):
+            for gap in (' ', '\n'):
+                source = (f'“Wait,” returns Vale, “go on,” says{gap}{title}. '
+                          'Vale with the air of a tired man, “and stop.”')
+                with self.subTest(title=title, gap=gap):
+                    self.assertEqual({0: 'VALE', 2: 'VALE'},
+                                     get_attribution_tag_evidence(
+                                         frozen, source, names))
+                    self.assertIsNone(pq._SOURCE_SPEECH_TAG.match(
+                        f' says {title}. Vale with the air of a tired man,'))
+            with self.subTest(direct=title):
+                self.assertEqual({0: 'VALE'}, get_attribution_tag_evidence(
+                    [{'type': 'SPOKEN', 'text': 'Go,'}],
+                    f'“Go,” says {title}. Vale. Ben looked at Vale.', names))
+        # A period after any other word still ends the tag, even when a
+        # capitalised word follows it as it would follow a title.
+        self.assertEqual(
+            'Kit', pq._SOURCE_SPEECH_TAG.match(' says Kit. Vale nodded.')
+            .group('after'))
+        self.assertEqual({0: 'KIT'}, get_attribution_tag_evidence(
+            [{'type': 'SPOKEN', 'text': 'Go,'}],
+            '“Go,” says Kit. Vale nodded at Kit.', names))
+        self.assertEqual({0: 'VALE', 2: 'KIT'}, get_attribution_tag_evidence(
+            frozen, '“Wait,” returns Vale, “go on,” says Kit. Vale left with '
+                    'the air of a tired man, “and stop.”', names))
+
     def test_continuation_hard_wrap_matches_the_one_line_form(self):
         # Gutenberg prose is hard-wrapped. A single line break inside a
         # paragraph is only a space for every continuation guard (#2391 r5).
