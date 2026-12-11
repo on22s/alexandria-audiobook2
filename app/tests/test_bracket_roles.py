@@ -8,6 +8,7 @@ this feature, so a default run must stay byte-identical to it.
 import asyncio
 import contextlib
 import copy
+import io
 import json
 import tempfile
 import typing
@@ -18,6 +19,7 @@ from unittest.mock import patch
 from fastapi import BackgroundTasks, FastAPI
 from fastapi.testclient import TestClient
 
+import book_state_transaction as books
 import bracket_roles as br
 import core
 import review_startup
@@ -64,7 +66,9 @@ def _attribute_types(requests):
 
 class DetectionTests(unittest.TestCase):
     def test_every_shape_and_variant_is_a_whole_paragraph(self):
-        for shape, pairs in br.BRACKET_SHAPES.items():
+        variants = {"square": ("[]", "［］"), "angle": ("<>", "〈〉", "＜＞", "⟨⟩"),
+                    "double_angle": ("《》", "≪≫"), "lenticular": ("【】", "〖〗")}
+        for shape, pairs in variants.items():
             for opener, closer in pairs:
                 for body in (f"{opener}Hello?{closer}", f"{opener}A{closer} {opener}B{closer}",
                              f"{opener}Hello?{closer}...", f"*{opener}Run!{closer}*"):
@@ -79,6 +83,21 @@ class DetectionTests(unittest.TestCase):
             chunk = f"He waited.\n\n{paragraph}\n\nNothing moved."
             with self.subTest(paragraph=paragraph[:30]):
                 self.assertEqual([], _paragraphs(chunk, ALL_SPEECH))
+
+    def test_ornaments_and_markup_do_not_get_voices(self):
+        for role in ("speech", "system"):
+            roles = dict.fromkeys(br.BRACKET_SHAPES, role)
+            for text in ("[...]", "[*]", "[?]", "[ ]", "[_]", "[A] [*]", "【…】", "《！》",
+                         "<br>", "<BR />", "<hr>", "<a href=x>", "</a>"):
+                with self.subTest(role=role, text=text):
+                    self.assertEqual([], _paragraphs(text, roles))
+            for text in ("[1]", "【声】", "<Hello>", "<Over here.>", "<〈x〉>", "<2 + 2 = 4>"):
+                with self.subTest(role=role, text=text):
+                    self.assertEqual([role], [p[3] for p in _paragraphs(text, roles)])
+
+    def test_nested_spans_do_not_consume_adjacent_prose(self):
+        self.assertEqual([], _paragraphs("<〈x〉>end", ALL_SPEECH))
+        self.assertEqual(["angle"], [p[2] for p in _paragraphs("<[Hello?]>", ALL_SPEECH)])
 
     def test_a_bracket_inside_a_quotation_stays_with_its_speaker(self):
         # Inside one paragraph's quotation, inside a quotation that runs across
@@ -151,13 +170,39 @@ class RowTests(unittest.TestCase):
 
     def test_rows_that_already_hold_the_paragraph_are_retyped(self):
         rows = [{"type": "NARRATOR", "text": "The goblin tilted its head."},
-                {"type": "SPOKEN", "text": "Hello?"},
+                {"type": "SPOKEN", "text": "[Hello?]"},
                 {"type": "NARRATOR", "text": "It was the only word it knew."}]
         out, counts = br.get_bracket_role_rows(self.CHUNK, rows,
                                                _paragraphs(self.CHUNK, {"square": "system"}))
-        self.assertEqual({"type": "NARRATOR", "text": "Hello?", "bracket_role": "system"}, out[1])
+        self.assertEqual({"type": "NARRATOR", "text": "[Hello?]", "bracket_role": "system"}, out[1])
         self.assertEqual([rows[0], rows[2]], [out[0], out[2]])
         self.assertEqual(1, counts["applied"])
+
+    def test_a_row_missing_either_bracket_stays_unapplied(self):
+        paragraphs = _paragraphs(self.CHUNK, {"square": "speech"})
+        for text in ("Hello?", "[Hello?", "Hello?]"):
+            with self.subTest(text=text):
+                rows = [{"type": "SPOKEN", "text": text}]
+                self.assertEqual(rows, br.get_bracket_gate_rows(self.CHUNK, rows, paragraphs))
+                self.assertEqual((rows, {"applied": 0, "unapplied": 1}),
+                                 br.get_bracket_role_rows(self.CHUNK, rows, paragraphs))
+
+    def test_row_search_skips_partial_matches_and_finds_quote_edges(self):
+        for left, right in ('""', "“”", "‘’", "«»", "「」", "『』"):
+            with self.subTest(left=left):
+                text = f"[Hi.] Hi.] [Hi. {left}Hi.{right}"
+                start = text.rindex("Hi.")
+                self.assertEqual((start, start + 3), br._find_collapsed(text, "Hi.", 0))
+
+    def test_duplicate_paragraphs_are_located_in_reply_order(self):
+        chunk = "“Run,” she said.\n\n[Hello?]\n\nThey ran.\n\n[Hello?]\n\nIt followed."
+        reply = [{"type": "SPOKEN", "text": "Run,"},
+                 {"type": "NARRATOR", "text": "she said. [Hello?] They ran."},
+                 {"type": "NARRATOR", "text": "[Hello?]"}, {"type": "NARRATOR", "text": "It followed."}]
+        rows, counts = br.get_bracket_role_rows(chunk, reply, _paragraphs(chunk, {"square": "system"}))
+        self.assertEqual({"applied": 2, "unapplied": 0}, counts)
+        self.assertEqual(["[Hello?]", "[Hello?]"], [row["text"] for row in rows
+                                                      if row.get("bracket_role") == "system"])
 
     def test_rows_that_drop_part_of_the_paragraph_leave_it_unapplied(self):
         chunk = "He waited.\n\n[Hello?] [Anyone?]\n\nNothing moved."
@@ -250,6 +295,8 @@ class DefaultParityTests(unittest.TestCase):
             ("default", None), ("speech", {"square": "speech"}), ("system", {"square": "system"}),
             ("other", {"angle": "speech"}))}
         self.assertEqual(golden, prints["default"])
+        # The version 1 choice is part of the saved checkpoint identity.
+        self.assertEqual("840aef46677b0a4a2d861c0e61418108e07fbf8c3a520cb7b282910f7daf58ae", prints["speech"])
         self.assertEqual(4, len(set(prints.values())), prints)
 
         def spec_params(roles):
@@ -278,6 +325,35 @@ class DefaultParityTests(unittest.TestCase):
 
 
 class PipelineTests(unittest.TestCase):
+    def test_a_dropped_paragraph_keeps_the_following_quote_with_mara(self):
+        filler = " ".join(["The road wound on past the old mill and the quiet farms."] * 30)
+        source = f"{filler}\n\n[Hi.]\n\n“Hi.” Mara waved.\n\n{filler}"
+        narration = {"type": "NARRATOR", "text": filler}
+        for role in ("system", "speech"):
+            for present in (False, True):
+                with self.subTest(role=role, present=present):
+                    reply = [narration, {"type": "SPOKEN", "text": "Hi."},
+                             {"type": "NARRATOR", "text": "Mara waved."}, narration]
+                    if present:
+                        reply.insert(1, {"type": "NARRATOR", "text": "[Hi.]"})
+                    roles = br.get_bracket_roles({"square": role})
+                    gate = tp.validate_segment_for_params(source, reply, support.get_params("llm", bracket_roles=roles))
+                    self.assertTrue(gate["passed"], gate["findings"])
+                    with contextlib.redirect_stdout(io.StringIO()) as log:
+                        entries, _ = support.run_book("llm", source, reply, bracket_roles=roles)
+                    quote = _row(entries, "Hi.")
+                    self.assertEqual("MARA", quote["speaker"])
+                    self.assertNotIn("bracket_role", quote)
+                    self.assertEqual([("[Hi.]", role)] if present else [],
+                                     [(e["text"], e["bracket_role"]) for e in entries if "bracket_role" in e])
+                    self.assertIn(f"Step 1: chunk 1: bracketed paragraphs: {int(present)} given the book's "
+                                  f"choice, {int(not present)} left as the rows read", log.getvalue())
+
+    def test_attested_speech_speakers_can_join_the_roster(self):
+        row = {"speaker": "MARA", "text": "[Hello?]", "bracket_role": "speech"}
+        self.assertEqual(["MARA"], tp.attested_new_speakers([row], set(), "Mara sat. Mara rose. Mara left."))
+        self.assertEqual([], tp.attested_new_speakers([row], set(), "Nobody moved."))
+
     def test_each_shape_and_choice_on_both_paths(self):
         for segmentation in ("llm", "auto"):
             for shape, text in SHAPE_TEXT.items():
@@ -466,6 +542,8 @@ class RecoveryTests(unittest.TestCase):
         return json.loads(Path(tp.three_pass_checkpoint_path(str(harness.script_path))).read_text())
 
     def _finish(self, harness):
+        # Plain Generate resumes only with the original book settings.
+        self._change_book_choice(harness, self.ROLES)
         with self._client() as client:
             response = client.post("/api/generate_script", json={})
         self.assertEqual(200, response.status_code, response.text)
@@ -478,8 +556,14 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(("system", "SYSTEM"), (_row(rows, "【Level up】")["bracket_role"],
                                                 _row(rows, "【Level up】")["speaker"]))
 
+    def _change_book_choice(self, harness, roles):
+        path = harness.root / "state.json"
+        state = json.loads(path.read_text())
+        atomic_json_write({**state, br.BRACKET_ROLES_KEY: roles}, path)
+
     def test_skip_carries_the_choice(self):
         harness, _ = self._failed()
+        self._change_book_choice(harness, {"square": "system"})
         with self._client() as client:
             response = client.post("/api/generate_script/skip", json={"chunk": 1})
         self.assertEqual(200, response.status_code, response.text)
@@ -492,6 +576,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_a_pasted_reply_that_voices_the_paragraph_is_accepted(self):
         harness, _ = self._failed()
+        self._change_book_choice(harness, {"square": "system"})
         paste = [{"type": "NARRATOR", "text": "MIRA looked at the door."},
                  {"type": "SPOKEN", "text": "[Hello?]"},
                  {"type": "NARRATOR", "text": "Nothing moved."},
@@ -527,10 +612,24 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(br.get_bracket_roles(self.ROLES), harness.worker_observed["params"].bracket_roles)
         self.assertEqual("SYSTEM", _row(harness.rows(), "【Level up】")["speaker"])
 
+    def test_retry_refuses_damaged_stored_roles_and_preserves_the_checkpoint(self):
+        harness, _ = self._failed()
+        path = harness.root / "state.json"
+        state = json.loads(path.read_text())
+        state["script_generation_options"]["bracket_roles"] = {"square": "loud"}
+        atomic_json_write(state, path)
+        before = harness.snapshot()
+        scheduled = len(harness.scheduled)
+        with self._client() as client, patch.object(script, "record_recovery_refusal") as refusal:
+            response = client.post("/api/generate_script/retry", json={})
+        self.assertEqual(409, response.status_code, response.text)
+        self.assertEqual(("identity", "options.bracket_roles"), refusal.call_args.args[:2])
+        self.assertEqual(scheduled, len(harness.scheduled))
+        self.assertEqual(before, harness.snapshot())
+
     def test_retry_keeps_the_run_value_after_the_book_choice_changes(self):
-        harness, receipt = self._failed()
-        state = json.loads((harness.root / "state.json").read_text())
-        atomic_json_write({**state, br.BRACKET_ROLES_KEY: {"square": "system"}}, harness.root / "state.json")
+        harness, _ = self._failed()
+        self._change_book_choice(harness, {"square": "system"})
         with self._client() as client:
             response = client.post("/api/generate_script/retry", json={})
         self.assertEqual(200, response.status_code, response.text)
@@ -569,6 +668,32 @@ class StorageApiTests(unittest.TestCase):
             "bracket_roles": {}, "expected_book_token": view["book_token"]})
         self.assertEqual(200, cleared.status_code, cleared.text)
         self.assertEqual({"active_book_id": "book"}, json.loads((self.root / "state.json").read_text()))
+
+    def test_book_faults_use_the_retry_route_details(self):
+        url = "/api/generate_script/bracket_roles"
+        payload = {"bracket_roles": {}, "expected_book_token": self.client.get(url).json()["book_token"]}
+        for error, status, detail in ((TimeoutError, 409, books.BOOK_STATE_BUSY_DETAIL),
+                                      (books.BookTransactionError, 500, books.BookTransactionError.DETAIL)):
+            for method in ("GET", "POST"):
+                with self.subTest(error=error, method=method), patch.object(
+                        script, "ensure_book_state", side_effect=error("private path")):
+                    response = self.client.request(method, url, json=payload if method == "POST" else None)
+                    self.assertEqual((status, detail), (response.status_code, response.json()["detail"]))
+
+    def test_no_selection_cannot_save_a_choice(self):
+        url = "/api/generate_script/bracket_roles"
+        path = self.root / "state.json"
+        path.unlink()
+        for previous in (None, b'{"other": true}'):
+            with self.subTest(previous=previous):
+                if previous:
+                    path.write_bytes(previous)
+                token = self.client.get(url).json()["book_token"]
+                response = self.client.post(url, json={"bracket_roles": {"square": "speech"},
+                                                       "expected_book_token": token})
+                self.assertEqual(400, response.status_code, response.text)
+                self.assertEqual("No input file selected", response.json()["detail"])
+                self.assertEqual(previous, path.read_bytes() if path.exists() else None)
 
     def test_refusals_leave_the_state_as_found(self):
         token = self.client.get("/api/generate_script/bracket_roles").json()["book_token"]
@@ -737,6 +862,7 @@ class VoicesAndSchemaTests(unittest.TestCase):
     def test_the_system_speaker_is_an_ordinary_voice_marked_system(self):
         script_data = [{"speaker": "SYSTEM", "text": "【Level up】", "bracket_role": "system"},
                        {"speaker": "MARA", "text": "Stay back,"},
+                       {"speaker": "MARA", "text": "[Hello?]", "bracket_role": "system"},
                        {"speaker": "GOBLIN", "text": "[Hello?]", "bracket_role": "speech"}]
         rows = {row["name"]: row for row in voices.get_voice_rows(script_data, {})}
         self.assertEqual("system", rows["SYSTEM"].get("reserved_role"))

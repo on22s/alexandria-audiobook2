@@ -3228,6 +3228,8 @@ def save_bracket_roles(request):
         if token != request.expected_book_token:
             raise AppError(409, 'Active book changed; reload Setup before choosing how bracketed paragraphs are read.',
                            key='safety.generation.bracket_roles_book_changed')
+        if not get_active_book_id(state=state):
+            raise AppError(400, 'No input file selected', key='error.generation.no_input')
         updated = {key: value for key, value in state.items() if key != BRACKET_ROLES_KEY}
         if roles := get_bracket_roles(request.bracket_roles.model_dump()):
             updated[BRACKET_ROLES_KEY] = roles
@@ -3237,12 +3239,20 @@ def save_bracket_roles(request):
 
 @router.get("/api/generate_script/bracket_roles")
 async def get_bracket_roles_endpoint():
-    return await asyncio.to_thread(get_bracket_roles_view)
+    try:
+        return await asyncio.to_thread(get_bracket_roles_view)
+    except (OSError, ValueError) as error:
+        _raise_script_book_fault(error)
+        raise
 
 
 @router.post("/api/generate_script/bracket_roles")
 async def save_bracket_roles_endpoint(request: BracketRolesRequest):
-    return await asyncio.to_thread(save_bracket_roles, request)
+    try:
+        return await asyncio.to_thread(save_bracket_roles, request)
+    except (OSError, ValueError) as error:
+        _raise_script_book_fault(error)
+        raise
 
 
 class GenerateScriptRequest(BaseModel):

@@ -17,7 +17,7 @@ sentence or a quotation keep today's handling. The brackets stay in the text.
 """
 import re
 
-from dialogue_spans import BLANK_LINE
+from dialogue_spans import BLANK_LINE, PAIRED
 
 BRACKET_SHAPES = {
     "square": (("[", "]"), ("［", "］")),
@@ -40,6 +40,12 @@ _SPAN_PATTERNS = tuple(
 # What may stand beside the spans in a whole-bracket paragraph.
 _RESIDUE = re.compile(r"[\s.,!?;:…—–\-~*]+")
 _TOKEN = re.compile(r"\S+")
+_QUOTE_MARKS = "".join(opener + closer for opener, closer in PAIRED) + "'‘’‚‹›"
+_TOKEN_INTERIOR = rf"[^\s{re.escape(_QUOTE_MARKS)}]"
+# A bare word such as <Hello> can be dialogue. Exclude line breaks and
+# explicit markup such as </a>, <img/> and <a href=x>.
+_MARKUP = re.compile(r"<(?:(?:br|hr)\s*|/[\w:-]+\s*|[\w:-]+\s*/|[a-z][\w:-]*\s+[\w:-]+\s*=.+)>",
+                     re.IGNORECASE)
 
 
 def get_bracket_roles(value):
@@ -83,6 +89,9 @@ def _get_whole_bracket_shape(paragraph):
     kept, last = [], -1
     for start, end, shape in spans:
         if start >= last:
+            span = paragraph[start:end]
+            if not any(char.isalnum() for char in span) or _MARKUP.fullmatch(span):
+                return None
             kept.append((start, end, shape))
             last = end
     if not kept:
@@ -120,7 +129,10 @@ def _find_collapsed(chunk, text, start):
     words = text.split()
     if not words:
         return None
-    match = re.compile(r"\s+".join(re.escape(word) for word in words)).search(chunk, start)
+    # A later quote can repeat the words of an omitted bracket paragraph.
+    # Match only at whitespace, quotation marks or the ends of the chunk.
+    body = r"\s+".join(re.escape(word) for word in words)
+    match = re.compile(rf"(?<!{_TOKEN_INTERIOR}){body}(?!{_TOKEN_INTERIOR})").search(chunk, start)
     return (match.start(), match.end()) if match else None
 
 
