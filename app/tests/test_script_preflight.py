@@ -3140,20 +3140,20 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         `"Well," he said, "so long. I have to go."` holds `Well, so long.`,
         as a whole quotation holding `so long. I have to go` holds `So
         long.` Without this, the shorter line beside it had one copy, so two
-        faithful lines were refused. The copy still ends at a sentence: a
-        run that stops before `and`, inside an invisible-split word, or at a
-        paragraph break inside the body is not a copy.
+        faithful lines were refused. A paragraph break inside the quotation
+        ends the copy too. The copy still ends at a sentence: a run that
+        stops before `and`, or inside an invisible-split word, is not a copy.
         """
         first = '"Well," he said, "so long." She ran. '
-        source = first + '"Well," he said, "so long. I have to go."'
-        for line in ("Well, so long.", "Wellsolong.", "Well​so​long."):
-            with self.subTest(source=source, line=line):
-                self._assert_capacity(source, line, 2, 2)
-                self._assert_capacity(source, line, 3, 2)
+        for rest in ('"so long. I have to go."', '"so long.\n\n"I have to go."'):
+            source = first + '"Well," he said, ' + rest
+            for line in ("Well, so long.", "Wellsolong.", "Well​so​long."):
+                with self.subTest(source=source, line=line):
+                    self._assert_capacity(source, line, 2, 2)
+                    self._assert_capacity(source, line, 3, 2)
         self._assert_capacity('"Well," he said, "so long. I have to go."',
                               "Wellsolong.", 2, 1)
-        for rest in ('"so long and good luck."', '"so long‌er. Go."',
-                     '"so long.\n\nI have to go."'):
+        for rest in ('"so long and good luck."', '"so long‌er. Go."'):
             for line in ("Well, so long.", "Wellsolong."):
                 with self.subTest(rest=rest, line=line):
                     self._assert_capacity(first + '"Well," he said, ' + rest, line, 2, 1)
