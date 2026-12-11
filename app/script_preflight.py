@@ -1410,15 +1410,18 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         """Bodies that narration interrupts, built once per source (#2724).
 
         Maps a body's end, as an original token index, to the next body, as
-        `(begin, stop, sentence, numeric)`, when narration in the same
+        `(begin, stop, sentence, numeric, inner)`, when narration in the same
         paragraph separates the two: `"Go," she said, "home."` is one line
         that the narration interrupts. `sentence` says whether a sentence end
         closes the first body or the narration before the next: one inside the
         narration (`"Now," proceeds Mr. Brown, "go."`) belongs to the narration
         and does not split the spoken line. `numeric` says whether the first
         body ends and the next begins with a numeral, read by the same rule as
-        the run's numeric breaks (#2484, #2701). Adjacent bodies are not in the
-        map: the fused pass reads them as one body cut by its marks.
+        the run's numeric breaks (#2484, #2701). `inner` says whether a
+        sentence ends inside the narration: the story has moved on, perhaps to
+        another speaker, so only whole bodies on both sides are one line.
+        Adjacent bodies are not in the map: the fused pass reads them as one
+        body cut by its marks.
         """
         nonlocal source_interruptions
         if source_interruptions is None:
@@ -1435,7 +1438,9 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     begin, stop,
                     not (source_run_gaps[previous_stop] and source_run_gaps[begin]),
                     source_numeral_edge(previous_stop - 1, True)
-                    and source_numeral_edge(begin, False))
+                    and source_numeral_edge(begin, False),
+                    not all(source_run_gaps[gap]
+                            for gap in range(previous_stop + 1, begin)))
             source_interruptions = jumps
         return source_interruptions
 
@@ -2486,7 +2491,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                         body = bisect_right(get_source_body_starts(), origin) - 1
                         if body >= 0 and origin < source_quotation_ranges[body][1]:
                             first_begin, body_stop = source_quotation_ranges[body]
-                    interrupted = False
+                    interrupted = whole_only = False
                     jump = retry = None
                     while True:
                         while length < key_length and stop < len(normalized_tokens):
@@ -2503,10 +2508,10 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                                 if (jump is not None and group_key.startswith(
                                         normalized_tokens[stop], length)):
                                     retry = (length, stop, crossed_unemitted_sentence,
-                                             interrupted, jump)
+                                             interrupted, whole_only, jump)
                                     jump = None
                             if jump is not None:
-                                begin, body_stop, sentence, numeric = jump
+                                begin, body_stop, sentence, numeric, inner = jump
                                 jump = None
                                 target = (begin if not normalized_source_changed
                                           else bisect_left(normalized_origins, begin))
@@ -2532,6 +2537,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                                 length += len(piece)
                                 stop = target + 1
                                 interrupted = True
+                                whole_only = whole_only or inner
                                 continue
                             if normalized_source_hard[stop]:
                                 # A paragraph break is hard: no emitted mark
@@ -2570,17 +2576,25 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                         # An interrupted copy ends inside its last body, at
                         # any word of it but never inside one, as a whole
                         # copy may: `"Well," he said, "so long. I must go."`
-                        # holds `Well so long.` (#2724).
+                        # holds `Well so long.` (#2724). Across narration
+                        # that holds a sentence of its own, the copy is
+                        # whole bodies only: `"That's very important," the
+                        # King said. They wrote, when the Rabbit cried:
+                        # "Unimportant, sir"` does not hold `Important
+                        # unimportant.`
                         copy = length == key_length and not (interrupted and (
                             body_stop is None
                             or (stop < len(normalized_tokens)
-                                and normalized_origins[stop] == normalized_origins[stop - 1])))
+                                and normalized_origins[stop] == normalized_origins[stop - 1])
+                            or (whole_only and (
+                                first_begin != normalized_origins[start]
+                                or normalized_origins[stop - 1] + 1 != body_stop))))
                         if copy or retry is None:
                             break
                         # The read through the narration found no copy: go
                         # back to where it started and skip it instead.
                         (length, stop, crossed_unemitted_sentence,
-                         interrupted, jump) = retry
+                         interrupted, whole_only, jump) = retry
                         retry = None
                     if not copy:
                         continue

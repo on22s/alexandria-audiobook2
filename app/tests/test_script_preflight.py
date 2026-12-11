@@ -3171,6 +3171,16 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
             with self.subTest(source=alone):
                 self._assert_capacity(alone, "Wellsolong.", 1, 1)
                 self._assert_capacity(alone, "Wellsolong.", 2, 1)
+        # A sentence inside the narration means the story moved on, maybe to
+        # another speaker. Whole bodies across it are still one line; part
+        # of a body is not, so this splice of two remarks hides no duplicate.
+        for second, capacity in (
+                ('"Very well," he said. They waited, when she cried, "So long, sir."', 1),
+                ('"Very well," he said, and waited, "so long, sir."', 2),
+                ('"Well," he said. They waited, when he cried, "so long."', 2)):
+            for line in ("Well, so long.", "Wellsolong."):
+                with self.subTest(source=second, line=line):
+                    self._assert_capacity(first + second, line, 2, capacity)
         for second in ('"Well," he said, "so long‌er. Go."',
                        '"Ab‌well," he said, "so long."'):
             for line in ("Well, so long.", "Wellsolong."):
