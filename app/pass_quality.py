@@ -13192,11 +13192,12 @@ def _get_display_continuation(match):
             # speech is not settled, so every reading is refused.
             is_speech = False
         elif lead_in:
-            # The lead-in names the speaker, so the rest of the sentence is
-            # narration (`Mara yelled ‘Run!’ and left.`, #2852). Words that do
-            # not end on speech punctuation can be a title (`The clerk said
-            # ‘Hamlet’ was sold out`), so they settle nothing.
-            is_speech = _ends_on_speech_punctuation(trailing, start, end)
+            # After a lead-in (`Mara said ‘…’`) the quoted words can be a speech
+            # or a title, and a title can end on speech punctuation too (`Mara
+            # said ‘Who Goes There?’ was sold out`, `‘Hamlet,’`). The marks
+            # cannot tell them apart, so the display settles nothing and every
+            # reading is refused (owner decision, 2026-12-11, #2852).
+            is_speech = False
         else:
             is_speech = (_is_standalone_sibling_tag(tag, prefix)
                          and _get_sibling_source_kind(prefix, tag) != "conflict")

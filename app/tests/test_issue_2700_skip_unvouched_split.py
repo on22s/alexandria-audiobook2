@@ -67,15 +67,26 @@ UNVOUCHED_SOURCES = {
     # the book, so the display does not settle the later speech.
     "2571a clipped": HEAD + " Mara yelled ‘Run!’ (her sole warning) and dashed past the Rev.",
     "2571b clipped": HEAD + " Mara yelled ‘Run!’ (her sole warning) and ran across the flooded.",
-    # #2852 review: words after a lead-in that do not end on speech
-    # punctuation can be a title, so they settle nothing.
+    # #2852 review: words after a lead-in can be a title, whatever they end
+    # on, so they settle nothing.
     "lead-in title": HEAD + " The clerk said ‘Hamlet’ was sold out and left.",
+    "lead-in title ending ?": HEAD + " Mara said ‘Who Goes There?’ was sold out.",
+    "lead-in title ending ,": HEAD + " Mara said ‘Hamlet,’ the play, was sold out.",
+    "lead-in title ending !": HEAD + " Mara said ‘Oklahoma!’ was sold out.",
+    # Owner decision 2026-12-11: so a lead-in speech settles nothing either.
+    # Round 2 saved these rows (#2700 and the #2571 completed controls); main
+    # and this branch refuse them.
+    "2700": ISSUE_SOURCE,
+    "2571a completed": HEAD + " Mara yelled ‘Run!’ (her sole warning) and dashed past the Rev. Green.",
+    "2571b completed": HEAD + " Mara yelled ‘Run!’ (her sole warning) and ran across the flooded road.",
     # #2852 known limit: a truthful nested speech that ends on a plural `s’`.
     "nested speech ending s’": "‘We fixed the Smiths’ fence and shouted “Done!” for the Joneses’ she said. Mara left.",
 }
 # The sources whose possessive-shaped closer the marks do not settle (#2852).
 UNRESOLVED_SOURCES = frozenset({"2569 clipped", "2569 completed", "uncertain only", "2709 exhibit",
-                                "2571a clipped", "2571b clipped", "lead-in title", "nested speech ending s’"})
+                                "2571a clipped", "2571b clipped", "lead-in title", "lead-in title ending ?",
+                                "lead-in title ending ,", "lead-in title ending !", "2700", "2571a completed",
+                                "2571b completed", "nested speech ending s’"})
 
 # Correct Skips main saves; the rows are main's. Titles, nicknames, scare
 # quotes, elisions and dialect in double-quote dialogue, and nested speech
@@ -89,18 +100,11 @@ CORRECT_SKIPS = {
     "displayed exhibit": (
         HEAD, [("SPOKEN", "Yes"),
                ("NARRATOR", "she said, holding up 'Exhibit «Q»' to the jurors’ faces.")]),
-    # #2852: a later speech that its own lead-in tag introduces. These are the
-    # rows #2700 and #2571 expect; the marks' split is no longer saved. The
-    # clipped #2571 sources are refused (`UNVOUCHED_SOURCES`).
-    "2700": (ISSUE_SOURCE, [("SPOKEN", "Yes"),
-                            ("NARRATOR", "she said, holding up 'Exhibit «Q»' to the jurors’ faces. Mara yelled"),
-                            ("SPOKEN", "Run!"), ("NARRATOR", "and left.")]),
-    **{label: (HEAD + " Mara yelled ‘Run!’ (her sole warning) and " + tail,
-               [("SPOKEN", "Yes"),
-                ("NARRATOR", "she said, holding up 'Exhibit «Q»' to the jurors’ faces. Mara yelled"),
-                ("SPOKEN", "Run!"), ("NARRATOR", "(her sole warning) and " + tail)])
-       for label, tail in (("2571a completed", "dashed past the Rev. Green."),
-                           ("2571b completed", "ran across the flooded road."))},
+    # #2852: a later speech that its own closing tag follows. A speech after a
+    # lead-in tag is refused (`UNVOUCHED_SOURCES`, owner decision 2026-12-11).
+    "speech tagged after": (HEAD + " ‘Run!’ Mara shouted.", [
+        ("SPOKEN", "Yes"), ("NARRATOR", "she said, holding up 'Exhibit «Q»' to the jurors’ faces."),
+        ("SPOKEN", "Run!"), ("NARRATOR", "Mara shouted.")]),
     "dq+title narr": (
         "“Come here,” she said. Later she read ‘Hamlet’ aloud to him.",
         [("SPOKEN", "Come here,"),
