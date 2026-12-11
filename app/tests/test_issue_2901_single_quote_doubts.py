@@ -140,6 +140,58 @@ class AnalysisTests(unittest.TestCase):
                 self.assertIs(expected, pass_quality._opens_sentence(text, index))
 
 
+# #2902 with no lead-in (owner decision, 2026-12-11): a later speech that
+# opens its sentence and closes on its own tag settles the exhibit when the
+# display grammar does not know the target (`to the wall`).
+NO_LEAD_IN_HEAD = "‘Yes’ she said, holding up 'Exhibit «Q»' to the wall."
+NO_LEAD_IN = NO_LEAD_IN_HEAD + " ‘Run!’ Mara shouted."
+NO_LEAD_IN_READINGS = {
+    "truthful": _rows(("SPOKEN", "Yes"), ("NARRATOR", "she said, holding up 'Exhibit «Q»' to the wall."),
+                      ("SPOKEN", "Run!"), ("NARRATOR", "Mara shouted.")),
+    "exhibit": _rows(("NARRATOR", "‘Yes’ she said, holding up"), ("SPOKEN", "Exhibit Q"),
+                     ("NARRATOR", "to the wall. ‘Run!’ Mara shouted.")),
+}
+# The same head with no settling speech after it: every one stays refused.
+NOT_SETTLED = {
+    "no later speech": NO_LEAD_IN_HEAD,
+    "later speech, no tag": NO_LEAD_IN_HEAD + " ‘Run!’",
+    "later speech, untagged tail": NO_LEAD_IN_HEAD + " ‘Run!’ and left.",
+    # After a lead-in nothing is settled (#2852), even when a tag follows too.
+    "lead-in": NO_LEAD_IN_HEAD + " Mara yelled ‘Run!’ and left.",
+    "lead-in and a tag": NO_LEAD_IN_HEAD + " Mara yelled ‘Run!’ Tom said.",
+}
+
+
+class NoLeadInTests(unittest.TestCase):
+    """#2902 with no lead-in: a later tagged speech settles the exhibit."""
+
+    def test_a_later_tagged_speech_settles_the_exhibit(self):
+        analysis = analyze_outer_quote_regions(NO_LEAD_IN)
+        self.assertNotIn("unresolved_single_boundary", analysis)
+        self.assertTrue(analysis.get("exact_displayed_object"))
+        self.assertEqual(NO_LEAD_IN_READINGS["truthful"], analysis["regions"])
+        for path, quote_analysis in (("no analysis", None), ("analysis", analysis)):
+            with self.subTest(path=path):
+                truthful = validate_segment_quality(NO_LEAD_IN, NO_LEAD_IN_READINGS["truthful"],
+                                                    quote_analysis=quote_analysis)
+                self.assertEqual([], _findings(truthful))
+                exhibit = validate_segment_quality(NO_LEAD_IN, NO_LEAD_IN_READINGS["exhibit"],
+                                                   quote_analysis=quote_analysis)
+                self.assertEqual([("quote_region_misclassified", "displayed_object")], _findings(exhibit))
+
+    def test_the_exhibit_stays_unsettled_without_a_later_tagged_speech(self):
+        for label, source in NOT_SETTLED.items():
+            analysis = analyze_outer_quote_regions(source)
+            with self.subTest(source=label):
+                self.assertTrue(analysis.get("unresolved_single_boundary"))
+                self.assertFalse(analysis.get("exact_displayed_object"))
+                exhibit = _rows(("NARRATOR", "‘Yes’ she said, holding up"), ("SPOKEN", "Exhibit Q"),
+                                ("NARRATOR", source[source.index("to the wall."):]))
+                for path, quote_analysis in (("no analysis", None), ("analysis", analysis)):
+                    report = validate_segment_quality(source, exhibit, quote_analysis=quote_analysis)
+                    self.assertEqual([UNRESOLVED], _findings(report), path)
+
+
 class RecoveryRouteTests(unittest.TestCase):
     """The production paste and Skip refuse every reading and keep the checkpoint."""
 
@@ -156,9 +208,9 @@ class RecoveryRouteTests(unittest.TestCase):
         self.assertEqual(("segment", source), (checkpoint["failed"]["pass"], checkpoint["failed"]["source"]))
         return harness, path, checkpoint
 
-    def _assert_kept(self, harness, path, checkpoint, response):
+    def _assert_kept(self, harness, path, checkpoint, response, expected=(UNRESOLVED,)):
         self.assertEqual(422, response.status_code, response.text)
-        self.assertEqual([UNRESOLVED], _findings(response.json()["detail"]))
+        self.assertEqual(list(expected), _findings(response.json()["detail"]))
         after = json.loads(path.read_text())
         self.assertEqual(script.get_script_recovery_token(checkpoint), script.get_script_recovery_token(after))
         self.assertEqual("segment_failed", after["stage"])
@@ -174,6 +226,27 @@ class RecoveryRouteTests(unittest.TestCase):
                                            {"chunk": checkpoint["failed"]["chunk"], "entries": rows})
                     self._assert_kept(harness, path, checkpoint, response)
                     self.assertEqual(before, harness.snapshot())
+
+    def test_the_no_lead_in_paste_and_skip_save_the_truthful_rows(self):
+        for action in ("inject", "skip"):
+            with self.subTest(action=action):
+                harness, path, checkpoint = self._failed(NO_LEAD_IN)
+                body = {"chunk": checkpoint["failed"]["chunk"]}
+                if action == "inject":
+                    body["entries"] = NO_LEAD_IN_READINGS["truthful"]
+                response = harness.api("post", f"/api/generate_script/{action}", body)
+                self.assertEqual(200, response.status_code, response.text)
+                after = json.loads(path.read_text())
+                saved = after["segmented"][len(checkpoint.get("segmented") or []):]
+                self.assertEqual(NO_LEAD_IN_READINGS["truthful"],
+                                 [{"type": row["type"], "text": row["text"]} for row in saved])
+                self.assertEqual(checkpoint["failed"]["chunk"], after["chunks_done"])
+        # The exhibit is never SPOKEN.
+        harness, path, checkpoint = self._failed(NO_LEAD_IN)
+        response = harness.api("post", "/api/generate_script/inject",
+                               {"chunk": checkpoint["failed"]["chunk"], "entries": NO_LEAD_IN_READINGS["exhibit"]})
+        self._assert_kept(harness, path, checkpoint, response,
+                          expected=[("quote_region_misclassified", "displayed_object")])
 
     def test_skip_is_refused_and_the_checkpoint_kept(self):
         for label, (source, _readings) in SOURCES.items():

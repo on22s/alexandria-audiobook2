@@ -13649,7 +13649,13 @@ def _match_displayed_object(text):
         return None
     target_kind = _classify_displayed_target(match["target"], trailing)
     has_holding_up = match["action"].lower() == "holding up"
+    # The grammar does not know the target (`to the wall`), but a later speech
+    # opens its sentence and closes on its own tag (`‘Run!’ Mara shouted.`).
+    # That speech, not the exhibit, is the quoted reply after the report, so
+    # the display stands (owner decision, 2026-12-11, #2902). After a lead-in
+    # the continuation gives no dialogue, so nothing is settled (#2852).
     if (target_kind == "physical"
+            or (target_kind is None and dialogue)
             or (target_kind == "attentive"
                 and (subject_kind == "strict"
                      or (subject_kind == "polysemous_role" and has_holding_up)))):

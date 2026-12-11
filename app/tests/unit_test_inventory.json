@@ -9558,8 +9558,11 @@
     , "tests.test_issue_2901_single_quote_doubts.AnalysisTests.test_a_title_shaped_span_follows_a_word_and_ends_without_speech_punctuation"
     , "tests.test_issue_2901_single_quote_doubts.AnalysisTests.test_every_reading_is_refused_by_both_gate_paths"
     , "tests.test_issue_2901_single_quote_doubts.AnalysisTests.test_the_controls_stay_settled"
+    , "tests.test_issue_2901_single_quote_doubts.NoLeadInTests.test_a_later_tagged_speech_settles_the_exhibit"
+    , "tests.test_issue_2901_single_quote_doubts.NoLeadInTests.test_the_exhibit_stays_unsettled_without_a_later_tagged_speech"
     , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_every_paste_is_refused_and_the_checkpoint_kept"
     , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_skip_is_refused_and_the_checkpoint_kept"
+    , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_the_no_lead_in_paste_and_skip_save_the_truthful_rows"
   ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
