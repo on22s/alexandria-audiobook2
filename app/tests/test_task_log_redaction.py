@@ -597,10 +597,11 @@ class HelperTests(unittest.TestCase):
         cases = {'/srv/tester/books/out.json': 'out.json',
                  'C:\\Users\\tester\\out.partial.json': 'out.partial.json',
                  'relative/dir/cast.json': 'cast.json',
-                 '/home/tester/My Gull Book.json': 'My Gull Book.json',
+                 # This machine's own home directory.
+                 str(Path.home() / 'My Gull Book.json'): 'My Gull Book.json',
                  '~/Books/My Gull Book.json': 'My Gull Book.json',
                  'C:\\Users\\tester\\Documents\\\u9418\u306e\u97f3 \u7b2c1\u5dfb.json': '\u9418\u306e\u97f3 \u7b2c1\u5dfb.json',
-                 '/home/tester/Caf\u00e9 Gull.json': 'Caf\u00e9 Gull.json',
+                 str(Path.home() / 'Books' / 'Caf\u00e9 Gull.json'): 'Caf\u00e9 Gull.json',
                  '/srv/tester/sk-fixtureSECRETfixtureSECRET0123.json': '<redacted>',
                  '/srv/tester/forged\nError: fake line.json': '<redacted>',
                  '/srv/tester/books/': '<redacted>'}
@@ -616,13 +617,14 @@ class HelperTests(unittest.TestCase):
     def test_error_messages_keep_their_details_and_lose_only_paths(self):
         cases = {
             # utils.file_lock's real message: which lock, and how long it waited.
-            TimeoutError('Could not acquire file lock on /home/tester/My Books/book.json.lock within 10 seconds.'):
+            TimeoutError(f'Could not acquire file lock on {Path.home() / "My Books" / "book.json.lock"} '
+                         'within 10 seconds.'):
                 'TimeoutError (Could not acquire file lock on book.json.lock within 10 seconds.)',
             TimeoutError('Could not acquire file lock on C:\\Users\\tester\\book.json.lock within 5 seconds.'):
                 'TimeoutError (Could not acquire file lock on book.json.lock within 5 seconds.)',
             TypeError('Object of type set is not JSON serializable'):
                 'TypeError (Object of type set is not JSON serializable)',
-            RuntimeError("[Errno 2] No such file: '/home/tester/My Books/cast.json' (3 tries)\nsecond line"):
+            RuntimeError("[Errno 2] No such file: '/srv/tester/My Books/cast.json' (3 tries)\nsecond line"):
                 "RuntimeError ([Errno 2] No such file: 'cast.json' (3 tries))",
             # A quoted relative path whose folder name holds a space.
             OSError("cannot replace 'My Books/cast.json'"): "OSError (cannot replace 'cast.json')",
@@ -632,13 +634,14 @@ class HelperTests(unittest.TestCase):
             with self.subTest(expected):
                 self.assertEqual(expected, get_safe_error(error))
                 self.assertNotIn('tester', get_safe_error(error))
+                self.assertNotIn(str(Path.home()), get_safe_error(error))
 
     def test_load_errors_keep_a_value_error_as_written_minus_paths(self):
         self.assertEqual('cast file cast.json: Expecting value: line 1 column 1 (char 0)',
-                         get_safe_load_error(ValueError('cast file /home/tester/cast.json: '
+                         get_safe_load_error(ValueError('cast file /srv/tester/cast.json: '
                                                         'Expecting value: line 1 column 1 (char 0)')))
         self.assertEqual('IsADirectoryError (Is a directory)',
-                         get_safe_load_error(IsADirectoryError(errno.EISDIR, 'Is a directory', '/home/tester/a')))
+                         get_safe_load_error(IsADirectoryError(errno.EISDIR, 'Is a directory', '/srv/tester/a')))
         import find_nicknames
         # One policy (Rule 15): the nickname step has no copy of its own.
         self.assertFalse(hasattr(find_nicknames, 'get_safe_registry_error'))
