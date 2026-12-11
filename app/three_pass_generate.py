@@ -3870,7 +3870,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             or get_segment_chunk_digests(chunk_records) != run_spec_receipt['spec']['chunk_digests']):
         raise RuntimeError('The loaded chunk plan differs from admission; saved progress was preserved.')
     quote_analyses = list(iter_chunk_quote_analyses(chunks, auto_quote_roles=get_segment_auto_quote_policy(params)))
-    # The quotes Auto's parse gate left to Pass 2 (#2625), for the manifest.
+    # The quotes Auto's parse gate left to the Step 1 model (#2625), for the manifest.
     quote_abstentions = [{"chunk": index + 1, **abstention}
                          for index, analysis in enumerate(quote_analyses)
                          for abstention in analysis.get("auto_quote_abstentions", ())]
@@ -4234,7 +4234,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                            # the attempt before it showed.
                                            attempt_observer=observe_reasoning)
         if abstained := Counter(item["reason"] for item in quote_analyses[i].get("auto_quote_abstentions", ())):
-            print(f"Step 1: chunk {i + 1}: Auto left {sum(abstained.values())} quote(s) to Pass 2 "
+            print(f"Step 1: chunk {i + 1}: Auto left {sum(abstained.values())} quote(s) to the Step 1 model "
                   f"(parse gate: {', '.join(f'{reason} {count}' for reason, count in sorted(abstained.items()))})",
                   flush=True)
         if source_cut:
