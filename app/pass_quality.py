@@ -14141,6 +14141,23 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         """Speaker named by a direct or continuation tag, or None when unsure."""
         return resolve_name_speaker(match.group("before") or match.group("after"))
 
+    established_pool = established_names | set(aliases.values())
+
+    def is_own_tag_subject(subject, speaker):
+        """Whether a quotation's own tag subject names the continuation speaker.
+
+        The resolved subject must join `speaker` the way validation joins an
+        answer to tag evidence (`_is_same_tag_identity`), so the continuation
+        never contradicts an answer that names the own tag's subject (#2387
+        F1). A dotted title the cast does not establish ("Mr. Vholes" with
+        no cast) does not resolve, so it is compared as written.
+        """
+        label = resolve_name_speaker(subject)
+        if label is None and _is_dotted_title_name(subject):
+            label = remove_silent_word_characters(subject).upper()
+        return label is not None and _is_same_tag_identity(
+            label, speaker, established_pool)
+
     def get_following_tag_speaker(span_pos):
         """Speaker named by the tag immediately after a span, or None."""
         span_end = spans[span_pos][1]
@@ -14284,8 +14301,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         speaker = resolve_tag_speaker(cont_tag)
         if speaker is None:
             continue
-        if (own_subject is not None
-                and resolve_name_speaker(own_subject) != speaker):
+        if own_subject is not None and not is_own_tag_subject(own_subject, speaker):
             continue
         beat = _get_continuation_action_beat_subject(tail)
         if beat is not None and resolve_name_speaker(beat) != speaker:
@@ -14319,7 +14335,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                     _get_continuation_guard_text(gap_tail))
                            or _get_continuation_inverted_tag_subject(gap_tail))
                 paragraph_speakers.add(
-                    None if subject is None else resolve_name_speaker(subject))
+                    speaker if subject is not None
+                    and is_own_tag_subject(subject, speaker) else None)
             earlier -= 1
         if len(paragraph_speakers) >= 2:
             continue

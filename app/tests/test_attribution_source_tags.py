@@ -890,6 +890,20 @@ class SourceTagTests(unittest.TestCase):
         # continuation, as before.
         self.assertEqual({0: 'VALE', 2: 'VALE'}, get_attribution_tag_evidence(
             frozen, source('says', 'he'), names))
+        # With no cast, "Mr. Vale" cannot resolve, because source attestation
+        # never establishes a titled name. It is compared as written and joins
+        # "Vale" the way validation would join it, so the continuation stays.
+        # "Mrs. Vale" is the wife and does not join, and a full name joins a
+        # tag that spells only its first word.
+        for name, expected in (('Mr. Vale', {0: 'VALE', 2: 'VALE'}),
+                               ('Mrs. Vale', {0: 'VALE'}),
+                               ('Mr. Ben', {0: 'VALE'})):
+            with self.subTest(no_cast=name):
+                self.assertEqual(expected, get_attribution_tag_evidence(
+                    frozen, source('says', name), ()))
+        self.assertEqual({0: 'TOM', 2: 'TOM'}, get_attribution_tag_evidence(
+            frozen, '“Wait,” returns Tom, “go on,” says Tom Smart with the air '
+                    'of a tired man, “and stop.”', ()))
         # The subject is every capitalised word after the verb. With two Kits
         # in the roster, "Kit Vale" names one of them and "Kit" alone names
         # neither.
@@ -911,13 +925,17 @@ class SourceTagTests(unittest.TestCase):
             {'type': 'NARRATOR', 'text': 'Kit said.'},
             {'type': 'SPOKEN', 'text': 'Now.'},
         ]
-        for name, expected in (('Kit', {2: 'KIT', 4: 'KIT'}),
-                               ('Mr. Ben', {2: 'KIT'})):
+        for name, roster, expected in (
+                ('Kit', names, {2: 'KIT', 4: 'KIT'}),
+                ('Mr. Ben', names, {2: 'KIT'}),
+                # No cast: the titled subject is compared as written.
+                ('Mr. Kit', (), {2: 'KIT', 4: 'KIT'}),
+                ('Mrs. Kit', (), {2: 'KIT'})):
             paragraph = (f'“Wait,” says {name} with the air of a tired man. '
                          '“Go,” Kit said. “Now.”')
-            with self.subTest(paragraph=paragraph):
+            with self.subTest(paragraph=paragraph, roster=roster):
                 self.assertEqual(expected, get_attribution_tag_evidence(
-                    frozen, paragraph, names))
+                    frozen, paragraph, roster))
 
     def test_continuation_hard_wrap_matches_the_one_line_form(self):
         # Gutenberg prose is hard-wrapped. A single line break inside a
