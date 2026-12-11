@@ -416,7 +416,7 @@ def _weak_dash_dialogue_established(text):
 
     ONE whole-book question and ONE name for it (Rule 15, #2447 gate 4 nit 2):
     at least `_DASH_WEAK_FLOOR` weak lines open like speech and pass every
-    per-line filter, paired-quote spans are fewer than those lines (the ratio
+    per-line filter, outer quote pairs are fewer than those lines (the ratio
     veto), and a third of the lines carry a dialogue anchor (`?`/`!` or a
     reporting verb from `_DASH_VERB`). Called with a chunk it answers about the
     chunk, so the whole-book callers pass their result down through
@@ -441,8 +441,7 @@ def _weak_dash_dialogue_established(text):
     evidence = list(_weak_dash_evidence(text))
     if len(evidence) < _DASH_WEAK_FLOOR:
         return False
-    if (len(_paired_spans(text)) * _DASH_PAIRED_VETO_RATIO
-            >= len(evidence)):
+    if _count_convention_pairs(text) * _DASH_PAIRED_VETO_RATIO >= len(evidence):
         return False
     anchored = sum(1 for match in evidence
                    if _weak_dash_is_anchored(match.group(1)))
@@ -2183,8 +2182,9 @@ def _paired_spans(text):
                                 or _has_break_between(runs, tail, boundary)
                                 or (damaged != after and not text.startswith("“", after))):
                             continue
-                        # A completed pair before the tail distinguishes a
-                        # nested quote from a run of line-by-line reprises.
+                        # A pair ending at a line start may be a reprise.
+                        # A mid-line closer keeps the first reading, even
+                        # when that reading splits verse into separate pairs.
                         last = bisect_left(ends, tail) - 1
                         if last < 0 or line_starts[ends[last]]:
                             continue
@@ -2312,6 +2312,11 @@ def _paired_spans(text):
     return spans
 
 
+def _count_convention_pairs(text):
+    """Give each outer speech one vote in detection and the weak dash veto."""
+    return sum(1 for _ in _get_convention_pairs(_paired_spans(text)))
+
+
 def detect_convention(text):
     """-> the name of the dialogue convention this text uses, or None.
 
@@ -2321,7 +2326,7 @@ def detect_convention(text):
     dialogue".
     """
     counts = {
-        "paired_quotes": sum(1 for _ in _get_convention_pairs(_paired_spans(text))),
+        "paired_quotes": _count_convention_pairs(text),
         "dash_lines": count_dash_lines(text),
         "label_lines": len(LABEL_LINE.findall(text)),
     }

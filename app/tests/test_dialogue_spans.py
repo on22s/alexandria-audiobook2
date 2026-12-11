@@ -4930,6 +4930,27 @@ class DashDialogueTagTests(unittest.TestCase):
         self.assertFalse(
             dialogue_spans._weak_dash_dialogue_established(guillemets))
 
+    def test_a_nested_title_does_not_veto_weak_dash_dialogue(self):
+        weak = ("The road was long.\n"
+                "-- Where are you going now?\n"
+                "-- Why did you leave?\n"
+                "-- Come back to me.\n")
+        # A missing closer can leave the title and speech sharing one
+        # closer. They still cast one vote against the three weak lines.
+        shared = weak + "“Let us read „Home” “Two.”"
+        self.assertEqual(3, len(dialogue_spans._paired_spans(shared)))
+        self.assertTrue(dialogue_spans._weak_dash_dialogue_established(shared))
+
+        book = (weak + "-- Stay a while!\n-- Do not go!\n"
+                "“She read «Home» aloud.” “Two.” “Three.” “Four.”")
+        self.assertEqual(5, len(dialogue_spans._paired_spans(book)))
+        self.assertTrue(dialogue_spans._weak_dash_dialogue_established(book))
+        self.assertEqual("dash_lines", detect_convention(book))
+        # A fifth independent speech ties the five weak lines and vetoes them.
+        tied = book + " “Five.”"
+        self.assertFalse(dialogue_spans._weak_dash_dialogue_established(tied))
+        self.assertEqual("paired_quotes", detect_convention(tied))
+
     def test_weak_dash_hard_wrap_never_counts_as_evidence(self):
         """A `--` line that continues a sentence is narration, not dialogue."""
         hard = ("They walked on and on toward\n"
@@ -6287,6 +6308,57 @@ class QuoteLineBreakRegionTests(unittest.TestCase):
                     if damaged.startswith('"'):
                         expected.append(f'And I was sure of it.{middle}\n\n"But then I saw you')
                     self.assertEqual(expected + ["Go,"], spoken)
+
+    def test_a_final_straight_closer_needs_no_mark_after_it(self):
+        # The final straight mark closes the curly quote. Looking for
+        # another closer would read past the end of the mark list.
+        source = ('a "b\n"c" d "e\n \n"But she said.\n \n'
+                  '"V\n"V\n"V" she sang. "T.\n \n“But" x.')
+        self.assertEqual(['b', 'd', 'But she said.\n \n"V', 'V'], _spoken_texts(source))
+
+    def test_a_nested_line_repair_keeps_the_paragraph_reopening(self):
+        source = ('"A first para.\n\n"Second para\n"quoted" end," she said. '
+                  '"Third.\n\n"But then” x.\n\n"Go," he said.')
+        self.assertEqual(['A first para.\n\n"Second para', 'end,', 'Third.\n\n"But then', 'Go,'],
+                         _spoken_texts(source))
+
+    def test_a_nested_line_repair_leaves_earlier_verse_alone(self):
+        source = ('"V\n"V\n"V\n\n"You told me\n"never" before," she said. '
+                  '"And sure.\n\n"But then” x.\n\n"Go," he said.')
+        self.assertEqual(['V\n"V\n"V\n\n"You told me', 'before,', 'And sure.\n\n"But then', 'Go,'],
+                         _spoken_texts(source))
+
+    def test_a_continuation_repair_stops_at_intervening_narration(self):
+        # Pin the existing dangling-opener reading before the narration.
+        source = ('Narration here.\n \n"A,\n"n" b," she said. "C.\n \n'
+                  'Narration here.\n \n"But” she said.\n \n“Q,” he said.')
+        self.assertEqual(['A,\n"n', 'she said.', 'Q,'], _spoken_texts(source))
+
+    def test_a_line_start_closer_can_be_a_reopening(self):
+        source = '"x" y\n"a\n"b c. "T.\n\n"But” s.\n\n"Go," he said.'
+        self.assertEqual(['x', 'a\n"b c.', 'Go,'], _spoken_texts(source))
+
+    def test_a_mid_paragraph_curly_opener_is_not_a_reopening(self):
+        # The dangling opener keeps its existing reading here too.
+        source = '"A\n"n" b," she said. "C.\n\n"x “But" she said.\n\n"Go," he said.'
+        self.assertEqual(['A\n"n', 'she said.', 'x “But" she said.\n\n"Go,'], _spoken_texts(source))
+
+    def test_damage_within_one_paragraph_leaves_its_verse_intact(self):
+        # The paragraph starts with a curly quote, but the speech with
+        # the damaged title starts after that break. It never continued.
+        source = 'Intro.\n\n“Hi” she said. "One\n"Two\n"Three" she sang. "I said “Wait" twice."'
+        self.assertEqual(['Hi', 'One\n"Two\n"Three', 'I said “Wait" twice.'], _spoken_texts(source))
+
+    def test_a_damaged_continuation_keeps_the_clean_reading_of_verse(self):
+        # The clean reading already treats the middle line as narration.
+        # A damaged closer later in the speech should not change that choice.
+        for closer in ('"', '”'):
+            source = ('"Verse one\n"Verse two\n"Verse three" she sang. "And I was sure of it.'
+                      f'\n\n"But then I saw you{closer} she said.\n\n"Go," he said.')
+            with self.subTest(closer=closer):
+                self.assertEqual(['Verse one', 'Verse three',
+                                  'And I was sure of it.\n\n"But then I saw you', 'Go,'],
+                                 _spoken_texts(source))
 
     def test_a_reprise_can_need_both_paragraphs_to_repair_its_lines(self):
         for lines in (3, 5, 7):
