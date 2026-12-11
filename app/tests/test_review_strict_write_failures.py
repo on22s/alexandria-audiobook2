@@ -101,13 +101,15 @@ class ReviewStrictCheckpointWriteTests(unittest.TestCase):
             with ExitStack() as stack:
                 stack.enter_context(patch.object(
                     review_script, 'atomic_json_write',
-                    side_effect=PermissionError('fixture denied')))
+                    side_effect=PermissionError(errno.EACCES, 'fixture denied', str(path))))
                 record = stack.enter_context(patch.object(review_script, 'record_failure'))
                 with redirect_stdout(io.StringIO()) as output_stream:
                     self._save(output)
             text = output_stream.getvalue()
             self.assertIn('Failed to save checkpoint', text)
-            self.assertIn('fixture denied', text)
+            # The task log names the error, not the file it hit (#2744).
+            self.assertIn('PermissionError (fixture denied)', text)
+            self.assertNotIn(tmp, text)
             record.assert_not_called()
             self.assertEqual(prior, path.read_bytes())
 
