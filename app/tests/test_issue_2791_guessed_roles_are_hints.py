@@ -218,6 +218,8 @@ class HintShapeTests(unittest.TestCase):
         "a Latin name in a Chinese sentence": ("他们走向“Iron Wastes”然后停下。", "Iron Wastes", False),
         "a Cyrillic word": ("He heard “Привет” from the door.", "Привет", False),
         "an accented Latin word": ("He heard “Olá” from the door.", "Olá", True),
+        "a Latin word with a Vietnamese letter": ("He heard “Ngọc” from the door.", "Ngọc", True),
+        "a Greek word": ("He heard “Γεια” from the door.", "Γεια", False),
     }
 
     def test_hint_shapes_and_their_near_misses(self):
