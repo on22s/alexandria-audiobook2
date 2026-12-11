@@ -556,6 +556,12 @@ class DisputedQuoteFindingTests(unittest.TestCase):
                 self.assertEqual(("auto_quote_roles", number, offset),
                                  (evidence["rule"], evidence["entry_number"], evidence["offset"]))
 
+    def test_rows_that_run_out_are_named_by_the_last_row(self):
+        # #2792: when no row is left to match the source, the walk names the
+        # last row, not the first.
+        rows = [{"type": "NARRATOR", "text": "Mara waited."}, {"type": "NARRATOR", "text": "Then she left."}]
+        self.assertEqual((None, (1, 0)), pq._walk_auto_quote_rows("Mara waited. Then she left.", rows, [], 2))
+
     def test_the_log_reuses_the_finding_evidence(self):
         # The evidence walk runs once for a rejected Auto chunk.
         entries = [{"type": "NARRATOR", "text": REPRO.split("\n\n")[0]},

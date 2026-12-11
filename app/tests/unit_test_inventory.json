@@ -9377,6 +9377,7 @@
     , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_continued_speech_does_not_stop_the_count"
     , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_narrated_quote_names_its_row"
     , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_other_findings_keep_their_own_evidence"
+    , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_rows_that_run_out_are_named_by_the_last_row"
     , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_rows_that_run_out_name_the_last_row"
     , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_spoken_narration_names_its_row"
     , "tests.test_issue_2759_auto_quote_default_roles.DisputedQuoteFindingTests.test_the_log_reuses_the_finding_evidence"

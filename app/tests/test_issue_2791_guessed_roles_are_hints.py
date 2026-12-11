@@ -318,6 +318,9 @@ class HintShapeTests(unittest.TestCase):
             "She expected him to “live like a pig” all winter.": True,
             "He called it “a fine mess” and left.": True,
             "She expected him to “live like 2 pigs” all winter.": True,
+            # Two words is enough, and a hard line wrap inside the quote is a space.
+            "He called it “a mess” and left.": True,
+            "She expected him to “live like\na pig” all winter.": True,
             # Punctuation inside the quote.
             "She expected him to “live like a pig,” all winter.": False,
             "She expected him to “live like a pig;” all winter.": False,
@@ -336,6 +339,9 @@ class HintShapeTests(unittest.TestCase):
             "She expected him— “live like a pig” all winter.": False,
             "She expected him – “live like a pig” all winter.": False,
             "She expected him -- “live like a pig” all winter.": False,
+            "She expected him，“live like a pig” all winter.": False,
+            "She expected him；“live like a pig” all winter.": False,
+            "She expected him：“live like a pig” all winter.": False,
             "She expected him (“live like a pig”) all winter.": False,
             "She expected him [“live like a pig”] all winter.": False,
             "She expected him (twice) “live like a pig” all winter.": False,
