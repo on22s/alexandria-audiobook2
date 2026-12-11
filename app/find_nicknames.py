@@ -11,7 +11,7 @@ can "re-run review with the nicknames in mind". The file is plain JSON and meant
 be human-editable before you re-run the review.
 """
 import os
-from core import llm_timeout_seconds
+from core import llm_timeout_seconds, NICKNAME_EVIDENCE_MARKER
 import sys
 import json
 import re
@@ -20,7 +20,7 @@ import unicodedata
 import argparse
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
-from config_settings import load_app_config
+from config_settings import load_app_config, get_llm_retry_delay_settings
 from llm_provider import get_effective_authorization, make_run_client
 from generate_script import LLMGenParams, call_llm_for_object, ensure_run_request_params
 from utils import safe_load_json, file_lock, atomic_json_write, extract_json_object, warn_unparseable_llm_json, get_runtime_data_dir, get_app_config_path
@@ -554,10 +554,7 @@ def main():
         provider_extra_body=llm.get("provider_extra_body"),
         structured_output=llm.get("structured_output", "auto"),
         api_retry_limit=llm.get("api_retry_limit"),
-        retry_initial_delay_seconds=llm.get("retry_initial_delay_seconds", 1),
-        retry_multiplier=llm.get("retry_multiplier", 2),
-        retry_max_delay_seconds=llm.get("retry_max_delay_seconds", 30),
-        retry_jitter=llm.get("retry_jitter", 0.2),
+        **get_llm_retry_delay_settings(llm),
         on_api_exhaustion=llm.get("on_api_exhaustion", "fail"))
     existing = get_existing_aliases(aliases_path)
 
@@ -569,8 +566,13 @@ def main():
     if aliases:
         print(f"\nFound {len(aliases)} nickname/alias mapping(s):")
         for variant, canonical in aliases.items():
-            why = evidence.get(variant, "")
-            print(f"  '{variant}' -> '{canonical}'" + (f"   ({why})" if why else ""))
+            print(f"  '{variant}' -> '{canonical}'")
+        # The evidence often quotes the book. This marker line stays out of
+        # the task log; batch review's report shows it (#2868). ASCII JSON,
+        # so it prints on any stdout encoding (#2062).
+        reasons = {variant: str(evidence[variant]) for variant in aliases if evidence.get(variant)}
+        if reasons:
+            print(f"{NICKNAME_EVIDENCE_MARKER}: {json.dumps(reasons)}")
     else:
         print("\nNo new nicknames found.")
 

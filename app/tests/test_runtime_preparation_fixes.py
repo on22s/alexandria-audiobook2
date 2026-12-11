@@ -53,6 +53,19 @@ class PreflightProviderTests(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertIn('malformed', detail)
 
+    def test_completion_count_uses_the_shared_usage_reader(self):
+        # #2697: the preflight read completion_tokens from objects only.
+        for usage, expected in (({'completion_tokens': 12}, '12 completion tokens'),
+                                (NS(completion_tokens=12.0), '12 completion tokens'),
+                                (NS(completion_tokens='12'), 'unknown completion tokens')):
+            reply = NS(choices=[NS(message=NS(content='["Aiko"]'), finish_reason='stop')],
+                       usage=usage)
+            with self.subTest(usage=usage), patch.object(
+                    llm_provider, 'make_llm_client', return_value=self.client(reply)):
+                ok, detail = preflight.check('http://example.invalid/v1', 'm')
+                self.assertTrue(ok, detail)
+                self.assertIn(expected, detail)
+
     def test_config_selects_complete_profile_and_rejects_wrong_shapes(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / 'config.json'

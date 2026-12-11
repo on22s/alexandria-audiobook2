@@ -485,6 +485,28 @@ def get_safe_error(error):
     return f'{type(error).__name__} ({reason})' if reason else type(error).__name__
 
 
+# A traceback frame's first line: `  File "<path>", line N, in <function>`.
+_TRACEBACK_FILE = re.compile(r'(\s*File ")([^"\n]*)(")')
+
+
+def get_path_free_traceback(error):
+    """A traceback for the task log: file names without their directories.
+
+    Each frame keeps its file name, line number, function and source line.
+    The exception lines go through `get_path_free_text`, so an OSError's
+    path keeps only its file name (#2869).
+    """
+    chunks = []
+    for chunk in traceback.TracebackException.from_exception(error).format():
+        frame = _TRACEBACK_FILE.match(chunk)
+        if frame:
+            chunks.append(frame.group(1) + get_safe_file_name(frame.group(2)) + frame.group(3)
+                          + chunk[frame.end():])
+        else:
+            chunks.extend(get_path_free_text(line) for line in chunk.splitlines(keepends=True))
+    return ''.join(chunks)
+
+
 def get_safe_load_error(error):
     """Why a file failed to load, for the task log and a parser error.
 

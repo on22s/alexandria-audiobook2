@@ -76,12 +76,12 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           analyze_outer_quote_regions, split_outer_quote_regions,
                           QUOTE_MARKS)
 from review_script import normalize_text
-from config_settings import load_app_config, get_generation_config
+from config_settings import load_app_config, get_generation_config, get_llm_retry_delay_settings
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_effective_max_tokens, get_failover_llm_config, TokenBudgetError)
 from utils import (backup_file_with_timestamp, get_runtime_data_dir, get_app_config_path,
                    atomic_json_write, safe_load_json, is_nonverbal_text, file_lock)
-from review_startup import get_safe_file_name, get_safe_load_error, record_run_refusal
+from review_startup import get_safe_file_name, get_safe_load_error, get_path_free_text, record_run_refusal
 
 BATCH_SIZE = 25
 NARRATOR_DEFAULT_INSTRUCT = "Neutral, even narration."
@@ -353,10 +353,7 @@ def get_three_pass_run_params(config, lm_status, reasoning_effort=None, generati
         provider_extra_body=(get_provider_extra_body(llm) or llm.get("provider_extra_body")),
         structured_output=llm.get("structured_output", "auto"),
         api_retry_limit=llm.get("api_retry_limit"),
-        retry_initial_delay_seconds=llm.get("retry_initial_delay_seconds", 1),
-        retry_multiplier=llm.get("retry_multiplier", 2),
-        retry_max_delay_seconds=llm.get("retry_max_delay_seconds", 30),
-        retry_jitter=llm.get("retry_jitter", 0.2),
+        **get_llm_retry_delay_settings(llm),
         on_api_exhaustion=llm.get("on_api_exhaustion", "fail"),
         delivery_direction=generation_settings.get("delivery_direction", "off"))
     params.segment_system_prompt, params.segment_user_prompt_template = resolve_three_pass_prompt(
@@ -5416,7 +5413,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
             **({'expected_source_sha256': expected_source_sha256}
                if expected_source_sha256 is not None else {}))
     except ValueError as exc:
-        print(f"Error: {exc}")
+        print(f"Error: {get_path_free_text(exc)}")
         sys.exit(1)
     try:
         narrator = get_valid_narrator_name(args.first_person_narrator)
@@ -5433,7 +5430,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
             raise ValueError("Batch generation settings changed after sizing. Run preflight again.")
         config = get_generation_config(config, args.model)
     except (OSError, ValueError) as exc:
-        parser.error(str(exc))
+        parser.error(get_path_free_text(exc))
     llm = get_active_llm_config(config)
     bind_run_context(config=config, llm=llm)
     gen = config.get("generation") or {}
@@ -5481,7 +5478,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                                    pass1_format_override=args.pass1_format,
                                    delivery_direction_override=args.delivery_direction))
     except ValueError as exc:
-        print(f"Error: {exc}")
+        print(f"Error: {get_path_free_text(exc)}")
         sys.exit(1)
     model_profile = generation_settings["model_profile"]
     chunk_size = generation_settings["chunk_size"]
@@ -5610,7 +5607,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         try:
             relocate, _, _ = get_output_source_cut_plan(output_path, book, relocate)
         except (OSError, ValueError) as error:
-            raise SystemExit(f"Cannot read saved generation layout: {error}") from error
+            raise SystemExit(f"Cannot read saved generation layout: {get_path_free_text(error)}") from error
     params.auto_quote_roles = get_auto_quote_policy(relocate)
     # Resolve execution controls once; samples and full runs share this policy.
     run_options = MappingProxyType({
@@ -5747,7 +5744,8 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                                  on_run_start=record_generation_run_info,
                                  **run_options)
     except (RuntimeError, PassExhausted) as exc:
-        print(f"Error: {exc}")
+        # A checkpoint or profile path keeps only its file name (#2870).
+        print(f"Error: {get_path_free_text(exc)}")
         sys.exit(1)
 
     def refuse(blocker):
