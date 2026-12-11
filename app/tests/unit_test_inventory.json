@@ -7179,7 +7179,8 @@
     , "tests.test_everything_reclamation.EverythingReclamationTests.test_failed_reclamation_is_counted_without_skipping_the_later_attempt"
   ]
   , "test_exact_attribution_shift": [
-    "tests.test_exact_attribution_shift.ExactShiftTests.test_alias_and_ambiguous_identity"
+    "tests.test_exact_attribution_shift.ExactShiftTests.test_a_tag_name_is_scanned_once_per_source"
+    , "tests.test_exact_attribution_shift.ExactShiftTests.test_alias_and_ambiguous_identity"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_all_eleven_builtin_provider_paths"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_ambiguous_accent_fold_keeps_source_attested_spelling"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_api_retry_keeps_transform_and_only_accepts_final_attempt"
@@ -16858,7 +16859,9 @@
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_run_may_cross_an_entry_boundary"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_run_must_end_on_a_word_boundary"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_scattered_remainder_does_not_excuse_a_duplicate"
-    , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_single_quoted_interrupted_copy_is_not_counted_yet"
+    , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_single_quoted_body_keeps_the_double_quotes_it_holds"
+    , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_single_quoted_body_must_read_as_speech"
+    , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_single_quoted_interrupted_copy_is_counted"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_soft_wrap_before_a_combining_mark_is_a_known_limit"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_soft_wrap_gain_beside_a_heading_is_a_known_limit"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_soft_wrapped_copy_shares_capacity_with_a_fused_copy"
@@ -16882,6 +16885,7 @@
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_zwnj_source_and_a_plain_output_share_one_capacity"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_adjacent_full_quotations_count_as_a_source_copy_without_crediting_fragments"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_adjacent_repeated_splits_are_both_credited"
+    , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_an_apostrophe_never_bounds_a_single_quoted_body"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_an_emitted_digit_does_not_downgrade_a_separate_duplicate"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_an_interrupted_copy_beside_a_whole_copy_is_a_second_copy"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_an_interrupted_copy_is_one_source_copy_in_every_spelling"
