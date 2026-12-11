@@ -218,6 +218,8 @@ class HintShapeTests(unittest.TestCase):
         "a Japanese line with no mark": ("彼は「行こう」と言った。", "行こう", False),
         "a Latin word in a Chinese sentence": ("他说“OK”然后走了。", "OK", False),
         "a Latin word before Chinese text": ("Then he heard “OK” 然后走了。", "OK", False),
+        "a Latin word closing a Chinese paragraph": ("他说：“OK”", "OK", False),
+        "a capital letter in a Chinese sentence": ("他在纸上写了“A”两次。", "A", False),
         "a Latin name in a Chinese sentence": ("他们走向“Iron Wastes”然后停下。", "Iron Wastes", False),
         "a Cyrillic word": ("He heard “Привет” from the door.", "Привет", False),
         "an accented Latin word": ("He heard “Olá” from the door.", "Olá", True),
