@@ -97,6 +97,13 @@ class AnalysisTests(unittest.TestCase):
                         report = validate_segment_quality(source, rows, quote_analysis=quote_analysis)
                         self.assertEqual([UNRESOLVED], _findings(report))
 
+    def test_nested_single_marks_alone_do_not_make_the_closer_uncertain(self):
+        text = "‘She says ‘yes’ to the boys’ he said."
+        analysis = analyze_outer_quote_regions(text)
+        self.assertFalse(analysis["adopted_single_quote_spans"])
+        self.assertNotIn("unresolved_single_boundary", analysis)
+        self.assertEqual([(0, text.rindex("’"), "SPOKEN")], analysis["auto_quote_spans"])
+
     def test_the_controls_stay_settled(self):
         for label, source in CONTROLS.items():
             with self.subTest(source=label):
@@ -151,6 +158,26 @@ NO_LEAD_IN_READINGS = {
     "exhibit": _rows(("NARRATOR", "‘Yes’ she said, holding up"), ("SPOKEN", "Exhibit Q"),
                      ("NARRATOR", "to the wall. ‘Run!’ Mara shouted.")),
 }
+# The negative #2331 rows, plus independent controls for the target and
+# subject. The later tag is evidence for "Run!", not for the display.
+REJECTED_REPORTS = (
+    "the guide said, holding up 'Pass «B»' to the viewer’s attention.",
+    "the guide said, holding up 'Pass «B»' to the seated sculpture’s attention.",
+    "the guide said, holding up 'Pass «B»' to the reader’s attention. The reader stood to gain from every diagram.",
+    "the guide said, holding up 'Pass «B»' to the seated reader’s attention. "
+    "The reader sat in another room studying the chart.",
+    "the brochure said, holding up 'Pass «B»' to the seated reader’s attention.",
+    "the handbook said, holding up 'Pass «B»' to the seated reader’s face.",
+    "the 2 brochures said, holding up 'Pass «B»' to the apprentice’s face.",
+    "the guide said, holding up 'Pass «B»' to the reader’s attention. "
+    "The guide was only a booklet. The reader stood at home to study its diagram.",
+    "the guide said, holding 'Pass «B»' to the reader’s attention.",
+    "Vogue said, holding up 'Look «B»' to ridicule.",
+    "she said, holding up 'Pass «B»' to the viewer’s attention.",
+    "she said, holding up 'Pass «B»' to the sculpture’s face.",
+    "the guide said, holding up 'Pass «B»' to the wall.",
+    "Vogue said, holding up 'Look «B»' to the wall.",
+)
 # The same head with no settling speech after it: every one stays refused.
 NOT_SETTLED = {
     "no later speech": NO_LEAD_IN_HEAD,
@@ -179,6 +206,17 @@ class NoLeadInTests(unittest.TestCase):
                                                    quote_analysis=quote_analysis)
                 self.assertEqual([("quote_region_misclassified", "displayed_object")], _findings(exhibit))
 
+    def test_a_later_tag_cannot_rescue_a_rejected_target_or_weak_subject(self):
+        for report in REJECTED_REPORTS:
+            with self.subTest(report=report):
+                source = f"‘Yes’ {report} ‘Run!’ Mara shouted."
+                analysis = analyze_outer_quote_regions(source)
+                self.assertFalse(analysis.get("exact_displayed_object"))
+                rows = _rows(("SPOKEN", "Yes"), ("NARRATOR", report),
+                             ("SPOKEN", "Run!"), ("NARRATOR", "Mara shouted."))
+                for supplied in (None, analysis):
+                    self.assertEqual([UNRESOLVED], _findings(validate_segment_quality(source, rows, supplied)))
+
     def test_the_exhibit_stays_unsettled_without_a_later_tagged_speech(self):
         for label, source in NOT_SETTLED.items():
             analysis = analyze_outer_quote_regions(source)
@@ -193,7 +231,7 @@ class NoLeadInTests(unittest.TestCase):
 
 
 class RecoveryRouteTests(unittest.TestCase):
-    """The production paste and Skip refuse every reading and keep the checkpoint."""
+    """Check the saved rows and the failed checkpoint through the recovery routes."""
 
     def _failed(self, source):
         case = {"case": "issue-2901", "inputs": {}, "order": [], "expected": {},
@@ -247,6 +285,40 @@ class RecoveryRouteTests(unittest.TestCase):
                                {"chunk": checkpoint["failed"]["chunk"], "entries": NO_LEAD_IN_READINGS["exhibit"]})
         self._assert_kept(harness, path, checkpoint, response,
                           expected=[("quote_region_misclassified", "displayed_object")])
+
+    def test_skip_keeps_the_checkpoint_for_rejected_displays_with_a_later_tag(self):
+        for report in REJECTED_REPORTS:
+            with self.subTest(report=report):
+                harness, path, checkpoint = self._failed(f"‘Yes’ {report} ‘Run!’ Mara shouted.")
+                before = harness.snapshot()
+                response = harness.api("post", "/api/generate_script/skip", {"chunk": 1})
+                self._assert_kept(harness, path, checkpoint, response)
+                self.assertEqual(before, harness.snapshot())
+
+    def test_paste_checks_only_the_rows_outside_an_unpairable_stretch(self):
+        from tests.test_issue_2768_auto_quote_reopen_edges import LOST_TRUTH, _lost_closer
+        from tests.test_issue_2815_unpaired_quote_stretch import STRETCH, _stretch_source, _stretch_truth
+
+        cases = [(_stretch_source(label), _stretch_truth(label)) for label in STRETCH]
+        cases.append((_lost_closer("“", "”"), LOST_TRUTH))
+        for source, truth in cases:
+            with self.subTest(source=source):
+                harness, path, checkpoint = self._failed(source)
+                rows = _rows(*truth)
+                # Narrating the last closed speech must still fail.
+                wrong = [*rows[:3], dict(rows[3], type="NARRATOR"), *rows[4:]]
+                before = harness.snapshot()
+                refused = harness.api("post", "/api/generate_script/inject", {"chunk": 1, "entries": wrong})
+                self._assert_kept(harness, path, checkpoint, refused,
+                                  expected=[("quote_region_misclassified", None)])
+                self.assertEqual(4, refused.json()["detail"]["findings"][0]["entry_number"])
+                self.assertEqual(before, harness.snapshot())
+                response = harness.api("post", "/api/generate_script/inject", {"chunk": 1, "entries": rows})
+                self.assertEqual(200, response.status_code, response.text)
+                after = json.loads(path.read_text())
+                self.assertEqual(rows, after["segmented"])
+                self.assertEqual(checkpoint["failed"]["chunk"], after["chunks_done"])
+                self.assertIsNone(after["failed"])
 
     def test_skip_is_refused_and_the_checkpoint_kept(self):
         for label, (source, _readings) in SOURCES.items():

@@ -3426,9 +3426,8 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         # unverified tail is unchecked, and every confident line in the same
         # chunk keeps full region validation (#2390 review 3 finding 3).
         unverified_ranges = _dash_ranges(source_text)
-    if quote_analysis and quote_analysis.get("auto_quote_unpaired_ranges"):
-        # A row inside text Auto could not pair is the model's call (#2815).
-        unverified_ranges = [*unverified_ranges, *quote_analysis["auto_quote_unpaired_ranges"]]
+    # Keep the supplied depth and pairing evidence even when it has no regions.
+    range_analysis = quote_analysis
     if quote_analysis and not quote_analysis.get("regions"):
         quote_analysis = None
     if not quote_analysis and unverified_prefixes is None and \
@@ -3519,6 +3518,12 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
     # span's own words in NARRATOR is inside out (#2331 review 4 finding 3).
     nested_pair_only = (_nested_pair_only_entries(
         entries, adopted_spans, source_text) if adopted_spans else set())
+    # Recovery can enter without an analysis. Use the same unpairable
+    # stretches from the fallback walk as from the Step 1 walk (#2815).
+    if range_analysis is None:
+        range_analysis = source_analysis
+    if range_analysis.get("auto_quote_unpaired_ranges"):
+        unverified_ranges = [*unverified_ranges, *range_analysis["auto_quote_unpaired_ranges"]]
     unverified_numbers = (_get_unverified_entry_numbers(source_text, entries, unverified_ranges)
                           if unverified_ranges else set())
     for number, entry in enumerate(entries, 1):
@@ -13660,17 +13665,15 @@ def _classify_displayed_target(target_text, trailing=""):
     if not _is_evidence_lower_word(head):
         return None
     prefix = words[:-1]
-    if (head in _PHYSICAL_FIXTURE_TARGETS
-            and len(prefix) == 1
-            and prefix[0].casefold() in {"a", "an", "that", "the", "this"}):
-        return "physical"
-    if head in _PHYSICAL_BODY_TARGETS and _is_live_possessor(
-            prefix, trailing, allow_mediated_human=True):
-        return "physical"
-    if head == "attention" and _is_live_possessor(
-            prefix, trailing, allow_mediated_human=False):
-        return "attentive"
-    return None
+    if head in _PHYSICAL_FIXTURE_TARGETS:
+        if len(prefix) == 1 and prefix[0].casefold() in {"a", "an", "that", "the", "this"}:
+            return "physical"
+        return None
+    if head in _PHYSICAL_BODY_TARGETS:
+        return "physical" if _is_live_possessor(prefix, trailing, allow_mediated_human=True) else None
+    if head == "attention":
+        return "attentive" if _is_live_possessor(prefix, trailing, allow_mediated_human=False) else None
+    return "unknown"
 
 
 def _is_quote_free_trailing_narration(trailing):
@@ -13806,13 +13809,11 @@ def _match_displayed_object(text):
         return None
     target_kind = _classify_displayed_target(match["target"], trailing)
     has_holding_up = match["action"].lower() == "holding up"
-    # The grammar does not know the target (`to the wall`), but a later speech
-    # opens its sentence and closes on its own tag (`‘Run!’ Mara shouted.`).
-    # That speech, not the exhibit, is the quoted reply after the report, so
-    # the display stands (owner decision, 2026-12-11, #2902). After a lead-in
-    # the continuation gives no dialogue, so nothing is settled (#2852).
+    # A later tagged speech can settle an unknown target (`to the wall`)
+    # only for a strict subject (#2902). It cannot rescue a rejected
+    # target. After a lead-in the continuation gives no dialogue (#2852).
     if (target_kind == "physical"
-            or (target_kind is None and dialogue)
+            or (target_kind == "unknown" and subject_kind == "strict" and dialogue)
             or (target_kind == "attentive"
                 and (subject_kind == "strict"
                      or (subject_kind == "polysemous_role" and has_holding_up)))):

@@ -103,6 +103,13 @@ class LostCloserBeforeTagTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(rows, certified(text))
 
+    def test_a_long_tag_is_left_out_of_the_continued_speech(self):
+        text = "“Go on, the old man asked quietly.\n\n“Then.”"
+        self.assertEqual([], certified(text))
+        self.assertEqual([(0, text.rindex("“"))], analyze(text)["auto_quote_unpaired_ranges"])
+        self.assertEqual([], codes(text, [("SPOKEN", "Go on,"), ("NARRATOR", "the old man asked quietly."),
+                                          ("SPOKEN", "Then.")]))
+
     def test_the_tag_must_be_the_last_clause_of_the_paragraph(self):
         for text, expected in (
                 ("“Go on, Tom asked.\n\n“Then.”", True),
@@ -185,6 +192,11 @@ class NestedStraightTermTests(unittest.TestCase):
         text = '“Hello," she said, "bye.”'
         self.assertEqual(_rows(("SPOKEN", "Hello,"), ("NARRATOR", "she said,"), ("SPOKEN", "bye.")),
                          analyze(text)["regions"])
+
+    def test_an_inch_mark_cannot_close_a_nested_term(self):
+        text = '“The "board is 6" wide,” Tom said.'
+        self.assertFalse(pq._is_nested_straight_term(text, text.index('"'), "“"))
+        self.assertIn('6" wide', analyze(text)["regions"][1]["text"])
 
     def test_the_predicate(self):
         text = '“He called it "home" then,” Tom said.'
