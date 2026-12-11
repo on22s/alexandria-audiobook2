@@ -1422,7 +1422,7 @@ def _init_batch_state(state: dict, logs: list, tasks: list) -> None:
 SPEAKER_MERGE_MARKER = "Merging duplicate names:"
 # find_nicknames.py prints each alias's evidence on one line with this marker.
 # The evidence often quotes the book, so the line stays out of the task log
-# and only batch review's report shows it (#2868).
+# and goes to the alias editor or batch review report (#2868, #2897).
 NICKNAME_EVIDENCE_MARKER = "NICKNAME_EVIDENCE_JSON"
 
 _PROGRESS_RE = re.compile(r'(\d+)\s*/\s*(\d+)')
@@ -1560,6 +1560,8 @@ def _compute_eta(state: dict) -> dict:
 def run_process(command: List[str], task_name: str, cwd: str = None):
     """Run a subprocess and stream its output into process_state logs."""
     state = process_state[task_name]
+    if task_name == 'nicknames':
+        state.pop('discovered_aliases', None)
     if task_name == 'script':
         state.pop('_script_published_cleanup_stop', None)
 
@@ -1626,6 +1628,8 @@ def run_process(command: List[str], task_name: str, cwd: str = None):
             run_end = 'finished'
             completion_note = f"Task {task_name} completed successfully."
             report_path = None
+            if task_name == "nicknames":
+                state["discovered_aliases"] = _extract_new_aliases(own_lines)
             if task_name == "review":
                 stats = _extract_review_stats(state["logs"])
                 failures = _extract_failed_sections(state["logs"])

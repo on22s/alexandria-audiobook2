@@ -12,6 +12,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -23,7 +24,7 @@ from unittest.mock import patch
 import generate_script
 import review_script as review
 import three_pass_generate as tp
-from review_startup import get_safe_error, get_safe_file_name, get_safe_load_error
+from review_startup import get_path_free_traceback, get_safe_error, get_safe_file_name, get_safe_load_error
 from validation_reporting import format_validation_findings, get_text_fingerprint
 
 DIR_MARK = 'PrivDirMarkerQ7'
@@ -456,6 +457,28 @@ class NicknameLineTests(unittest.TestCase):
         self.assertNotIn('NICKNAME_EVIDENCE_JSON', text)
         assert_private_free(self, text, root)
 
+    def test_nickname_status_delivers_reasons_only_for_the_successful_run(self):
+        import asyncio
+        import core
+        from routers import script
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            book = root / 'book.json'
+            book.write_text(json.dumps([{'speaker': 'QUILL', 'text': 'Hello.'}]), encoding='utf-8')
+            output = self.run_main(root, book, root / 'aliases.json',
+                                   found=({'QV': 'QUILL'}, {'QV': self.EVIDENCE}))
+            replay = root / 'stdout.txt'
+            replay.write_text(output, encoding='utf-8')
+            state = dict(core.process_state['nicknames'], running=False, cancel=False)
+            with patch.dict(core.process_state, nicknames=state), patch.object(core, 'API_LOG_DIR', str(root)):
+                for code in (0, 1):
+                    core.run_process([sys.executable, '-c', REPLAY, str(replay), str(code)], 'nicknames')
+                    status = asyncio.run(script.get_status('nicknames'))
+                    expected = [{'variant': 'QV', 'canonical': 'QUILL', 'evidence': self.EVIDENCE}]
+                    self.assertEqual(expected if not code else [], status.get('discovered_aliases', []))
+                    self.assertNotIn(SENTENCE, str(status['logs']))
+                    self.assertNotIn(SENTENCE, (root / 'nicknames-latest.log').read_text(encoding='utf-8'))
+
     def test_batch_review_report_keeps_the_evidence_its_log_drops(self):
         import core
         with tempfile.TemporaryDirectory() as tmp:
@@ -500,6 +523,70 @@ runpy.run_path('review_script.py', run_name='__main__')
 class FatalErrorTests(unittest.TestCase):
     """A fatal error names the file it hit, never the folders above it."""
 
+    def test_worker_import_crashes_report_only_file_names(self):
+        # Fail on the first worker import after the hook, before any model code.
+        crash = """
+import builtins, os, runpy, sys
+worker, target = sys.argv[1:]
+original = builtins.__import__
+def fail(name, globals=None, *args, **kwargs):
+    if (globals and os.path.basename(globals.get('__file__', '')) == worker
+            and name != 'review_startup'):
+        raise PermissionError(13, 'denied', target)
+    return original(name, globals, *args, **kwargs)
+builtins.__import__ = fail
+runpy.run_path(os.path.abspath(worker), run_name='__main__')
+"""
+        for worker in ('three_pass_generate.py', 'generate_script.py', 'generate_personas.py',
+                       'find_nicknames.py', 'train_lora.py', 'cast_list.py'):
+            with self.subTest(worker=worker):
+                target = os.path.join(os.sep, 'home', DIR_MARK, 'book.json')
+                result = subprocess.run([sys.executable, '-c', crash, worker, target],
+                                        cwd=Path(review.__file__).parent, text=True, capture_output=True, timeout=30)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(f'File "{worker}", line ', result.stderr)
+                self.assertIn("PermissionError: [Errno 13] denied: 'book.json'", result.stderr)
+                self.assertNotIn(DIR_MARK, result.stderr)
+                self.assertNotRegex(result.stderr, r'File "[^"]*[\\/]')
+
+    def test_caught_training_failure_uses_the_same_filter(self):
+        crash = """
+import runpy, sys, voice_manifest
+def deny(path):
+    raise PermissionError(13, 'denied', path)
+voice_manifest.validate_adapter_training_output = deny
+sys.argv = ['train_lora.py', '--data_dir', '.', '--output_dir', sys.argv[1]]
+runpy.run_path('train_lora.py', run_name='__main__')
+"""
+        result = subprocess.run([sys.executable, '-c', crash, f'/srv/{DIR_MARK}/adapter'],
+                                cwd=Path(review.__file__).parent, text=True, capture_output=True, timeout=30)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("[ERROR] [Errno 13] denied: 'adapter'", result.stdout)
+        self.assertIn('File "train_lora.py", line ', result.stderr)
+        self.assertIn("PermissionError: [Errno 13] denied: 'adapter'", result.stderr)
+        self.assertNotIn(DIR_MARK, result.stdout + result.stderr)
+
+    def test_traceback_keeps_only_the_leaf_even_with_quotes_or_windows_separators(self):
+        for path in ('/srv/tester/The "Gull"/app/x.py', r'C:\Users\tester\app\x.py'):
+            with self.subTest(path=path):
+                try:
+                    exec(compile('raise ValueError("bad")', path, 'exec'))
+                except ValueError as error:
+                    trace = get_path_free_traceback(error)
+                self.assertIn('File "x.py", line 1, in <module>', trace)
+                self.assertNotIn('Gull', trace)
+                self.assertNotIn('tester', trace)
+
+    def test_syntax_error_keeps_division_and_caret(self):
+        path = '/srv/tester/x.py'
+        try:
+            compile('x = a / b +\n', path, 'exec')
+        except SyntaxError as error:
+            trace = get_path_free_traceback(error)
+        self.assertIn('File "x.py", line 1', trace)
+        self.assertRegex(trace, r'x = a / b \+\n +\^')
+        self.assertNotIn('tester', trace)
+
     def test_a_fatal_review_error_names_the_file_in_its_marker_and_traceback(self):
         import core
         with tempfile.TemporaryDirectory() as tmp:
@@ -531,6 +618,8 @@ class FatalErrorTests(unittest.TestCase):
         cases = {
             PermissionError(errno.EACCES, 'Permission denied', '/srv/tester/Books/book.json'):
                 'PermissionError (Permission denied): book.json',
+            PermissionError(errno.EACCES, 'denied', b'/srv/tester/book.json'):
+                'PermissionError (denied): book.json',
             OSError(errno.EXDEV, 'Invalid cross-device link', 'C:\\Users\\tester\\a.tmp',
                     None, '/srv/tester/b.json'): 'OSError (Invalid cross-device link): a.tmp -> b.json',
             TimeoutError('Could not acquire file lock on /srv/tester/book.json.lock within 10 seconds.'):
@@ -767,6 +856,8 @@ class HelperTests(unittest.TestCase):
                 "RuntimeError ([Errno 2] No such file: 'cast.json' (3 tries))",
             # A quoted relative path whose folder name holds a space.
             OSError("cannot replace 'My Books/cast.json'"): "OSError (cannot replace 'cast.json')",
+            ValueError('invalid books/jane/x.json'): 'ValueError (invalid x.json)',
+            ValueError('invalid ~jane/books/y.json'): 'ValueError (invalid y.json)',
             ValueError(''): 'ValueError',
         }
         for error, expected in cases.items():

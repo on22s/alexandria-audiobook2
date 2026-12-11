@@ -10,6 +10,10 @@ review pass then loads that file and applies the mappings deterministically, so 
 can "re-run review with the nicknames in mind". The file is plain JSON and meant to
 be human-editable before you re-run the review.
 """
+if __name__ == '__main__':
+    from review_startup import install_path_free_excepthook
+    install_path_free_excepthook()
+
 import os
 from core import llm_timeout_seconds, NICKNAME_EVIDENCE_MARKER
 import sys

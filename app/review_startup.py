@@ -384,6 +384,20 @@ def format_run_info(info, title='Run info', setup_fields=None):
     return '\n'.join(lines)
 
 
+# Short names for Setup labels with units, also harvested into the UI catalogs.
+_SETUP_SHORT_LABELS = {
+    'setup.limits.llm-context-length.short': 'Total context budget',
+    'setup.limits.llm-max-input-tokens.short': 'Input ceiling',
+    'setup.limits.llm-max-output-tokens.short': 'Output ceiling',
+    'setup.prompts.review-target-chars.short': 'Review: text per request',
+    'setup.strategy.tp-attribute-context-chars.short': 'Step 2: extra text around each request',
+    'setup.strategy.tp-attribute-target-chars.short': 'Step 2: text per request',
+    'setup.strategy.tp-chunk-size.short': 'Step 1: text per request',
+    'setup.strategy.tp-instruct-context-chars.short': 'Step 3: extra text around each request',
+    'setup.strategy.tp-instruct-target-chars.short': 'Step 3: text per request',
+}
+
+
 @functools.lru_cache(maxsize=1)
 def _get_setup_labels():
     """-> {element id: (catalog key, English label without its unit)}."""
@@ -393,8 +407,10 @@ def _get_setup_labels():
     for key, value in catalog.items():
         parts = key.split('.')
         if len(parts) == 4 and parts[0] == 'setup' and parts[3] == 'label' and isinstance(value, str):
-            # 'Step 1: text per request (characters)' -> 'Step 1: text per request'
-            labels[parts[2]] = (key, re.sub(r'\s*\([^()]*\)$', '', value))
+            short = key.removesuffix('.label') + '.short'
+            if short in _SETUP_SHORT_LABELS:
+                key, value = short, _SETUP_SHORT_LABELS[short]
+            labels[parts[2]] = (key, value)
     return labels
 
 
@@ -457,6 +473,8 @@ def get_safe_file_name(path):
     a control character (which could forge a log line) or looks like a
     credential becomes '<redacted>'.
     """
+    if isinstance(path, bytes):
+        path = os.fsdecode(path)
     name = re.split(r'[\\/]', str(path))[-1]
     return name if name and name.isprintable() and _is_credential_free(name) else '<redacted>'
 
@@ -493,7 +511,7 @@ def get_safe_error(error):
 
 
 # A traceback frame's first line: `  File "<path>", line N, in <function>`.
-_TRACEBACK_FILE = re.compile(r'(\s*File ")([^"\n]*)(")')
+_TRACEBACK_FILE = re.compile(r'(\s*File ")([^\n]*)(", line \d+)')
 
 
 def get_path_free_traceback(error):
@@ -504,14 +522,30 @@ def get_path_free_traceback(error):
     path keeps only its file name (#2869).
     """
     chunks = []
+    syntax_source = False
     for chunk in traceback.TracebackException.from_exception(error).format():
+        # SyntaxError emits its source separately, after a frame with no
+        # function name. A division operator is not a path separator.
+        if syntax_source and chunk.startswith('    '):
+            chunks.append(chunk)
+            syntax_source = False
+            continue
         frame = _TRACEBACK_FILE.match(chunk)
+        syntax_source = bool(frame and not chunk[frame.end():].strip())
         if frame:
             chunks.append(frame.group(1) + get_safe_file_name(frame.group(2)) + frame.group(3)
                           + chunk[frame.end():])
         else:
             chunks.extend(get_path_free_text(line) for line in chunk.splitlines(keepends=True))
     return ''.join(chunks)
+
+
+def install_path_free_excepthook():
+    """Keep uncaught worker failures safe for the task log, including import failures."""
+    def report_failure(kind, error, tb):
+        sys.stderr.write(get_path_free_traceback(error))
+
+    sys.excepthook = report_failure
 
 
 def get_safe_load_error(error):

@@ -103,6 +103,39 @@ assert.deepStrictEqual(unhandled,[]);
                 RESULTS.append(json.loads(line[len('RESULT '):]))
         self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_nickname_completion_shows_only_matching_reasons_on_start_and_reattach(self):
+        self.run_js(r'''
+coreSlice('async function findNicknames()', '// Cast list (#653)');
+coreSlice('let characterAliasesLoaded', '// One-line "N changes:');
+const panel = el('nickname-aliases-panel');
+let done;
+context.pollScriptLogs = (task, callback) => { assert.strictEqual(task, 'nicknames'); done = callback; };
+context.confirmIfRemote = async () => true;
+context._showTaskRecoveryPanel = () => {};
+statuses = {nicknames: {running: true}};
+const get = context.API.get;
+context.API.get = async path => path === '/api/character_aliases' ? {QV: 'QUILL', JT: 'JANE'} : get(path);
+for (const start of [context.findNicknames, context.reattachRunningPollers]) {
+    panel.innerHTML = '';
+    done = null;
+    await start();
+    await done({running: false, discovered_aliases: [
+        {variant: 'QV', canonical: 'QUILL', evidence: 'Called <Q> & V'},
+        {variant: 'JT', canonical: 'JOE', evidence: 'stale reason'},
+    ]});
+    assert(panel.innerHTML.includes('Reason: Called &lt;Q&gt; &amp; V'), panel.innerHTML);
+    assert(!panel.innerHTML.includes('stale reason'));
+    assert(!panel.innerHTML.includes('<Q>'));
+    const handler = panel.innerHTML.match(/oninput="([^"]+)"/)[1];
+    let removed = false;
+    Function(handler).call({querySelector: selector => selector === '.nick-reason'
+        ? {remove() { removed = true; }} : null});
+    assert(removed);
+    await context.loadCharacterAliases(true);
+    assert(!panel.innerHTML.includes('Called'));
+}
+''')
+
     def test_32_real_poller_observer_terminal_orders(self):
         self.run_js(r'''
 const orders=[];
