@@ -7193,6 +7193,29 @@ _CONTINUATION_OWN_TAG_VERB_FIRST = re.compile(
     r"(?P<subject>(?-i:[A-Z])[\w’'-]*)"
     r"(?:[ \t]+[\w’'-]+(?:[ \t]+[\w’'-]+){0,2})?"
     r"(?=[ \t]*[,.!?:;])")
+# The same inverted shape with an unnamed determiner subject: "came the
+# reply.", "was her answer." (#2454). The subject is the determiner and at
+# most two words, and the verb is checked in `_has_continuation_own_tag`: an
+# -ing participle ("turning her head,") or a sentence opener ("and the man
+# left.") is an action, not a tag, and still lets the quotation continue.
+_CONTINUATION_OWN_TAG_DETERMINER_INVERTED = re.compile(
+    r"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?"
+    r"(?P<verb>(?-i:[a-z])[^\W\d_]*)[ \t]+"
+    rf"(?-i:{'|'.join(sorted(_CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS))})"
+    rf"(?:[ \t]+{_TAG_WORD}){{1,2}}"
+    r"(?=[ \t]*[,.!?:;])")
+# A named subject and a direct reporting verb followed by words the direct
+# rule cannot read ("Kit said it flatly.") is the quotation's own tag too
+# (#2454). The subject must be a capitalised name: a pronoun or a determiner
+# phrase there ("She said this after a pause.") may be the speaker the
+# quotation continues, so it keeps the continuation.
+_CONTINUATION_OWN_TAG_NAMED_CLAUSE = re.compile(
+    rf"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?(?P<subject>{_TAG_NAME})[ \t]+"
+    rf"{_SOURCE_TAG_VERBS}\b", re.IGNORECASE)
+# A colon may introduce the tag ("No": Kit said it flatly.), and a tag may sit
+# in parentheses ("No" (Kit said).). Both are read as the bare tag (#2454).
+_CONTINUATION_COLON_INTRODUCER = re.compile(r"^[ \t]*:")
+_CONTINUATION_PARENTHESISED_TAG = re.compile(r"^[ \t]*\((?P<tag>[^()]{1,80})\)")
 # A period inside a title abbreviation ("Mrs. Bennet said.", "Col. Brandon
 # said.") is a character _TAG_WORD cannot cross, so the continuation guards
 # would miss the quotation's own tag or beat. This is a shape, not a second
@@ -7206,8 +7229,9 @@ _CONTINUATION_OWN_TAG_VERB_FIRST = re.compile(
 # Out-of-vocabulary titles ("Col.", "M.", "Messrs.") therefore work without
 # extending #2388's NAME_TITLE_PREFIXES. A coordinated title may spell its
 # conjunction as "&" ("Mr. & Mrs. Bennet said."); the guard shapes read words,
-# so "&" is normalised to "and" before matching (#2391 r7 LOW 2).
-_CONTINUATION_AMPERSAND = re.compile(r"[ \t]+&[ \t]+")
+# so "&" is normalised to "and" before matching (#2391 r7 LOW 2), with or
+# without spaces around it ("Mr.&Mrs. Bennet said.", #2454).
+_CONTINUATION_AMPERSAND = re.compile(r"[ \t]*&[ \t]*")
 _CONTINUATION_DOTTED_ABBREVIATION = re.compile(
     r"\b(?P<title>[A-Z][a-z]{0,5})\.(?=[ \t]+(?:[A-Z]|and\b))")
 # A tag attached by a dash directly after the closing mark is the quotation's
@@ -13380,11 +13404,15 @@ _CONTINUATION_BEAT_ADVERB = (
     r"(?-i:[A-Za-z][\w’'" + _SILENT_IN_WORD + r"-]*ly)")
 # A coordinated adverb phrase before the subject is still the beat's adverb
 # slot, not its subject: "Slowly and carefully, Kit shook his head." and
-# "Slowly, carefully, Kit shook his head." (#2391 r7 LOW 1).
+# "Slowly, carefully, Kit shook his head." (#2391 r7 LOW 1). A list runs to
+# four adverbs joined by "and", a comma or ", and", and a later adverb may
+# carry one lowercase degree word: "Slowly and somewhat reluctantly, Kit…",
+# "Slowly, carefully and quietly, Kit…" (#2454).
+_CONTINUATION_BEAT_ADVERB_LINK = r"(?:[ \t]*,[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+)"
 _CONTINUATION_BEAT_ADVERB_PHRASE = (
     rf"{_CONTINUATION_BEAT_ADVERB}"
-    rf"(?:[ \t]+and[ \t]+{_CONTINUATION_BEAT_ADVERB}"
-    rf"|[ \t]*,[ \t]*{_CONTINUATION_BEAT_ADVERB})?")
+    rf"(?:{_CONTINUATION_BEAT_ADVERB_LINK}"
+    rf"(?:(?-i:[a-z]+)[ \t]+)?{_CONTINUATION_BEAT_ADVERB}){{0,3}}")
 # A sentence opener can repeat, and a repeat word can follow it: "Then again
 # Kit laughed.", "And then Kit laughed.". Neither word is the beat's subject.
 _CONTINUATION_BEAT_REPEAT_ALT = "again|once|twice|too|also"
@@ -13465,7 +13493,10 @@ def _has_continuation_own_tag(tail):
     "Kit said to Nita."), the same rule behind a dash introducer
     ("No"-Kit said.), a clause-shaped tag ("Kit began.", "Kit went on.",
     "Kit, however, said.", "Kit (smiling) said."), or that clause inverted
-    ("began Kit.", "interposed Kit.", "came Kit's reply."). A subject longer
+    ("began Kit.", "interposed Kit.", "came Kit's reply.", "came the
+    reply."), behind a colon or in parentheses ("(Kit said)."), or with
+    words the direct rule cannot read after its verb ("Kit said it
+    flatly."). A subject longer
     than the direct rule's four-word cap ("the old man by the door said.")
     is still recognised, because a quotation with a tag of its own must never
     inherit the previous speaker. A title abbreviation's period ("Mrs. Bennet
@@ -13475,7 +13506,11 @@ def _has_continuation_own_tag(tail):
     the previous quotation's speaker; it also means the dash/clause form is
     not evidence.
     """
-    tail = _flatten_continuation_dotted_title(tail)
+    parenthesised = _CONTINUATION_PARENTHESISED_TAG.match(tail)
+    if parenthesised and _has_continuation_own_tag(parenthesised.group("tag") + "."):
+        return True
+    tail = _flatten_continuation_dotted_title(
+        _CONTINUATION_COLON_INTRODUCER.sub(" ", tail, count=1))
     if _SOURCE_SPEECH_TAG.match(tail):
         return True
     dash = _DASH_TAG_INTRODUCER.match(tail)
@@ -13489,6 +13524,19 @@ def _has_continuation_own_tag(tail):
         if (subject[0][:1].isupper()
                 or subject[0].casefold()
                 in _CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS):
+            return True
+    named = _CONTINUATION_OWN_TAG_NAMED_CLAUSE.match(tail)
+    if named is not None:
+        first = named.group("subject").split()[0]
+        key = first.casefold()
+        if (first[:1].isupper() and key not in _CONTINUATION_TAG_PRONOUNS
+                and key not in _CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS
+                and key not in _SENTENCE_OPENING_WORDS):
+            return True
+    determiner_inverted = _CONTINUATION_OWN_TAG_DETERMINER_INVERTED.match(tail)
+    if determiner_inverted is not None:
+        verb = determiner_inverted.group("verb").casefold()
+        if not verb.endswith("ing") and verb not in _SENTENCE_OPENING_WORDS:
             return True
     return (_CONTINUATION_OWN_TAG_INVERTED.match(tail) is not None
             or _CONTINUATION_OWN_TAG_VERB_FIRST.match(tail) is not None

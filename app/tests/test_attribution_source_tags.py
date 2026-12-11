@@ -562,6 +562,59 @@ class SourceTagTests(unittest.TestCase):
                          pq._get_continuation_action_beat_subject(
                              ' Mrs. Bennet said.'))
 
+    def test_continuation_own_tag_rarer_spellings_and_beat_openers(self):
+        # #2454: a quotation with its own tag, or a beat naming another
+        # character, must not inherit Nita, so a correct KIT is never flagged.
+        names = {'NITA', 'KIT', 'MR BENNET', 'MRS BENNET'}
+
+        def evidence(text, source):
+            frozen = [{'type': 'SPOKEN', 'text': 'Go,'},
+                      {'type': 'NARRATOR', 'text': 'Nita said.'},
+                      {'type': 'SPOKEN', 'text': text}]
+            return get_attribution_tag_evidence(frozen, source, names)
+
+        for text, source in (
+                # An inverted tag whose subject is an unnamed determiner phrase.
+                ('No,', '“Go,” Nita said. “No,” came the reply.'),
+                ('No,', '“Go,” Nita said. “No,” was her answer.'),
+                ('No,', '“Go,” Nita said. “No,” came his quiet answer.'),
+                # A tag in parentheses, or behind a colon with words after the
+                # verb that the direct rule cannot read.
+                ('No', '“Go,” Nita said. “No” (Kit said).'),
+                ('No', '“Go,” Nita said. “No” (Kit said quietly).'),
+                ('No', '“Go,” Nita said. “No”: Kit said it flatly.'),
+                ('No,', '“Go,” Nita said. “No,” Kit said it flatly.'),
+                # A coordinated title written with "&" and no spaces.
+                ('No,', '“Go,” Nita said. “No,” Mr.&Mrs. Bennet said.'),
+                # A coordinated adverb list before the beat's subject.
+                ('No.', '“Go,” Nita said. “No.” Slowly and somewhat '
+                        'reluctantly, Kit laughed.'),
+                ('No.', '“Go,” Nita said. “No.” Slowly, carefully and '
+                        'quietly, Kit laughed.'),
+                ('No.', '“Go,” Nita said. “No.” Slowly, carefully, and '
+                        'quietly, Kit laughed.'),
+                ('No.', '“Go,” Nita said. “No.” Then, slowly, carefully, Kit '
+                        'laughed.')):
+            with self.subTest(source=source):
+                self.assertEqual({0: 'NITA'}, evidence(text, source))
+        # Controls: the same shapes without a tag or a named subject keep the
+        # continuation. A participle or a sentence opener before a determiner
+        # phrase is an action; a pronoun with a direct verb and more words
+        # may be Nita herself ("She said this after a pause."), and a beat
+        # whose subject is a pronoun names nobody.
+        for text, source in (
+                ('No,', '“Go,” Nita said. “No,” turning her head.'),
+                ('No,', '“Go,” Nita said. “No,” and the man left.'),
+                ('No,', '“Go,” Nita said. “No,” she said it flatly.'),
+                ('No,', '“Go,” Nita said. “No,” The man said it flatly.'),
+                ('No', '“Go,” Nita said. “No” (she smiled).'),
+                ('No.', '“Go,” Nita said. “No.” Slowly and somewhat '
+                        'reluctantly, she laughed.'),
+                ('No.', '“Go,” Nita said. “No.” Slowly, carefully and '
+                        'quietly, Nita laughed.')):
+            with self.subTest(control=source):
+                self.assertEqual({0: 'NITA', 2: 'NITA'}, evidence(text, source))
+
     def test_continuation_abstains_when_the_paragraph_has_two_tagged_speakers(self):
         # LOW 3: a third quotation in a paragraph that already carries two
         # different tagged speakers must not inherit the nearer one.
