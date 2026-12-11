@@ -3104,7 +3104,7 @@
   "safety.generation.recovery_manifest_changed": "復旧マニフェストが変更されました。復旧情報を再読み込みしてください。",
   "safety.generation.recovery_manifest_mismatch": "保存済みの進捗とマニフェストが一致しません。チェックポイントは保持されています。",
   "safety.generation.recovery_proof_refusal": "失敗したバッチのソースを確認できませんでした。チェックポイントは保持されています。新しい実行を開始してください。",
-  "safety.generation.recovery_quote_depth_unknown": "この古いチェックポイントには、このチャンクが引用の途中から始まるかどうかが記録されていないため、スキップや貼り付けた分割を検証できません。「このチャンクを再試行」で再生成してください。チェックポイントは保持されています。",
+  "safety.generation.recovery_quote_depth_unknown": "この古いチェックポイントには、このチャンクが引用の途中から始まるかどうかが記録されていないため、スキップや貼り付けた分割を検証できません。「最初からやり直す」でスクリプトを再生成してください。チェックポイントは保持されています。",
   "safety.generation.recovery_selection_changed": "復旧開始後にソースまたは対象の本が変更されました。チェックポイントは保持されています。",
   "safety.generation.recovery_setup_changed": "この実行の開始後にセットアップが変更されました: {settings}。再開するにはこれらの設定を元に戻すか、「最初からやり直す」をクリックしてください。チェックポイントは保持されています。",
   "safety.generation.recovery_shape_refusal": "復旧したチェックポイントが保存済みの実行構造と一致しません。チェックポイントは保持されています。新しい実行を開始してください。",

@@ -3104,7 +3104,7 @@
   "safety.generation.recovery_manifest_changed": "恢复清单已更改，请重新加载恢复信息。",
   "safety.generation.recovery_manifest_mismatch": "保存的进度与清单不一致。已保留检查点。",
   "safety.generation.recovery_proof_refusal": "无法验证失败批次的源文本。已保留检查点。请开始新的运行。",
-  "safety.generation.recovery_quote_depth_unknown": "这个旧检查点没有记录此分块是否从引语中间开始，因此无法校验跳过或粘贴的分割。请使用“重试此块”重新生成。检查点已保留。",
+  "safety.generation.recovery_quote_depth_unknown": "这个旧检查点没有记录此分块是否从引语中间开始，因此无法校验跳过或粘贴的分割。请使用“重新开始”重新生成脚本。检查点已保留。",
   "safety.generation.recovery_selection_changed": "恢复开始后，源文本或所选书籍发生了变化。已保留检查点。",
   "safety.generation.recovery_setup_changed": "此次运行开始后，设置发生了变化：{settings}。请恢复这些设置以继续，或点击“重新开始”。已保留检查点。",
   "safety.generation.recovery_shape_refusal": "恢复的检查点与保存的运行结构不匹配。已保留检查点。请开始新的运行。",

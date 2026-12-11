@@ -5828,7 +5828,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 # paste is checked against a guessed depth (#2713, #2776).
                 raise AppError(409, 'This older checkpoint does not record whether this chunk starts '
                                     'inside a quotation, so a skipped or pasted split cannot be checked. '
-                                    'Use Retry this chunk to regenerate it. The checkpoint was preserved.',
+                                    'Use Start over to generate the script again. The checkpoint was preserved.',
                                key='safety.generation.recovery_quote_depth_unknown')
             quoted = failed.get("quoted_must_be_spoken", True)
             unquoted = failed.get("unquoted_must_be_narrator", True)

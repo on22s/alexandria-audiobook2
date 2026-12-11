@@ -32,7 +32,7 @@ from tests.test_recovery_validation_matrix import _Harness, _config, _factory
 
 DEPTH_KEY = "safety.generation.recovery_quote_depth_unknown"
 DEPTH_MESSAGE = ("This older checkpoint does not record whether this chunk starts inside a quotation, "
-                 "so a skipped or pasted split cannot be checked. Use Retry this chunk to regenerate it. "
+                 "so a skipped or pasted split cannot be checked. Use Start over to generate the script again. "
                  "The checkpoint was preserved.")
 UNVOUCHED = [{"code": "unvouched_quote_split", "entry_number": 1,
               "message": "The quote marks do not settle which text is speech."}]
