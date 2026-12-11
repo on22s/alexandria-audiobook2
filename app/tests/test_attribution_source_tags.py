@@ -799,6 +799,11 @@ class SourceTagTests(unittest.TestCase):
         self.assertEqual({0: 'VALE', 2: 'KIT'}, get_attribution_tag_evidence(
             frozen, '“Wait,” returns Vale, “go on,” says Kit. Vale left with '
                     'the air of a tired man, “and stop.”', names))
+        # A coordinated title names two people. Its tag does not resolve, so
+        # the quotation keeps its own-tag abstention and inherits nothing.
+        self.assertEqual({0: 'VALE'}, get_attribution_tag_evidence(
+            frozen, '“Wait,” returns Vale, “go on,” says Mr. and Mrs. Vale '
+                    'with the air of tired people, “and stop.”', names))
 
     def test_continuation_hard_wrap_matches_the_one_line_form(self):
         # Gutenberg prose is hard-wrapped. A single line break inside a

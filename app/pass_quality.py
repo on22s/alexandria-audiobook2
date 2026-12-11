@@ -4731,14 +4731,15 @@ _TAG_WORD = r"[^\W\d_][\w’'" + _SILENT_IN_WORD + r"-]*"
 # abstention instead of becoming evidence for a different character.
 _TAG_DOTTED_TITLE = (r"(?:" + "|".join(sorted(DOTTED_TITLE_PREFIXES)) + r")\.")
 _DOTTED_TITLE_START = re.compile(rf"^{_TAG_DOTTED_TITLE}[ \t]", re.IGNORECASE)
-# A known dotted title's own period never ends the name. When the words after
-# "Mr. Vale" do not complete a tag ("says Mr. Vale with the air of a man,"),
-# the matcher used to back off to the bare title and read "Mr" as the whole
-# name, with the title's period as the tag's full stop. A period after any
-# other word ("says Kit. Vale left.") still ends the sentence.
-_TAG_NAME_WORD = rf"(?!{_TAG_DOTTED_TITLE}[ \t]){_TAG_WORD}"
-_TAG_NAME = (rf"(?:{_TAG_DOTTED_TITLE}[ \t]+)?"
-            rf"{_TAG_NAME_WORD}(?:[ \t]+{_TAG_NAME_WORD}){{0,3}}?")
+# A name is never a bare known dotted title. When the words after "Mr. Vale"
+# do not complete a tag ("says Mr. Vale with the air of a man,"), the matcher
+# used to back off to the bare title and read "Mr" as the whole name, with
+# the title's period as the tag's full stop. A period after any other word
+# ("says Kit. Vale left.") still ends the sentence. A later word may still
+# end at a title's period: "Mr. and Mrs" names two people, does not resolve,
+# and so keeps the quotation's own-tag abstention.
+_TAG_NAME = (rf"(?:{_TAG_DOTTED_TITLE}[ \t]+)?(?!{_TAG_DOTTED_TITLE}[ \t])"
+            rf"{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,3}}?")
 _TAG_ADVERB = r"(?-i:[a-z][\w’'" + _SILENT_IN_WORD + r"-]*ly)"
 _TAG_OBJECT_PRONOUNS = frozenset({
     "him", "her", "them", "me", "us", "you", "himself", "herself",
