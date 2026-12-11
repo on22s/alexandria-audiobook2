@@ -31,6 +31,7 @@ from routers import script, scripts_library, voices
 from tests import bracket_roles_support as support
 from tests import test_book_state_transaction as book_state_tests
 from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
+from three_pass_generate import validate_three_pass_checkpoint
 from utils import atomic_json_write
 
 GOLDEN = Path(__file__).parent / "fixtures" / "bracket_roles_default_golden.json"
@@ -130,6 +131,17 @@ class RowTests(unittest.TestCase):
                     {"type": "NARRATOR", "text": "It was the only word it knew."}], out)
                 self.assertEqual({"applied": 1, "unapplied": 0}, counts)
 
+    def test_edges_and_neighbours_make_no_empty_rows_and_keep_the_words(self):
+        chunk = "[One.]\n\n[Two.]\n\nMiddle words.\n\n<Three.>"
+        rows = [{"type": "NARRATOR", "text": chunk}]
+        out, counts = br.get_bracket_role_rows(chunk, rows, _paragraphs(
+            chunk, {"square": "speech", "angle": "system"}))
+        self.assertEqual([("SPOKEN", "[One.]", "speech"), ("SPOKEN", "[Two.]", "speech"),
+                          ("NARRATOR", "Middle words.", None), ("NARRATOR", "<Three.>", "system")],
+                         [(row["type"], row["text"], row.get("bracket_role")) for row in out])
+        self.assertEqual({"applied": 3, "unapplied": 0}, counts)
+        self.assertEqual(chunk.split(), " ".join(row["text"] for row in out).split())
+
     def test_a_row_joined_with_spaces_still_splits(self):
         text = "The goblin tilted its head. [Hello?] It was the only word it knew."
         out, _ = br.get_bracket_role_rows(self.CHUNK, [{"type": "NARRATOR", "text": text}],
@@ -218,6 +230,14 @@ class DefaultParityTests(unittest.TestCase):
         golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
         self.assertEqual(json.dumps(golden, ensure_ascii=False, sort_keys=True),
                          json.dumps(support.get_golden(), ensure_ascii=False, sort_keys=True))
+
+    def test_the_golden_tells_a_choice_apart(self):
+        # Rule 21: the parity fixture would notice the feature switched on.
+        golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
+        for segmentation in ("auto", "llm"):
+            with self.subTest(segmentation=segmentation):
+                entries, _ = support.run_book(segmentation, bracket_roles=br.get_bracket_roles({"square": "speech"}))
+                self.assertNotEqual(golden[segmentation], entries)
 
     def test_identity_gains_a_key_only_off_the_default(self):
         golden = json.loads(GOLDEN.read_text(encoding="utf-8"))["settings_sha256"]
@@ -463,7 +483,9 @@ class RecoveryTests(unittest.TestCase):
         with self._client() as client:
             response = client.post("/api/generate_script/skip", json={"chunk": 1})
         self.assertEqual(200, response.status_code, response.text)
-        rows = self._checkpoint(harness)["segmented"]
+        checkpoint = self._checkpoint(harness)
+        validate_three_pass_checkpoint(checkpoint, 1)
+        rows = checkpoint["segmented"]
         self.assertEqual("speech", _row(rows, "[Hello?]")["bracket_role"])
         self.assertEqual("system", _row(rows, "【Level up】")["bracket_role"])
         self._finish(harness)
