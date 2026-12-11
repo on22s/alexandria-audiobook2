@@ -202,7 +202,9 @@ class HintShapeTests(unittest.TestCase):
         "a word in asterisks": ("He kept saying “*Help*” to everyone.", "*Help*", False),
         "a word in tildes": ("He kept saying “~Help~” to everyone.", "~Help~", False),
         "a word with a full-width semicolon": ("He kept saying “Hullo；” to everyone.", "Hullo；", False),
-        "a word after a closing quote": ("“Stop!” “Run” over and over.", "Run", False),
+        # The quote before "Run" is itself a hint, so only "Run" can bind.
+        "a word after a closing quote": ("He typed “Grimfang” “Run” over and over.", "Run", False),
+        "a word after a closing corner bracket": ("He typed 「Grimfang」 “Run” over and over.", "Run", False),
         "a word after an ellipsis": ("He waited… “Run” was all.", "Run", False),
         "a word after a CJK full stop": ("He looked up。“Grimfang” was gone.", "Grimfang", False),
         "a word after a full-width exclamation mark": ("He looked up！“Grimfang” was gone.", "Grimfang", False),
@@ -215,6 +217,7 @@ class HintShapeTests(unittest.TestCase):
         "a Japanese line in corner brackets": ("彼は「行こう。」と言った。", "行こう。", False),
         "a Japanese line with no mark": ("彼は「行こう」と言った。", "行こう", False),
         "a Latin word in a Chinese sentence": ("他说“OK”然后走了。", "OK", False),
+        "a Latin word before Chinese text": ("Then he heard “OK” 然后走了。", "OK", False),
         "a Latin name in a Chinese sentence": ("他们走向“Iron Wastes”然后停下。", "Iron Wastes", False),
         "a Cyrillic word": ("He heard “Привет” from the door.", "Привет", False),
         "an accented Latin word": ("He heard “Olá” from the door.", "Olá", True),
