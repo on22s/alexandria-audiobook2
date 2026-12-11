@@ -250,6 +250,33 @@
             return formatUiMessage(translated, translated, values);
         }
 
+        // The changed Setup settings a recovery refusal sends as data (#2798),
+        // in the UI language. Each names its Setup label by catalog key with
+        // the English label beside it, so a missing translation shows English,
+        // never a key. The label's trailing unit is dropped, as
+        // review_startup._get_setup_labels drops it from the English label.
+        function formatSetupChanges(changes) {
+            const formatValue = value => {
+                if (value === true) { return t('script.recovery.setup-value-on', 'on'); }
+                if (value === false) { return t('script.recovery.setup-value-off', 'off'); }
+                if (value === null) { return t('script.recovery.setup-value-blank', 'blank'); }
+                return String(value);
+            };
+            const parts = changes.filter(change => change && typeof change.label === 'string').map(change => {
+                const label = typeof change.label_key === 'string' && change.label_key
+                    ? translateUiMessage(change.label_key, change.label).replace(/\s*[(（][^()（）]*[)）]$/, '')
+                    : change.label;
+                if (!Object.hasOwn(change, 'was')) {
+                    return label;
+                }
+                return t('script.recovery.setup-change', '{setting} (was {was}, now {now})',
+                    {setting: label, was: formatValue(change.was), now: formatValue(change.now)});
+            });
+            return parts.length
+                ? parts.join('; ')
+                : t('script.recovery.setup-change-other', 'other run settings');
+        }
+
         // The one decision about which text a server refusal shows (Rule 15).
         function describeApiError(error) {
             const english = error?.message || String(error);
@@ -257,8 +284,11 @@
             if (typeof key !== 'string' || !key) {
                 return english;
             }
-            const values = error?.messageValues && typeof error.messageValues === 'object'
+            let values = error?.messageValues && typeof error.messageValues === 'object'
                 ? error.messageValues : {};
+            if (Array.isArray(error?.data?.setup_changes) && Object.hasOwn(values, 'settings')) {
+                values = {...values, settings: formatSetupChanges(error.data.setup_changes)};
+            }
             const hasValues = Object.keys(values).length > 0;
             if (key.startsWith('safety') && !hasValues) {
                 const {primary, secondary} = tSafety(key, english);
@@ -1342,6 +1372,7 @@
                 if (body && body.message_values && typeof body.message_values === 'object') {
                     err.messageValues = body.message_values;
                 }
+                if (body && body.data && typeof body.data === 'object') { err.data = body.data; }
                 throw err;
             },
             get: async (url, {timeoutMs = null, timeoutMessage = 'The request timed out. Check the selected book and try again.'} = {}) => {
@@ -4310,6 +4341,11 @@
                 if (window._scriptRecoveryRunActive) { return; }
                 window._scriptRecoveryConfirmed = makeScriptRecoveryStatus(owner.generation, false);
                 window.refreshScriptRetryToolbar?.();
+                if (e?.messageKey === 'safety.generation.recovery_setup_changed') {
+                    // A Setup change is a read answer, not a failed read (#2797).
+                    renderStartOverRequired({message_key: e.messageKey, detail: describeApiError(e)});
+                    return;
+                }
                 if (panel) {
                     panel.style.display = '';
                     panel.innerHTML = `<div class="card-body small text-danger" role="status" aria-live="polite">${escapeHtml(getActionErrorMessage(
@@ -4327,20 +4363,25 @@
             if (!panel) { return; }
             window._scriptRecoveryDetail = null;
             const sourceCut = recovery.message_key === 'safety.generation.recovery_source_cut';
+            const setupChanged = recovery.message_key === 'safety.generation.recovery_setup_changed';
             const title = sourceCut
                 ? t('script.recovery.source-cut-title', 'Saved chunk boundary splits a phrase')
-                : t('script.recovery.cast-changed-title', 'Approved cast changed');
+                : setupChanged
+                    ? t('script.recovery.setup-changed-title', 'Setup changed since this run started')
+                    : t('script.recovery.cast-changed-title', 'Approved cast changed');
             const explanation = sourceCut
                 ? t('safety.generation.recovery_source_cut', 'A saved chunk boundary splits a destination. Use Start over with a chunk size that keeps the phrase together.')
-                : recovery.detail || t('script.recovery.cast-changed-detail', 'The approved cast changed since this run started, so it cannot resume; start a new run. The saved checkpoint was preserved.');
-            const guidance = sourceCut ? '' : t('script.recovery.cast-changed-guidance', 'Your checkpoint, manifest and cast were preserved. Use Start over to generate again with the approved cast.');
+                : setupChanged
+                    ? recovery.detail
+                    : recovery.detail || t('script.recovery.cast-changed-detail', 'The approved cast changed since this run started, so it cannot resume; start a new run. The saved checkpoint was preserved.');
+            const guidance = sourceCut || setupChanged ? '' : t('script.recovery.cast-changed-guidance', 'Your checkpoint, manifest and cast were preserved. Use Start over to generate again with the approved cast.');
             showToast(explanation, 'warning', 12000);
             panel.style.display = '';
             panel.innerHTML = `
                 <div role="status" aria-live="polite" aria-atomic="true">
                     <div class="card-header"><strong>${escapeHtml(title)}</strong></div>
                     <div class="card-body">
-                        <p>${escapeHtml(explanation)}</p>
+                        <p style="white-space: pre-line">${escapeHtml(explanation)}</p>
                         ${guidance ? `<p class="small text-muted">${escapeHtml(guidance)}</p>` : ''}
                         <button type="button" class="btn btn-outline-warning" onclick="document.getElementById('btn-gen-script-fresh').click()"><i class="fas fa-undo me-1" aria-hidden="true"></i>${escapeHtml(t('script.recovery.cast-changed-start-over', 'Start over'))}</button>
                     </div>

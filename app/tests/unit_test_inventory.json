@@ -9424,6 +9424,17 @@
     , "tests.test_issue_2787_paragraph_tail_lookups.ParagraphTailLookupTests.test_the_oracle_reaches_every_outcome_and_agrees_on_the_cases"
     , "tests.test_issue_2787_paragraph_tail_lookups.ProfileTests.test_this_modules_property_tests_use_the_bounded_profile"
   ]
+  , "test_issue_2797_setup_changed_panel": [
+    "tests.test_issue_2797_setup_changed_panel.OtherRecoveryRefusalPanelTests.test_other_recovery_409s_keep_the_unreadable_status_panel"
+    , "tests.test_issue_2797_setup_changed_panel.SetupChangeFormattingJsTests.test_a_label_key_the_catalog_lacks_shows_the_english_label"
+    , "tests.test_issue_2797_setup_changed_panel.SetupChangeFormattingJsTests.test_each_locale_formats_labels_switches_blanks_and_unshown_values"
+    , "tests.test_issue_2797_setup_changed_panel.SetupChangeFormattingJsTests.test_no_named_setting_reads_as_other_run_settings"
+    , "tests.test_issue_2797_setup_changed_panel.SetupChangeListTests.test_each_change_is_a_label_key_label_and_values"
+    , "tests.test_issue_2797_setup_changed_panel.SetupChangeListTests.test_every_label_key_resolves_in_every_catalog"
+    , "tests.test_issue_2797_setup_changed_panel.SetupChangedRouteTests.test_a_japanese_render_names_the_settings_in_japanese"
+    , "tests.test_issue_2797_setup_changed_panel.SetupChangedRouteTests.test_the_409_carries_the_changed_settings_as_structured_values"
+    , "tests.test_issue_2797_setup_changed_panel.SetupChangedRouteTests.test_the_script_tab_shows_the_start_over_state_with_retry_hidden"
+  ]
   , "test_issue_2807_paragraph_final_quote": [
     "tests.test_issue_2807_paragraph_final_quote.DuplicateMessageTests.test_a_plain_phrase_uses_source_casing_in_the_message"
     , "tests.test_issue_2807_paragraph_final_quote.DuplicateMessageTests.test_a_quoted_term_is_still_called_one"

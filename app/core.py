@@ -59,20 +59,25 @@ class AppError(HTTPException):
 
     ``message_key`` (and optional ``message_values``) travel beside ``detail`` so
     the browser can translate the sentence without changing what tests, logs and
-    non-browser clients still read. Plain ``HTTPException`` keeps FastAPI's
-    default handler, so unconverted raise sites behave exactly as before.
+    non-browser clients still read. ``data`` carries structured facts the
+    browser formats itself, such as the changed Setup settings (#2798); it is
+    not a placeholder set. Plain ``HTTPException`` keeps FastAPI's default
+    handler, so unconverted raise sites behave exactly as before.
     """
 
-    def __init__(self, status_code, message, *, key, values=None, headers=None):
+    def __init__(self, status_code, message, *, key, values=None, headers=None, data=None):
         super().__init__(status_code=status_code, detail=message, headers=headers)
         self.message_key = key
         self.message_values = values or {}
+        self.data = data or {}
 
 
 async def handle_app_error(_request, exc: AppError):
     body = {"detail": exc.detail, "message_key": exc.message_key}
     if exc.message_values:
         body["message_values"] = exc.message_values
+    if exc.data:
+        body["data"] = exc.data
     return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
 
 

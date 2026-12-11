@@ -4654,15 +4654,25 @@ def _format_setup_value(value):
     return str(value)
 
 
-def get_changed_setup_settings(saved_spec, current_spec):
-    """-> one line per Setup setting that differs between two run specs (#2760).
+def _get_setup_value(value):
+    """A shown setting value: a switch or blank stays as it is, for the browser
+    to localize; anything else is its text, so both sides print the same digits."""
+    return value if value is None or isinstance(value, bool) else str(value)
 
-    Each line names the setting by its Setup-tab label and shows the value the
-    saved run used, then the current one. The settings come from the specs'
-    `settings`; a model change is named too. Values that are not plain
-    numbers, switches or short words are named without their value.
+
+def get_setup_changes(saved_spec, current_spec):
+    """-> one entry per Setup setting that differs between two run specs (#2760, #2798).
+
+    Each entry names the run-spec `setting`, the UI catalog key of its Setup-tab
+    label (`label_key`, or None when the setting has no Setup row) and that
+    label in English (`label`, or the setting's own key). When the values are
+    safe to show it also has `was` (the saved run's value) and `now`. The
+    settings come from the specs' `settings`; a model change is named too.
+    Values that are not plain numbers, switches or short words, and the model
+    name, are named without their value. This is the one list the refusal's
+    English detail and the browser's localized text are both built from.
     """
-    from review_startup import get_setup_label
+    from review_startup import get_setup_label, get_setup_label_key
     from three_pass_generate import GENERATION_SETUP_FIELDS, MODEL_PROFILE_SETTINGS
     elements = {MODEL_PROFILE_SETTINGS.get(key, key): element
                 for key, (_field, element) in GENERATION_SETUP_FIELDS.items()}
@@ -4674,29 +4684,55 @@ def get_changed_setup_settings(saved_spec, current_spec):
     changes = [('model_name', 'llm-model', saved_spec.get('model_name'), current_spec.get('model_name'))]
     changes += [(key, elements.get(key), saved.get(key), current.get(key))
                 for key in [*saved, *(key for key in current if key not in saved)]]
-    lines = []
+    entries, lines = [], []
     for key, element, before, after in changes:
         if before == after:
             continue
-        label = (get_setup_label(element) if element else None) or key
+        entry = {'setting': key, 'label_key': get_setup_label_key(element) if element else None,
+                 'label': (get_setup_label(element) if element else None) or key}
         shown = all(value is None or type(value) in (bool, int, float)
                     or (isinstance(value, str) and len(value) <= 40 and '\n' not in value)
                     for value in (before, after))
-        line = (f'{label} (was {_format_setup_value(before)}, now {_format_setup_value(after)})'
-                if shown and key != 'model_name' else label)
+        if shown and key != 'model_name':
+            entry['was'], entry['now'] = _get_setup_value(before), _get_setup_value(after)
+        line = format_setup_change(entry)
         if line not in lines:
             lines.append(line)
-    return lines
+            entries.append(entry)
+    return entries
+
+
+def format_setup_change(change):
+    """The English text of one get_setup_changes entry, as the refusal names it."""
+    if 'was' not in change:
+        return change['label']
+    return (f"{change['label']} (was {_format_setup_value(change['was'])}, "
+            f"now {_format_setup_value(change['now'])})")
+
+
+def get_changed_setup_settings(saved_spec, current_spec):
+    """-> one English line per Setup setting that differs between two run specs (#2760).
+
+    Each line names the setting by its Setup-tab label and shows the value the
+    saved run used, then the current one (see get_setup_changes).
+    """
+    return [format_setup_change(change) for change in get_setup_changes(saved_spec, current_spec)]
 
 
 def _refuse_recovery_setup_change(saved_spec, current_spec, *, field):
-    """The run's own artifacts match; the Setup it would resume with changed."""
+    """The run's own artifacts match; the Setup it would resume with changed.
+
+    The English detail stays for API clients; `data.setup_changes` carries the
+    same settings as structured values for the browser to localize (#2798).
+    """
     record_recovery_refusal('setup', field, saved_spec, current_spec)
-    settings = '; '.join(get_changed_setup_settings(saved_spec, current_spec)) or 'other run settings'
+    changes = get_setup_changes(saved_spec, current_spec)
+    settings = '; '.join(format_setup_change(change) for change in changes) or 'other run settings'
     raise AppError(409,
                    f'Setup changed after this run started: {settings}. Restore those settings to '
                    'resume, or click Start over. The checkpoint was preserved.',
-                   key='safety.generation.recovery_setup_changed', values={'settings': settings})
+                   key='safety.generation.recovery_setup_changed', values={'settings': settings},
+                   data={'setup_changes': changes})
 
 
 def _refuse_recovery_receipt_mismatch(mismatch):
