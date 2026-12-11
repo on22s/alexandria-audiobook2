@@ -1319,17 +1319,19 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # Single-quoted speech is read by the one apostrophe-aware parser
         # (#2331), so `don't`, `'tis` and `the Smiths'` never open or close a
         # body. Nested speech belongs to its outer body (#2887): a span that
-        # opens inside a double-quoted one is left as it was, and a span that
-        # holds double-quoted ones is kept.
+        # opens or closes inside a double-quoted one is left as it was, and a
+        # span that holds whole double-quoted ones is kept.
         single_spans = []
         if (source_run_gaps and matcher is not None
                 and ("'" in source_text or "‘" in source_text)):
             from pass_quality import get_unambiguous_single_quoted_speech_spans
             parsed_starts = [start for start, _stop in parsed_spans]
-            for opener, start, stop, _closer in (
+            for opener, start, stop, closer in (
                     get_unambiguous_single_quoted_speech_spans(source_text)):
-                index = bisect_right(parsed_starts, opener)
-                if not index or parsed_spans[index - 1][1] < opener:
+                before = bisect_right(parsed_starts, opener)
+                last = bisect_right(parsed_starts, closer)
+                if ((not before or parsed_spans[before - 1][1] < opener)
+                        and (not last or parsed_spans[last - 1][1] < closer)):
                     single_spans.append((start, stop))
         positions = None
         if parsed_spans or single_spans:

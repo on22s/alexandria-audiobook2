@@ -3300,7 +3300,15 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         A single-quoted span that opens inside a double-quoted body is left
         to that body: the double-quoted `“Go, ‘home.”` is the copy, and the
         `'Go,'` and `'home.'` inside the last source are not a second one.
+        A span that closes inside one is left out too: in
+        `‘“run,’ he said—‘fast!’”` the single-quoted `‘“run,’` crosses the
+        double-quoted body, and counting it made a second copy of the joined
+        line (a public Gutenberg book has this shape).
         """
+        source = "“Go,” she said, ‘“run,’ he said—‘fast!’”"
+        line = "Go run,’ he said—‘fast!"
+        self._assert_capacity(source, line, 1, 1)
+        self._assert_capacity(source, line, 2, 1)
         for source, words, capacity in (
                 ("‘Go,’ he said, ‘home.’ ‘Go,’ she said, ‘I read “home.” Then I left.’",
                  ["go", "home"], 1),
