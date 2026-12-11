@@ -238,6 +238,17 @@ class ThreePassLineTests(unittest.TestCase):
         for log in (missing, invalid):
             assert_private_free(self, log, root)
 
+    def test_a_cast_validation_error_naming_a_path_names_the_file_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            cast = root / 'cast.json'
+            cast.write_text('[]', encoding='utf-8')
+            error = ValueError(f'cast file {cast}: names must be strings')
+            with patch.object(tp, 'load_cast', side_effect=error):
+                log = run_three_pass(root, extra=['--cast-file', str(cast)])
+        self.assertIn('--cast-file: cast file cast.json: names must be strings', log)
+        assert_private_free(self, log, root)
+
     def test_non_utf8_source_notice_names_the_file_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_root(tmp)
@@ -613,6 +624,8 @@ class HelperTests(unittest.TestCase):
                 'TypeError (Object of type set is not JSON serializable)',
             RuntimeError("[Errno 2] No such file: '/home/tester/My Books/cast.json' (3 tries)\nsecond line"):
                 "RuntimeError ([Errno 2] No such file: 'cast.json' (3 tries))",
+            # A quoted relative path whose folder name holds a space.
+            OSError("cannot replace 'My Books/cast.json'"): "OSError (cannot replace 'cast.json')",
             ValueError(''): 'ValueError',
         }
         for error, expected in cases.items():
@@ -636,6 +649,8 @@ class HelperTests(unittest.TestCase):
         # Known answers, so a developer can match a log line by hand.
         self.assertEqual('sha256:ba7816bf8f01', get_text_fingerprint('abc'))
         self.assertEqual('sha256:e3b0c44298fc', get_text_fingerprint(''))
+        # Case is kept, not folded: a local copy is hashed as it is written.
+        self.assertEqual('sha256:b5d4045c3f46', get_text_fingerprint('ABC'))
         self.assertEqual('sha256:' + __import__('hashlib').sha256('caf\u00e9 "x"'.encode('utf-8')).hexdigest()[:12],
                          get_text_fingerprint('caf\u00e9 "x"'))
 

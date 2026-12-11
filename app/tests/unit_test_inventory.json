@@ -19608,6 +19608,7 @@
     , "tests.test_task_log_redaction.ReviewLineTests.test_missing_script_names_the_file_only"
     , "tests.test_task_log_redaction.ReviewLineTests.test_output_line_names_the_file_only"
     , "tests.test_task_log_redaction.ReviewLineTests.test_voice_remap_failures_name_the_file_and_error_only"
+    , "tests.test_task_log_redaction.ThreePassLineTests.test_a_cast_validation_error_naming_a_path_names_the_file_only"
     , "tests.test_task_log_redaction.ThreePassLineTests.test_cast_list_line_names_the_cast_file_only"
     , "tests.test_task_log_redaction.ThreePassLineTests.test_non_utf8_source_notice_names_the_file_only"
     , "tests.test_task_log_redaction.ThreePassLineTests.test_refusing_publication_names_the_partial_file_only"
