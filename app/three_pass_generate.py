@@ -5743,7 +5743,9 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                 'instruct_target_chars': args.instruct_target_chars,
                 'instruct_context_chars': args.instruct_context_chars})}
         if resume == 'resumed' and args.run_intent == 'retry':
-            resume = 'recovered'  # the user's Retry of a failed run
+            # 'recovered' means the user chose Retry. Generate on a failed run's
+            # checkpoint stays 'resumed' (owner decision on #2743).
+            resume = 'recovered'
         record_run_info('batch_script' if args.batch_source_snapshot else 'script', resume,
                         config=config, llm=llm, settings=settings, setup_fields=GENERATION_SETUP_FIELDS)
 

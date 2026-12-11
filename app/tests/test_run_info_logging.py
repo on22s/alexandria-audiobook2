@@ -477,23 +477,27 @@ class Step1DecisionLogTests(unittest.TestCase):
             planned.append(True)
             return result
 
-        def held_last(records, index, **kwargs):
-            if planned and index == len(records) - 1:
-                return hold
-            return real(records, index, **kwargs)
-
         text = '\n\n'.join((NARRATION, DEFAULT_ROLES, WRONG_WAY))
-        with tempfile.TemporaryDirectory() as tmp, \
-                patch.object(tp, 'get_three_pass_planned_calls', side_effect=plan), \
-                patch.object(tp, 'get_admitted_segment_cut', side_effect=held_last):
-            log = run_generation(tmp, text=text, extra=('--chunk-size', '80'), expect_exit=True)
-            summary = get_run_records(tmp, 'step1_summary')
-        self.assertIn('Step 1 decision for chunk 3 (of 3): held by the cut plan '
-                      '(reason: unresolved_source_cut)', log)
-        self.assertEqual([{'chunks_total': 3, 'sent_to_model': 1, 'resolved_from_quote_marks': 1,
-                           'held_by_cut_plan': 1, 'auto_skipped': 1, 'auto_unverified': 1,
-                           'chunks_already_done': 0}],
-                         [record['run'] for record in summary])
+        # Chunk 3 goes to the model; chunk 2 is resolved from the quote marks.
+        for held_index, sent, resolved in ((2, 1, 1), (1, 2, 0)):
+            planned.clear()
+            def held(records, index, **kwargs):
+                if planned and index == held_index:
+                    return hold
+                return real(records, index, **kwargs)
+
+            with self.subTest(held_chunk=held_index + 1), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(tp, 'get_three_pass_planned_calls', side_effect=plan), \
+                    patch.object(tp, 'get_admitted_segment_cut', side_effect=held):
+                log = run_generation(tmp, text=text, extra=('--chunk-size', '80'), expect_exit=True)
+                summary = get_run_records(tmp, 'step1_summary')
+                self.assertIn(f'Step 1 decision for chunk {held_index + 1} (of 3): held by the cut plan '
+                              '(reason: unresolved_source_cut)', log)
+                self.assertEqual([{'chunks_total': 3, 'sent_to_model': sent,
+                                   'resolved_from_quote_marks': resolved,
+                                   'held_by_cut_plan': 1, 'auto_skipped': 1, 'auto_unverified': 1,
+                                   'chunks_already_done': 0}],
+                                 [record['run'] for record in summary])
 
     def test_resumed_run_counts_the_chunks_it_skips(self):
         with tempfile.TemporaryDirectory() as tmp:
