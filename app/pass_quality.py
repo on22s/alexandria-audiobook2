@@ -4916,7 +4916,14 @@ _TAG_WORD = r"[^\W\d_][\w’'" + _SILENT_IN_WORD + r"-]*"
 # abstention instead of becoming evidence for a different character.
 _TAG_DOTTED_TITLE = (r"(?:" + "|".join(sorted(DOTTED_TITLE_PREFIXES)) + r")\.")
 _DOTTED_TITLE_START = re.compile(rf"^{_TAG_DOTTED_TITLE}[ \t]", re.IGNORECASE)
-_TAG_NAME = (rf"(?:{_TAG_DOTTED_TITLE}[ \t]+)?"
+# A name is never a bare known dotted title. When the words after "Mr. Vale"
+# do not complete a tag ("says Mr. Vale with the air of a man,"), the matcher
+# used to back off to the bare title and read "Mr" as the whole name, with
+# the title's period as the tag's full stop. A period after any other word
+# ("says Kit. Vale left.") still ends the sentence. A later word may still
+# end at a title's period: "Mr. and Mrs" names two people, does not resolve,
+# and so keeps the quotation's own-tag abstention.
+_TAG_NAME = (rf"(?:{_TAG_DOTTED_TITLE}[ \t]+)?(?!{_TAG_DOTTED_TITLE}[ \t])"
             rf"{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,3}}?")
 _TAG_ADVERB = r"(?-i:[a-z][\w’'" + _SILENT_IN_WORD + r"-]*ly)"
 _TAG_OBJECT_PRONOUNS = frozenset({
@@ -7346,7 +7353,7 @@ def _is_same_tag_identity(speaker, expected, established_pool):
         # identity (#2388 gate 3). The shorter-tag join below still lets an
         # unestablished "Miss Vale" label join a predicted "LUCY VALE".
         return False
-    extra_words = [word for word in sp_words
+    extra_words = [word for position, word in enumerate(sp_words)
                    if word not in exp_words
                    # "Sister" is the spelled-out form of the prediction's
                    # "Sr." abbreviation, so a tag that strips it as a title
@@ -7354,7 +7361,10 @@ def _is_same_tag_identity(speaker, expected, established_pool):
                    # the stripped title, so a capitalised sibling tag
                    # ("His Sister Mary") carries it too; current main joined
                    # that shape as well, so the carry changes nothing there.
-                   and not (_get_title_key(word) == "sr"
+                   # Only the title position carries: a trailing "Sr" is the
+                   # Senior suffix ("MARY VALE SR"), a different person from
+                   # the tag's plain name (#2466).
+                   and not (position == 0 and _get_title_key(word) == "sr"
                             and "sister" in exp_titles)]
     if any(_get_title_key(word) in _DIFFERENT_PERSON_EXTRA_WORDS
            for word in extra_words):
@@ -7461,6 +7471,44 @@ _CONTINUATION_OWN_TAG_VERB_FIRST = re.compile(
     r"(?P<subject>(?-i:[A-Z])[\w’'-]*)"
     r"(?:[ \t]+[\w’'-]+(?:[ \t]+[\w’'-]+){0,2})?"
     r"(?=[ \t]*[,.!?:;])")
+# The same inverted shape with an unnamed determiner subject: "came the
+# reply.", "was her answer." (#2454). The verb is only the linking "came" or
+# "was" these replies use, and the subject is the determiner and at most two
+# words. Any other word there is too often a preposition or a participle
+# ("with a sudden inspiration.", "turning her head,"), which is an action of
+# the same speaker, so the quotation still continues.
+_CONTINUATION_OWN_TAG_DETERMINER_INVERTED = re.compile(
+    r"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?"
+    r"(?-i:came|comes|was|is)[ \t]+"
+    rf"(?-i:{'|'.join(sorted(_CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS))})"
+    rf"(?:[ \t]+{_TAG_WORD}){{1,2}}"
+    r"(?=[ \t]*[,.!?:;])")
+# A named subject and a direct reporting verb followed by words the direct
+# rule cannot read ("Kit said it flatly.") is the quotation's own tag too
+# (#2454). The subject must be a capitalised name: a pronoun or a determiner
+# phrase there ("She said this after a pause.") may be the speaker the
+# quotation continues, so it keeps the continuation.
+_CONTINUATION_OWN_TAG_NAMED_CLAUSE = re.compile(
+    rf"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?(?P<subject>{_TAG_NAME})[ \t]+"
+    rf"{_SOURCE_TAG_VERBS}\b", re.IGNORECASE)
+# A direct reporting verb followed by a capitalised word is the quotation's
+# own inverted tag, however many words follow the name ("says Mr. Ben with
+# the air of a tired man,"). The verb-first shape above reads at most three
+# words before punctuation, so a longer tail used to let the quotation inherit
+# the earlier speaker (#2387 F1). Up to five words are read, so the word after
+# the name shows whether the subject is coordinated ("Kit and Ben").
+_CONTINUATION_OWN_TAG_INVERTED_NAMED = re.compile(
+    r"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?"
+    rf"{_SOURCE_TAG_VERBS}[ \t]+"
+    rf"(?P<title>{_TAG_DOTTED_TITLE}[ \t]+)?"
+    rf"(?P<words>{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,4}})", re.IGNORECASE)
+_CONTINUATION_COORDINATORS = frozenset({"and", "or"})
+# A colon may introduce the tag ("No": Kit said it flatly.), and a tag may sit
+# in parentheses ("No" (Kit said).) (#2454). A parenthesis holds a tag only
+# when it is subject-first: a stage direction there ("(apostrophising Adèle)",
+# "(with a faltering voice)") is the same speaker's action.
+_CONTINUATION_COLON_INTRODUCER = re.compile(r"^[ \t]*:")
+_CONTINUATION_PARENTHESISED_TAG = re.compile(r"^[ \t]*\((?P<tag>[^()]{1,80})\)")
 # A period inside a title abbreviation ("Mrs. Bennet said.", "Col. Brandon
 # said.") is a character _TAG_WORD cannot cross, so the continuation guards
 # would miss the quotation's own tag or beat. This is a shape, not a second
@@ -7474,8 +7522,9 @@ _CONTINUATION_OWN_TAG_VERB_FIRST = re.compile(
 # Out-of-vocabulary titles ("Col.", "M.", "Messrs.") therefore work without
 # extending #2388's NAME_TITLE_PREFIXES. A coordinated title may spell its
 # conjunction as "&" ("Mr. & Mrs. Bennet said."); the guard shapes read words,
-# so "&" is normalised to "and" before matching (#2391 r7 LOW 2).
-_CONTINUATION_AMPERSAND = re.compile(r"[ \t]+&[ \t]+")
+# so "&" is normalised to "and" before matching (#2391 r7 LOW 2), with or
+# without spaces around it ("Mr.&Mrs. Bennet said.", #2454).
+_CONTINUATION_AMPERSAND = re.compile(r"[ \t]*&[ \t]*")
 _CONTINUATION_DOTTED_ABBREVIATION = re.compile(
     r"\b(?P<title>[A-Z][a-z]{0,5})\.(?=[ \t]+(?:[A-Z]|and\b))")
 # A tag attached by a dash directly after the closing mark is the quotation's
@@ -13674,17 +13723,23 @@ def _is_unverified_reporting_clause(tail, prior_context=""):
 # continuation of the tag before it (#2391 r6 BLOCKER 1).
 _CONTINUATION_LINE_WRAP = re.compile(rf"[ \t]*{_LINE_BREAK}[ \t]*")
 _CONTINUATION_TRAILING_LINE_BREAK = re.compile(rf"{_LINE_BREAK}[ \t]*$")
+_DIRECT_TAG_LINE_BREAK = re.compile(_LINE_BREAK)
 # A beat's pre-subject adverb is sentence-initial, so its first letter may be
 # uppercase ("Slowly, Kit shook his head."); _TAG_ADVERB is lowercase-only.
 _CONTINUATION_BEAT_ADVERB = (
     r"(?-i:[A-Za-z][\w’'" + _SILENT_IN_WORD + r"-]*ly)")
 # A coordinated adverb phrase before the subject is still the beat's adverb
 # slot, not its subject: "Slowly and carefully, Kit shook his head." and
-# "Slowly, carefully, Kit shook his head." (#2391 r7 LOW 1).
+# "Slowly, carefully, Kit shook his head." (#2391 r7 LOW 1). A list runs to
+# four adverbs joined by "and" or a comma, and a later adverb may carry one
+# lowercase word before it: a degree word ("Slowly and somewhat reluctantly,
+# Kit…") or the "and" of a ", and" list ("Slowly, carefully, and quietly,
+# Kit…"). "Slowly, carefully and quietly, Kit…" is covered too (#2454).
+_CONTINUATION_BEAT_ADVERB_LINK = r"(?:[ \t]*,[ \t]*|[ \t]+and[ \t]+)"
 _CONTINUATION_BEAT_ADVERB_PHRASE = (
     rf"{_CONTINUATION_BEAT_ADVERB}"
-    rf"(?:[ \t]+and[ \t]+{_CONTINUATION_BEAT_ADVERB}"
-    rf"|[ \t]*,[ \t]*{_CONTINUATION_BEAT_ADVERB})?")
+    rf"(?:{_CONTINUATION_BEAT_ADVERB_LINK}"
+    rf"(?:(?-i:[a-z]+)[ \t]+)?{_CONTINUATION_BEAT_ADVERB}){{0,3}}")
 # A sentence opener can repeat, and a repeat word can follow it: "Then again
 # Kit laughed.", "And then Kit laughed.". Neither word is the beat's subject.
 _CONTINUATION_BEAT_REPEAT_ALT = "again|once|twice|too|also"
@@ -13705,9 +13760,27 @@ _CONTINUATION_OWN_TAG_LONG_SUBJECT = re.compile(
 
 
 def _fold_continuation_line_wraps(text):
-    """Fold one paragraph's hard line wraps to spaces; a blank line ends it."""
+    """Fold one paragraph's hard line wraps to spaces; a paragraph break ends it.
+
+    A line break is CRLF, a lone CR or LF (`_LINE_BREAK`), and a paragraph
+    break is two of them with only horizontal whitespace between.
+    """
     paragraph = _PARAGRAPH_BREAK.split(text, 1)[0]
     return _CONTINUATION_LINE_WRAP.sub(" ", paragraph)
+
+
+def _get_direct_tag_tail(text):
+    """One paragraph of `text` with each single line break as same-length spaces.
+
+    The direct speech-tag read uses this, so a tag split across one hard wrap
+    matches (#2387) while every offset into the result is still the offset
+    into `text`. `_SOURCE_SPEECH_TAG` separates words with `[ \t]+`, so a CRLF
+    read as two spaces is the same gap. A paragraph break ends the tail, the
+    same reading `_fold_continuation_line_wraps` uses.
+    """
+    paragraph = _PARAGRAPH_BREAK.split(text, 1)[0]
+    return _DIRECT_TAG_LINE_BREAK.sub(
+        lambda match: " " * len(match.group(0)), paragraph)
 
 
 def _flatten_continuation_dotted_title(tail):
@@ -13740,6 +13813,80 @@ def _get_continuation_tag_verb(match):
     return None
 
 
+def _get_continuation_named_clause_subject(tail):
+    """The name that opens `tail` before a direct speech verb, or None.
+
+    "Kit said it flatly." is the quotation's own tag even though the direct
+    rule cannot read the words after the verb (#2454), and its subject is
+    "Kit". A pronoun, a determiner or a sentence opener as the first word is
+    not a name, so those return None.
+    """
+    named = _CONTINUATION_OWN_TAG_NAMED_CLAUSE.match(tail)
+    if named is None:
+        return None
+    subject = named.group("subject")
+    first = subject.split()[0]
+    key = first.casefold()
+    if (first[:1].isupper() and key not in _CONTINUATION_TAG_PRONOUNS
+            and key not in _CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS
+            and key not in _SENTENCE_OPENING_WORDS):
+        return subject
+    return None
+
+
+def _is_continuation_named_clause(tail):
+    """Whether `tail` opens with a capitalised name and a direct speech verb."""
+    return _get_continuation_named_clause_subject(tail) is not None
+
+
+def _get_continuation_inverted_named_tag(tail):
+    """The inverted tag with a capitalised subject that opens `tail`, or None.
+
+    `tail` is the text after the closing quote, with or without the guard's
+    flattened titles. "says Mr. Ben with the air of a tired man," and "said
+    Kit and Ben," match. "said he with a smile," does not, because its
+    subject is lowercase.
+    """
+    match = _CONTINUATION_OWN_TAG_INVERTED_NAMED.match(tail)
+    if match is None:
+        return None
+    # A dotted title in any case marks the quotation's own tag (#2387 L1).
+    return match if match.group("title") or match.group("words")[:1].isupper() else None
+
+
+def _get_continuation_inverted_tag_subject(tail):
+    """The one name an inverted tag at the start of `tail` gives, or None.
+
+    `tail` is the folded text after the closing quote; a tag behind a colon
+    introducer gives no subject, so its quotation abstains. The subject is the
+    dotted title, if any, and the capitalised words after the verb ("Mr. Ben"
+    in "says Mr. Ben with the air of a tired man,"). The title keeps its
+    period, because the resolver reads "Mr. Ben" as a title and "Mr Ben" as
+    an unknown two-word name. It is None when the subject is coordinated
+    ("Kit and Ben", "Mr. and Mrs. Vale"), because the tag names two people. A
+    possessive ("Kit's mother") and a capitalised pronoun, determiner or
+    sentence opener ("said I", "said The man") are left to the resolver,
+    which names nobody for them.
+    """
+    tail = _CONTINUATION_AMPERSAND.sub(" and ", tail)
+    match = _get_continuation_inverted_named_tag(tail)
+    if match is None:
+        return None
+    words = match.group("words").split()
+    count = 0
+    while count < len(words) and words[count][:1].isupper():
+        count += 1
+    if count < len(words) and words[count].casefold() in _CONTINUATION_COORDINATORS:
+        return None
+    return ((match.group("title") or "") + " ".join(words[:count])).strip()
+
+
+def _get_continuation_guard_text(tail):
+    """`tail` as the own-tag shapes read it: no colon introducer, flat titles."""
+    return _flatten_continuation_dotted_title(
+        _CONTINUATION_COLON_INTRODUCER.sub(" ", tail, count=1))
+
+
 def _has_continuation_own_tag(tail):
     """Whether the text after a closing quote carries that quotation's tag.
 
@@ -13747,7 +13894,10 @@ def _has_continuation_own_tag(tail):
     "Kit said to Nita."), the same rule behind a dash introducer
     ("No"-Kit said.), a clause-shaped tag ("Kit began.", "Kit went on.",
     "Kit, however, said.", "Kit (smiling) said."), or that clause inverted
-    ("began Kit.", "interposed Kit.", "came Kit's reply."). A subject longer
+    ("began Kit.", "interposed Kit.", "came Kit's reply.", "came the
+    reply."), behind a colon or in parentheses ("(Kit said)."), or with
+    words the direct rule cannot read after its verb ("Kit said it
+    flatly.", "says Mr. Ben with the air of a tired man,"). A subject longer
     than the direct rule's four-word cap ("the old man by the door said.")
     is still recognised, because a quotation with a tag of its own must never
     inherit the previous speaker. A title abbreviation's period ("Mrs. Bennet
@@ -13757,7 +13907,13 @@ def _has_continuation_own_tag(tail):
     the previous quotation's speaker; it also means the dash/clause form is
     not evidence.
     """
-    tail = _flatten_continuation_dotted_title(tail)
+    parenthesised = _CONTINUATION_PARENTHESISED_TAG.match(tail)
+    if parenthesised:
+        inner = _flatten_continuation_dotted_title(parenthesised.group("tag") + ".")
+        if (_SOURCE_SPEECH_TAG.match(inner)
+                or _is_continuation_named_clause(inner)):
+            return True
+    tail = _get_continuation_guard_text(tail)
     if _SOURCE_SPEECH_TAG.match(tail):
         return True
     dash = _DASH_TAG_INTRODUCER.match(tail)
@@ -13772,7 +13928,11 @@ def _has_continuation_own_tag(tail):
                 or subject[0].casefold()
                 in _CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS):
             return True
-    return (_CONTINUATION_OWN_TAG_INVERTED.match(tail) is not None
+    if (_is_continuation_named_clause(tail)
+            or _get_continuation_inverted_named_tag(tail) is not None):
+        return True
+    return (_CONTINUATION_OWN_TAG_DETERMINER_INVERTED.match(tail) is not None
+            or _CONTINUATION_OWN_TAG_INVERTED.match(tail) is not None
             or _CONTINUATION_OWN_TAG_VERB_FIRST.match(tail) is not None
             or _CONTINUATION_OWN_TAG_LONG_SUBJECT.match(tail) is not None)
 
@@ -14089,6 +14249,23 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         """Speaker named by a direct or continuation tag, or None when unsure."""
         return resolve_name_speaker(match.group("before") or match.group("after"))
 
+    established_pool = established_names | set(aliases.values())
+
+    def is_own_tag_subject(subject, speaker):
+        """Whether a quotation's own tag subject names the continuation speaker.
+
+        The resolved subject must join `speaker` the way validation joins an
+        answer to tag evidence (`_is_same_tag_identity`), so the continuation
+        never contradicts an answer that names the own tag's subject (#2387
+        F1). A dotted title the cast does not establish ("Mr. Vholes" with
+        no cast) does not resolve, so it is compared as written.
+        """
+        label = resolve_name_speaker(subject)
+        if label is None and _is_dotted_title_name(subject):
+            label = remove_silent_word_characters(subject).upper()
+        return label is not None and _is_same_tag_identity(
+            label, speaker, established_pool)
+
     def get_following_tag_speaker(span_pos):
         """Speaker named by the tag immediately after a span, or None."""
         span_end = spans[span_pos][1]
@@ -14129,10 +14306,13 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         after = source_text[end:end + 160].lstrip(" \t")
         if not before or not after or (before[-1], after[0]) not in _TAG_QUOTE_PAIRS:
             continue
-        # The direct tag read stays exactly as main reads it (line-local), so
-        # direct evidence is byte-identical. The continuation guards below get
-        # the whole paragraph with its single line wraps folded (#2391 r5).
-        line_tail = after[1:].split("\n", 1)[0]
+        # The direct tag reads the paragraph with each single hard line wrap
+        # as spaces of the same length, so a tag split by a wrap ("said Anna
+        # / Vale.") is read and its offsets stay raw-source offsets for the
+        # exact-shift repair (#2387). A paragraph break still ends it. The
+        # continuation guards below get the same paragraph folded to single
+        # spaces (#2391 r5).
+        line_tail = _get_direct_tag_tail(after[1:])
         tail = _fold_continuation_line_wraps(after[1:])
         tag = _SOURCE_SPEECH_TAG.match(line_tail)
         if tag:
@@ -14183,8 +14363,14 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         # No direct tag after this quotation. A dash-attached tag or a
         # clause-shaped tag ("Kit began.", "Kit went on.") is still the
         # quotation's own tag, so it abstains instead of inheriting one.
+        # An inverted tag that names one person ("says Mr. Ben with the air
+        # of a tired man,") is kept, and the quotation inherits only when that
+        # person is the continuation's speaker (#2387 F1).
+        own_subject = None
         if _has_continuation_own_tag(tail):
-            continue
+            own_subject = _get_continuation_inverted_tag_subject(tail)
+            if own_subject is None:
+                continue
         # Otherwise a bare tag between this quotation and the previous one in
         # the same paragraph (``"Go," Nita said. "Now."``) names this
         # continuation's speaker. This is validation-only name evidence: it
@@ -14223,6 +14409,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         speaker = resolve_tag_speaker(cont_tag)
         if speaker is None:
             continue
+        if own_subject is not None and not is_own_tag_subject(own_subject, speaker):
+            continue
         beat = _get_continuation_action_beat_subject(tail)
         if beat is not None and resolve_name_speaker(beat) != speaker:
             # The quotation is followed by a clause about another character, so
@@ -14244,8 +14432,19 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 # A tag the direct read cannot resolve (a dotted title, a long
                 # subject) still marks another speaker. The paragraph holds two
                 # tagged speakers, so the nearer tag may be either: abstain
-                # (#2391 r6 LOW 1).
-                paragraph_speakers.add(None)
+                # (#2391 r6 LOW 1). A named clause ("Kit asked herself.")
+                # names its speaker, so its subject is resolved first. It
+                # abstains only when it names someone else or cannot be
+                # resolved (#2454). An inverted tag that names one person
+                # ("says Mr. Ben with the air of a tired man,") is read the
+                # same way (#2387 F1).
+                gap_tail = _fold_continuation_line_wraps(gap)
+                subject = (_get_continuation_named_clause_subject(
+                    _get_continuation_guard_text(gap_tail))
+                           or _get_continuation_inverted_tag_subject(gap_tail))
+                paragraph_speakers.add(
+                    speaker if subject is not None
+                    and is_own_tag_subject(subject, speaker) else None)
             earlier -= 1
         if len(paragraph_speakers) >= 2:
             continue
