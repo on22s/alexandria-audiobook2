@@ -72,7 +72,10 @@ metadata=$("$REPO/tools/regen_derived.sh" --metadata) || exit 1
 python=${metadata%%$'\n'*}
 generated_paths=()
 while IFS= read -r generated_path; do
-    generated_paths+=("$generated_path")
+    generated_path="${generated_path%$'\r'}"
+    if [ -n "${generated_path//[[:space:]]/}" ]; then
+        generated_paths+=("$generated_path")
+    fi
 done <<< "${metadata#*$'\n'}"
 
 if [ "$goals_only_pointer" = 1 ]; then
@@ -94,7 +97,7 @@ fi
 echo "regenerating"
 "$REPO/tools/regen_derived.sh" || exit 1
 
-git -C "$REPO" add -- "${generated_paths[@]}" 2>/dev/null || true
+"$REPO/tools/stage_derived.sh" resolve_generated "${generated_paths[@]}" >/dev/null || exit 1
 
 still=$(git -C "$REPO" diff --name-only --diff-filter=U)
 if [ -n "$still" ]; then
