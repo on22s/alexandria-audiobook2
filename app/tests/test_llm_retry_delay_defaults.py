@@ -11,6 +11,7 @@ from unittest.mock import patch
 import generate_personas
 import three_pass_generate
 from config_settings import LLMConfig, get_llm_retry_delay_settings
+from tests.test_support import app_python_files
 
 APP = Path(__file__).resolve().parent.parent
 FIELDS = ("retry_initial_delay_seconds", "retry_multiplier",
@@ -86,9 +87,9 @@ class RetryDelaySitesTest(unittest.TestCase):
 
     def test_no_app_module_repeats_a_retry_default(self):
         found = {}
-        for path in sorted(APP.rglob("*.py")):
+        for path in app_python_files(APP):
             relative = path.relative_to(APP)
-            if relative.parts[0] in ("env", "tests"):
+            if relative.parts[0] == "tests":
                 continue
             fallbacks = _get_retry_fallbacks(ast.parse(path.read_text(encoding="utf-8")))
             if fallbacks:
