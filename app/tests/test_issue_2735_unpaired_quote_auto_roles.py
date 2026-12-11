@@ -427,6 +427,24 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
         self.assertIsNone(pq._get_auto_bound_confirmation(
             guards, "The musicians waited. ", "Their voices carried through the chapel."))
 
+        # The public analyzer reaches both helpers once a sentence sits
+        # between the blank line and the reading clause (Q-E score 2, N1).
+        public = (
+            (True, "Another guard waited.{}It was dark. The guard read: “Wait!” His voice carried."),
+            (pq.BOUND_AUTO_QUOTE_ROLES,
+             "The musicians waited.{}It was dark. The guards read: “Wait!” Their voices carried through the chapel."),
+        )
+        for policy, shape in public:
+            settled = "auto_quote_roles_skipped_no_auto_quote_spans"
+            for blank, reason in (("\n \n", settled), ("\n\t\n", settled),
+                                  ("\r\n\r\n", settled), ("\n", "auto_quote_role_undecided")):
+                text = shape.format(blank)
+                with self.subTest(policy=policy, blank=blank):
+                    analysis = pq.analyze_outer_quote_regions(text, auto_quote_roles=policy)
+                    decision = tp.quote_regions_decision(
+                        "auto", text, analysis, auto_quote_roles=policy, with_reason=True)
+                    self.assertEqual(reason, decision[-1])
+
     def test_wrong_way_closer_and_crossing_boundaries_defer_to_model(self):
         cases = (
             ("repaired_wrong_way", WRONG_WAY_REPAIRED, False),
