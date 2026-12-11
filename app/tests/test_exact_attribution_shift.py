@@ -102,6 +102,26 @@ class ExactShiftTests(unittest.TestCase):
             result = self.repair(frozen=frozen,source=source)
             bounds = result['accepted_metadata']['repairs'][0]['narration_bounds']
             self.assertEqual(text,source[slice(*bounds)])
+    def test_tag_split_by_one_hard_wrap_keeps_raw_offsets(self):
+        # #2387: the direct read folds one hard wrap, and every proof offset
+        # still indexes the raw source, so the repair slices the wrapped tag
+        # itself. A narration row that spells the wrap as a space is not the
+        # source text, so the repair abstains on it.
+        for wrapped in ('said\nAlice.', 'said\r\nAlice.', 'Alice\nsaid.'):
+            source = '“Yes,” ' + wrapped
+            frozen = [FROZEN[0], {**FROZEN[1], 'text': wrapped}]
+            with self.subTest(source=source):
+                result = self.repair(frozen=frozen, source=source)
+                # The repair must run; without the wrapped read it abstains.
+                self.assertIn('accepted_metadata', result)
+                repair = result['accepted_metadata']['repairs'][0]
+                self.assertEqual(wrapped, source[slice(*repair['narration_bounds'])])
+                self.assertEqual('Alice', source[slice(*repair['name_bounds'])])
+                self.assertEqual(' ' + wrapped[:-1],
+                                 source[slice(*repair['reporting_tag_bounds'])])
+                spaced = [FROZEN[0], {**FROZEN[1], 'text': ' '.join(wrapped.split())}]
+                self.assertNotIn('accepted_metadata',
+                                 self.repair(frozen=spaced, source=source))
     def test_alias_and_ambiguous_identity(self):
         self.assertIn('accepted_metadata',self.repair(answer=[SHIFT[0],{**SHIFT[1],'speaker':'ALLY'}],aliases={'ALLY':'ALICE'}))
         self.assertNotIn('accepted_metadata',self.repair(names=('ALICE JONES','ALICE SMITH')))

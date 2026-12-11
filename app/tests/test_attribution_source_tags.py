@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 import three_pass_generate as tp
 from generate_script import LLMGenParams
-from pass_quality import get_attribution_tag_evidence, validate_attribution
+from pass_quality import (get_attribution_tag_evidence, get_attribution_tag_proofs,
+                          validate_attribution)
 from tests.test_three_pass_generate import _client_returning
 
 
@@ -561,6 +562,75 @@ class SourceTagTests(unittest.TestCase):
                          pq._get_continuation_action_beat_subject(
                              ' Mrs. Bennet said.'))
 
+    def test_continuation_own_tag_rarer_spellings_and_beat_openers(self):
+        # #2454: a quotation with its own tag, or a beat naming another
+        # character, must not inherit Nita, so a correct KIT is never flagged.
+        names = {'NITA', 'KIT', 'MR BENNET', 'MRS BENNET'}
+
+        def evidence(text, source):
+            frozen = [{'type': 'SPOKEN', 'text': 'Go,'},
+                      {'type': 'NARRATOR', 'text': 'Nita said.'},
+                      {'type': 'SPOKEN', 'text': text}]
+            return get_attribution_tag_evidence(frozen, source, names)
+
+        for text, source in (
+                # An inverted tag whose subject is an unnamed determiner phrase.
+                ('No,', '“Go,” Nita said. “No,” came the reply.'),
+                ('No,', '“Go,” Nita said. “No,” was her answer.'),
+                ('No,', '“Go,” Nita said. “No,” came his quiet answer.'),
+                ('No,', '“Go,” Nita said. “No,” came the quiet reply.'),
+                # A tag in parentheses, or behind a colon with words after the
+                # verb that the direct rule cannot read.
+                ('No', '“Go,” Nita said. “No” (Kit said).'),
+                ('No', '“Go,” Nita said. “No” (Kit said quietly).'),
+                # A title outside the dotted vocabulary inside the
+                # parentheses: its period is dropped before the read.
+                ('No', '“Go,” Nita said. “No” (Col. Vale said).'),
+                ('No', '“Go,” Nita said. “No”: Kit said it flatly.'),
+                ('No,', '“Go,” Nita said. “No,” Kit said it flatly.'),
+                # A coordinated title written with "&" and no spaces.
+                ('No,', '“Go,” Nita said. “No,” Mr.&Mrs. Bennet said.'),
+                # A coordinated adverb list before the beat's subject.
+                ('No.', '“Go,” Nita said. “No.” Slowly and somewhat '
+                        'reluctantly, Kit laughed.'),
+                ('No.', '“Go,” Nita said. “No.” Slowly, carefully and '
+                        'quietly, Kit laughed.'),
+                ('No.', '“Go,” Nita said. “No.” Slowly, carefully, and '
+                        'quietly, Kit laughed.'),
+                ('No.', '“Go,” Nita said. “No.” Then, slowly, carefully, Kit '
+                        'laughed.')):
+            with self.subTest(source=source):
+                self.assertEqual({0: 'NITA'}, evidence(text, source))
+        # Controls: the same shapes without a tag or a named subject keep the
+        # continuation. A preposition, a participle or a sentence opener
+        # before a determiner phrase is the same speaker's action, and so is
+        # a stage direction in parentheses; a pronoun with a direct verb and
+        # more words may be Nita herself ("She said this after a pause."), and
+        # a beat whose subject is a pronoun names nobody.
+        for text, source in (
+                ('No,', '“Go,” Nita said. “No,” with a sudden smile.'),
+                ('No,', '“Go,” Nita said. “No,” turning her head.'),
+                ('No,', '“Go,” Nita said. “No,” and the man left.'),
+                ('No', '“Go,” Nita said. “No” (addressing Kit).'),
+                ('No', '“Go,” Nita said. “No” (with a faltering voice).'),
+                ('No,', '“Go,” Nita said. “No,” she said it flatly.'),
+                ('No.', '“Go,” Nita said. “No.” And she said it flatly.'),
+                ('No,', '“Go,” Nita said. “No,” The man said it flatly.'),
+                # A lowercase subject that is not a pronoun or a determiner is
+                # not a name either, so the named clause does not read it.
+                ('No,', '“Go,” Nita said. “No,” somebody said it flatly.'),
+                # The determiner-inverted subject is the determiner and at
+                # most two words; "came the quiet reply." above is the
+                # positive side of this boundary.
+                ('No,', '“Go,” Nita said. “No,” came the quiet old reply.'),
+                ('No', '“Go,” Nita said. “No” (she smiled).'),
+                ('No.', '“Go,” Nita said. “No.” Slowly and somewhat '
+                        'reluctantly, she laughed.'),
+                ('No.', '“Go,” Nita said. “No.” Slowly, carefully and '
+                        'quietly, Nita laughed.')):
+            with self.subTest(control=source):
+                self.assertEqual({0: 'NITA', 2: 'NITA'}, evidence(text, source))
+
     def test_continuation_abstains_when_the_paragraph_has_two_tagged_speakers(self):
         # LOW 3: a third quotation in a paragraph that already carries two
         # different tagged speakers must not inherit the nearer one.
@@ -589,17 +659,20 @@ class SourceTagTests(unittest.TestCase):
                  {0: 'NITA', 2: 'KIT'}),
                 ('“Go,” Nita said.\r“No,” said Kit. “Yes.”',
                  {0: 'NITA', 2: 'KIT'}),
-                # A wrap inside B's own tag keeps the continuation guard's
-                # abstention; the line-local direct read simply loses B's direct
-                # evidence, which is still safer than inheriting Nita.
-                ('“Go,” Nita said. “No,” said\nKit. “Yes.”', {0: 'NITA'}),
+                # A wrap inside B's own tag is read by the direct tag too
+                # (#2387), so B keeps its own evidence, exactly as on one line.
+                ('“Go,” Nita said. “No,” said\nKit. “Yes.”',
+                 {0: 'NITA', 2: 'KIT'}),
                 ('“Go,” Nita said. “No,” said Kit.\n“Yes.”',
                  {0: 'NITA', 2: 'KIT'}),
                 # The following-tag read folds its line wrap: without the fold
                 # the first speaker's tag is unreadable and the third quotation
-                # inherits the second speaker (NIT 2, #2391 r6).
-                ('“Go,” Nita\nsaid. “No,” said Kit. “Yes.”', {2: 'KIT'}),
-                ('“Go,” said\nNita. “No,” said Kit. “Yes.”', {2: 'KIT'})):
+                # inherits the second speaker (NIT 2, #2391 r6). The direct read
+                # reads the wrapped first tag as well (#2387).
+                ('“Go,” Nita\nsaid. “No,” said Kit. “Yes.”',
+                 {0: 'NITA', 2: 'KIT'}),
+                ('“Go,” said\nNita. “No,” said Kit. “Yes.”',
+                 {0: 'NITA', 2: 'KIT'})):
             with self.subTest(wrapped=wrapped):
                 self.assertEqual(expected,
                                  get_attribution_tag_evidence(
@@ -661,6 +734,217 @@ class SourceTagTests(unittest.TestCase):
         self.assertNotIn(4, get_attribution_tag_evidence(
             frozen, '“Go,” said Nita. “No,” said Kit. “Yes.”', names))
 
+    def test_a_named_clause_in_the_paragraph_names_its_speaker(self):
+        # #2454, owner decision of 2026-12-11: an earlier named clause ("Kit
+        # asked herself.") is an own tag the direct read cannot resolve. The
+        # paragraph two-speaker check now resolves its subject. It abstains
+        # only when the subject names another speaker or cannot be resolved.
+        frozen = [
+            {'type': 'SPOKEN', 'text': 'Is it late?'},
+            {'type': 'NARRATOR', 'text': 'Kit asked herself.'},
+            {'type': 'SPOKEN', 'text': 'It is late,'},
+            {'type': 'NARRATOR', 'text': 'continued Kit,'},
+            {'type': 'SPOKEN', 'text': 'and cold.'},
+        ]
+        names = {'KIT', 'BEN', 'MRS VALE'}
+        for source, speaker in (
+                ('“Is it late?” Kit asked herself. “It is late,” continued '
+                 'Kit, “and cold.”', 'KIT'),
+                ('“Is it late?” Kit\nasked herself. “It is late,” continued '
+                 'Kit, “and cold.”', 'KIT'),
+                ('“Is it late?”: Kit asked herself. “It is late,” continued '
+                 'Kit, “and cold.”', 'KIT'),
+                ('“Is it late?” Mrs. Vale asked herself. “It is late,” '
+                 'continued Mrs. Vale, “and cold.”', 'MRS VALE')):
+            with self.subTest(agrees=source):
+                self.assertEqual({2: speaker, 4: speaker},
+                                 get_attribution_tag_evidence(
+                                     frozen, source, names))
+        # The clause names another speaker: Ben from the roster, or Zork,
+        # whom only the source attests.
+        for source in (
+                '“Is it late?” Ben asked himself. “It is late,” continued '
+                'Kit, “and cold.”',
+                '“Is it late?” Zork asked himself. “It is late,” continued '
+                'Kit, “and cold.”'):
+            with self.subTest(abstains=source):
+                self.assertEqual({2: 'KIT'}, get_attribution_tag_evidence(
+                    frozen, source, names))
+        # The subject does not resolve to one speaker: "Kit" fits both Kits
+        # of the roster, so the clause may name the other one.
+        self.assertEqual({2: 'KIT VALE'}, get_attribution_tag_evidence(
+            frozen, '“Is it late?” Kit asked herself. “It is late,” continued '
+                    'Kit Vale, “and cold.”', {'KIT VALE', 'KIT BROWN'}))
+
+    def test_a_dotted_title_period_does_not_end_the_tag_name(self):
+        # Leftover A of #2387: when the words after "Mr. Vale" do not complete
+        # a direct tag, the name used to back off to the bare title "Mr", with
+        # the title's period read as the tag's full stop. The unresolvable
+        # title then counted as the quotation's own tag and blocked the
+        # continuation the previous tag gives.
+        import pass_quality as pq
+        names = {'VALE', 'BEN', 'KIT'}
+        frozen = [
+            {'type': 'SPOKEN', 'text': 'Wait,'},
+            {'type': 'NARRATOR', 'text': 'returns Vale,'},
+            {'type': 'SPOKEN', 'text': 'go on,'},
+            {'type': 'NARRATOR', 'text': 'says Vale with the air of a man,'},
+            {'type': 'SPOKEN', 'text': 'and stop.'},
+        ]
+        for title in ('Mr', 'Mrs', 'Ms', 'Dr'):
+            for gap in (' ', '\n'):
+                source = (f'“Wait,” returns Vale, “go on,” says{gap}{title}. '
+                          'Vale with the air of a tired man, “and stop.”')
+                with self.subTest(title=title, gap=gap):
+                    self.assertEqual({0: 'VALE', 2: 'VALE'},
+                                     get_attribution_tag_evidence(
+                                         frozen, source, names))
+                    self.assertIsNone(pq._SOURCE_SPEECH_TAG.match(
+                        f' says {title}. Vale with the air of a tired man,'))
+            with self.subTest(direct=title):
+                self.assertEqual({0: 'VALE'}, get_attribution_tag_evidence(
+                    [{'type': 'SPOKEN', 'text': 'Go,'}],
+                    f'“Go,” says {title}. Vale. Ben looked at Vale.', names))
+        # The guard rejects a bare title only when a space or tab follows its
+        # period. At the end of the text or before a line break, the bare
+        # title is still read as the tag's whole name.
+        for ending in (' says Mr.', ' says Mr.\n', ' says Mr.\n\nVale left.'):
+            with self.subTest(ending=ending):
+                self.assertEqual('Mr', pq._SOURCE_SPEECH_TAG.match(ending)
+                                 .group('after'))
+        # A period after any other word still ends the tag, even when a
+        # capitalised word follows it as it would follow a title.
+        self.assertEqual(
+            'Kit', pq._SOURCE_SPEECH_TAG.match(' says Kit. Vale nodded.')
+            .group('after'))
+        self.assertEqual({0: 'KIT'}, get_attribution_tag_evidence(
+            [{'type': 'SPOKEN', 'text': 'Go,'}],
+            '“Go,” says Kit. Vale nodded at Kit.', names))
+        self.assertEqual({0: 'VALE', 2: 'KIT'}, get_attribution_tag_evidence(
+            frozen, '“Wait,” returns Vale, “go on,” says Kit. Vale left with '
+                    'the air of a tired man, “and stop.”', names))
+        # A coordinated title names two people. Its tag does not resolve, so
+        # the quotation keeps its own-tag abstention and inherits nothing.
+        self.assertEqual({0: 'VALE'}, get_attribution_tag_evidence(
+            frozen, '“Wait,” returns Vale, “go on,” says Mr. and Mrs. Vale '
+                    'with the air of tired people, “and stop.”', names))
+
+    def test_an_inverted_tag_with_a_long_tail_names_its_own_speaker(self):
+        # #2387 F1: "says Mr. Ben with the air of a tired man," is the
+        # quotation's own tag, however long its tail. The quotation inherits
+        # the earlier "returns Vale," only when its own tag names Vale too.
+        # Before the fix it inherited Vale whatever its tag named, and the
+        # validator then told a right BEN answer that the tag names VALE.
+        names = {'VALE', 'BEN', 'KIT'}
+        frozen = [
+            {'type': 'SPOKEN', 'text': 'Wait,'},
+            {'type': 'NARRATOR', 'text': 'returns Vale,'},
+            {'type': 'SPOKEN', 'text': 'go on,'},
+            {'type': 'NARRATOR', 'text': 'says Ben with the air of a man,'},
+            {'type': 'SPOKEN', 'text': 'and stop.'},
+        ]
+
+        def source(verb, name, gap=' '):
+            return (f'“Wait,” returns Vale, “go on,” {verb}{gap}{name} with '
+                    'the air of a tired man, “and stop.”')
+
+        def answers(speaker):
+            return [{'n': 0, 'speaker': 'VALE'}, {'n': 1, 'speaker': 'NARRATOR'},
+                    {'n': 2, 'speaker': speaker},
+                    {'n': 3, 'speaker': 'NARRATOR'}, {'n': 4, 'speaker': speaker}]
+
+        # A lowercase subject after a lowercase title is the bare title, and
+        # abstains: it must not inherit Vale either.
+        # `mrs. Vale` abstains rather than keeping Vale, which is safe.
+        for lower in (source('says', 'mr. ben'), source('says', 'mrs. Ben')):
+            with self.subTest(other=lower):
+                self.assertEqual({0: 'VALE'}, get_attribution_tag_evidence(frozen, lower, names))
+                self.assertTrue(validate_attribution(frozen, answers('BEN'), source_text=lower,
+                                                     known_names=names)['passed'])
+        for title in ('', 'Mr. ', 'Mrs. ', 'Ms. ', 'Dr. ', 'MR. ', 'MRS. ',
+                      'DR. ', 'mr. '):
+            for verb, gap in (('says', ' '), ('says', '\n'),
+                              ('observes', ' ')):
+                other = source(verb, f'{title}Ben', gap)
+                same = source(verb, f'{title}Vale', gap)
+                with self.subTest(other=other):
+                    self.assertEqual({0: 'VALE'}, get_attribution_tag_evidence(
+                        frozen, other, names))
+                    report = validate_attribution(
+                        frozen, answers('BEN'), source_text=other,
+                        known_names=names)
+                    self.assertTrue(report['passed'], report)
+                with self.subTest(same=same):
+                    self.assertEqual({0: 'VALE', 2: 'VALE'},
+                                     get_attribution_tag_evidence(
+                                         frozen, same, names))
+                    # The same-speaker tag still corrects a wrong answer.
+                    report = validate_attribution(
+                        frozen, answers('BEN'), source_text=same,
+                        known_names=names)
+                    self.assertEqual(
+                        ['speaker_contradicts_source_tag'],
+                        [finding['code'] for finding in report['findings']])
+                    self.assertEqual('VALE', report['findings'][0]['expected'])
+        # A tag that does not name exactly one person inherits nothing: a
+        # coordinated subject that starts with Vale, a possessive, and a name
+        # only the source attests.
+        for name in ('Vale and Ben', 'Vale & Ben', 'Vale’s brother',
+                     'Mary Vale'):
+            with self.subTest(abstains=name):
+                self.assertEqual({0: 'VALE'}, get_attribution_tag_evidence(
+                    frozen, source('says', name), names))
+        # A pronoun is not a name, so it may be Vale and keeps the
+        # continuation, as before.
+        self.assertEqual({0: 'VALE', 2: 'VALE'}, get_attribution_tag_evidence(
+            frozen, source('says', 'he'), names))
+        # With no cast, "Mr. Vale" cannot resolve, because source attestation
+        # never establishes a titled name. It is compared as written and joins
+        # "Vale" the way validation would join it, so the continuation stays.
+        # "Mrs. Vale" is the wife and does not join, and a full name joins a
+        # tag that spells only its first word.
+        for name, expected in (('Mr. Vale', {0: 'VALE', 2: 'VALE'}),
+                               ('Mrs. Vale', {0: 'VALE'}),
+                               ('Mr. Ben', {0: 'VALE'})):
+            with self.subTest(no_cast=name):
+                self.assertEqual(expected, get_attribution_tag_evidence(
+                    frozen, source('says', name), ()))
+        self.assertEqual({0: 'TOM', 2: 'TOM'}, get_attribution_tag_evidence(
+            frozen, '“Wait,” returns Tom, “go on,” says Tom Smart with the air '
+                    'of a tired man, “and stop.”', ()))
+        # The subject is every capitalised word after the verb. With two Kits
+        # in the roster, "Kit Vale" names one of them and "Kit" alone names
+        # neither.
+        two_kits = {'KIT VALE', 'KIT BROWN'}
+        for name, expected in (('Kit Vale', {0: 'KIT VALE', 2: 'KIT VALE'}),
+                               ('Kit Brown', {0: 'KIT VALE'})):
+            text = (f'“Wait,” returns Kit Vale, “go on,” says {name} with the '
+                    'air of a tired man, “and stop.”')
+            with self.subTest(two_kits=name):
+                self.assertEqual(expected, get_attribution_tag_evidence(
+                    frozen, text, two_kits))
+        # In the paragraph check, an earlier inverted tag with a long tail
+        # names its speaker too. A third quotation inherits Kit only when that
+        # tag names Kit.
+        frozen = [
+            {'type': 'SPOKEN', 'text': 'Wait,'},
+            {'type': 'NARRATOR', 'text': 'says Kit with the air of a man.'},
+            {'type': 'SPOKEN', 'text': 'Go,'},
+            {'type': 'NARRATOR', 'text': 'Kit said.'},
+            {'type': 'SPOKEN', 'text': 'Now.'},
+        ]
+        for name, roster, expected in (
+                ('Kit', names, {2: 'KIT', 4: 'KIT'}),
+                ('Mr. Ben', names, {2: 'KIT'}),
+                # No cast: the titled subject is compared as written.
+                ('Mr. Kit', (), {2: 'KIT', 4: 'KIT'}),
+                ('Mrs. Kit', (), {2: 'KIT'})):
+            paragraph = (f'“Wait,” says {name} with the air of a tired man. '
+                         '“Go,” Kit said. “Now.”')
+            with self.subTest(paragraph=paragraph, roster=roster):
+                self.assertEqual(expected, get_attribution_tag_evidence(
+                    frozen, paragraph, roster))
+
     def test_continuation_hard_wrap_matches_the_one_line_form(self):
         # Gutenberg prose is hard-wrapped. A single line break inside a
         # paragraph is only a space for every continuation guard (#2391 r5).
@@ -686,10 +970,9 @@ class SourceTagTests(unittest.TestCase):
                 self.assertEqual(one_line_expected,
                                  get_attribution_tag_evidence(
                                      own_tag, one_line, names))
-                # The line-local direct read loses B's own evidence when its
-                # tag is wrapped; the continuation guard must still abstain,
-                # never inherit Nita.
-                self.assertEqual({0: 'NITA'}, get_attribution_tag_evidence(
+                # The direct read folds the wrap (#2387), so B keeps its own
+                # evidence exactly as on one line and never inherits Nita.
+                self.assertEqual(one_line_expected, get_attribution_tag_evidence(
                     own_tag, wrapped, names))
         # Wrapping at every space is the strongest hard-wrap form. A wrap that
         # does not put the continuation's opening quote at the start of a line
@@ -741,20 +1024,22 @@ class SourceTagTests(unittest.TestCase):
             cont, '“Go,” Nita said.\r\n\r\n“No.”', names))
         # #2391 r7 BLOCKER 1: the reviewer's three CRLF repros. A bare CRLF is
         # one hard wrap, not a paragraph break, so each source is one paragraph
-        # and the evidence is byte-identical to main (main has no continuation
-        # path): the tag names the same speaker and the correct answer is not
-        # flagged. The wrap sits inside B's own tag, inside a long subject, and
-        # before an action beat.
-        for source, no_text in (
-                ('“Go,” Nita said. “No,” Kit\r\nsaid.', 'No,'),
-                ('“Go,” Nita said. “No.” Kit\r\ncrossed his arms.', 'No.'),
+        # and never inherits Nita: the correct answer is not flagged. The wrap
+        # sits inside B's own tag, inside a long subject, and before an action
+        # beat. The direct read folds the CRLF too, so B's wrapped own tag is
+        # B's evidence, as on one line (#2387).
+        for source, no_text, expected in (
+                ('“Go,” Nita said. “No,” Kit\r\nsaid.', 'No,',
+                 {0: 'NITA', 2: 'KIT'}),
+                ('“Go,” Nita said. “No.” Kit\r\ncrossed his arms.', 'No.',
+                 {0: 'NITA'}),
                 ('“Go,” Nita said. “No,” the stranger\r\nin the cloak said.',
-                 'No,')):
+                 'No,', {0: 'NITA'})):
             entries = [{'type': 'SPOKEN', 'text': 'Go,'},
                        {'type': 'NARRATOR', 'text': 'Nita said.'},
                        {'type': 'SPOKEN', 'text': no_text}]
             with self.subTest(source=source):
-                self.assertEqual({0: 'NITA'},
+                self.assertEqual(expected,
                                  get_attribution_tag_evidence(
                                      entries, source,
                                      names | {'THE STRANGER'}))
@@ -821,15 +1106,66 @@ class SourceTagTests(unittest.TestCase):
                          get_attribution_tag_evidence(
                              cont, '“Go,” Nita said. “No.”', names))
         # A lone CR and a CRLF are line breaks too, so a tag wrapped on either
-        # is still B's own tag and B abstains (#2391 r6 NIT 1, r7 BLOCKER 1)
-        # instead of inheriting Nita.
+        # is still B's own tag (#2391 r6 NIT 1, r7 BLOCKER 1): B never
+        # inherits Nita, and the direct read takes B's own name (#2387).
         for break_form in ('\r', '\r\n'):
             with self.subTest(break_form=break_form):
-                self.assertEqual({},
+                self.assertEqual({0: 'KIT'},
                                  get_attribution_tag_evidence(
                                      [{'type': 'SPOKEN', 'text': 'No,'}],
                                      '“Go,” Nita said. “No,” Kit'
                                      f'{break_form}said.', names))
+
+    def test_direct_tag_split_across_one_hard_wrap_is_read(self):
+        # #2387: a hard-wrapped source can split the tag at any space. One line
+        # break (LF, CRLF or a lone CR) inside the tag is only a space, so the
+        # direct tag reads it exactly as the one-line form.
+        entry = [{'type': 'SPOKEN', 'text': 'Let us go,'}]
+        for tag, names, expected in (
+                ('said Anna{}Vale.', {'ANNA VALE', 'BEN'}, 'ANNA VALE'),
+                ('said{}Anna.', {'ANNA', 'BEN'}, 'ANNA'),
+                ('Anna{}said.', {'ANNA', 'BEN'}, 'ANNA'),
+                ('Anna Vale{}said quietly.', {'ANNA VALE', 'BEN'}, 'ANNA VALE')):
+            one_line = f'“Let us go,” {tag.format(" ")} Ben looked at Anna Vale.'
+            self.assertEqual({0: expected},
+                             get_attribution_tag_evidence(entry, one_line, names))
+            for break_form in ('\n', '\r\n', '\r', ' \n\t'):
+                source = (f'“Let us go,” {tag.format(break_form)}'
+                          ' Ben looked at Anna Vale.')
+                with self.subTest(source=source):
+                    self.assertEqual({0: expected},
+                                     get_attribution_tag_evidence(
+                                         entry, source, names))
+                    # The proof keeps raw-source offsets: its name and tag
+                    # bounds slice the wrapped source itself.
+                    proofs, _ = get_attribution_tag_proofs(entry, source, names)
+                    name = source[slice(*proofs[0]['name_bounds'])]
+                    self.assertEqual(expected.split(),
+                                     name.upper().split())
+                    self.assertTrue(source[slice(
+                        *proofs[0]['reporting_tag_bounds'])].strip().startswith(
+                            tag.split('{}')[0].split()[0]))
+        # A paragraph break still ends the tag read: no evidence across it, in
+        # any spelling, wherever it falls.
+        for source in ('“Let us go,” said\n\nAnna. Ben looked at Anna.',
+                       '“Let us go,” said\r\n\r\nAnna. Ben looked at Anna.',
+                       '“Let us go,” said\r\rAnna. Ben looked at Anna.',
+                       '“Let us go,” said\n \t\nAnna. Ben looked at Anna.',
+                       '“Let us go,”\n\nsaid Anna. Ben looked at Anna.',
+                       '“Let us go,” Anna\n\nsaid. Ben looked at Anna.'):
+            with self.subTest(paragraph_break=source):
+                self.assertEqual({}, get_attribution_tag_evidence(
+                    entry, source, {'ANNA', 'BEN'}))
+        # The next-quotation guard still reads past a wrapped subject-first
+        # tag: a full-stop quotation followed by "Anna / said," and the next
+        # quotation takes no evidence, as on one line (#2388 gate 2).
+        stop = [{'type': 'SPOKEN', 'text': 'We leave now.'}]
+        for source in ('“We leave now.” Anna said, “and fast.”',
+                       '“We leave now.” Anna\nsaid, “and fast.”',
+                       '“We leave now.” Anna\nsaid,\n“and fast.”'):
+            with self.subTest(next_quote=source):
+                self.assertEqual({}, get_attribution_tag_evidence(
+                    stop, source, {'ANNA', 'BEN'}))
 
     def test_continuation_abstains_after_a_question(self):
         names = {'NITA', 'KIT'}
@@ -1496,6 +1832,35 @@ class SourceTagTests(unittest.TestCase):
         self.assertTrue(validate_attribution(
             entry, [{'n': 0, 'speaker': 'SR MARY'}],
             source_text=source, known_names=roster)['passed'])
+        # The carry is the title position only (#2466). A trailing "Sr" is the
+        # Senior suffix, a different person from the tag's Sister, and is
+        # refused like "Jr"; the leading "SR" abbreviation still joins.
+        source = '“Let us go,” said Sister Mary Vale. Ben waited.'
+        for label, joins in (('SR MARY VALE', True), ('MARY VALE', True),
+                             ('MARY VALE SR', False), ('MARY VALE JR', False)):
+            roster = {label, 'BEN'}
+            with self.subTest(sister_label=label):
+                self.assertEqual({0: 'SISTER MARY VALE'},
+                                 get_attribution_tag_evidence(entry, source, roster))
+                report = validate_attribution(
+                    entry, [{'n': 0, 'speaker': label}],
+                    source_text=source, known_names=roster)
+                self.assertIs(joins, report['passed'], report)
+                if not joins:
+                    self.assertEqual('speaker_contradicts_source_tag',
+                                     report['findings'][0]['code'])
+        # The same rule with a one-word name: "SR VALE" joins the tag's
+        # "Sister Vale", and the trailing Senior suffix "VALE SR" does not.
+        source = '“Let us go,” said Sister Vale. Ben waited.'
+        for label, joins in (('SR VALE', True), ('VALE SR', False)):
+            roster = {label, 'BEN'}
+            with self.subTest(short_sister_label=label):
+                self.assertEqual({0: 'SISTER VALE'},
+                                 get_attribution_tag_evidence(entry, source, roster))
+                report = validate_attribution(
+                    entry, [{'n': 0, 'speaker': label}],
+                    source_text=source, known_names=roster)
+                self.assertIs(joins, report['passed'], report)
         # "the Elder" cannot reach the join: the tag matcher rejects the
         # lowercase "the" in the name, so the tag abstains instead. The verdict
         # is still a pass, and "JOHN VALE ELDER" above covers the word itself.

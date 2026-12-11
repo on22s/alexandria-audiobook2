@@ -316,8 +316,8 @@ def _weak_dash_run_joins_words(text, start, stop):
     return not _DASH_VERB.match(text, stop)
 
 
-def _get_weak_dash_speech_body_start(text, start, end):
-    """-> offset of the speech a weak `--` opens on this line, or None.
+def _has_weak_dash_speech_opener(text, start, end):
+    """-> True when a weak `--` on this line opens speech.
 
     The ONE opener question (Rule 15, #2447 r11 BLOCKER 1): any hyphen run of
     two or more on the line opens speech unless a word character sits on BOTH
@@ -328,10 +328,12 @@ def _get_weak_dash_speech_body_start(text, start, end):
     `--- ` typo are the same opener. `start` is the first non-space character
     of the line and `end` its end offset.
 
-    The body offset returned is where the speech itself begins (after the
-    dash and its padding). The caller routes the WHOLE line and every later
-    line of the paragraph through it, so a speech whose tag sits after a
-    dropped opening dash (`¿En dónde…?--preguntó X--.`) is routed too
+    The speech may start on the next line: a hard wrap can leave the opener
+    last on its line (`Pepe le dijo: --`), and it opens the paragraph's
+    following lines like any other opener (#2456). A run with nothing on the
+    line before or after it (a rule of hyphens) is not an opener. The caller routes the WHOLE line and
+    every later line of the paragraph through it, so a speech whose tag sits
+    after a dropped opening dash (`¿En dónde…?--preguntó X--.`) is routed too
     (#2447 r9, r10, r11).
     """
     for run in _WEAK_DASH_RUN.finditer(text, start, end):
@@ -340,9 +342,9 @@ def _get_weak_dash_speech_body_start(text, start, end):
         body = run.end()
         while body < end and text[body] in " \t":
             body += 1
-        if body < end:
-            return body
-    return None
+        if body < end or text[start:run.start()].strip(" \t"):
+            return True
+    return False
 
 
 def _weak_dash_continuation_ranges(text):
@@ -362,7 +364,7 @@ def _weak_dash_continuation_ranges(text):
     instead (dialogue ambiguity, model speaker kept), never narration.
     Paragraphs are read with the shared `_paragraph_breaks` reading, so this
     cannot disagree with the rest of the module about where a paragraph ends
-    (Rule 15). Openers are the one shared `_get_weak_dash_speech_body_start`
+    (Rule 15). Openers are the one shared `_has_weak_dash_speech_opener`
     question, so a `word--word` interruption never starts a route. The caller
     asks only when `_weak_dash_dialogue_established` returned True, which
     refuses a book with any strong `—`/`–` line (`has_strong_dash_line`), so
@@ -386,7 +388,7 @@ def _weak_dash_continuation_ranges(text):
                 # Already inside a speech: the whole line is its continuation.
                 ranges.append((start, end))
                 continue
-            if _get_weak_dash_speech_body_start(text, start, end) is not None:
+            if _has_weak_dash_speech_opener(text, start, end):
                 # The line carries a weak `--` opener anywhere in it. The WHOLE
                 # line is routed, not only the text after the dash, so a speech
                 # whose tag follows a dropped opening dash keeps the model's
@@ -668,21 +670,22 @@ _DASH_FIRST_PERSON = frozenset(
     "repliqué interrumpí insistí expliqué comenté suspiré musité inquirí "
     "balbuceé gruñí espeté supliqué protesté advertí ordené confesé aclaré "
     "concluí declaré manifesté observé objeté indiqué".split())
-# The one table is a single string, Spanish forms first and French forms from
-# `dit` on. A French dash tag always carries an inverted subject
+# The one table is a single string, English and Spanish forms first and
+# French forms from `dit` on. A French dash tag always carries an inverted subject
 # (`disait-il`, `dit Emma`), so a subjectless French-only form with nothing
 # after it is speech, never a tag (`— …, disait:`, #2390 gate 2 B1). Derived
 # from the table itself so a new French form is covered without a second list
 # (Rule 15). Four forms occur in both halves (`exclama`, `insiste`,
-# `murmura`, `protesta`) and are common Spanish 3sg present tags, so the
-# Spanish half is subtracted; the set stays derived from the one table
-# (#2390 gate 3 N-1).
+# `murmura`, `protesta`) and are common Spanish 3sg present tags, so every
+# form before `dit` (the English and Spanish forms, `_DASH_NON_FRENCH_VERBS`)
+# is subtracted; the set stays derived from the one table (#2390 gate 3 N-1,
+# #2442).
 _DASH_TAG_FORMS = tuple(_DASH_REPORTING_VERBS.split("|"))
-_DASH_SPANISH_VERBS = frozenset(
+_DASH_NON_FRENCH_VERBS = frozenset(
     _DASH_TAG_FORMS[:_DASH_TAG_FORMS.index("dit")])
 _DASH_FRENCH_ONLY_VERBS = (
     frozenset(_DASH_TAG_FORMS[_DASH_TAG_FORMS.index("dit"):])
-    - _DASH_SPANISH_VERBS)
+    - _DASH_NON_FRENCH_VERBS)
 # Present-tense 3sg forms that are also the `tú`/`tu` imperative, in the
 # table above. In Spanish and in French -er verbs the imperative has the same
 # spelling as the 3sg present (`contesta`, `avoue`), so a comma-introduced
@@ -2491,8 +2494,21 @@ def _dash_tag_candidate(text, pos, limit, introducer):
     return True
 
 
+# `_get_dash_tag_verdict` answers. A French incise is speech like any other
+# non-tag, but it names the one subjectless shape a line keeps routing even
+# after a later tag splits it (#2442).
+_DASH_TAG = "tag"
+_DASH_NOT_TAG = "not_tag"
+_DASH_FRENCH_INCISE = "french_incise"
+
+
 def _dash_tag_evidence(text, pos, limit, introducer):
-    """-> True when a reporting-verb tag starts at `pos`.
+    """-> True when a reporting-verb tag starts at `pos`."""
+    return _get_dash_tag_verdict(text, pos, limit, introducer) == _DASH_TAG
+
+
+def _get_dash_tag_verdict(text, pos, limit, introducer):
+    """-> `_DASH_TAG`, `_DASH_FRENCH_INCISE` or `_DASH_NOT_TAG` at `pos`.
 
     `introducer` is the break character before the tag. The `!`/`?`/ellipsis
     shape is gated in `_dash_tag_candidate` alone (one decision, not two:
@@ -2502,11 +2518,11 @@ def _dash_tag_evidence(text, pos, limit, introducer):
     words = _dash_tag_tokens(text, pos, clause_end)
     found = _dash_tag_verb(words)
     if found is None:
-        return False
+        return _DASH_NOT_TAG
     verb_index, subject_index = found
     tail = [word.group() for word in words[subject_index:]]
     if words[verb_index].group().lower() in _DASH_FIRST_PERSON:
-        return False
+        return _DASH_NOT_TAG
     prefixed = _dash_prefixed_clitic(text, words, verb_index)
     if verb_index == 0 or prefixed:
         # s'écria / m'écriai: the clitic belongs to the verb, not the subject.
@@ -2517,15 +2533,15 @@ def _dash_tag_evidence(text, pos, limit, introducer):
         if (introducer in _DASH_IMPERATIVE_INTRODUCERS
                 and _dash_present_tense_is_subjectless(
                     words, verb_index, subject_index)):
-            return False
+            return _DASH_NOT_TAG
         if (not tail
                 and words[verb_index].group().lower()
                 in _DASH_FRENCH_ONLY_VERBS):
             # A French incise always carries an inverted subject, so a
             # subjectless French-only verb is speech, not a tag
             # (#2390 gate 2 B1).
-            return False
-        return _dash_inverted_is_tag(tail)
+            return _DASH_FRENCH_INCISE
+        return _DASH_TAG if _dash_inverted_is_tag(tail) else _DASH_NOT_TAG
     if (introducer == ","
             and all(word.lower() in _DASH_CLITICS for word in before)
             and _dash_present_tense_is_subjectless(
@@ -2533,11 +2549,11 @@ def _dash_tag_evidence(text, pos, limit, introducer):
         # A Spanish pro-drop imperative can carry an object clitic; the
         # clitic must not hide the subjectless form
         # (`— Sí, le pregunta la hora.`, #2390 gate 2 G1-d).
-        return False
+        return _DASH_NOT_TAG
     if _dash_preverb_is_subject_then_clitics(before):
         # `il le dit`: a real subject and an object pronoun before the verb
         # are a clause, not a tag (#2390 gate 2 G2-a).
-        return False
+        return _DASH_NOT_TAG
     if _dash_preverb_is_real_subject(before) and tail:
         # A real subject before the verb can leave only adverbs after it in
         # a tag, and this routes even those (`— Yes, he said quietly.`); any
@@ -2545,8 +2561,10 @@ def _dash_tag_evidence(text, pos, limit, introducer):
         # line is routed (#2390 gate 1 G2; comment corrected in #2390 gate 2
         # C-1). The inverted half (`dijo lo mismo` vs `dijo Ana`) stays
         # decided by the object list in `_dash_inverted_is_tag`.
-        return False
-    return _dash_preverb_is_subject(before) and _dash_inverted_is_tag(tail)
+        return _DASH_NOT_TAG
+    if _dash_preverb_is_subject(before) and _dash_inverted_is_tag(tail):
+        return _DASH_TAG
+    return _DASH_NOT_TAG
 
 
 def _split_dash_line_with_break(text, start, end):
@@ -2568,6 +2586,10 @@ def _split_dash_line_with_break(text, start, end):
     split_any, unverified, first_break = False, False, None
     unverified_ranges = []
     pending_unverified = False
+    # A subjectless French-only incise before the first tag keeps the line
+    # routed even after a later tag splits it (#2442): the later tag vouches
+    # for its own clause, not for the incise.
+    pending_french_incise = False
     # Text after the last unverified break, closed at the next evidenced tag:
     # a later real tag is vouched for and must not be swallowed by the range
     # (#2390 review 3 finding 4).
@@ -2613,8 +2635,9 @@ def _split_dash_line_with_break(text, start, end):
         speech_end = match.start() if sep in _DASH_SEPS else match.end()
         while speech_end > speech_start and text[speech_end - 1] in " \t":
             speech_end -= 1
-        if speech_end <= speech_start or not _dash_tag_evidence(
-                text, after, limit, sep):
+        verdict = (_DASH_NOT_TAG if speech_end <= speech_start
+                   else _get_dash_tag_verdict(text, after, limit, sep))
+        if verdict != _DASH_TAG:
             # Before the first split a break with no evidence is just speech
             # punctuation. After one split it is a later unverified break,
             # and the line must stay ambiguous (#2329 finding 6).
@@ -2624,9 +2647,13 @@ def _split_dash_line_with_break(text, start, end):
                     open_range_start = match.start()
             else:
                 pending_unverified = True
+                if verdict == _DASH_FRENCH_INCISE:
+                    pending_french_incise = True
             scan = match.end()
             continue
         close_unverified(match.start())
+        if not split_any and pending_french_incise:
+            unverified = True
         split_any = True
         pending_unverified = False
         parts.append(("SPOKEN", speech_start, speech_end))
