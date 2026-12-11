@@ -13749,7 +13749,8 @@ def _get_continuation_inverted_named_tag(tail):
 def _get_continuation_inverted_tag_subject(tail):
     """The one name an inverted tag at the start of `tail` gives, or None.
 
-    `tail` is the folded text after the closing quote. The subject is the
+    `tail` is the folded text after the closing quote; a tag behind a colon
+    introducer gives no subject, so its quotation abstains. The subject is the
     dotted title, if any, and the capitalised words after the verb ("Mr. Ben"
     in "says Mr. Ben with the air of a tired man,"). The title keeps its
     period, because the resolver reads "Mr. Ben" as a title and "Mr Ben" as
@@ -13759,8 +13760,7 @@ def _get_continuation_inverted_tag_subject(tail):
     sentence opener ("said I", "said The man") are left to the resolver,
     which names nobody for them.
     """
-    tail = _CONTINUATION_AMPERSAND.sub(
-        " and ", _CONTINUATION_COLON_INTRODUCER.sub(" ", tail, count=1))
+    tail = _CONTINUATION_AMPERSAND.sub(" and ", tail)
     match = _get_continuation_inverted_named_tag(tail)
     if match is None:
         return None
