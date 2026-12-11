@@ -2942,6 +2942,127 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 self.assertEqual([], self._duplicate_findings(
                     [_entry("Cdrunrun!", f"C{i}") for i in range(2)], source))
 
+    INTERRUPTED_SPELLINGS = ("Go home.", "Gohome.", "Go​home.",
+                             "Go‌home.", "Go-home.")
+
+    def _assert_capacity(self, source, line, emissions, capacity):
+        """Emissions up to `capacity` pass; one more blocks capacity/emissions."""
+        entries = [_entry(line, f"C{i}") for i in range(emissions)]
+        if emissions <= capacity:
+            self.assertEqual([], self._duplicate_findings(entries, source))
+            return
+        finding, = self._duplicate_findings(entries, source)
+        self.assertEqual("blocking", finding["severity"])
+        self.assertEqual(capacity, finding["details"]["source_occurrences"])
+        self.assertEqual(emissions, finding["details"]["all_text_occurrences"])
+
+    def test_an_interrupted_copy_is_one_source_copy_in_every_spelling(self):
+        """Narration inside a quotation does not hide its line (#2724).
+
+        `"Go," she said, "home?"` holds the line `Go home.` once. The gate
+        never counted it, so the line had no copy at all: two emissions passed
+        unchecked. Every quote style the parser pairs is covered, and a line
+        that narration interrupts twice is one copy too.
+        """
+        sources = ('"Go," she said, "home?"',
+                   '“Go,” she said, “home?”',
+                   '«Go,» she said, «home?»',
+                   '„Go,“ she said, „home?“')
+        for source in sources:
+            for line in self.INTERRUPTED_SPELLINGS:
+                with self.subTest(source=source, line=line):
+                    self._assert_capacity(source, line, 1, 1)
+                    self._assert_capacity(source, line, 2, 1)
+                    self._assert_capacity(source, line, 3, 1)
+        twice = '"Go," she said, "home," he added, "now."'
+        for line in ("Go home now.", "Gohomenow.", "Go‌home-now."):
+            with self.subTest(source=twice, line=line):
+                self._assert_capacity(twice, line, 1, 1)
+                self._assert_capacity(twice, line, 2, 1)
+
+    def test_an_interrupted_copy_beside_a_whole_copy_is_a_second_copy(self):
+        """A whole copy and an interrupted copy are two copies (#2724)."""
+        source = '"Go home," she said. "Go," she said, "home?"'
+        for line in self.INTERRUPTED_SPELLINGS:
+            with self.subTest(line=line):
+                self._assert_capacity(source, line, 2, 2)
+                self._assert_capacity(source, line, 3, 2)
+
+    def test_two_interrupted_copies_whose_ends_touch_are_two_copies(self):
+        """Touching ends never make a third copy or merge two into one (#2724).
+
+        The end of the first copy and the start of the second spell
+        `no no` too. That run is two adjacent fragments of different lines,
+        and both its bodies already belong to the interrupted copies.
+        """
+        for source in ('"No," she said, "no!" "No," he said, "no."',
+                       '"No," she said, "no!" He shook his head. "No," he said, "no."'):
+            for line in ("No no.", "Nono.", "No​no.", "No‌no.", "No-no."):
+                with self.subTest(source=source, line=line):
+                    self._assert_capacity(source, line, 2, 2)
+                    self._assert_capacity(source, line, 3, 2)
+
+    def test_only_whole_interrupted_bodies_in_one_paragraph_are_a_copy(self):
+        """A real duplicate still blocks beside runs that are not copies (#2724).
+
+        Each of these sources holds the words of `Go home` around narration
+        without holding the line: the run starts or ends inside a body,
+        inside an invisible-split word, or crosses a paragraph break. None is
+        a copy, so the duplicated line keeps its one real copy and blocks.
+        """
+        not_copies = ('"Xx go," she said, "home."',
+                      '"Go," she said, "home yy."',
+                      '"Ab‌go," she said, "home."',
+                      '"Go," she said, "home‌yy."',
+                      '"Go,"\n\nshe said, "home."')
+        for source in not_copies:
+            with self.subTest(source=source):
+                self.assertEqual([], self._duplicate_findings(
+                    [_entry("Gohome.", f"C{i}") for i in range(2)], source))
+        real = " ".join(not_copies) + ' "Go," he said, "home."'
+        for line in self.INTERRUPTED_SPELLINGS:
+            with self.subTest(source=real, line=line):
+                self._assert_capacity(real, line, 1, 1)
+                self._assert_capacity(real, line, 2, 1)
+        # A Cf-split word earlier in the source moves the normalized index of
+        # every later body, so the skip must land on the body's own word.
+        shifted = '"Ab‌cd." "Go," she said, "home."'
+        self._assert_capacity(shifted, "Gohome.", 2, 1)
+
+    def test_an_interrupted_copy_keeps_the_fused_run_rules(self):
+        """Narration the line carries, numbers and sentence ends (#2724).
+
+        A line whose words go on with the narration is read through it, as
+        before. Two numbers are fused across the narration only where every
+        emitted spelling keeps them apart (#2484). A sentence end between the
+        bodies is read as a sentence end inside a run (gate 3 B1): crossed
+        where the emitted line carries the mark, deferred where every spelling
+        keeps a word boundary, and never fused otherwise. A deferred copy never
+        takes the words of a copy that narration interrupts with a comma.
+        """
+        self._assert_capacity('"Go," she said, "home."', "Goshesaidhome.", 2, 1)
+        numbers = '"Room 56!" "Room 5," she said, "6."'
+        fused, = self._duplicate_findings(
+            [_entry("Room56.", f"C{i}") for i in range(2)], numbers)
+        self.assertEqual(1, fused["details"]["source_occurrences"])
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Room 5 6.", f"C{i}") for i in range(2)], numbers))
+        sentence = '"Go!" she cried. "Home!"'
+        for line in ("Go home.", "Go! Home!"):
+            with self.subTest(source=sentence, line=line):
+                self._assert_capacity(sentence, line, 2, 1)
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Gohome.", f"C{i}") for i in range(2)], sentence))
+        # `No, no!` is the one comma-interrupted line. Read as sentences, the
+        # outer bodies would pair with it into two copies instead of one.
+        chain = '"No!" he cried. "No," she said, "no!" he cried. "No."'
+        for line in ("Nono.", "No no."):
+            with self.subTest(source=chain, line=line):
+                self._assert_capacity(chain, line, 2, 1)
+        # A line that carries the sentence mark crosses it directly.
+        self._assert_capacity(chain, "No! No.", 2, 2)
+        self._assert_capacity(chain, "No! No.", 3, 2)
+
     def test_seam_duplicate_narration_excludes_source_excluded_quotes_symmetrically(self):
         """Role-specific seam checks exclude source-excluded quotes from narrator counts (#2558)."""
         from pass_quality import analyze_outer_quote_regions, validate_segment_quality

@@ -1081,6 +1081,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
     source_quotation_ranges = ()
     source_quotation_reach = None
     source_body_starts = source_adjacent_body_starts = None
+    source_interruptions = None
     normalized_source_joinable = normalized_source_paragraphs = None
     normalized_source_hard = normalized_source_numeric_break = None
     digit_words_unemitted = None
@@ -1396,6 +1397,36 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                 in zip(source_quotation_ranges, source_quotation_ranges[1:])
                 if previous_stop == begin}
         return source_adjacent_body_starts
+
+    def get_source_interruptions():
+        """Bodies that narration interrupts, built once per source (#2724).
+
+        Returns two maps over original token indices. The first maps each
+        body's first token to its end. The second maps a body's end to the next
+        body, as `(begin, stop, sentence)`, when narration in the same
+        paragraph separates the two: `"Go," she said, "home."` is one line
+        that the narration interrupts. `sentence` says whether a sentence end
+        sits anywhere between the two bodies. Adjacent bodies are not in the
+        second map: the fused pass reads them as one body cut by its marks.
+        """
+        nonlocal source_interruptions
+        if source_interruptions is None:
+            body_stops = {begin: stop for begin, stop in source_quotation_ranges}
+            jumps = {}
+            for (_previous_begin, previous_stop), (begin, stop) in zip(
+                    source_quotation_ranges, source_quotation_ranges[1:]):
+                if previous_stop >= begin:
+                    continue
+                gaps = range(previous_stop, begin + 1)
+                hard = bisect_left(source_hard_boundaries, previous_stop)
+                if ((hard < len(source_hard_boundaries)
+                        and source_hard_boundaries[hard] <= begin)
+                        or not all(source_run_paragraphs[gap] for gap in gaps)):
+                    continue
+                jumps[previous_stop] = (
+                    begin, stop, not all(source_run_gaps[gap] for gap in gaps))
+            source_interruptions = (body_stops, jumps)
+        return source_interruptions
 
     def ensure_normalized_source_joinable():
         """Whether the gap before each normalized source word may join a run.
@@ -2425,11 +2456,63 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     positions = normalized_source_positions.get(group_key[:cut])
                     if positions:
                         starts.update(positions)
+                body_stops, interruptions = get_source_interruptions()
                 for start in sorted(starts):
                     length = len(normalized_tokens[start])
                     stop = start + 1
                     crossed_unemitted_sentence = False
+                    # A run that opens a quotation body may skip the
+                    # narration that interrupts its line, so `"Go," she
+                    # said, "home."` is one copy of "Go home." in every
+                    # spelling (#2724). `body_stop` is the end of the body
+                    # the run is in, or None once the run leaves it.
+                    origin = normalized_origins[start]
+                    body_stop = (body_stops.get(origin)
+                                 if not start or normalized_origins[start - 1] != origin
+                                 else None)
+                    interrupted = False
                     while length < key_length and stop < len(normalized_tokens):
+                        if (body_stop is not None
+                                and normalized_origins[stop] >= body_stop):
+                            jump = (interruptions.get(body_stop)
+                                    if normalized_origins[stop] == body_stop else None)
+                            body_stop = None
+                            # Narration words the line itself carries are
+                            # read as before; only a line that does not go
+                            # on with them skips to the next body.
+                            if (jump is not None and not group_key.startswith(
+                                    normalized_tokens[stop], length)):
+                                begin, body_stop, sentence = jump
+                                target = (begin if not normalized_source_changed
+                                          else bisect_left(normalized_origins, begin))
+                                if (target >= len(normalized_tokens)
+                                        or normalized_origins[target] != begin):
+                                    break
+                                if (normalized_tokens[stop - 1][-1:].isdigit()
+                                        and normalized_tokens[target][:1].isdigit()
+                                        and length not in get_common_emitted_word_boundaries()):
+                                    # Two numbers are never fused across
+                                    # the narration either (#2484).
+                                    break
+                                if sentence and length not in get_line_sentence_offsets():
+                                    # A sentence end between the bodies is
+                                    # read as one inside a run: crossed where
+                                    # the line carries a mark here, deferred
+                                    # where every spelling keeps a word
+                                    # boundary, and never fused otherwise, so
+                                    # `"ef." She waited. "ef!"` does not
+                                    # become one line `Efef`.
+                                    if length not in get_common_emitted_word_boundaries():
+                                        break
+                                    crossed_unemitted_sentence = True
+                                piece = normalized_tokens[target]
+                                if (length + len(piece) > key_length
+                                        or not group_key.startswith(piece, length)):
+                                    break
+                                length += len(piece)
+                                stop = target + 1
+                                interrupted = True
+                                continue
                         if normalized_source_hard[stop]:
                             # A paragraph break is hard: no emitted mark
                             # relaxes it (#2462 gate 5 B1).
@@ -2465,6 +2548,14 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                         length += len(piece)
                         stop += 1
                     if length != key_length:
+                        continue
+                    if interrupted and (
+                            body_stop is None
+                            or normalized_origins[stop - 1] + 1 != body_stop
+                            or (stop < len(normalized_tokens)
+                                and normalized_origins[stop] == normalized_origins[stop - 1])):
+                        # An interrupted copy is whole bodies only: it ends
+                        # where its last body ends (#2724).
                         continue
                     span = range(normalized_origins[start],
                                  normalized_origins[stop - 1] + 1)
