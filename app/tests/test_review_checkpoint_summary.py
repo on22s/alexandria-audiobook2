@@ -1,6 +1,7 @@
 """Review checkpoint polling must tolerate a file removed before its stat."""
 
 from tests.test_support import assert_file_lock_released
+import errno
 import json
 import os
 from pathlib import Path
@@ -226,13 +227,15 @@ class ReviewCheckpointWriteLockTests(unittest.TestCase):
             path = Path(review_script._checkpoint_path(output))
             prior = b'{"prior":"checkpoint"}'
             path.write_bytes(prior)
-            with patch.object(review_script, 'atomic_json_write', side_effect=PermissionError('fixture denied')), \
+            denied = PermissionError(errno.EACCES, 'fixture denied', str(path))
+            with patch.object(review_script, 'atomic_json_write', side_effect=denied), \
                  patch('builtins.print') as diagnostic:
                 self._save(output)
             self.assertEqual(prior, path.read_bytes())
             assert_file_lock_released(str(path))
             self.assertIn('Failed to save checkpoint', str(diagnostic.call_args))
-            self.assertIn('fixture denied', str(diagnostic.call_args))
+            self.assertIn('PermissionError (fixture denied)', str(diagnostic.call_args))
+            self.assertNotIn(tmp, str(diagnostic.call_args))
 
     def test_lock_timeout_keeps_checkpoint_and_reports_existing_warning_contract(self):
         import review_script
@@ -241,9 +244,13 @@ class ReviewCheckpointWriteLockTests(unittest.TestCase):
             path = Path(review_script._checkpoint_path(output))
             prior = b'{"prior":"checkpoint"}'
             path.write_bytes(prior)
-            with patch.object(review_script, 'file_lock', side_effect=TimeoutError('fixture held')), \
+            held = TimeoutError(f'Could not acquire file lock on {path}.lock within 1 seconds.')
+            with patch.object(review_script, 'file_lock', side_effect=held), \
                  patch('builtins.print') as diagnostic:
                 self._save(output)
             self.assertEqual(prior, path.read_bytes())
             self.assertIn('Failed to save checkpoint', str(diagnostic.call_args))
-            self.assertIn('fixture held', str(diagnostic.call_args))
+            self.assertIn('TimeoutError', str(diagnostic.call_args))
+            # The lock's file name and wait stay; its directory does not (#2744).
+            self.assertIn(f'lock on {path.name}.lock within 1 seconds', str(diagnostic.call_args))
+            self.assertNotIn(tmp, str(diagnostic.call_args))

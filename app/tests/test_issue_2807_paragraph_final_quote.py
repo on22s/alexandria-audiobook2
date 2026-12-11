@@ -14,6 +14,7 @@ import three_pass_generate as tp
 from dialogue_spans import dash_line_unverified_ranges
 from generate_script import LLMGenParams
 from script_preflight import find_seam_duplicate_narration
+from validation_reporting import get_text_fingerprint
 
 
 PLAN = "parse_agreement_quote_roles_bounded_splits"
@@ -351,7 +352,8 @@ class DuplicateMessageTests(unittest.TestCase):
         report = pq.validate_segment_quality(self.SOURCE, self.REPLY)
         index = [finding["code"] for finding in report["findings"]].index("source_unsupported_duplicate")
         line = generate_script.get_rejection_evidence_lines(report)[index]
-        self.assertTrue(line.endswith(' phrase="by the door" source_occurrences=2 output_occurrences=3'), line)
+        self.assertTrue(line.endswith(f' phrase={get_text_fingerprint("by the door")} '
+                                      'source_occurrences=2 output_occurrences=3'), line)
         self.assertIn("check=source_unsupported_duplicate entry=3 ", line)
 
     def test_the_rejection_line_spells_the_phrase_as_the_message_does(self):
@@ -363,7 +365,8 @@ class DuplicateMessageTests(unittest.TestCase):
         index = [finding["code"] for finding in report["findings"]].index("source_unsupported_duplicate")
         self.assertIn('"by the West Gate"', report["findings"][index]["message"])
         line = generate_script.get_rejection_evidence_lines(report)[index]
-        self.assertTrue(line.endswith(' phrase="by the West Gate" source_occurrences=2 output_occurrences=3'), line)
+        self.assertTrue(line.endswith(f' phrase={get_text_fingerprint("by the West Gate")} '
+                                      'source_occurrences=2 output_occurrences=3'), line)
 
 
 if __name__ == "__main__":

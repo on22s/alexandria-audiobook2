@@ -75,7 +75,7 @@ from speaker_identity import (get_case_folded,
 
 from review_startup import (event as startup_event, bind_current as bind_startup_trace, record_failure,
                             record_run_info, record_run_refusal, bind_run_context, get_provider_mode,
-                            get_safe_model_name)
+                            get_safe_model_name, get_safe_file_name, get_safe_error)
 from dialogue_spans import get_source_span_fragments, SourceSpanError
 
 # ── GPU VRAM watchdog ────────────────────────────────────────────────────────
@@ -1302,13 +1302,13 @@ def save_checkpoint(output_path, completed_batches, total_batches, batch_size,
             record_failure('review_checkpoint_write_exdev', e, task='review',
                            resource=path, operation='save_checkpoint')
             raise OSError(errno.EXDEV,
-                f"Review stopped: the checkpoint could not be written atomically at {path} "
+                f"Review stopped: the checkpoint could not be written atomically at {get_safe_file_name(path)} "
                 f"(errno {errno.EXDEV}, EXDEV cross-device link). Keep the data directory "
                 "on one filesystem, then retry. No output was published; the last good "
                 "checkpoint is retained for resume.") from e
         # If checkpoint save fails (e.g., disk full, permission denied),
         # log the error but don't crash the review process
-        print(f"WARNING: Failed to save checkpoint: {e}. Review will continue but resume may not work.")
+        print(f"WARNING: Failed to save checkpoint: {get_safe_error(e)}. Review will continue but resume may not work.")
     # Advance the attempted boundary even on I/O failure, since review continues.
     return updated_accounting
 
@@ -1326,7 +1326,7 @@ def clear_checkpoint(output_path):
             # contention or e.g. permission error) - warn, since a stale
             # checkpoint can make the next run resume from the wrong place.
             if os.path.exists(path) or len(get_generation_checkpoint_artifacts(path)) > 1:
-                print(f"WARNING: Failed to clear checkpoint {path}: {e}. "
+                print(f"WARNING: Failed to clear checkpoint {get_safe_file_name(path)}: {get_safe_error(e)}. "
                       "Stale checkpoint artifacts may remain.")
 
 
@@ -1514,9 +1514,9 @@ def publish_standalone_review(script_path, output_path, output_entries, companio
             wanted = identity.get('sha256')
             if is_sha256(wanted):
                 if not observed or observed.get('sha256') != wanted:
-                    raise ValueError(f'Review companion changed during review: {path}')
+                    raise ValueError(f'Review companion changed during review: {get_safe_file_name(path)}')
             elif wanted is None and observed and observed.get('sha256') is not None:
-                raise ValueError(f'Review companion was created during review: {path}')
+                raise ValueError(f'Review companion was created during review: {get_safe_file_name(path)}')
         def read_original(path):
             if not path or not os.path.exists(path):
                 return None
@@ -1906,12 +1906,12 @@ def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, st
                     if expected_sha256 is None:
                         return result(0, get_review_sidecar_identity(voice_config_path))
                     raise OSError(
-                        f"Review stopped: the required voice config {voice_config_path} "
+                        f"Review stopped: the required voice config {get_safe_file_name(voice_config_path)} "
                         "disappeared before remapping. The old script was kept; retry.")
                 with open(voice_config_path, 'rb') as stream:
                     cfg = json.loads(stream.read())
                 if not isinstance(cfg, dict):
-                    raise ValueError(f"Invalid voice configuration at {voice_config_path}")
+                    raise ValueError(f"Invalid voice configuration at {get_safe_file_name(voice_config_path)}")
             else:
                 cfg = safe_load_json(voice_config_path)
             if cfg is None:
@@ -1933,7 +1933,7 @@ def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, st
                                        resource=voice_config_path, operation='remap_voice_config')
                         raise OSError(errno.EXDEV,
                             f"Review stopped: the voice config could not be written atomically "
-                            f"at {voice_config_path} (errno {errno.EXDEV}, EXDEV cross-device "
+                            f"at {get_safe_file_name(voice_config_path)} (errno {errno.EXDEV}, EXDEV cross-device "
                             "link). Keep the data directory on one filesystem, then retry. "
                             "The voice config on disk is unchanged.") from e
                     if moved and strict:
@@ -1942,9 +1942,9 @@ def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, st
                         # voice keys were left behind.
                         raise OSError(
                             f"Review stopped: the required voice remap could not be "
-                            f"written to {voice_config_path} ({e}). The old voice file "
+                            f"written to {get_safe_file_name(voice_config_path)} ({get_safe_error(e)}). The old voice file "
                             "was kept; retry after the storage error is resolved.") from e
-                    print(f"  Warning: failed to write {voice_config_path}: {e}")
+                    print(f"  Warning: failed to write {get_safe_file_name(voice_config_path)}: {get_safe_error(e)}")
                     moved = 0
                     staged = None
             if stage_only:
@@ -1958,9 +1958,9 @@ def _remap_voice_config(voice_config_path, mapping, *, return_identity=False, st
         if mapping and strict:
             raise OSError(
                 f"Review stopped: the required voice remap could not lock "
-                f"{voice_config_path} ({e}). The old voice file was kept; retry "
+                f"{get_safe_file_name(voice_config_path)} ({get_safe_error(e)}). The old voice file was kept; retry "
                 "after the competing writer finishes.") from e
-        print(f"  Warning: could not lock {voice_config_path} for speaker remap ({e}); skipping.")
+        print(f"  Warning: could not lock {get_safe_file_name(voice_config_path)} for speaker remap ({get_safe_error(e)}); skipping.")
         return result(0, get_review_sidecar_identity(voice_config_path))
 
 
@@ -4068,7 +4068,7 @@ def main():
             if saved_script_is_active_source(data_dir, output_path):
                 raise ValueError('This saved book is currently loaded; switch books before reviewing it')
     if not os.path.exists(script_path):
-        print(f"Error: script not found: {script_path}. Generate a script first.")
+        print(f"Error: script not found: {get_safe_file_name(script_path)}. Generate a script first.")
         sys.exit(1)
 
     original_script_bytes = _read_review_script_bytes(script_path)
@@ -5076,7 +5076,7 @@ def main():
             print("Output withheld; no verified checkpoint holds the work - re-run "
                   "the review from the start.")
     else:
-        print(f"Output saved to: {output_path}")
+        print(f"Output saved to: {get_safe_file_name(output_path)}")
     if post_processing_abort and not unreviewed_entries and not failed_sections:
         print("Task review completed with final checks unfinished - all rows were reviewed.")
     elif vram_aborted:

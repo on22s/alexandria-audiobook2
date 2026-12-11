@@ -58,8 +58,18 @@ class ChildStdoutTests(unittest.TestCase):
         state = {"running": False, "logs": [], "cancel": False, "status": None,
                  "return_code": None, "process": None, "pid": None, "paused": False}
         core.process_state[key] = state
+        real_stream = core._stream_subprocess_to_logs
+        # The run's own lines: what core parses machine markers from (#2744).
+        own_lines = state["own_lines"] = []
+
+        def stream(*args, **kwargs):
+            code, lines = real_stream(*args, **kwargs)
+            own_lines.extend(lines)
+            return code, lines
+
         try:
             with patch.dict(os.environ, {"PYTHONIOENCODING": LEGACY_ENCODING}), \
+                    patch.object(core, "_stream_subprocess_to_logs", side_effect=stream), \
                     patch.object(core, "_init_task_log",
                                  return_value=os.path.join(tmp, "task.log")):
                 return_code = core.run_process([sys.executable, "-u", path], key, tmp)
@@ -77,7 +87,9 @@ class ChildStdoutTests(unittest.TestCase):
 
         self.assertEqual(0, return_code, state["logs"])
         self.assertEqual("done", state["status"])
-        self.assertEqual(_marker_payload(), core._extract_diff_highlights(state["logs"]))
+        self.assertEqual(_marker_payload(), core._extract_diff_highlights(state["own_lines"]))
+        # The preview quotes book text, so the posted log never holds it (#2744).
+        self.assertFalse([line for line in state["logs"] if "DIFF_PREVIEW_JSON" in line])
         self.assertIn("Loaded 1 script entry for review " + JAPANESE, state["logs"])
         self.assertFalse([line for line in state["logs"] if "\ufffd" in line],
                          "no line may arrive as a replacement character")
@@ -94,7 +106,7 @@ class ChildStdoutTests(unittest.TestCase):
         self.assertTrue(any("UnicodeEncodeError" in line for line in state["logs"]),
                         state["logs"])
         self.assertEqual({"text_rewrites": [], "speaker_changes": []},
-                         core._extract_diff_highlights(state["logs"]))
+                         core._extract_diff_highlights(state["own_lines"]))
 
     def test_child_environment_agrees_with_the_parent_decode(self):
         """The writer half: the child is told the same codec core decodes with,
