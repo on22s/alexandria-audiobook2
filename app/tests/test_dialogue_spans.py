@@ -1383,15 +1383,32 @@ class SpanTest(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(
                     pairs, sorted(dialogue_spans._paired_spans(source)))
-        # Public surface: the kept pair is counted with the book's low-high
-        # pairs, so four German speeches stay speech beside one English one.
-        # Without it there are only four, under MIN_CONVENTION_PAIRS, and
-        # every German speech is dropped as a stray sign or title.
+        # A nested pair casts no vote. With a separate English speech,
+        # four German speeches fall below MIN_CONVENTION_PAIRS (#2668).
         book = ('„X“ a.\n\n„Y“ b.\n\n„Z“ c.\n\n„A „Es ist 6“ breit” sagte er“'
                 '\n\n“Hi,” she said.')
-        self.assertEqual(
-            ['X', 'Y', 'Z', 'A „Es ist 6“ breit” sagte er', 'Hi,'],
-            [book[a:b] for a, b in spoken_spans(book, "paired_quotes")])
+        self.assertEqual(['Hi,'], _spoken_texts(book))
+
+    def test_nested_quotes_do_not_vote_against_the_outer_convention(self):
+        prefix = '„X“ a.\n\n„Y“ b.\n\n„Z“ c.\n\n'
+        for title in ("»Es ist 6«", "»Es ist Sechs«", "Es ist 6"):
+            body = f"A {title} breit sagte er"
+            book = f"{prefix}„{body}“"
+            with self.subTest(title=title):
+                self.assertEqual(["X", "Y", "Z", body], _spoken_texts(book))
+                self.assertIsNone(detect_convention(book))
+        # A nested quote cannot survive as a separate speech if the
+        # outer convention is dropped.
+        for word in ("6", "Sechs"):
+            book = f'{prefix}„A „Es ist {word}“ breit” sagte er“\n\n“Hi,” she said.'
+            self.assertEqual(["Hi,"], _spoken_texts(book))
+        book = prefix + '„A »title« B“ said. “Read »Hi« here.”'
+        self.assertEqual(["Read »Hi« here.", "Hi"],
+                         [book[a:b] for a, b in sorted(dialogue_spans._paired_spans(book))])
+        # Five separate speeches still establish the convention.
+        self.assertEqual("paired_quotes", detect_convention("»Hi« " * 5))
+        book = '„A »title« B“ ' * 5 + '»Hi« ' * 5
+        self.assertEqual(["A »title« B"] * 5 + ["Hi"] * 5, _spoken_texts(book))
 
     def test_a_pair_glued_to_a_polish_closer_casts_no_german_vote(self):
         # #2474 (M21): `„6“”` reads as German `„…“` plus a stray `”` or as
@@ -6259,6 +6276,31 @@ class QuoteLineBreakRegionTests(unittest.TestCase):
         source = f'{consistent} He paused. “He said hello" she replied.'
         self.assertEqual(old_spans, _spoken_texts(source))
 
+    def test_a_damaged_continuation_keeps_the_completed_pairs_before_it(self):
+        prefix = '"You told me\n"never" before," she said. "And I was sure of it.'
+        for middle in ('', '\n\n"And more of it.'):
+            for damaged in ('"But then I saw you” she said.', '“But then I saw you" she said.'):
+                source = f'{prefix}{middle}\n\n{damaged}\n\n"Go," he said.'
+                with self.subTest(source=source):
+                    spoken = _spoken_texts(source)
+                    expected = ["You told me", "before,"]
+                    if damaged.startswith('"'):
+                        expected.append(f'And I was sure of it.{middle}\n\n"But then I saw you')
+                    self.assertEqual(expected + ["Go,"], spoken)
+
+    def test_a_reprise_can_need_both_paragraphs_to_repair_its_lines(self):
+        for lines in (3, 5, 7):
+            speech = '\n"'.join(['Verse'] * lines) + '\n\n"Four\n"Five,'
+            with self.subTest(lines=lines):
+                self.assertEqual([speech], _spoken_texts(f'"{speech}" she said.'))
+
+    def test_another_curly_opener_does_not_close_the_first_one(self):
+        self.assertEqual(["go."], _spoken_texts('“Hi" she said.\n“Bye," he said, "go."'))
+
+    def test_a_tab_after_the_line_break_keeps_the_reopening(self):
+        source = '"Wait for me,\n\t"Come back," he said. "Go” now.'
+        self.assertEqual(['Wait for me,\n\t"Come back,'], _spoken_texts(source))
+
     def test_a_repair_covers_every_paragraph_its_pairs_join(self):
         # Both readings carry this speech across its paragraphs, so the repair
         # of the last paragraph's line-start mark covers the first one too.
@@ -6457,6 +6499,18 @@ class QuoteLineBreakRegionTests(unittest.TestCase):
                 self.assertEqual(expected, [value[a:b] for a, b in spans])
                 self.assertEqual(0, measured.copied_characters)
                 self.assertLessEqual(measured.search_extent, 12 * len(value))
+
+    def test_repeated_curly_reopenings_need_no_second_walk(self):
+        source = "“para.\n" * 4096 + "x”"
+        with patch.object(dialogue_spans, "_get_unclosed_openers",
+                          side_effect=AssertionError("unneeded nesting walk")), patch.object(
+                dialogue_spans, "_PAIRED_MARK_RE", wraps=dialogue_spans._PAIRED_MARK_RE) as marks:
+            self.assertEqual([source[1:-1]], _spoken_texts(source))
+            marks.finditer.assert_not_called()
+        # An earlier mark can pair with the apparent opener.
+        self.assertEqual(["a"], _spoken_texts("a»\n«x\n«a»"))
+        # A mid-line opener really can take the only closer.
+        self.assertEqual(["real"], _spoken_texts("“first\nthen “real”"))
 
     def test_region_repairs_stay_linear(self):
         import time

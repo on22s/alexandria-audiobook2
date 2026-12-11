@@ -894,6 +894,22 @@ def _is_reopening(text, position, marks):
     return index > 0 and text[marks[index - 1]] == text[position]
 
 
+def _has_only_reopenings(text, position, end):
+    """Can the first speech reach its closer without nesting (#2721)?
+
+    An earlier mark might pair with this opener. Otherwise, if the only
+    marks inside are this same opener immediately after a line break,
+    each reopens the speech. Count in place without building a mark list.
+    """
+    if _PAIRED_MARK_RE.search(text, 0, position):
+        return False
+    mark = text[position]
+    start = position + 1
+    line_starts = text.count("\n" + mark, start, end) + text.count("\r" + mark, start, end)
+    return (text.count(mark, start, end) == line_starts
+            and not any(text.count(other, start, end) for other in _PAIRED_MARKS if other != mark))
+
+
 def _get_unclosed_openers(text, openers, closers, breaks, marks):
     """-> the openers left open when the marks are matched like brackets.
 
@@ -1958,9 +1974,17 @@ def _content_span(text, start, end):
     return (start + leading, start + leading + len(stripped))
 
 
+def _get_convention_pairs(spans):
+    """Count an outer speech once, even when it quotes another convention."""
+    furthest = -1
+    for start, end in sorted(spans):
+        if end > furthest:
+            yield start, end
+            furthest = end
+
+
 def _paired_spans(text):
     spans = []
-    german_ranges = []
     used_de = set()  # a `„` consumed by one closer convention is not reused
     guillemet_opener = get_guillemet_direction(text)[0]
     breaks = starts = marks = None
@@ -2003,7 +2027,6 @@ def _paired_spans(text):
     for opener, closer in PAIRED:
         if opener in ("«", "»") and opener != guillemet_opener:
             continue
-        before = len(spans)
         if opener == closer:
             # Straight quotes cannot be told apart, so they can only be paired
             # by position - and in a book that mixes “ ” with " ", one
@@ -2030,6 +2053,8 @@ def _paired_spans(text):
                                 len(positions) % 2 == 1):
                     continue
                 positions.append(position)
+            if not positions:
+                continue
             # A mark that begins a paragraph re-opens this quote, so it can
             # never be a closer, and only an opener-shaped mark may pair
             # across a paragraph break.
@@ -2075,6 +2100,10 @@ def _paired_spans(text):
                     pairs.append((start + 1, end))
                     index = candidate_index + 1
                 return pairs
+
+            curly = [at for at in get_marks() if text[at] in "“”"]
+            claimed = {position for position in positions if curly and _is_claimed_by_curly(
+                text, position, get_marks(), curly, closes)}
 
             def count_failures(pairs, positions, unit):
                 """-> {unit: its marks the pairs fail}.
@@ -2126,9 +2155,6 @@ def _paired_spans(text):
             pairs = pair(
                 positions, reopens, stops,
                 sorted(runs + [at for at in crlf if not reopened.match(text, at)]))
-            curly = [at for at in get_marks() if text[at] in "“”"]
-            claimed = {position for position in positions if curly and _is_claimed_by_curly(
-                text, position, get_marks(), curly, closes)}
             if count_failures(pairs, positions, lambda position: 0):
                 # #2507 repairs only a paragraph whose marks main cannot all
                 # pair, or where an unpaired curly mark owns a straight one.
@@ -2138,6 +2164,43 @@ def _paired_spans(text):
                 # where it re-reads a mark of paragraphs main pairs fully.
                 kept = [position for position in positions if position not in claimed]
                 again = prepare()[1] | {at for at in kept if line_starts[at]}
+                # Keep completed pairs before a speech whose continuation
+                # has mismatched marks (#2719). A line-start nested quote in
+                # those pairs would otherwise become a reopening.
+                if claimed:
+                    paragraphs, paragraph_starts = prepare()
+                    plain = [at for at in positions if at not in paragraph_starts or at in claimed]
+                    ends = [end for _start, end in pairs]
+                    extra_closers = set()
+                    for damaged in claimed:
+                        paragraph = bisect_right(blank_lines, damaged)
+                        index = bisect_left(plain, damaged)
+                        if not paragraph or not index:
+                            continue
+                        boundary, after = paragraphs[paragraph - 1]
+                        tail = plain[index - 1]
+                        if (tail >= boundary or tail in claimed or not is_opener_shaped(text, tail)
+                                or _has_break_between(runs, tail, boundary)
+                                or (damaged != after and not text.startswith("“", after))):
+                            continue
+                        # A completed pair before the tail distinguishes a
+                        # nested quote from a run of line-by-line reprises.
+                        last = bisect_left(ends, tail) - 1
+                        if last < 0 or line_starts[ends[last]]:
+                            continue
+                        first = bisect_right(blank_lines, tail)
+                        left = paragraphs[first - 1][1] if first else 0
+                        prefix = positions[bisect_left(positions, left):bisect_left(positions, ends[last])]
+                        nested = [at for at in prefix if at in again and at not in reopens]
+                        if not nested:
+                            continue
+                        again.difference_update(nested)
+                        if damaged == after:
+                            # The reopening belongs to the next curly closer.
+                            # Keep that closer so the speech stops before the tag.
+                            extra_closers.add(get_marks()[bisect_right(get_marks(), damaged)])
+                    if extra_closers:
+                        kept = sorted(kept + list(extra_closers))
                 repaired = pair(kept, again, stops, runs)
                 unit, own_unit = get_unit(pairs, repaired), get_unit(pairs)
                 failing = count_failures(pairs, positions, unit)
@@ -2212,13 +2275,13 @@ def _paired_spans(text):
                 if bad_breaks is None:
                     bad_breaks = narration_breaks(opener)
                 if position + 1 < end and _is_unbroken(bad_breaks, position, end):
-                    if unclosed is None:
+                    if unclosed is None and not _has_only_reopenings(text, position, end):
                         unclosed = _get_unclosed_openers(
                             text, _get_offsets(next_any_opener),
                             _get_offsets(next_closer), bad_breaks, get_marks())
                     # An unclosed opener here always has a later opener: with
                     # none, its closer lies past a narration break.
-                    if position in unclosed and _LINE_BREAK_RE.search(
+                    if unclosed and position in unclosed and _LINE_BREAK_RE.search(
                             text, position, next_any_opener(position + 1)):
                         # No closer of its own: main's pair would run across a
                         # line into the next quotation's closer (#2507).
@@ -2230,17 +2293,22 @@ def _paired_spans(text):
                     position = next_opener(end + 1)
                 else:
                     position = next_opener(position + 1)
-        if opener == "„":
-            german_ranges.append((before, len(spans)))
-    if german_ranges and len(spans) >= MIN_CONVENTION_PAIRS:
-        count = sum(end - start for start, end in german_ranges)
-        others = len(spans) - count
-        if count and (count < MIN_CONVENTION_PAIRS or count < others):
+    if used_de and len(spans) >= MIN_CONVENTION_PAIRS:
+        votes = list(_get_convention_pairs(spans))
+        low_high = [pair for pair in votes if pair[0] - 1 in used_de]
+        count = len(low_high)
+        others = len(votes) - count
+        if len(votes) >= MIN_CONVENTION_PAIRS and (count < MIN_CONVENTION_PAIRS or count < others):
             # A lone low-high quote in a book whose dialogue uses another mark
             # is usually a sign, foreign term or title — not speech. Surface it
             # as other speech instead of giving it a character voice.
-            for start, end in reversed(german_ranges):
-                del spans[start:end]
+            # Drop its nested quotes with it. Keep the raw delimiters
+            # inside other speeches for get_other_speech_spans.
+            def is_excluded(pair):
+                index = bisect_right(low_high, pair) - 1
+                return index >= 0 and pair[1] <= low_high[index][1]
+
+            spans = [pair for pair in spans if not is_excluded(pair)]
     return spans
 
 
@@ -2253,7 +2321,7 @@ def detect_convention(text):
     dialogue".
     """
     counts = {
-        "paired_quotes": len(_paired_spans(text)),
+        "paired_quotes": sum(1 for _ in _get_convention_pairs(_paired_spans(text))),
         "dash_lines": count_dash_lines(text),
         "label_lines": len(LABEL_LINE.findall(text)),
     }
