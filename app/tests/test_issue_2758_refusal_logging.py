@@ -33,6 +33,7 @@ import pass_quality
 import three_pass_generate as tp
 from generate_script import LLMGenParams, _build_retry_feedback_message
 from pass_quality import analyze_outer_quote_regions, validate_segment_quality
+from validation_reporting import get_text_fingerprint
 
 # Read through the modules so each test fails on its own where they are absent.
 SPAN_CHARS = 80
@@ -53,6 +54,11 @@ def spoken(text):
     return {"type": "SPOKEN", "text": text}
 
 
+def logged_span(span):
+    """The span as the task log shows it: a fingerprint and a length, never the text (#2744)."""
+    return "span=none" if span is None else f"span={get_text_fingerprint(span)} span_chars={len(span)}"
+
+
 def evidence_for(report, rule):
     """The one log line and evidence record for `rule`; fails if absent."""
     lines = generate_script.get_rejection_evidence_lines(report)
@@ -71,7 +77,7 @@ class SegmentRuleEvidenceTests(unittest.TestCase):
         self.assertIn(f"entry={'none' if entry is None else entry} ", line)
         self.assertIn(f"type={'none' if entry_type is None else entry_type} ", line)
         self.assertIn(f"offset={'none' if offset is None else offset} ", line)
-        self.assertIn(f"span={json.dumps(span, ensure_ascii=False)}", line)
+        self.assertIn(logged_span(span), line)
         self.assertEqual((entry, entry_type, span, offset),
                          (record["entry_number"], record["entry_type"], record["span"],
                           record["offset"]))
@@ -231,7 +237,7 @@ class SegmentRuleEvidenceTests(unittest.TestCase):
         rows = [TRUTH[0], spoken("We leave at sunrise,"), TRUTH[2]]
         report = tp.validate_segment_for_params(SOURCE, rows, params)
         line, record = evidence_for(report, "literal_source_word_mismatch")
-        self.assertIn('span="dawn"', line)
+        self.assertIn(logged_span("dawn"), line)
         self.assertEqual(len(report["findings"]), len(report["rejection_evidence"]))
 
     def test_span_is_cut_to_eighty_characters(self):
@@ -269,7 +275,7 @@ class SegmentLogLineTests(unittest.TestCase):
                        if line.startswith("Warning: SEGMENT failed quality validation"))
         self.assertEqual(
             f'  Rejected by rule=quoted_must_be_spoken check=quote_region_misclassified '
-            f'entry=2 type=NARRATOR offset={SOURCE.index(DAWN)} span="{DAWN}"',
+            f'entry=2 type=NARRATOR offset={SOURCE.index(DAWN)} {logged_span(DAWN)}',
             lines[warning + 1])
 
 
@@ -1220,7 +1226,7 @@ class ContextBleedTests(unittest.TestCase):
         self.assertEqual({"rule": "context_bleed", "check": "context_bleed", "entry_number": 2,
                           "entry_type": "NARRATOR", "span": self.BEFORE, "offset": None}, record)
         self.assertEqual("  Rejected by rule=context_bleed check=context_bleed entry=2 type=NARRATOR "
-                         f"offset=none span={json.dumps(self.BEFORE)}", line)
+                         f"offset=none {logged_span(self.BEFORE)}", line)
 
     def test_one_record_per_finding_when_the_gate_also_fails(self):
         report = self.validate([narrator(self.CHUNK), narrator(self.BEFORE + " " + self.BEFORE)])
