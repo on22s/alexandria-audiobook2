@@ -76,10 +76,10 @@ class LostCloserBeforeTagTests(unittest.TestCase):
         for opener, closer in STYLES[:7]:
             text = _lost_closer(opener, closer)
             with self.subTest(opener=opener, closer=closer):
-                self.assertEqual([(0, 20)], analyze(text)["auto_quote_unpaired_ranges"])
+                self.assertEqual([(0, 20)], analyze(text).get("auto_quote_unpaired_ranges"))
                 self.assertEqual([], codes(text, LOST_TRUTH))
                 narrated = [*LOST_TRUTH[:3], ("NARRATOR", f"{opener}Keep moving.{closer}")]
-                self.assertEqual(4, codes(text, narrated)[0][1])
+                self.assertEqual([4], [number for _code, number in codes(text, narrated)][:1])
 
     def test_straight_marks_defer_and_keep_the_walker_reading(self):
         # Known limit: the strict pairing balances straight marks, so no
@@ -106,7 +106,7 @@ class LostCloserBeforeTagTests(unittest.TestCase):
     def test_a_long_tag_is_left_out_of_the_continued_speech(self):
         text = "“Go on, the old man asked quietly.\n\n“Then.”"
         self.assertEqual([], certified(text))
-        self.assertEqual([(0, text.rindex("“"))], analyze(text)["auto_quote_unpaired_ranges"])
+        self.assertEqual([(0, text.rindex("“"))], analyze(text).get("auto_quote_unpaired_ranges"))
         self.assertEqual([], codes(text, [("SPOKEN", "Go on,"), ("NARRATOR", "the old man asked quietly."),
                                           ("SPOKEN", "Then.")]))
 

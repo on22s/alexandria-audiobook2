@@ -202,6 +202,11 @@ class UnpairedStretchTests(unittest.TestCase):
                     self.assertEqual([("quote_region_misclassified", 1), ("quote_region_misclassified", 2)],
                                      codes(report))
 
+    def test_a_number_closer_inside_a_nested_quote_keeps_the_outer_stretch(self):
+        # Only a closer at the outer level can be a number's inch mark.
+        text = "“It is \"5\" now.\n\n“Fine.”"
+        self.assertEqual([(0, 7)], analyze(text).get("auto_quote_unpaired_ranges"))
+
     def test_the_stretch_needs_the_whole_chunk(self):
         # A chunk that starts or ends inside a speech is not paired here.
         source = _stretch_source("2817 dash")

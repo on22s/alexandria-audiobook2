@@ -175,6 +175,7 @@ REJECTED_REPORTS = (
     "Vogue said, holding up 'Look «B»' to ridicule.",
     "she said, holding up 'Pass «B»' to the viewer’s attention.",
     "she said, holding up 'Pass «B»' to the sculpture’s face.",
+    "she said, holding up 'Pass «B»' to her window.",
     "the guide said, holding up 'Pass «B»' to the wall.",
     "Vogue said, holding up 'Look «B»' to the wall.",
 )
