@@ -2981,12 +2981,17 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 self._assert_capacity(twice, line, 2, 1)
 
     def test_an_interrupted_copy_beside_a_whole_copy_is_a_second_copy(self):
-        """A whole copy and an interrupted copy are two copies (#2724)."""
-        source = '"Go home," she said. "Go," she said, "home?"'
-        for line in self.INTERRUPTED_SPELLINGS:
-            with self.subTest(line=line):
-                self._assert_capacity(source, line, 2, 2)
-                self._assert_capacity(source, line, 3, 2)
+        """A whole copy and an interrupted copy are two copies (#2724).
+
+        Narration of any length is skipped, and no sentence end lies in
+        `the wind blew`, so the fused spelling counts both copies too.
+        """
+        for source in ('"Go home," she said. "Go," she said, "home?"',
+                       '"Go home!" he said. "Go," the wind blew, "home."'):
+            for line in self.INTERRUPTED_SPELLINGS:
+                with self.subTest(source=source, line=line):
+                    self._assert_capacity(source, line, 2, 2)
+                    self._assert_capacity(source, line, 3, 2)
 
     def test_two_interrupted_copies_whose_ends_touch_are_two_copies(self):
         """Touching ends never make a third copy or merge two into one (#2724).
@@ -3026,6 +3031,12 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
             with self.subTest(source=real, line=line):
                 self._assert_capacity(real, line, 1, 1)
                 self._assert_capacity(real, line, 2, 1)
+        # The body after the narration must go on with the line's words:
+        # `"Go," she said, "away."` is not a second copy of `Go home.`
+        other_word = '"Go home!" he said. "Go," she said, "away."'
+        for line in ("Go home.", "Gohome."):
+            with self.subTest(source=other_word, line=line):
+                self._assert_capacity(other_word, line, 2, 1)
         # A Cf-split word earlier in the source moves the normalized index of
         # every later body, so the skip must land on the body's own word.
         shifted = '"Ab‌cd." "Go," she said, "home."'
@@ -3054,6 +3065,23 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         self.assertEqual(1, fused["details"]["source_occurrences"])
         self.assertEqual([], self._duplicate_findings(
             [_entry("Room 5 6.", f"C{i}") for i in range(2)], numbers))
+        # The junction reads the last character of the first body and the
+        # first character of the next, as the run's numeric breaks do. A
+        # letter elsewhere in either word does not make it a junction of
+        # words, so `a5` + `6` and `5` + `6b` are not fused either.
+        for source, line in (('"Room a56!" he said. "Room a5," she said, "6."', "Room a56."),
+                             ('"Room 56b!" he said. "Room 5," she said, "6b."', "Room 56b.")):
+            with self.subTest(source=source):
+                kept, = self._duplicate_findings(
+                    [_entry(line, f"C{i}") for i in range(2)], source)
+                self.assertEqual(1, kept["details"]["source_occurrences"])
+        # Roman numerals are numerals by their source character, which NFKC
+        # folds to letters (`\u2165` -> `vi`). The junction uses the same
+        # rule as the run, so the interrupted `\u2165`, `\u2166` is no copy
+        # of the fused line and the duplicate still blocks (#2701 item 8).
+        roman = '"\u2165\u2166!" she said. "\u2165," she said, "\u2166."'
+        self._assert_capacity(roman, "\u2165\u2166.", 2, 1)
+        self._assert_capacity(roman, "\u2165 \u2166.", 2, 2)
         # The mark may close the first body or end the narration.
         for sentence in ('"Go!" she cried. "Home!"', '"Go!" she cried, "home!"',
                          '"Go," she said. "Home!"'):
@@ -3072,6 +3100,79 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         # A line that carries the sentence mark crosses it directly.
         self._assert_capacity(chain, "No! No.", 2, 2)
         self._assert_capacity(chain, "No! No.", 3, 2)
+
+    def test_narration_that_starts_with_the_lines_next_word_is_still_skipped(self):
+        """Reading the narration first never hides the interrupted copy (#2724).
+
+        In `"Yes," I said, "I will."` the narration opens with `I`, the
+        line's next word. The run reads `I` from the narration, as it reads
+        any narration the line carries, and then fails at `said`. It must go
+        back and skip the narration instead, or the copy is lost: alone, the
+        line had no copy and any number of emissions passed; beside a second
+        copy, two faithful lines were refused.
+        """
+        alone = '"Yes," I said, "I will."'
+        for line in ("Yes I will.", "YesIwill.", "Yes​I​will.", "Yes-I-will."):
+            with self.subTest(source=alone, line=line):
+                self._assert_capacity(alone, line, 1, 1)
+                self._assert_capacity(alone, line, 2, 1)
+        for source, line in (
+                ('"Yes, I will," she said. "Yes," I said, "I will."', "Yes I will."),
+                ('"No," he said, "I do not." She ran. "No," I said, "I do not."',
+                 "No, I do not."),
+                ('"No," I said, "I do not." She ran. "No," he said, "I do not."',
+                 "No, I do not.")):
+            for spelling in (line, line.replace(" ", "").replace(",", "")):
+                with self.subTest(source=source, line=spelling):
+                    self._assert_capacity(source, spelling, 2, 2)
+                    self._assert_capacity(source, spelling, 3, 2)
+        # The second interruption of a twice-interrupted line is skipped
+        # after the first was read back.
+        twice = '"Yes," I said, "I," he said, "will."'
+        self._assert_capacity(twice, "Yes I will.", 2, 1)
+        # A read through the narration that spells the whole line but ends
+        # outside a body is no copy either, so the skip is tried there too.
+        self._assert_capacity('"Go," she said, "home," I said, "I."', "Go home I.", 2, 1)
+
+    def test_an_interrupted_copy_may_end_at_a_sentence_inside_its_last_body(self):
+        """An interrupted line is a copy up to a sentence end (#2724).
+
+        `"Well," he said, "so long. I have to go."` holds `Well, so long.`,
+        as a whole quotation holding `so long. I have to go` holds `So
+        long.` Without this, the shorter line beside it had one copy, so two
+        faithful lines were refused. The copy still ends at a sentence: a
+        run that stops before `and`, inside an invisible-split word, or at a
+        paragraph break inside the body is not a copy.
+        """
+        first = '"Well," he said, "so long." She ran. '
+        source = first + '"Well," he said, "so long. I have to go."'
+        for line in ("Well, so long.", "Wellsolong.", "Well​so​long."):
+            with self.subTest(source=source, line=line):
+                self._assert_capacity(source, line, 2, 2)
+                self._assert_capacity(source, line, 3, 2)
+        self._assert_capacity('"Well," he said, "so long. I have to go."',
+                              "Wellsolong.", 2, 1)
+        for rest in ('"so long and good luck."', '"so long‌er. Go."',
+                     '"so long.\n\nI have to go."'):
+            for line in ("Well, so long.", "Wellsolong."):
+                with self.subTest(rest=rest, line=line):
+                    self._assert_capacity(first + '"Well," he said, ' + rest, line, 2, 1)
+
+    def test_a_single_quoted_interrupted_copy_is_not_counted_yet(self):
+        """Pins today's verdict for single quotes (#2724 leftover R3).
+
+        The gate finds no quotation bodies in single-quoted speech, because
+        the quotation parser pairs no `'` marks, so a single-quoted
+        interrupted copy is never counted. Beside a double-quoted one it
+        leaves the line one copy short, and two faithful lines block. Counting
+        it needs the parser to tell quotation marks from apostrophes
+        (`don't`, `'tis`, plural `s'`). When that lands, this test should
+        expect two copies.
+        """
+        source = '"Go," she said, "home." She ran. \'Go,\' he said, \'home.\''
+        for line in ("Go home.", "Gohome."):
+            with self.subTest(line=line):
+                self._assert_capacity(source, line, 2, 1)
 
     def test_seam_duplicate_narration_excludes_source_excluded_quotes_symmetrically(self):
         """Role-specific seam checks exclude source-excluded quotes from narrator counts (#2558)."""
