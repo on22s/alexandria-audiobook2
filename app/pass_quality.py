@@ -2521,6 +2521,11 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                 # Bare "read" can be silent or aloud. Nested quotes retain the
                 # established convention and all other spans keep the older evidence.
                 role, is_default = _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next)
+                if is_default and role == "SPOKEN" and _is_auto_lone_ellipsis(text, start, end):
+                    # #2791: an ellipsis alone in its paragraph is the
+                    # character's pause, a speech turn. The role is a rule's,
+                    # so it binds the reply.
+                    is_default = False
                 if is_default:
                     if (auto_quote_roles is True and role == "SPOKEN" and _AUTO_TERM_MODIFIER_LEAD.search(prefix)
                             and _AUTO_TERM_MODIFIER_HEAD.match(suffix) and not _AUTO_FINITE_PREDICATE.match(suffix)
@@ -2536,6 +2541,18 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
         changed |= role != ("NARRATOR" if single else "SPOKEN")
         result.append((start, end, role))
     return result if changed else []
+
+
+_AUTO_ELLIPSIS_BODY = re.compile(r"(?=[\s.…]*(?:…|\.\s*\.))[\s.…]+")
+
+
+def _is_auto_lone_ellipsis(text, start, end):
+    """Whether the quote at text[start:end + 1] holds only an ellipsis and is
+    the only text in its paragraph (#2791)."""
+    line_end = text.find("\n", end + 1)
+    return (_AUTO_ELLIPSIS_BODY.fullmatch(text, start + 1, end) is not None
+            and not text[text.rfind("\n", 0, start) + 1:start].strip()
+            and not text[end + 1:len(text) if line_end < 0 else line_end].strip())
 
 
 # #2759: the sentence the parse reads around a quote ends at a sentence mark
@@ -2621,6 +2638,63 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
             or (current and current[2] == previous_row)):
         return None
     return previous_row + 1
+
+
+# #2791: the term shapes whose guessed role is only a hint. On PDNC the
+# narrate-everything stub lost no speech line when these stopped binding.
+_AUTO_HINT_LETTER = re.compile(r"[A-Z][+\-−]{0,2}")
+_AUTO_HINT_NAME_WORD = re.compile(r"[A-Z][a-z0-9'’]*(?:[A-Z][a-z0-9'’]*)*(?:-[A-Za-z][A-Za-z0-9'’]*)*")
+_AUTO_HINT_WORD_MARK = re.compile(r"[.,!?;:…—–\-~*]")
+_AUTO_HINT_DASH_AFTER = re.compile(r"\s*[—–-]")
+_AUTO_HINT_SENTENCE_END = '.!?…"”’»'
+# A name right after one of these verbs may be what was said ("he went 'Mister Grey'").
+_AUTO_HINT_SPEECH_VERB = re.compile(
+    r"\b(?:said|says|say|saying|mumbled|mumbles|muttered|mutters|whispered|whispers|shouted|shouts|yelled|yells|"
+    r"cried|cries|called|calls|replied|replies|answered|answers|asked|asks|murmured|murmurs|exclaimed|screamed|"
+    r"screams|uttered|utters|groaned|sighed|gasped|added|repeated|went)[ \t]*[,:]?[ \t]*$", re.IGNORECASE)
+
+
+def _is_auto_quote_hint(text, start, end):
+    """Whether a guessed role on the quote at text[start:end + 1] is only a
+    hint to the model (#2791).
+
+    It is for a capital letter not followed by a dash, and, inside a sentence,
+    for a name of two to four capitalised words not led by a speech verb and
+    for one bare word. Every other guess binds.
+    """
+    line_end = text.find("\n", end + 1)
+    before = text[text.rfind("\n", 0, start) + 1:start]
+    after = text[end + 1:len(text) if line_end < 0 else line_end]
+    body = text[start + 1:end]
+    if (_AUTO_HINT_LETTER.fullmatch(body.strip()) and (before.strip() or after.strip())
+            and not _AUTO_HINT_DASH_AFTER.match(after)):
+        return True
+    lead = before.rstrip()
+    if not lead or lead[-1] in _AUTO_HINT_SENTENCE_END:
+        return False
+    words = body.split(" ")
+    if (2 <= len(words) <= 4 and all(_AUTO_HINT_NAME_WORD.fullmatch(word) for word in words)
+            and not _AUTO_HINT_SPEECH_VERB.search(before)):
+        return True
+    return len(body.split()) == 1 and not _AUTO_HINT_WORD_MARK.search(body.strip())
+
+
+def get_auto_quote_reply_spans(text, analysis, auto_quote_roles):
+    """-> the `auto_quote_spans` of `text` that a model's reply must match (#2791).
+
+    Under the current policy a role a rule decided binds the reply. A role no
+    rule decided (`auto_quote_defaults`) is the quote mark's guess: where it
+    is only a hint, the span is left to the model, as None. Older policies
+    keep every role.
+    """
+    spans = analysis.get("auto_quote_spans")
+    if auto_quote_roles is not True or not spans:
+        return spans
+    hints = {(start, end) for start, end, role in analysis.get("auto_quote_defaults", ())
+             if role is not None and _is_auto_quote_hint(text, start, end)}
+    if not hints:
+        return spans
+    return [(start, end, None if (start, end) in hints else role) for start, end, role in spans]
 
 
 def matches_auto_quote_roles(source, entries, spans, continuations=()):
@@ -3810,7 +3884,7 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
         ordinary_start = 0
         analyses = iter_chunk_quote_analyses(admitted_chunks, auto_quote_roles=auto_quote_roles)
         for index, (chunk, analysis) in enumerate(zip(admitted_chunks[:chunks_done], analyses)):
-            spans = analysis.get("auto_quote_spans")
+            spans = get_auto_quote_reply_spans(chunk, analysis, auto_quote_roles)
             if not spans:
                 continue
             # Historical rows before this chunk retain their original comparison.
@@ -3916,7 +3990,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                          "message": "A run of source words is absent from the response."})
     if auto_quote_roles and quoted_must_be_spoken and unquoted_must_be_narrator:
         analysis = quote_analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
-        spans = analysis.get("auto_quote_spans")
+        spans = get_auto_quote_reply_spans(source_text, analysis, auto_quote_roles)
         if is_attached_auto_quote_policy(auto_quote_roles):
             quote_analysis = analysis
     else:

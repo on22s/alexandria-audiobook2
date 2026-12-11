@@ -85,14 +85,17 @@ class GuessedTermRoleTests(unittest.TestCase):
 
     def test_without_a_parse_the_guess_binds(self):
         # The shape filters never free a quote alone. No parser, or a parse
-        # that fails, keeps the guess bound.
+        # that fails, keeps the guess bound. A bare word like "Hell" is only a
+        # hint to the gate (#2791), so a phrase term shows the binding.
         def broken(text):
             raise RuntimeError("parse failed")
+        phrase = LEAD + "Then came the usual “Not again” chant from the back row." + TAIL
         for label, parser in (("no parser", None), ("a failing parse", broken)):
             with self.subTest(label), patch.object(quote_role_parser, "_ensure_parser", return_value=parser):
-                analysis = analyze(REPRO)
-                self.assertEqual("SPOKEN", get_role(REPRO, analysis, "Hell"))
-                self.assertFalse(validate(REPRO, REPRO_CORRECT, analysis)["passed"])
+                self.assertEqual("SPOKEN", get_role(REPRO, analyze(REPRO), "Hell"))
+                analysis = analyze(phrase)
+                self.assertEqual("SPOKEN", get_role(phrase, analysis, "Not again"))
+                self.assertFalse(validate(phrase, narrate(phrase)[:1] + TAIL_CORRECT, analysis)["passed"])
 
     def test_clause_shaped_guesses_still_bind(self):
         cases = {
