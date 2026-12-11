@@ -7075,7 +7075,7 @@ def _is_same_tag_identity(speaker, expected, established_pool):
         # identity (#2388 gate 3). The shorter-tag join below still lets an
         # unestablished "Miss Vale" label join a predicted "LUCY VALE".
         return False
-    extra_words = [word for word in sp_words
+    extra_words = [word for position, word in enumerate(sp_words)
                    if word not in exp_words
                    # "Sister" is the spelled-out form of the prediction's
                    # "Sr." abbreviation, so a tag that strips it as a title
@@ -7083,7 +7083,10 @@ def _is_same_tag_identity(speaker, expected, established_pool):
                    # the stripped title, so a capitalised sibling tag
                    # ("His Sister Mary") carries it too; current main joined
                    # that shape as well, so the carry changes nothing there.
-                   and not (_get_title_key(word) == "sr"
+                   # Only the title position carries: a trailing "Sr" is the
+                   # Senior suffix ("MARY VALE SR"), a different person from
+                   # the tag's plain name (#2466).
+                   and not (position == 0 and _get_title_key(word) == "sr"
                             and "sister" in exp_titles)]
     if any(_get_title_key(word) in _DIFFERENT_PERSON_EXTRA_WORDS
            for word in extra_words):
@@ -13370,6 +13373,7 @@ def _is_unverified_reporting_clause(tail, prior_context=""):
 # continuation of the tag before it (#2391 r6 BLOCKER 1).
 _CONTINUATION_LINE_WRAP = re.compile(rf"[ \t]*{_LINE_BREAK}[ \t]*")
 _CONTINUATION_TRAILING_LINE_BREAK = re.compile(rf"{_LINE_BREAK}[ \t]*$")
+_DIRECT_TAG_LINE_BREAK = re.compile(_LINE_BREAK)
 # A beat's pre-subject adverb is sentence-initial, so its first letter may be
 # uppercase ("Slowly, Kit shook his head."); _TAG_ADVERB is lowercase-only.
 _CONTINUATION_BEAT_ADVERB = (
@@ -13401,9 +13405,27 @@ _CONTINUATION_OWN_TAG_LONG_SUBJECT = re.compile(
 
 
 def _fold_continuation_line_wraps(text):
-    """Fold one paragraph's hard line wraps to spaces; a blank line ends it."""
+    """Fold one paragraph's hard line wraps to spaces; a paragraph break ends it.
+
+    A line break is CRLF, a lone CR or LF (`_LINE_BREAK`), and a paragraph
+    break is two of them with only horizontal whitespace between.
+    """
     paragraph = _PARAGRAPH_BREAK.split(text, 1)[0]
     return _CONTINUATION_LINE_WRAP.sub(" ", paragraph)
+
+
+def _get_direct_tag_tail(text):
+    """One paragraph of `text` with each single line break as same-length spaces.
+
+    The direct speech-tag read uses this, so a tag split across one hard wrap
+    matches (#2387) while every offset into the result is still the offset
+    into `text`. `_SOURCE_SPEECH_TAG` separates words with `[ \t]+`, so a CRLF
+    read as two spaces is the same gap. A paragraph break ends the tail, the
+    same reading `_fold_continuation_line_wraps` uses.
+    """
+    paragraph = _PARAGRAPH_BREAK.split(text, 1)[0]
+    return _DIRECT_TAG_LINE_BREAK.sub(
+        lambda match: " " * len(match.group(0)), paragraph)
 
 
 def _flatten_continuation_dotted_title(tail):
@@ -13806,10 +13828,13 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         after = source_text[end:end + 160].lstrip(" \t")
         if not before or not after or (before[-1], after[0]) not in _TAG_QUOTE_PAIRS:
             continue
-        # The direct tag read stays exactly as main reads it (line-local), so
-        # direct evidence is byte-identical. The continuation guards below get
-        # the whole paragraph with its single line wraps folded (#2391 r5).
-        line_tail = after[1:].split("\n", 1)[0]
+        # The direct tag reads the paragraph with each single hard line wrap
+        # as spaces of the same length, so a tag split by a wrap ("said Anna
+        # / Vale.") is read and its offsets stay raw-source offsets for the
+        # exact-shift repair (#2387). A paragraph break still ends it. The
+        # continuation guards below get the same paragraph folded to single
+        # spaces (#2391 r5).
+        line_tail = _get_direct_tag_tail(after[1:])
         tail = _fold_continuation_line_wraps(after[1:])
         tag = _SOURCE_SPEECH_TAG.match(line_tail)
         if tag:
