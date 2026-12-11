@@ -141,6 +141,22 @@ class RecoveryPolicyTests(unittest.TestCase):
                                  [f["code"] for f in response.json()["detail"]["findings"]])
 
 
+    def test_a_legacy_first_chunk_is_checked_by_its_marks(self):
+        # #2893: a checkpoint saved before admitted records has no Auto
+        # analysis of the chunk, so a paste is checked by the quote marks
+        # alone, as before #2791, and not by an Auto reading of the chunk alone.
+        from tests import test_issue_2713_recovery_quote_depth as depth
+        source = "The “weatherproof” crate leaked. “Keep it dry,” Tavi said."
+        self.assertTrue(analyze(source).get("auto_quote_spans"))
+        rows = [{"type": "NARRATOR", "text": "The “weatherproof” crate leaked."},
+                {"type": "SPOKEN", "text": "Keep it dry,"}, {"type": "NARRATOR", "text": "Tavi said."}]
+        response, unchanged, _ = depth.LegacyCheckpointDepthTests()._post(
+            depth._legacy_writer(source, chunk=1), "/api/generate_script/inject", {"chunk": 1, "entries": rows})
+        self.assertEqual(422, response.status_code, response.text)
+        self.assertEqual(["mixed_quote_region"], [f["code"] for f in response.json()["detail"]["findings"]])
+        self.assertTrue(unchanged)
+
+
 class LoneEllipsisTests(unittest.TestCase):
     """A lone “…” reply is the character's pause, a speech turn. Its guess
     binds: a lone quote opens its paragraph, and an ellipsis is a clause mark."""
@@ -225,6 +241,22 @@ class HintShapeTests(unittest.TestCase):
         "an accented Latin word": ("He heard “Olá” from the door.", "Olá", True),
         "a Latin word with a Vietnamese letter": ("He heard “Ngọc” from the door.", "Ngọc", True),
         "a Greek word": ("He heard “Γεια” from the door.", "Γεια", False),
+        # #2892: the Unicode name decides. IPA, Latin Extended-B and ligatures
+        # are Latin; a spacing modifier letter is skipped; full-width Latin is not.
+        "an IPA letter elsewhere": ("He wrote [ɐ] and beat the boss “Grimfang” at last.", "Grimfang", True),
+        "a Latin Extended-B letter elsewhere": ("He beat the boss “Grimfang” in Brașov.", "Grimfang", True),
+        "a ligature elsewhere": ("He ﬁnally beat the boss “Grimfang” at last.", "Grimfang", True),
+        "an okina elsewhere": ("In Hawaiʻi he beat the boss “Grimfang” at last.", "Grimfang", True),
+        "a modifier apostrophe elsewhere": ("He didnʼt beat the boss “Grimfang” yet.", "Grimfang", True),
+        "a full-width Latin word": ("He beat the boss “Ｇｒｉｍｆａｎｇ” at last.", "Ｇｒｉｍｆａｎｇ", False),
+        # #2893: the Latin check reads the quote's own paragraph, not the chunk.
+        "a Chinese paragraph after the quote's paragraph": (
+            "They marched toward “Iron Wastes” at dawn.\n\n他点了点头。", "Iron Wastes", True),
+        # #2893: the hint verbs build on _AUTO_SPEECH_VERB.
+        "a name after retorted": ("She had retorted “Mister Grey” at him.", "Mister Grey", False),
+        "a name after stammered": ("She had stammered “Mister Grey” at him.", "Mister Grey", False),
+        # #2893: a corner bracket inside the body is a word mark.
+        "a word in corner brackets": ("He kept saying “「Run」” to everyone.", "「Run」", False),
     }
 
     def test_hint_shapes_and_their_near_misses(self):

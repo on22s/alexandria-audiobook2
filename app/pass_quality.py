@@ -4,6 +4,7 @@ instruct enforce a hard per-entry text freeze (they may only add fields)."""
 
 import bisect
 import copy
+import functools
 import hashlib
 import json
 import math
@@ -2684,18 +2685,34 @@ _AUTO_HINT_NAME_WORD = re.compile(r"[A-Z][a-z0-9'’]*(?:[A-Z][a-z0-9'’]*)*(?:
 _AUTO_HINT_WORD_MARK = re.compile(rf"[{_AUTO_CLAUSE_MARKS}.\-~*；：「」『』]")
 _AUTO_HINT_DASH_AFTER = re.compile(r"\s*[—–-]")
 _AUTO_HINT_SENTENCE_END = '.!?…"”’»。！？」』'
+# The speech verbs of a reporting lead (`_AUTO_SPEECH_LEAD`). The hint
+# shapes below build on the same list (Rule 15, #2893).
+_AUTO_SPEECH_VERB = rf"(?:{_REPORTING_VERBS}|yelled|yells|muttered|stammered|retorted|rejoined)"
 # A name right after one of these verbs may be what was said ("he went 'Mister Grey'").
-# `_REPORTING_VERBS` stays narrow for quote recovery, so the other tenses and
-# the utterance verbs that can introduce a name are added here.
+# A reporting lead needs a subject and the past tense, but a name after any
+# tense of an utterance verb stays bound, so those forms are added here.
 _AUTO_HINT_SPEECH_VERB = re.compile(
-    rf"\b(?:{_REPORTING_VERBS}|says|say|saying|mumbled|mumbles|muttered|mutters|whispers|shouts|yelled|yells|"
+    rf"\b(?:{_AUTO_SPEECH_VERB}|says|say|saying|mumbled|mumbles|mutters|whispers|shouts|"
     r"cries|called|calls|replies|answers|asks|murmurs|screamed|screams|uttered|utters|groaned|sighed|gasped|"
     r"added|repeated|went)[ \t]*[,:]?[ \t]*$", re.IGNORECASE)
 
 
 def _is_latin_script(text):
-    """Whether every letter in `text` is in the Latin script (#2791)."""
-    return all(char < "\u0250" or "\u1e00" <= char <= "\u1eff" for char in text if char.isalpha())
+    """Whether every letter in `text` is in the Latin script (#2791, #2892).
+
+    The Unicode name of each letter decides. A Latin letter's name starts with
+    LATIN, so IPA letters (ɐ), Latin Extended-B (ș) and the ligatures (ﬁ)
+    count. A spacing modifier letter (ʻ, ʼ, ʰ) marks a sound or an apostrophe
+    in Latin text and belongs to no script of its own, so it is skipped, as a
+    combining mark is. Full-width Latin (FULLWIDTH LATIN) is typeset inside CJK
+    text and does not count, nor does any other letter.
+    """
+    return all(char < "\x80" or _is_latin_or_modifier_letter(char) for char in text if char.isalpha())
+
+
+@functools.lru_cache(maxsize=None)
+def _is_latin_or_modifier_letter(char):
+    return unicodedata.name(char, "").startswith(("LATIN ", "MODIFIER LETTER "))
 
 
 def _is_auto_quote_hint(text, start, end):
@@ -4833,7 +4850,6 @@ _SOURCE_TAG_VERBS = (
 )
 # The subject and reporting verb must belong to this quotation; a tag in a
 # preceding sentence or beside a neighbouring quote cannot lend its role.
-_AUTO_SPEECH_VERB = rf"(?:{_REPORTING_VERBS}|yelled|yells|muttered|stammered|retorted|rejoined)"
 _AUTO_SPEECH_LEAD = re.compile(
     rf"\b{_REPORTING_SUBJECT}\s+(?i:{_AUTO_SPEECH_VERB})\b\s*[,:]?\s*$")
 _AUTO_REPORTING_VERB = rf"(?:{_SOURCE_TAG_VERBS}|yelled|yells)"

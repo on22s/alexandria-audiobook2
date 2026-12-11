@@ -9435,6 +9435,7 @@
     , "tests.test_issue_2791_guessed_roles_are_hints.GuessedRoleHintTests.test_step1_accepts_the_issue_reply_on_the_first_attempt"
     , "tests.test_issue_2791_guessed_roles_are_hints.HintShapeTests.test_hint_shapes_and_their_near_misses"
     , "tests.test_issue_2791_guessed_roles_are_hints.LoneEllipsisTests.test_an_ellipsis_guess_binds_as_speech"
+    , "tests.test_issue_2791_guessed_roles_are_hints.RecoveryPolicyTests.test_a_legacy_first_chunk_is_checked_by_its_marks"
     , "tests.test_issue_2791_guessed_roles_are_hints.RecoveryPolicyTests.test_an_older_plan_keeps_binding_the_guess"
     , "tests.test_issue_2791_guessed_roles_are_hints.RecoveryPolicyTests.test_the_current_plan_accepts_a_narrated_hint"
   ]
