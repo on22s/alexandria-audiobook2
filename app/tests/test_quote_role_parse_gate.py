@@ -4,7 +4,7 @@ The fresh policy reads each candidate reporting aside with report_subject_v1's
 hand-written grammar and with an en_core_web_sm dependency parse. Auto keeps
 its decision only when both pick the same matrix report verb token. Any
 disagreement, a parse with no verbal ROOT, or no parser at all leaves the
-quote to Pass 2, the way an ambiguous reading already is.
+quote to the Step 1 model, the way an ambiguous reading already is.
 """
 import contextlib
 import io
@@ -225,7 +225,7 @@ class ParseGateClauseTests(unittest.TestCase):
         # A clause the rules read no verb in is never an agreement, verbless or
         # not. "the answer according to Harrow" (label True) was a known wrong
         # False through round 30: "according to" opens a qualifier only at the
-        # start of the aside. It is now left to Pass 2.
+        # start of the aside. It is now left to the Step 1 model.
         for clause in ("the answer", "the old one", "as far as the gate", "the answer according to Harrow",
                        "per Harrow"):
             with self.subTest(verbless=clause):
@@ -412,7 +412,7 @@ class ParseGateClauseTests(unittest.TestCase):
         self.assertEqual({"abstain:parser_unavailable"}, set(gated))
         self.assertEqual(1, out.getvalue().count("parser is unavailable"))
         # The notice says exactly what is still decided without a parser.
-        self.assertIn("depends on the verb of a reporting clause is left to Pass 2", out.getvalue())
+        self.assertIn("depends on the verb of a reporting clause is left to the Step 1 model", out.getvalue())
         self.assertIn("only asides settled by their opening words", out.getvalue())
 
 
@@ -458,7 +458,7 @@ class ParseGateChunkTests(unittest.TestCase):
                 worker.run_three_pass(client, "m", source, LLMGenParams(
                     max_tokens=500, temperature=0.0, segmentation="auto"), 6000, output_path=output)
             manifest = json.loads(Path(worker.three_pass_manifest_path(output)).read_text(encoding="utf-8"))
-        self.assertIn("Step 1: chunk 1: Auto left 1 quote(s) to Pass 2 (parse gate: no_parse_verb 1)", log.getvalue())
+        self.assertIn("Step 1: chunk 1: Auto left 1 quote(s) to the Step 1 model (parse gate: no_parse_verb 1)", log.getvalue())
         self.assertEqual([{"chunk": 1, "start": start, "end": start + len(QUOTE) - 1, "reason": "no_parse_verb"}],
                          manifest["telemetry"]["auto_quote_abstentions"])
 

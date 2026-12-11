@@ -4469,7 +4469,7 @@
                 await refreshScriptRecovery();
             } catch (e) {
                 if (!isScriptRecoveryDetailCurrent(detail, book, generation)) { return; }
-                renderRecoveryFindings(e.detail && typeof e.detail === 'object' ? e.detail : { message: e.message });
+                renderRecoveryFindings(e.detail && typeof e.detail === 'object' ? e.detail : { message: describeApiError(e) });
             }
         }
 
@@ -4497,7 +4497,7 @@
                 await refreshScriptRecovery();
             } catch (e) {
                 if (!isScriptRecoveryDetailCurrent(detail, book, generation)) { return; }
-                renderRecoveryFindings(e.detail && typeof e.detail === 'object' ? e.detail : { message: e.message });
+                renderRecoveryFindings(e.detail && typeof e.detail === 'object' ? e.detail : { message: describeApiError(e) });
             }
         }
 

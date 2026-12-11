@@ -419,13 +419,13 @@ class AutoQuoteRoleTests(unittest.TestCase):
              " then the keeper nodded. " + card, speech, speech, both),
         )
         # en_core_web_sm gives these subjects a nominal ROOT. With no parse
-        # verb, the parse gate leaves the quote to Pass 2 (#2625).
+        # verb, the parse gate leaves the quote to the Step 1 model (#2625).
         unparsed = ("As the guide we never trusted disputed",
                     "as the guide we suspected before noon guessed just then",
                     "as the man we suspected after the hearing guessed just then")
         # Each of these leads has an aside or continuation whose verb is not on
         # the report list ("both were offline", "the crew would have heard"),
-        # which the fresh policy leaves to Pass 2 (#2625 round 30).
+        # which the fresh policy leaves to the Step 1 model (#2625 round 30).
         unlisted = ("By noon (the brass radio repeated a warning today), no radio was audible. ",
                     "Neither radio (both were offline) played a warning. ",
                     "Neither the bell nor the brass radio (both were offline) played a warning. ",
@@ -449,7 +449,7 @@ class AutoQuoteRoleTests(unittest.TestCase):
                           "The brass radio was [as reported yesterday] still playing a warning today. ",
                           "The brass radio was [as rumored weeks ago] still playing a warning today. ",
                           # A condition on the emission itself is no exception: "if" and "had" do
-                          # not deny it, so these lose a speech decision to Pass 2 (#2625 round 33).
+                          # not deny it, so these lose a speech decision to the Step 1 model (#2625 round 33).
                           "Had the brass radio (which was tested) played a warning, the crew would have heard. ",
                           "If the brass radio [which was offline] played a warning, the trial would fail. ")
         for plan in (worker.AUTO_QUOTE_CUT_PLAN, worker.NATIVE_AUTO_QUOTE_PLAN,

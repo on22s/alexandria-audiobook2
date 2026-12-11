@@ -1,5 +1,5 @@
 {
- "description": "#2625 parse-gate verdict per clause. Synthetic reviewer-written clauses: the 188 fixture clauses and 50 frozen probe clauses of the parser comparison report, then the round-28 paired controls (frozen before their first run) not already listed. label: true when the clause leaves the host claim unasserted. gate: the answer Auto accepts, or abstain:<reason> when the quote is left to Pass 2. A boolean gate that differs from label is an inherited miss on which the rules and the parse agree.",
+ "description": "#2625 parse-gate verdict per clause. Synthetic reviewer-written clauses: the 188 fixture clauses and 50 frozen probe clauses of the parser comparison report, then the round-28 paired controls (frozen before their first run) not already listed. label: true when the clause leaves the host claim unasserted. gate: the answer Auto accepts, or abstain:<reason> when the quote is left to the Step 1 model. A boolean gate that differs from label is an inherited miss on which the rules and the parse agree.",
  "clauses": [
   {
    "set": "fixture",

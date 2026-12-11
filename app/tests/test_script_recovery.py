@@ -257,8 +257,26 @@ def _write_failed_run(tmp):
     return script_path
 
 
-def _write_relaxed_quote_run(tmp):
+def _write_first_chunk_failed_run(tmp):
+    """The legacy fixture failed on chunk 1. A legacy checkpoint records no
+    quote depth, so only its first chunk can be skipped or pasted (#2713)."""
     script_path = _write_failed_run(tmp)
+    checkpoint_path = three_pass_checkpoint_path(script_path)
+    with open(checkpoint_path, encoding="utf-8") as handle:
+        checkpoint = json.load(handle)
+    checkpoint.update(chunks_done=0, segmented=[], resolutions=["fail"])
+    checkpoint["failed"]["chunk"] = 1
+    atomic_json_write(checkpoint, checkpoint_path)
+    manifest_path = three_pass_manifest_path(script_path)
+    with open(manifest_path, encoding="utf-8") as handle:
+        manifest = json.load(handle)
+    manifest["failed_chunk"] = 1
+    atomic_json_write(manifest, manifest_path)
+    return script_path
+
+
+def _write_relaxed_quote_run(tmp, writer=_write_failed_run):
+    script_path = writer(tmp)
     checkpoint_path = three_pass_checkpoint_path(script_path)
     with open(checkpoint_path, encoding="utf-8") as handle:
         checkpoint = json.load(handle)
@@ -404,25 +422,27 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn("retry_multiplier", detail["retry_profile"])
 
     def test_inject_refuses_a_segmentation_that_drops_text(self):
-        bad = script_module.InjectSegmentationRequest(chunk=2, entries=[
+        bad = script_module.InjectSegmentationRequest(chunk=1, entries=[
             {"type": "SPOKEN", "text": "Where is he?"}])
-        exc, checkpoint = self._run(script_module.generate_script_inject, bad)
+        exc, checkpoint = self._run(script_module.generate_script_inject, bad,
+                                    writer=_write_first_chunk_failed_run)
         self.assertEqual(422, exc.status_code)
         self.assertTrue(exc.detail["findings"])
         self.assertEqual("segment_failed", checkpoint["stage"])   # nothing advanced
 
     def test_inject_accepts_a_faithful_segmentation_and_advances_the_checkpoint(self):
-        good = script_module.InjectSegmentationRequest(chunk=2, entries=[
+        good = script_module.InjectSegmentationRequest(chunk=1, entries=[
             {"type": "SPOKEN", "text": "Where is he?"},
             {"type": "NARRATOR", "text": "asked Holmes."},
             {"type": "SPOKEN", "text": "Gone,"},
             {"type": "NARRATOR", "text": "said I. Sherlock Holmes frowned and looked at the door "
                                          "for a long moment before he spoke again."}])
-        result, checkpoint = self._run(script_module.generate_script_inject, good)
-        self.assertEqual({"accepted": True, "chunk": 2, "chunks_done": 2, "resolution": "manual"}, result)
+        result, checkpoint = self._run(script_module.generate_script_inject, good,
+                                       writer=_write_first_chunk_failed_run)
+        self.assertEqual({"accepted": True, "chunk": 1, "chunks_done": 1, "resolution": "manual"}, result)
         self.assertEqual("segment", checkpoint["stage"])
-        self.assertEqual(5, len(checkpoint["segmented"]))
-        self.assertEqual(["clean", "manual"], checkpoint["resolutions"])
+        self.assertEqual(4, len(checkpoint["segmented"]))
+        self.assertEqual(["manual"], checkpoint["resolutions"])
         self.assertIsNone(checkpoint["failed"])
 
     def test_recovery_uses_the_quote_controls_from_the_failed_run(self):
@@ -430,22 +450,23 @@ class RecoveryTests(unittest.TestCase):
                               writer=_write_relaxed_quote_run)
         self.assertIn("Quoted text is not required to be SPOKEN",
                       detail["prompt"]["system"])
-        merged = script_module.InjectSegmentationRequest(chunk=2, entries=[
+        merged = script_module.InjectSegmentationRequest(chunk=1, entries=[
             {"type": "NARRATOR", "text": SOURCE}])
         result, checkpoint = self._run(
             script_module.generate_script_inject, merged,
-            writer=_write_relaxed_quote_run)
+            writer=lambda tmp: _write_relaxed_quote_run(tmp, _write_first_chunk_failed_run))
         self.assertTrue(result["accepted"])
         self.assertEqual("NARRATOR", checkpoint["segmented"][-1]["type"])
 
     def test_skip_narrates_the_chunk_as_is(self):
         result, checkpoint = self._run(script_module.generate_script_skip,
-                                       script_module.SkipChunkRequest(chunk=2))
+                                       script_module.SkipChunkRequest(chunk=1),
+                                       writer=_write_first_chunk_failed_run)
         self.assertEqual("narrated_as_is", result["resolution"])
-        added = checkpoint["segmented"][1:]
+        added = checkpoint["segmented"]
         self.assertEqual(["SPOKEN", "NARRATOR", "SPOKEN", "NARRATOR"], [e["type"] for e in added])
         self.assertEqual("Where is he?", added[0]["text"])
-        self.assertEqual(2, checkpoint["chunks_done"])
+        self.assertEqual(1, checkpoint["chunks_done"])
 
     def test_attribute_failure_detail_inject_and_skip(self):
         detail, _ = self._run(script_module.generate_script_recovery_detail,

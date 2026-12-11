@@ -18,7 +18,7 @@ import core
 from generation_checkpoint_deltas import GenerationCheckpointDeltas
 from generation_checkpoint_shards import get_generation_checkpoint_artifacts
 from routers import script
-from tests.test_script_recovery import _write_failed_run, _write_run_receipt, SOURCE
+from tests.test_script_recovery import _write_first_chunk_failed_run, _write_run_receipt, SOURCE
 from tests.test_support import capture_script_worker_starts, intercept_book_publications
 from pass_quality import split_outer_quote_regions
 
@@ -26,8 +26,10 @@ from pass_quality import split_outer_quote_regions
 class ScriptRecoveryTransactionTests(unittest.TestCase):
     @contextlib.contextmanager
     def fixture(self):
+        # Chunk 1: a legacy checkpoint records no quote depth, so recovery of
+        # any later chunk is refused before it publishes anything (#2713).
         with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as stack:
-            path=_write_failed_run(tmp);root=Path(tmp)
+            path=_write_first_chunk_failed_run(tmp);root=Path(tmp)
             states=copy.deepcopy(core.process_state)
             for state in states.values():state['running']=False
             for owner,name,value in ((script,'SCRIPT_PATH',path),(script,'DATA_DIR',tmp),
@@ -54,9 +56,9 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
             self.assertTrue(result['accepted']);self.assertEqual(before,entries)
             checkpoint=json.loads(Path(script.three_pass_checkpoint_path(path)).read_bytes())
             manifest=json.loads(Path(script.three_pass_manifest_path(path)).read_bytes())
-            self.assertIsNone(checkpoint['failed']);self.assertEqual(2,checkpoint['chunks_done'])
+            self.assertIsNone(checkpoint['failed']);self.assertEqual(1,checkpoint['chunks_done'])
             self.assertEqual('incomplete',manifest['status']);self.assertNotIn('failed_chunk',manifest)
-            self.assertEqual([{'chunk':2,'pass':'segment','resolution':'manual'}],manifest['recovered_units'])
+            self.assertEqual([{'chunk':1,'pass':'segment','resolution':'manual'}],manifest['recovered_units'])
             self.assertFalse((root/books.JOURNAL).exists());self.assertEqual([],list(root.glob('.book-switch-*')))
             before_pair=self.pair(path)
             with self.assertRaises(HTTPException) as repeated:script.apply_manual_recovery(entries,'manual')
@@ -206,13 +208,13 @@ class ScriptRecoveryTransactionTests(unittest.TestCase):
                     fenced,result=read();current=copy.deepcopy(result);current['failed']['reason']='new failed request'
                     script.atomic_json_write(current,script.three_pass_checkpoint_path(path))
                     return fenced,result
-                payload={'chunk':2}
+                payload={'chunk':1}
                 if route=='inject':payload['entries']=self.entries()
                 with TestClient(app) as client,patch.object(script,'get_recovery_admission',side_effect=changed_after_read):
                     response=client.post('/api/generate_script/'+route,json=payload)
                 self.assertEqual(409,response.status_code);self.assertIn('changed',response.json()['detail'])
                 checkpoint=json.loads(Path(script.three_pass_checkpoint_path(path)).read_text())
-                self.assertEqual('new failed request',checkpoint['failed']['reason']);self.assertEqual(1,checkpoint['chunks_done'])
+                self.assertEqual('new failed request',checkpoint['failed']['reason']);self.assertEqual(0,checkpoint['chunks_done'])
                 self.assertEqual('failed',json.loads(Path(script.three_pass_manifest_path(path)).read_text())['status'])
 
     def test_pending_owner_blocks_recovery_even_if_legacy_flag_was_cleared(self):
@@ -242,7 +244,7 @@ def published(target):
  count+=1
  if count==point:os._exit(77)
 def run():
- asyncio.run(script.generate_script_skip(script.SkipChunkRequest(chunk=2)))
+ asyncio.run(script.generate_script_skip(script.SkipChunkRequest(chunk=1)))
 if boundary=='journal':
  native=books._save_journal;books._save_journal=stop;run()
 else:
@@ -269,7 +271,7 @@ print(json.dumps(asyncio.run(script.generate_script_recovery())))
                 if boundary=='journal' and point==2:
                     checkpoint=json.loads(Path(script.three_pass_checkpoint_path(path)).read_text())
                     manifest=json.loads(Path(script.three_pass_manifest_path(path)).read_text())
-                    self.assertIsNone(checkpoint['failed']);self.assertEqual(2,checkpoint['chunks_done'])
+                    self.assertIsNone(checkpoint['failed']);self.assertEqual(1,checkpoint['chunks_done'])
                     self.assertEqual('incomplete',manifest['status']);self.assertEqual(1,len(manifest['recovered_units']))
                 else:self.assertEqual(before,self.pair(path))
                 self.assertFalse((root/books.JOURNAL).exists());self.assertEqual([],list(root.glob('.book-switch-*')))
