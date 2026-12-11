@@ -40,6 +40,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 APP = os.path.join(REPO, "app")
 sys.path.insert(0, APP)
 from utils import get_app_config_path, get_runtime_data_dir
+from llm_request_budget import get_usage_count
 
 # ASKS FOR JSON, because that is what the real passes ask for and it is where
 # this stack actually breaks. The first version asked for prose and passed
@@ -133,7 +134,7 @@ def check(base_url, model, timeout=180, max_tokens=400, api_key="local", profile
             raise ValueError("completion reasoning must be text")
         reasoning = (reasoning or "").strip()
         finish_reason = getattr(choice, "finish_reason", "unknown")
-        completion_tokens = getattr(getattr(reply, "usage", None), "completion_tokens", None)
+        completion_tokens = get_usage_count(getattr(reply, "usage", None), "completion_tokens")
     except Exception as exc:                                # noqa: BLE001
         return False, (f"server returned a malformed completion in {elapsed:.1f}s "
                        f"({type(exc).__name__}: {str(exc)[:120]})")

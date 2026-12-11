@@ -10,6 +10,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
+from functools import lru_cache
 from typing import NamedTuple
 
 from english_noun_heads import (DEPICTION_OBJECT_NOUNS as _DEPICTION_OBJECT_NOUNS,
@@ -220,7 +221,7 @@ def _walk_single_quote_closer(text, index, limit, opener, ambiguous, memo):
             and text[index - 2] in "\u2018\u2019'"):
         # `rock ’n’ roll`: this apostrophe closes the elision, not the speech.
         return False
-    if (previous.lower() == "s" and following.isspace() and limit is not None
+    if (_is_possessive_shaped_mark(text, index) and limit is not None
             and memo is not None and not _text_has_paired_quote(text, memo)):
         # No paired quote exists anywhere, so no span can be adopted and the
         # ambiguity list is never read. The possessive lookahead would fall
@@ -238,7 +239,7 @@ def _walk_single_quote_closer(text, index, limit, opener, ambiguous, memo):
         # identical; neutralising this branch makes the two builds identical
         # including the list (rev6 differential, #2381).
         return True
-    if (previous.lower() == "s" and following.isspace() and limit is not None
+    if (_is_possessive_shaped_mark(text, index) and limit is not None
             and _record_possessive_continuation(
                 text, index, opener, limit, ambiguous, memo)):
         # `The dogs’ “bones” are here,’`, `'The dogs' "bones",'` and
@@ -900,7 +901,7 @@ def _get_scene_continuation_span(text, opener, boundary, spans, memo=None):
                 bool(following and following.isalnum())
                 or (previous.lower() == "n" and pos >= 2
                     and text[pos - 2] in "\u2018\u2019'")
-                or (previous.lower() == "s" and following.isspace() and has_paired)
+                or (_is_possessive_shaped_mark(text, pos) and has_paired)
             )
             if not is_apostrophe:
                 end = pos
@@ -1051,6 +1052,30 @@ def get_single_quoted_speech_spans(text, *, mixed_siblings=True):
     return _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[0]
 
 
+def get_unambiguous_single_quoted_speech_spans(text):
+    """-> the `get_single_quoted_speech_spans` spans that cannot be apostrophes.
+
+    The duplicate gate reads these spans as quotation bodies, and a body cut
+    at an apostrophe would refuse every copy of a line that crosses it
+    (#2887). A span is kept only when both of these hold:
+
+    - It reads as a speech of its own (`is_speech_shaped_single_span`). An
+      opener straight after a word is an elision (`that ‘ere`, `give ‘em`) or
+      a title, and a closer straight after a letter can be a possessive or a
+      dropped letter (`haddocks’ eyes`, `o’ their`).
+    - No mark from its opener to its closer has two readings in the scan (a
+      plural possessive or a dialect elision that could also close it), and a
+      curly opener does not start an elision (`‘Tis`) that the scan already
+      refuses for the straight mark.
+    """
+    spans, _failed, ambiguous, _elision, _settled = _scan_single_quoted_speech_spans(text)
+    marks = sorted(ambiguous)
+    return [span for span in spans
+            if bisect.bisect_left(marks, span[0]) == bisect.bisect_right(marks, span[3])
+            and not _STRAIGHT_SINGLE_ELISION.match(text, span[1])
+            and is_speech_shaped_single_span(text, span)]
+
+
 def is_double_quote_inside_span(text, start, end):
     """Does the single-quoted speech between these offsets quote someone with a
     paired other-convention phrase?"""
@@ -1061,6 +1086,16 @@ def is_double_quote_inside_span(text, start, end):
 # `--` is the plain-text dash and also ends one; a lone `-` does not, because
 # before `’` it is usually an elision (`a-’owling`).
 _SPEECH_SPAN_FINAL = frozenset(".!?…,—–")
+
+
+def _ends_on_speech_punctuation(text, start, end):
+    """Do the quoted words `text[start:end]` end on speech punctuation (#2568)?
+
+    `Run!` and `Go --` do. A title (`Hamlet`) or a word before a nested
+    quote's closer does not.
+    """
+    words = text[start:end].rstrip()
+    return words[-1:] in _SPEECH_SPAN_FINAL or words.endswith("--")
 
 
 def is_speech_shaped_single_span(text, span):
@@ -1092,8 +1127,7 @@ def is_speech_shaped_single_span(text, span):
             and not _is_paragraph_continuation_opener(text, opener)
             and (text[before - 1].isalnum() or text[before - 1] == ":")):
         return False
-    words = text[start:end].rstrip()
-    return words[-1:] in _SPEECH_SPAN_FINAL or words.endswith("--")
+    return _ends_on_speech_punctuation(text, start, end)
 
 
 def _get_adopted_single_quote_spans(text, spans, failed_ranges=(), confirmed=()):
@@ -1235,6 +1269,40 @@ def _has_unclosed_nested_prefix(text, failed_ranges):
 
 
 _SINGLE_LINE_BREAK = re.compile(r"(?:\r\n|[\r\n\u2028\u2029])[ \t]*")
+
+
+def _is_possessive_shaped_mark(text, index):
+    """Does the mark at `index` follow an `s` and precede whitespace (`dogs’ `)?
+
+    The closer walkers (`_walk_single_quote_closer`,
+    `_get_scene_continuation_span`) send this shape to the possessive reading:
+    the mark can be a plural possessive or the end of a speech whose last word
+    ends in `s`.
+    """
+    return (index > 0 and text[index - 1].lower() == "s"
+            and index + 1 < len(text) and text[index + 1].isspace())
+
+
+def _has_unsettled_possessive_closer(text, spans):
+    """Does a span close on a possessive-shaped mark after skipping an earlier one?
+
+    In `‘Yes’ she said, holding up 'Exhibit «Q»' to the jurors’ faces.` both
+    `Yes’` and `jurors’` can close the speech or be possessives. The scan reads
+    the first as a possessive because a paired quote lies before the second,
+    and the second as the closer because a later speech follows it. Either
+    mark can close the span, so the marks do not settle where the speech ends
+    (#2852).
+    """
+    for _opener, start, end, closer in spans:
+        if not _is_possessive_shaped_mark(text, closer):
+            continue
+        mark = text[closer]
+        position = text.find(mark, start, end)
+        while position != -1:
+            if _is_possessive_shaped_mark(text, position):
+                return True
+            position = text.find(mark, position + 1, end)
+    return False
 
 
 def _has_clipped_single_continuation(text, failed_ranges):
@@ -1949,6 +2017,12 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
               or _has_clipped_single_continuation(text, _failed_single_ranges)):
             result.update(unresolved_single_boundary=True,
                           uncertain_single_quoted_speech=True)
+    if (not result.get("exact_displayed_object")
+            and _has_unsettled_possessive_closer(text, opened_single_spans)):
+        # The regions above take one of two readings the marks support equally,
+        # so no reader may certify either (#2852).
+        result.update(unresolved_single_boundary=True,
+                      uncertain_single_quoted_speech=True)
     if unverified_dash:
         result["unverified_dash"] = True
         # The gate can still vouch for the opening speech of each unverified
@@ -3639,9 +3713,26 @@ def _get_title_action_tail(text, start, quote_ranges):
 SEAM_PUNCTUATION = (*".,;:!?—…", "...")
 
 
+def _get_clippable_destination(left):
+    """-> (article, destination) when `left` ends where a cut can clip a destination, else None.
+
+    `dashed past the Rev.` and `ran across the flooded.` can continue with a
+    surname or a path noun. `ran to the door.` cannot. This is the half of
+    `get_risky_destination_cut` that reads only the text before the cut.
+    """
+    tail = _DESTINATION_TAIL.search(left)
+    if not tail:
+        return None
+    article, destination = tail.groups()
+    if ((destination[0].isupper() and destination.lower() in DOTTED_TITLE_PREFIXES | {"rev"})
+            or (article and destination in _PATH_CONDITIONS)):
+        return article, destination
+    return None
+
+
 def get_risky_destination_cut(left, right, *, legacy_spelling=False, punctuation=SEAM_PUNCTUATION):
     """Return the phrase at a cut worth avoiding when the layout is still free."""
-    tail = _DESTINATION_TAIL.search(left)
+    tail = _get_clippable_destination(left)
     if not tail:
         return None
     pattern = r"([^\W\d_]+)" if legacy_spelling else r"([^\s.]+)"
@@ -3663,7 +3754,7 @@ def get_risky_destination_cut(left, right, *, legacy_spelling=False, punctuation
             if not part or not part[0].isalpha() or not all(
                     c.isalpha() or unicodedata.category(c).startswith('M') for c in part):
                 return None
-    article, destination = tail.groups()
+    article, destination = tail
     if (destination[0].isupper() and destination.lower() in DOTTED_TITLE_PREFIXES | {"rev"}
             and word[0].isupper() and word not in _SENTENCE_STARTERS):
         return destination, word
@@ -13188,6 +13279,25 @@ def _is_quote_free_trailing_narration(trailing):
 _DISPLAY_TITLE = re.compile(r'(?P<open>["“])(?P<body>[^"“”\r\n]{1,120})(?P<close>["”])')
 
 
+def _is_display_lead_in_tag(prefix):
+    """Is `prefix` a sentence that is only a speaker and a speech verb (`Mara yelled`)?
+
+    The speaker needs the positive evidence a closing sibling tag needs
+    (`_is_standalone_sibling_tag`), and the sentence starts at the tag, so a
+    verb inside a longer clause (`The clerk saw that Mara yelled`) does not
+    introduce the quotation.
+    """
+    match = _AUTO_GROUNDED_LEAD.search(prefix)
+    if match is None:
+        return False
+    before = prefix[:match.start()].rstrip()
+    if before and before[-1] not in _SENTENCE_END:
+        return False
+    return _is_positive_mixed_sibling_speaker(
+        match["subject"].split(), before, is_physical_vocal_verb=False,
+        has_human_voice_manner=False)
+
+
 def _get_display_continuation(match):
     """Keep lexical titles in the report and a separately tagged speech in its own region."""
     trailing = match["trailing"] or ""
@@ -13202,17 +13312,31 @@ def _get_display_continuation(match):
         opener, start, end, closer = spans[0]
         tag = trailing[closer + 1:].strip()
         prefix = trailing[:opener].rstrip()
-        if (trailing[opener] != match["open"] or (prefix and prefix[-1] not in _SENTENCE_END)
+        lead_in = bool(prefix) and prefix[-1] not in _SENTENCE_END
+        if (trailing[opener] != match["open"] or (lead_in and not _is_display_lead_in_tag(prefix))
                 or not tag or tag[-1] not in _SENTENCE_END
                 or not _has_balanced_inner_quotes(trailing, start, end)
                 or not _is_quote_free_trailing_narration(tag)):
             return None
         report_end = len(prefix)
-        if (_is_standalone_sibling_tag(tag, prefix)
-                and _get_sibling_source_kind(prefix, tag) != "conflict"):
-            dialogue = [{"type": "SPOKEN", "text": trailing[start:end]}, {"type": "NARRATOR", "text": tag}]
+        if _get_clippable_destination(tag):
+            # The tail ends where the planner may have cut a destination
+            # (`dashed past the Rev.`), whether the next chunk or the end of
+            # the book follows (#2571). The display stands, but the later
+            # speech is not settled, so every reading is refused.
+            is_speech = False
+        elif lead_in:
+            # After a lead-in (`Mara said ‘…’`) the quoted words can be a speech
+            # or a title, and a title can end on speech punctuation too (`Mara
+            # said ‘Who Goes There?’ was sold out`, `‘Hamlet,’`). The marks
+            # cannot tell them apart, so the display settles nothing and every
+            # reading is refused (owner decision, 2026-12-11, #2852).
+            is_speech = False
         else:
-            dialogue = None
+            is_speech = (_is_standalone_sibling_tag(tag, prefix)
+                         and _get_sibling_source_kind(prefix, tag) != "conflict")
+        dialogue = ([{"type": "SPOKEN", "text": trailing[start:end]}, {"type": "NARRATOR", "text": tag}]
+                    if is_speech else None)
 
     report = trailing[:report_end]
     titles = list(_DISPLAY_TITLE.finditer(report))
@@ -13857,6 +13981,18 @@ def _resolve_attribution_answer(name, aliases, alias_index, established_names):
     return resolved if personal is None else personal
 
 
+@lru_cache(maxsize=1)
+def _get_tag_attestation_memo(source_digest):
+    """-> the tag-name attestation verdicts for one source; callers fill it.
+
+    Every attribution batch of a book passes the whole book as its source, and
+    a book repeats few tag names, so each name is scanned once per source, not
+    once per tag (#2511). The memo is keyed by the source digest, so another
+    source never reads a stale verdict, and only the latest source is kept.
+    """
+    return {}
+
+
 def get_attribution_tag_proofs(entries, source_text, established_names=(),
                                speaker_aliases=None):
     """Map batch indexes to uniquely resolved tags on the quotations they follow.
@@ -13905,6 +14041,9 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         folded_source, [needle for needle in folded_needles if needle])
     source_digest = get_attribution_source_digest(source_text)
     context_digest = get_attribution_snapshot_digest([sorted(established_names), aliases])
+    # An unencodable source has no digest, so it gets a memo of its own.
+    attestation_memo = ({} if source_digest is None
+                        else _get_tag_attestation_memo(source_digest))
 
     def resolve_name_speaker(name):
         """Speaker a tag or beat name resolves to, or None when unsure."""
@@ -13933,10 +14072,14 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 return next(iter(candidates)) if len(candidates) == 1 else None
             return _resolve_dotted_tag_speaker(
                 name, identity_labels, candidates, aliases, alias_index)
-        if not exact_form and is_attested_name(name, source_text):
-            # An ambiguous accent fallback cannot erase proof for the spelling
-            # the source actually uses. Ambiguity on that spelling still abstains.
-            return name.upper()
+        if not exact_form:
+            attested = attestation_memo.get(name)
+            if attested is None:
+                attested = attestation_memo[name] = is_attested_name(name, source_text)
+            if attested:
+                # An ambiguous accent fallback cannot erase proof for the spelling
+                # the source actually uses. Ambiguity on that spelling still abstains.
+                return name.upper()
         return None
 
     def resolve_tag_speaker(match):

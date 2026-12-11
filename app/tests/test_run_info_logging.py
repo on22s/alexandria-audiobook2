@@ -172,6 +172,31 @@ class GenerationRunInfoTests(unittest.TestCase):
         self.assertEqual(tp.get_parser_identity(), current['auto_quote_parser'])
 
 
+    def test_modes_without_the_auto_classifier_log_no_classifier_or_parser(self):
+        """Quotes and LLM runs record the policy the run uses, as the checkpoint does (#2756)."""
+        text = ('"Open the shop," said the baker. The kettle hummed. '
+                '"Rain again," she replied, and the street woke slowly.')
+        for mode in ('quotes', 'llm'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                run_generation(tmp, fail_attribution=True, text=text,
+                               extra=('--segmentation', mode, '--relocate-source-cuts'))
+                record = get_run_records(tmp)[0]['run']
+                from generation_checkpoint_deltas import get_generation_checkpoint_snapshot
+                checkpoint, _ = get_generation_checkpoint_snapshot(
+                    tp.three_pass_checkpoint_path(str(Path(tmp, 'out.json'))))
+                fingerprint = checkpoint['fingerprint']
+                self.assertIs(False, record['auto_quote_classifier'])
+                self.assertEqual(tp.EVENT_PHRASE_RANK_CUT_PLAN, record['relocate_source_cuts'])
+                self.assertEqual(fingerprint['relocate_source_cuts'], record['relocate_source_cuts'])
+                self.assertNotIn('auto_quote_parser', record)
+                self.assertNotIn('auto_quote_parser', fingerprint)
+        with tempfile.TemporaryDirectory() as tmp:
+            run_generation(tmp, text=text, extra=('--relocate-source-cuts',))
+            record = get_run_records(tmp)[0]['run']
+        self.assertIs(True, record['auto_quote_classifier'])
+        self.assertEqual(tp.AUTO_QUOTE_CUT_PLAN, record['relocate_source_cuts'])
+        self.assertEqual(tp.get_parser_identity(), record['auto_quote_parser'])
+
     def test_retry_of_recorded_failures_is_recovered(self):
         with tempfile.TemporaryDirectory() as tmp:
             diagnostic = ('--segmentation', 'llm', '--collect-all-failures')
@@ -409,15 +434,18 @@ class Step1DecisionLogTests(unittest.TestCase):
             'Step 1 decision for chunk 1 (of 2): sent to the model (reason: auto_quote_roles_disagree)',
             'Step 1 decision for chunk 2 (of 2): sent to the model (reason: no_quote_boundaries)'], decisions)
         self.assertEqual([{'chunks_total': 2, 'sent_to_model': 2, 'resolved_from_quote_marks': 0,
-                           'auto_skipped': 0, 'auto_unverified': 0, 'chunks_already_done': 0}],
+                           'held_by_cut_plan': 0, 'auto_skipped': 0, 'auto_unverified': 0,
+                           'chunks_already_done': 0}],
                          [record['run'] for record in summary])
-        self.assertEqual(['#   chunks_total=2 sent_to_model=2 resolved_from_quote_marks=0 auto_skipped=0 '
-                          'auto_unverified=0', '#   chunks_already_done=0'], get_block(log, 'Step 1 summary'))
+        self.assertEqual(['#   chunks_total=2 sent_to_model=2 resolved_from_quote_marks=0 held_by_cut_plan=0 '
+                          'auto_skipped=0', '#   auto_unverified=0 chunks_already_done=0'],
+                         get_block(log, 'Step 1 summary'))
         with tempfile.TemporaryDirectory() as tmp:
             log = run_generation(tmp, text=UNPAIRED + '\n\n' + NARRATION)
             summary = get_run_records(tmp, 'step1_summary')
         self.assertEqual([{'chunks_total': 1, 'sent_to_model': 1, 'resolved_from_quote_marks': 0,
-                           'auto_skipped': 0, 'auto_unverified': 0, 'chunks_already_done': 0}],
+                           'held_by_cut_plan': 0, 'auto_skipped': 0, 'auto_unverified': 0,
+                           'chunks_already_done': 0}],
                          [record['run'] for record in summary])
 
     def test_summary_counts_auto_skips_and_unverified_chunks(self):
@@ -433,8 +461,43 @@ class Step1DecisionLogTests(unittest.TestCase):
             '(reason: auto_quote_roles_skipped_no_auto_quote_spans)',
             'Step 1 decision for chunk 3 (of 3): sent to the model (reason: auto_quote_unverified)'], decisions)
         self.assertEqual([{'chunks_total': 3, 'sent_to_model': 2, 'resolved_from_quote_marks': 1,
-                           'auto_skipped': 1, 'auto_unverified': 1, 'chunks_already_done': 0}],
+                           'held_by_cut_plan': 0, 'auto_skipped': 1, 'auto_unverified': 1,
+                           'chunks_already_done': 0}],
                          [record['run'] for record in summary])
+
+    def test_summary_counts_a_held_chunk_apart(self):
+        """A chunk the cut plan holds is neither sent nor resolved (#2743)."""
+        hold = {'code': 'unresolved_source_cut', 'message': 'fixture hold'}
+        real, real_plan = tp.get_admitted_segment_cut, tp.get_three_pass_planned_calls
+        planned = []
+
+        def plan(*args, **kwargs):
+            # The CLI's own preflight refuses a held cut before the run starts.
+            result = real_plan(*args, **kwargs)
+            planned.append(True)
+            return result
+
+        text = '\n\n'.join((NARRATION, DEFAULT_ROLES, WRONG_WAY))
+        # Chunk 3 goes to the model; chunk 2 is resolved from the quote marks.
+        for held_index, sent, resolved in ((2, 1, 1), (1, 2, 0)):
+            planned.clear()
+            def held(records, index, **kwargs):
+                if planned and index == held_index:
+                    return hold
+                return real(records, index, **kwargs)
+
+            with self.subTest(held_chunk=held_index + 1), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(tp, 'get_three_pass_planned_calls', side_effect=plan), \
+                    patch.object(tp, 'get_admitted_segment_cut', side_effect=held):
+                log = run_generation(tmp, text=text, extra=('--chunk-size', '80'), expect_exit=True)
+                summary = get_run_records(tmp, 'step1_summary')
+                self.assertIn(f'Step 1 decision for chunk {held_index + 1} (of 3): held by the cut plan '
+                              '(reason: unresolved_source_cut)', log)
+                self.assertEqual([{'chunks_total': 3, 'sent_to_model': sent,
+                                   'resolved_from_quote_marks': resolved,
+                                   'held_by_cut_plan': 1, 'auto_skipped': 1, 'auto_unverified': 1,
+                                   'chunks_already_done': 0}],
+                                 [record['run'] for record in summary])
 
     def test_resumed_run_counts_the_chunks_it_skips(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -665,6 +728,80 @@ class RunEndTests(unittest.TestCase):
         self.assertFalse(any(line.startswith('# run_end') for line in log))
         self.assertNotIn('lora_training', core.RUN_END_TASKS + core.BATCH_RUN_END_TASKS)
 
+    def test_batch_refused_before_its_log_leaves_the_previous_log_alone(self):
+        """#2743: the refused batch never started a log, so the file on disk is the last run's."""
+        import core
+        previous = ['# batch_script log - previous run',
+                    '# run_end task=batch_script status=finished elapsed_seconds=1.0']
+        state = {'running': True, 'logs': [], 'cancel': False, 'tasks': [], 'process': None, 'pid': None}
+
+        def refused():
+            raise TimeoutError('book state busy')
+
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': tmp}))
+            stack.enter_context(patch.dict(core.process_state, {'batch_script': state}))
+            stack.enter_context(patch.object(core, 'API_LOG_DIR', tmp))
+            stack.enter_context(patch.object(core, 'RUN_HISTORY_DIR', str(Path(tmp, 'runs'))))
+            stack.enter_context(patch.object(core, 'record_failure'))
+            path = Path(tmp, 'batch_script-latest.log')
+            path.write_text('\n'.join(previous) + '\n', encoding='utf-8')
+            core._run_claimed_background_task('batch_script', refused)
+            self.assertEqual(previous, path.read_text(encoding='utf-8').splitlines())
+            records = [record['run'] for record in get_run_records(tmp, 'run_end')]
+        self.assertEqual([('batch_script', 'failed')], [(r['task'], r['status']) for r in records])
+        self.assertIs(False, state['running'])
+
+    def test_run_end_failure_still_releases_the_task(self):
+        """#2743: run_end runs ahead of the cleanup, so its failure must not escape."""
+        for task in ('batch_script', 'script'):
+            with self.subTest(task=task), patch.object(review_startup, 'record_run_event',
+                                                       side_effect=RuntimeError('diagnostics sink')):
+                # Either helper raises if the failure escapes the task's cleanup.
+                log, records = (self.run_single(task) if task == 'script'
+                                else self.run_batch(task, ('done',)))
+                self.assertEqual([], records)
+                self.assertFalse(any(line.startswith('# run_end') for line in log))
+
+    def test_quiet_worker_flush_failure_warns_and_stops_writing(self):
+        """#2743: a failed idle flush closes the file and warns, as a failed write does."""
+        import builtins
+        import core
+        child = [sys.executable, '-u', '-c',
+                 "import time\nprint('line A', flush=True)\ntime.sleep(1.0)\nprint('line B', flush=True)"]
+        state = {'running': True, 'logs': [], 'cancel': False}
+        handles = []
+
+        class FullDisk:
+            def __init__(self):
+                self.written, self.closed = [], 0
+                handles.append(self)
+
+            def write(self, text):
+                self.written.append(text)
+
+            def flush(self):
+                raise OSError(28, 'No space left on device')
+
+            def close(self):
+                self.closed += 1
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(core.process_state, {'flush_fail': state}):
+            log = str(Path(tmp, 'probe-latest.log'))
+            real_open = builtins.open
+
+            def fake_open(path, *args, **kwargs):
+                return FullDisk() if str(path) == log else real_open(path, *args, **kwargs)
+
+            with patch.object(core, 'open', fake_open, create=True), patch.object(core, 'record_failure'):
+                core._stream_subprocess_to_logs(child, tmp, state, log_file=log)
+        warnings = [line for line in state['logs'] if line.startswith('WARNING: Log file write failed')]
+        self.assertEqual(['WARNING: Log file write failed (OSError). Subsequent logs will only appear in memory.'],
+                         warnings)
+        self.assertEqual(['line A\n'], handles[0].written)
+        self.assertEqual(1, handles[0].closed)
+        self.assertIn('line B', state['logs'])
+
     def test_quiet_worker_lines_reach_the_file(self):
         """#2736: lines printed before the worker goes quiet are on disk while it waits."""
         import core
@@ -720,6 +857,15 @@ class RedactedLogLineTests(unittest.TestCase):
                          get(['C:\\Python\\python.exe', '-u', 'C:\\app\\review_script.py', '--context-window', 0,
                               '--active-run-id', run_id, '--ratio', '0.5', SECRET, 'book.txt',
                               'http://10.1.2.3:1234/v1']))
+
+    def test_command_line_drops_the_source_digest(self):
+        """A source digest identifies the book file; other digests stay (#2743)."""
+        get = review_startup.get_safe_command_line
+        digest, spec = 'cd' * 32, 'ef' * 32
+        self.assertEqual(f'three_pass_generate.py --active-source-sha256 <redacted> --run-spec-digest {spec} '
+                         '--source-sha256 <redacted> --chunk-size 3000',
+                         get(['three_pass_generate.py', '--active-source-sha256', digest, '--run-spec-digest', spec,
+                              '--source-sha256', digest, '--chunk-size', 3000]))
 
 
 class RetryIntentTests(unittest.TestCase):
@@ -785,6 +931,40 @@ class RefusalRecordTests(unittest.TestCase):
         self.assertEqual(('remote', 'Private-Model-Q4.gguf'), (record['provider_mode'], record['model']))
         self.assertEqual(record, get_header_blocks(log)[0])
         self.assertIsNone(FORBIDDEN.search(json.dumps(record)))
+
+    def test_message_refusals_record_a_reason_code_and_exit_1(self):
+        """A refusal with a message exits 1; its code, not its text, tells it apart (#2743)."""
+        for extra, reason in ((('--attribute-context-chars', '-1'), 'invalid_attribute_batch'),
+                              (('--segmentation', 'quotes', '--relocate-source-cuts'), 'quote_coverage_refused')):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
+                log = run_generation(tmp, extra=extra, expect_exit=True)
+                records = [record['run'] for record in get_run_records(tmp)]
+                self.assertEqual([('script', 'unknown', reason, 1)],
+                                 [(r['task'], r['resume'], r['refusal'], r['exit_code']) for r in records])
+                self.assertEqual(records[0], get_header_blocks(log)[0])
+                self.assertIsNone(FORBIDDEN.search(json.dumps(records[0])))
+
+    def test_message_exits_resolve_to_the_status_the_process_returns(self):
+        self.assertEqual([0, 0, 3, 1], [review_startup.get_exit_code(SystemExit(code))
+                                         for code in (None, 0, 3, 'refused')])
+        refusal = review_startup.RunRefusal('saved_layout_unreadable', 'Cannot read layout.json')
+        self.assertEqual(('saved_layout_unreadable', 1, 'Cannot read layout.json'),
+                         (review_startup.get_refusal_code(refusal), review_startup.get_exit_code(refusal),
+                          str(refusal)))
+
+    def test_generation_main_raises_no_bare_message_exit(self):
+        """Every message refusal in the generation worker carries a reason code."""
+        import ast
+        import inspect
+        import textwrap
+        tree = ast.parse(textwrap.dedent(inspect.getsource(inspect.unwrap(tp.main))))
+        bare = [node.lineno for node in ast.walk(tree)
+                if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)
+                and isinstance(node.exc.func, ast.Name) and node.exc.func.id == 'SystemExit']
+        self.assertEqual([], bare)
+        self.assertGreaterEqual(sum(isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)
+                                    and getattr(node.exc.func, 'id', None) == 'RunRefusal'
+                                    for node in ast.walk(tree)), 12)
 
     def test_refusal_before_the_config_loads_names_no_provider(self):
         with tempfile.TemporaryDirectory() as tmp:

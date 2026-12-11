@@ -232,6 +232,20 @@ class CostTests(unittest.TestCase):
         usage = SimpleNamespace(prompt_tokens=1000, completion_tokens=100)
         self.assertAlmostEqual(0.001 + 0.0002, probe.get_response_cost(usage, (0.000001, 0.000002)))
 
+    def test_estimated_cost_reads_counts_through_the_shared_reader(self):
+        # #2697: counts follow get_usage_count, so a dict or an integral float
+        # prices like an int and a malformed count gives no estimate.
+        pricing = (0.000001, 0.000002)
+        for usage in ({"prompt_tokens": 1000, "completion_tokens": 100},
+                      SimpleNamespace(prompt_tokens=1000.0, completion_tokens=100)):
+            with self.subTest(usage=usage):
+                self.assertAlmostEqual(0.0012, probe.get_response_cost(usage, pricing))
+        for usage in ({"prompt_tokens": "1000", "completion_tokens": 100},
+                      SimpleNamespace(prompt_tokens=1000, completion_tokens=True),
+                      {"prompt_tokens": -1, "completion_tokens": 100}):
+            with self.subTest(usage=usage):
+                self.assertIsNone(probe.get_response_cost(usage, pricing))
+
     def test_unknown_cost_is_none(self):
         self.assertIsNone(probe.get_response_cost(SimpleNamespace(prompt_tokens=10, completion_tokens=1), None))
 

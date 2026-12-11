@@ -76,12 +76,13 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           analyze_outer_quote_regions, split_outer_quote_regions,
                           QUOTE_MARKS)
 from review_script import normalize_text
-from config_settings import load_app_config, get_generation_config
+from config_settings import load_app_config, get_generation_config, get_llm_retry_delay_settings
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_effective_max_tokens, get_failover_llm_config, TokenBudgetError)
 from utils import (backup_file_with_timestamp, get_runtime_data_dir, get_app_config_path,
                    atomic_json_write, safe_load_json, is_nonverbal_text, file_lock)
-from review_startup import get_safe_file_name, get_safe_load_error, get_path_free_text, record_run_refusal
+from review_startup import (get_safe_file_name, get_safe_load_error, get_path_free_text, record_run_refusal,
+                            RunRefusal)
 
 BATCH_SIZE = 25
 NARRATOR_DEFAULT_INSTRUCT = "Neutral, even narration."
@@ -353,10 +354,7 @@ def get_three_pass_run_params(config, lm_status, reasoning_effort=None, generati
         provider_extra_body=(get_provider_extra_body(llm) or llm.get("provider_extra_body")),
         structured_output=llm.get("structured_output", "auto"),
         api_retry_limit=llm.get("api_retry_limit"),
-        retry_initial_delay_seconds=llm.get("retry_initial_delay_seconds", 1),
-        retry_multiplier=llm.get("retry_multiplier", 2),
-        retry_max_delay_seconds=llm.get("retry_max_delay_seconds", 30),
-        retry_jitter=llm.get("retry_jitter", 0.2),
+        **get_llm_retry_delay_settings(llm),
         on_api_exhaustion=llm.get("on_api_exhaustion", "fail"),
         delivery_direction=generation_settings.get("delivery_direction", "off"))
     params.segment_system_prompt, params.segment_user_prompt_template = resolve_three_pass_prompt(
@@ -4174,12 +4172,22 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
     quote_reasons = [reason for _, _, reason in quote_decisions]
     quote_decisions = [(regions, resolution) for regions, resolution, _ in quote_decisions]
     needs_model = [regions is None for regions, _ in quote_decisions]
+    # The cut plan holds a chunk ahead of its quote decision. Read in chunk
+    # order, as the loop below reads them, so the paragraph evidence is reused.
+    evidence = ParagraphCutEvidence(chunk_records)
+    source_cuts = {i: get_admitted_segment_cut(
+        chunk_records, i, paragraph_evidence=evidence, quoted_must_be_spoken=params.quoted_must_be_spoken,
+        unquoted_must_be_narrator=params.unquoted_must_be_narrator) for i in range(chunks_done, len(chunks))}
     if on_run_start is not None:
-        # Beside the run_info record this run wrote (#2729).
+        # Beside the run_info record this run wrote (#2729). A held chunk is
+        # neither sent nor resolved (#2743).
         from review_startup import record_run_event
+        held = {i for i, cut in source_cuts.items() if cut}
         record_run_event("step1_summary", {
-            "chunks_total": len(chunks), "sent_to_model": sum(needs_model),
-            "resolved_from_quote_marks": len(chunks) - sum(needs_model),
+            "chunks_total": len(chunks),
+            "sent_to_model": sum(needs and i not in held for i, needs in enumerate(needs_model)),
+            "resolved_from_quote_marks": sum(not needs and i not in held for i, needs in enumerate(needs_model)),
+            "held_by_cut_plan": len(held),
             "auto_skipped": quote_reasons.count("auto_quote_roles_skipped_no_auto_quote_spans"),
             "auto_unverified": quote_reasons.count("auto_quote_unverified"),
             "chunks_already_done": chunks_done}, title="Step 1 summary")
@@ -4189,14 +4197,11 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         progress.set_total(1, model_total)
         progress.restore_done(1, sum(needs_model[:chunks_done]))
     model_number = sum(needs_model[:chunks_done])
-    evidence = ParagraphCutEvidence(chunk_records)
     for i in range(chunks_done, len(chunks)):
         sink = []
         failures = []
         attempts_before = len(attempts)
-        source_cut = get_admitted_segment_cut(
-            chunk_records, i, paragraph_evidence=evidence, quoted_must_be_spoken=params.quoted_must_be_spoken,
-            unquoted_must_be_narrator=params.unquoted_must_be_narrator)
+        source_cut = source_cuts[i]
         by_marks = not needs_model[i]
         model_number += needs_model[i]
         print(f"Step 1 decision for chunk {i + 1} (of {len(chunks)}): " + (
@@ -5446,22 +5451,26 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         admitted_llm = admitted_spec.get('llm_profile') or {}
         if (admitted_llm.get('base_url')
                 and safe_endpoint(llm.get('base_url')) != admitted_llm['base_url']):
-            raise SystemExit(
+            raise RunRefusal(
+                'admitted_endpoint_changed',
                 'The active LLM endpoint changed after this run was admitted; '
                 'start a new generation so credentials and limits match the endpoint.')
         if admitted_spec.get('model_name') and model_name != admitted_spec['model_name']:
-            raise SystemExit('The active LLM model changed after this run was admitted')
+            raise RunRefusal('admitted_model_changed', 'The active LLM model changed after this run was admitted')
         failover_profile = get_failover_llm_config(config) or {}
         configured_secondary = failover_profile.get('model_name')
         if configured_secondary != admitted_spec.get('secondary_model'):
-            raise SystemExit('The configured failover model changed after this run was admitted')
+            raise RunRefusal('failover_model_changed',
+                             'The configured failover model changed after this run was admitted')
         if (admitted_spec.get('secondary_endpoint') is not None
                 and safe_endpoint(failover_profile.get('base_url'))
                 != admitted_spec['secondary_endpoint']):
-            raise SystemExit('The configured failover endpoint changed after this run was admitted')
+            raise RunRefusal('failover_endpoint_changed',
+                             'The configured failover endpoint changed after this run was admitted')
         if (get_provider_request_digest(llm, failover_profile)
                 != admitted_spec.get('provider_request_sha256')):
-            raise SystemExit('Provider request settings changed after admission; saved progress was preserved.')
+            raise RunRefusal('provider_request_changed',
+                             'Provider request settings changed after admission; saved progress was preserved.')
     cast = None
     if args.cast_file:
         try:
@@ -5496,7 +5505,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     for target in (attribute_target_chars, instruct_target_chars):
         list(iter_entry_windows([], attribute_batch_size, target))
     if attribute_batch_size < 1 or not 0 <= attribute_context_chars <= 1000000:
-        raise SystemExit("attribute batch size must be >= 1 and context chars >= 0")
+        raise RunRefusal("invalid_attribute_batch", "attribute batch size must be >= 1 and context chars >= 0")
     try:
         rescue_settings = admitted_spec.get('context_rescue', {}) if admitted_receipt is not None else gen
         context_windows, context_rescue_retries = get_context_rescue_settings(rescue_settings)
@@ -5529,11 +5538,13 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         params = LLMGenParams(**admitted_spec['params'])
         if admitted_spec.get('legacy_runtime'):
             if native_params.context_length != params.context_length:
-                raise SystemExit('The native recovery context changed; saved progress was preserved.')
+                raise RunRefusal('native_context_changed',
+                                 'The native recovery context changed; saved progress was preserved.')
             params.provider_extra_body = native_params.provider_extra_body
         elif native_params.context_length is not None and (
                 params.context_length is None or native_params.context_length < params.context_length):
-            raise SystemExit('The loaded context cannot serve the admitted chunk plan; saved progress was preserved.')
+            raise RunRefusal('context_below_admission',
+                             'The loaded context cannot serve the admitted chunk plan; saved progress was preserved.')
         params.literal_source_preserving = admitted_spec['options'].get(
             'literal_source_preserving', False)
         params.literal_input_sha256 = input_source_sha256
@@ -5583,10 +5594,11 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
               "Speaker gender/age per line: on, but this prompt has no standard answer shape "
               "to extend; not applied")
     if attribute_prompt_variant not in VARIANTS:
-        raise SystemExit(f"unknown prompt variant {attribute_prompt_variant!r}; expected one of {VARIANTS}")
+        raise RunRefusal("unknown_prompt_variant",
+                         f"unknown prompt variant {attribute_prompt_variant!r}; expected one of {VARIANTS}")
     problem = validate_preset_texts(attribute_prompt_variant, attribute_prompt_texts)
     if problem:
-        raise SystemExit(f"attribution preset: {problem}")
+        raise RunRefusal("invalid_attribution_preset", f"attribution preset: {problem}")
     params, attribute_prompt_texts = get_attribution_prompt_params(
         params, attribute_prompt_variant, attribute_prompt_texts, narrator)
     client = (client_factory(config, llm, llm_timeout_seconds())
@@ -5610,7 +5622,8 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         try:
             relocate, _, _ = get_output_source_cut_plan(output_path, book, relocate)
         except (OSError, ValueError) as error:
-            raise SystemExit(f"Cannot read saved generation layout: {get_path_free_text(error)}") from error
+            raise RunRefusal("saved_layout_unreadable",
+                             f"Cannot read saved generation layout: {get_path_free_text(error)}") from error
     params.auto_quote_roles = get_auto_quote_policy(relocate)
     # Resolve execution controls once; samples and full runs share this policy.
     run_options = MappingProxyType({
@@ -5646,7 +5659,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     if params.segmentation == 'quotes' and is_verified_split_plan(relocate):
         refusal = get_quote_coverage_refusal(get_source_quote_coverage(book, chunk_size), 'the source')
         if refusal:
-            raise SystemExit(refusal)
+            raise RunRefusal('quote_coverage_refused', refusal)
     try:
         # An explicit output (CLI or batch) refuses a sealed bad cut anywhere
         # in the source before any provider call, as its preview does. App runs
@@ -5698,9 +5711,12 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
 
     def record_generation_run_info(resume, plan):
         from review_startup import record_run_info
+        # The policy this run applies, not the one its layout was issued with:
+        # Quotes, LLM and a gate turned off never use the Auto classifier (#2756).
         settings = {
-            'quote_mode': params.segmentation, 'auto_quote_classifier': get_auto_quote_policy(plan),
-            **get_saved_plan_fields(plan), 'quote_parser': get_parser_identity(),
+            'quote_mode': params.segmentation,
+            'auto_quote_classifier': get_segment_auto_quote_policy(params, plan),
+            **get_saved_plan_fields(plan, params=params), 'quote_parser': get_parser_identity(),
             'quoted_must_be_spoken': params.quoted_must_be_spoken,
             'unquoted_must_be_narrator': params.unquoted_must_be_narrator,
             'pass1': 'model' if planned_calls[1] else 'skipped', 'pass1_planned_calls': planned_calls[1],
@@ -5724,7 +5740,9 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                 'instruct_target_chars': args.instruct_target_chars,
                 'instruct_context_chars': args.instruct_context_chars})}
         if resume == 'resumed' and args.run_intent == 'retry':
-            resume = 'recovered'  # the user's Retry of a failed run
+            # 'recovered' means the user chose Retry. Generate on a failed run's
+            # checkpoint stays 'resumed' (owner decision on #2743).
+            resume = 'recovered'
         record_run_info('batch_script' if args.batch_source_snapshot else 'script', resume,
                         config=config, llm=llm, settings=settings, setup_fields=GENERATION_SETUP_FIELDS)
 
