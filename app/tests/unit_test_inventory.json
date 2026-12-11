@@ -9304,7 +9304,8 @@
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_unclosed_openers_keep_the_pair_cache_small"
   ]
   , "test_issue_2713_recovery_quote_depth": [
-    "tests.test_issue_2713_recovery_quote_depth.CarriedDepthPasteTests.test_the_speech_tail_as_narration_is_refused"
+    "tests.test_issue_2713_recovery_quote_depth.CarriedDepthPasteTests.test_a_cut_inside_speech_is_not_an_unpaired_stretch"
+    , "tests.test_issue_2713_recovery_quote_depth.CarriedDepthPasteTests.test_the_speech_tail_as_narration_is_refused"
     , "tests.test_issue_2713_recovery_quote_depth.CarriedDepthPasteTests.test_the_truthful_rows_pass"
     , "tests.test_issue_2713_recovery_quote_depth.DisplayedObjectRepairTests.test_the_exhibit_label_stays_in_the_narrator_row"
     , "tests.test_issue_2713_recovery_quote_depth.DisplayedObjectRepairTests.test_without_the_guard_the_repair_splits_the_label"

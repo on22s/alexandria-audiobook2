@@ -3122,7 +3122,9 @@ def matches_auto_quote_roles(source, entries, spans, continuations=()):
 
 def _split_quote_regions(source_text):
     """Return (analysis, outside, inside) for outer dialogue quotes."""
-    analysis = analyze_outer_quote_regions(source_text)
+    # Without a supplied analysis the chunk may end mid-speech. Do not
+    # infer a missing closer and exempt the speech as unpaired (#2815).
+    analysis = analyze_outer_quote_regions(source_text, allow_open_end=True)
     outside = [entry["text"] for entry in analysis["regions"]
                if entry["type"] == "NARRATOR"]
     inside = [entry["text"] for entry in analysis["regions"]
