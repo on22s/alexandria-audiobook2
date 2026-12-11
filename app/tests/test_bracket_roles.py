@@ -793,6 +793,8 @@ class BatchTests(unittest.TestCase):
                  script.BatchScriptTask(filename="book-2.txt",
                                         bracket_roles={"lenticular": "system"}),
                  script.BatchScriptTask(filename="book-3.txt")]
+        self.assertEqual("speech", tasks[0].model_dump()["bracket_roles"]["square"])
+        self.assertNotIn("bracket_roles", tasks[2].model_dump())
         commands = []
 
         def stream(command, *args, **kwargs):

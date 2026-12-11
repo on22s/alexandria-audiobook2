@@ -7117,7 +7117,7 @@ class BatchScriptTask(BaseModel):
     filename: str  # filename inside uploads/
     first_person_narrator: Optional[str] = None
     # This book's choice for whole-bracket paragraphs (#2808); absent is narration.
-    bracket_roles: Optional[BracketRolesChoice] = None
+    bracket_roles: Optional[BracketRolesChoice] = Field(default=None, exclude_if=lambda value: value is None)
 
 class BatchScriptRequest(BaseModel):
     tasks: List[BatchScriptTask] = Field(max_length=MAX_SCRIPT_BATCH_ITEMS)
