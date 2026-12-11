@@ -108,8 +108,9 @@ class LoneEllipsisTests(unittest.TestCase):
                                                          {"type": "NARRATOR", "text": "She sighed."}])
                 self.assertTrue(spoken["passed"], spoken["findings"])
 
-    def test_an_ellipsis_with_company_is_still_a_guess(self):
+    def test_other_ellipsis_shapes_are_still_guesses(self):
         cases = {
+            "a single period": "“.”",
             "words in the quote": "“Well…”",
             "text before it in the paragraph": "She waited. “…”",
             "text after it in the paragraph": "“…” She waited.",
@@ -127,6 +128,7 @@ class HintShapeTests(unittest.TestCase):
     CASES = {
         "a capital letter": ("She wrote “A” twice.", "A", True),
         "a capital letter with a sign": ("She wrote “B+” twice.", "B+", True),
+        "a capital letter with a sign opening its paragraph": ("\n\n“B+” was all she got.", "B+", True),
         "a capital letter alone in its paragraph": ("\n\n“A”\n\nShe frowned.", "A", False),
         "a capital letter at a paragraph start, then a dash": ("\n\n“I”—he coughed.", "I", False),
         "a name inside a sentence": ("They marched toward “Iron Wastes” at dawn.", "Iron Wastes", True),
@@ -134,8 +136,10 @@ class HintShapeTests(unittest.TestCase):
         "a five-word name": ("They marched toward “Old North Iron Toll Road” at dawn.", "Old North Iron Toll Road",
                              False),
         "a name after a speech verb": ("Then he went “Mister Grey” and laughed.", "Mister Grey", False),
+        "a name with a clause mark": ("They marched toward “Iron Wastes,” at dawn.", "Iron Wastes,", False),
         "a name with a lowercase word": ("They marched toward “Iron wastes” at dawn.", "Iron wastes", False),
         "a bare word inside a sentence": ("He beat the boss “Grimfang” at last.", "Grimfang", True),
+        "a bare word opening its paragraph": ("\n\n“Grimfang” was gone.", "Grimfang", False),
         "a bare word after a sentence end": ("He looked up. “Grimfang” was gone.", "Grimfang", False),
         "a word with a clause mark": ("He kept saying “Hullo!” to everyone.", "Hullo!", False),
         "a hyphenated word": ("He kept saying “hullo-hullo” to everyone.", "hullo-hullo", False),

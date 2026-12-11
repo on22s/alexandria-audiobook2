@@ -2521,7 +2521,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
                 # Bare "read" can be silent or aloud. Nested quotes retain the
                 # established convention and all other spans keep the older evidence.
                 role, is_default = _get_legacy_auto_quote_choice(prefix, body, suffix, single, has_next)
-                if is_default and role == "SPOKEN" and _is_auto_lone_ellipsis(text, start, end):
+                if is_default and _is_auto_lone_ellipsis(text, start, end):
                     # #2791: an ellipsis alone in its paragraph is the
                     # character's pause, a speech turn. The role is a rule's,
                     # so it binds the reply.
@@ -2690,8 +2690,8 @@ def get_auto_quote_reply_spans(text, analysis, auto_quote_roles):
     spans = analysis.get("auto_quote_spans")
     if auto_quote_roles is not True or not spans:
         return spans
-    hints = {(start, end) for start, end, role in analysis.get("auto_quote_defaults", ())
-             if role is not None and _is_auto_quote_hint(text, start, end)}
+    hints = {(start, end) for start, end, _ in analysis.get("auto_quote_defaults", ())
+             if _is_auto_quote_hint(text, start, end)}
     if not hints:
         return spans
     return [(start, end, None if (start, end) in hints else role) for start, end, role in spans]

@@ -62,7 +62,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           get_name_attestation_verdict,
                           is_displayed_object_narrator_row, is_paragraph_final_closer,
                           strip_roster_alias_echo,
-                          classify_lexical_quote_regions, get_auto_quote_reply_spans, matches_auto_quote_roles,
+                          classify_lexical_quote_regions, matches_auto_quote_roles,
                           iter_chunk_quote_analyses, LEGACY_AUTO_QUOTE_ROLES, GROUNDED_AUTO_QUOTE_ROLES,
                           ATTACHED_AUTO_QUOTE_ROLES, GOVERNING_AUTO_QUOTE_ROLES,
                           CLAUSE_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES, BOUND_AUTO_QUOTE_ROLES,
@@ -1720,8 +1720,8 @@ def _call_segment(client, model_name, chunk, sys_prompt, user_prompt, params,
             repaired.setdefault("changes", []).extend(ws_dropped)
         # A truthful model reply can keep the quotation marks on a modifier.
         # Splitting it mechanically would undo the source-grounded role decision.
+        spans = (quote_analysis or {}).get("auto_quote_spans")
         policy = get_segment_auto_quote_policy(params)
-        spans = get_auto_quote_reply_spans(chunk, quote_analysis or {}, policy)
         if spans and policy and (is_attached_auto_quote_policy(policy) or matches_auto_quote_roles(
                 chunk, repaired["entries"], spans, quote_analysis.get("auto_quote_continuations", ()))):
             # Fresh Auto checks the proposed roles before any literal re-split.

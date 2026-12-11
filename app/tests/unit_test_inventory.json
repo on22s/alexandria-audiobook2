@@ -9416,7 +9416,7 @@
     , "tests.test_issue_2791_guessed_roles_are_hints.GuessedRoleHintTests.test_step1_accepts_the_issue_reply_on_the_first_attempt"
     , "tests.test_issue_2791_guessed_roles_are_hints.HintShapeTests.test_hint_shapes_and_their_near_misses"
     , "tests.test_issue_2791_guessed_roles_are_hints.LoneEllipsisTests.test_a_lone_ellipsis_is_a_speech_turn_that_binds"
-    , "tests.test_issue_2791_guessed_roles_are_hints.LoneEllipsisTests.test_an_ellipsis_with_company_is_still_a_guess"
+    , "tests.test_issue_2791_guessed_roles_are_hints.LoneEllipsisTests.test_other_ellipsis_shapes_are_still_guesses"
   ]
   , "test_issue_2807_paragraph_final_quote": [
     "tests.test_issue_2807_paragraph_final_quote.DuplicateMessageTests.test_a_plain_phrase_uses_source_casing_in_the_message"
