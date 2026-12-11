@@ -3440,13 +3440,13 @@ class DashDialogueTagTests(unittest.TestCase):
         self.assertEqual("dash_lines", detect_convention(book))
         self.assertTrue(dialogue_spans._weak_dash_dialogue_established(book))
         start = book.index(line)
-        self.assertIsNone(
-            dialogue_spans._get_weak_dash_speech_body_start(
+        self.assertFalse(
+            dialogue_spans._has_weak_dash_speech_opener(
                 book, start, start + len(line)))
         # One side alone opens: `?--` is the tight sentence-end opener.
         start = book.index(interrupted)
-        self.assertIsNotNone(
-            dialogue_spans._get_weak_dash_speech_body_start(
+        self.assertIs(True,
+            dialogue_spans._has_weak_dash_speech_opener(
                 book, start, start + len(interrupted)))
         self.assertEqual([interrupted, "Seguía lloviendo."],
                          [book[start:stop] for start, stop in
@@ -3547,6 +3547,80 @@ class DashDialogueTagTests(unittest.TestCase):
                     self.assertEqual("weak_dash_ambiguity",
                                      row["dialogue_ambiguity"])
                 self.assertEqual([], mapped["narration_changes"])
+
+    def test_trailing_weak_dash_opener_routes_the_next_line(self):
+        """#2456: a hard wrap can leave the `--` opener last on its line.
+
+        `Pepe le dijo: --` opens the speech on the next line, so that line is
+        routed (model speaker kept) like any other opener's continuation,
+        never certified NARRATOR. Trailing blanks and a CRLF wrap read the
+        same. A line that holds only hyphens is a rule, not an opener.
+        """
+        base = ["--¿Vienes mañana a la feria? --preguntó Juan.",
+                "--No lo sé todavía --dijo Ana--. Depende del tiempo.",
+                "--¿Y si llueve? --insistió él.",
+                "--Entonces me quedo en casa.",
+                "--¡Qué pena! --exclamó Juan."]
+        for opener, wrap in (("Pepe le dijo: --", "\n"),
+                             ("Pepe le dijo: --  ", "\r\n"),
+                             ("Pepe le dijo:--", "\n"),
+                             ("Pepe le dijo: ---", "\n")):
+            paragraph = opener + wrap + "Señora, yo no puedo."
+            book = "\n".join(base) + "\n\n" + paragraph + "\n\n" + "\n".join(base)
+            with self.subTest(paragraph=paragraph):
+                self.assertEqual("dash_lines", detect_convention(book))
+                self.assertTrue(
+                    dialogue_spans._weak_dash_dialogue_established(book))
+                self.assertEqual(
+                    [opener, "Señora, yo no puedo."],
+                    [book[start:stop] for start, stop in
+                     dialogue_spans._weak_dash_continuation_ranges(book)])
+                mapped = apply_dialogue_map(
+                    [{"speaker": "ANA", "text": "Señora, yo no puedo."}], book)
+                row = mapped["entries"][0]
+                self.assertEqual("ANA", row["speaker"])
+                self.assertNotIn("spoken", row)
+                self.assertEqual("weak_dash_ambiguity", row["dialogue_ambiguity"])
+                self.assertEqual([], mapped["narration_changes"])
+        # The opener may be the last character of the text: nothing follows it
+        # to join, so it opens.
+        self.assertIs(True, dialogue_spans._has_weak_dash_speech_opener(
+            "Pepe le dijo: --", 0, len("Pepe le dijo: --")))
+        # A rule of hyphens alone on its line opens nothing, so the narration
+        # after it stays narration.
+        rule = "Capítulo uno\n----------\nEra de noche."
+        book = "\n".join(base) + "\n\n" + rule + "\n\n" + "\n".join(base)
+        self.assertTrue(dialogue_spans._weak_dash_dialogue_established(book))
+        self.assertEqual([], dialogue_spans._weak_dash_continuation_ranges(book))
+        start = book.index("----------")
+        self.assertIs(False, dialogue_spans._has_weak_dash_speech_opener(
+            book, start, start + len("----------")))
+        mapped = apply_dialogue_map(
+            [{"speaker": "NARRATOR", "text": "Era de noche."}], book)
+        self.assertIs(False, mapped["entries"][0]["spoken"])
+        self.assertNotIn("dialogue_ambiguity", mapped["entries"][0])
+
+    def test_weak_dash_join_edge_guards(self):
+        """#2457: the two edge guards of the word-join check.
+
+        A `--` at the very start of the text has no character before it, so
+        it is an opener: it must not read the text's last character as its
+        left side. `_` is a word character, so `a_--_b` is a join and opens
+        nothing.
+        """
+        text = "--hola mundo"
+        self.assertIs(False, dialogue_spans._weak_dash_run_joins_words(text, 0, 2))
+        self.assertIs(True, dialogue_spans._has_weak_dash_speech_opener(
+            text, 0, len(text)))
+        text = "a_--_b"
+        self.assertIs(True, dialogue_spans._weak_dash_run_joins_words(text, 2, 4))
+        self.assertIs(False, dialogue_spans._has_weak_dash_speech_opener(
+            text, 0, len(text)))
+        # One underscore side alone is not a join: the other side opens.
+        text = "a_-- b"
+        self.assertIs(False, dialogue_spans._weak_dash_run_joins_words(text, 2, 4))
+        self.assertIs(True, dialogue_spans._has_weak_dash_speech_opener(
+            text, 0, len(text)))
 
     def test_hard_wrapped_em_dash_continuation_keeps_main_behaviour(self):
         """An em/en-dash book keeps main's wrapped-continuation narration.
@@ -3943,6 +4017,80 @@ class DashDialogueTagTests(unittest.TestCase):
                 self.assertFalse(ambiguous)
                 self.assertIn(("NARRATOR", verb), parts)
                 self.assertEqual(expected, parts)
+
+    def test_a_french_incise_stays_routed_when_a_later_tag_splits(self):
+        """#2442: a later tag vouches for its own clause, not for the incise.
+
+        `— Je viens —disait—, mais attends.` is routed because the subjectless
+        French-only `disait` may be a dropped-subject incise. A later
+        `dit Emma` on the same line used to make the whole line confident, so
+        the route was lost. The line stays routed; the parts are unchanged,
+        so the source map keeps `disait` inside the speech as before.
+        """
+        for line, expected in (
+            ("— Je viens —disait—, mais attends.",
+             [("SPOKEN", "Je viens —disait—, mais attends.")]),
+            ("— Je viens —disait—, mais attends, dit Emma.",
+             [("SPOKEN", "Je viens —disait—, mais attends,"),
+              ("NARRATOR", "dit Emma.")]),
+            ("— Je viens, disait, mais attends, dit Emma.",
+             [("SPOKEN", "Je viens, disait, mais attends,"),
+              ("NARRATOR", "dit Emma.")]),
+            ("— Je viens —disait—, mais attends —dit Emma—. Va.",
+             [("SPOKEN", "Je viens —disait—, mais attends"),
+              ("NARRATOR", "dit Emma"), ("SPOKEN", "Va.")]),
+        ):
+            with self.subTest(routed=line):
+                ambiguous, parts = self._parts(line)
+                self.assertIs(True, ambiguous)
+                self.assertEqual(expected, parts)
+        # The quote gate stops vouching at the incise's dash, so a model that
+        # splits `disait` out is not refused there.
+        line = "— Je viens —disait—, mais attends, dit Emma."
+        book = "\n".join(["— Oui, dit-il."] * 5 + [line])
+        self.assertEqual(
+            ["—disait—, mais attends, dit Emma."],
+            [book[a:b].strip() for a, b in
+             dialogue_spans.dash_line_unverified_ranges(book, "dash_lines")])
+        # Controls: a speech-only break that is not a French-only incise (a
+        # Spanish or French imperative, a plain interior dash) still lets the
+        # later tag make the line confident, as on main.
+        for line, expected in (
+            ("— Sí, contesta, dijo Ana.",
+             [("SPOKEN", "Sí, contesta,"), ("NARRATOR", "dijo Ana.")]),
+            ("— Allons! avoue, dit Emma.",
+             [("SPOKEN", "Allons! avoue,"), ("NARRATOR", "dit Emma.")]),
+            ("— Wait — I forgot, said John.",
+             [("SPOKEN", "Wait — I forgot,"), ("NARRATOR", "said John.")]),
+        ):
+            with self.subTest(confident=line):
+                ambiguous, parts = self._parts(line)
+                self.assertIs(False, ambiguous)
+                self.assertEqual(expected, parts)
+
+    def test_a_shared_verb_subjectless_incise_still_splits_as_a_tag(self):
+        """#2442 item 1: owner decision of 2026-12-11, keep today's verdict.
+
+        `murmura` is a French past form and a Spanish present form. A
+        subjectless incise with a shared verb therefore splits as a confident
+        tag, exactly as a Spanish `—murmuró.` does. Routing it would need a
+        language signal for the line, or would cost confident Spanish tags.
+        The owner chose to keep this behaviour. A French-only verb in the same
+        place is still routed, as before.
+        """
+        for line, expected in (
+            ("— Mais celui d'hier —murmura.",
+             [("SPOKEN", "Mais celui d'hier"), ("NARRATOR", "murmura.")]),
+            ("— Pero el de ayer —murmuró.",
+             [("SPOKEN", "Pero el de ayer"), ("NARRATOR", "murmuró.")]),
+        ):
+            with self.subTest(split=line):
+                ambiguous, parts = self._parts(line)
+                self.assertIs(False, ambiguous)
+                self.assertEqual(expected, parts)
+        ambiguous, parts = self._parts("— Mais celui d'hier —disait.")
+        self.assertIs(True, ambiguous)
+        self.assertEqual([("SPOKEN", "Mais celui d'hier —disait.")], parts)
 
     def test_imperatives_after_speech_punctuation_are_still_imperatives(self):
         """`!`/`?`/`…` introduce the same subjectless imperative as a comma.

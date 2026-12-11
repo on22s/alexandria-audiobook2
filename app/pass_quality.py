@@ -4,6 +4,7 @@ instruct enforce a hard per-entry text freeze (they may only add fields)."""
 
 import bisect
 import copy
+import functools
 import hashlib
 import json
 import math
@@ -2943,6 +2944,17 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
     `continuations` are the offsets of the marks that reopen a continued speech
     (`auto_quote_continuations`). A row may drop them with the outer marks.
     """
+    return _walk_auto_quote_rows(source, entries, spans, first, continuations)[0]
+
+
+def _walk_auto_quote_rows(source, entries, spans, first, continuations=()):
+    """-> (end, stop): `_get_auto_quote_rows_end`'s end index, and where the walk stopped (#2792).
+
+    `stop` is None when the rows cover the source. Otherwise it is
+    (row index, offset): the row the walk could not match, and the offset of
+    the source word it was matching. The offset is None when that row runs
+    past the end of the source.
+    """
     def output_words():
         for i in range(first, len(entries)):
             row = entries[i]
@@ -2958,12 +2970,14 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
     current = next(output, None)
     previous_row = None
     previous_end = 0
+    failed_at = None
 
     def consume(start, end, role, skip=()):
-        nonlocal current, previous_row, previous_end
+        nonlocal current, previous_row, previous_end, failed_at
         for match in _AUTO_WORDS.finditer(source, start, end):
             if match.start() in skip:
                 continue
+            failed_at = match.start()
             if current is None or current[:2] != (match.group(), role):
                 return False
             if current[2] == previous_row:
@@ -2975,22 +2989,30 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
             current = next(output, None)
         return True
 
+    def stopped(offset):
+        # Rows that run out stop at the last row; otherwise at the current one.
+        row = current[2] if current is not None else len(entries) - 1 if previous_row is None else previous_row
+        return None, (row, offset)
+
     pos = 0
     for start, end, role in spans:
-        if not consume(pos, start, "NARRATOR") or current is None:
-            return None
+        if not consume(pos, start, "NARRATOR"):
+            return stopped(failed_at)
+        if current is None:
+            return stopped(start)
         role = role or current[1]
         if role == "SPOKEN" and previous_row == current[2]:
-            return None
+            return stopped(start)
         keep_marks = role == "NARRATOR" and current[:2] == (source[start], role)
         if not consume(start if keep_marks else start + 1, end + 1 if keep_marks else end, role,
                        () if keep_marks else continuations):
-            return None
+            return stopped(failed_at)
         pos = end + 1
-    if (not consume(pos, len(source), "NARRATOR") or previous_row is None
-            or (current and current[2] == previous_row)):
-        return None
-    return previous_row + 1
+    if not consume(pos, len(source), "NARRATOR"):
+        return stopped(failed_at)
+    if previous_row is None or (current and current[2] == previous_row):
+        return stopped(None)
+    return previous_row + 1, None
 
 
 # #2791: the term shapes whose guessed role is only a hint. On PDNC the
@@ -3003,18 +3025,37 @@ _AUTO_HINT_NAME_WORD = re.compile(r"[A-Z][a-z0-9'’]*(?:[A-Z][a-z0-9'’]*)*(?:
 _AUTO_HINT_WORD_MARK = re.compile(rf"[{_AUTO_CLAUSE_MARKS}.\-~*；：「」『』]")
 _AUTO_HINT_DASH_AFTER = re.compile(r"\s*[—–-]")
 _AUTO_HINT_SENTENCE_END = '.!?…"”’»。！？」』'
+# With a dash or bracket (Unicode Pd, Ps, Pe), the marks before a lowercase
+# phrase that keep its guess bound.
+_AUTO_HINT_PHRASE_LEAD_MARKS = ",;:，；："
+# The speech verbs of a reporting lead (`_AUTO_SPEECH_LEAD`). The hint
+# shapes below build on the same list (Rule 15, #2893).
+_AUTO_SPEECH_VERB = rf"(?:{_REPORTING_VERBS}|yelled|yells|muttered|stammered|retorted|rejoined)"
 # A name right after one of these verbs may be what was said ("he went 'Mister Grey'").
-# `_REPORTING_VERBS` stays narrow for quote recovery, so the other tenses and
-# the utterance verbs that can introduce a name are added here.
+# A reporting lead needs a subject and the past tense, but a name after any
+# tense of an utterance verb stays bound, so those forms are added here.
 _AUTO_HINT_SPEECH_VERB = re.compile(
-    rf"\b(?:{_REPORTING_VERBS}|says|say|saying|mumbled|mumbles|muttered|mutters|whispers|shouts|yelled|yells|"
+    rf"\b(?:{_AUTO_SPEECH_VERB}|says|say|saying|mumbled|mumbles|mutters|whispers|shouts|"
     r"cries|called|calls|replies|answers|asks|murmurs|screamed|screams|uttered|utters|groaned|sighed|gasped|"
     r"added|repeated|went)[ \t]*[,:]?[ \t]*$", re.IGNORECASE)
 
 
 def _is_latin_script(text):
-    """Whether every letter in `text` is in the Latin script (#2791)."""
-    return all(char < "\u0250" or "\u1e00" <= char <= "\u1eff" for char in text if char.isalpha())
+    """Whether every letter in `text` is in the Latin script (#2791, #2892).
+
+    The Unicode name of each letter decides. A Latin letter's name starts with
+    LATIN, so IPA letters (ɐ), Latin Extended-B (ș) and the ligatures (ﬁ)
+    count. A spacing modifier letter (ʻ, ʼ, ʰ) marks a sound or an apostrophe
+    in Latin text and belongs to no script of its own, so it is skipped, as a
+    combining mark is. Full-width Latin (FULLWIDTH LATIN) is typeset inside CJK
+    text and does not count, nor does any other letter.
+    """
+    return all(char < "\x80" or _is_latin_or_modifier_letter(char) for char in text if char.isalpha())
+
+
+@functools.lru_cache(maxsize=None)
+def _is_latin_or_modifier_letter(char):
+    return unicodedata.name(char, "").startswith(("LATIN ", "MODIFIER LETTER "))
 
 
 def _is_auto_quote_hint(text, start, end):
@@ -3022,9 +3063,9 @@ def _is_auto_quote_hint(text, start, end):
     hint to the model (#2791).
 
     It is for a capital letter not followed by a dash, and, inside a sentence,
-    for a name of two to four capitalised words not led by a speech verb and
-    for one bare word, in a paragraph written in the Latin script. Every other
-    guess binds.
+    for a name of two to four capitalised words or a plain lowercase phrase
+    not led by a speech verb and for one bare word, in a paragraph written in
+    the Latin script. Every other guess binds.
     """
     line_end = text.find("\n", end + 1)
     before = text[text.rfind("\n", 0, start) + 1:start]
@@ -3040,6 +3081,16 @@ def _is_auto_quote_hint(text, start, end):
         return False
     words = body.split(" ")
     if (2 <= len(words) <= 4 and all(_AUTO_HINT_NAME_WORD.fullmatch(word) for word in words)
+            and not _AUTO_HINT_SPEECH_VERB.search(before)):
+        return True
+    # A plain lowercase phrase (owner decision, lane Q-D, 2026-12-11). The
+    # guard keeps a line that goes on after its tag bound, as in `said the
+    # clerk; “and the rest can wait”`: the body holds no punctuation, and the
+    # text before it ends in no comma, semicolon, colon, dash or bracket.
+    if (len(body.split()) >= 2 and body.lstrip()[:1].islower()
+            and all(char.isalnum() or char.isspace() for char in body)
+            and lead[-1] not in _AUTO_HINT_PHRASE_LEAD_MARKS
+            and unicodedata.category(lead[-1]) not in ("Pd", "Ps", "Pe")
             and not _AUTO_HINT_SPEECH_VERB.search(before)):
         return True
     return len(body.split()) == 1 and not _AUTO_HINT_WORD_MARK.search(body.strip())
@@ -3325,8 +3376,11 @@ def _get_unverified_entry_numbers(source_text, entries, ranges):
             continue
         candidates = starts.get(row[0][0], [])
         for index in candidates[bisect.bisect_left(candidates, cursor):]:
-            # The gap before the row's first word lies outside the row.
-            if [(word, glued) for _start, _end, word, glued in source[index + 1:index + len(row)]] == row[1:]:
+            # The gap before the row's first word lies outside the row. The
+            # words are compared one at a time, so a row that does not fit
+            # stops at its first unequal word (#2825).
+            if index + len(row) <= len(source) and all(
+                    source[index + offset][2:] == row[offset] for offset in range(1, len(row))):
                 cursor = index + len(row)
                 begin, end = source[index][0], source[cursor - 1][1]
                 if any(low <= begin and end <= high for low, high in ranges):
@@ -4312,6 +4366,15 @@ def get_checkpoint_segment_cut(records, chunks_done, stage, *, failed_quote_cont
     return None
 
 
+def get_auto_quote_gate_policy(segmentation, quoted_must_be_spoken, unquoted_must_be_narrator, policy):
+    """-> the Auto quote-role policy a segment gate applies, or False (#2755).
+
+    Auto quote roles apply only in Auto segmentation with both quote controls
+    on. Every caller that asks whether a run uses them asks here (Rule 15).
+    """
+    return segmentation == "auto" and quoted_must_be_spoken and unquoted_must_be_narrator and policy
+
+
 def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                              quoted_must_be_spoken=True,
                              unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False):
@@ -4374,7 +4437,9 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         findings.append({"code": "missing_source_run",
                          "value": sum(span["token_count"] for span in missing_runs),
                          "message": "A run of source words is absent from the response."})
-    if auto_quote_roles and quoted_must_be_spoken and unquoted_must_be_narrator:
+    # `auto_quote_roles` is the policy of an Auto run's segment gate: only Auto
+    # segmentation passes one.
+    if get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles):
         analysis = quote_analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
         spans = get_auto_quote_reply_spans(source_text, analysis, auto_quote_roles)
         if is_attached_auto_quote_policy(auto_quote_roles):
@@ -4491,22 +4556,27 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
     number = finding.get("entry_number")
     span = offset = None
     counted = {}
+    walked = False
     if code == "quote_region_misclassified" and auto_quote_spans and rule is None:
         # The Auto gate compares every row at once. Its finding's entry number
         # comes from this walk (#2759).
         rule = "auto_quote_roles"
+        walked = True
         number, offset = _get_first_role_divergence(
-            entries, _get_auto_span_words(source_text, auto_quote_spans, auto_quote_continuations),
-            len(source_text))
+            entries, _get_auto_span_words(source_text, auto_quote_spans, auto_quote_continuations))
         if number is None:
-            # The word walk passes over rows that hold no words, such as an
-            # empty row. The gate's row walk stops at the first one it cannot read.
-            number = next((index for index, entry in enumerate(entries, 1)
-                           if _is_unreadable_auto_row(entry)), None)
+            # The word walk does not model row spacing, and it passes over rows
+            # that hold no words. The gate's own row walk names the row where
+            # it stopped (#2792).
+            end, stop = _walk_auto_quote_rows(source_text, entries, auto_quote_spans, 0, auto_quote_continuations)
+            if stop is not None:
+                number, offset = stop[0] + 1, stop[1]
+            elif end is not None and end < len(entries):
+                number = end + 1
     elif rule in _CHUNK_QUOTE_RULES:
+        walked = True
         regions = (quote_analysis or analyze_outer_quote_regions(source_text)).get("regions") or []
-        number, offset = _get_first_role_divergence(
-            entries, _get_region_words(source_text, regions), len(source_text))
+        number, offset = _get_first_role_divergence(entries, _get_region_words(source_text, regions))
     elif code == "output_source_ratio" and _is_above(finding.get("value"), finding.get("maximum")):
         # Extra text, not missing text: name the row that adds the most unsourced words.
         number = _get_unsourced_entry_number(source_text, entries)
@@ -4543,36 +4613,59 @@ def get_segment_finding_evidence(source_text, entries, finding, *, auto_quote_sp
     entry_text = str(entry.get("text") or "") if isinstance(entry, dict) else None
     if span is None and offset is not None and offset < len(source_text):
         span = source_text[offset:offset + SEGMENT_EVIDENCE_SPAN_CHARS]
-    elif span is None and entry_text is not None and offset is not None:
-        span = entry_text[:SEGMENT_EVIDENCE_SPAN_CHARS]
     elif span is None and entry_text is not None:
         span = entry_text[:SEGMENT_EVIDENCE_SPAN_CHARS]
-        offset = _find_row_offset(source_text, entry_text)
+        if offset is None and not walked:
+            # A row walk that names no offset found the row past the source's
+            # end. Any other row is placed after the rows before it (#2782),
+            # else at its first copy: a repeated row points at the text it repeats.
+            offset = _find_row_offset(source_text, entry_text, _get_placed_rows_end(source_text, entries[:number - 1]))
+            if offset is None:
+                offset = _find_row_offset(source_text, entry_text)
     return {"rule": rule, "check": code,
             "entry_number": number if entry is not None else None,
             "entry_type": entry_type if isinstance(entry_type, str) else None,
             "span": span, "offset": offset, **counted}
 
 
-def _find_row_offset(source_text, text):
-    """First offset of a row's text in the chunk, with or without its quote marks.
+def _find_row_offset(source_text, text, start=0):
+    """First offset of a row's text in the chunk at or after `start`, with or without its quote marks.
 
     A row that is not verbatim in the chunk is placed at its first source
     word: the longest run of its opening words (two to six) found in order.
     One word alone is not evidence: a row the source does not hold can open
     with a word the chunk happens to contain.
     """
+    placed = _place_row(source_text, text, start)
+    return placed[0] if placed else None
+
+
+def _place_row(source_text, text, start=0):
+    """-> (offset, end) of `_find_row_offset`'s placement, or None."""
     for candidate in (text.strip(), text.strip().strip("".join(_QUOTE_CHARS)).strip()):
         if candidate:
-            offset = source_text.find(candidate)
+            offset = source_text.find(candidate, start)
             if offset != -1:
-                return offset
+                return offset, offset + len(candidate)
     words = _ROW_WORDS.findall(text)[:6]
     for count in range(len(words), 1, -1):
-        match = re.search(r"(?<!\w)" + r"\W+".join(map(re.escape, words[:count])), source_text)
+        match = re.compile(r"(?<!\w)" + r"\W+".join(map(re.escape, words[:count]))).search(source_text, start)
         if match:
-            return match.start()
+            return match.start(), match.end()
     return None
+
+
+def _get_placed_rows_end(source_text, entries):
+    """-> where the last of `entries` that `_place_row` places in order ends, or 0 (#2782).
+
+    A row that cannot be placed leaves the position where it was.
+    """
+    end = 0
+    for entry in entries:
+        placed = _place_row(source_text, str(entry.get("text") or "") if isinstance(entry, dict) else "", end)
+        if placed:
+            end = placed[1]
+    return end
 
 
 _ROW_WORDS = re.compile(r"\w+(?:['’-]\w+)*")
@@ -4647,9 +4740,10 @@ def _get_region_words(source_text, regions):
     return words
 
 
-def _get_first_role_divergence(entries, expected, source_length):
+def _get_first_role_divergence(entries, expected):
     """-> (entry_number, offset) where the rows first leave the expected words or roles.
 
+    The offset is None when a row runs past the end of the source (#2782).
     (None, None) when the words and roles agree throughout: the gate then
     refused something this walk does not model, such as row spacing.
     """
@@ -4667,7 +4761,7 @@ def _get_first_role_divergence(entries, expected, source_length):
         elif not optional:
             return (output[cursor][2] if cursor < len(output) else len(entries) or None), offset
     if cursor < len(output):
-        return output[cursor][2], source_length
+        return output[cursor][2], None
     return None, None
 
 
@@ -5119,7 +5213,14 @@ _TAG_WORD = r"[^\W\d_][\w’'" + _SILENT_IN_WORD + r"-]*"
 # abstention instead of becoming evidence for a different character.
 _TAG_DOTTED_TITLE = (r"(?:" + "|".join(sorted(DOTTED_TITLE_PREFIXES)) + r")\.")
 _DOTTED_TITLE_START = re.compile(rf"^{_TAG_DOTTED_TITLE}[ \t]", re.IGNORECASE)
-_TAG_NAME = (rf"(?:{_TAG_DOTTED_TITLE}[ \t]+)?"
+# A name is never a bare known dotted title. When the words after "Mr. Vale"
+# do not complete a tag ("says Mr. Vale with the air of a man,"), the matcher
+# used to back off to the bare title and read "Mr" as the whole name, with
+# the title's period as the tag's full stop. A period after any other word
+# ("says Kit. Vale left.") still ends the sentence. A later word may still
+# end at a title's period: "Mr. and Mrs" names two people, does not resolve,
+# and so keeps the quotation's own-tag abstention.
+_TAG_NAME = (rf"(?:{_TAG_DOTTED_TITLE}[ \t]+)?(?!{_TAG_DOTTED_TITLE}[ \t])"
             rf"{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,3}}?")
 _TAG_ADVERB = r"(?-i:[a-z][\w’'" + _SILENT_IN_WORD + r"-]*ly)"
 _TAG_OBJECT_PRONOUNS = frozenset({
@@ -5144,7 +5245,6 @@ _SOURCE_TAG_VERBS = (
 )
 # The subject and reporting verb must belong to this quotation; a tag in a
 # preceding sentence or beside a neighbouring quote cannot lend its role.
-_AUTO_SPEECH_VERB = rf"(?:{_REPORTING_VERBS}|yelled|yells|muttered|stammered|retorted|rejoined)"
 _AUTO_SPEECH_LEAD = re.compile(
     rf"\b{_REPORTING_SUBJECT}\s+(?i:{_AUTO_SPEECH_VERB})\b\s*[,:]?\s*$")
 _AUTO_REPORTING_VERB = rf"(?:{_SOURCE_TAG_VERBS}|yelled|yells)"
@@ -6103,7 +6203,10 @@ def _reject_auto_qualified_event_date(clause, mention, source):
                     continue
                 start = lead.start()
             segment = source[start:end].strip(" \t\r\n,.;:!?")
-            if not _AUTO_PAST_DAY.fullmatch(segment) and _is_auto_predicate_qualifier(segment, qualifier_policy=True):
+            # A factive clause dates its own report too ("as the clerk had
+            # noted the day before"), so it is a frame here (#2692, option B).
+            if not _AUTO_PAST_DAY.fullmatch(segment) and _is_auto_predicate_qualifier(
+                    segment, qualifier_policy=True, factive_qualifies=True):
                 raise AutoQuoteRoleAbstention(EMISSION_FRAME_QUALIFIER)
 
 
@@ -6113,7 +6216,8 @@ _AUTO_ASIDE_CLOSERS = {"(": ")", "[": "]"}
 # two or more hyphens ("--", the TeX "---"), and an en dash or horizontal bar
 # with a letter or a space beside it, spaced or not ("radio–as if–played",
 # "in 1914–1918–played"). A single hyphen ("well-known") and a dash between
-# digits ("1914–1918") are not dashes (#2625 rounds 34-35).
+# digits ("1914–1918") are not dashes (#2625 rounds 34-35), nor is a bar
+# printed as a minus sign before a digit ("at –5 degrees", #2692).
 _AUTO_DASH_ASIDE = re.compile(r"—[^—.!?;\n]*—")
 _AUTO_HYPHEN_DASH = r"(?<!-)-{2,}(?!-)"
 _AUTO_DASH_SIDE = r"[^\W\d_]|\s"
@@ -6121,7 +6225,7 @@ _AUTO_FRESH_DASH_ASIDE = re.compile("|".join(
     # The lazy body ends the aside at the first closing dash of the same spelling.
     rf"{dash}[^.!?;\n]*?{dash}" for dash in (
         "—", _AUTO_HYPHEN_DASH,
-        *(rf"(?:(?<={_AUTO_DASH_SIDE}){bar}|{bar}(?={_AUTO_DASH_SIDE}))" for bar in "–―"))))
+        *(rf"(?:(?<={_AUTO_DASH_SIDE}){bar}(?!\d)|{bar}(?={_AUTO_DASH_SIDE}))" for bar in "–―"))))
 _AUTO_COMMA_RELATIVE = re.compile(r",\s*(?:which|who)\b[^,;.!?]*,", re.I)
 _AUTO_RELATIVE_ASIDE = re.compile(r"\s*(?:which|who|whom|whose|that|where|when)\b", re.I)
 
@@ -6418,7 +6522,7 @@ _AUTO_QUALIFIER_VERB = re.compile(
 # Tagger, that report a statement without presupposing it and take no person
 # object. Factive (admit, disclose), commissive (promise, vow), predictive
 # (predict, forecast), person-object (warn, tell) and multi-sense (add,
-# repeat, reply, write) verbs are left out: Pass 2 still decides them.
+# repeat, reply, write) verbs are left out: the Step 1 model decides them.
 # Saved grammars keep _AUTO_QUALIFIER_VERB, so archived runs replay unchanged.
 _AUTO_PUBLIC_REPORT_VERB = (
     r"affirm(?:s|ed)?|announc(?:e|es|ed)|assert(?:s|ed)?|boast(?:s|ed)?|comment(?:s|ed)?|"
@@ -6469,7 +6573,13 @@ _AUTO_REPORT_TIME = (
 # Fresh policy builds its past-day tails from _AUTO_PAST_DAY (single source,
 # Rule 15) so a past date can never both date an emission and look like the
 # report verb's overt object (#2625 round 34). Saved grammars keep _AUTO_REPORT_TIME.
-_AUTO_FRESH_REPORT_TIME = rf"(?:{_AUTO_REPORT_TIME}|{_AUTO_PAST_DAY.pattern})"
+# A short adjunct may come before the past day: a preposition and up to two
+# words ("at 5 p.m. yesterday", "at six last night") or an -ly adverb ("loudly
+# yesterday"). A clock time or an adverb then cannot make the past day look
+# like part of the verb's object, while "said the code the day before" keeps
+# its object (#2691).
+_AUTO_PAST_DAY_ADJUNCT = rf"(?:(?:{_AUTO_BOUND_SINGLE_PREPS})\s+(?:[\w.’'-]+\s+){{0,2}}|[\w’'-]+ly\s+)"
+_AUTO_FRESH_REPORT_TIME = rf"(?:{_AUTO_REPORT_TIME}|{_AUTO_PAST_DAY_ADJUNCT}?(?:{_AUTO_PAST_DAY.pattern}))"
 
 
 def _compile_auto_qualifier_tail(adjunct):
@@ -6627,17 +6737,20 @@ class AutoQuoteRoleAbstention(Exception):
 EMISSION_FRAME_QUALIFIER = "emission_frame_qualifier"
 
 
-def _is_auto_predicate_qualifier(inner, *, qualifier_policy=False):
+def _is_auto_predicate_qualifier(inner, *, qualifier_policy=False, factive_qualifies=False):
     """Whether this aside qualifies the host claim rather than describing its subject.
 
     The fresh policy (True) is report_subject_v1's grammar with the longer
     report list, accepted only when a dependency parse picks the same matrix
     report verb. Otherwise it raises AutoQuoteRoleAbstention.
+    factive_qualifies (fresh policy only) counts an asserted factive report
+    as a qualifier too; saved grammars never see it.
     """
     if qualifier_policy is not True:
         return _get_auto_predicate_qualifier_reading(inner, qualifier_policy=qualifier_policy)[0]
     result, verb = _get_auto_predicate_qualifier_reading(
-        inner, qualifier_policy=True, report_verbs=_AUTO_FRESH_QUALIFIER_VERB)
+        inner, qualifier_policy=True, report_verbs=_AUTO_FRESH_QUALIFIER_VERB,
+        factive_qualifies=factive_qualifies)
     if verb is not None:
         import quote_role_parser
         reason = quote_role_parser.get_report_verb_disagreement(
@@ -6647,12 +6760,14 @@ def _is_auto_predicate_qualifier(inner, *, qualifier_policy=False):
     return result
 
 
-def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, report_verbs=_AUTO_QUALIFIER_VERB):
+def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, report_verbs=_AUTO_QUALIFIER_VERB,
+                                          factive_qualifies=False):
     """Return (qualifies, verb) under one saved grammar.
 
     verb is (clause, start, end) for the matrix report verb the grammar chose,
     or None when no report verb could decide the answer. report_verbs is the
     report list the clause is read with; saved grammars keep the default.
+    factive_qualifies makes a factive report qualify even when not negated.
     """
     nested = _get_auto_closed_asides(inner, fresh=qualifier_policy is True)
     blanked = _blank_auto_spans(inner, nested)
@@ -6752,7 +6867,7 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, repo
         if match["challenge"] or match["uncertain_adj"]:
             return not negated, verb
         if match["factive"]:
-            return negated, verb
+            return negated or factive_qualifies, verb
     if stranded:
         # The rules cannot tell that gap from an object, so they name no verb.
         return False, (clause, None, None)
@@ -7535,7 +7650,7 @@ def _is_same_tag_identity(speaker, expected, established_pool):
         # identity (#2388 gate 3). The shorter-tag join below still lets an
         # unestablished "Miss Vale" label join a predicted "LUCY VALE".
         return False
-    extra_words = [word for word in sp_words
+    extra_words = [word for position, word in enumerate(sp_words)
                    if word not in exp_words
                    # "Sister" is the spelled-out form of the prediction's
                    # "Sr." abbreviation, so a tag that strips it as a title
@@ -7543,7 +7658,10 @@ def _is_same_tag_identity(speaker, expected, established_pool):
                    # the stripped title, so a capitalised sibling tag
                    # ("His Sister Mary") carries it too; current main joined
                    # that shape as well, so the carry changes nothing there.
-                   and not (_get_title_key(word) == "sr"
+                   # Only the title position carries: a trailing "Sr" is the
+                   # Senior suffix ("MARY VALE SR"), a different person from
+                   # the tag's plain name (#2466).
+                   and not (position == 0 and _get_title_key(word) == "sr"
                             and "sister" in exp_titles)]
     if any(_get_title_key(word) in _DIFFERENT_PERSON_EXTRA_WORDS
            for word in extra_words):
@@ -7650,6 +7768,44 @@ _CONTINUATION_OWN_TAG_VERB_FIRST = re.compile(
     r"(?P<subject>(?-i:[A-Z])[\w’'-]*)"
     r"(?:[ \t]+[\w’'-]+(?:[ \t]+[\w’'-]+){0,2})?"
     r"(?=[ \t]*[,.!?:;])")
+# The same inverted shape with an unnamed determiner subject: "came the
+# reply.", "was her answer." (#2454). The verb is only the linking "came" or
+# "was" these replies use, and the subject is the determiner and at most two
+# words. Any other word there is too often a preposition or a participle
+# ("with a sudden inspiration.", "turning her head,"), which is an action of
+# the same speaker, so the quotation still continues.
+_CONTINUATION_OWN_TAG_DETERMINER_INVERTED = re.compile(
+    r"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?"
+    r"(?-i:came|comes|was|is)[ \t]+"
+    rf"(?-i:{'|'.join(sorted(_CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS))})"
+    rf"(?:[ \t]+{_TAG_WORD}){{1,2}}"
+    r"(?=[ \t]*[,.!?:;])")
+# A named subject and a direct reporting verb followed by words the direct
+# rule cannot read ("Kit said it flatly.") is the quotation's own tag too
+# (#2454). The subject must be a capitalised name: a pronoun or a determiner
+# phrase there ("She said this after a pause.") may be the speaker the
+# quotation continues, so it keeps the continuation.
+_CONTINUATION_OWN_TAG_NAMED_CLAUSE = re.compile(
+    rf"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?(?P<subject>{_TAG_NAME})[ \t]+"
+    rf"{_SOURCE_TAG_VERBS}\b", re.IGNORECASE)
+# A direct reporting verb followed by a capitalised word is the quotation's
+# own inverted tag, however many words follow the name ("says Mr. Ben with
+# the air of a tired man,"). The verb-first shape above reads at most three
+# words before punctuation, so a longer tail used to let the quotation inherit
+# the earlier speaker (#2387 F1). Up to five words are read, so the word after
+# the name shows whether the subject is coordinated ("Kit and Ben").
+_CONTINUATION_OWN_TAG_INVERTED_NAMED = re.compile(
+    r"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?"
+    rf"{_SOURCE_TAG_VERBS}[ \t]+"
+    rf"(?P<title>{_TAG_DOTTED_TITLE}[ \t]+)?"
+    rf"(?P<words>{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,4}})", re.IGNORECASE)
+_CONTINUATION_COORDINATORS = frozenset({"and", "or"})
+# A colon may introduce the tag ("No": Kit said it flatly.), and a tag may sit
+# in parentheses ("No" (Kit said).) (#2454). A parenthesis holds a tag only
+# when it is subject-first: a stage direction there ("(apostrophising Adèle)",
+# "(with a faltering voice)") is the same speaker's action.
+_CONTINUATION_COLON_INTRODUCER = re.compile(r"^[ \t]*:")
+_CONTINUATION_PARENTHESISED_TAG = re.compile(r"^[ \t]*\((?P<tag>[^()]{1,80})\)")
 # A period inside a title abbreviation ("Mrs. Bennet said.", "Col. Brandon
 # said.") is a character _TAG_WORD cannot cross, so the continuation guards
 # would miss the quotation's own tag or beat. This is a shape, not a second
@@ -7663,8 +7819,9 @@ _CONTINUATION_OWN_TAG_VERB_FIRST = re.compile(
 # Out-of-vocabulary titles ("Col.", "M.", "Messrs.") therefore work without
 # extending #2388's NAME_TITLE_PREFIXES. A coordinated title may spell its
 # conjunction as "&" ("Mr. & Mrs. Bennet said."); the guard shapes read words,
-# so "&" is normalised to "and" before matching (#2391 r7 LOW 2).
-_CONTINUATION_AMPERSAND = re.compile(r"[ \t]+&[ \t]+")
+# so "&" is normalised to "and" before matching (#2391 r7 LOW 2), with or
+# without spaces around it ("Mr.&Mrs. Bennet said.", #2454).
+_CONTINUATION_AMPERSAND = re.compile(r"[ \t]*&[ \t]*")
 _CONTINUATION_DOTTED_ABBREVIATION = re.compile(
     r"\b(?P<title>[A-Z][a-z]{0,5})\.(?=[ \t]+(?:[A-Z]|and\b))")
 # A tag attached by a dash directly after the closing mark is the quotation's
@@ -13869,17 +14026,23 @@ def _is_unverified_reporting_clause(tail, prior_context=""):
 # continuation of the tag before it (#2391 r6 BLOCKER 1).
 _CONTINUATION_LINE_WRAP = re.compile(rf"[ \t]*{_LINE_BREAK}[ \t]*")
 _CONTINUATION_TRAILING_LINE_BREAK = re.compile(rf"{_LINE_BREAK}[ \t]*$")
+_DIRECT_TAG_LINE_BREAK = re.compile(_LINE_BREAK)
 # A beat's pre-subject adverb is sentence-initial, so its first letter may be
 # uppercase ("Slowly, Kit shook his head."); _TAG_ADVERB is lowercase-only.
 _CONTINUATION_BEAT_ADVERB = (
     r"(?-i:[A-Za-z][\w’'" + _SILENT_IN_WORD + r"-]*ly)")
 # A coordinated adverb phrase before the subject is still the beat's adverb
 # slot, not its subject: "Slowly and carefully, Kit shook his head." and
-# "Slowly, carefully, Kit shook his head." (#2391 r7 LOW 1).
+# "Slowly, carefully, Kit shook his head." (#2391 r7 LOW 1). A list runs to
+# four adverbs joined by "and" or a comma, and a later adverb may carry one
+# lowercase word before it: a degree word ("Slowly and somewhat reluctantly,
+# Kit…") or the "and" of a ", and" list ("Slowly, carefully, and quietly,
+# Kit…"). "Slowly, carefully and quietly, Kit…" is covered too (#2454).
+_CONTINUATION_BEAT_ADVERB_LINK = r"(?:[ \t]*,[ \t]*|[ \t]+and[ \t]+)"
 _CONTINUATION_BEAT_ADVERB_PHRASE = (
     rf"{_CONTINUATION_BEAT_ADVERB}"
-    rf"(?:[ \t]+and[ \t]+{_CONTINUATION_BEAT_ADVERB}"
-    rf"|[ \t]*,[ \t]*{_CONTINUATION_BEAT_ADVERB})?")
+    rf"(?:{_CONTINUATION_BEAT_ADVERB_LINK}"
+    rf"(?:(?-i:[a-z]+)[ \t]+)?{_CONTINUATION_BEAT_ADVERB}){{0,3}}")
 # A sentence opener can repeat, and a repeat word can follow it: "Then again
 # Kit laughed.", "And then Kit laughed.". Neither word is the beat's subject.
 _CONTINUATION_BEAT_REPEAT_ALT = "again|once|twice|too|also"
@@ -13900,9 +14063,27 @@ _CONTINUATION_OWN_TAG_LONG_SUBJECT = re.compile(
 
 
 def _fold_continuation_line_wraps(text):
-    """Fold one paragraph's hard line wraps to spaces; a blank line ends it."""
+    """Fold one paragraph's hard line wraps to spaces; a paragraph break ends it.
+
+    A line break is CRLF, a lone CR or LF (`_LINE_BREAK`), and a paragraph
+    break is two of them with only horizontal whitespace between.
+    """
     paragraph = _PARAGRAPH_BREAK.split(text, 1)[0]
     return _CONTINUATION_LINE_WRAP.sub(" ", paragraph)
+
+
+def _get_direct_tag_tail(text):
+    """One paragraph of `text` with each single line break as same-length spaces.
+
+    The direct speech-tag read uses this, so a tag split across one hard wrap
+    matches (#2387) while every offset into the result is still the offset
+    into `text`. `_SOURCE_SPEECH_TAG` separates words with `[ \t]+`, so a CRLF
+    read as two spaces is the same gap. A paragraph break ends the tail, the
+    same reading `_fold_continuation_line_wraps` uses.
+    """
+    paragraph = _PARAGRAPH_BREAK.split(text, 1)[0]
+    return _DIRECT_TAG_LINE_BREAK.sub(
+        lambda match: " " * len(match.group(0)), paragraph)
 
 
 def _flatten_continuation_dotted_title(tail):
@@ -13935,6 +14116,80 @@ def _get_continuation_tag_verb(match):
     return None
 
 
+def _get_continuation_named_clause_subject(tail):
+    """The name that opens `tail` before a direct speech verb, or None.
+
+    "Kit said it flatly." is the quotation's own tag even though the direct
+    rule cannot read the words after the verb (#2454), and its subject is
+    "Kit". A pronoun, a determiner or a sentence opener as the first word is
+    not a name, so those return None.
+    """
+    named = _CONTINUATION_OWN_TAG_NAMED_CLAUSE.match(tail)
+    if named is None:
+        return None
+    subject = named.group("subject")
+    first = subject.split()[0]
+    key = first.casefold()
+    if (first[:1].isupper() and key not in _CONTINUATION_TAG_PRONOUNS
+            and key not in _CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS
+            and key not in _SENTENCE_OPENING_WORDS):
+        return subject
+    return None
+
+
+def _is_continuation_named_clause(tail):
+    """Whether `tail` opens with a capitalised name and a direct speech verb."""
+    return _get_continuation_named_clause_subject(tail) is not None
+
+
+def _get_continuation_inverted_named_tag(tail):
+    """The inverted tag with a capitalised subject that opens `tail`, or None.
+
+    `tail` is the text after the closing quote, with or without the guard's
+    flattened titles. "says Mr. Ben with the air of a tired man," and "said
+    Kit and Ben," match. "said he with a smile," does not, because its
+    subject is lowercase.
+    """
+    match = _CONTINUATION_OWN_TAG_INVERTED_NAMED.match(tail)
+    if match is None:
+        return None
+    # A dotted title in any case marks the quotation's own tag (#2387 L1).
+    return match if match.group("title") or match.group("words")[:1].isupper() else None
+
+
+def _get_continuation_inverted_tag_subject(tail):
+    """The one name an inverted tag at the start of `tail` gives, or None.
+
+    `tail` is the folded text after the closing quote; a tag behind a colon
+    introducer gives no subject, so its quotation abstains. The subject is the
+    dotted title, if any, and the capitalised words after the verb ("Mr. Ben"
+    in "says Mr. Ben with the air of a tired man,"). The title keeps its
+    period, because the resolver reads "Mr. Ben" as a title and "Mr Ben" as
+    an unknown two-word name. It is None when the subject is coordinated
+    ("Kit and Ben", "Mr. and Mrs. Vale"), because the tag names two people. A
+    possessive ("Kit's mother") and a capitalised pronoun, determiner or
+    sentence opener ("said I", "said The man") are left to the resolver,
+    which names nobody for them.
+    """
+    tail = _CONTINUATION_AMPERSAND.sub(" and ", tail)
+    match = _get_continuation_inverted_named_tag(tail)
+    if match is None:
+        return None
+    words = match.group("words").split()
+    count = 0
+    while count < len(words) and words[count][:1].isupper():
+        count += 1
+    if count < len(words) and words[count].casefold() in _CONTINUATION_COORDINATORS:
+        return None
+    return ((match.group("title") or "") + " ".join(words[:count])).strip()
+
+
+def _get_continuation_guard_text(tail):
+    """`tail` as the own-tag shapes read it: no colon introducer, flat titles."""
+    return _flatten_continuation_dotted_title(
+        _CONTINUATION_COLON_INTRODUCER.sub(" ", tail, count=1))
+
+
 def _has_continuation_own_tag(tail):
     """Whether the text after a closing quote carries that quotation's tag.
 
@@ -13942,7 +14197,10 @@ def _has_continuation_own_tag(tail):
     "Kit said to Nita."), the same rule behind a dash introducer
     ("No"-Kit said.), a clause-shaped tag ("Kit began.", "Kit went on.",
     "Kit, however, said.", "Kit (smiling) said."), or that clause inverted
-    ("began Kit.", "interposed Kit.", "came Kit's reply."). A subject longer
+    ("began Kit.", "interposed Kit.", "came Kit's reply.", "came the
+    reply."), behind a colon or in parentheses ("(Kit said)."), or with
+    words the direct rule cannot read after its verb ("Kit said it
+    flatly.", "says Mr. Ben with the air of a tired man,"). A subject longer
     than the direct rule's four-word cap ("the old man by the door said.")
     is still recognised, because a quotation with a tag of its own must never
     inherit the previous speaker. A title abbreviation's period ("Mrs. Bennet
@@ -13952,7 +14210,13 @@ def _has_continuation_own_tag(tail):
     the previous quotation's speaker; it also means the dash/clause form is
     not evidence.
     """
-    tail = _flatten_continuation_dotted_title(tail)
+    parenthesised = _CONTINUATION_PARENTHESISED_TAG.match(tail)
+    if parenthesised:
+        inner = _flatten_continuation_dotted_title(parenthesised.group("tag") + ".")
+        if (_SOURCE_SPEECH_TAG.match(inner)
+                or _is_continuation_named_clause(inner)):
+            return True
+    tail = _get_continuation_guard_text(tail)
     if _SOURCE_SPEECH_TAG.match(tail):
         return True
     dash = _DASH_TAG_INTRODUCER.match(tail)
@@ -13967,7 +14231,11 @@ def _has_continuation_own_tag(tail):
                 or subject[0].casefold()
                 in _CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS):
             return True
-    return (_CONTINUATION_OWN_TAG_INVERTED.match(tail) is not None
+    if (_is_continuation_named_clause(tail)
+            or _get_continuation_inverted_named_tag(tail) is not None):
+        return True
+    return (_CONTINUATION_OWN_TAG_DETERMINER_INVERTED.match(tail) is not None
+            or _CONTINUATION_OWN_TAG_INVERTED.match(tail) is not None
             or _CONTINUATION_OWN_TAG_VERB_FIRST.match(tail) is not None
             or _CONTINUATION_OWN_TAG_LONG_SUBJECT.match(tail) is not None)
 
@@ -14284,6 +14552,23 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         """Speaker named by a direct or continuation tag, or None when unsure."""
         return resolve_name_speaker(match.group("before") or match.group("after"))
 
+    established_pool = established_names | set(aliases.values())
+
+    def is_own_tag_subject(subject, speaker):
+        """Whether a quotation's own tag subject names the continuation speaker.
+
+        The resolved subject must join `speaker` the way validation joins an
+        answer to tag evidence (`_is_same_tag_identity`), so the continuation
+        never contradicts an answer that names the own tag's subject (#2387
+        F1). A dotted title the cast does not establish ("Mr. Vholes" with
+        no cast) does not resolve, so it is compared as written.
+        """
+        label = resolve_name_speaker(subject)
+        if label is None and _is_dotted_title_name(subject):
+            label = remove_silent_word_characters(subject).upper()
+        return label is not None and _is_same_tag_identity(
+            label, speaker, established_pool)
+
     def get_following_tag_speaker(span_pos):
         """Speaker named by the tag immediately after a span, or None."""
         span_end = spans[span_pos][1]
@@ -14324,10 +14609,13 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         after = source_text[end:end + 160].lstrip(" \t")
         if not before or not after or (before[-1], after[0]) not in _TAG_QUOTE_PAIRS:
             continue
-        # The direct tag read stays exactly as main reads it (line-local), so
-        # direct evidence is byte-identical. The continuation guards below get
-        # the whole paragraph with its single line wraps folded (#2391 r5).
-        line_tail = after[1:].split("\n", 1)[0]
+        # The direct tag reads the paragraph with each single hard line wrap
+        # as spaces of the same length, so a tag split by a wrap ("said Anna
+        # / Vale.") is read and its offsets stay raw-source offsets for the
+        # exact-shift repair (#2387). A paragraph break still ends it. The
+        # continuation guards below get the same paragraph folded to single
+        # spaces (#2391 r5).
+        line_tail = _get_direct_tag_tail(after[1:])
         tail = _fold_continuation_line_wraps(after[1:])
         tag = _SOURCE_SPEECH_TAG.match(line_tail)
         if tag:
@@ -14378,8 +14666,14 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         # No direct tag after this quotation. A dash-attached tag or a
         # clause-shaped tag ("Kit began.", "Kit went on.") is still the
         # quotation's own tag, so it abstains instead of inheriting one.
+        # An inverted tag that names one person ("says Mr. Ben with the air
+        # of a tired man,") is kept, and the quotation inherits only when that
+        # person is the continuation's speaker (#2387 F1).
+        own_subject = None
         if _has_continuation_own_tag(tail):
-            continue
+            own_subject = _get_continuation_inverted_tag_subject(tail)
+            if own_subject is None:
+                continue
         # Otherwise a bare tag between this quotation and the previous one in
         # the same paragraph (``"Go," Nita said. "Now."``) names this
         # continuation's speaker. This is validation-only name evidence: it
@@ -14418,6 +14712,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         speaker = resolve_tag_speaker(cont_tag)
         if speaker is None:
             continue
+        if own_subject is not None and not is_own_tag_subject(own_subject, speaker):
+            continue
         beat = _get_continuation_action_beat_subject(tail)
         if beat is not None and resolve_name_speaker(beat) != speaker:
             # The quotation is followed by a clause about another character, so
@@ -14439,8 +14735,19 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 # A tag the direct read cannot resolve (a dotted title, a long
                 # subject) still marks another speaker. The paragraph holds two
                 # tagged speakers, so the nearer tag may be either: abstain
-                # (#2391 r6 LOW 1).
-                paragraph_speakers.add(None)
+                # (#2391 r6 LOW 1). A named clause ("Kit asked herself.")
+                # names its speaker, so its subject is resolved first. It
+                # abstains only when it names someone else or cannot be
+                # resolved (#2454). An inverted tag that names one person
+                # ("says Mr. Ben with the air of a tired man,") is read the
+                # same way (#2387 F1).
+                gap_tail = _fold_continuation_line_wraps(gap)
+                subject = (_get_continuation_named_clause_subject(
+                    _get_continuation_guard_text(gap_tail))
+                           or _get_continuation_inverted_tag_subject(gap_tail))
+                paragraph_speakers.add(
+                    speaker if subject is not None
+                    and is_own_tag_subject(subject, speaker) else None)
             earlier -= 1
         if len(paragraph_speakers) >= 2:
             continue
