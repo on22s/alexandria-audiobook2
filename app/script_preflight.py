@@ -1413,7 +1413,9 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         `(begin, stop, sentence, numeric)`, when narration in the same
         paragraph separates the two: `"Go," she said, "home."` is one line
         that the narration interrupts. `sentence` says whether a sentence end
-        sits anywhere between the two bodies. `numeric` says whether the first
+        closes the first body or the narration before the next: one inside the
+        narration (`"Now," proceeds Mr. Brown, "go."`) belongs to the narration
+        and does not split the spoken line. `numeric` says whether the first
         body ends and the next begins with a numeral, read by the same rule as
         the run's numeric breaks (#2484, #2701). Adjacent bodies are not in the
         map: the fused pass reads them as one body cut by its marks.
@@ -1425,13 +1427,13 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     source_quotation_ranges, source_quotation_ranges[1:]):
                 if previous_stop >= begin:
                     continue
-                gaps = range(previous_stop, begin + 1)
                 hard = bisect_left(source_hard_boundaries, previous_stop)
                 if (hard < len(source_hard_boundaries)
                         and source_hard_boundaries[hard] <= begin):
                     continue
                 jumps[previous_stop] = (
-                    begin, stop, not all(source_run_gaps[gap] for gap in gaps),
+                    begin, stop,
+                    not (source_run_gaps[previous_stop] and source_run_gaps[begin]),
                     source_numeral_edge(previous_stop - 1, True)
                     and source_numeral_edge(begin, False))
             source_interruptions = jumps

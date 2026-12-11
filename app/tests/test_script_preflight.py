@@ -3089,6 +3089,14 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
             with self.subTest(source=sentence, line="Gohome."):
                 self.assertEqual([], self._duplicate_findings(
                     [_entry("Gohome.", f"C{i}") for i in range(2)], sentence))
+        # A sentence end inside the narration belongs to the narration, not
+        # to the spoken line, so the fused spelling counts the copy too.
+        for inside in ('"Go," said Mr. Brown, "home."',
+                       '"Go," she said. Then she turned, "home."'):
+            for line in ("Gohome.", "Go home."):
+                with self.subTest(source=inside, line=line):
+                    self._assert_capacity(inside, line, 1, 1)
+                    self._assert_capacity(inside, line, 2, 1)
         # `No, no!` is the one comma-interrupted line. Read as sentences, the
         # outer bodies would pair with it into two copies instead of one.
         chain = '"No!" he cried. "No," she said, "no!" he cried. "No."'
