@@ -890,6 +890,17 @@ class SourceTagTests(unittest.TestCase):
         # continuation, as before.
         self.assertEqual({0: 'VALE', 2: 'VALE'}, get_attribution_tag_evidence(
             frozen, source('says', 'he'), names))
+        # The subject is every capitalised word after the verb. With two Kits
+        # in the roster, "Kit Vale" names one of them and "Kit" alone names
+        # neither.
+        two_kits = {'KIT VALE', 'KIT BROWN'}
+        for name, expected in (('Kit Vale', {0: 'KIT VALE', 2: 'KIT VALE'}),
+                               ('Kit Brown', {0: 'KIT VALE'})):
+            text = (f'“Wait,” returns Kit Vale, “go on,” says {name} with the '
+                    'air of a tired man, “and stop.”')
+            with self.subTest(two_kits=name):
+                self.assertEqual(expected, get_attribution_tag_evidence(
+                    frozen, text, two_kits))
         # In the paragraph check, an earlier inverted tag with a long tail
         # names its speaker too. A third quotation inherits Kit only when that
         # tag names Kit.
