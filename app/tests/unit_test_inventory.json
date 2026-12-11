@@ -5263,6 +5263,7 @@
     , "tests.test_derived_file_hooks.ReadyStagingGateTests.test_untracked_and_unstaged_derived_files_refuse_before_release_verifier"
     , "tests.test_derived_file_hooks.SharedStagingHelperTest.test_every_staging_caller_goes_through_the_shared_helper"
     , "tests.test_derived_file_hooks.SharedStagingHelperTest.test_list_reports_a_new_derived_file_under_an_excluded_directory"
+    , "tests.test_derived_file_hooks.SharedStagingHelperTest.test_list_reports_a_renamed_derived_file_edited_again"
     , "tests.test_derived_file_hooks.SharedStagingHelperTest.test_the_pattern_sees_the_forms_the_callers_used"
     , "tests.test_derived_file_hooks.SingleSourceTest.test_every_path_it_claims_is_derived_exists"
     , "tests.test_derived_file_hooks.SingleSourceTest.test_paths_works_without_an_interpreter"

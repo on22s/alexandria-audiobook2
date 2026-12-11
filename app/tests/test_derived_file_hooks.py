@@ -1814,6 +1814,41 @@ class SharedStagingHelperTest(unittest.TestCase):
                                     capture_output=True, text=True, env=get_isolated_git_environment())
             self.assertEqual("", staged.stdout.strip(), "--list staged something")
 
+    def test_list_reports_a_renamed_derived_file_edited_again(self):
+        """With rename detection, status prints `RM old -> new`, which matches no path.
+
+        A dated derived name such as LEGACY_ATTRIBUTION_AUDIT_<date>.md can
+        move this way: the rename is staged, then regeneration edits the new
+        file again, and that edit must still be listed.
+        """
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            def git(*args):
+                result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
+                                        text=True, env=get_isolated_git_environment())
+                self.assertEqual(0, result.returncode, result.stderr)
+                return result.stdout
+
+            git("init", "-q")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            body = "".join(f"line {number}\n" for number in range(40))
+            (repo / "AUDIT_old.md").write_text(body, encoding="utf-8")
+            git("add", "AUDIT_old.md")
+            git("commit", "-qm", "base")
+            git("mv", "AUDIT_old.md", "AUDIT_new.md")
+            (repo / "AUDIT_new.md").write_text(body + "regenerated\n", encoding="utf-8")
+            self.assertIn("RM AUDIT_old.md -> AUDIT_new.md",
+                          git("status", "--porcelain=v1"), "the fixture no longer makes a rename")
+            helper = copy_staging_helper(repo)
+            result = subprocess.run(
+                [get_bash_executable(), str(helper), "--list", "fixture", "AUDIT_old.md", "AUDIT_new.md"],
+                cwd=repo, capture_output=True, text=True, env=get_isolated_git_environment())
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(["AUDIT_new.md"], result.stdout.splitlines())
+
 
 class PreCommitCommitFormTests(unittest.TestCase):
     """pre-commit, run by a real `git commit` in each of its four forms (H1).
