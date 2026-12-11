@@ -3139,6 +3139,10 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         # A read through the narration that spells the whole line but ends
         # outside a body is no copy either, so the skip is tried there too.
         self._assert_capacity('"Go," she said, "home," I said, "I."', "Go home I.", 2, 1)
+        # When neither reading spells the line, there is no copy, and the
+        # run tries the skip only once.
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Yes I will.", f"C{i}") for i in range(2)], '"Yes," I said, "you will."'))
 
     def test_an_interrupted_copy_may_start_or_end_inside_a_body(self):
         """An interrupted line is a copy from any word to any word (#2724).
