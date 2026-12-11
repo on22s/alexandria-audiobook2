@@ -13742,8 +13742,8 @@ def _get_continuation_inverted_named_tag(tail):
     match = _CONTINUATION_OWN_TAG_INVERTED_NAMED.match(tail)
     if match is None:
         return None
-    first = match.group("title") or match.group("words")
-    return match if first[:1].isupper() else None
+    # A dotted title in any case marks the quotation's own tag (#2387 L1).
+    return match if match.group("title") or match.group("words")[:1].isupper() else None
 
 
 def _get_continuation_inverted_tag_subject(tail):

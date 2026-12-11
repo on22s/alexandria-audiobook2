@@ -853,8 +853,16 @@ class SourceTagTests(unittest.TestCase):
                     {'n': 2, 'speaker': speaker},
                     {'n': 3, 'speaker': 'NARRATOR'}, {'n': 4, 'speaker': speaker}]
 
+        # A lowercase subject after a lowercase title is the bare title, and
+        # abstains: it must not inherit Vale either.
+        # `mrs. Vale` abstains rather than keeping Vale, which is safe.
+        for lower in (source('says', 'mr. ben'), source('says', 'mrs. Ben')):
+            with self.subTest(other=lower):
+                self.assertEqual({0: 'VALE'}, get_attribution_tag_evidence(frozen, lower, names))
+                self.assertTrue(validate_attribution(frozen, answers('BEN'), source_text=lower,
+                                                     known_names=names)['passed'])
         for title in ('', 'Mr. ', 'Mrs. ', 'Ms. ', 'Dr. ', 'MR. ', 'MRS. ',
-                      'DR. '):
+                      'DR. ', 'mr. '):
             for verb, gap in (('says', ' '), ('says', '\n'),
                               ('observes', ' ')):
                 other = source(verb, f'{title}Ben', gap)
