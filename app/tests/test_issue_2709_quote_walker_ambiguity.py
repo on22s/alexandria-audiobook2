@@ -632,13 +632,26 @@ class QuoteWalkerAmbiguityTests(unittest.TestCase):
             tracemalloc.stop()
         self.assertLess(peak, 16 * 1024 * 1024)
 
+    def test_narration_immediately_after_the_opener_keeps_the_split_uncertain(self):
+        # The next mark is the only narration inside the pair that the
+        # single-quote walker settled. Skipping it certifies the split (#2778).
+        for source, depth in (('a "«‘i’’"', 1), ('o»“‘i’«’»', 0)):
+            with self.subTest(source=source, initial_depth=depth):
+                analysis = analyze_outer_quote_regions(
+                    source, initial_depth=depth, auto_quote_roles=False)
+                self.assertTrue(analysis["uncertain_single_quoted_speech"])
+                self.assertEqual((None, None), quote_regions_decision(
+                    "lexical", source, analysis, auto_quote_roles=False))
+
     def test_a_speech_closed_one_mark_early_still_holds_the_term(self):
         # Review 5 nit 1: the analysis closes the speech on the stray `"`, one
         # mark before the walk's closer, and repairs the `”` it leaves. The
         # whole term is still inside that speech, so main's split stays
-        # certified. A space before the `”` is no narration.
+        # certified. A space before the `”` is no narration, and neither is a
+        # line break (#2778).
         for source in ("“They call it ‘courtin’ an’ singin’ so,\"” Ma said.",
-                       "“They call it ‘courtin’ an’ singin’ so,\" ” Ma said."):
+                       "“They call it ‘courtin’ an’ singin’ so,\" ” Ma said.",
+                       "“They call it ‘courtin’ an’ singin’ so,\"\n” Ma said."):
             with self.subTest(source=source):
                 analysis, decisions = _decide(source)
                 self.assertFalse(analysis["uncertain_single_quoted_speech"])

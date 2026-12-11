@@ -253,6 +253,20 @@ class RecordedNormalizationHelperTests(unittest.TestCase):
         self.assertEqual("“Hello Hello Hello…?” then “Hello Hello Hello…?”", mapped_tail)
         self.assertEqual({0, 1}, set(used_tail))
 
+    def test_a_longer_record_in_the_same_stage_maps_first(self):
+        # #2459 M18: homoglyph records have no whole-run check, so a shorter
+        # record that matches inside a longer one's text would take it first
+        # and leave the rest unmapped. Longest first maps the whole run in
+        # either record order, and the shorter record is not consumed.
+        short = {"rule": "homoglyph", "offset": 0, "before": "\u041dello", "after": "Hello"}
+        long_ = {"rule": "homoglyph", "offset": 0,
+                 "before": "\u041dello w\u043erld", "after": "Hello world"}
+        for records, long_index in (([short, long_], 1), ([long_, short], 0)):
+            with self.subTest(first=records[0]["before"]):
+                self.assertEqual(("Hello world", (long_index,)),
+                                 map_recorded_source_normalizations(
+                                     "\u041dello w\u043erld", records))
+
     def test_duplicate_records_authorize_only_distinct_recorded_changes(self):
         # L2: the same record twice is one recorded change, not two.
         repeated = " ".join(["Hello"] * 20)
@@ -1132,6 +1146,44 @@ class SavedScriptNormalizationWriterTests(unittest.TestCase):
                     readalong_export.get_recorded_source_normalizations(
                         None, str(script_path)))
             self.assertIn("is not valid JSON (ValueError)", "\n".join(captured.output))
+
+    def test_a_companion_nested_past_the_depth_limit_is_refused_at_read_time(self):
+        # #2459: the decoder's own limit runs about two stack frames deeper
+        # than the rewrite's json.dumps, so a document just inside it could
+        # crash the rewrite if the call depth changed. The reader refuses a
+        # document deeper than its fixed limit instead, whatever the stack.
+        _repeated, _epub, changes, entries = self._read_repro_book()
+        limit = readalong_export._MAX_JSON_DOCUMENT_DEPTH
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts_dir = Path(tmp)
+            script_path, _saved = _write_saved_book_with_records(
+                scripts_dir, changes, entries)
+            meta_path = scripts_dir / "book.meta.json"
+            meta_text = meta_path.read_text(encoding="utf-8")
+            new_bytes = json.dumps(entries[::-1], ensure_ascii=False).encode("utf-8")
+            for depth, refused in ((limit, False), (limit + 1, True)):
+                with self.subTest(depth=depth):
+                    # The object is level 1, so "x" adds depth - 1 lists.
+                    nested = (meta_text[:-1] + ', "x": ' + "[" * (depth - 1)
+                              + "]" * (depth - 1) + "}")
+                    meta_path.write_text(nested, encoding="utf-8")
+                    if not refused:
+                        refreshed = readalong_export.get_refreshed_saved_script_metadata(
+                            str(script_path), new_bytes)
+                        self.assertEqual(
+                            readalong_export.get_saved_script_normalization_metadata(
+                                changes, new_bytes)["source_normalizations_script_sha256"],
+                            json.loads(refreshed)["source_normalizations_script_sha256"])
+                        continue
+                    message = f"nests deeper than {limit} levels"
+                    with self.assertLogs("readalong_export", level="WARNING") as captured:
+                        self.assertIsNone(readalong_export.get_refreshed_saved_script_metadata(
+                            str(script_path), new_bytes))
+                    self.assertIn(message, "\n".join(captured.output))
+                    with self.assertLogs("readalong_export", level="WARNING") as captured:
+                        self.assertEqual([], readalong_export.get_recorded_source_normalizations(
+                            None, str(script_path)))
+                    self.assertIn(message, "\n".join(captured.output))
 
     def test_saved_meta_with_oversized_integer_does_not_block_build_epub_export(self):
         # The real export reads the saved companion before it builds

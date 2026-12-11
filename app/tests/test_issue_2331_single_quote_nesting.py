@@ -744,15 +744,17 @@ DOUBLE_QUOTED_FIXTURES = (
 )
 
 
-def _decision_and_gate(chunk):
-    """The user-visible results #2331 must not move for double-quoted chunks."""
-    # The pinned e71775d33 baseline predates #2690/#2735 Auto quote-role
-    # verification, where unpaired/repaired chunks intentionally defer in Auto.
-    analysis = analyze_outer_quote_regions(chunk, auto_quote_roles=False)
+def _decision_and_gate(chunk, auto_quote_roles=True):
+    """The user-visible results #2331 must not move for double-quoted chunks.
+
+    Auto quote roles are on, as in the product. Pass False for the reading of
+    the pinned e71775d33 baseline, which predates them.
+    """
+    analysis = analyze_outer_quote_regions(chunk, auto_quote_roles=auto_quote_roles)
     decisions = []
     for mode in ("auto", "quotes", "lexical"):
         entries, resolution = tp.quote_regions_decision(
-            mode, chunk, analysis, auto_quote_roles=False)
+            mode, chunk, analysis, auto_quote_roles=auto_quote_roles)
         decisions.append({"mode": mode, "entries": entries, "resolution": resolution})
     report = validate_segment_quality(chunk, analysis["regions"],
                                       quote_analysis=analysis)
@@ -830,11 +832,37 @@ def _differential_corpus():
     return corpus
 
 
+def _is_auto_deferred_chunk(chunk):
+    """The chunks whose marks Auto quote roles leave to the model (#2690/#2735).
+
+    The run-on closers (`“Wait!”Haha!”`) and the stray closer after `I see…`
+    have no strict pairing, so Auto defers them. They are three of the
+    `DOUBLE_QUOTED_FIXTURES` plus every run-on chunk the corpus builds.
+    """
+    return (chunk in DOUBLE_QUOTED_FIXTURES[13:16]
+            or chunk.startswith("\u201cWait!\u201dHaha!\u201d"))
+
+
 def _differential_digest():
-    payload = [_decision_and_gate(chunk) for chunk in _differential_corpus()]
-    return hashlib.sha256(
+    """-> (digest of every result, chunks whose Auto decision deferred).
+
+    Every result comes from the product's reading, Auto quote roles on. Where
+    that defers Auto, the deferral is reported and the hashed Auto entry is the
+    e71775d33 reading, so the digest stays that baseline's (#2773).
+    """
+    payload, deferred = [], []
+    for chunk in _differential_corpus():
+        results = _decision_and_gate(chunk)
+        baseline = _decision_and_gate(chunk, auto_quote_roles=False)[0]
+        if (results[0] != baseline
+                and results[0] == {"mode": "auto", "entries": None, "resolution": None}):
+            deferred.append(chunk)
+            results[0] = baseline
+        payload.append(results)
+    digest = hashlib.sha256(
         json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()
+    return digest, deferred
 
 
 class SingleQuotedSpeechTests(unittest.TestCase):
@@ -4744,9 +4772,15 @@ class SingleQuotedSpeechTests(unittest.TestCase):
         # was produced from that tree, with the British/split-head family held
         # out because rev3 deliberately makes it abstain). Both the
         # analysis-backed gate and the analysis-free gate are hashed.
+        # Auto quote roles defer exactly the unpaired chunks; nothing else
+        # moves (#2773).
+        digest, deferred = _differential_digest()
         self.assertEqual(
-            "755aab93213e4edd375e288d6d9ff01f61ce1567a39197a0e3b5dc560ace6a53",
-            _differential_digest())
+            [chunk for chunk in _differential_corpus() if _is_auto_deferred_chunk(chunk)],
+            deferred)
+        self.assertEqual(22, len(deferred))
+        self.assertEqual(
+            "755aab93213e4edd375e288d6d9ff01f61ce1567a39197a0e3b5dc560ace6a53", digest)
 
 
 if __name__ == "__main__":
