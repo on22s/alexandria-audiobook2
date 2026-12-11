@@ -289,6 +289,72 @@ class HintShapeTests(unittest.TestCase):
                 with patch.object(pq, "_is_auto_quoted_noun_modifier", return_value=False):
                     self.assertEqual(hint, validate(text, rows)["passed"])
 
+    def assert_hints(self, cases):
+        """Each middle's last-checked quote is a SPOKEN guess; a reply that
+        narrates it passes only when the guess is a hint. A middle that opens
+        with a spoken line has that line spoken in the reply."""
+        for middle, hint in cases.items():
+            text = LEAD + middle + TAIL
+            start = len(LEAD) + middle.index("“", 1 if middle.startswith("“") else 0)
+            body = text[start + 1:text.index("”", start)]
+            with self.subTest(middle):
+                self.assertEqual("SPOKEN", guessed(text, analyze(text)).get(body))
+                if middle.startswith("“"):
+                    line, rest = middle[1:].split("”", 1)
+                    rows = [{"type": "NARRATOR", "text": LEAD.rstrip()}, {"type": "SPOKEN", "text": line},
+                            {"type": "NARRATOR", "text": rest.strip()}] + TAIL_CORRECT
+                else:
+                    rows = [{"type": "NARRATOR", "text": text.split("\n\n")[0]}] + TAIL_CORRECT
+                report = validate(text, rows)
+                self.assertEqual(hint, report["passed"], report["findings"])
+                self.assertEqual(hint, pq._is_auto_quote_hint(text, start, start + 1 + len(body)))
+
+    def test_a_plain_lowercase_phrase_inside_a_sentence_is_a_hint(self):
+        # Owner decision, lane Q-D (2026-12-11): a guess on a lowercase phrase
+        # of two or more words inside a sentence is a hint. It is not one when
+        # the quote holds any punctuation or the text before it ends in a
+        # comma, semicolon, colon, dash or bracket.
+        self.assert_hints({
+            "She expected him to “live like a pig” all winter.": True,
+            "He called it “a fine mess” and left.": True,
+            "She expected him to “live like 2 pigs” all winter.": True,
+            # Punctuation inside the quote.
+            "She expected him to “live like a pig,” all winter.": False,
+            "She expected him to “live like a pig;” all winter.": False,
+            "She expected him to “live like a pig:” all winter.": False,
+            "She expected him to “live like a pig!” all winter.": False,
+            "She expected him to “live like a pig?” all winter.": False,
+            "She expected him to “live like a pig…” all winter.": False,
+            "She expected him to “live like a pig.” all winter.": False,
+            "She expected him to “live like a pig-dog” all winter.": False,
+            "She expected him to “live like a dog's pup” all winter.": False,
+            "She expected him to “live like a pig (or worse)” all winter.": False,
+            # The text before the quote.
+            "She expected him, “live like a pig” all winter.": False,
+            "She expected him; “live like a pig” all winter.": False,
+            "She expected him: “live like a pig” all winter.": False,
+            "She expected him— “live like a pig” all winter.": False,
+            "She expected him – “live like a pig” all winter.": False,
+            "She expected him -- “live like a pig” all winter.": False,
+            "She expected him (“live like a pig”) all winter.": False,
+            "She expected him [“live like a pig”] all winter.": False,
+            "She expected him (twice) “live like a pig” all winter.": False,
+            # The other limits: a capital first, and a speech verb right before.
+            "She expected him to “Live like a pig” all winter.": False,
+            "He kept saying “come in” to everyone.": False,
+        })
+
+    def test_a_line_that_goes_on_after_its_tag_still_binds(self):
+        # The guard's reason: `said the Duchess; "and the moral…"` continues a
+        # line after its tag, and PDNC marks that shape as speech. The same body
+        # in narration is a hint.
+        self.assert_hints({
+            "“You are tired,” said the clerk; “and the moral of that is plain enough”": False,
+            "“You are tired,” said the clerk, “and the moral of that is plain enough”": False,
+            "“You are tired,” said the clerk: “and the moral of that is plain enough”": False,
+            "The clerk wrote under the heading “and the moral of that is plain enough” in pencil.": True,
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

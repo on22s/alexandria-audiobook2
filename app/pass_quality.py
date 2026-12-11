@@ -2731,6 +2731,9 @@ _AUTO_HINT_NAME_WORD = re.compile(r"[A-Z][a-z0-9'’]*(?:[A-Z][a-z0-9'’]*)*(?:
 _AUTO_HINT_WORD_MARK = re.compile(rf"[{_AUTO_CLAUSE_MARKS}.\-~*；：「」『』]")
 _AUTO_HINT_DASH_AFTER = re.compile(r"\s*[—–-]")
 _AUTO_HINT_SENTENCE_END = '.!?…"”’»。！？」』'
+# With a dash or bracket (Unicode Pd, Ps, Pe), the marks before a lowercase
+# phrase that keep its guess bound.
+_AUTO_HINT_PHRASE_LEAD_MARKS = ",;:，；："
 # The speech verbs of a reporting lead (`_AUTO_SPEECH_LEAD`). The hint
 # shapes below build on the same list (Rule 15, #2893).
 _AUTO_SPEECH_VERB = rf"(?:{_REPORTING_VERBS}|yelled|yells|muttered|stammered|retorted|rejoined)"
@@ -2766,9 +2769,9 @@ def _is_auto_quote_hint(text, start, end):
     hint to the model (#2791).
 
     It is for a capital letter not followed by a dash, and, inside a sentence,
-    for a name of two to four capitalised words not led by a speech verb and
-    for one bare word, in a paragraph written in the Latin script. Every other
-    guess binds.
+    for a name of two to four capitalised words or a plain lowercase phrase
+    not led by a speech verb and for one bare word, in a paragraph written in
+    the Latin script. Every other guess binds.
     """
     line_end = text.find("\n", end + 1)
     before = text[text.rfind("\n", 0, start) + 1:start]
@@ -2784,6 +2787,16 @@ def _is_auto_quote_hint(text, start, end):
         return False
     words = body.split(" ")
     if (2 <= len(words) <= 4 and all(_AUTO_HINT_NAME_WORD.fullmatch(word) for word in words)
+            and not _AUTO_HINT_SPEECH_VERB.search(before)):
+        return True
+    # A plain lowercase phrase (owner decision, lane Q-D, 2026-12-11). The
+    # guard keeps a line that goes on after its tag bound, as in `said the
+    # clerk; “and the rest can wait”`: the body holds no punctuation, and the
+    # text before it ends in no comma, semicolon, colon, dash or bracket.
+    if (len(body.split()) >= 2 and body.lstrip()[:1].islower()
+            and all(char.isalnum() or char.isspace() for char in body)
+            and lead[-1] not in _AUTO_HINT_PHRASE_LEAD_MARKS
+            and unicodedata.category(lead[-1]) not in ("Pd", "Ps", "Pe")
             and not _AUTO_HINT_SPEECH_VERB.search(before)):
         return True
     return len(body.split()) == 1 and not _AUTO_HINT_WORD_MARK.search(body.strip())
