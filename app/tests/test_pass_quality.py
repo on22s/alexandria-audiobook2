@@ -35,6 +35,16 @@ class SegmentQualityTests(unittest.TestCase):
                 self.assertEqual(['NARRATOR'], [row['type'] for row in title])
                 self.assertEqual(['SPOKEN'], [row['type'] for row in speech])
 
+    def test_metadata_and_labels_start_at_the_same_paragraph_break(self):
+        for gap in ("\n \n", "\r\n\t\r\n", "\u2028\u2028", "\n\u3000\n", "\u2029"):
+            with self.subTest(gap=gap):
+                source = f'Intro.{gap}Original Translation by “The Team”'
+                self.assertEqual([_seg(f"Intro.{gap}Original Translation by The Team")],
+                                 split_outer_quote_regions(source))
+                for name in ("Mara", "May", "Will", "Jean Paul", "???"):
+                    self.assertEqual([_seg("Intro."), dict(_seg("Wait!", "SPOKEN"), source_label=name)],
+                                     split_outer_quote_regions(f"Intro.{gap}{name}「Wait!」"))
+
     def test_german_low_high_quotes_label_speech_and_narration_in_order(self):
         # `“` closes „…“ but opens “…”. The segmenter must not read a German
         # speech backwards (narration as SPOKEN, speech as NARRATOR).
