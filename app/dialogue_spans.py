@@ -330,8 +330,8 @@ def _has_weak_dash_speech_opener(text, start, end):
 
     The speech may start on the next line: a hard wrap can leave the opener
     last on its line (`Pepe le dijo: --`), and it opens the paragraph's
-    following lines like any other opener (#2456). A line that holds only
-    hyphens is a rule, not an opener. The caller routes the WHOLE line and
+    following lines like any other opener (#2456). A run with nothing on the
+    line before or after it (a rule of hyphens) is not an opener. The caller routes the WHOLE line and
     every later line of the paragraph through it, so a speech whose tag sits
     after a dropped opening dash (`¿En dónde…?--preguntó X--.`) is routed too
     (#2447 r9, r10, r11).
@@ -342,7 +342,7 @@ def _has_weak_dash_speech_opener(text, start, end):
         body = run.end()
         while body < end and text[body] in " \t":
             body += 1
-        if body < end or text[start:run.start()].strip(" \t-"):
+        if body < end or text[start:run.start()].strip(" \t"):
             return True
     return False
 

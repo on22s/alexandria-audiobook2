@@ -598,13 +598,17 @@ class SourceTagTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual({0: 'NITA'}, evidence(text, source))
         # Controls: the same shapes without a tag or a named subject keep the
-        # continuation. A participle or a sentence opener before a determiner
-        # phrase is an action; a pronoun with a direct verb and more words
-        # may be Nita herself ("She said this after a pause."), and a beat
-        # whose subject is a pronoun names nobody.
+        # continuation. A preposition, a participle or a sentence opener
+        # before a determiner phrase is the same speaker's action, and so is
+        # a stage direction in parentheses; a pronoun with a direct verb and
+        # more words may be Nita herself ("She said this after a pause."), and
+        # a beat whose subject is a pronoun names nobody.
         for text, source in (
+                ('No,', '“Go,” Nita said. “No,” with a sudden smile.'),
                 ('No,', '“Go,” Nita said. “No,” turning her head.'),
                 ('No,', '“Go,” Nita said. “No,” and the man left.'),
+                ('No', '“Go,” Nita said. “No” (addressing Kit).'),
+                ('No', '“Go,” Nita said. “No” (with a faltering voice).'),
                 ('No,', '“Go,” Nita said. “No,” she said it flatly.'),
                 ('No,', '“Go,” Nita said. “No,” The man said it flatly.'),
                 ('No', '“Go,” Nita said. “No” (she smiled).'),
