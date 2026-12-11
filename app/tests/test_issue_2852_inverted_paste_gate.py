@@ -71,6 +71,9 @@ TITLES = {
     "called, comma": (HEAD + " Mara called ‘Hamlet,’ her favourite, and left.", "Hamlet,"),
     "yelled, exclamation mark": (HEAD + " Mara yelled ‘Oklahoma!’ was sold out.", "Oklahoma!"),
     "closing tag too": (HEAD + " The clerk said ‘Oklahoma!’ Mara said.", "Oklahoma!"),
+    # A lead-in that ends on a comma or colon is still a lead-in.
+    "comma lead-in, closing tag": (HEAD + " Mara said, ‘Oklahoma!’ the clerk said.", "Oklahoma!"),
+    "colon lead-in, closing tag": (HEAD + " Mara said: ‘Oklahoma!’ the clerk said.", "Oklahoma!"),
 }
 PASSWORD = HEAD + " She said the password ‘Silver birch’"
 # #2569: the clipped chunk, the completed sentence, and the numbered
