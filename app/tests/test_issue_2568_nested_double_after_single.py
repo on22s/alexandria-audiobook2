@@ -188,6 +188,7 @@ class NestedQuoteBesideDoubleSpeechTests(unittest.TestCase):
             "Room 9 ‘the sign said “closed” first.’ was shut." + TAIL,
             # Text quoted after a colon may be an inscription (#2690).
             "The sign said: ‘Use the “East” door!’" + TAIL,
+            "Mara\n\nsaid: ‘Use the “East” door!’" + TAIL,
             "She said nothing. The sign read: ‘Use the “East” door!’" + TAIL,
             "The sign read: \u2018Use the \u201cEast\u201d door!\u2019" + TAIL,
             # A plain single-quoted speech nests no pair: still unadopted (#2331).

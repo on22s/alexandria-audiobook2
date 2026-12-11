@@ -36,7 +36,10 @@ class SegmentQualityTests(unittest.TestCase):
                 self.assertEqual(['SPOKEN'], [row['type'] for row in speech])
 
     def test_metadata_and_labels_start_at_the_same_paragraph_break(self):
-        for gap in ("\n \n", "\r\n\t\r\n", "\u2028\u2028", "\n\u3000\n", "\u2029"):
+        wrapped = "“Left”\nHeading Text\n“Right”"
+        self.assertEqual([_seg("Left", "SPOKEN"), _seg("Heading Text"), _seg("Right", "SPOKEN")],
+                         split_outer_quote_regions(wrapped))
+        for gap in ("\n \n", "\n\n\n", "\r\n\t\r\n", "\u2028\u2028", "\n\u3000\n", "\u2029"):
             with self.subTest(gap=gap):
                 source = f'Intro.{gap}Original Translation by “The Team”'
                 self.assertEqual([_seg(f"Intro.{gap}Original Translation by The Team")],

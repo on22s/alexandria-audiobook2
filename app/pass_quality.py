@@ -1132,7 +1132,8 @@ def is_speech_shaped_single_span(text, span):
             return False
         if text[before - 1] == ":":
             lead = _AUTO_REPORTING_CLAUSES[True][0].search(text, max(0, before - _AUTO_CONTEXT), before)
-            if not lead or not _is_auto_reporting_subject(lead, attached=True):
+            if (not lead or _BLANK_LINE.search(lead[0])
+                    or not _is_auto_reporting_subject(lead, attached=True)):
                 return False
     return _ends_on_speech_punctuation(text, start, end)
 
@@ -1247,16 +1248,21 @@ def _is_metadata_paragraph(current):
 
 def _pop_source_label(current):
     value = "".join(current).rstrip()
-    tail = _BLANK_LINE.split(value)[-1].lstrip()
+    tail = _BLANK_LINE.split(value)[-1]
+    # A lone wrap after a previous quote is not a paragraph start. Strip
+    # extra blank lines only after finding a real break.
+    if len(tail) < len(value):
+        tail = tail.lstrip()
     if not _SOURCE_LABEL_TAIL.fullmatch(tail):
         return None
     candidate = remove_silent_word_characters(tail.strip().rstrip(":"))
     # A paragraph-initial capital can belong to prose before a quoted
     # term. A printed colon makes the label explicit (#2771).
     word = candidate.casefold()
-    if not tail.endswith(":") and (word in _NON_PERSON_NAME_WORDS
+    if not tail.endswith(":") and (word.capitalize() in _SENTENCE_STARTERS
                                    or word in _SENTENCE_OPENING_WORDS
-                                   or re.fullmatch(_AUTO_REPORT_DET, word)):
+                                   or re.fullmatch(_AUTO_REPORT_DET, word)
+                                   or re.fullmatch(_AUTO_CLAUSE_PREPS, word)):
         return None
     words = candidate.split()
     if (not 1 <= len(words) <= 5 or
