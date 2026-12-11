@@ -445,6 +445,30 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(["manual"], checkpoint["resolutions"])
         self.assertIsNone(checkpoint["failed"])
 
+    def test_inject_appends_the_resolution_a_checkpoint_never_recorded(self):
+        # #2879: a checkpoint saved before resolutions existed has none for
+        # its failed first chunk. The worker still loads that shape, so the
+        # route appends the chunk's resolution instead of replacing one.
+        def write(tmp):
+            script_path = _write_first_chunk_failed_run(tmp)
+            path = three_pass_checkpoint_path(script_path)
+            with open(path, encoding="utf-8") as handle:
+                checkpoint = json.load(handle)
+            del checkpoint["resolutions"]
+            atomic_json_write(checkpoint, path)
+            return script_path
+
+        good = script_module.InjectSegmentationRequest(chunk=1, entries=[
+            {"type": "SPOKEN", "text": "Where is he?"},
+            {"type": "NARRATOR", "text": "asked Holmes."},
+            {"type": "SPOKEN", "text": "Gone,"},
+            {"type": "NARRATOR", "text": "said I. Sherlock Holmes frowned and looked at the door "
+                                         "for a long moment before he spoke again."}])
+        result, checkpoint = self._run(script_module.generate_script_inject, good, writer=write)
+        self.assertEqual({"accepted": True, "chunk": 1, "chunks_done": 1, "resolution": "manual"}, result)
+        self.assertEqual(["manual"], checkpoint["resolutions"])
+        validate_three_pass_checkpoint(checkpoint)
+
     def test_recovery_uses_the_quote_controls_from_the_failed_run(self):
         detail, _ = self._run(script_module.generate_script_recovery_detail,
                               writer=_write_relaxed_quote_run)
@@ -1757,6 +1781,29 @@ class PairedQuoteCheckpointTests(unittest.TestCase):
         self.assertTrue(is_completed_prefix_matching(rows, [text], 1))
         rows[1]['text'] = '。彼は「待つ」と言った。'
         self.assertFalse(is_completed_prefix_matching(rows, [text], 1))
+
+    def test_rows_that_drop_an_unspaced_mark_and_join_its_words_still_match(self):
+        # #2741: a row may drop a closer before punctuation and join the
+        # words beside the next unspaced pair. Only the separated variant,
+        # which turns that closer into a space, matches these.
+        from pass_quality import is_completed_prefix_matching
+
+        def narrator(text):
+            return {'type': 'NARRATOR', 'text': text}
+
+        def spoken(text):
+            return {'type': 'SPOKEN', 'text': text}
+
+        for text, rows in (
+                ('“Run”. “Go”now.', [spoken('Run'), narrator('. Gonow.')]),
+                ('He said “Run”. Then 「Go」now.',
+                 [narrator('He said'), spoken('Run'), narrator('. Then Gonow.')]),
+                ('He cast 「Ice」Bolt. “Run”. Go.',
+                 [narrator('He cast IceBolt.'), spoken('Run'), narrator('. Go.')])):
+            with self.subTest(text=text):
+                self.assertTrue(is_completed_prefix_matching(rows, [text], 1))
+                changed = rows[:-1] + [narrator(rows[-1]['text'].replace('Go', 'Went'))]
+                self.assertFalse(is_completed_prefix_matching(changed, [text], 1))
 
     def test_unspaced_changes_are_still_refused(self):
         from pass_quality import is_completed_prefix_matching
