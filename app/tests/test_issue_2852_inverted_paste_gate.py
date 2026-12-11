@@ -44,6 +44,8 @@ TAILS = {
 # these speeches refuse the truthful paste as well as the inverted one.
 LEAD_IN_SPEECH = {label: HEAD + LEAD + tail for label, tail in TAILS.items()}
 LEAD_IN_SPEECH["2700"] = HEAD + " Mara yelled ‘Run!’ and left."
+# A closing tag after the speech does not make the lead-in settle it.
+LEAD_IN_SPEECH["closing tag too"] = HEAD + " Mara yelled ‘Run!’ she shouted."
 # A later speech that its own closing tag follows is settled, as on main.
 SETTLED = {
     "tagged after": HEAD + " ‘Run!’ Mara shouted.",
@@ -68,6 +70,7 @@ TITLES = {
     "exclamation mark": (HEAD + " Mara said ‘Oklahoma!’ was sold out.", "Oklahoma!"),
     "called, comma": (HEAD + " Mara called ‘Hamlet,’ her favourite, and left.", "Hamlet,"),
     "yelled, exclamation mark": (HEAD + " Mara yelled ‘Oklahoma!’ was sold out.", "Oklahoma!"),
+    "closing tag too": (HEAD + " The clerk said ‘Oklahoma!’ Mara said.", "Oklahoma!"),
 }
 PASSWORD = HEAD + " She said the password ‘Silver birch’"
 # #2569: the clipped chunk, the completed sentence, and the numbered
