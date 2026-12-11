@@ -27,6 +27,7 @@ from voice_config_store import (apply_voice_config_update, get_voice_config_revi
 from project import ProjectManager, _new_chunk_uid
 from tts import VoiceAliasResolutionError
 from speaker_identity import get_normalized_speaker_label
+from bracket_roles import is_bracket_system_row
 
 from core import (
     AppError,
@@ -765,6 +766,10 @@ def get_voice_rows(script_data, voice_config):
         entry = voice_config.get(name, {})
         row = {"name": name, "config": entry, "line_count": line_counts.get(name, 0),
                "persona_pending": not voice_is_set(entry)}
+        # A speaker voicing the book's System bracket paragraphs (#2838). The
+        # page shows it as a label; the voice resolves like any character.
+        if any(is_bracket_system_row(line) for line in lines[name]):
+            row["reserved_role"] = "system"
         # Null (unconfigured) entries keep their canonical None config
         # in the row; read-only logic below uses an empty view and
         # never writes defaults back.

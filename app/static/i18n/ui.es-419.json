@@ -3097,6 +3097,7 @@
   "safety.editor.speech.snapshot-changed": "Nueva comprobación de voz registrada, pero la instantánea de la revisión cambió. Actualiza la revisión para ver la evidencia actual.",
   "safety.editor.word-timing.cancel-unconfirmed": "La cancelación de los tiempos no está confirmada",
   "safety.generation.admission_source_changed": "La fuente seleccionada cambió al preparar la ejecución; no se inició ningún proceso.",
+  "safety.generation.bracket_roles_book_changed": "El libro activo cambió; recarga la configuración antes de elegir cómo se leen los párrafos entre corchetes.",
   "safety.generation.recovery_changed": "El punto de control de recuperación cambió antes de comenzar.",
   "safety.generation.recovery_destination_refusal": "El lote fallido no se puede vincular de forma única a las filas guardadas; se conservó el punto de control. Inicia una nueva ejecución.",
   "safety.generation.recovery_evidence_refusal": "Los datos del lote fallido tienen un formato no válido; se conservó el punto de control. Inicia una nueva ejecución.",

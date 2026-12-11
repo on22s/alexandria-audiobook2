@@ -3097,6 +3097,7 @@
   "safety.editor.speech.snapshot-changed": "音声の再確認を記録しましたが、レビューのスナップショットが変更されました。現在の証拠を見るにはレビューを更新してください。",
   "safety.editor.word-timing.cancel-unconfirmed": "タイミングのキャンセルは未確認です",
   "safety.generation.admission_source_changed": "実行の準備中に選択されたソースが変更されたため、処理を開始しませんでした。",
+  "safety.generation.bracket_roles_book_changed": "アクティブな本が変更されました。括弧で囲まれた段落の読み方を選ぶ前に、セットアップを再読み込みしてください。",
   "safety.generation.recovery_changed": "開始前にリカバリチェックポイントが変更されました。",
   "safety.generation.recovery_destination_refusal": "失敗したバッチを保存済みの行に一意に対応付けられません。チェックポイントは保持されています。新しい実行を開始してください。",
   "safety.generation.recovery_evidence_refusal": "失敗したバッチの記録に不正な形式があります。チェックポイントは保持されています。新しい実行を開始してください。",
