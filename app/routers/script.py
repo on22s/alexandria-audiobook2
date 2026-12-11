@@ -52,7 +52,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from speaker_identity import get_normalized_speaker_label, get_saveable_alias_graph
 from speech_policy import SCENE_BREAK_MARKER, get_scene_break_text
-from alias_registry_apply import alias_registry_admission
+from alias_registry_apply import (alias_registry_admission, get_alias_reasons,
+                                  get_nickname_book_key, save_alias_reasons)
 from diagnostics import redact_text
 from llm_provider import (MANUAL_DATA_DIR_ENV, manual_llm_dir, is_manual_request_owner_alive,
                           get_effective_authorization, read_manual_pending_locked)
@@ -6326,6 +6327,8 @@ def _run_published_script_process(command, task_name):
         _require_published_script()
     except HTTPException as error:
         state = process_state[task_name]
+        if task_name == 'nicknames':
+            state.pop('discovered_aliases', None)
         state['status'] = 'failed'
         state['return_code'] = 1
         state['logs'] = [f"Task {task_name} could not start: {error.detail}"]
@@ -6520,8 +6523,18 @@ async def find_nicknames_resume():
 
 
 @router.get("/api/character_aliases")
-async def get_character_aliases():
+async def get_character_aliases(include_reasons: bool = False):
     """Return the current alias map { alias: canonical }."""
+    if include_reasons:
+        try:
+            return await asyncio.to_thread(_get_alias_editor)
+        except (OSError, ValueError, RecursionError) as error:
+            _raise_script_book_fault(error)
+            raise
+    return _get_visible_aliases()
+
+
+def _get_visible_aliases():
     aliases = safe_load_json(CHARACTER_ALIASES_PATH, default={})
     if not isinstance(aliases, dict):
         return {}
@@ -6529,6 +6542,20 @@ async def get_character_aliases():
     # Exact-match only, so a legitimate case-fix alias (kenji -> KENJI) stays visible.
     return {k: v for k, v in aliases.items()
             if isinstance(k, str) and isinstance(v, str) and k.strip() != v.strip()}
+
+
+def _get_alias_editor():
+    with ensure_book_state(DATA_DIR), file_lock(CHARACTER_ALIASES_PATH):
+        aliases = _get_visible_aliases()
+        saved = get_alias_reasons(CHARACTER_ALIASES_PATH, aliases)
+        discoveries = []
+        if saved:
+            entries = safe_load_json(SCRIPT_PATH, default=[])
+            key = get_nickname_book_key(DATA_DIR, SCRIPT_PATH, entries) if entries else None
+            if key:
+                discoveries = [dict(variant=variant, canonical=row['canonical'], evidence=row['evidence'])
+                               for variant, row in saved.items() if row.get('book') == key]
+        return {'aliases': aliases, 'discovered_aliases': discoveries}
 
 
 @router.post("/api/character_aliases")
@@ -6543,6 +6570,7 @@ async def save_character_aliases(aliases: Dict[str, str]):
             raise HTTPException(status_code=400, detail=str(error)) from error
         with file_lock(CHARACTER_ALIASES_PATH):
             atomic_json_write(cleaned, CHARACTER_ALIASES_PATH, allow_nonatomic_fallback=False)
+            save_alias_reasons(CHARACTER_ALIASES_PATH, cleaned)
     return {"status": "saved", "count": len(cleaned)}
 
 

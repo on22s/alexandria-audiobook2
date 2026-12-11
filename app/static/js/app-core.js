@@ -2504,6 +2504,7 @@
             window.resetPronunciationBook?.();
             // A reloaded script can change even when its filename stays the same.
             window.resetSpeakerLabelReview?.();
+            window.clearCharacterAliases?.();
             window.resetCharacterRosterBook?.();
             window.resetExportMasteringView?.(); window.resetExportQualityView?.(); window.resetAbsPreview?.();
             window.resetEditorRepairPreview?.();
@@ -2750,6 +2751,7 @@
                 if (!isCurrent()) { return; }
 
                 applyCurrentBookFilename(config.current_file);
+                window.loadCharacterAliases?.(false);
                 // Show previously loaded file
                 if (config.current_file) {
                     document.getElementById('upload-status').innerHTML =
@@ -3650,8 +3652,7 @@
                     pauseBtn.style.display = 'none';
                 }
                 if (scriptRecoverySelectionMatches(submittedSelection)) {
-                    const restart = ['safety.generation.recovery_setup_changed', 'safety.generation.recovery_source_cut',
-                        'script.recovery.cast-changed-detail'].includes(e?.messageKey);
+                    const restart = e?.messageKey && getStartOverRefusalKind(e.messageKey);
                     if (restart) {
                         statusEl.innerHTML = `<span class="text-danger" style="white-space: pre-line"><i class="fas fa-times me-1"></i>${escapeHtml(describeApiError(e))}</span>`;
                     } else if (detail.includes('No input file')) {
@@ -4348,8 +4349,8 @@
                 if (window._scriptRecoveryRunActive) { return; }
                 window._scriptRecoveryConfirmed = makeScriptRecoveryStatus(owner.generation, false);
                 window.refreshScriptRetryToolbar?.();
-                if (e?.messageKey === 'safety.generation.recovery_setup_changed') {
-                    // A Setup change is a read answer, not a failed read (#2797).
+                if (getStartOverRefusalKind(e?.messageKey)) {
+                    // A restart refusal is a read answer, not a failed read (#2797).
                     renderStartOverRequired({message_key: e.messageKey, detail: describeApiError(e)});
                     return;
                 }
@@ -4369,8 +4370,9 @@
             const panel = document.getElementById('script-recovery-panel');
             if (!panel) { return; }
             window._scriptRecoveryDetail = null;
-            const sourceCut = recovery.message_key === 'safety.generation.recovery_source_cut';
-            const setupChanged = recovery.message_key === 'safety.generation.recovery_setup_changed';
+            const kind = getStartOverRefusalKind(recovery.message_key);
+            const sourceCut = kind === 'source';
+            const setupChanged = kind === 'setup';
             const title = sourceCut
                 ? t('script.recovery.source-cut-title', 'Saved chunk boundary splits a phrase')
                 : setupChanged
@@ -5369,7 +5371,7 @@
                     btn.disabled = false;
                     document.getElementById('btn-pause-nick').style.display = 'none';
                     document.getElementById('btn-cancel-nick').style.display = 'none';
-                    await loadCharacterAliases(true, status?.discovered_aliases);
+                    await loadCharacterAliases(true, status);
                 });
             } catch (e) {
                 btn.disabled = false;
@@ -5635,13 +5637,23 @@
             document.getElementById('nickname-aliases-panel').innerHTML = '';
         }
 
-        async function loadCharacterAliases(show, discoveries = []) {
+        async function loadCharacterAliases(show, status = null) {
             const panel = document.getElementById('nickname-aliases-panel');
             const request = ++characterAliasesRequest;
             characterAliasesLoaded = false;
             let aliases = {};
+            let discoveries = [];
             try {
-                aliases = await API.get('/api/character_aliases');
+                // Only a successful worker publishes a result, even when it found no new pairs.
+                const includeReasons = !status || (Array.isArray(status.discovered_aliases)
+                    && !['failed', 'cancelled'].includes(status.status));
+                const result = await API.get(includeReasons ? '/api/character_aliases?include_reasons=true' : '/api/character_aliases');
+                if (Array.isArray(result?.discovered_aliases)) {
+                    aliases = result.aliases;
+                    discoveries = result.discovered_aliases;
+                } else {
+                    aliases = result;
+                }
             } catch (e) {
                 if (request !== characterAliasesRequest) { return; }
                 console.error('Failed to load character aliases:', e);
@@ -5651,18 +5663,20 @@
             if (request !== characterAliasesRequest) { return; }
             characterAliasesLoaded = true;
             const entries = Object.entries(aliases || {});
-            if (show) { panel.style.display = 'block'; }
+            if (show || discoveries.length) { panel.style.display = 'block'; }
             const reasons = new Map(discoveries.map(item => [item.variant, item]));
             const rowHtml = (a, c) => {
                 const found = reasons.get(a);
                 const reason = found?.canonical === c && found.evidence;
                 return `
-                <div class="input-group input-group-sm mb-1 nick-alias-row" oninput="this.querySelector('.nick-reason')?.remove()">
-                    <input type="text" class="form-control nick-alias" aria-label="${escapeHtml(t('script.aliases.alias-aria', 'Alias or nickname'))}" placeholder="${escapeHtml(t('script.aliases.alias-placeholder', 'alias / nickname'))}" value="${escapeHtml(a)}">
-                    <span class="input-group-text">&rarr;</span>
-                    <input type="text" class="form-control nick-canonical" aria-label="${escapeHtml(t('script.aliases.canonical-aria', 'Canonical character name'))}" placeholder="${escapeHtml(t('script.aliases.canonical-placeholder', 'canonical name'))}" value="${escapeHtml(c)}">
-                    <button class="btn btn-outline-danger" type="button" aria-label="${escapeHtml(t('script.aliases.remove-aria', 'Remove alias {alias}', {alias: a}))}" onclick="this.closest('.nick-alias-row').remove()"><i class="fas fa-times"></i></button>
-                    ${reason ? `<small class="nick-reason w-100 text-break">${escapeHtml(t('script.aliases.reason', 'Reason: {reason}', {reason}))}</small>` : ''}
+                <div class="mb-1 nick-alias-row" oninput="this.querySelector('.nick-reason')?.remove()">
+                    <div class="input-group input-group-sm">
+                        <input type="text" class="form-control nick-alias" aria-label="${escapeHtml(t('script.aliases.alias-aria', 'Alias or nickname'))}" placeholder="${escapeHtml(t('script.aliases.alias-placeholder', 'alias / nickname'))}" value="${escapeHtml(a)}">
+                        <span class="input-group-text">&rarr;</span>
+                        <input type="text" class="form-control nick-canonical" aria-label="${escapeHtml(t('script.aliases.canonical-aria', 'Canonical character name'))}" placeholder="${escapeHtml(t('script.aliases.canonical-placeholder', 'canonical name'))}" value="${escapeHtml(c)}">
+                        <button class="btn btn-outline-danger" type="button" aria-label="${escapeHtml(t('script.aliases.remove-aria', 'Remove alias {alias}', {alias: a}))}" onclick="this.closest('.nick-alias-row').remove()"><i class="fas fa-times"></i></button>
+                    </div>
+                    ${reason ? `<small class="nick-reason d-block text-break">${escapeHtml(t('script.aliases.reason', 'Reason: {reason}', {reason}))}</small>` : ''}
                 </div>`;
             };
             panel.innerHTML = `

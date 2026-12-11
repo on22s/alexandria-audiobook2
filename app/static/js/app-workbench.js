@@ -1998,7 +1998,7 @@
                         const btn = document.getElementById('btn-find-nicknames');
                         if (btn) { btn.disabled = false; }
                         show('btn-pause-nick', 'none'); show('btn-cancel-nick', 'none');
-                        await loadCharacterAliases(true, status?.discovered_aliases);
+                        await loadCharacterAliases(true, status);
                     });
                 },
                 cast_list: () => {

@@ -479,6 +479,85 @@ class NicknameLineTests(unittest.TestCase):
                     self.assertNotIn(SENTENCE, str(status['logs']))
                     self.assertNotIn(SENTENCE, (root / 'nicknames-latest.log').read_text(encoding='utf-8'))
 
+    def test_nickname_claim_and_publication_refusal_clear_the_previous_result(self):
+        import asyncio
+        import core
+        from routers import script
+        old = [{'variant': 'QV', 'canonical': 'QUILL', 'evidence': self.EVIDENCE}]
+        state = dict(core.process_state['nicknames'], discovered_aliases=old)
+        with patch.dict(core.process_state, nicknames=state):
+            with core._gpu_lock:
+                core._publish_task_claim_state('nicknames', False)
+            self.assertNotIn('discovered_aliases', asyncio.run(script.get_status('nicknames')))
+            state.update(running=False, discovered_aliases=old)
+            refusal = script.HTTPException(status_code=409, detail='No published script')
+            with patch.object(script, '_require_published_script', side_effect=refusal):
+                self.assertEqual(1, script._run_published_script_process(['find_nicknames.py'], 'nicknames'))
+            status = asyncio.run(script.get_status('nicknames'))
+            self.assertEqual('failed', status['status'])
+            self.assertNotIn('discovered_aliases', status)
+            self.assertNotIn(SENTENCE, str(status['logs']))
+
+    def test_nickname_reasons_follow_the_saved_book_and_survive_a_restart(self):
+        from fastapi.testclient import TestClient
+        from routers import script, scripts_library
+        from tests import test_saved_book_publication as publication
+        with publication.SavedBookPublicationTests().fixture() as (root, api), ExitStack() as stack:
+            book = root / 'annotated_script.json'
+            aliases = root / 'character_aliases.json'
+            for name in ('AUDIOBOOK_PATH', 'M4B_PATH', 'CHUNKS_PATH'):
+                stack.enter_context(patch.object(scripts_library, name, str(root / Path(getattr(scripts_library, name)).name)))
+            stack.enter_context(patch.multiple(script, DATA_DIR=str(root), SCRIPT_PATH=str(book),
+                                               CHARACTER_ALIASES_PATH=str(aliases)))
+            api.include_router(script.router)
+            client = stack.enter_context(TestClient(api))
+            editor = '/api/character_aliases?include_reasons=true'
+            expected = [{'variant': 'QV', 'canonical': 'Alice', 'evidence': self.EVIDENCE}]
+            self.assertEqual({'aliases': {}, 'discovered_aliases': []}, client.get(editor).json())
+            self.run_main(root, book, aliases, found=({'QV': 'Alice'}, {'QV': self.EVIDENCE}))
+            self.assertEqual({'QV': 'Alice'}, client.get('/api/character_aliases').json())
+            self.assertEqual(expected, client.get(editor).json()['discovered_aliases'])
+            self.assertEqual(200, client.post('/api/scripts/save', json={'name': 'copy'}).status_code)
+            # Same text and same alias pair, but a different book id and no saved reasons.
+            (root / 'scripts' / 'other.json').write_bytes(book.read_bytes())
+            for name, reasons in (('other', []), ('copy', expected)):
+                loaded = client.post('/api/scripts/load', json={'name': name})
+                self.assertEqual(200, loaded.status_code, loaded.text)
+                self.assertEqual(reasons, client.get(editor).json()['discovered_aliases'])
+            probe = ('import asyncio, json; from routers import script; '
+                     'print(json.dumps(asyncio.run(script.get_character_aliases(include_reasons=True))))')
+            result = subprocess.run([sys.executable, '-c', probe], cwd=Path(script.__file__).parents[1],
+                                    env=dict(os.environ, ALEXANDRIA_DATA_DIR=str(root)),
+                                    capture_output=True, text=True, timeout=60, check=True)
+            self.assertEqual(expected, json.loads(result.stdout.splitlines()[-1])['discovered_aliases'])
+            book.write_text('[{"speaker":"Alice","text":"Different words."}]')
+            self.assertEqual([], client.get(editor).json()['discovered_aliases'])
+
+    def test_batch_reasons_survive_review_but_not_correction_or_deletion(self):
+        import core
+        from tests import test_alias_registry_admission as admission
+        from routers import script
+        with admission.AliasRegistryAdmissionTests().fixture() as (root, aliases, client):
+            library = root / 'scripts'
+            library.mkdir()
+            saved = library / 'copy.json'
+            saved.write_text('[{"speaker":"QUILL","text":"Hello."}]')
+            (library / 'copy.meta.json').write_text('{"book_id":"book"}')
+            active = root / 'annotated_script.json'
+            active.write_text('[{"speaker":"QV","text":"Hello."}]')
+            editor = '/api/character_aliases?include_reasons=true'
+            with patch.object(core, 'SCRIPTS_DIR', str(library)), patch.object(script, 'SCRIPT_PATH', str(active)):
+                found = ({'QV': 'QUILL', 'Doc': 'QUILL'}, {'QV': self.EVIDENCE, 'Doc': 'A title.'})
+                self.run_main(root, saved, aliases, found=found)
+                pairs = client.get('/api/character_aliases').json()
+                self.assertEqual(200, client.post('/api/character_aliases', json=pairs).status_code)
+                self.assertEqual([{'variant': v, 'canonical': 'QUILL', 'evidence': why}
+                                  for v, why in found[1].items()], client.get(editor).json().get('discovered_aliases'))
+                # Correct QV and remove Doc. Recreating either pair must not resurrect its reason.
+                for replacement in ({'QV': 'OTHER'}, pairs):
+                    self.assertEqual(200, client.post('/api/character_aliases', json=replacement).status_code)
+                    self.assertEqual([], client.get(editor).json()['discovered_aliases'])
+
     def test_batch_review_report_keeps_the_evidence_its_log_drops(self):
         import core
         with tempfile.TemporaryDirectory() as tmp:
@@ -567,7 +646,8 @@ runpy.run_path('train_lora.py', run_name='__main__')
         self.assertNotIn(DIR_MARK, result.stdout + result.stderr)
 
     def test_traceback_keeps_only_the_leaf_even_with_quotes_or_windows_separators(self):
-        for path in ('/srv/tester/The "Gull"/app/x.py', r'C:\Users\tester\app\x.py'):
+        for path in ('/srv/tester/The "Gull"/app/x.py', '/srv/tester/a", line 5, Gull/app/x.py',
+                     r'C:\Users\tester\app\x.py'):
             with self.subTest(path=path):
                 try:
                     exec(compile('raise ValueError("bad")', path, 'exec'))
@@ -586,6 +666,18 @@ runpy.run_path('train_lora.py', run_name='__main__')
         self.assertIn('File "x.py", line 1', trace)
         self.assertRegex(trace, r'x = a / b \+\n +\^')
         self.assertNotIn('tester', trace)
+
+    def test_syntax_error_source_hides_quoted_paths(self):
+        for source, shown in (('open("/home/tester/My Books/book.txt" +', 'open("book.txt" +'),
+                              (r'open(r"C:\tester\My Books\book.txt" +', 'open(r"book.txt" +'),
+                              ('open("/home/tester/book.txt', 'open("book.txt')):
+            with self.subTest(source=source):
+                try:
+                    compile(source + '\n', 'worker.py', 'exec')
+                except SyntaxError as error:
+                    trace = get_path_free_traceback(error)
+                self.assertIn(shown, trace)
+                self.assertNotIn('tester', trace)
 
     def test_a_fatal_review_error_names_the_file_in_its_marker_and_traceback(self):
         import core

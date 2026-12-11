@@ -114,16 +114,20 @@ context.confirmIfRemote = async () => true;
 context._showTaskRecoveryPanel = () => {};
 statuses = {nicknames: {running: true}};
 const get = context.API.get;
-context.API.get = async path => path === '/api/character_aliases' ? {QV: 'QUILL', JT: 'JANE'} : get(path);
+const aliases = {QV: 'QUILL', JT: 'JANE'};
+const saved = {aliases, discovered_aliases: [
+    {variant: 'QV', canonical: 'QUILL', evidence: 'Called <Q> & V'},
+    {variant: 'JT', canonical: 'JOE', evidence: 'stale reason'},
+]};
+context.API.get = async path => path === '/api/character_aliases?include_reasons=true' ? saved
+    : path === '/api/character_aliases' ? aliases : get(path);
 for (const start of [context.findNicknames, context.reattachRunningPollers]) {
     panel.innerHTML = '';
     done = null;
     await start();
-    await done({running: false, discovered_aliases: [
-        {variant: 'QV', canonical: 'QUILL', evidence: 'Called <Q> & V'},
-        {variant: 'JT', canonical: 'JOE', evidence: 'stale reason'},
-    ]});
+    await done({running: false, discovered_aliases: []});
     assert(panel.innerHTML.includes('Reason: Called &lt;Q&gt; &amp; V'), panel.innerHTML);
+    assert.match(panel.innerHTML, /<\/button>\s*<\/div>\s*<small class="nick-reason/);
     assert(!panel.innerHTML.includes('stale reason'));
     assert(!panel.innerHTML.includes('<Q>'));
     const handler = panel.innerHTML.match(/oninput="([^"]+)"/)[1];
@@ -131,8 +135,11 @@ for (const start of [context.findNicknames, context.reattachRunningPollers]) {
     Function(handler).call({querySelector: selector => selector === '.nick-reason'
         ? {remove() { removed = true; }} : null});
     assert(removed);
-    await context.loadCharacterAliases(true);
+    await done({running: false, status: 'failed', discovered_aliases: saved.discovered_aliases});
+    assert(panel.innerHTML.includes('QUILL'));
     assert(!panel.innerHTML.includes('Called'));
+    await context.loadCharacterAliases(true);
+    assert(panel.innerHTML.includes('Reason: Called &lt;Q&gt; &amp; V'));
 }
 ''')
 

@@ -149,6 +149,7 @@ for (const failure of [refused,
     await flush();
     const status = element('upload-status').innerHTML;
     if (failure.messageKey) {
+        assert(status.startsWith('<span class="text-danger" style="white-space: pre-line">'), status);
         assert(status.endsWith('</i>' + context.escapeHtml(context.describeApiError(failure)) + '</span>'), status);
         assert(!status.includes('<A>') && !status.includes('<B>'));
     } else {
@@ -337,6 +338,7 @@ class SetupChangeListTests(unittest.TestCase):
                 self.assertEqual(f'.{element}.{suffix}', key[key.index('.', len('setup.')):])
                 for locale, catalog in catalogs.items():
                     self.assertIsInstance(catalog.get(key), str, locale)
+                    self.assertNotRegex(catalog[key], r'[(（][^()（）]*[)）]$', locale)
 
 
 if __name__ == '__main__':

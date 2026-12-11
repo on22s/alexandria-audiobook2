@@ -982,6 +982,8 @@ _AUDIO_LIFECYCLE_FIELDS = ('status', 'error')
 def _publish_task_claim_state(task_name, cpu_only, owner=None):
     """Initialize the live task entry while holding the admission mutex."""
     state = process_state[task_name]
+    if task_name == 'nicknames':
+        state.pop('discovered_aliases', None)
     if "cancel" in state:
         state["cancel"] = False
     if task_name == "script":

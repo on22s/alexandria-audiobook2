@@ -487,11 +487,15 @@ _QUOTED_PATH = re.compile(r"""(['"])([^'"\n]*[\\/][^'"\n]*)\1""")
 _BARE_PATH = re.compile(r"""[^\s'"]*[\\/](?:[^'"\n]*[\\/])?[^\s'"]*""")
 
 
-def get_path_free_text(text):
+def get_path_free_text(text, *, syntax_source=False):
     """Free text with every path in it cut to its file name (#2744)."""
     text = _QUOTED_PATH.sub(lambda match: match.group(1) + get_safe_file_name(match.group(2))
                             + match.group(1), str(text))
-    return _BARE_PATH.sub(lambda match: get_safe_file_name(match.group(0)), text)
+    # Split at standalone division operators only after filtering quoted paths.
+    # An unterminated string can still expose a path, so filter each part too.
+    parts = re.split(r'(?<=\s)/(?=\s)', text) if syntax_source else [text]
+    return '/'.join(_BARE_PATH.sub(lambda match: get_safe_file_name(match.group(0)), part)
+                    for part in parts)
 
 
 def get_safe_error(error):
@@ -527,7 +531,7 @@ def get_path_free_traceback(error):
         # SyntaxError emits its source separately, after a frame with no
         # function name. A division operator is not a path separator.
         if syntax_source and chunk.startswith('    '):
-            chunks.append(chunk)
+            chunks.append(get_path_free_text(chunk, syntax_source=True))
             syntax_source = False
             continue
         frame = _TRACEBACK_FILE.match(chunk)
