@@ -1316,8 +1316,25 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         matcher = match_boundary_copies
         parsed_spans = (spoken_spans(source_text, "paired_quotes", strip_edges=False)
                         if source_run_gaps and matcher is not None else [])
+        # Single-quoted speech is read by the one apostrophe-aware parser
+        # (#2331), so `don't`, `'tis` and `the Smiths'` never open or close a
+        # body. Nested speech belongs to its outer body (#2887): a span that
+        # opens or closes inside a double-quoted one is left as it was, and a
+        # span that holds whole double-quoted ones is kept.
+        single_spans = []
+        if (source_run_gaps and matcher is not None
+                and ("'" in source_text or "‘" in source_text)):
+            from pass_quality import get_unambiguous_single_quoted_speech_spans
+            parsed_starts = [start for start, _stop in parsed_spans]
+            for opener, start, stop, closer in (
+                    get_unambiguous_single_quoted_speech_spans(source_text)):
+                before = bisect_right(parsed_starts, opener)
+                last = bisect_right(parsed_starts, closer)
+                if ((not before or parsed_spans[before - 1][1] < opener)
+                        and (not last or parsed_spans[last - 1][1] < closer)):
+                    single_spans.append((start, stop))
         positions = None
-        if parsed_spans:
+        if parsed_spans or single_spans:
             if (source_is_ascii
                     and len(source_text) == len(matcher.source_comparison)
                     and not _INTRAWORD_APOSTROPHE_VARIANT_RE.search(source_text)):
@@ -1338,16 +1355,16 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         # Use the same roles as the parser when checking for a repeated opener.
         high_mark_roles = (classify_german_high_marks(source_text)[:2]
                            if "„" in source_text else ((), ()))
-        quotation_spans = []
-        ranges = []
+        quotation_spans = list(single_spans)
         for index, (parsed_start, parsed_stop) in enumerate(parsed_spans):
             limit = parsed_spans[index + 1][0] - 1 if index + 1 < len(parsed_spans) else None
             trusted = _trusted_quotation_range(
                 source_text, parsed_start, parsed_stop, high_mark_roles, limit=limit)
-            if trusted is None:
-                continue
-            span_start, span_stop = trusted
-            quotation_spans.append((span_start, span_stop))
+            if trusted is not None:
+                quotation_spans.append(trusted)
+        quotation_spans.sort()
+        ranges = []
+        for span_start, span_stop in quotation_spans:
             low = bisect_left(positions, span_start)
             if low >= len(positions) or positions[low] != span_start:
                 continue
@@ -1426,8 +1443,19 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         nonlocal source_interruptions
         if source_interruptions is None:
             jumps = {}
-            for (_previous_begin, previous_stop), (begin, stop) in zip(
-                    source_quotation_ranges, source_quotation_ranges[1:]):
+            pairs = []
+            open_ranges = []
+            last_child = {}
+            for begin, stop in source_quotation_ranges:
+                while open_ranges and open_ranges[-1][1] <= begin:
+                    open_ranges.pop()
+                parent = (open_ranges[-1] if open_ranges and stop <= open_ranges[-1][1]
+                          else None)
+                if parent in last_child:
+                    pairs.append((last_child[parent], (begin, stop)))
+                last_child[parent] = (begin, stop)
+                open_ranges.append((begin, stop))
+            for (_previous_begin, previous_stop), (begin, stop) in pairs:
                 if previous_stop >= begin:
                     continue
                 hard = bisect_left(source_hard_boundaries, previous_stop)
