@@ -1,8 +1,8 @@
 """Dependency-parse check on Auto's matrix reporting verb (#2625).
 
-Auto accepts a quote-role decision made before Pass 2 only when its
+Auto settles a quote's role in Step 1 without the model only when its
 hand-written rules and this parse choose the same matrix reporting verb.
-Anything else leaves the line to Pass 2, as main does. The parser is
+Anything else leaves the quote role to the Step 1 model, as main does. The parser is
 en_core_web_sm, loaded once per process on the CPU and only when a candidate
 reporting clause needs it.
 """
@@ -48,10 +48,10 @@ def _ensure_parser():
                 _loaded["nlp"] = None
                 print(f"Auto quote roles: the {MODEL_PACKAGE} parser is unavailable "
                       f"({type(exc).__name__}: {exc}). Every line whose quote role depends on the "
-                      "verb of a reporting clause is left to Pass 2; only asides settled by their "
+                      "verb of a reporting clause is left to the Step 1 model; only asides settled by their "
                       "opening words (\"according to\", \"while\", \"as soon as\") are still decided.", flush=True)
             # Whether the parse gate can run decides which lines Auto leaves
-            # to Pass 2, so the diagnostics log records it on first use (#2729).
+            # to the Step 1 model, so the diagnostics log records it on first use (#2729).
             from review_startup import record_run_event
             record_run_event("quote_parser_load", {"quote_parser": get_parser_identity(),
                                                    "quote_parser_loaded": _loaded["nlp"] is not None},
