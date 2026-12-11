@@ -1814,6 +1814,40 @@ class SharedStagingHelperTest(unittest.TestCase):
                                     capture_output=True, text=True, env=get_isolated_git_environment())
             self.assertEqual("", staged.stdout.strip(), "--list staged something")
 
+    def test_a_derived_file_replaced_by_a_directory_stages_nothing(self):
+        """Status shows ` D <path>` while <path> is now a directory.
+
+        Without the directory guard, or with a prefix match on the path, the
+        forced add would stage ignored files from inside that directory.
+        """
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            def git(*args):
+                return subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
+                                      text=True, env=get_isolated_git_environment())
+
+            for args in (("init", "-q"), ("config", "user.name", "Fixture"),
+                         ("config", "user.email", "fixture@example.invalid")):
+                git(*args).check_returncode()
+            derived = repo / "app" / "tests" / "unit_test_inventory.json"
+            derived.parent.mkdir(parents=True)
+            derived.write_text("{}\n", encoding="utf-8")
+            git("add", ".").check_returncode()
+            git("commit", "-qm", "base").check_returncode()
+            helper = copy_staging_helper(repo)
+            derived.unlink()
+            derived.mkdir()
+            (derived / "creds.txt").write_text("secret\n", encoding="utf-8")
+            (repo / ".gitignore").write_text("creds.txt\n", encoding="utf-8")
+            result = subprocess.run(
+                [get_bash_executable(), str(helper), "fixture", "app/tests/unit_test_inventory.json"],
+                cwd=repo, capture_output=True, text=True, env=get_isolated_git_environment())
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual("", result.stdout.strip())
+            self.assertEqual("", git("diff", "--cached", "--name-only").stdout.strip())
+
     def test_list_reports_a_renamed_derived_file_edited_again(self):
         """With rename detection, status prints `RM old -> new`, which matches no path.
 

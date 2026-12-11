@@ -5261,6 +5261,7 @@
     , "tests.test_derived_file_hooks.ReadyStagingGateTests.test_git_status_failure_cannot_report_a_clean_staging_gate"
     , "tests.test_derived_file_hooks.ReadyStagingGateTests.test_only_registered_derived_paths_block_and_excluded_new_ones_count"
     , "tests.test_derived_file_hooks.ReadyStagingGateTests.test_untracked_and_unstaged_derived_files_refuse_before_release_verifier"
+    , "tests.test_derived_file_hooks.SharedStagingHelperTest.test_a_derived_file_replaced_by_a_directory_stages_nothing"
     , "tests.test_derived_file_hooks.SharedStagingHelperTest.test_every_staging_caller_goes_through_the_shared_helper"
     , "tests.test_derived_file_hooks.SharedStagingHelperTest.test_list_reports_a_new_derived_file_under_an_excluded_directory"
     , "tests.test_derived_file_hooks.SharedStagingHelperTest.test_list_reports_a_renamed_derived_file_edited_again"
