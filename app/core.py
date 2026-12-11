@@ -59,20 +59,25 @@ class AppError(HTTPException):
 
     ``message_key`` (and optional ``message_values``) travel beside ``detail`` so
     the browser can translate the sentence without changing what tests, logs and
-    non-browser clients still read. Plain ``HTTPException`` keeps FastAPI's
-    default handler, so unconverted raise sites behave exactly as before.
+    non-browser clients still read. ``data`` carries structured facts the
+    browser formats itself, such as the changed Setup settings (#2798); it is
+    not a placeholder set. Plain ``HTTPException`` keeps FastAPI's default
+    handler, so unconverted raise sites behave exactly as before.
     """
 
-    def __init__(self, status_code, message, *, key, values=None, headers=None):
+    def __init__(self, status_code, message, *, key, values=None, headers=None, data=None):
         super().__init__(status_code=status_code, detail=message, headers=headers)
         self.message_key = key
         self.message_values = values or {}
+        self.data = data or {}
 
 
 async def handle_app_error(_request, exc: AppError):
     body = {"detail": exc.detail, "message_key": exc.message_key}
     if exc.message_values:
         body["message_values"] = exc.message_values
+    if exc.data:
+        body["data"] = exc.data
     return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
 
 
@@ -1409,6 +1414,10 @@ def _init_batch_state(state: dict, logs: list, tasks: list) -> None:
 # producers (review_script.py) and every reader (_compute_eta here,
 # routers/script.py's stage hint, static/js/app-core.js's ACTIVITY_MARKER).
 SPEAKER_MERGE_MARKER = "Merging duplicate names:"
+# find_nicknames.py prints each alias's evidence on one line with this marker.
+# The evidence often quotes the book, so the line stays out of the task log
+# and only batch review's report shows it (#2868).
+NICKNAME_EVIDENCE_MARKER = "NICKNAME_EVIDENCE_JSON"
 
 _PROGRESS_RE = re.compile(r'(\d+)\s*/\s*(\d+)')
 # The three-pass pipeline prints its own estimate after every finished unit
@@ -2257,11 +2266,13 @@ _REVIEW_SUMMARY_PATTERNS = {
     "total_changes": re.compile(r'Total changes:\s*(\d+)'),
 }
 _ALIAS_HEADER_RE = re.compile(r'Found \d+ nickname/alias mapping')
-_ALIAS_LINE_RE = re.compile(r"'(.+?)'\s*->\s*'(.+?)'(?:\s*\((.*)\))?\s*$")
+_ALIAS_LINE_RE = re.compile(r"'(.+?)'\s*->\s*'(.+?)'\s*$")
+_NICKNAME_EVIDENCE_RE = re.compile(NICKNAME_EVIDENCE_MARKER + r':\s*(\{.*\})\s*$')
 _DIFF_PREVIEW_RE = re.compile(r'DIFF_PREVIEW_JSON:\s*(\{.*\})\s*$')
 # Worker lines the parent reads from a run's returned lines only. The review
-# diff preview carries before/after book text, and users post task logs.
-_RUN_ONLY_MARKERS = ('DIFF_PREVIEW_JSON:',)
+# diff preview and the nickname evidence carry book text, and users post task
+# logs.
+_RUN_ONLY_MARKERS = ('DIFF_PREVIEW_JSON:', NICKNAME_EVIDENCE_MARKER + ':')
 _FAILED_SECTIONS_RE = re.compile(r'FAILED_SECTIONS_JSON:\s*(\{.*\})\s*$')
 _REVIEW_FAILURE_RE = re.compile(r'REVIEW_FAILURE_JSON:\s*(\{.*\})\s*$')
 _REVIEW_DISPOSITION_RE = re.compile(r'REVIEW_DISPOSITION_JSON:\s*(\{.*\})\s*$')
@@ -2409,20 +2420,33 @@ def _combine_pass_totals(state: dict) -> dict:
 
 
 def _extract_new_aliases(lines: List[str]) -> List[dict]:
-    """Parse the "Found N nickname/alias mapping(s): 'X' -> 'Y' (evidence)" block that
-    find_nicknames.py prints when it discovers new aliases for a book."""
+    """Parse the "Found N nickname/alias mapping(s): 'X' -> 'Y'" block that
+    find_nicknames.py prints when it discovers new aliases for a book, with
+    each alias's evidence from the run-only NICKNAME_EVIDENCE_JSON line."""
     aliases = []
+    evidence = {}
     capturing = False
     for line in lines:
+        marker = _NICKNAME_EVIDENCE_RE.search(line)
+        if marker:
+            try:
+                evidence = json.loads(marker.group(1))
+            except json.JSONDecodeError as e:
+                logger.warning(f"Malformed {NICKNAME_EVIDENCE_MARKER} line, keeping aliases without evidence: {e}")
+            capturing = False
+            continue
         if _ALIAS_HEADER_RE.search(line):
             capturing = True
             continue
         if capturing:
             m = _ALIAS_LINE_RE.search(line)
             if m:
-                aliases.append({"variant": m.group(1), "canonical": m.group(2), "evidence": m.group(3) or ""})
+                aliases.append({"variant": m.group(1), "canonical": m.group(2)})
             else:
                 capturing = False
+    for alias in aliases:
+        why = evidence.get(alias["variant"]) if isinstance(evidence, dict) else None
+        alias["evidence"] = why if isinstance(why, str) else ""
     return aliases
 
 
@@ -2586,9 +2610,9 @@ def _format_pass_summary(label: str, totals: dict, aliases: List[dict], show_ali
     if show_aliases:
         if aliases:
             lines.append(f"  New alias(es) found ({len(aliases)}):")
+            # No evidence here: it quotes the book, and this goes to the task log (#2868).
             for a in aliases:
-                ev = f"  ({a['evidence']})" if a.get("evidence") else ""
-                lines.append(f"    '{a['variant']}' -> '{a['canonical']}'  [{a['book']}]{ev}")
+                lines.append(f"    '{a['variant']}' -> '{a['canonical']}'  [{a['book']}]")
         else:
             lines.append("  New aliases found: none")
     return "\n".join(lines)

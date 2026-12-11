@@ -383,6 +383,7 @@ def format_run_info(info, title='Run info', setup_fields=None):
 
 @functools.lru_cache(maxsize=1)
 def _get_setup_labels():
+    """-> {element id: (catalog key, English label without its unit)}."""
     path = Path(__file__).resolve().parent / 'static' / 'i18n' / 'ui.en.json'
     catalog = json.loads(path.read_text(encoding='utf-8'))
     labels = {}
@@ -390,14 +391,22 @@ def _get_setup_labels():
         parts = key.split('.')
         if len(parts) == 4 and parts[0] == 'setup' and parts[3] == 'label' and isinstance(value, str):
             # 'Step 1: text per request (characters)' -> 'Step 1: text per request'
-            labels[parts[2]] = re.sub(r'\s*\([^()]*\)$', '', value)
+            labels[parts[2]] = (key, re.sub(r'\s*\([^()]*\)$', '', value))
     return labels
 
 
 def get_setup_label(element_id):
     """The Setup tab's English label for a field, from the UI catalog, or None."""
     try:
-        return _get_setup_labels().get(element_id)
+        return _get_setup_labels().get(element_id, (None, None))[1]
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def get_setup_label_key(element_id):
+    """The UI catalog key of a Setup field's label, or None (#2798)."""
+    try:
+        return _get_setup_labels().get(element_id, (None, None))[0]
     except (OSError, ValueError, AttributeError):
         return None
 
@@ -474,6 +483,28 @@ def get_safe_error(error):
         lines = str(error).strip().splitlines()
         reason = get_path_free_text(lines[0]) if lines else None
     return f'{type(error).__name__} ({reason})' if reason else type(error).__name__
+
+
+# A traceback frame's first line: `  File "<path>", line N, in <function>`.
+_TRACEBACK_FILE = re.compile(r'(\s*File ")([^"\n]*)(")')
+
+
+def get_path_free_traceback(error):
+    """A traceback for the task log: file names without their directories.
+
+    Each frame keeps its file name, line number, function and source line.
+    The exception lines go through `get_path_free_text`, so an OSError's
+    path keeps only its file name (#2869).
+    """
+    chunks = []
+    for chunk in traceback.TracebackException.from_exception(error).format():
+        frame = _TRACEBACK_FILE.match(chunk)
+        if frame:
+            chunks.append(frame.group(1) + get_safe_file_name(frame.group(2)) + frame.group(3)
+                          + chunk[frame.end():])
+        else:
+            chunks.extend(get_path_free_text(line) for line in chunk.splitlines(keepends=True))
+    return ''.join(chunks)
 
 
 def get_safe_load_error(error):

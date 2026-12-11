@@ -11,7 +11,7 @@ can "re-run review with the nicknames in mind". The file is plain JSON and meant
 be human-editable before you re-run the review.
 """
 import os
-from core import llm_timeout_seconds
+from core import llm_timeout_seconds, NICKNAME_EVIDENCE_MARKER
 import sys
 import json
 import re
@@ -566,8 +566,13 @@ def main():
     if aliases:
         print(f"\nFound {len(aliases)} nickname/alias mapping(s):")
         for variant, canonical in aliases.items():
-            why = evidence.get(variant, "")
-            print(f"  '{variant}' -> '{canonical}'" + (f"   ({why})" if why else ""))
+            print(f"  '{variant}' -> '{canonical}'")
+        # The evidence often quotes the book. This marker line stays out of
+        # the task log; batch review's report shows it (#2868). ASCII JSON,
+        # so it prints on any stdout encoding (#2062).
+        reasons = {variant: str(evidence[variant]) for variant in aliases if evidence.get(variant)}
+        if reasons:
+            print(f"{NICKNAME_EVIDENCE_MARKER}: {json.dumps(reasons)}")
     else:
         print("\nNo new nicknames found.")
 

@@ -1077,10 +1077,12 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
     source_run_gaps = source_run_paragraphs = None
     source_sentence_breaks = ()
     source_numeric_breaks = ()
+    source_numeral_edge = None
     source_hard_boundaries = None
     source_quotation_ranges = ()
     source_quotation_reach = None
     source_body_starts = source_adjacent_body_starts = None
+    source_interruptions = None
     normalized_source_joinable = normalized_source_paragraphs = None
     normalized_source_hard = normalized_source_numeric_break = None
     digit_words_unemitted = None
@@ -1218,7 +1220,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         spelling (see the group loop), the paragraph part never is.
         """
         nonlocal source_run_gaps, source_run_paragraphs, source_sentence_breaks
-        nonlocal source_numeric_breaks
+        nonlocal source_numeric_breaks, source_numeral_edge
         if source_run_gaps is not None:
             return
         matcher = match_boundary_copies
@@ -1255,6 +1257,12 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             return (numeral_positions is not None
                     and "\u2160" <= source_text[numeral_positions[offset]] <= "\u2188")
 
+        def is_numeral_edge(index, last):
+            """Whether token `index` starts, or with `last` ends, with a numeral."""
+            if last:
+                return is_numeral(token_spans[index][1] - 1, tokens[index][-1])
+            return is_numeral(token_spans[index][0], tokens[index][0])
+
         for index, ((_, previous_stop), (start, _stop)) in enumerate(
                 zip(token_spans, token_spans[1:]), start=1):
             gap = comparison[previous_stop:start]
@@ -1263,8 +1271,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             # Punctuation between two digit tokens ("5-6", "5:30", "5/6",
             # "5, 6", "\u2165-\u2166") is a numeral separator, never word
             # hyphenation (#2484).
-            if (is_numeral(previous_stop - 1, tokens[index - 1][-1])
-                    and is_numeral(start, tokens[index][0])
+            if (is_numeral_edge(index - 1, True)
+                    and is_numeral_edge(index, False)
                     and not all(character.isspace()
                                 or unicodedata.category(character) == "Cf"
                                 for character in gap)):
@@ -1275,6 +1283,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
             index for index, (joins, one_paragraph) in
             enumerate(zip(gaps, paragraphs)) if one_paragraph and not joins)
         source_numeric_breaks = tuple(numeric_breaks)
+        source_numeral_edge = is_numeral_edge
 
     def ensure_hard_source_boundaries():
         """Source tokens a mixed-spelling claim may not cross (#2462 gate 5 B1).
@@ -1396,6 +1405,44 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                 in zip(source_quotation_ranges, source_quotation_ranges[1:])
                 if previous_stop == begin}
         return source_adjacent_body_starts
+
+    def get_source_interruptions():
+        """Bodies that narration interrupts, built once per source (#2724).
+
+        Maps a body's end, as an original token index, to the next body, as
+        `(begin, stop, sentence, numeric, inner)`, when narration in the same
+        paragraph separates the two: `"Go," she said, "home."` is one line
+        that the narration interrupts. `sentence` says whether a sentence end
+        closes the first body or the narration before the next: one inside the
+        narration (`"Now," proceeds Mr. Brown, "go."`) belongs to the narration
+        and does not split the spoken line. `numeric` says whether the first
+        body ends and the next begins with a numeral, read by the same rule as
+        the run's numeric breaks (#2484, #2701). `inner` says whether a
+        sentence ends inside the narration: the story has moved on, perhaps to
+        another speaker, so only whole bodies on both sides are one line.
+        Adjacent bodies are not in the map: the fused pass reads them as one
+        body cut by its marks.
+        """
+        nonlocal source_interruptions
+        if source_interruptions is None:
+            jumps = {}
+            for (_previous_begin, previous_stop), (begin, stop) in zip(
+                    source_quotation_ranges, source_quotation_ranges[1:]):
+                if previous_stop >= begin:
+                    continue
+                hard = bisect_left(source_hard_boundaries, previous_stop)
+                if (hard < len(source_hard_boundaries)
+                        and source_hard_boundaries[hard] <= begin):
+                    continue
+                jumps[previous_stop] = (
+                    begin, stop,
+                    not (source_run_gaps[previous_stop] and source_run_gaps[begin]),
+                    source_numeral_edge(previous_stop - 1, True)
+                    and source_numeral_edge(begin, False),
+                    not all(source_run_gaps[gap]
+                            for gap in range(previous_stop + 1, begin)))
+            source_interruptions = jumps
+        return source_interruptions
 
     def ensure_normalized_source_joinable():
         """Whether the gap before each normalized source word may join a run.
@@ -2425,56 +2472,146 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     positions = normalized_source_positions.get(group_key[:cut])
                     if positions:
                         starts.update(positions)
+                interruptions = get_source_interruptions()
                 for start in sorted(starts):
                     length = len(normalized_tokens[start])
                     stop = start + 1
                     crossed_unemitted_sentence = False
-                    while length < key_length and stop < len(normalized_tokens):
-                        if normalized_source_hard[stop]:
-                            # A paragraph break is hard: no emitted mark
-                            # relaxes it (#2462 gate 5 B1).
-                            break
-                        if (normalized_source_numeric_break[stop]
-                                and length not in get_common_emitted_word_boundaries()):
-                            # Never fuse two digit tokens across numeral
-                            # punctuation such as "5-6" or "5:30" (#2484).
-                            break
-                        if not normalized_source_joinable[stop]:
-                            # A paragraph break is never crossed. A sentence
-                            # end is crossed directly where an emitted line
-                            # carries a mark at this offset, or deferred when
-                            # every emitted spelling keeps a word boundary
-                            # here without fusing across the dropped mark
-                            # (#2462 gate 3 B1, #2484, #2485). A mark that
-                            # ends one quotation body right before the next
-                            # is crossed the same way for every spelling: the
-                            # quote marks already split the words, so a
-                            # U+200B or fused spelling reaches that fragment
-                            # copy as a spaced one does (#2715).
-                            if not normalized_source_paragraphs[stop]:
-                                break
-                            if length not in get_line_sentence_offsets():
-                                if (length not in get_common_emitted_word_boundaries()
-                                        and not is_adjacent_body_cut(stop)):
+                    # A run that opens a quotation body may skip the
+                    # narration that interrupts its line, so `"Go," she
+                    # said, "home."` is one copy of "Go home." in every
+                    # spelling (#2724). `body_stop` is the end of the body
+                    # the run is in, or None once the run leaves it. Like a
+                    # whole copy, the line may start at any word of that
+                    # body, never inside one: `"Aye, go," she said, "home."`
+                    # holds `Go home.` `first_begin` is where the body begins.
+                    origin = first_begin = normalized_origins[start]
+                    body_stop = None
+                    if not start or normalized_origins[start - 1] != origin:
+                        body = bisect_right(get_source_body_starts(), origin) - 1
+                        if body >= 0 and origin < source_quotation_ranges[body][1]:
+                            first_begin, body_stop = source_quotation_ranges[body]
+                    interrupted = whole_only = False
+                    jump = retry = None
+                    while True:
+                        while length < key_length and stop < len(normalized_tokens):
+                            if (body_stop is not None
+                                    and normalized_origins[stop] >= body_stop):
+                                jump = (interruptions.get(body_stop)
+                                        if normalized_origins[stop] == body_stop else None)
+                                body_stop = None
+                                # Narration words the line itself carries are
+                                # read first, as before. The skip to the next
+                                # body is kept as the fallback if that read
+                                # fails, so `"Yes," I said, "I will."` is still a
+                                # copy of `Yes I will.`
+                                if (jump is not None and group_key.startswith(
+                                        normalized_tokens[stop], length)):
+                                    retry = (length, stop, crossed_unemitted_sentence,
+                                             interrupted, whole_only, jump)
+                                    jump = None
+                            if jump is not None:
+                                begin, body_stop, sentence, numeric, inner = jump
+                                jump = None
+                                target = (begin if not normalized_source_changed
+                                          else bisect_left(normalized_origins, begin))
+                                if numeric and length not in get_common_emitted_word_boundaries():
+                                    # Two numbers are never fused across
+                                    # the narration either (#2484).
                                     break
-                                crossed_unemitted_sentence = True
-                        piece = normalized_tokens[stop]
-                        if (length + len(piece) > key_length
-                                or not group_key.startswith(piece, length)):
+                                if sentence and length not in get_line_sentence_offsets():
+                                    # A sentence end between the bodies is
+                                    # read as one inside a run: crossed where
+                                    # the line carries a mark here, deferred
+                                    # where every spelling keeps a word
+                                    # boundary, and never fused otherwise, so
+                                    # `"ef." She waited. "ef!"` does not
+                                    # become one line `Efef`.
+                                    if length not in get_common_emitted_word_boundaries():
+                                        break
+                                    crossed_unemitted_sentence = True
+                                piece = normalized_tokens[target]
+                                if (length + len(piece) > key_length
+                                        or not group_key.startswith(piece, length)):
+                                    break
+                                length += len(piece)
+                                stop = target + 1
+                                interrupted = True
+                                whole_only = whole_only or inner
+                                continue
+                            if normalized_source_hard[stop]:
+                                # A paragraph break is hard: no emitted mark
+                                # relaxes it (#2462 gate 5 B1).
+                                break
+                            if (normalized_source_numeric_break[stop]
+                                    and length not in get_common_emitted_word_boundaries()):
+                                # Never fuse two digit tokens across numeral
+                                # punctuation such as "5-6" or "5:30" (#2484).
+                                break
+                            if not normalized_source_joinable[stop]:
+                                # A paragraph break is never crossed. A sentence
+                                # end is crossed directly where an emitted line
+                                # carries a mark at this offset, or deferred when
+                                # every emitted spelling keeps a word boundary
+                                # here without fusing across the dropped mark
+                                # (#2462 gate 3 B1, #2484, #2485). A mark that
+                                # ends one quotation body right before the next
+                                # is crossed the same way for every spelling: the
+                                # quote marks already split the words, so a
+                                # U+200B or fused spelling reaches that fragment
+                                # copy as a spaced one does (#2715).
+                                if not normalized_source_paragraphs[stop]:
+                                    break
+                                if length not in get_line_sentence_offsets():
+                                    if (length not in get_common_emitted_word_boundaries()
+                                            and not is_adjacent_body_cut(stop)):
+                                        break
+                                    crossed_unemitted_sentence = True
+                            piece = normalized_tokens[stop]
+                            if (length + len(piece) > key_length
+                                    or not group_key.startswith(piece, length)):
+                                break
+                            length += len(piece)
+                            stop += 1
+                        # An interrupted copy ends inside its last body, at
+                        # any word of it but never inside one, as a whole
+                        # copy may: `"Well," he said, "so long. I must go."`
+                        # holds `Well so long.` (#2724). Across narration
+                        # that holds a sentence of its own, the copy is
+                        # whole bodies only: `"That's very important," the
+                        # King said. They wrote, when the Rabbit cried:
+                        # "Unimportant, sir"` does not hold `Important
+                        # unimportant.`
+                        copy = length == key_length and not (interrupted and (
+                            body_stop is None
+                            or (stop < len(normalized_tokens)
+                                and normalized_origins[stop] == normalized_origins[stop - 1])
+                            or (whole_only and (
+                                first_begin != normalized_origins[start]
+                                or normalized_origins[stop - 1] + 1 != body_stop))))
+                        if copy or retry is None:
                             break
-                        length += len(piece)
-                        stop += 1
-                    if length != key_length:
+                        # The read through the narration found no copy: go
+                        # back to where it started and skip it instead.
+                        (length, stop, crossed_unemitted_sentence,
+                         interrupted, whole_only, jump) = retry
+                        retry = None
+                    if not copy:
                         continue
                     span = range(normalized_origins[start],
                                  normalized_origins[stop - 1] + 1)
                     if any(index in claimed for index in span):
                         continue
+                    # An interrupted copy that starts or ends inside a body is
+                    # judged with its whole first and last bodies, and claims
+                    # only the words it spells.
+                    judged = (range(first_begin, body_stop) if interrupted
+                              else span)
                     if _claim_crosses_source_boundary(
-                            span.start, span.stop, source_hard_boundaries,
-                            source_quotation_ranges,
+                            judged.start, judged.stop,
+                            source_hard_boundaries, source_quotation_ranges,
                             () if crossed_unemitted_sentence else source_sentence_breaks,
-                            first=get_quotation_scan_start(span.start)):
+                            first=get_quotation_scan_start(judged.start)):
                         # The run may contain complete quotation bodies, but
                         # not part of one, and not adjacent fragments unless
                         # every adjacent pair ends a sentence the emitted line
