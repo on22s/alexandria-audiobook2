@@ -383,6 +383,7 @@ def format_run_info(info, title='Run info', setup_fields=None):
 
 @functools.lru_cache(maxsize=1)
 def _get_setup_labels():
+    """-> {element id: (catalog key, English label without its unit)}."""
     path = Path(__file__).resolve().parent / 'static' / 'i18n' / 'ui.en.json'
     catalog = json.loads(path.read_text(encoding='utf-8'))
     labels = {}
@@ -390,14 +391,22 @@ def _get_setup_labels():
         parts = key.split('.')
         if len(parts) == 4 and parts[0] == 'setup' and parts[3] == 'label' and isinstance(value, str):
             # 'Step 1: text per request (characters)' -> 'Step 1: text per request'
-            labels[parts[2]] = re.sub(r'\s*\([^()]*\)$', '', value)
+            labels[parts[2]] = (key, re.sub(r'\s*\([^()]*\)$', '', value))
     return labels
 
 
 def get_setup_label(element_id):
     """The Setup tab's English label for a field, from the UI catalog, or None."""
     try:
-        return _get_setup_labels().get(element_id)
+        return _get_setup_labels().get(element_id, (None, None))[1]
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def get_setup_label_key(element_id):
+    """The UI catalog key of a Setup field's label, or None (#2798)."""
+    try:
+        return _get_setup_labels().get(element_id, (None, None))[0]
     except (OSError, ValueError, AttributeError):
         return None
 
