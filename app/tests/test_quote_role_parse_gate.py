@@ -334,7 +334,7 @@ class ParseGateClauseTests(unittest.TestCase):
     def test_a_stranded_preposition_leaves_the_report_object_open(self):
         # #2625 round 31: "hinted at" with nothing after the preposition reports
         # the host; the rules read the preposition as an overt object and the
-        # parse agreed on the verb, so speech was forced. Now Pass 2 decides.
+        # parse agreed on the verb, so speech was forced. Now the Step 1 model decides.
         for clause in ("as the clerk hinted at", "as the clerk hinted at just then", "as the clerk testified to",
                        "as the clerk complained of", "as the clerk argued for", "as the clerk insisted on",
                        "as the clerk boasted about", "as the clerk argued about", "as the clerk insisted upon"):
@@ -553,7 +553,7 @@ class ParseGateChunkTests(unittest.TestCase):
                     with self.subTest(report=report, where=where, missing=missing):
                         self.assertEqual({"speech", "narration"}, labels)
                         self.assertEqual(["parser_unavailable" if missing else "no_rules_verb"], reasons)
-        # A verbless parenthetical or fronted adverbial now costs its decision too; Pass 2 decides.
+        # A verbless parenthetical or fronted adverbial now costs its decision too; the Step 1 model decides.
         # So does a fronted clause whose verb is off the list ("nodded", "stood up"): telling it
         # from "Mara figures just then" would take a word list or a part of speech, and the
         # owner's rule allows neither. Each was a correct speech decision in round 30.
@@ -957,7 +957,7 @@ class ParseGateChunkTests(unittest.TestCase):
     def test_a_date_never_crosses_a_sentence_end_after_an_abbreviation(self):
         # #2625 round 35 M1: the TTS splitter keeps "5 p.m. Somewhere" together,
         # so masking every period it keeps merged two sentences and the first
-        # one's date made the radio's emission past. Pass 2 decides these, and
+        # one's date made the radio's emission past. The Step 1 model decides these, and
         # no reason is recorded: the date is in another sentence (N3).
         both = {"speech", "narration"}
         rows = [(lead, [], []) for lead in (
@@ -1115,15 +1115,74 @@ class ParseGateChunkTests(unittest.TestCase):
                     self.assertFalse(worker.validate_segment_for_params(
                         source, [{"type": "NARRATOR", "text": source}], saved_params, saved)["passed"])
 
-    def test_a_factive_comment_clause_with_a_past_date_still_forces_speech(self):
-        # #2625 round 35 N2, an open owner question: "noted" asserts its
-        # complement, so the clause's date dates the emission (since round 27).
-        # Pinned as today's behaviour until the owner decides.
+    def test_a_clock_time_or_adverb_before_a_qualifiers_past_day_never_forces_speech(self):
+        # #2691: a preposition with up to two words, or an -ly adverb, may come
+        # before the past day, so the date stays the qualifier's own.
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        self.assert_leads([(lead, [frame], ["parser_unavailable"]) for lead in (
+            "As the clerk had claimed at 5 pm yesterday, the brass radio played a warning.",
+            "As the clerk had claimed at 5 p.m. yesterday, the brass radio played a warning.",
+            "As the clerk had claimed at six yesterday, the brass radio played a warning.",
+            "As the clerk had said at 9 am last night, the brass radio played a warning.",
+            "As the clerk had claimed loudly yesterday, the brass radio played a warning.",
+            "The brass radio played a warning, as the clerk had claimed at 5 pm yesterday.")],
+            {"speech", "narration"})
+        # An overt object before the past day still dates the emission.
+        self.assert_leads([(lead, [], ["parser_unavailable"]) for lead in (
+            "As the clerk had said it loudly yesterday, the brass radio played a warning.",
+            "As the clerk had claimed the code at six yesterday, the brass radio played a warning.")],
+            {"speech"}, {"speech", "narration"})
+
+    def test_round_35_review_leftovers(self):
+        # #2692 review nits. The marks are synthetic.
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        both = {"speech", "narration"}
+        # Nit 1: a non-title abbreviation ends the fronted qualifier's sentence,
+        # so the host's own date decides speech. The no-dot twin abstains.
+        self.assert_leads([("As Capt. Hale had claimed, the brass radio played a warning yesterday.", [], [])],
+                          {"speech"})
+        self.assert_leads([("As Capt Hale had claimed, the brass radio played a warning yesterday.",
+                            [frame], ["parser_unavailable"])], both)
+        # Nit 2: the killers of three scorer mutants. A period before a quote
+        # mark may end a sentence; a dash aside is lazy and stops at a period.
         self.assert_leads([
-            ("The brass radio played a warning, as the clerk had noted yesterday.", [], ["parser_unavailable"]),
-            ("The brass radio played a warning, as the clerk had noted the day before.", [], ["parser_unavailable"]),
-            ("As the clerk had noted the previous week, the brass radio played a warning.",
-             [], ["parser_unavailable"])], {"speech"}, {"speech", "narration"})
+            ("The ferry, yesterday, left at 5 p.m. ‘Somewhere’ a radio played a warning.", [], []),
+            ("The brass radio–old and dented–played a warning–as if in reply–to the bell.",
+             ["no_rules_verb"], ["parser_unavailable"]),
+            ("Hale left–quietly. The brass radio–as if in reply–played a warning.", [frame], [frame])], both)
+        # Nit 3: an en dash printed as a minus sign is not an aside dash, so the
+        # host keeps its date, as the twin without minus signs does.
+        self.assert_leads([(lead, [], []) for lead in (
+            "The brass radio played a warning at –5 degrees yesterday and at –3 degrees today.",
+            "The brass radio played a warning at 5 degrees yesterday and at 3 degrees today.")], {"speech"})
+        # A censored word's hyphens still read as a dash pair. The marks cannot
+        # tell "D---n" from "radio---as", and the result is only an abstention.
+        self.assert_leads([("The brass radio played a warning yesterday, D---n it, and the clerk swore B---s today.",
+                            ["no_parse_verb"], ["parser_unavailable"])], both)
+        # Nit 4: "U.S." before a capital may end a sentence, so the date is in
+        # another sentence and the quote is left to the Step 1 model.
+        self.assert_leads([("Last night the U.S. Army radio played a warning.", [], [])], both)
+        self.assert_leads([("Last night the US Army radio played a warning.", [], [])], {"speech"})
+
+    def test_a_factive_comment_clause_with_its_own_past_date_never_forces_speech(self):
+        # #2692, owner decision option B: a comment clause that governs the
+        # emission never forces speech, factive verb or not. Its date is the
+        # noting's, so the quote is left to the Step 1 model, with or without
+        # the parser.
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        self.assert_leads([(lead, [frame], ["parser_unavailable"]) for lead in (
+            "The brass radio played a warning, as the clerk had noted yesterday.",
+            "The brass radio played a warning, as the clerk had noted the day before.",
+            "As the clerk had noted the previous week, the brass radio played a warning.",
+            "The brass radio played a warning, as the clerk had confirmed the day before.",
+            "The brass radio played a warning, as the clerk had recorded the day before.")],
+            {"speech", "narration"})
+        # The emission's own date, and an overt object before the clause's
+        # date, still date the emission.
+        self.assert_leads([("The brass radio played a warning yesterday, as the clerk had noted.", [], [])],
+                          {"speech"})
+        self.assert_leads([("The brass radio played a warning, as the clerk had noted it the day before.",
+                            [], ["parser_unavailable"])], {"speech"}, {"speech", "narration"})
 
 
 class ParseGatePolicyTests(unittest.TestCase):

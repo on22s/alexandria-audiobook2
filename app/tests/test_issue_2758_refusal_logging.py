@@ -1162,7 +1162,7 @@ class ContinuedSpeechLocatorTests(unittest.TestCase):
         # Without the recorded marks the walk stops at the reopening mark of entry 1.
         words = pass_quality._get_auto_span_words(self.TEXT, analysis["auto_quote_spans"])
         self.assertEqual((1, self.TEXT.index("“Then")),
-                         pass_quality._get_first_role_divergence(wrong, words, len(self.TEXT)))
+                         pass_quality._get_first_role_divergence(wrong, words))
 
 
 class RowOffsetTests(unittest.TestCase):
@@ -1176,6 +1176,36 @@ class RowOffsetTests(unittest.TestCase):
         # One shared word is no evidence that the row came from the source.
         self.assertIsNone(find(SOURCE, "The ferryman pushed off."))
         self.assertIsNone(find(SOURCE, "Nothing here matches"))
+
+
+    def test_a_row_is_placed_after_the_rows_before_it(self):
+        # #2782: the reworded second row opens with words the first row also
+        # holds. It is placed at the second copy, not at the first row's text.
+        source = 'We leave at dawn, the guard said. Mara nodded. "We leave at dawn," she said.'
+        rows = [narrator("We leave at dawn, the guard said. Mara nodded."), narrator("We leave at once, she said.")]
+        report = validate_segment_quality(source, rows)
+        line, record = evidence_for(report, "quoted_must_be_spoken")
+        second = source.index('We leave at dawn,"')
+        self.assertEqual((2, second), (record["entry_number"], record["offset"]))
+        self.assertIn(f"entry=2 type=NARRATOR offset={second} ", line)
+        self.assertEqual(0, pass_quality._find_row_offset(source, rows[1]["text"]))
+        # A repeated row has no copy after the rows before it, so it points at the text it repeats.
+        self.assertEqual(None, pass_quality._find_row_offset(SOURCE, WIND, len(SOURCE) - 3))
+
+    def test_a_row_past_the_end_of_the_source_has_no_offset(self):
+        # #2782: the Auto locator logs offset=none, not the chunk length.
+        policy = tp.get_auto_quote_policy(tp.AUTO_QUOTE_CUT_PLAN)
+        text = 'The “weatherproof” crate leaked. “Keep it dry,” Tavi said.'
+        truth = [narrator("The “weatherproof” crate leaked."), spoken("Keep it dry,"), narrator("Tavi said.")]
+        self.assertTrue(validate_segment_quality(text, truth, auto_quote_roles=policy)["passed"])
+        for rows, number in (([*truth, narrator("Then she left.")], 4),
+                             ([*truth[:2], narrator("Tavi said. Then she left.")], 3)):
+            with self.subTest(number):
+                report = validate_segment_quality(text, rows, auto_quote_roles=policy)
+                line, record = evidence_for(report, "auto_quote_roles")
+                self.assertEqual((number, None, rows[-1]["text"]),
+                                 (record["entry_number"], record["offset"], record["span"]))
+                self.assertIn(f"entry={number} type=NARRATOR offset=none ", line)
 
 
 class ExtraTextTests(unittest.TestCase):

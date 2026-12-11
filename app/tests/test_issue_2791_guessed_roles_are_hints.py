@@ -141,6 +141,22 @@ class RecoveryPolicyTests(unittest.TestCase):
                                  [f["code"] for f in response.json()["detail"]["findings"]])
 
 
+    def test_a_legacy_first_chunk_is_checked_by_its_marks(self):
+        # #2893: a checkpoint saved before admitted records has no Auto
+        # analysis of the chunk, so a paste is checked by the quote marks
+        # alone, as before #2791, and not by an Auto reading of the chunk alone.
+        from tests import test_issue_2713_recovery_quote_depth as depth
+        source = "The “weatherproof” crate leaked. “Keep it dry,” Tavi said."
+        self.assertTrue(analyze(source).get("auto_quote_spans"))
+        rows = [{"type": "NARRATOR", "text": "The “weatherproof” crate leaked."},
+                {"type": "SPOKEN", "text": "Keep it dry,"}, {"type": "NARRATOR", "text": "Tavi said."}]
+        response, unchanged, _ = depth.LegacyCheckpointDepthTests()._post(
+            depth._legacy_writer(source, chunk=1), "/api/generate_script/inject", {"chunk": 1, "entries": rows})
+        self.assertEqual(422, response.status_code, response.text)
+        self.assertEqual(["mixed_quote_region"], [f["code"] for f in response.json()["detail"]["findings"]])
+        self.assertTrue(unchanged)
+
+
 class LoneEllipsisTests(unittest.TestCase):
     """A lone “…” reply is the character's pause, a speech turn. Its guess
     binds: a lone quote opens its paragraph, and an ellipsis is a clause mark."""
@@ -225,6 +241,22 @@ class HintShapeTests(unittest.TestCase):
         "an accented Latin word": ("He heard “Olá” from the door.", "Olá", True),
         "a Latin word with a Vietnamese letter": ("He heard “Ngọc” from the door.", "Ngọc", True),
         "a Greek word": ("He heard “Γεια” from the door.", "Γεια", False),
+        # #2892: the Unicode name decides. IPA, Latin Extended-B and ligatures
+        # are Latin; a spacing modifier letter is skipped; full-width Latin is not.
+        "an IPA letter elsewhere": ("He wrote [ɐ] and beat the boss “Grimfang” at last.", "Grimfang", True),
+        "a Latin Extended-B letter elsewhere": ("He beat the boss “Grimfang” in Brașov.", "Grimfang", True),
+        "a ligature elsewhere": ("He ﬁnally beat the boss “Grimfang” at last.", "Grimfang", True),
+        "an okina elsewhere": ("In Hawaiʻi he beat the boss “Grimfang” at last.", "Grimfang", True),
+        "a modifier apostrophe elsewhere": ("He didnʼt beat the boss “Grimfang” yet.", "Grimfang", True),
+        "a full-width Latin word": ("He beat the boss “Ｇｒｉｍｆａｎｇ” at last.", "Ｇｒｉｍｆａｎｇ", False),
+        # #2893: the Latin check reads the quote's own paragraph, not the chunk.
+        "a Chinese paragraph after the quote's paragraph": (
+            "They marched toward “Iron Wastes” at dawn.\n\n他点了点头。", "Iron Wastes", True),
+        # #2893: the hint verbs build on _AUTO_SPEECH_VERB.
+        "a name after retorted": ("She had retorted “Mister Grey” at him.", "Mister Grey", False),
+        "a name after stammered": ("She had stammered “Mister Grey” at him.", "Mister Grey", False),
+        # #2893: a corner bracket inside the body is a word mark.
+        "a word in corner brackets": ("He kept saying “「Run」” to everyone.", "「Run」", False),
     }
 
     def test_hint_shapes_and_their_near_misses(self):
@@ -239,6 +271,95 @@ class HintShapeTests(unittest.TestCase):
                 self.assertEqual(hint, report["passed"], report["findings"])
                 if not hint:
                     self.assertEqual(["quote_region_misclassified"], [f["code"] for f in report["findings"]])
+
+    def test_the_issue_2793_shapes_are_hints_whatever_the_parse_says(self):
+        # #2793 lists one-word quotes the #2759 parse frees although they are
+        # speech. Each one is also a bare word mid-sentence, which #2791 made a
+        # hint, so a rule that binds them after the parse could not change the
+        # reply the gate accepts. A longer body is the only shape left to the parse.
+        cases = {"He said a quick “Thanks” sir.": True, "He heard a faint “Help” mum.": True,
+                 "He muttered a quiet “Thanks” verdict.": True, "He shouted an angry “No” verdict.": True,
+                 "She called a cheerful “Hello” upstairs.": True, "They shouted the same “Help” hour after hour.": True,
+                 "He shouted an angry “No way” verdict.": False}
+        for middle, hint in cases.items():
+            text = LEAD + middle + TAIL
+            rows = [{"type": "NARRATOR", "text": text.split("\n\n")[0]}] + TAIL_CORRECT
+            with self.subTest(middle):
+                self.assertTrue(validate(text, rows)["passed"])
+                with patch.object(pq, "_is_auto_quoted_noun_modifier", return_value=False):
+                    self.assertEqual(hint, validate(text, rows)["passed"])
+
+    def assert_hints(self, cases):
+        """Each middle's last-checked quote is a SPOKEN guess; a reply that
+        narrates it passes only when the guess is a hint. A middle that opens
+        with a spoken line has that line spoken in the reply."""
+        for middle, hint in cases.items():
+            text = LEAD + middle + TAIL
+            start = len(LEAD) + middle.index("“", 1 if middle.startswith("“") else 0)
+            body = text[start + 1:text.index("”", start)]
+            with self.subTest(middle):
+                self.assertEqual("SPOKEN", guessed(text, analyze(text)).get(body))
+                if middle.startswith("“"):
+                    line, rest = middle[1:].split("”", 1)
+                    rows = [{"type": "NARRATOR", "text": LEAD.rstrip()}, {"type": "SPOKEN", "text": line},
+                            {"type": "NARRATOR", "text": rest.strip()}] + TAIL_CORRECT
+                else:
+                    rows = [{"type": "NARRATOR", "text": text.split("\n\n")[0]}] + TAIL_CORRECT
+                report = validate(text, rows)
+                self.assertEqual(hint, report["passed"], report["findings"])
+                self.assertEqual(hint, pq._is_auto_quote_hint(text, start, start + 1 + len(body)))
+
+    def test_a_plain_lowercase_phrase_inside_a_sentence_is_a_hint(self):
+        # Owner decision, lane Q-D (2026-12-11): a guess on a lowercase phrase
+        # of two or more words inside a sentence is a hint. It is not one when
+        # the quote holds any punctuation or the text before it ends in a
+        # comma, semicolon, colon, dash or bracket.
+        self.assert_hints({
+            "She expected him to “live like a pig” all winter.": True,
+            "He called it “a fine mess” and left.": True,
+            "She expected him to “live like 2 pigs” all winter.": True,
+            # Two words is enough, and a hard line wrap inside the quote is a space.
+            "He called it “a mess” and left.": True,
+            "She expected him to “live like\na pig” all winter.": True,
+            # Punctuation inside the quote.
+            "She expected him to “live like a pig,” all winter.": False,
+            "She expected him to “live like a pig;” all winter.": False,
+            "She expected him to “live like a pig:” all winter.": False,
+            "She expected him to “live like a pig!” all winter.": False,
+            "She expected him to “live like a pig?” all winter.": False,
+            "She expected him to “live like a pig…” all winter.": False,
+            "She expected him to “live like a pig.” all winter.": False,
+            "She expected him to “live like a pig-dog” all winter.": False,
+            "She expected him to “live like a dog's pup” all winter.": False,
+            "She expected him to “live like a pig (or worse)” all winter.": False,
+            # The text before the quote.
+            "She expected him, “live like a pig” all winter.": False,
+            "She expected him; “live like a pig” all winter.": False,
+            "She expected him: “live like a pig” all winter.": False,
+            "She expected him— “live like a pig” all winter.": False,
+            "She expected him – “live like a pig” all winter.": False,
+            "She expected him -- “live like a pig” all winter.": False,
+            "She expected him，“live like a pig” all winter.": False,
+            "She expected him；“live like a pig” all winter.": False,
+            "She expected him：“live like a pig” all winter.": False,
+            "She expected him (“live like a pig”) all winter.": False,
+            "She expected him [“live like a pig”] all winter.": False,
+            "She expected him (twice) “live like a pig” all winter.": False,
+            # The other limits: a capital first, and a speech verb right before.
+            "She expected him to “Live like a pig” all winter.": False,
+            "He kept saying “come in” to everyone.": False,
+        })
+
+    def test_a_line_that_goes_on_after_its_tag_still_binds(self):
+        # The guard's reason: `said the Duchess; "and the moral…"` continues a
+        # line after its tag, and PDNC marks that shape as speech. The same body
+        # in narration is a hint.
+        self.assert_hints({
+            "“You are tired,” said the clerk; “and the moral of that is plain enough”": False,
+            "“You are tired,” said the clerk, “and the moral of that is plain enough”": False,
+            "“You are tired,” said the clerk: “and the moral of that is plain enough”": False,
+            "The clerk wrote under the heading “and the moral of that is plain enough” in pencil.": True,
+        })
 
 
 if __name__ == "__main__":

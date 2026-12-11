@@ -5,6 +5,7 @@ Synthetic text only (Rule 27).
 import contextlib
 import io
 import json
+import time
 import unittest
 from types import SimpleNamespace
 
@@ -128,6 +129,14 @@ class ParagraphFinalCloserTests(unittest.TestCase):
         regions = [(r["type"], r["text"]) for r in analyze(text)["regions"]]
         self.assertIn(("SPOKEN", "And do not come back,"), regions)
         self.assertEqual(("NARRATOR", "he added."), regions[-1])
+
+    def test_the_closer_search_has_no_length_limit(self):
+        # #2824: a continued speech of 500 characters still ends with the `”`
+        # that keeps the paragraph-final mark an opener.
+        speech = "And do not come back until the rain has stopped and the roads are dry again, " * 7
+        self.assertGreater(len(speech), 500)
+        text = f"Tom called out, “Go home.“\n\n{speech.strip()}” he added."
+        self.assertFalse(pq.is_paragraph_final_closer(text, text.index("“\n\n")))
 
     def test_a_mark_opening_the_next_paragraph_is_read_as_the_next_mark(self):
         # A10: the search for the next mark starts at the next paragraph's first character.
@@ -255,6 +264,31 @@ class UnverifiedRowPositionTests(unittest.TestCase):
         text = "— No, he said.\n\n— Wait — she said no more."
         rows = [spoken("No,"), narrator("he said."), spoken("Wait"), narrator("she said no more.")]
         self.assertEqual({4}, pq._get_unverified_entry_numbers(text, rows, dash_line_unverified_ranges(text)))
+        with self.subTest("a placed row outside every tail moves the cursor too"):
+            # #2823: "She said" must land in the second tail, after "he said.",
+            # not on the first line's "she said.".
+            text = "— Wait — she said. Then he left\n\n— No — he said. She said nothing"
+            rows = [spoken("Wait"), narrator("she said. Then he left"), spoken("No"), narrator("he said."),
+                    spoken("She said"), narrator("nothing")]
+            analysis = pq.analyze_outer_quote_regions(text)
+            self.assertEqual({5, 6}, pq._get_unverified_entry_numbers(text, rows, dash_line_unverified_ranges(text)))
+            report = pq.validate_segment_quality(text, rows, quote_analysis=analysis)
+            self.assertTrue(report["passed"], report["findings"])
+
+    def test_a_row_that_cannot_be_placed_stops_at_its_first_unequal_word(self):
+        # #2825: a whole-chunk row with one altered word, starting with a word
+        # every line holds, costs about as much as the row that matches.
+        line = "— Wait — she said. Then the man went back to the house and the dog followed him to the door"
+        text = "\n\n".join(line for _ in range(1500))
+        ranges = dash_line_unverified_ranges(text)
+        start = text.index("the man")
+        timings = {}
+        for label, row in (("matching", text[start:]), ("altered", text[start:].replace("door", "gate", 1))):
+            began = time.perf_counter()
+            pq._get_unverified_entry_numbers(text, [narrator(row)], ranges)
+            timings[label] = time.perf_counter() - began
+        # Main took about 50 times as long for the altered row.
+        self.assertLess(timings["altered"], 5 * timings["matching"] + 0.05, timings)
 
     def test_words_compare_no_looser_than_normalize_text(self):
         # N1: main's `normalize_text` joins words that only punctuation
