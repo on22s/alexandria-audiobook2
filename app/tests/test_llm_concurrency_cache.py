@@ -381,12 +381,35 @@ class LlmBenchmarkMeasurementTests(unittest.TestCase):
                 self.assertIsNone(llm_bench.measure_throughput(client, "model", 2, timeout=1))
 
     def test_valid_usage_and_nonempty_usage_less_reply_are_measured(self):
-        for completion, expected in ((32, 32), (None, 4)):
+        for completion, expected in ((32, 32), (None, 4), (100.0, 100)):
             with self.subTest(completion=completion):
                 client = self.client("abcd" * 4, completion)
                 tokens, elapsed = llm_bench._one_call(client, "model", 1600, 1)
                 self.assertEqual(expected, tokens)
                 self.assertGreaterEqual(elapsed, 0)
+
+    def test_usage_count_matches_the_shared_reader(self):
+        # #2697: llm_bench read completion_tokens with its own type rule, so
+        # an integral float that get_usage_count accepts failed the level.
+        for label, usage, expected in (
+                ("object integral float", SimpleNamespace(completion_tokens=100.0), 100),
+                ("dict", {"completion_tokens": 32}, 32),
+                ("dict integral float", {"completion_tokens": 100.0}, 100),
+                ("dict without the count", {"prompt_tokens": 7}, 4)):
+            with self.subTest(usage=label):
+                client = self.client("abcd" * 4, None)
+                client.chat.completions.create.return_value.usage = usage
+                tokens, _elapsed = llm_bench._one_call(client, "model", 1600, 1)
+                self.assertEqual(expected, tokens)
+        for label, usage in (("object fraction", SimpleNamespace(completion_tokens=100.5)),
+                             ("dict zero", {"completion_tokens": 0}),
+                             ("dict string", {"completion_tokens": "12"}),
+                             ("dict bool", {"completion_tokens": True})):
+            with self.subTest(usage=label):
+                client = self.client("abcd" * 4, None)
+                client.chat.completions.create.return_value.usage = usage
+                with self.assertRaises(ValueError):
+                    llm_bench._one_call(client, "model", 1600, 1)
 
     def test_zero_throughput_cannot_escalate_concurrency(self):
         with patch.object(llm_bench, "_measure_robust", return_value=0) as measure:

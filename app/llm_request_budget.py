@@ -65,18 +65,31 @@ def get_packed_prompt_token_estimate(messages):
     return (length + 2) // 3
 
 
+def get_usage_value(usage, name):
+    """Return one raw usage field from an SDK object or a dict, or None."""
+    return usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
+
+
 def get_usage_count(usage, name):
     """Read one non-negative integer usage count from an SDK object or a dict.
 
     Some servers serialize counts as ``100.0``; an integral float is that same
     evidence. Booleans, strings, negatives and non-integral floats are not.
     """
-    value = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
+    value = get_usage_value(usage, name)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     if isinstance(value, float) and not value.is_integer():
         return None
     return int(value) if value >= 0 else None
+
+
+def get_reasoning_token_count(usage):
+    """Read ``completion_tokens_details.reasoning_tokens`` from an SDK object or a dict.
+
+    Either level may be an object or a dict. The count follows get_usage_count.
+    """
+    return get_usage_count(get_usage_value(usage, "completion_tokens_details"), "reasoning_tokens")
 
 
 def get_separately_cached_prompt_tokens(usage):
@@ -99,7 +112,8 @@ def get_separately_cached_prompt_tokens(usage):
 def get_suspect_prompt_tokens_message(finding):
     """The one warning line every usage-recording caller prints."""
     return (f"WARNING: server reported prompt_tokens={finding['prompt_tokens_reported']} "
-            f"for a request estimated at {finding['prompt_tokens_estimate']} tokens; "
+            f"for a request estimated at {finding['prompt_tokens_estimate']} tokens "
+            "with runs of repeated characters counted once; "
             "it appears to have read only part of the prompt (truncated request). Continuing.")
 
 

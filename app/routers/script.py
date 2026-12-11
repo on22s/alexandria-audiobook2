@@ -59,7 +59,7 @@ from llm_provider import (MANUAL_DATA_DIR_ENV, manual_llm_dir, is_manual_request
 from generation_checkpoint_deltas import load_generation_delta_checkpoint
 from generation_checkpoint_shards import (get_generation_checkpoint_artifacts,
                                            remove_generation_shard_checkpoint)
-from config_settings import load_app_config
+from config_settings import load_app_config, get_llm_retry_delay_settings
 from generate_script import fix_mojibake, validate_generation_output_path
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                 get_failover_llm_config, get_planned_request_context)
@@ -4467,10 +4467,7 @@ def build_recovery_detail(checkpoint):
         "prompt": {"system": sys_prompt, "user": user_prompt},
         "retry_profile": {
             "api_retry_limit": llm.get("api_retry_limit"),
-            "retry_initial_delay_seconds": llm.get("retry_initial_delay_seconds", 1),
-            "retry_multiplier": llm.get("retry_multiplier", 2),
-            "retry_max_delay_seconds": llm.get("retry_max_delay_seconds", 30),
-            "retry_jitter": llm.get("retry_jitter", 0.2),
+            **get_llm_retry_delay_settings(llm),
             "on_api_exhaustion": llm.get("on_api_exhaustion", "fail")},
     }
 

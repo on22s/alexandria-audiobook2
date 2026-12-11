@@ -13,7 +13,7 @@ import hashlib
 from contextlib import nullcontext
 from book_state_transaction import (ensure_book_state, get_book_snapshot,
                                     require_book_snapshot_current, get_book_snapshot_token)
-from config_settings import load_app_config
+from config_settings import load_app_config, get_llm_retry_delay_settings
 from llm_provider import get_effective_authorization, make_run_client
 from generate_script import (LLMGenParams, call_llm_for_object, split_failed_chunk,
                              ensure_run_request_params)
@@ -334,10 +334,7 @@ def _persona_params(system_prompt, context_length, llm_config, max_tokens, tempe
         provider_extra_body=llm_config.get("provider_extra_body"),
         structured_output=llm_config.get("structured_output", "auto"),
         api_retry_limit=llm_config.get("api_retry_limit"),
-        retry_initial_delay_seconds=llm_config.get("retry_initial_delay_seconds", 1),
-        retry_multiplier=llm_config.get("retry_multiplier", 2),
-        retry_max_delay_seconds=llm_config.get("retry_max_delay_seconds", 30),
-        retry_jitter=llm_config.get("retry_jitter", 0.2),
+        **get_llm_retry_delay_settings(llm_config),
         on_api_exhaustion=llm_config.get("on_api_exhaustion", "fail"),
     )
 
