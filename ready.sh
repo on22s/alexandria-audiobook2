@@ -91,7 +91,12 @@ if [ -n "$unstaged" ]; then
     printf '%s\n' "$unstaged" | sed 's/^/   /'
     echo
     echo "NOT READY: regeneration changed these and they are not staged."
-    echo "   git add $(printf '%s ' $unstaged)"
+    add_flag=""
+    # shellcheck disable=SC2086
+    if git -C "$REPO" check-ignore --no-index -q -- $unstaged 2>/dev/null; then
+        add_flag="-f "
+    fi
+    echo "   git add ${add_flag}-- $(printf '%s ' $unstaged)"
     exit 2
 fi
 echo "   nothing unstaged"

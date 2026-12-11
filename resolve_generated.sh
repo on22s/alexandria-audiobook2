@@ -72,7 +72,10 @@ metadata=$("$REPO/tools/regen_derived.sh" --metadata) || exit 1
 python=${metadata%%$'\n'*}
 generated_paths=()
 while IFS= read -r generated_path; do
-    generated_paths+=("$generated_path")
+    generated_path="${generated_path%$'\r'}"
+    if [ -n "${generated_path//[[:space:]]/}" ]; then
+        generated_paths+=("$generated_path")
+    fi
 done <<< "${metadata#*$'\n'}"
 
 if [ "$goals_only_pointer" = 1 ]; then
@@ -94,7 +97,32 @@ fi
 echo "regenerating"
 "$REPO/tools/regen_derived.sh" || exit 1
 
-git -C "$REPO" add -- "${generated_paths[@]}" 2>/dev/null || true
+changes=$(git -C "$REPO" status --porcelain=v1 --no-renames --ignored=traditional --untracked-files=all -- "${generated_paths[@]}") || {
+    echo "resolve_generated: could not inspect derived changes" >&2
+    exit 1
+}
+to_stage=()
+if [ -n "$changes" ]; then
+    while IFS= read -r line; do
+        line="${line%$'\r'}"
+        [ -n "$line" ] || continue
+        wt_status="${line:1:1}"
+        [ "$wt_status" != " " ] || continue
+        changed_path="${line:3}"
+        for allowed in "${generated_paths[@]}"; do
+            if [ "$changed_path" = "$allowed" ] && [ ! -d "$REPO/$changed_path" ]; then
+                to_stage+=("$changed_path")
+                break
+            fi
+        done
+    done <<< "$changes"
+fi
+if [ "${#to_stage[@]}" -gt 0 ]; then
+    git -C "$REPO" add -f -- "${to_stage[@]}" || {
+        echo "resolve_generated: could not stage derived files" >&2
+        exit 1
+    }
+fi
 
 still=$(git -C "$REPO" diff --name-only --diff-filter=U)
 if [ -n "$still" ]; then

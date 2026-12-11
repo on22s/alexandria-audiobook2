@@ -23,9 +23,48 @@ ROOT="$(git rev-parse --show-toplevel)"
 staged=$(git diff --cached --name-only)
 if printf '%s\n' "$staged" | grep -qE '^(ab_test_runtime/(experiments|audit)/|app/tests/test.*\.py$|GOALS\.md$|tools/audit/(audit_experiment_artifacts|audit_legacy_attribution|collect_results)\.py$|tools/i18n/extract_ui_catalog\.py$|app/update_test_inventory\.py$|app/tests/test_inventory\.py$)'; then
   if "$ROOT/tools/regen_derived.sh" --quiet; then
-    # shellcheck disable=SC2046
-    git add -- $("$ROOT/tools/regen_derived.sh" --paths) 2>/dev/null || true
-    echo "pre-commit: rebuilt and staged derived files"
+    if ! paths=$("$ROOT/tools/regen_derived.sh" --paths); then
+      echo "pre-commit: could not read derived file paths; run ./ready.sh before committing" >&2
+      exit 1
+    fi
+    derived_paths=()
+    while IFS= read -r path; do
+      path="${path%$'\r'}"
+      if [ -n "${path//[[:space:]]/}" ]; then
+        derived_paths+=("$path")
+      fi
+    done <<< "$paths"
+    if [ "${#derived_paths[@]}" -eq 0 ]; then
+      echo "pre-commit: derived file paths were empty; run ./ready.sh before committing" >&2
+      exit 1
+    fi
+    if ! changes=$(git -C "$ROOT" status --porcelain=v1 --no-renames --ignored=traditional --untracked-files=all -- "${derived_paths[@]}"); then
+      echo "pre-commit: could not inspect derived changes; run ./ready.sh before committing" >&2
+      exit 1
+    fi
+    to_stage=()
+    if [ -n "$changes" ]; then
+      while IFS= read -r line; do
+        line="${line%$'\r'}"
+        if [ -z "$line" ]; then continue; fi
+        wt_status="${line:1:1}"
+        if [ "$wt_status" = " " ]; then continue; fi
+        changed_path="${line:3}"
+        for allowed in "${derived_paths[@]}"; do
+          if [ "$changed_path" = "$allowed" ] && [ ! -d "$ROOT/$changed_path" ]; then
+            to_stage+=("$changed_path")
+            break
+          fi
+        done
+      done <<< "$changes"
+    fi
+    if [ "${#to_stage[@]}" -gt 0 ]; then
+      if ! git -C "$ROOT" add -f -- "${to_stage[@]}"; then
+        echo "pre-commit: could not stage derived files; run ./ready.sh before committing" >&2
+        exit 1
+      fi
+      echo "pre-commit: rebuilt and staged derived files"
+    fi
   else
     status=$?
     if [ "$status" -eq 2 ]; then

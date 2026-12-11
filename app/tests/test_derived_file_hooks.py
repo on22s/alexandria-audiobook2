@@ -1132,5 +1132,523 @@ class ActualDerivedPathSafetyTests(unittest.TestCase):
                 self.assertEqual('untracked local',untracked.read_text())
 
 
+class HookExcludeAndLoudFailureTests(unittest.TestCase):
+    """Pin #2909 and derived-file staging under local .git/info/exclude rules."""
+
+    def _git(self, repo, *args, check=True):
+        result = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True, text=True,
+            env=get_isolated_git_environment(),
+        )
+        if check:
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        return result
+
+    def _init_repo(self, root, *, exclude_ab_test_runtime=True):
+        self._git(root, "init", "-q", "-b", "main")
+        self._git(root, "config", "user.name", "Hook Fixture")
+        self._git(root, "config", "user.email", "fixture@example.invalid")
+        self._git(root, "config", "core.hooksPath", "no-hooks")
+        if exclude_ab_test_runtime:
+            exclude = root / ".git" / "info" / "exclude"
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            exclude.write_text("/ab_test_runtime/\n", encoding="utf-8")
+
+    def _copy_hook_files(self, repo, *rel_paths):
+        import shutil
+        for rel in rel_paths:
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO / rel, target)
+            target.chmod(0o755)
+
+    def test_post_merge_hook_has_no_xtrace_and_no_redirect(self):
+        src = (REPO / ".githooks" / "post-merge").read_text(encoding="utf-8")
+        code = re.sub(r"#[^\n]*", "", src)
+        self.assertNotRegex(code, r"\bbash\s+-[^\s]*x\b",
+                            "post-merge must not run bash -x")
+        self.assertNotIn("set -x", code)
+        self.assertNotRegex(code, r"[0-9]*>>?",
+                            "post-merge must not redirect stdout or stderr")
+        self.assertNotIn("/tmp/trace", src)
+        self.assertIn("exec ", code)
+        self.assertIn("git rev-parse --show-toplevel", code)
+        self.assertIn("tools/regen_derived_commit.sh", code)
+        self.assertIn("post-merge", code)
+
+    def test_post_merge_commits_excluded_derived_path_after_real_merge(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._init_repo(repo, exclude_ab_test_runtime=True)
+            self._copy_hook_files(
+                repo,
+                ".githooks/post-merge",
+                "tools/regen_derived_commit.sh",
+            )
+            (repo / ".gitattributes").write_text(
+                "ab_test_runtime/audit/goal_evidence_audit.json merge=ours\n"
+                "app/tests/unit_test_inventory.json merge=ours\n",
+                encoding="utf-8",
+            )
+            regen = repo / "tools" / "regen_derived.sh"
+            regen.write_text(
+                '#!/bin/bash\n'
+                'if [ "${1:-}" = "--paths" ]; then\n'
+                '  printf "%s\\n" RESULTS_INDEX.md ab_test_runtime/audit/goal_evidence_audit.json app/tests/unit_test_inventory.json\n'
+                '  exit 0\n'
+                'fi\n'
+                'printf "rebuilt audit\\n" > ab_test_runtime/audit/goal_evidence_audit.json\n'
+                'printf "rebuilt inventory\\n" > app/tests/unit_test_inventory.json\n',
+                encoding="utf-8",
+            )
+            regen.chmod(0o755)
+            (repo / "ab_test_runtime" / "audit").mkdir(parents=True)
+            (repo / "app" / "tests").mkdir(parents=True)
+            (repo / "RESULTS_INDEX.md").write_text("unchanged index\n", encoding="utf-8")
+            (repo / "ab_test_runtime" / "audit" / "goal_evidence_audit.json").write_text("base audit\n", encoding="utf-8")
+            (repo / "app" / "tests" / "unit_test_inventory.json").write_text("base inventory\n", encoding="utf-8")
+            (repo / "note.txt").write_text("base\n", encoding="utf-8")
+            self._git(repo, "add", "-f", "--",
+                      ".gitattributes", ".githooks/post-merge",
+                      "tools/regen_derived_commit.sh", "tools/regen_derived.sh",
+                      "RESULTS_INDEX.md",
+                      "ab_test_runtime/audit/goal_evidence_audit.json",
+                      "app/tests/unit_test_inventory.json", "note.txt")
+            self._git(repo, "commit", "-qm", "base")
+
+            self._git(repo, "checkout", "-qb", "side")
+            (repo / "side.txt").write_text("side\n", encoding="utf-8")
+            (repo / "ab_test_runtime" / "audit" / "goal_evidence_audit.json").write_text("side audit\n", encoding="utf-8")
+            (repo / "app" / "tests" / "unit_test_inventory.json").write_text("side inventory\n", encoding="utf-8")
+            self._git(repo, "add", "-f", "--", "side.txt",
+                      "ab_test_runtime/audit/goal_evidence_audit.json",
+                      "app/tests/unit_test_inventory.json")
+            self._git(repo, "commit", "-qm", "side change")
+
+            self._git(repo, "checkout", "-q", "main")
+            (repo / "main.txt").write_text("main\n", encoding="utf-8")
+            (repo / "ab_test_runtime" / "audit" / "goal_evidence_audit.json").write_text("main audit\n", encoding="utf-8")
+            (repo / "app" / "tests" / "unit_test_inventory.json").write_text("main inventory\n", encoding="utf-8")
+            self._git(repo, "add", "-f", "--", "main.txt",
+                      "ab_test_runtime/audit/goal_evidence_audit.json",
+                      "app/tests/unit_test_inventory.json")
+            self._git(repo, "commit", "-qm", "main change")
+
+            # Unrelated ignored file must stay untracked even with git add -f on derived paths.
+            private = repo / "ab_test_runtime" / "audit" / "private_ignored.json"
+            private.write_text("private local\n", encoding="utf-8")
+
+            self._git(repo, "config", "core.hooksPath", ".githooks")
+            self._git(repo, "config", "merge.ours.driver", "true")
+            merge = self._git(repo, "merge", "--no-edit", "side")
+            self.assertIn("rebuilt derived files into a follow-up commit", merge.stdout + merge.stderr)
+            self.assertEqual("Rebuild derived files after post-merge",
+                             self._git(repo, "log", "-1", "--format=%s").stdout.strip())
+            self.assertEqual("rebuilt audit",
+                             self._git(repo, "show", "HEAD:ab_test_runtime/audit/goal_evidence_audit.json").stdout.strip())
+            self.assertEqual("rebuilt inventory",
+                             self._git(repo, "show", "HEAD:app/tests/unit_test_inventory.json").stdout.strip())
+            committed = set(self._git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").stdout.splitlines())
+            self.assertEqual(
+                {"ab_test_runtime/audit/goal_evidence_audit.json", "app/tests/unit_test_inventory.json"},
+                committed,
+            )
+            self.assertEqual("", self._git(repo, "status", "--porcelain").stdout.strip())
+            self.assertNotIn("ab_test_runtime/audit/private_ignored.json",
+                             self._git(repo, "ls-tree", "-r", "--name-only", "HEAD").stdout.splitlines())
+            self.assertEqual("private local\n", private.read_text(encoding="utf-8"))
+
+    def test_post_merge_commits_newly_created_excluded_derived_path(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._init_repo(repo, exclude_ab_test_runtime=True)
+            self._copy_hook_files(repo, "tools/regen_derived_commit.sh")
+            regen = repo / "tools" / "regen_derived.sh"
+            regen.write_text(
+                '#!/bin/bash\n'
+                'if [ "${1:-}" = "--paths" ]; then\n'
+                '  printf "%s\\n" RESULTS_INDEX.md ab_test_runtime/audit/goal_evidence_audit.json\n'
+                '  exit 0\n'
+                'fi\n'
+                'mkdir -p ab_test_runtime/audit\n'
+                'printf "brand new audit\\n" > ab_test_runtime/audit/goal_evidence_audit.json\n',
+                encoding="utf-8",
+            )
+            regen.chmod(0o755)
+            (repo / "RESULTS_INDEX.md").write_text("unchanged\n", encoding="utf-8")
+            self._git(repo, "add", "RESULTS_INDEX.md", "tools/regen_derived_commit.sh", "tools/regen_derived.sh")
+            self._git(repo, "commit", "-qm", "base")
+            before = self._git(repo, "rev-parse", "HEAD").stdout.strip()
+            private = repo / "ab_test_runtime" / "audit" / "private_ignored.json"
+            private.parent.mkdir(parents=True, exist_ok=True)
+            private.write_text("private\n", encoding="utf-8")
+
+            env = get_isolated_git_environment()
+            env.pop("ALEXANDRIA_REGEN_HOOK", None)
+            result = subprocess.run(
+                [get_bash_executable(), str(repo / "tools" / "regen_derived_commit.sh"), "post-merge"],
+                cwd=repo, env=env, capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertNotEqual(before, self._git(repo, "rev-parse", "HEAD").stdout.strip())
+            self.assertEqual("brand new audit",
+                             self._git(repo, "show", "HEAD:ab_test_runtime/audit/goal_evidence_audit.json").stdout.strip())
+            self.assertEqual(
+                ["ab_test_runtime/audit/goal_evidence_audit.json"],
+                self._git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").stdout.splitlines(),
+            )
+            self.assertNotIn("ab_test_runtime/audit/private_ignored.json",
+                             self._git(repo, "ls-tree", "-r", "--name-only", "HEAD").stdout.splitlines())
+
+    def test_unchanged_derived_paths_are_not_passed_to_git_add(self):
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            self._init_repo(repo, exclude_ab_test_runtime=True)
+            self._copy_hook_files(repo, "tools/regen_derived_commit.sh", ".githooks/pre-commit")
+            (repo / "ab_test_runtime" / "audit").mkdir(parents=True)
+            (repo / "app" / "tests").mkdir(parents=True)
+            (repo / "RESULTS_INDEX.md").write_text("base index\n", encoding="utf-8")
+            (repo / "ab_test_runtime" / "audit" / "goal_evidence_audit.json").write_text("base audit\n", encoding="utf-8")
+            (repo / "app" / "tests" / "unit_test_inventory.json").write_text("base inv\n", encoding="utf-8")
+            (repo / "app" / "tests" / "test_probe.py").write_text("import unittest\n", encoding="utf-8")
+            fake_py = root / "fake-python"
+            fake_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_py.chmod(0o755)
+            regen = repo / "tools" / "regen_derived.sh"
+            regen.write_text(
+                '#!/bin/bash\n'
+                'case "${1:-}" in\n'
+                '  --paths)\n'
+                '    printf "%s\\n" RESULTS_INDEX.md ab_test_runtime/audit/goal_evidence_audit.json app/tests/unit_test_inventory.json\n'
+                '    exit 0 ;;\n'
+                '  --python)\n'
+                '    printf "%s\\n" "$AA2_TEST_FAKE_PY"\n'
+                '    exit 0 ;;\n'
+                'esac\n'
+                'if [ -n "${AA2_TEST_CHANGE_PATH:-}" ]; then\n'
+                '  printf "changed\\n" > "$AA2_TEST_CHANGE_PATH"\n'
+                'fi\n',
+                encoding="utf-8",
+            )
+            regen.chmod(0o755)
+            self._git(repo, "add", "-f", "--",
+                      "RESULTS_INDEX.md", "ab_test_runtime/audit/goal_evidence_audit.json",
+                      "app/tests/unit_test_inventory.json", "app/tests/test_probe.py",
+                      "tools/regen_derived_commit.sh", "tools/regen_derived.sh", ".githooks/pre-commit")
+            self._git(repo, "commit", "-qm", "base")
+
+            fake_bin = root / "fake-bin"
+            fake_bin.mkdir()
+            wrapper = fake_bin / "git"
+            wrapper.write_text(
+                '#!/bin/bash\n'
+                'printf "%s\\n" "$*" >> "$HOOK_TEST_COMMANDS"\n'
+                'exec "$HOOK_TEST_GIT" "$@"\n',
+                encoding="utf-8",
+            )
+            wrapper.chmod(0o755)
+
+            # Case 1: post-merge helper changes only unit_test_inventory.json.
+            commands = root / "commands-merge.log"
+            env = get_isolated_git_environment({
+                "HOOK_TEST_GIT": shutil.which("git"),
+                "HOOK_TEST_COMMANDS": str(commands),
+                "AA2_TEST_FAKE_PY": posix_path(fake_py),
+                "AA2_TEST_CHANGE_PATH": "app/tests/unit_test_inventory.json",
+            })
+            env.pop("ALEXANDRIA_REGEN_HOOK", None)
+            result = run_with_fake_git(
+                fake_bin,
+                "bash %s post-merge" % bash_path(repo / "tools" / "regen_derived_commit.sh"),
+                repo, env,
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            add_calls = [line for line in commands.read_text(encoding="utf-8").splitlines() if " add " in line]
+            self.assertEqual(1, len(add_calls), add_calls)
+            self.assertIn("app/tests/unit_test_inventory.json", add_calls[0])
+            self.assertNotIn("RESULTS_INDEX.md", add_calls[0])
+            self.assertNotIn("ab_test_runtime/audit/goal_evidence_audit.json", add_calls[0])
+            self.assertEqual("changed", self._git(repo, "show", "HEAD:app/tests/unit_test_inventory.json").stdout.strip())
+
+            # Case 2: already-staged derived file with no working-tree edits does not invoke git add.
+            (repo / "RESULTS_INDEX.md").write_text("prestaged index\n", encoding="utf-8")
+            self._git(repo, "add", "RESULTS_INDEX.md")
+            commands_staged = root / "commands-prestaged.log"
+            env_staged = dict(env, HOOK_TEST_COMMANDS=str(commands_staged), AA2_TEST_CHANGE_PATH="")
+            result = run_with_fake_git(
+                fake_bin,
+                "bash %s post-merge" % bash_path(repo / "tools" / "regen_derived_commit.sh"),
+                repo, env_staged,
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            add_calls_staged = [line for line in commands_staged.read_text(encoding="utf-8").splitlines() if " add " in line]
+            self.assertEqual([], add_calls_staged, add_calls_staged)
+            self.assertEqual("prestaged index", self._git(repo, "show", "HEAD:RESULTS_INDEX.md").stdout.strip())
+
+            # Case 3: pre-commit changes only the excluded audit file; unchanged paths are not staged.
+            (repo / "app" / "tests" / "test_probe.py").write_text("import unittest\n# edit\n", encoding="utf-8")
+            self._git(repo, "add", "app/tests/test_probe.py")
+            commands_pre = root / "commands-precommit.log"
+            env_pre = dict(env, HOOK_TEST_COMMANDS=str(commands_pre),
+                           AA2_TEST_CHANGE_PATH="ab_test_runtime/audit/goal_evidence_audit.json")
+            result = run_with_fake_git(
+                fake_bin,
+                "bash %s" % bash_path(repo / ".githooks" / "pre-commit"),
+                repo, env_pre,
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            add_calls_pre = [line for line in commands_pre.read_text(encoding="utf-8").splitlines() if " add " in line]
+            self.assertEqual(1, len(add_calls_pre), add_calls_pre)
+            self.assertIn("ab_test_runtime/audit/goal_evidence_audit.json", add_calls_pre[0])
+            self.assertNotIn("RESULTS_INDEX.md", add_calls_pre[0])
+            self.assertNotIn("app/tests/unit_test_inventory.json", add_calls_pre[0])
+            self.assertEqual("changed", self._git(repo, "show", ":ab_test_runtime/audit/goal_evidence_audit.json").stdout.strip())
+
+    def test_post_merge_staging_failure_prints_to_stderr_not_trace_file(self):
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            self._init_repo(repo, exclude_ab_test_runtime=False)
+            self._copy_hook_files(repo, ".githooks/post-merge", "tools/regen_derived_commit.sh")
+            regen = repo / "tools" / "regen_derived.sh"
+            regen.write_text(
+                '#!/bin/bash\n'
+                'if [ "${1:-}" = "--paths" ]; then echo RESULTS_INDEX.md; exit 0; fi\n'
+                'printf "updated\\n" > RESULTS_INDEX.md\n',
+                encoding="utf-8",
+            )
+            regen.chmod(0o755)
+            (repo / "RESULTS_INDEX.md").write_text("old\n", encoding="utf-8")
+            self._git(repo, "add", ".")
+            self._git(repo, "commit", "-qm", "base")
+
+            fake_bin = root / "fake-bin"
+            fake_bin.mkdir()
+            wrapper = fake_bin / "git"
+            wrapper.write_text(
+                '#!/bin/bash\n'
+                'if [ "${3:-}" = "$HOOK_TEST_FAIL_CMD" ]; then\n'
+                '  echo "fixture $HOOK_TEST_FAIL_CMD failure" >&2\n'
+                '  exit 57\n'
+                'fi\n'
+                'exec "$HOOK_TEST_GIT" "$@"\n',
+                encoding="utf-8",
+            )
+            wrapper.chmod(0o755)
+
+            trace_file = Path("/tmp/trace2")
+            before_trace_size = trace_file.stat().st_size if trace_file.exists() else None
+
+            for fail_cmd, expected_msg in (
+                ("add", "could not stage derived files"),
+                ("write-tree", "could not write derived tree"),
+                ("commit-tree", "could not commit derived files"),
+                ("update-ref", "could not update HEAD"),
+            ):
+                with self.subTest(fail_cmd=fail_cmd):
+                    self._git(repo, "reset", "-q", "--hard", "HEAD")
+                    env = get_isolated_git_environment({
+                        "HOOK_TEST_GIT": shutil.which("git"),
+                        "HOOK_TEST_FAIL_CMD": fail_cmd,
+                    })
+                    env.pop("ALEXANDRIA_REGEN_HOOK", None)
+                    result = run_with_fake_git(
+                        fake_bin,
+                        "bash %s" % bash_path(repo / ".githooks" / "post-merge"),
+                        repo, env,
+                    )
+                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                    self.assertIn(expected_msg, result.stderr)
+                    self.assertIn(f"fixture {fail_cmd} failure", result.stderr)
+                    self.assertFalse(
+                        any(line.startswith("+ ") for line in result.stderr.splitlines()),
+                        f"unexpected bash -x trace in stderr: {result.stderr!r}",
+                    )
+                    after_trace_size = trace_file.stat().st_size if trace_file.exists() else None
+                    self.assertEqual(before_trace_size, after_trace_size,
+                                     "/tmp/trace2 was written by post-merge")
+
+    def test_pre_commit_staging_failure_fails_loudly_to_stderr(self):
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            self._init_repo(repo, exclude_ab_test_runtime=False)
+            self._copy_hook_files(repo, ".githooks/pre-commit")
+            (repo / "app" / "tests").mkdir(parents=True)
+            (repo / "app" / "tests" / "unit_test_inventory.json").write_text("old\n", encoding="utf-8")
+            (repo / "app" / "tests" / "test_probe.py").write_text("import unittest\n", encoding="utf-8")
+            fake_py = root / "fake-python"
+            fake_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_py.chmod(0o755)
+            (repo / "tools").mkdir()
+            regen = repo / "tools" / "regen_derived.sh"
+            regen.write_text(
+                '#!/bin/bash\n'
+                'case "${1:-}" in\n'
+                '  --paths) echo app/tests/unit_test_inventory.json; exit 0 ;;\n'
+                '  --python) printf "%s\\n" "$AA2_TEST_FAKE_PY"; exit 0 ;;\n'
+                'esac\n'
+                'printf "rebuilt\\n" > app/tests/unit_test_inventory.json\n',
+                encoding="utf-8",
+            )
+            regen.chmod(0o755)
+            self._git(repo, "add", ".")
+            self._git(repo, "commit", "-qm", "base")
+            (repo / "app" / "tests" / "test_probe.py").write_text("import unittest\n# change\n", encoding="utf-8")
+            self._git(repo, "add", "app/tests/test_probe.py")
+
+            fake_bin = root / "fake-bin"
+            fake_bin.mkdir()
+            wrapper = fake_bin / "git"
+            wrapper.write_text(
+                '#!/bin/bash\n'
+                'if [ "${3:-}" = "add" ] || [ "${1:-}" = "add" ]; then\n'
+                '  echo "fixture pre-commit add failure" >&2\n'
+                '  exit 57\n'
+                'fi\n'
+                'exec "$HOOK_TEST_GIT" "$@"\n',
+                encoding="utf-8",
+            )
+            wrapper.chmod(0o755)
+            env = get_isolated_git_environment({
+                "HOOK_TEST_GIT": shutil.which("git"),
+                "AA2_TEST_FAKE_PY": posix_path(fake_py),
+            })
+            result = run_with_fake_git(
+                fake_bin,
+                "bash %s" % bash_path(repo / ".githooks" / "pre-commit"),
+                repo, env,
+            )
+            self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertIn("could not stage derived files", result.stderr)
+            self.assertIn("fixture pre-commit add failure", result.stderr)
+            self.assertNotIn("rebuilt and staged derived files", result.stdout)
+
+    def test_resolve_generated_stages_excluded_derived_paths_and_fails_loudly(self):
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            self._init_repo(repo, exclude_ab_test_runtime=True)
+            self._copy_hook_files(repo, "resolve_generated.sh")
+            (repo / "tools").mkdir()
+            fake_py = root / "fake-python"
+            fake_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_py.chmod(0o755)
+            regen = repo / "tools" / "regen_derived.sh"
+            regen.write_text(
+                '#!/bin/bash\n'
+                'if [ "${1:-}" = "--metadata" ]; then\n'
+                '  printf "%s\\n" "$AA2_TEST_FAKE_PY" RESULTS_INDEX.md ab_test_runtime/audit/goal_evidence_audit.json\n'
+                '  exit 0\n'
+                'fi\n'
+                'printf "resolved audit\\n" > ab_test_runtime/audit/goal_evidence_audit.json\n',
+                encoding="utf-8",
+            )
+            regen.chmod(0o755)
+            (repo / "ab_test_runtime" / "audit").mkdir(parents=True)
+            (repo / "RESULTS_INDEX.md").write_text("base index\n", encoding="utf-8")
+            (repo / "ab_test_runtime" / "audit" / "goal_evidence_audit.json").write_text("base audit\n", encoding="utf-8")
+            self._git(repo, "add", "-f", "--", "resolve_generated.sh", "tools/regen_derived.sh",
+                      "RESULTS_INDEX.md", "ab_test_runtime/audit/goal_evidence_audit.json")
+            self._git(repo, "commit", "-qm", "base")
+
+            self._git(repo, "checkout", "-qb", "side")
+            (repo / "ab_test_runtime" / "audit" / "goal_evidence_audit.json").write_text("side audit\n", encoding="utf-8")
+            self._git(repo, "add", "-f", "--", "ab_test_runtime/audit/goal_evidence_audit.json")
+            self._git(repo, "commit", "-qm", "side")
+
+            self._git(repo, "checkout", "-q", "main")
+            (repo / "ab_test_runtime" / "audit" / "goal_evidence_audit.json").write_text("main audit\n", encoding="utf-8")
+            self._git(repo, "add", "-f", "--", "ab_test_runtime/audit/goal_evidence_audit.json")
+            self._git(repo, "commit", "-qm", "main")
+
+            merge = self._git(repo, "merge", "side", check=False)
+            self.assertNotEqual(0, merge.returncode)
+
+            # First verify loud failure when git add fails.
+            fake_bin = root / "fake-bin"
+            fake_bin.mkdir()
+            wrapper = fake_bin / "git"
+            wrapper.write_text(
+                '#!/bin/bash\n'
+                'if [ "${3:-}" = "add" ]; then\n'
+                '  echo "fixture resolve add failure" >&2\n'
+                '  exit 57\n'
+                'fi\n'
+                'exec "$HOOK_TEST_GIT" "$@"\n',
+                encoding="utf-8",
+            )
+            wrapper.chmod(0o755)
+            env = get_isolated_git_environment({
+                "HOOK_TEST_GIT": shutil.which("git"),
+                "AA2_TEST_FAKE_PY": posix_path(fake_py),
+            })
+            failed = run_with_fake_git(
+                fake_bin,
+                "bash %s" % bash_path(repo / "resolve_generated.sh"),
+                repo, env,
+            )
+            self.assertNotEqual(0, failed.returncode)
+            self.assertIn("could not stage", failed.stderr)
+            self.assertIn("fixture resolve add failure", failed.stderr)
+
+            # Now run with real git: excluded conflicted derived file is staged cleanly.
+            result = subprocess.run(
+                [get_bash_executable(), str(repo / "resolve_generated.sh")],
+                cwd=repo, env=env, capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertEqual("", self._git(repo, "diff", "--name-only", "--diff-filter=U").stdout.strip())
+            self.assertEqual("resolved audit",
+                             self._git(repo, "show", ":ab_test_runtime/audit/goal_evidence_audit.json").stdout.strip())
+
+    def test_ready_suggests_force_add_for_excluded_unstaged_derived_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            ReadyStagingGateTests()._fixture(repo)
+            audit = repo / "ab_test_runtime" / "audit" / "goal_evidence_audit.json"
+            audit.write_text('{"old": true}\n', encoding="utf-8")
+            self._git(repo, "add", "ab_test_runtime/audit/goal_evidence_audit.json")
+            self._git(repo, "commit", "-qm", "track audit")
+            (repo / ".git" / "info" / "exclude").write_text("/ab_test_runtime/\n", encoding="utf-8")
+
+            audit.write_text('{"new": true}\n', encoding="utf-8")
+            excluded = subprocess.run(
+                [get_bash_executable(), str(repo / "ready.sh")],
+                cwd=repo, capture_output=True, text=True,
+                env=get_isolated_git_environment(), timeout=20,
+            )
+            self.assertEqual(2, excluded.returncode, excluded.stdout + excluded.stderr)
+            self.assertIn("git add -f -- ab_test_runtime/audit/goal_evidence_audit.json", excluded.stdout)
+
+            self._git(repo, "checkout", "--", "ab_test_runtime/audit/goal_evidence_audit.json")
+            (repo / "app" / "tests" / "unit_test_inventory.json").write_text('{"changed": []}\n', encoding="utf-8")
+            plain = subprocess.run(
+                [get_bash_executable(), str(repo / "ready.sh")],
+                cwd=repo, capture_output=True, text=True,
+                env=get_isolated_git_environment(), timeout=20,
+            )
+            self.assertEqual(2, plain.returncode, plain.stdout + plain.stderr)
+            self.assertIn("git add -- app/tests/unit_test_inventory.json", plain.stdout)
+            self.assertNotIn("git add -f", plain.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
