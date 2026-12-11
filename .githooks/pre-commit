@@ -23,11 +23,6 @@ hook_index="${GIT_INDEX_FILE:-}"
 # a file it should have rejected.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
 ROOT="$(git rev-parse --show-toplevel)"
-# git gives the plain-commit index relative to the directory it runs hooks in.
-case "$hook_index" in
-  ""|/*|[A-Za-z]:[\\/]*) ;;
-  *) hook_index="$PWD/$hook_index" ;;
-esac
 with_commit_index() {
   if [ -n "$hook_index" ]; then
     GIT_INDEX_FILE="$hook_index" "$@"

@@ -5251,6 +5251,7 @@
     , "tests.test_derived_file_hooks.LiveCheckoutTest.test_it_stops_when_head_is_exactly_at_upstream"
     , "tests.test_derived_file_hooks.LiveCheckoutTest.test_the_upstream_check_comes_before_the_regeneration"
     , "tests.test_derived_file_hooks.PreCommitCommitFormTests.test_commit_all_carries_rebuilt_files_while_git_holds_the_index_lock"
+    , "tests.test_derived_file_hooks.PreCommitCommitFormTests.test_commit_all_sees_a_test_edit_that_was_never_staged"
     , "tests.test_derived_file_hooks.PreCommitCommitFormTests.test_commit_all_with_files_already_rebuilt_is_not_refused"
     , "tests.test_derived_file_hooks.PreCommitCommitFormTests.test_commit_include_carries_rebuilt_files"
     , "tests.test_derived_file_hooks.PreCommitCommitFormTests.test_commit_paths_leaving_out_rebuilt_files_refuses_with_the_exact_command"

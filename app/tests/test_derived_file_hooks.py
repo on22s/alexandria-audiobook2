@@ -1557,6 +1557,7 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
                     self.assertEqual(0, result.returncode, result.stdout + result.stderr)
                     self.assertIn(expected_msg, result.stderr)
                     self.assertIn(f"fixture {fail_cmd} failure", result.stderr)
+                    self.assertNotIn("ready.sh", result.stderr, "the cause is git, not a stale tree")
                     self.assertFalse(
                         any(line.startswith("+ ") for line in result.stderr.splitlines()),
                         f"unexpected bash -x trace in stderr: {result.stderr!r}",
@@ -1622,6 +1623,7 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             self.assertIn("could not stage derived files", result.stderr)
             self.assertIn("fixture pre-commit add failure", result.stderr)
             self.assertNotIn("rebuilt and staged derived files", result.stdout)
+            self.assertNotIn("ready.sh", result.stderr, "the cause is git add, not a stale tree")
 
     def test_resolve_generated_stages_excluded_derived_paths_and_fails_loudly(self):
         import shutil
@@ -1870,8 +1872,9 @@ class PreCommitCommitFormTests(unittest.TestCase):
             '  --python) printf "%s\\n" "$AA2_TEST_FAKE_PY"; exit 0 ;;\n'
             'esac\n'
             'mkdir -p ab_test_runtime/audit\n'
-            'printf "%s\\n" app/tests/test_*.py > app/tests/unit_test_inventory.json\n'
-            '{ echo audit; printf "%s\\n" app/tests/test_*.py; } > ab_test_runtime/audit/goal_evidence_audit.json\n',
+            'for f in app/tests/test_*.py; do printf "%s %s\\n" "$f" "$(grep -c test_ "$f")"; done'
+            ' > app/tests/unit_test_inventory.json\n'
+            '{ echo audit; cat app/tests/unit_test_inventory.json; } > ab_test_runtime/audit/goal_evidence_audit.json\n',
             encoding="utf-8")
         regen.chmod(0o755)
         (repo / "app" / "tests").mkdir(parents=True)
@@ -1893,14 +1896,14 @@ class PreCommitCommitFormTests(unittest.TestCase):
         (self.repo / self.NEW_TEST).write_text("# new\n", encoding="utf-8")
         self.git("add", self.NEW_TEST)
 
-    def assert_commit_carries_rebuilt_files(self, result):
+    def assert_commit_carries_rebuilt_files(self, result, expected="app/tests/test_new.py"):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(self.base, self.git("rev-parse", "HEAD^").stdout.strip())
-        self.assertEqual("app/tests/test_a.py\napp/tests/test_new.py",
-                         self.git("show", "HEAD:" + self.INVENTORY).stdout.strip())
-        self.assertIn("app/tests/test_new.py", self.git("show", "HEAD:" + self.AUDIT).stdout)
+        self.assertIn(expected, self.git("show", "HEAD:" + self.INVENTORY).stdout)
+        # Rebuilding again must change nothing: HEAD, index and tree all agree.
+        self.regenerate()
         self.assertEqual("", self.git("status", "--porcelain").stdout.strip(),
-                         "the real index or the tree was left behind the commit")
+                         "the commit, the real index or the tree holds a stale derived file")
 
     def test_plain_commit_carries_rebuilt_files(self):
         self.add_new_test()
@@ -1915,6 +1918,13 @@ class PreCommitCommitFormTests(unittest.TestCase):
         self.add_new_test()
         self.regenerate()
         self.assert_commit_carries_rebuilt_files(self.git("commit", "-a", "-m", "all", check=False))
+
+    def test_commit_all_sees_a_test_edit_that_was_never_staged(self):
+        """The gate reads the commit's index, which `-a` filled from the tree."""
+        (self.repo / "app" / "tests" / "test_a.py").write_text("# a\ndef test_two(): pass\n",
+                                                               encoding="utf-8")
+        result = self.git("commit", "-a", "-m", "all", check=False)
+        self.assert_commit_carries_rebuilt_files(result, expected="app/tests/test_a.py 1")
 
     def test_commit_include_carries_rebuilt_files(self):
         self.add_new_test()
