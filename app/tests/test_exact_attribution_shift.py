@@ -234,6 +234,39 @@ class ExactShiftTests(unittest.TestCase):
                 self.assertEqual({}, pq.get_attribution_tag_evidence(
                     frozen, '“Yes,” said Jose.', cast['known_names'], cast['alias_to_name']))
 
+    def test_a_tag_name_is_scanned_once_per_source(self):
+        """Batches that pass one source reuse a tag name's attestation (#2511).
+
+        The attribution pass sends the whole book with every batch, so a tag
+        name with no established identity rescanned the book once per tag. The
+        verdict is kept per source digest: another source gets its own
+        verdict, and a source with no digest keeps it for one call only.
+        """
+        def batch(*quotes):
+            rows = []
+            for quote in quotes:
+                rows += [{'type': 'SPOKEN', 'text': quote},
+                         {'type': 'NARRATOR', 'text': 'said Nina.'}]
+            return rows
+
+        def speakers(rows, source):
+            proofs = pq.get_attribution_tag_proofs(rows, source)[0]
+            return {index: proof['speaker'] for index, proof in proofs.items()}
+
+        attested = '“Yes,” said Nina. “No,” said Nina. “Go,” said Nina.'
+        unattested = '“Yes,” said Nina. nina nina nina nina.'
+        for suffix in ('', '\ud800'):
+            with self.subTest(unencodable=bool(suffix)), patch.object(
+                    pq, 'is_attested_name', wraps=pq.is_attested_name) as scan:
+                # The other source first, so no earlier call left a verdict.
+                self.assertEqual({}, speakers(batch('Yes,'), unattested + suffix))
+                self.assertEqual({0: 'NINA', 2: 'NINA'},
+                                 speakers(batch('Yes,', 'No,'), attested + suffix))
+                self.assertEqual({0: 'NINA'}, speakers(batch('Go,'), attested + suffix))
+                # Only the latest source is kept, so the return scans again.
+                self.assertEqual({}, speakers(batch('Yes,'), unattested + suffix))
+                self.assertEqual(4 if suffix else 3, scan.call_count)
+
     def test_folded_dotted_alias_checks_canonical_title_before_shift(self):
         cases = (
             ('Mr. Jose', 'MRS. ANNA', False),
