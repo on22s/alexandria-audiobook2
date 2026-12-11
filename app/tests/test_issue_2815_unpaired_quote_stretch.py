@@ -187,6 +187,21 @@ class UnpairedStretchTests(unittest.TestCase):
                 self.assertEqual(pairs, pq._paired_quote_intervals(text, 0, len(text), unpaired=sink))
                 self.assertEqual(stretches, [text[begin:end] for begin, end in sink])
 
+    def test_a_closer_after_a_number_cannot_exempt_the_speech_or_its_tag(self):
+        for source in ('"I am 12" he said.', '„Ich bin 12" sagte er.',
+                       '"We leave at 5" she said. The shelf was 15" deep.'):
+            with self.subTest(source=source):
+                analysis = analyze(source)
+                self.assertNotIn("auto_quote_unpaired_ranges", analysis)
+                rows = analysis["regions"]
+                self.assertEqual(["SPOKEN", "NARRATOR"], [row["type"] for row in rows])
+                inverted = [dict(rows[0], type="NARRATOR"), dict(rows[1], type="SPOKEN")]
+                for supplied in (analysis, None):
+                    self.assertTrue(pq.validate_segment_quality(source, rows, quote_analysis=supplied)["passed"])
+                    report = pq.validate_segment_quality(source, inverted, quote_analysis=supplied)
+                    self.assertEqual([("quote_region_misclassified", 1), ("quote_region_misclassified", 2)],
+                                     codes(report))
+
     def test_the_stretch_needs_the_whole_chunk(self):
         # A chunk that starts or ends inside a speech is not paired here.
         source = _stretch_source("2817 dash")

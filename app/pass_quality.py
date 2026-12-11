@@ -1492,8 +1492,16 @@ def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None)
                 was_empty = True
             if char in _SELF_PAIRED:
                 if _is_inch_mark(text, pos, char):
-                    continue
-                if stack and stack[-1] == char:
+                    # When locating unpaired stretches, let the continuation
+                    # reading check a possible closer in its speech (#2314).
+                    # Otherwise a real closer after a number exempts the
+                    # speech and its tag from validation (#2815).
+                    if (reading and unpaired is not None and len(stack) == 1
+                            and not _is_inch_mark(text, pos, char, True, opener=text[outer_open])):
+                        stack.pop()
+                    else:
+                        continue
+                elif stack and stack[-1] == char:
                     if reading and stack == [char] and _is_paragraph_continuation_opener(text, pos):
                         reopened.add(pos)
                         continue

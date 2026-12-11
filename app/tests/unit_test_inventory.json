@@ -9544,6 +9544,7 @@
     , "tests.test_issue_2815_unpaired_quote_stretch.MirrorOpenerTests.test_the_issue_repro_pairs_and_certifies_the_truthful_reading"
     , "tests.test_issue_2815_unpaired_quote_stretch.MirrorOpenerTests.test_the_repair_helper_takes_the_mirror_predicate"
     , "tests.test_issue_2815_unpaired_quote_stretch.MirrorOpenerTests.test_the_repair_splits_a_narrator_row_at_the_mark"
+    , "tests.test_issue_2815_unpaired_quote_stretch.UnpairedStretchTests.test_a_closer_after_a_number_cannot_exempt_the_speech_or_its_tag"
     , "tests.test_issue_2815_unpaired_quote_stretch.UnpairedStretchTests.test_no_stretch_when_a_pairing_balances"
     , "tests.test_issue_2815_unpaired_quote_stretch.UnpairedStretchTests.test_rows_outside_the_stretch_keep_full_validation"
     , "tests.test_issue_2815_unpaired_quote_stretch.UnpairedStretchTests.test_the_stretch_is_left_to_the_model"
