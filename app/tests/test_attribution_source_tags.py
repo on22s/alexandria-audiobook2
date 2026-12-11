@@ -610,6 +610,7 @@ class SourceTagTests(unittest.TestCase):
                 ('No', '“Go,” Nita said. “No” (addressing Kit).'),
                 ('No', '“Go,” Nita said. “No” (with a faltering voice).'),
                 ('No,', '“Go,” Nita said. “No,” she said it flatly.'),
+                ('No.', '“Go,” Nita said. “No.” And she said it flatly.'),
                 ('No,', '“Go,” Nita said. “No,” The man said it flatly.'),
                 ('No', '“Go,” Nita said. “No” (she smiled).'),
                 ('No.', '“Go,” Nita said. “No.” Slowly and somewhat '
