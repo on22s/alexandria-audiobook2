@@ -97,32 +97,7 @@ fi
 echo "regenerating"
 "$REPO/tools/regen_derived.sh" || exit 1
 
-changes=$(git -C "$REPO" status --porcelain=v1 --no-renames --ignored=traditional --untracked-files=all -- "${generated_paths[@]}") || {
-    echo "resolve_generated: could not inspect derived changes" >&2
-    exit 1
-}
-to_stage=()
-if [ -n "$changes" ]; then
-    while IFS= read -r line; do
-        line="${line%$'\r'}"
-        [ -n "$line" ] || continue
-        wt_status="${line:1:1}"
-        [ "$wt_status" != " " ] || continue
-        changed_path="${line:3}"
-        for allowed in "${generated_paths[@]}"; do
-            if [ "$changed_path" = "$allowed" ] && [ ! -d "$REPO/$changed_path" ]; then
-                to_stage+=("$changed_path")
-                break
-            fi
-        done
-    done <<< "$changes"
-fi
-if [ "${#to_stage[@]}" -gt 0 ]; then
-    git -C "$REPO" add -f -- "${to_stage[@]}" || {
-        echo "resolve_generated: could not stage derived files" >&2
-        exit 1
-    }
-fi
+"$REPO/tools/stage_derived.sh" resolve_generated "${generated_paths[@]}" >/dev/null || exit 1
 
 still=$(git -C "$REPO" diff --name-only --diff-filter=U)
 if [ -n "$still" ]; then

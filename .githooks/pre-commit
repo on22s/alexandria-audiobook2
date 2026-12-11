@@ -10,17 +10,37 @@
 # Best-effort by design: if the app venv is not reachable the hook skips rather
 # than blocking a commit. CI still checks all of it.
 set -e
+# THE COMMIT'S OWN INDEX. git hands the hook the index it is about to commit:
+# .git/index for a plain `git commit`, .git/index.lock for `-a` and `-i`, and a
+# temporary .git/next-index-<pid>.lock for `git commit <paths>`. While `-a`,
+# `-i` or `<paths>` runs, git holds .git/index.lock, so a `git add` into the
+# default index fails with "index.lock: File exists" (score-1 review, H1). Keep
+# the value for the gate and the staging below; the regeneration and the
+# Python checks still run without it.
+hook_index="${GIT_INDEX_FILE:-}"
 # See tools/regen_derived.sh for why: the git environment a hook inherits makes
 # `git ls-files` return nothing, and the inventory check below then passes over
 # a file it should have rejected.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
 ROOT="$(git rev-parse --show-toplevel)"
+# git gives the plain-commit index relative to the directory it runs hooks in.
+case "$hook_index" in
+  ""|/*|[A-Za-z]:[\\/]*) ;;
+  *) hook_index="$PWD/$hook_index" ;;
+esac
+with_commit_index() {
+  if [ -n "$hook_index" ]; then
+    GIT_INDEX_FILE="$hook_index" "$@"
+  else
+    "$@"
+  fi
+}
 
 # The regeneration takes ~9s, which is too much to spend on every commit. Only
 # these inputs can move a derived file, so only they trigger it. The gate is
 # deliberately generous - ready.sh and CI both still check, so a miss here
 # costs a moment, while regenerating on every one-line fix costs it always.
-staged=$(git diff --cached --name-only)
+staged=$(with_commit_index git diff --cached --name-only)
 if printf '%s\n' "$staged" | grep -qE '^(ab_test_runtime/(experiments|audit)/|app/tests/test.*\.py$|GOALS\.md$|tools/audit/(audit_experiment_artifacts|audit_legacy_attribution|collect_results)\.py$|tools/i18n/extract_ui_catalog\.py$|app/update_test_inventory\.py$|app/tests/test_inventory\.py$)'; then
   if "$ROOT/tools/regen_derived.sh" --quiet; then
     if ! paths=$("$ROOT/tools/regen_derived.sh" --paths); then
@@ -38,33 +58,38 @@ if printf '%s\n' "$staged" | grep -qE '^(ab_test_runtime/(experiments|audit)/|ap
       echo "pre-commit: derived file paths were empty; run ./ready.sh before committing" >&2
       exit 1
     fi
-    if ! changes=$(git -C "$ROOT" status --porcelain=v1 --no-renames --ignored=traditional --untracked-files=all -- "${derived_paths[@]}"); then
-      echo "pre-commit: could not inspect derived changes; run ./ready.sh before committing" >&2
-      exit 1
-    fi
-    to_stage=()
-    if [ -n "$changes" ]; then
-      while IFS= read -r line; do
-        line="${line%$'\r'}"
-        if [ -z "$line" ]; then continue; fi
-        wt_status="${line:1:1}"
-        if [ "$wt_status" = " " ]; then continue; fi
-        changed_path="${line:3}"
-        for allowed in "${derived_paths[@]}"; do
-          if [ "$changed_path" = "$allowed" ] && [ ! -d "$ROOT/$changed_path" ]; then
-            to_stage+=("$changed_path")
-            break
-          fi
-        done
-      done <<< "$changes"
-    fi
-    if [ "${#to_stage[@]}" -gt 0 ]; then
-      if ! git -C "$ROOT" add -f -- "${to_stage[@]}"; then
-        echo "pre-commit: could not stage derived files; run ./ready.sh before committing" >&2
-        exit 1
-      fi
-      echo "pre-commit: rebuilt and staged derived files"
-    fi
+    case "${hook_index##*/}" in
+      next-index-*.lock)
+        # `git commit <paths>` commits a temporary index: HEAD plus the named
+        # paths. Staging into it makes this commit right but leaves the stale
+        # derived file staged in the real index, so the next commit reverts it
+        # (score-1 review, H1). Refuse, and name the exact fix.
+        if ! stale=$(with_commit_index "$ROOT/tools/stage_derived.sh" --list pre-commit "${derived_paths[@]}"); then
+          echo "pre-commit: could not compare derived files with the commit's index" >&2
+          exit 1
+        fi
+        if [ -n "$stale" ]; then
+          add_command="git add -f --"
+          echo "pre-commit: this commit leaves out rebuilt derived files:" >&2
+          while IFS= read -r path; do
+            echo "   $path" >&2
+            add_command="$add_command $path"
+          done <<< "$stale"
+          echo "pre-commit: stage them, then commit again with them in the path list (or with no path list):" >&2
+          echo "   $add_command" >&2
+          exit 1
+        fi
+        ;;
+      *)
+        if ! staged_now=$(with_commit_index "$ROOT/tools/stage_derived.sh" pre-commit "${derived_paths[@]}"); then
+          echo "pre-commit: the rebuilt derived files are not in this commit" >&2
+          exit 1
+        fi
+        if [ -n "$staged_now" ]; then
+          echo "pre-commit: rebuilt and staged derived files"
+        fi
+        ;;
+    esac
   else
     status=$?
     if [ "$status" -eq 2 ]; then

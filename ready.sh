@@ -79,11 +79,27 @@ echo "== anything regenerated must be staged =="
 # minute-resolution timestamp and therefore always differed. #349 made it
 # record the date, so regenerating twice in one day produces no diff and this
 # can refuse again.
-unstaged=$(git -C "$REPO" status --porcelain=v1 --untracked-files=all -- \
-    app/tests/unit_test_inventory.json app/static/i18n/ui.en.json \
-    RESULTS_INDEX.md results_index.csv \
-    ab_test_runtime/audit LEGACY_ATTRIBUTION_AUDIT_2026-08-05.md | \
-    awk 'substr($0, 2, 1) != " " {print substr($0, 4)}') || {
+#
+# The list comes from tools/regen_derived.sh and the check from
+# tools/stage_derived.sh, the same pair the hooks use. A hand-kept list here
+# once covered all of ab_test_runtime/audit and, without --ignored, missed a
+# new derived file there when a local exclude hid the directory.
+derived=$("$REPO/tools/regen_derived.sh" --paths) || {
+    echo "NOT READY: cannot read the derived file list." >&2
+    exit 2
+}
+derived_paths=()
+while IFS= read -r path; do
+    path="${path%$'\r'}"
+    if [ -n "${path//[[:space:]]/}" ]; then
+        derived_paths+=("$path")
+    fi
+done <<< "$derived"
+if [ "${#derived_paths[@]}" -eq 0 ]; then
+    echo "NOT READY: the derived file list is empty." >&2
+    exit 2
+fi
+unstaged=$("$REPO/tools/stage_derived.sh" --list ready "${derived_paths[@]}") || {
     echo "NOT READY: cannot inspect derived-file staging state." >&2
     exit 2
 }

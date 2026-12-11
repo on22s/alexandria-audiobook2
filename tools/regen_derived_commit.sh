@@ -76,17 +76,24 @@ if [ "${#derived_paths[@]}" -eq 0 ]; then
     echo "$caller: derived file paths were empty; run ./ready.sh before pushing" >&2
     exit 0
 fi
-changes=$(git -C "$REPO" status --porcelain=v1 --no-renames --ignored=traditional --untracked-files=all -- "${derived_paths[@]}") || {
-    echo "$caller: could not inspect derived changes; run ./ready.sh before pushing" >&2
+# WHAT MOVED. tools/stage_derived.sh owns the status call and its flags, so
+# a new derived file under a locally excluded directory counts here too. A
+# derived file that is already staged, with no further working-tree change,
+# needs the same follow-up commit.
+pending=$("$REPO/tools/stage_derived.sh" --list "$caller" "${derived_paths[@]}") || {
+    echo "$caller: the rebuilt derived files were not committed" >&2
     exit 0; }
-if [ -z "$changes" ]; then exit 0; fi
+staged_derived=$(git -C "$REPO" diff --cached --name-only -- "${derived_paths[@]}") || {
+    echo "$caller: could not inspect staged files; git diff failed (its error is above)" >&2
+    exit 0; }
+if [ -z "$pending" ] && [ -z "$staged_derived" ]; then exit 0; fi
 
 # REFUSE TO SWEEP UP ANYTHING ELSE. This commits the index, so anything else
 # already staged would ride along. After a clean auto-merge the index matches
 # the merge commit, so this is normally empty; if it is not, something else is
 # going on and a hook is the wrong place to guess.
 staged=$(git -C "$REPO" diff --cached --name-only) || {
-    echo "$caller: could not inspect staged files; run ./ready.sh before pushing" >&2
+    echo "$caller: could not inspect staged files; git diff failed (its error is above)" >&2
     exit 0; }
 other=$(printf '%s\n' "$staged" | awk '
     NR == FNR { allowed[$0] = 1; next }
@@ -101,30 +108,9 @@ if [ -n "${other:-}" ]; then
     exit 0
 fi
 
-# STAGE ONLY DERIVED FILES THAT ACTUALLY CHANGED. A local .git/info/exclude
-# rule (such as /ab_test_runtime/) makes `git add -- <paths>` refuse the whole
-# call when any listed path sits under the excluded directory. Force-add only
-# exact non-directory paths from the registered derived list that have
-# working-tree changes.
-to_stage=()
-while IFS= read -r line; do
-    line="${line%$'\r'}"
-    [ -n "$line" ] || continue
-    wt_status="${line:1:1}"
-    [ "$wt_status" != " " ] || continue
-    changed_path="${line:3}"
-    for allowed in "${derived_paths[@]}"; do
-        if [ "$changed_path" = "$allowed" ] && [ ! -d "$REPO/$changed_path" ]; then
-            to_stage+=("$changed_path")
-            break
-        fi
-    done
-done <<< "$changes"
-if [ "${#to_stage[@]}" -gt 0 ]; then
-    git -C "$REPO" add -f -- "${to_stage[@]}" || {
-        echo "$caller: could not stage derived files; run ./ready.sh before pushing" >&2
-        exit 0; }
-fi
+"$REPO/tools/stage_derived.sh" "$caller" "${derived_paths[@]}" >/dev/null || {
+    echo "$caller: the rebuilt derived files were not committed" >&2
+    exit 0; }
 
 # PLUMBING, NOT `git commit`. MEASURED 2026-08-20: git still holds MERGE_HEAD
 # while post-merge runs, so `git commit -- <paths>` dies with "cannot do a
@@ -132,17 +118,20 @@ fi
 # MERGE_HEAD and build a SECOND merge commit. commit-tree writes exactly the
 # index that was just built, with exactly one parent, and cares about neither.
 tree=$(git -C "$REPO" write-tree) || {
-    echo "$caller: could not write derived tree; run ./ready.sh before pushing" >&2
+    echo "$caller: could not write derived tree; git write-tree failed (its error is above)" >&2
+    echo "$caller: the rebuilt derived files are staged but not committed" >&2
     exit 0; }
 [ "$tree" = "$(git -C "$REPO" rev-parse HEAD^{tree})" ] && exit 0
 new=$(git -C "$REPO" commit-tree "$tree" -p HEAD -m "Rebuild derived files after $caller" \
     -m "The merge driver keeps our side of every derived file so the merge does
 not stop on a conflict that means nothing. Our side is the stale side, so
 this rebuilds them against the merged tree. See .gitattributes.") || {
-    echo "$caller: could not commit derived files; run ./ready.sh before pushing" >&2
+    echo "$caller: could not commit derived files; git commit-tree failed (its error is above)" >&2
+    echo "$caller: the rebuilt derived files are staged but not committed" >&2
     exit 0; }
 if git -C "$REPO" update-ref HEAD "$new" "$(git -C "$REPO" rev-parse HEAD)"; then
     echo "$caller: rebuilt derived files into a follow-up commit"
 else
-    echo "$caller: could not update HEAD for derived files; run ./ready.sh before pushing" >&2
+    echo "$caller: could not update HEAD for derived files; git update-ref failed (its error is above)" >&2
+    echo "$caller: the rebuilt derived files are staged but not committed" >&2
 fi

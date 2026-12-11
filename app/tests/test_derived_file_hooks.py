@@ -55,6 +55,24 @@ def bash_path(path):
     return "'" + str(path).replace(os.sep, "/").replace("'", "'\"'\"'") + "'"
 
 
+STAGING_HELPER = "tools/stage_derived.sh"
+
+
+def copy_staging_helper(repo):
+    """Every staging caller runs tools/stage_derived.sh from its own repo.
+
+    regen_derived_commit.sh, pre-commit, resolve_generated.sh and ready.sh all
+    stage (or list) derived files through that one helper, so a fixture that
+    copies a caller needs it too.
+    """
+    import shutil
+    target = Path(repo) / STAGING_HELPER
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(REPO / STAGING_HELPER, target)
+    target.chmod(0o755)
+    return target
+
+
 def run_with_fake_git(fake_bin, command, cwd, environment):
     """Run a bash command with fake_bin FIRST on the shell's own PATH.
 
@@ -745,6 +763,7 @@ class DerivedPathFailureArtifactTests(unittest.TestCase):
                 tools=repo/'tools';tools.mkdir()
                 helper=tools/'regen_derived_commit.sh'
                 shutil.copy2(REPO/'tools/regen_derived_commit.sh',helper)
+                copy_staging_helper(repo)
                 regen=tools/'regen_derived.sh'
                 regen.write_text('#!/bin/bash\nif [ "$1" = "--paths" ]; then\n'+mode+'\nfi\nprintf "new index\\n" > derived.txt\n')
                 regen.chmod(0o755)
@@ -775,6 +794,7 @@ class DerivedPathFailureArtifactTests(unittest.TestCase):
             (repo/'unrelated.txt').write_text('user unstaged change\n')
             tools=repo/'tools';tools.mkdir()
             helper=tools/'regen_derived_commit.sh';shutil.copy2(REPO/'tools/regen_derived_commit.sh',helper)
+            copy_staging_helper(repo)
             regen=tools/'regen_derived.sh'
             regen.write_text('#!/bin/bash\nif [ "$1" = "--paths" ]; then echo derived.txt; exit 0; fi\nprintf "new index\\n" > derived.txt\n')
             regen.chmod(0o755)
@@ -801,6 +821,7 @@ class DerivedCommitFailureTests(unittest.TestCase):
         helper = tools / "regen_derived_commit.sh"
         helper.write_bytes((REPO / "tools/regen_derived_commit.sh").read_bytes())
         helper.chmod(0o755)
+        copy_staging_helper(root)
         producer = tools / "regen_derived.sh"
         producer.write_text("#!/bin/bash\nif [ \"${1:-}\" = \"--paths\" ]; then\n"
                             "  printf '%s\\n' RESULTS_INDEX.md results_index.csv\nfi\n", encoding="utf-8")
@@ -1010,9 +1031,13 @@ class ReadyStagingGateTests(unittest.TestCase):
         for name in ("tools", "app/tests", "ab_test_runtime/audit"):
             (repo / name).mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / "ready.sh", repo / "ready.sh")
+        copy_staging_helper(repo)
         scripts = {
             "tools/install_git_hooks.sh": "#!/bin/bash\nexit 0\n",
-            "tools/regen_derived.sh": '#!/bin/bash\nif [ "${1:-}" = "--python" ]; then echo "$(dirname "$0")/fixture-python"; fi\n',
+            "tools/regen_derived.sh": ('#!/bin/bash\n'
+                                       'if [ "${1:-}" = "--python" ]; then echo "$(dirname "$0")/fixture-python"; fi\n'
+                                       'if [ "${1:-}" = "--paths" ]; then printf "%s\\n" '
+                                       'app/tests/unit_test_inventory.json ab_test_runtime/audit/goal_evidence_audit.json; fi\n'),
             "tools/fixture-python": '#!/bin/bash\ncase "$1" in *verify_release.py) touch "$(dirname "$0")/../verifier-ran";; esac\nexit 0\n',
         }
         for name, text in scripts.items():
@@ -1036,7 +1061,7 @@ class ReadyStagingGateTests(unittest.TestCase):
                 if kind == "new_inventory":
                     subprocess.run(["git", "rm", "--cached", str(inventory)], cwd=repo, check=True, capture_output=True, env=get_isolated_git_environment())
                 elif kind == "new_audit":
-                    (repo / "ab_test_runtime/audit/new.json").write_text('{"artifact": "new"}')
+                    (repo / "ab_test_runtime/audit/goal_evidence_audit.json").write_text('{"artifact": "new"}')
                 elif kind == "modified":
                     inventory.write_text('{"new": []}')
                 else:
@@ -1059,8 +1084,8 @@ class ReadyStagingGateTests(unittest.TestCase):
                 (repo / "unrelated.py").write_text("user work")
                 if staged:
                     (repo / "app/tests/unit_test_inventory.json").write_text('{"new": []}')
-                    (repo / "ab_test_runtime/audit/new.json").write_text('{"artifact": "new"}')
-                    subprocess.run(["git", "add", "app/tests/unit_test_inventory.json", "ab_test_runtime/audit/new.json"], cwd=repo, check=True, env=get_isolated_git_environment())
+                    (repo / "ab_test_runtime/audit/goal_evidence_audit.json").write_text('{"artifact": "new"}')
+                    subprocess.run(["git", "add", "app/tests/unit_test_inventory.json", "ab_test_runtime/audit/goal_evidence_audit.json"], cwd=repo, check=True, env=get_isolated_git_environment())
                 before_index = subprocess.check_output(["git", "write-tree"], cwd=repo, env=get_isolated_git_environment())
                 result = subprocess.run([get_bash_executable(), str(repo / "ready.sh")], cwd=repo, capture_output=True, text=True, env=get_isolated_git_environment())
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
@@ -1086,6 +1111,39 @@ class ReadyStagingGateTests(unittest.TestCase):
             self.assertFalse((repo / "verifier-ran").exists())
 
 
+    def test_only_registered_derived_paths_block_and_excluded_new_ones_count(self):
+        """ready.sh reads the derived list from regen_derived.sh --paths.
+
+        Its old hand-kept list covered the whole ab_test_runtime/audit
+        directory, and its status call had no --ignored. A machine-local file
+        there blocked it, and a new derived file hidden by a local exclude
+        passed as "nothing unstaged".
+        """
+        import tempfile
+        with self.subTest(case="new derived file under an excluded directory"), \
+                tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._fixture(repo)
+            (repo / ".git" / "info" / "exclude").write_text("/ab_test_runtime/\n", encoding="utf-8")
+            (repo / "ab_test_runtime/audit/goal_evidence_audit.json").write_text('{"new": true}\n')
+            result = subprocess.run([get_bash_executable(), str(repo / "ready.sh")], cwd=repo,
+                                    capture_output=True, text=True, env=get_isolated_git_environment())
+            self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+            self.assertIn("NOT READY", result.stdout)
+            self.assertIn("git add -f -- ab_test_runtime/audit/goal_evidence_audit.json", result.stdout)
+            self.assertFalse((repo / "verifier-ran").exists())
+        with self.subTest(case="machine-local file beside the derived files"), \
+                tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._fixture(repo)
+            (repo / "ab_test_runtime/audit/machine_local.json").write_text('{"local": true}\n')
+            result = subprocess.run([get_bash_executable(), str(repo / "ready.sh")], cwd=repo,
+                                    capture_output=True, text=True, env=get_isolated_git_environment())
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertIn("nothing unstaged", result.stdout)
+            self.assertTrue((repo / "verifier-ran").is_file())
+
+
 class ActualDerivedPathSafetyTests(unittest.TestCase):
     def test_real_helpers_publish_only_registered_outputs_and_refuse_foreign_staging(self):
         import shutil
@@ -1098,7 +1156,7 @@ class ActualDerivedPathSafetyTests(unittest.TestCase):
                 git('init','-q');git('config','user.name','Fixture')
                 git('config','user.email','fixture@example.invalid');git('config','core.hooksPath','/dev/null')
                 tools=root/'tools';tools.mkdir()
-                for name in ('regen_derived.sh','regen_derived_commit.sh'):
+                for name in ('regen_derived.sh','regen_derived_commit.sh','stage_derived.sh'):
                     shutil.copy2(REPO/'tools'/name,tools/name)
                 outputs=('RESULTS_INDEX.md','results_index.csv','LEGACY_ATTRIBUTION_AUDIT_2026-08-05.md',
                          'ab_test_runtime/audit/artifact_structural_audit.json',
@@ -1162,6 +1220,7 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / rel, target)
             target.chmod(0o755)
+        copy_staging_helper(repo)
 
     def test_post_merge_hook_has_no_xtrace_and_no_redirect(self):
         src = (REPO / ".githooks" / "post-merge").read_text(encoding="utf-8")
@@ -1212,7 +1271,7 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             (repo / "note.txt").write_text("base\n", encoding="utf-8")
             self._git(repo, "add", "-f", "--",
                       ".gitattributes", ".githooks/post-merge",
-                      "tools/regen_derived_commit.sh", "tools/regen_derived.sh",
+                      "tools/regen_derived_commit.sh", "tools/regen_derived.sh", STAGING_HELPER,
                       "RESULTS_INDEX.md",
                       "ab_test_runtime/audit/goal_evidence_audit.json",
                       "app/tests/unit_test_inventory.json", "note.txt")
@@ -1279,7 +1338,8 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             )
             regen.chmod(0o755)
             (repo / "RESULTS_INDEX.md").write_text("unchanged\n", encoding="utf-8")
-            self._git(repo, "add", "RESULTS_INDEX.md", "tools/regen_derived_commit.sh", "tools/regen_derived.sh")
+            self._git(repo, "add", "RESULTS_INDEX.md", "tools/regen_derived_commit.sh", "tools/regen_derived.sh",
+                      STAGING_HELPER)
             self._git(repo, "commit", "-qm", "base")
             before = self._git(repo, "rev-parse", "HEAD").stdout.strip()
             private = repo / "ab_test_runtime" / "audit" / "private_ignored.json"
@@ -1303,67 +1363,80 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             self.assertNotIn("ab_test_runtime/audit/private_ignored.json",
                              self._git(repo, "ls-tree", "-r", "--name-only", "HEAD").stdout.splitlines())
 
-    def test_unchanged_derived_paths_are_not_passed_to_git_add(self):
+    def _logged_git_fixture(self, root):
+        """A repo whose `git` is a wrapper that logs every call it runs.
+
+        Returns the repo, the wrapper's directory and the fake interpreter.
+        """
+        repo = root / "repo"
+        repo.mkdir()
+        self._init_repo(repo, exclude_ab_test_runtime=True)
+        self._copy_hook_files(repo, "tools/regen_derived_commit.sh", ".githooks/pre-commit")
+        (repo / "ab_test_runtime" / "audit").mkdir(parents=True)
+        (repo / "app" / "tests").mkdir(parents=True)
+        (repo / "RESULTS_INDEX.md").write_text("base index\n", encoding="utf-8")
+        (repo / "ab_test_runtime" / "audit" / "goal_evidence_audit.json").write_text("base audit\n", encoding="utf-8")
+        (repo / "app" / "tests" / "unit_test_inventory.json").write_text("base inv\n", encoding="utf-8")
+        (repo / "app" / "tests" / "test_probe.py").write_text("import unittest\n", encoding="utf-8")
+        fake_py = root / "fake-python"
+        fake_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_py.chmod(0o755)
+        regen = repo / "tools" / "regen_derived.sh"
+        regen.write_text(
+            '#!/bin/bash\n'
+            'case "${1:-}" in\n'
+            '  --paths)\n'
+            '    printf "%s\\n" RESULTS_INDEX.md ab_test_runtime/audit/goal_evidence_audit.json app/tests/unit_test_inventory.json\n'
+            '    exit 0 ;;\n'
+            '  --python)\n'
+            '    printf "%s\\n" "$AA2_TEST_FAKE_PY"\n'
+            '    exit 0 ;;\n'
+            'esac\n'
+            'if [ -n "${AA2_TEST_CHANGE_PATH:-}" ]; then\n'
+            '  printf "changed\\n" > "$AA2_TEST_CHANGE_PATH"\n'
+            'fi\n',
+            encoding="utf-8",
+        )
+        regen.chmod(0o755)
+        self._git(repo, "add", "-f", "--",
+                  "RESULTS_INDEX.md", "ab_test_runtime/audit/goal_evidence_audit.json",
+                  "app/tests/unit_test_inventory.json", "app/tests/test_probe.py",
+                  "tools/regen_derived_commit.sh", "tools/regen_derived.sh", ".githooks/pre-commit",
+                  STAGING_HELPER)
+        self._git(repo, "commit", "-qm", "base")
+
+        fake_bin = root / "fake-bin"
+        fake_bin.mkdir()
+        wrapper = fake_bin / "git"
+        wrapper.write_text(
+            '#!/bin/bash\n'
+            'printf "%s\\n" "$*" >> "$HOOK_TEST_COMMANDS"\n'
+            'exec "$HOOK_TEST_GIT" "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        return repo, fake_bin, fake_py
+
+    def _logged_git_environment(self, fake_py, commands, change_path):
         import shutil
+        env = get_isolated_git_environment({
+            "HOOK_TEST_GIT": shutil.which("git"),
+            "HOOK_TEST_COMMANDS": str(commands),
+            "AA2_TEST_FAKE_PY": posix_path(fake_py),
+            "AA2_TEST_CHANGE_PATH": change_path,
+        })
+        env.pop("ALEXANDRIA_REGEN_HOOK", None)
+        return env
+
+    def test_unchanged_derived_paths_are_not_passed_to_git_add(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            repo = root / "repo"
-            repo.mkdir()
-            self._init_repo(repo, exclude_ab_test_runtime=True)
-            self._copy_hook_files(repo, "tools/regen_derived_commit.sh", ".githooks/pre-commit")
-            (repo / "ab_test_runtime" / "audit").mkdir(parents=True)
-            (repo / "app" / "tests").mkdir(parents=True)
-            (repo / "RESULTS_INDEX.md").write_text("base index\n", encoding="utf-8")
-            (repo / "ab_test_runtime" / "audit" / "goal_evidence_audit.json").write_text("base audit\n", encoding="utf-8")
-            (repo / "app" / "tests" / "unit_test_inventory.json").write_text("base inv\n", encoding="utf-8")
-            (repo / "app" / "tests" / "test_probe.py").write_text("import unittest\n", encoding="utf-8")
-            fake_py = root / "fake-python"
-            fake_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-            fake_py.chmod(0o755)
-            regen = repo / "tools" / "regen_derived.sh"
-            regen.write_text(
-                '#!/bin/bash\n'
-                'case "${1:-}" in\n'
-                '  --paths)\n'
-                '    printf "%s\\n" RESULTS_INDEX.md ab_test_runtime/audit/goal_evidence_audit.json app/tests/unit_test_inventory.json\n'
-                '    exit 0 ;;\n'
-                '  --python)\n'
-                '    printf "%s\\n" "$AA2_TEST_FAKE_PY"\n'
-                '    exit 0 ;;\n'
-                'esac\n'
-                'if [ -n "${AA2_TEST_CHANGE_PATH:-}" ]; then\n'
-                '  printf "changed\\n" > "$AA2_TEST_CHANGE_PATH"\n'
-                'fi\n',
-                encoding="utf-8",
-            )
-            regen.chmod(0o755)
-            self._git(repo, "add", "-f", "--",
-                      "RESULTS_INDEX.md", "ab_test_runtime/audit/goal_evidence_audit.json",
-                      "app/tests/unit_test_inventory.json", "app/tests/test_probe.py",
-                      "tools/regen_derived_commit.sh", "tools/regen_derived.sh", ".githooks/pre-commit")
-            self._git(repo, "commit", "-qm", "base")
-
-            fake_bin = root / "fake-bin"
-            fake_bin.mkdir()
-            wrapper = fake_bin / "git"
-            wrapper.write_text(
-                '#!/bin/bash\n'
-                'printf "%s\\n" "$*" >> "$HOOK_TEST_COMMANDS"\n'
-                'exec "$HOOK_TEST_GIT" "$@"\n',
-                encoding="utf-8",
-            )
-            wrapper.chmod(0o755)
+            repo, fake_bin, fake_py = self._logged_git_fixture(root)
 
             # Case 1: post-merge helper changes only unit_test_inventory.json.
             commands = root / "commands-merge.log"
-            env = get_isolated_git_environment({
-                "HOOK_TEST_GIT": shutil.which("git"),
-                "HOOK_TEST_COMMANDS": str(commands),
-                "AA2_TEST_FAKE_PY": posix_path(fake_py),
-                "AA2_TEST_CHANGE_PATH": "app/tests/unit_test_inventory.json",
-            })
-            env.pop("ALEXANDRIA_REGEN_HOOK", None)
+            env = self._logged_git_environment(fake_py, commands, "app/tests/unit_test_inventory.json")
             result = run_with_fake_git(
                 fake_bin,
                 "bash %s post-merge" % bash_path(repo / "tools" / "regen_derived_commit.sh"),
@@ -1392,12 +1465,18 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             self.assertEqual([], add_calls_staged, add_calls_staged)
             self.assertEqual("prestaged index", self._git(repo, "show", "HEAD:RESULTS_INDEX.md").stdout.strip())
 
-            # Case 3: pre-commit changes only the excluded audit file; unchanged paths are not staged.
+    def test_pre_commit_stages_excluded_derived_path(self):
+        """Only the changed derived file is staged, with -f past the exclude."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, fake_bin, fake_py = self._logged_git_fixture(root)
+            # pre-commit changes only the excluded audit file; unchanged paths are not staged.
             (repo / "app" / "tests" / "test_probe.py").write_text("import unittest\n# edit\n", encoding="utf-8")
             self._git(repo, "add", "app/tests/test_probe.py")
             commands_pre = root / "commands-precommit.log"
-            env_pre = dict(env, HOOK_TEST_COMMANDS=str(commands_pre),
-                           AA2_TEST_CHANGE_PATH="ab_test_runtime/audit/goal_evidence_audit.json")
+            env_pre = self._logged_git_environment(
+                fake_py, commands_pre, "ab_test_runtime/audit/goal_evidence_audit.json")
             result = run_with_fake_git(
                 fake_bin,
                 "bash %s" % bash_path(repo / ".githooks" / "pre-commit"),
@@ -1420,6 +1499,16 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             repo.mkdir()
             self._init_repo(repo, exclude_ab_test_runtime=False)
             self._copy_hook_files(repo, ".githooks/post-merge", "tools/regen_derived_commit.sh")
+            # The trace file #2909 found was a literal /tmp path. Send every
+            # /tmp path in the copied scripts, and TMPDIR, to a sandbox this
+            # test owns, so it never reads the machine-wide /tmp/trace2 that
+            # other checkouts may be writing.
+            sandbox = root / "tmp-sandbox"
+            sandbox.mkdir()
+            for rel in (".githooks/post-merge", "tools/regen_derived_commit.sh", STAGING_HELPER):
+                copied = repo / rel
+                copied.write_text(copied.read_text(encoding="utf-8").replace(
+                    "/tmp/", posix_path(sandbox) + "/"), encoding="utf-8")
             regen = repo / "tools" / "regen_derived.sh"
             regen.write_text(
                 '#!/bin/bash\n'
@@ -1446,9 +1535,6 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             )
             wrapper.chmod(0o755)
 
-            trace_file = Path("/tmp/trace2")
-            before_trace_size = trace_file.stat().st_size if trace_file.exists() else None
-
             for fail_cmd, expected_msg in (
                 ("add", "could not stage derived files"),
                 ("write-tree", "could not write derived tree"),
@@ -1460,6 +1546,7 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
                     env = get_isolated_git_environment({
                         "HOOK_TEST_GIT": shutil.which("git"),
                         "HOOK_TEST_FAIL_CMD": fail_cmd,
+                        "TMPDIR": posix_path(sandbox),
                     })
                     env.pop("ALEXANDRIA_REGEN_HOOK", None)
                     result = run_with_fake_git(
@@ -1474,9 +1561,8 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
                         any(line.startswith("+ ") for line in result.stderr.splitlines()),
                         f"unexpected bash -x trace in stderr: {result.stderr!r}",
                     )
-                    after_trace_size = trace_file.stat().st_size if trace_file.exists() else None
-                    self.assertEqual(before_trace_size, after_trace_size,
-                                     "/tmp/trace2 was written by post-merge")
+                    self.assertEqual([], sorted(p.name for p in sandbox.iterdir()),
+                                     "post-merge wrote a file under /tmp or TMPDIR")
 
     def test_pre_commit_staging_failure_fails_loudly_to_stderr(self):
         import shutil
@@ -1493,7 +1579,7 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             fake_py = root / "fake-python"
             fake_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             fake_py.chmod(0o755)
-            (repo / "tools").mkdir()
+            (repo / "tools").mkdir(exist_ok=True)
             regen = repo / "tools" / "regen_derived.sh"
             regen.write_text(
                 '#!/bin/bash\n'
@@ -1546,7 +1632,7 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             repo.mkdir()
             self._init_repo(repo, exclude_ab_test_runtime=True)
             self._copy_hook_files(repo, "resolve_generated.sh")
-            (repo / "tools").mkdir()
+            (repo / "tools").mkdir(exist_ok=True)
             fake_py = root / "fake-python"
             fake_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             fake_py.chmod(0o755)
@@ -1564,7 +1650,7 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             (repo / "ab_test_runtime" / "audit").mkdir(parents=True)
             (repo / "RESULTS_INDEX.md").write_text("base index\n", encoding="utf-8")
             (repo / "ab_test_runtime" / "audit" / "goal_evidence_audit.json").write_text("base audit\n", encoding="utf-8")
-            self._git(repo, "add", "-f", "--", "resolve_generated.sh", "tools/regen_derived.sh",
+            self._git(repo, "add", "-f", "--", "resolve_generated.sh", "tools/regen_derived.sh", STAGING_HELPER,
                       "RESULTS_INDEX.md", "ab_test_runtime/audit/goal_evidence_audit.json")
             self._git(repo, "commit", "-qm", "base")
 
@@ -1648,6 +1734,222 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             self.assertEqual(2, plain.returncode, plain.stdout + plain.stderr)
             self.assertIn("git add -- app/tests/unit_test_inventory.json", plain.stdout)
             self.assertNotIn("git add -f", plain.stdout)
+
+
+def get_shell_commands(source):
+    """Drop whole-line comments and echo lines, which only print advice.
+
+    `#` inside `${#x}` and `${x##*/}` stays, because only lines that start
+    with `#` are removed.
+    """
+    return "\n".join(line for line in source.splitlines()
+                     if not line.lstrip().startswith(("#", "echo ")))
+
+
+class SharedStagingHelperTest(unittest.TestCase):
+    """Rule 15: one copy of the status flags and the forced add.
+
+    Round 1 left the same status-parse-and-`git add -f` loop in three scripts,
+    and two of them could lose `--ignored=traditional` without any test
+    failing (score-1 review, M1 and L1). Now tools/stage_derived.sh is the only
+    place that runs either command, and every caller must go through it.
+    """
+
+    CALLERS = ("tools/regen_derived_commit.sh", ".githooks/pre-commit",
+               "resolve_generated.sh", "ready.sh")
+    OWN_GIT_STATUS_OR_ADD = re.compile(
+        r"(?:^|[;&|(!]|\$\(|\bthen\b|\bdo\b|\bwith_commit_index\b)\s*"
+        r"git\s+(?:-C\s+\S+\s+)?(?:add|status)\b", re.MULTILINE)
+
+    def test_every_staging_caller_goes_through_the_shared_helper(self):
+        for caller in self.CALLERS:
+            with self.subTest(caller=caller):
+                code = get_shell_commands((REPO / caller).read_text(encoding="utf-8"))
+                self.assertIn("tools/stage_derived.sh", code,
+                              f"{caller} must stage or list derived files through the helper")
+                self.assertIsNone(self.OWN_GIT_STATUS_OR_ADD.search(code),
+                                  f"{caller} runs its own git status or git add")
+                self.assertNotIn("--ignored", code,
+                                 f"{caller} keeps its own copy of the status flags")
+
+    def test_the_pattern_sees_the_forms_the_callers_used(self):
+        """The check above is only as good as this pattern."""
+        for line in ('changes=$(git -C "$REPO" status --porcelain=v1 -- "$@")',
+                     '    git -C "$ROOT" add -f -- "${to_stage[@]}"',
+                     '    git add -- $("$ROOT/tools/regen_derived.sh" --paths)',
+                     '  if ! git -C "$ROOT" add -f -- x; then'):
+            with self.subTest(line=line):
+                self.assertIsNotNone(self.OWN_GIT_STATUS_OR_ADD.search(get_shell_commands(line)))
+        for line in ('          add_command="git add -f --"',
+                     '    echo "   git add ${add_flag}-- x"',
+                     '    echo "   $python x.py && git add RESULTS_INDEX.md"',
+                     '# git -C "$REPO" add -f -- "${paths[@]}"'):
+            with self.subTest(line=line):
+                self.assertIsNone(self.OWN_GIT_STATUS_OR_ADD.search(get_shell_commands(line)))
+
+    def test_list_reports_a_new_derived_file_under_an_excluded_directory(self):
+        """`--ignored=matching` folds it to `!! ab_test_runtime/`, which matches nothing."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for args in (("init", "-q"), ("config", "user.name", "Fixture"),
+                         ("config", "user.email", "fixture@example.invalid")):
+                subprocess.run(["git", "-C", str(repo), *args], check=True,
+                               capture_output=True, env=get_isolated_git_environment())
+            (repo / ".git" / "info" / "exclude").write_text("/ab_test_runtime/\n", encoding="utf-8")
+            helper = copy_staging_helper(repo)
+            audit = repo / "ab_test_runtime" / "audit"
+            audit.mkdir(parents=True)
+            (audit / "goal_evidence_audit.json").write_text("new\n", encoding="utf-8")
+            (audit / "machine_local.json").write_text("local\n", encoding="utf-8")
+            result = subprocess.run(
+                [get_bash_executable(), str(helper), "--list", "fixture",
+                 "RESULTS_INDEX.md", "ab_test_runtime/audit/goal_evidence_audit.json"],
+                cwd=repo, capture_output=True, text=True, env=get_isolated_git_environment())
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(["ab_test_runtime/audit/goal_evidence_audit.json"], result.stdout.splitlines())
+            staged = subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--name-only"],
+                                    capture_output=True, text=True, env=get_isolated_git_environment())
+            self.assertEqual("", staged.stdout.strip(), "--list staged something")
+
+
+class PreCommitCommitFormTests(unittest.TestCase):
+    """pre-commit, run by a real `git commit` in each of its four forms (H1).
+
+    git hands the hook the index it is about to commit: .git/index for a plain
+    commit, .git/index.lock for `-a` and `-i`, and a temporary
+    .git/next-index-<pid>.lock for `git commit <paths>`. While `-a`, `-i` or
+    `<paths>` runs, git holds .git/index.lock, so a hook that stages into the
+    default index fails with "File exists". Calling the hook directly holds no
+    lock, so these go through `git commit`.
+
+    `/ab_test_runtime/` is excluded in every fixture, as on the owner's machine,
+    so the audit file also needs the forced add.
+    """
+
+    INVENTORY = "app/tests/unit_test_inventory.json"
+    AUDIT = "ab_test_runtime/audit/goal_evidence_audit.json"
+    NEW_TEST = "app/tests/test_new.py"
+
+    def git(self, *args, check=True):
+        result = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True,
+                                text=True, env=self.env)
+        if check:
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        return result
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.repo = repo = root / "repo"
+        repo.mkdir()
+        fake_py = root / "fake-python"
+        fake_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_py.chmod(0o755)
+        self.env = get_isolated_git_environment({"AA2_TEST_FAKE_PY": posix_path(fake_py)})
+        for name in ("ALEXANDRIA_REGEN_HOOK", "AA2_PYTHON"):
+            self.env.pop(name, None)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "Hook Fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.git("config", "core.hooksPath", "no-hooks")
+        for rel in (".githooks/pre-commit", STAGING_HELPER):
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO / rel, target)
+            target.chmod(0o755)
+        regen = repo / "tools" / "regen_derived.sh"
+        regen.write_text(
+            '#!/bin/bash\n'
+            'case "${1:-}" in\n'
+            '  --paths) printf "%s\\n" app/tests/unit_test_inventory.json '
+            'ab_test_runtime/audit/goal_evidence_audit.json; exit 0 ;;\n'
+            '  --python) printf "%s\\n" "$AA2_TEST_FAKE_PY"; exit 0 ;;\n'
+            'esac\n'
+            'mkdir -p ab_test_runtime/audit\n'
+            'printf "%s\\n" app/tests/test_*.py > app/tests/unit_test_inventory.json\n'
+            '{ echo audit; printf "%s\\n" app/tests/test_*.py; } > ab_test_runtime/audit/goal_evidence_audit.json\n',
+            encoding="utf-8")
+        regen.chmod(0o755)
+        (repo / "app" / "tests").mkdir(parents=True)
+        (repo / "app" / "tests" / "test_a.py").write_text("# a\n", encoding="utf-8")
+        (repo / "README.md").write_text("base\n", encoding="utf-8")
+        self.regenerate()
+        self.git("add", "-f", "--", ".")
+        self.git("commit", "-qm", "base")
+        (repo / ".git" / "info" / "exclude").write_text("/ab_test_runtime/\n", encoding="utf-8")
+        self.git("config", "core.hooksPath", ".githooks")
+        self.base = self.git("rev-parse", "HEAD").stdout.strip()
+
+    def regenerate(self):
+        result = subprocess.run([get_bash_executable(), str(self.repo / "tools" / "regen_derived.sh")],
+                                cwd=self.repo, capture_output=True, text=True, env=self.env)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def add_new_test(self):
+        (self.repo / self.NEW_TEST).write_text("# new\n", encoding="utf-8")
+        self.git("add", self.NEW_TEST)
+
+    def assert_commit_carries_rebuilt_files(self, result):
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(self.base, self.git("rev-parse", "HEAD^").stdout.strip())
+        self.assertEqual("app/tests/test_a.py\napp/tests/test_new.py",
+                         self.git("show", "HEAD:" + self.INVENTORY).stdout.strip())
+        self.assertIn("app/tests/test_new.py", self.git("show", "HEAD:" + self.AUDIT).stdout)
+        self.assertEqual("", self.git("status", "--porcelain").stdout.strip(),
+                         "the real index or the tree was left behind the commit")
+
+    def test_plain_commit_carries_rebuilt_files(self):
+        self.add_new_test()
+        self.assert_commit_carries_rebuilt_files(self.git("commit", "-m", "plain", check=False))
+
+    def test_commit_all_carries_rebuilt_files_while_git_holds_the_index_lock(self):
+        self.add_new_test()
+        (self.repo / "README.md").write_text("edited\n", encoding="utf-8")
+        self.assert_commit_carries_rebuilt_files(self.git("commit", "-a", "-m", "all", check=False))
+
+    def test_commit_all_with_files_already_rebuilt_is_not_refused(self):
+        self.add_new_test()
+        self.regenerate()
+        self.assert_commit_carries_rebuilt_files(self.git("commit", "-a", "-m", "all", check=False))
+
+    def test_commit_include_carries_rebuilt_files(self):
+        self.add_new_test()
+        (self.repo / "README.md").write_text("edited\n", encoding="utf-8")
+        result = self.git("commit", "-i", "-m", "include", "--", "README.md", check=False)
+        self.assert_commit_carries_rebuilt_files(result)
+        self.assertEqual("edited", self.git("show", "HEAD:README.md").stdout.strip())
+
+    def test_commit_paths_naming_the_rebuilt_files_is_not_refused(self):
+        self.add_new_test()
+        self.regenerate()
+        result = self.git("commit", "-m", "paths", "--", self.NEW_TEST, self.INVENTORY, self.AUDIT,
+                          check=False)
+        self.assert_commit_carries_rebuilt_files(result)
+
+    def test_commit_paths_leaving_out_rebuilt_files_refuses_with_the_exact_command(self):
+        self.add_new_test()
+        before_index = self.git("ls-files", "-s").stdout
+        result = self.git("commit", "-m", "paths", "--", self.NEW_TEST, check=False)
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(self.base, self.git("rev-parse", "HEAD").stdout.strip())
+        self.assertEqual(before_index, self.git("ls-files", "-s").stdout,
+                         "a refused commit changed the real index")
+        self.assertIn("   " + self.AUDIT + "\n", result.stderr)
+        self.assertIn("   " + self.INVENTORY + "\n", result.stderr)
+        command = "git add -f -- %s %s" % (self.AUDIT, self.INVENTORY)
+        self.assertIn("   " + command + "\n", result.stderr)
+        self.assertNotIn("ready.sh", result.stderr)
+        self.assertNotIn("index.lock", result.stderr)
+
+        # The advice works as printed.
+        self.git(*command.split()[1:])
+        result = self.git("commit", "-m", "paths", "--", self.NEW_TEST, self.INVENTORY, self.AUDIT,
+                          check=False)
+        self.assert_commit_carries_rebuilt_files(result)
 
 
 if __name__ == "__main__":

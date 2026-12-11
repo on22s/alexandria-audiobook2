@@ -18,7 +18,7 @@ class DerivedProseStagingTests(unittest.TestCase):
 
     def fixture(self, root):
         test_derived_metadata.DerivedMetadataTests().fixture(root)
-        for name in ("tools/regen_derived_commit.sh", ".githooks/pre-commit"):
+        for name in ("tools/regen_derived_commit.sh", ".githooks/pre-commit", "tools/stage_derived.sh"):
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             copy_bash_fixture(ROOT / name, target)
