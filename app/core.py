@@ -1586,7 +1586,7 @@ def run_process(command: List[str], task_name: str, cwd: str = None):
         env = os.environ.copy()
         if state.get("run_id"):
             env["ALEXANDRIA_RUN_ID"] = state["run_id"]
-        return_code, _ = _stream_subprocess_to_logs(
+        return_code, own_lines = _stream_subprocess_to_logs(
             command, cwd or BASE_DIR, state, log_file=log_path, env=env)
 
         if task_name == "review":
@@ -1655,7 +1655,7 @@ def run_process(command: List[str], task_name: str, cwd: str = None):
                             f"section(s) were skipped because the GPU ran low on memory. "
                             f"Re-run the review to finish the rest."
                         )
-                    highlights = _extract_diff_highlights(state["logs"])
+                    highlights = _extract_diff_highlights(own_lines)
                     report_path = _write_single_review_report(stats, highlights, failures)
             state["logs"].append(completion_note)
             if report_path:
@@ -2119,6 +2119,10 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                 if log_line:
                     entry = f"{log_prefix}{log_line}" if log_prefix else log_line
                     own_lines.append(entry)
+                    if log_line.startswith(_RUN_ONLY_MARKERS):
+                        # Parsed from the returned lines; it quotes book
+                        # text, so it stays out of the posted log (#2744).
+                        continue
                     log_entries.append(entry)
                     # The child froze itself (generate_script.pause_for_operator) after
                     # exhausting API retries. Mirror that here so the UI shows Paused
@@ -2255,6 +2259,9 @@ _REVIEW_SUMMARY_PATTERNS = {
 _ALIAS_HEADER_RE = re.compile(r'Found \d+ nickname/alias mapping')
 _ALIAS_LINE_RE = re.compile(r"'(.+?)'\s*->\s*'(.+?)'(?:\s*\((.*)\))?\s*$")
 _DIFF_PREVIEW_RE = re.compile(r'DIFF_PREVIEW_JSON:\s*(\{.*\})\s*$')
+# Worker lines the parent reads from a run's returned lines only. The review
+# diff preview carries before/after book text, and users post task logs.
+_RUN_ONLY_MARKERS = ('DIFF_PREVIEW_JSON:',)
 _FAILED_SECTIONS_RE = re.compile(r'FAILED_SECTIONS_JSON:\s*(\{.*\})\s*$')
 _REVIEW_FAILURE_RE = re.compile(r'REVIEW_FAILURE_JSON:\s*(\{.*\})\s*$')
 _REVIEW_DISPOSITION_RE = re.compile(r'REVIEW_DISPOSITION_JSON:\s*(\{.*\})\s*$')
