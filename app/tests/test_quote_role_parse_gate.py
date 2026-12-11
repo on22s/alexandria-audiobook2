@@ -334,7 +334,7 @@ class ParseGateClauseTests(unittest.TestCase):
     def test_a_stranded_preposition_leaves_the_report_object_open(self):
         # #2625 round 31: "hinted at" with nothing after the preposition reports
         # the host; the rules read the preposition as an overt object and the
-        # parse agreed on the verb, so speech was forced. Now Pass 2 decides.
+        # parse agreed on the verb, so speech was forced. Now the Step 1 model decides.
         for clause in ("as the clerk hinted at", "as the clerk hinted at just then", "as the clerk testified to",
                        "as the clerk complained of", "as the clerk argued for", "as the clerk insisted on",
                        "as the clerk boasted about", "as the clerk argued about", "as the clerk insisted upon"):
@@ -553,7 +553,7 @@ class ParseGateChunkTests(unittest.TestCase):
                     with self.subTest(report=report, where=where, missing=missing):
                         self.assertEqual({"speech", "narration"}, labels)
                         self.assertEqual(["parser_unavailable" if missing else "no_rules_verb"], reasons)
-        # A verbless parenthetical or fronted adverbial now costs its decision too; Pass 2 decides.
+        # A verbless parenthetical or fronted adverbial now costs its decision too; the Step 1 model decides.
         # So does a fronted clause whose verb is off the list ("nodded", "stood up"): telling it
         # from "Mara figures just then" would take a word list or a part of speech, and the
         # owner's rule allows neither. Each was a correct speech decision in round 30.
@@ -957,7 +957,7 @@ class ParseGateChunkTests(unittest.TestCase):
     def test_a_date_never_crosses_a_sentence_end_after_an_abbreviation(self):
         # #2625 round 35 M1: the TTS splitter keeps "5 p.m. Somewhere" together,
         # so masking every period it keeps merged two sentences and the first
-        # one's date made the radio's emission past. Pass 2 decides these, and
+        # one's date made the radio's emission past. The Step 1 model decides these, and
         # no reason is recorded: the date is in another sentence (N3).
         both = {"speech", "narration"}
         rows = [(lead, [], []) for lead in (

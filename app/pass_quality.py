@@ -6096,7 +6096,7 @@ _AUTO_QUALIFIER_VERB = re.compile(
 # Tagger, that report a statement without presupposing it and take no person
 # object. Factive (admit, disclose), commissive (promise, vow), predictive
 # (predict, forecast), person-object (warn, tell) and multi-sense (add,
-# repeat, reply, write) verbs are left out: Pass 2 still decides them.
+# repeat, reply, write) verbs are left out: the Step 1 model decides them.
 # Saved grammars keep _AUTO_QUALIFIER_VERB, so archived runs replay unchanged.
 _AUTO_PUBLIC_REPORT_VERB = (
     r"affirm(?:s|ed)?|announc(?:e|es|ed)|assert(?:s|ed)?|boast(?:s|ed)?|comment(?:s|ed)?|"

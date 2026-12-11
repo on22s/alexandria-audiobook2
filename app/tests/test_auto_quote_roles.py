@@ -436,7 +436,7 @@ class AutoQuoteRoleTests(unittest.TestCase):
                     # A bracketed aside with no verb the rules name is never an agreement (#2625 round 31).
                     radio + "As the clerk guessed [the answer] a moment earlier, the brass radio was turned off. ")
         # A qualifier that would mark the device's own emission unasserted never
-        # forces speech in the fresh policy: Pass 2 decides (#2625 round 32).
+        # forces speech in the fresh policy: the Step 1 model decides (#2625 round 32).
         emission_frame = ("The brass radio was (as the clerk guessed) still playing a warning today. ",
                           "The brass radio was (as the clerk disputed) still playing a warning today. ",
                           "The brass radio was (as the clerk guessed just then) still playing a warning today. ",
