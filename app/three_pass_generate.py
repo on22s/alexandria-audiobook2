@@ -81,7 +81,7 @@ from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_effective_max_tokens, get_failover_llm_config, TokenBudgetError)
 from utils import (backup_file_with_timestamp, get_runtime_data_dir, get_app_config_path,
                    atomic_json_write, safe_load_json, is_nonverbal_text, file_lock)
-from review_startup import record_run_refusal
+from review_startup import get_safe_file_name, get_safe_load_error, record_run_refusal
 
 BATCH_SIZE = 25
 NARRATOR_DEFAULT_INSTRUCT = "Neutral, even narration."
@@ -636,7 +636,7 @@ def load_cast(path):
     try:
         cast = get_cast_from_data(json.loads(raw.decode("utf-8")))
     except ValueError as exc:
-        raise ValueError(f"cast file {path}: {exc}") from exc
+        raise ValueError(f"cast file {get_safe_file_name(path)}: {exc}") from exc
     return {**cast, "sha256": hashlib.sha256(raw).hexdigest()}
 
 
@@ -3870,7 +3870,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             or get_segment_chunk_digests(chunk_records) != run_spec_receipt['spec']['chunk_digests']):
         raise RuntimeError('The loaded chunk plan differs from admission; saved progress was preserved.')
     quote_analyses = list(iter_chunk_quote_analyses(chunks, auto_quote_roles=get_segment_auto_quote_policy(params)))
-    # The quotes Auto's parse gate left to Pass 2 (#2625), for the manifest.
+    # The quotes Auto's parse gate left to the Step 1 model (#2625), for the manifest.
     quote_abstentions = [{"chunk": index + 1, **abstention}
                          for index, analysis in enumerate(quote_analyses)
                          for abstention in analysis.get("auto_quote_abstentions", ())]
@@ -4234,7 +4234,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                                            # the attempt before it showed.
                                            attempt_observer=observe_reasoning)
         if abstained := Counter(item["reason"] for item in quote_analyses[i].get("auto_quote_abstentions", ())):
-            print(f"Step 1: chunk {i + 1}: Auto left {sum(abstained.values())} quote(s) to Pass 2 "
+            print(f"Step 1: chunk {i + 1}: Auto left {sum(abstained.values())} quote(s) to the Step 1 model "
                   f"(parse gate: {', '.join(f'{reason} {count}' for reason, count in sorted(abstained.items()))})",
                   flush=True)
         if source_cut:
@@ -5217,7 +5217,7 @@ def get_prepared_source_with_preprocessing(path, strip_front_matter=True,
     book, source_encoding = get_decoded_source_text(raw)
     book = get_normalized_source_newlines(book)
     if source_encoding != "utf-8":
-        report(f"Read {path} as {source_encoding} (not valid UTF-8)")
+        report(f"Read {get_safe_file_name(path)} as {source_encoding} (not valid UTF-8)")
     return get_prepared_generation_text(book, strip_front_matter, report)
 
 
@@ -5467,12 +5467,12 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         try:
             cast = load_cast(args.cast_file)
         except (OSError, ValueError) as exc:
-            parser.error(f"--cast-file: {exc}")
+            parser.error(f"--cast-file: {get_safe_load_error(exc)}")
         if admitted_receipt is not None and cast is not None:
             admitted_cast = admitted_receipt['spec'].get('cast_sha256')
             if admitted_cast is not None and cast['sha256'] != admitted_cast:
                 parser.error('The admitted cast changed after this run was accepted')
-        print(f"Cast list: {len(cast['names'])} characters from {args.cast_file} "
+        print(f"Cast list: {len(cast['names'])} characters from {get_safe_file_name(args.cast_file)} "
               f"(sha256 {cast['sha256'][:12]})")
     try:
         generation_settings = (dict(admitted_spec['settings']) if admitted_receipt is not None
@@ -5754,7 +5754,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         partial_path = output_path + ".partial.json"
         atomic_json_write(entries, partial_path, allow_nonatomic_fallback=False)
         print(f"Refusing publication: {blocker}; "
-              f"wrote {len(entries)} entries to {partial_path}")
+              f"wrote {len(entries)} entries to {get_safe_file_name(partial_path)}")
         sys.exit(1)
 
     # Re-verify source identity at the publication boundary. The same guard is
@@ -5807,7 +5807,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         if args.batch_backup_output:
             manifest["status"] = manifest["completion"]["status"] = "complete"
             atomic_json_write(manifest, three_pass_manifest_path(output_path), allow_nonatomic_fallback=False)
-    print(f"Wrote {len(entries)} entries to {output_path}")
+    print(f"Wrote {len(entries)} entries to {get_safe_file_name(output_path)}")
     if args.active_book_token is None:
         _, chunks_path = get_output_paths(data_dir, output_path)
         if chunks_path is not None and remove_chunk_snapshot(chunks_path):
