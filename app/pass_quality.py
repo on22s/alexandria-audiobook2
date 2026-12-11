@@ -5886,7 +5886,10 @@ def _reject_auto_qualified_event_date(clause, mention, source):
                     continue
                 start = lead.start()
             segment = source[start:end].strip(" \t\r\n,.;:!?")
-            if not _AUTO_PAST_DAY.fullmatch(segment) and _is_auto_predicate_qualifier(segment, qualifier_policy=True):
+            # A factive clause dates its own report too ("as the clerk had
+            # noted the day before"), so it is a frame here (#2692, option B).
+            if not _AUTO_PAST_DAY.fullmatch(segment) and _is_auto_predicate_qualifier(
+                    segment, qualifier_policy=True, factive_qualifies=True):
                 raise AutoQuoteRoleAbstention(EMISSION_FRAME_QUALIFIER)
 
 
@@ -6417,17 +6420,20 @@ class AutoQuoteRoleAbstention(Exception):
 EMISSION_FRAME_QUALIFIER = "emission_frame_qualifier"
 
 
-def _is_auto_predicate_qualifier(inner, *, qualifier_policy=False):
+def _is_auto_predicate_qualifier(inner, *, qualifier_policy=False, factive_qualifies=False):
     """Whether this aside qualifies the host claim rather than describing its subject.
 
     The fresh policy (True) is report_subject_v1's grammar with the longer
     report list, accepted only when a dependency parse picks the same matrix
     report verb. Otherwise it raises AutoQuoteRoleAbstention.
+    factive_qualifies (fresh policy only) counts an asserted factive report
+    as a qualifier too; saved grammars never see it.
     """
     if qualifier_policy is not True:
         return _get_auto_predicate_qualifier_reading(inner, qualifier_policy=qualifier_policy)[0]
     result, verb = _get_auto_predicate_qualifier_reading(
-        inner, qualifier_policy=True, report_verbs=_AUTO_FRESH_QUALIFIER_VERB)
+        inner, qualifier_policy=True, report_verbs=_AUTO_FRESH_QUALIFIER_VERB,
+        factive_qualifies=factive_qualifies)
     if verb is not None:
         import quote_role_parser
         reason = quote_role_parser.get_report_verb_disagreement(
@@ -6437,12 +6443,14 @@ def _is_auto_predicate_qualifier(inner, *, qualifier_policy=False):
     return result
 
 
-def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, report_verbs=_AUTO_QUALIFIER_VERB):
+def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, report_verbs=_AUTO_QUALIFIER_VERB,
+                                          factive_qualifies=False):
     """Return (qualifies, verb) under one saved grammar.
 
     verb is (clause, start, end) for the matrix report verb the grammar chose,
     or None when no report verb could decide the answer. report_verbs is the
     report list the clause is read with; saved grammars keep the default.
+    factive_qualifies makes a factive report qualify even when not negated.
     """
     nested = _get_auto_closed_asides(inner, fresh=qualifier_policy is True)
     blanked = _blank_auto_spans(inner, nested)
@@ -6542,7 +6550,7 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, repo
         if match["challenge"] or match["uncertain_adj"]:
             return not negated, verb
         if match["factive"]:
-            return negated, verb
+            return negated or factive_qualifies, verb
     if stranded:
         # The rules cannot tell that gap from an object, so they name no verb.
         return False, (clause, None, None)

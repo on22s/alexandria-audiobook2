@@ -1164,15 +1164,25 @@ class ParseGateChunkTests(unittest.TestCase):
         self.assert_leads([("Last night the U.S. Army radio played a warning.", [], [])], both)
         self.assert_leads([("Last night the US Army radio played a warning.", [], [])], {"speech"})
 
-    def test_a_factive_comment_clause_with_a_past_date_still_forces_speech(self):
-        # #2625 round 35 N2, an open owner question: "noted" asserts its
-        # complement, so the clause's date dates the emission (since round 27).
-        # Pinned as today's behaviour until the owner decides.
-        self.assert_leads([
-            ("The brass radio played a warning, as the clerk had noted yesterday.", [], ["parser_unavailable"]),
-            ("The brass radio played a warning, as the clerk had noted the day before.", [], ["parser_unavailable"]),
-            ("As the clerk had noted the previous week, the brass radio played a warning.",
-             [], ["parser_unavailable"])], {"speech"}, {"speech", "narration"})
+    def test_a_factive_comment_clause_with_its_own_past_date_never_forces_speech(self):
+        # #2692, owner decision option B: a comment clause that governs the
+        # emission never forces speech, factive verb or not. Its date is the
+        # noting's, so the quote is left to the Step 1 model, with or without
+        # the parser.
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        self.assert_leads([(lead, [frame], ["parser_unavailable"]) for lead in (
+            "The brass radio played a warning, as the clerk had noted yesterday.",
+            "The brass radio played a warning, as the clerk had noted the day before.",
+            "As the clerk had noted the previous week, the brass radio played a warning.",
+            "The brass radio played a warning, as the clerk had confirmed the day before.",
+            "The brass radio played a warning, as the clerk had recorded the day before.")],
+            {"speech", "narration"})
+        # The emission's own date, and an overt object before the clause's
+        # date, still date the emission.
+        self.assert_leads([("The brass radio played a warning yesterday, as the clerk had noted.", [], [])],
+                          {"speech"})
+        self.assert_leads([("The brass radio played a warning, as the clerk had noted it the day before.",
+                            [], ["parser_unavailable"])], {"speech"}, {"speech", "narration"})
 
 
 class ParseGatePolicyTests(unittest.TestCase):
