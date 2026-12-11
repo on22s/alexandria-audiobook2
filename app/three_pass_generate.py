@@ -76,7 +76,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           analyze_outer_quote_regions, split_outer_quote_regions,
                           QUOTE_MARKS)
 from review_script import normalize_text
-from config_settings import load_app_config, get_generation_config
+from config_settings import load_app_config, get_generation_config, get_llm_retry_delay_settings
 from lmstudio_settings import (ensure_ideal_settings, get_active_llm_config,
                                get_effective_max_tokens, get_failover_llm_config, TokenBudgetError)
 from utils import (backup_file_with_timestamp, get_runtime_data_dir, get_app_config_path,
@@ -353,10 +353,7 @@ def get_three_pass_run_params(config, lm_status, reasoning_effort=None, generati
         provider_extra_body=(get_provider_extra_body(llm) or llm.get("provider_extra_body")),
         structured_output=llm.get("structured_output", "auto"),
         api_retry_limit=llm.get("api_retry_limit"),
-        retry_initial_delay_seconds=llm.get("retry_initial_delay_seconds", 1),
-        retry_multiplier=llm.get("retry_multiplier", 2),
-        retry_max_delay_seconds=llm.get("retry_max_delay_seconds", 30),
-        retry_jitter=llm.get("retry_jitter", 0.2),
+        **get_llm_retry_delay_settings(llm),
         on_api_exhaustion=llm.get("on_api_exhaustion", "fail"),
         delivery_direction=generation_settings.get("delivery_direction", "off"))
     params.segment_system_prompt, params.segment_user_prompt_template = resolve_three_pass_prompt(

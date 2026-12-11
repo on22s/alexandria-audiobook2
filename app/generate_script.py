@@ -16,7 +16,7 @@ import math
 from dataclasses import dataclass, field, replace
 from core import AUTO_PAUSE_MARKER, llm_timeout_seconds
 from generation_completion import get_file_sha256, get_generation_input
-from config_settings import load_app_config, get_generation_config
+from config_settings import load_app_config, get_generation_config, get_llm_retry_delay_settings
 from llm_provider import (make_llm_client, make_run_client, merge_provider_extra_body,
                           get_provider_extra_body, get_effective_authorization,
                           get_completion_sampling_options)
@@ -1555,7 +1555,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
     if codec is None:
         from response_codecs import get_codec
         codec = get_codec("json")
-    from llm_request_budget import (get_suspect_prompt_tokens,
+    from llm_request_budget import (get_reasoning_token_count, get_suspect_prompt_tokens,
                                     get_suspect_prompt_tokens_message, get_usage_count)
     resume_state = _resume_state or {}
     if resume_state.get("run_profile_index") != run_profile_index:
@@ -1796,8 +1796,7 @@ def call_llm_for_entries(client, model_name, sys_prompt, user_prompt, params,
             # Reasoning models bill thinking tokens to completion_tokens but
             # return them in message.reasoning_content, so they are invisible
             # to any budget sized on the visible response.
-            usage_details = getattr(usage, "completion_tokens_details", None)
-            reasoning_tokens = getattr(usage_details, "reasoning_tokens", None)
+            reasoning_tokens = get_reasoning_token_count(usage)
             reasoning_tokens_source = 'provider' if reasoning_tokens is not None else 'unreported'
             # llama.cpp returns the trace in message.reasoning_content but
             # reports no reasoning_tokens in usage, so the allowance never
@@ -2912,10 +2911,7 @@ def main():
         provider_extra_body=(get_provider_extra_body(llm_config) or llm_config.get("provider_extra_body")),
         structured_output=llm_config.get("structured_output", "auto"),
         api_retry_limit=llm_config.get("api_retry_limit"),
-        retry_initial_delay_seconds=llm_config.get("retry_initial_delay_seconds", 1),
-        retry_multiplier=llm_config.get("retry_multiplier", 2),
-        retry_max_delay_seconds=llm_config.get("retry_max_delay_seconds", 30),
-        retry_jitter=llm_config.get("retry_jitter", 0.2),
+        **get_llm_retry_delay_settings(llm_config),
         on_api_exhaustion=llm_config.get("on_api_exhaustion", "fail"),
     )
 

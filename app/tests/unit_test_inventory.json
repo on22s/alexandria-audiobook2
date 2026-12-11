@@ -961,6 +961,7 @@
     , "tests.test_audio_judge_probe.ContentTests.test_both_supported_audio_shapes"
     , "tests.test_audio_judge_probe.ContentTests.test_empty_audio_is_refused"
     , "tests.test_audio_judge_probe.ContentTests.test_encode_audio_round_trips_bytes"
+    , "tests.test_audio_judge_probe.CostTests.test_estimated_cost_reads_counts_through_the_shared_reader"
     , "tests.test_audio_judge_probe.CostTests.test_estimated_cost_uses_prompt_and_completion_tokens"
     , "tests.test_audio_judge_probe.CostTests.test_reported_cost_wins"
     , "tests.test_audio_judge_probe.CostTests.test_spend_cap_refuses_the_next_call"
@@ -9917,7 +9918,8 @@
     , "tests.test_llm_campaign_ownership.LlmCampaignOwnershipTests.test_wrapper_death_keeps_lease_over_server_and_evaluator_until_reaped"
   ]
   , "test_llm_concurrency_cache": [
-    "tests.test_llm_concurrency_cache.LlmBenchmarkMeasurementTests.test_valid_usage_and_nonempty_usage_less_reply_are_measured"
+    "tests.test_llm_concurrency_cache.LlmBenchmarkMeasurementTests.test_usage_count_matches_the_shared_reader"
+    , "tests.test_llm_concurrency_cache.LlmBenchmarkMeasurementTests.test_valid_usage_and_nonempty_usage_less_reply_are_measured"
     , "tests.test_llm_concurrency_cache.LlmBenchmarkMeasurementTests.test_zero_invalid_or_empty_completions_do_not_measure_success"
     , "tests.test_llm_concurrency_cache.LlmBenchmarkMeasurementTests.test_zero_throughput_cannot_escalate_concurrency"
     , "tests.test_llm_concurrency_cache.LlmConcurrencyCacheTests.test_cache_hit_fetches_status_when_caller_has_not_supplied_it"
@@ -10106,6 +10108,14 @@
     , "tests.test_llm_request_log.RequestLogTests.test_sdk_timeout_keeps_prepared_request_without_a_response_block"
     , "tests.test_llm_request_log.RequestLogTests.test_spoken_not_named_records_the_returned_speaker"
     , "tests.test_llm_request_log.RequestLogTests.test_temperature_zero_duplicate_refusal_does_not_append_a_second_intent"
+  ]
+  , "test_llm_retry_delay_defaults": [
+    "tests.test_llm_retry_delay_defaults.RetryDelayHelperTest.test_changed_llm_config_default_reaches_the_helper"
+    , "tests.test_llm_retry_delay_defaults.RetryDelayHelperTest.test_configured_settings_pass_through_unchanged"
+    , "tests.test_llm_retry_delay_defaults.RetryDelayHelperTest.test_omitted_settings_take_llm_config_defaults"
+    , "tests.test_llm_retry_delay_defaults.RetryDelaySitesTest.test_changed_llm_config_defaults_reach_the_run_params"
+    , "tests.test_llm_retry_delay_defaults.RetryDelaySitesTest.test_every_site_calls_the_helper_and_repeats_no_default"
+    , "tests.test_llm_retry_delay_defaults.RetryDelaySitesTest.test_no_app_module_repeats_a_retry_default"
   ]
   , "test_llm_review_regressions": [
     "tests.test_llm_review_regressions.DedupeSpeakersResolverTests.test_cycles_and_aliases_entering_them_are_rejected_without_swapping"
@@ -13120,6 +13130,7 @@
     , "tests.test_prompt_token_truncation.CastListTruncationTest.test_whole_book_cast_records_the_fact"
     , "tests.test_prompt_token_truncation.QualityRetryUsageShapeTest.test_below_limit_and_malformed_usage_keep_budget"
     , "tests.test_prompt_token_truncation.QualityRetryUsageShapeTest.test_dict_usage_near_limit_escalates_like_object"
+    , "tests.test_prompt_token_truncation.QualityRetryUsageShapeTest.test_reasoning_tokens_are_read_from_dict_and_object_usage"
     , "tests.test_prompt_token_truncation.SuspectPromptTokensTest.test_alternating_rules_do_not_hide_a_real_truncation"
     , "tests.test_prompt_token_truncation.SuspectPromptTokensTest.test_alternating_rules_with_faithful_counts_are_not_suspect"
     , "tests.test_prompt_token_truncation.SuspectPromptTokensTest.test_compressible_prompts_with_faithful_counts_are_not_suspect"
@@ -16264,6 +16275,7 @@
   , "test_runtime_preparation_fixes": [
     "tests.test_runtime_preparation_fixes.CorpusOptionalModelTests.test_missing_model_is_rejected_before_creating_attempts"
     , "tests.test_runtime_preparation_fixes.CorpusOptionalModelTests.test_optional_fallback_is_omitted_from_subprocess_argv"
+    , "tests.test_runtime_preparation_fixes.PreflightProviderTests.test_completion_count_uses_the_shared_usage_reader"
     , "tests.test_runtime_preparation_fixes.PreflightProviderTests.test_config_selects_complete_profile_and_rejects_wrong_shapes"
     , "tests.test_runtime_preparation_fixes.PreflightProviderTests.test_constructor_and_malformed_completions_fail_without_raising"
     , "tests.test_runtime_preparation_fixes.PreflightProviderTests.test_selected_provider_auth_headers_and_request_options_reach_sdk"
