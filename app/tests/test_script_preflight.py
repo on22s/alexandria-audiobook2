@@ -3188,6 +3188,36 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 with self.subTest(source=second, line=line):
                     self._assert_capacity(first + second, line, 2, 1)
 
+    def test_narration_with_its_own_sentence_keeps_the_copy_whole(self):
+        """Only the sentence inside the narration limits a copy to whole bodies (#2724).
+
+        A copy across such narration may not start or end inside a body, on
+        either side, and the limit holds for the rest of the run, through a
+        later interruption and through a skip tried after reading narration.
+        A mark that closes the first body or ends the narration is not inside
+        it: there the spaced spelling still counts a copy that starts inside
+        its first body, and the fused one follows the run's sentence rule.
+        """
+        first = '"Well," he said, "so long." She ran. '
+        cases = (
+            (first + '"Well," he said. They waited, when she cried, "so long, sir."',
+             "Well, so long.", 1, 1),
+            (first + '"Very well," he said. They waited, when she cried, "so long."',
+             "Well, so long.", 1, 1),
+            (first + '"Very well," Bob. They waited, "so long."', "Well, so long.", 1, 1),
+            ('"Go home now!" he said. "Go," he said. They waited, when she cried, '
+             '"home," and he added, "now, sir."', "Go home now.", 1, 1),
+            ('"Go home, I will!" he said. "Go," he said. They waited, when she cried, '
+             '"home," I said, "I will, sir."', "Go home, I will.", 1, 1),
+            (first + '"Very well." he said, "so long."', "Well, so long.", 2, 1),
+            (first + '"Very well," he said. "So long."', "Well, so long.", 2, 1),
+        )
+        for source, line, spaced, fused in cases:
+            for spelling, capacity in ((line, spaced),
+                                       (line.replace(" ", "").replace(",", ""), fused)):
+                with self.subTest(source=source, line=spelling):
+                    self._assert_capacity(source, spelling, 2, capacity)
+
     def test_a_single_quoted_interrupted_copy_is_not_counted_yet(self):
         """Pins today's verdict for single quotes (#2724 leftover R3).
 

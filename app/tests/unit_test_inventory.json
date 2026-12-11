@@ -16786,6 +16786,7 @@
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_mixed_boundary_source_keeps_two_copies_for_every_output_spelling"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_mixed_unicode_normalisation_of_one_word_is_not_a_duplicate"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_narration_that_starts_with_the_lines_next_word_is_still_skipped"
+    , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_narration_with_its_own_sentence_keeps_the_copy_whole"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_narrowed_ocr_span_preserves_later_adjacent_quote_boundaries"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_numeral_guard_falls_back_to_digits_without_an_offset_map"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_ocr_closer_does_not_extend_a_distinct_pair_to_the_next_copy"
