@@ -1242,7 +1242,7 @@ Request bodies are Pydantic models in `app/routers/*.py` — `GenerateScriptRequ
 <!-- api-reference-start -->
 ### Routes
 
-359 API operations across 19 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
+361 API operations across 19 router modules. Generated from `app/api_contract/routes.json` and the route docstrings in `app/routers/` by `app/update_readme_api_reference.py`; regenerate after changing a route. Framework routes (`/openapi.json`, `/docs`, `/redoc`) and static mounts are in the contract but are not application endpoints.
 
 #### System, config and status (`app/routers/system.py`)
 
@@ -1291,6 +1291,8 @@ Request bodies are Pydantic models in `app/routers/*.py` — `GenerateScriptRequ
 | `POST` | `/api/calibre/capture/cancel` | calibre capture cancel |
 | `POST` | `/api/calibre/capture/discard` | calibre capture discard |
 | `POST` | `/api/calibre/import` | calibre import |
+| `GET` | `/api/generate_script/bracket_roles` | get bracket roles endpoint |
+| `POST` | `/api/generate_script/bracket_roles` | save bracket roles endpoint |
 | `POST` | `/api/generate_script/preflight` | book preflight |
 | `GET` | `/api/generate_script/preflight/{job_id}` | book preflight status |
 | `POST` | `/api/generate_script/preflight/{job_id}/cancel` | book preflight cancel |
