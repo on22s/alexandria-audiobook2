@@ -9512,6 +9512,14 @@
     , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_the_position_rule_at_its_edges"
     , "tests.test_issue_2807_paragraph_final_quote.UnverifiedRowPositionTests.test_words_compare_no_looser_than_normalize_text"
   ]
+  , "test_issue_2839_light_novel_quote_shapes": [
+    "tests.test_issue_2839_light_novel_quote_shapes.LightNovelQuoteShapeTests.test_a_nested_pair_in_a_speech_that_reopens_a_paragraph"
+    , "tests.test_issue_2839_light_novel_quote_shapes.LightNovelQuoteShapeTests.test_a_quotation_and_a_contraction_inside_a_straight_speech"
+    , "tests.test_issue_2839_light_novel_quote_shapes.LightNovelQuoteShapeTests.test_a_single_quoted_thought_with_a_tag_is_left_to_the_model"
+    , "tests.test_issue_2839_light_novel_quote_shapes.LightNovelQuoteShapeTests.test_an_interruption_across_three_paragraphs"
+    , "tests.test_issue_2839_light_novel_quote_shapes.LightNovelQuoteShapeTests.test_corner_brackets_with_a_nested_pair"
+    , "tests.test_issue_2839_light_novel_quote_shapes.LightNovelQuoteShapeTests.test_square_brackets_inside_a_speech"
+  ]
   , "test_issue_2852_inverted_paste_gate": [
     "tests.test_issue_2852_inverted_paste_gate.ClippedDestinationTests.test_a_clipped_chunk_is_not_settled"
     , "tests.test_issue_2852_inverted_paste_gate.ClippedDestinationTests.test_a_clipped_chunk_keeps_the_display_refusing_without_a_possessive_target"
