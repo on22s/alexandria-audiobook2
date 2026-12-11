@@ -1333,6 +1333,7 @@
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_sealed_predecessor_keeps_its_resolved_rows"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_silence_clears_an_emitter_only_when_asserted_for_the_same_time"
     , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_source_roles_and_conventions"
+    , "tests.test_auto_quote_roles.AutoQuoteRoleTests.test_unspaced_rows_before_a_rules_chunk_pair_with_the_spaced_source"
   ]
   , "test_automatic_take_generation": [
     "tests.test_automatic_take_generation.AutomaticTakeGenerationTests.test_cancel_keeps_selected_audio_and_verified_archive_holds"
@@ -5366,6 +5367,10 @@
     , "tests.test_deterministic_retry.RepeatGuardSalvageTest.test_salvage_that_fails_the_quality_gate_still_stops"
     , "tests.test_deterministic_retry.RepeatGuardSalvageTest.test_salvaged_first_attempt_does_not_claim_to_be_a_retry"
     , "tests.test_deterministic_retry.RepeatGuardSalvageTest.test_temperature_zero_salvages_before_the_guard_stops"
+    , "tests.test_deterministic_retry.RetryHistoryProviderSwitchTest.test_a_deterministic_key_never_blocks_another_provider"
+    , "tests.test_deterministic_retry.RetryHistoryProviderSwitchTest.test_a_switch_during_a_rejected_reply_sends_the_secondary_the_original_request"
+    , "tests.test_deterministic_retry.RetryHistoryProviderSwitchTest.test_operator_pause_keeps_retry_history_only_on_the_same_provider"
+    , "tests.test_deterministic_retry.RetryHistoryProviderSwitchTest.test_repeat_guard_reads_the_planned_temperature_for_a_rejected_reply"
   ]
   , "test_diagnostic_constructor_contracts": [
     "tests.test_diagnostic_constructor_contracts.DiagnosticConstructorTests.test_chunk_probe_constructs_auto_params_and_publishes_real_quality"
@@ -16255,6 +16260,7 @@
     , "tests.test_runtime_ab_tools.RuntimeAbAnalyzerTests.test_legacy_resume_excludes_incomplete_wall_metric"
     , "tests.test_runtime_ab_tools.RuntimeAbAnalyzerTests.test_malformed_passes_and_zero_metrics_do_not_crash_or_disappear"
     , "tests.test_runtime_ab_tools.RuntimeAbAnalyzerTests.test_multiple_manifests_are_flagged_instead_of_chosen_arbitrarily"
+    , "tests.test_runtime_ab_tools.RuntimeAbAnalyzerTests.test_productive_rate_reads_the_completed_word_count"
     , "tests.test_runtime_ab_tools.RuntimeAbRunnerTests.test_failed_arm_is_counted_for_nonzero_final_status"
     , "tests.test_runtime_ab_tools.RuntimeAbRunnerTests.test_runtime_selection_fails_when_selected_alias_does_not_match"
     , "tests.test_runtime_ab_tools.RuntimeAbRunnerTests.test_set_model_keeps_caller_data_dir_untouched"
@@ -16955,6 +16961,7 @@
     , "tests.test_script_recovery.PairedQuoteCheckpointTests.test_every_paired_convention_matches_its_own_regions"
     , "tests.test_script_recovery.PairedQuoteCheckpointTests.test_marks_the_regions_keep_are_still_compared"
     , "tests.test_script_recovery.PairedQuoteCheckpointTests.test_marks_with_no_space_beside_them_match_their_own_regions"
+    , "tests.test_script_recovery.PairedQuoteCheckpointTests.test_rows_that_drop_an_unspaced_mark_and_join_its_words_still_match"
     , "tests.test_script_recovery.PairedQuoteCheckpointTests.test_rows_that_narrate_through_a_bracket_keep_their_word_boundaries"
     , "tests.test_script_recovery.PairedQuoteCheckpointTests.test_unspaced_changes_are_still_refused"
     , "tests.test_script_recovery.RecoveryTests.test_absent_or_malformed_segmentation_cannot_overwrite_an_occupied_row"
@@ -16982,6 +16989,7 @@
     , "tests.test_script_recovery.RecoveryTests.test_generation_claim_occurs_under_checkpoint_lock"
     , "tests.test_script_recovery.RecoveryTests.test_incomplete_selection_with_changed_stripped_matter_fails_closed"
     , "tests.test_script_recovery.RecoveryTests.test_inject_accepts_a_faithful_segmentation_and_advances_the_checkpoint"
+    , "tests.test_script_recovery.RecoveryTests.test_inject_appends_the_resolution_a_checkpoint_never_recorded"
     , "tests.test_script_recovery.RecoveryTests.test_inject_refuses_a_segmentation_that_drops_text"
     , "tests.test_script_recovery.RecoveryTests.test_instruct_detail_uses_the_failed_runs_delivery_direction"
     , "tests.test_script_recovery.RecoveryTests.test_malformed_fingerprint_digest_is_not_downgraded"
