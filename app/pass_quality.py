@@ -2157,7 +2157,9 @@ _AUTO_COMMON_WORD = rf"(?!(?i:he|she|they|we|you|i|it|who|which|that)\b){_AUTO_N
 # before any nested closing mark or emphasis marker, is shaped like speech.
 _AUTO_TERM_MODIFIER_LEAD = re.compile(r"\b(?:the|an?)\s+[^\W\d_][\w’'-]*\s+$", re.I)
 _AUTO_TERM_MODIFIER_HEAD = re.compile(r"[ \t]+[a-z]")
-_AUTO_CLAUSE_SHAPED_BODY = re.compile(r"[,;:!?…。！？，、—–]|--|\.[\"'’”»」』)\]_*]*\s*$")
+# One set of clause marks for the #2759 term check and the #2791 hint shapes (Rule 15).
+_AUTO_CLAUSE_MARKS = ",;:!?…。！？，、—–"
+_AUTO_CLAUSE_SHAPED_BODY = re.compile(rf"[{_AUTO_CLAUSE_MARKS}]|--|\.[\"'’”»」』)\]_*]*\s*$")
 _AUTO_COMMON_NOMINAL = rf"{_AUTO_COMMON_WORD}(?:\s+(?=(?-i:[a-z])){_AUTO_COMMON_WORD}){{0,3}}?"
 _AUTO_PLACEMENT_PREP = rf"(?:{_AUTO_LOCATION_PREP}|beneath|below)"
 _AUTO_QUALIFIED_LOCATION = (rf"(?:(?i:right|just|directly|immediately)\s+)?"
@@ -2621,6 +2623,76 @@ def _get_auto_quote_rows_end(source, entries, spans, first, continuations=()):
             or (current and current[2] == previous_row)):
         return None
     return previous_row + 1
+
+
+# #2791: the term shapes whose guessed role is only a hint. On PDNC the
+# narrate-everything stub lost no speech line when these stopped binding.
+# They were measured on English text only, so a paragraph with a letter
+# outside the Latin script keeps every guess, and CJK and full-width marks
+# count as clause marks and sentence ends.
+_AUTO_HINT_LETTER = re.compile(r"[A-Z][+\-−]{0,2}")
+_AUTO_HINT_NAME_WORD = re.compile(r"[A-Z][a-z0-9'’]*(?:[A-Z][a-z0-9'’]*)*(?:-[A-Za-z][A-Za-z0-9'’]*)*")
+_AUTO_HINT_WORD_MARK = re.compile(rf"[{_AUTO_CLAUSE_MARKS}.\-~*；：「」『』]")
+_AUTO_HINT_DASH_AFTER = re.compile(r"\s*[—–-]")
+_AUTO_HINT_SENTENCE_END = '.!?…"”’»。！？」』'
+# A name right after one of these verbs may be what was said ("he went 'Mister Grey'").
+# `_REPORTING_VERBS` stays narrow for quote recovery, so the other tenses and
+# the utterance verbs that can introduce a name are added here.
+_AUTO_HINT_SPEECH_VERB = re.compile(
+    rf"\b(?:{_REPORTING_VERBS}|says|say|saying|mumbled|mumbles|muttered|mutters|whispers|shouts|yelled|yells|"
+    r"cries|called|calls|replies|answers|asks|murmurs|screamed|screams|uttered|utters|groaned|sighed|gasped|"
+    r"added|repeated|went)[ \t]*[,:]?[ \t]*$", re.IGNORECASE)
+
+
+def _is_latin_script(text):
+    """Whether every letter in `text` is in the Latin script (#2791)."""
+    return all(char < "\u0250" or "\u1e00" <= char <= "\u1eff" for char in text if char.isalpha())
+
+
+def _is_auto_quote_hint(text, start, end):
+    """Whether a guessed role on the quote at text[start:end + 1] is only a
+    hint to the model (#2791).
+
+    It is for a capital letter not followed by a dash, and, inside a sentence,
+    for a name of two to four capitalised words not led by a speech verb and
+    for one bare word, in a paragraph written in the Latin script. Every other
+    guess binds.
+    """
+    line_end = text.find("\n", end + 1)
+    before = text[text.rfind("\n", 0, start) + 1:start]
+    after = text[end + 1:len(text) if line_end < 0 else line_end]
+    body = text[start + 1:end]
+    if not _is_latin_script(before + body + after):
+        return False
+    if (_AUTO_HINT_LETTER.fullmatch(body.strip()) and (before.strip() or after.strip())
+            and not _AUTO_HINT_DASH_AFTER.match(after)):
+        return True
+    lead = before.rstrip()
+    if not lead or lead[-1] in _AUTO_HINT_SENTENCE_END:
+        return False
+    words = body.split(" ")
+    if (2 <= len(words) <= 4 and all(_AUTO_HINT_NAME_WORD.fullmatch(word) for word in words)
+            and not _AUTO_HINT_SPEECH_VERB.search(before)):
+        return True
+    return len(body.split()) == 1 and not _AUTO_HINT_WORD_MARK.search(body.strip())
+
+
+def get_auto_quote_reply_spans(text, analysis, auto_quote_roles):
+    """-> the `auto_quote_spans` of `text` that a model's reply must match (#2791).
+
+    Under the current policy a role a rule decided binds the reply. A role no
+    rule decided (`auto_quote_defaults`) is the quote mark's guess: where it
+    is only a hint, the span is left to the model, as None. Older policies
+    keep every role.
+    """
+    spans = analysis.get("auto_quote_spans")
+    if auto_quote_roles is not True or not spans:
+        return spans
+    hints = {(start, end) for start, end, _ in analysis.get("auto_quote_defaults", ())
+             if _is_auto_quote_hint(text, start, end)}
+    if not hints:
+        return spans
+    return [(start, end, None if (start, end) in hints else role) for start, end, role in spans]
 
 
 def matches_auto_quote_roles(source, entries, spans, continuations=()):
@@ -3810,7 +3882,7 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
         ordinary_start = 0
         analyses = iter_chunk_quote_analyses(admitted_chunks, auto_quote_roles=auto_quote_roles)
         for index, (chunk, analysis) in enumerate(zip(admitted_chunks[:chunks_done], analyses)):
-            spans = analysis.get("auto_quote_spans")
+            spans = get_auto_quote_reply_spans(chunk, analysis, auto_quote_roles)
             if not spans:
                 continue
             # Historical rows before this chunk retain their original comparison.
@@ -3916,7 +3988,7 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                          "message": "A run of source words is absent from the response."})
     if auto_quote_roles and quoted_must_be_spoken and unquoted_must_be_narrator:
         analysis = quote_analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
-        spans = analysis.get("auto_quote_spans")
+        spans = get_auto_quote_reply_spans(source_text, analysis, auto_quote_roles)
         if is_attached_auto_quote_policy(auto_quote_roles):
             quote_analysis = analysis
     else:
