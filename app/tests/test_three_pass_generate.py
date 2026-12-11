@@ -187,7 +187,8 @@ class PassHelperTests(unittest.TestCase):
 
     def test_prose_before_a_quoted_term_stays_in_the_narration(self):
         for gap in ("\n\n", "\n \n", "\n\xa0\n", "\u2029"):
-            for word in ("The", "An", "Those", "My", "Then", "Each", "Tom’s", "When", "By"):
+            for word in ("The", "An", "Those", "My", "Then", "Each", "Tom’s", "When", "By",
+                         "Or", "Thus", "Therefore"):
                 lead = f"It's here.{gap}{word}"
                 source = f"{lead} “weatherproof” crate leaked."
                 analysis = tp.analyze_outer_quote_regions(source)
@@ -196,8 +197,10 @@ class PassHelperTests(unittest.TestCase):
                         rows, _ = tp.quote_regions_decision(mode, source, analysis)
                         self.assertEqual({"type": "NARRATOR", "text": lead}, rows[0])
                         self.assertFalse(any("source_label" in row for row in rows))
-        explicit = tp.split_outer_quote_regions("Then: “Ready!”")
-        self.assertEqual("Then", explicit[0]["source_label"])
+        for name in ("All", "Both"):
+            with self.subTest(name=name):
+                explicit = tp.split_outer_quote_regions(f"{name}: “Aye!”")
+                self.assertEqual([{"type": "SPOKEN", "text": "Aye!", "source_label": name}], explicit)
 
     def test_reporting_clause_is_not_treated_as_source_speaker_label(self):
         source = 'She said “Come home.”'

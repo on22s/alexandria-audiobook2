@@ -36,6 +36,9 @@ class SegmentQualityTests(unittest.TestCase):
                 self.assertEqual(['SPOKEN'], [row['type'] for row in speech])
 
     def test_metadata_and_labels_start_at_the_same_paragraph_break(self):
+        wrapped_name = "Intro.\n\nAlpha\u2028Mara"
+        self.assertEqual([_seg(wrapped_name), _seg("Wait!", "SPOKEN")],
+                         split_outer_quote_regions(f"{wrapped_name}「Wait!」"))
         wrapped = "“Left”\nHeading Text\n“Right”"
         self.assertEqual([_seg("Left", "SPOKEN"), _seg("Heading Text"), _seg("Right", "SPOKEN")],
                          split_outer_quote_regions(wrapped))

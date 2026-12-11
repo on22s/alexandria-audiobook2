@@ -55,6 +55,17 @@ class ParagraphFollowupTests(unittest.TestCase):
             self.assertEqual(0, spans[0][0])
             self.assertEqual(len(source), spans[-1][1])
 
+    def test_scene_continuation_stops_at_the_next_paragraph(self):
+        for gap in ("\u2028", *SEPARATORS):
+            with self.subTest(gap=gap):
+                source = f"‘Rain fell.\n\n* * *\n\nThe hall{gap}emptied.’ 'Who called?' Ada asked."
+                spans = pass_quality.get_single_quoted_speech_spans(source)
+                speeches = [source[start:end] for _, start, end, _ in spans]
+                expected = ["Who called?"]
+                if gap == "\u2028":
+                    expected.insert(0, source[1:source.index("’")])
+                self.assertEqual(expected, speeches)
+
     def test_quote_walkers_and_source_agree_on_paragraph_boundaries(self):
         for gap in (*SEPARATORS, "\r\n\u2003\n", "\n\n\n\n"):
             with self.subTest(gap=gap):

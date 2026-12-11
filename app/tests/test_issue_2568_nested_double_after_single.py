@@ -109,6 +109,26 @@ class NestedQuoteBesideDoubleSpeechTests(unittest.TestCase):
                             for report in self._gate(source, extra):
                                 self.assertIn("mixed_quote_region", _codes(report))
 
+    def test_repeated_nested_words_do_not_license_outer_delimiters(self):
+        for source, index, rows in (
+                ("‘I said “go” before dawn. Another.’ “go”", 1,
+                 [{"type": "SPOKEN", "text": "I said “go” before dawn. Another."},
+                  {"type": "SPOKEN", "text": "go"}]),
+                (f"“go” he cried. ‘{FIRST}’{TAIL}", 0,
+                 [{"type": "SPOKEN", "text": "go"},
+                  {"type": "NARRATOR", "text": "he cried."},
+                  {"type": "SPOKEN", "text": "I told him"},
+                  {"type": "SPOKEN", "text": "“go” before dawn."}] + ENDING)):
+            with self.subTest(source=source):
+                for report in self._gate(source, rows):
+                    self.assertTrue(report["passed"], report["findings"])
+                marked = rows.copy()
+                marked[index] = {"type": "SPOKEN", "text": "“go”"}
+                for report in self._gate(source, marked):
+                    self.assertFalse(report["passed"])
+                    self.assertIn(("mixed_quote_region", index + 1),
+                                  [(f["code"], f.get("entry_number")) for f in report["findings"]])
+
     def test_speech_after_a_tag_colon_or_ending_inside_a_pair(self):
         for opener, closer in OUTER.values():
             for lead, words in (("She said: ", "I told him “go”."),
