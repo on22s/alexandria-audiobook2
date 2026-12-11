@@ -272,6 +272,23 @@ class HintShapeTests(unittest.TestCase):
                 if not hint:
                     self.assertEqual(["quote_region_misclassified"], [f["code"] for f in report["findings"]])
 
+    def test_the_issue_2793_shapes_are_hints_whatever_the_parse_says(self):
+        # #2793 lists one-word quotes the #2759 parse frees although they are
+        # speech. Each one is also a bare word mid-sentence, which #2791 made a
+        # hint, so a rule that binds them after the parse could not change the
+        # reply the gate accepts. A longer body is the only shape left to the parse.
+        cases = {"He said a quick “Thanks” sir.": True, "He heard a faint “Help” mum.": True,
+                 "He muttered a quiet “Thanks” verdict.": True, "He shouted an angry “No” verdict.": True,
+                 "She called a cheerful “Hello” upstairs.": True, "They shouted the same “Help” hour after hour.": True,
+                 "He shouted an angry “No way” verdict.": False}
+        for middle, hint in cases.items():
+            text = LEAD + middle + TAIL
+            rows = [{"type": "NARRATOR", "text": text.split("\n\n")[0]}] + TAIL_CORRECT
+            with self.subTest(middle):
+                self.assertTrue(validate(text, rows)["passed"])
+                with patch.object(pq, "_is_auto_quoted_noun_modifier", return_value=False):
+                    self.assertEqual(hint, validate(text, rows)["passed"])
+
 
 if __name__ == "__main__":
     unittest.main()
