@@ -51,6 +51,27 @@ class AutoQuoteRoleTests(unittest.TestCase):
                 wrong[0]["type"] = "SPOKEN" if wrong[0]["type"] == "NARRATOR" else "NARRATOR"
                 self.assertFalse(worker.validate_segment_for_params(text, wrong, params, analysis)["passed"])
 
+    def test_every_auto_gate_site_asks_the_one_policy_function(self):
+        # #2755: Step 1's route, the segment gate and the run's policy all ask
+        # get_auto_quote_gate_policy whether Auto quote roles apply (Rule 15).
+        import pass_quality as pq
+        analysis = worker.analyze_outer_quote_regions(SOURCE, auto_quote_roles=True)
+        self.assertTrue(analysis.get("auto_quote_spans"))
+        wrong = [narrator(SOURCE)]
+        params = LLMGenParams(segmentation="auto", auto_quote_roles=True)
+        self.assertEqual("auto_quote_roles_disagree", worker.quote_regions_decision(
+            "auto", SOURCE, analysis, auto_quote_roles=True, with_reason=True)[2])
+        self.assertIs(True, worker.get_segment_auto_quote_policy(params))
+        self.assertEqual(["quote_region_misclassified"], [f["code"] for f in pq.validate_segment_quality(
+            SOURCE, wrong, analysis, auto_quote_roles=True)["findings"]])
+        with patch.object(worker, "get_auto_quote_gate_policy", return_value=False), \
+                patch.object(pq, "get_auto_quote_gate_policy", return_value=False):
+            self.assertEqual("segment_gate_passed", worker.quote_regions_decision(
+                "auto", SOURCE, analysis, auto_quote_roles=True, with_reason=True)[2])
+            self.assertIs(False, worker.get_segment_auto_quote_policy(params))
+            self.assertNotIn("quote_region_misclassified", [f["code"] for f in pq.validate_segment_quality(
+                SOURCE, wrong, analysis, auto_quote_roles=True)["findings"]])
+
     def test_only_the_ambiguous_quotation_can_take_either_role(self):
         text = "“Stay,” Tavi said. ‘North!’ “Wait!”"
         for middle in ([narrator("Tavi said. ‘North!’")], [narrator("Tavi said."), spoken("North!")]):
@@ -436,7 +457,7 @@ class AutoQuoteRoleTests(unittest.TestCase):
                     # A bracketed aside with no verb the rules name is never an agreement (#2625 round 31).
                     radio + "As the clerk guessed [the answer] a moment earlier, the brass radio was turned off. ")
         # A qualifier that would mark the device's own emission unasserted never
-        # forces speech in the fresh policy: Pass 2 decides (#2625 round 32).
+        # forces speech in the fresh policy: the Step 1 model decides (#2625 round 32).
         emission_frame = ("The brass radio was (as the clerk guessed) still playing a warning today. ",
                           "The brass radio was (as the clerk disputed) still playing a warning today. ",
                           "The brass radio was (as the clerk guessed just then) still playing a warning today. ",
