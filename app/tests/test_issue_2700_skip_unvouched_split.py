@@ -32,14 +32,13 @@ OPEN_CONTINUATION = "and that was all,” she said. He left."
 REFUSAL = [{"code": "unvouched_quote_split", "entry_number": 1,
             "message": "The quote marks do not settle which text is speech."}]
 QUOTE_CONTROLS = ("three_pass_quoted_must_be_spoken", "three_pass_unquoted_must_be_narrator")
+# The quote gate runs before Skip's own check. Where the marks do not settle
+# which `s’` closes the speech, the gate refuses the marks' split first (#2852).
+UNRESOLVED_REFUSAL = [{"code": "mixed_quote_region", "entry_number": 1, "rule": "unresolved_single_boundary",
+                       "message": "The source does not establish where the single-quoted speech ends."}]
 UNVOUCHED_SOURCES = {
-    "2700": ISSUE_SOURCE,
     "2569 clipped": HEAD + " She said the password ‘Silver birch’ from the old manual",
     "2569 completed": HEAD + " She said the password ‘Silver birch’ from the old manual.",
-    "2571a clipped": HEAD + " Mara yelled ‘Run!’ (her sole warning) and dashed past the Rev.",
-    "2571a completed": HEAD + " Mara yelled ‘Run!’ (her sole warning) and dashed past the Rev. Green.",
-    "2571b clipped": HEAD + " Mara yelled ‘Run!’ (her sole warning) and ran across the flooded.",
-    "2571b completed": HEAD + " Mara yelled ‘Run!’ (her sole warning) and ran across the flooded road.",
     # Only `uncertain_single_quoted_speech` is set: no sibling speech is left out.
     "uncertain only": "‘Yes’ she said, raising 'Exhibit «Q»' to the jurors’ faces. Mara left.",
     # Only `unadopted_single_quote_spans` is set: `‘Then go,’` would be NARRATOR.
@@ -64,7 +63,30 @@ UNVOUCHED_SOURCES = {
     # narration fits a British speech too, so Skip still refuses it.
     "2709 term in narration, later unlisted elision": (
         "Pap called it ‘courtin’. “Git,” he says, so I went on whittlin’."),
+    # #2571: the chunk ends where a destination may be cut, even when it ends
+    # the book, so the display does not settle the later speech.
+    "2571a clipped": HEAD + " Mara yelled ‘Run!’ (her sole warning) and dashed past the Rev.",
+    "2571b clipped": HEAD + " Mara yelled ‘Run!’ (her sole warning) and ran across the flooded.",
+    # #2852 review: words after a lead-in can be a title, whatever they end
+    # on, so they settle nothing.
+    "lead-in title": HEAD + " The clerk said ‘Hamlet’ was sold out and left.",
+    "lead-in title ending ?": HEAD + " Mara said ‘Who Goes There?’ was sold out.",
+    "lead-in title ending ,": HEAD + " Mara said ‘Hamlet,’ the play, was sold out.",
+    "lead-in title ending !": HEAD + " Mara said ‘Oklahoma!’ was sold out.",
+    # Owner decision 2026-12-11: so a lead-in speech settles nothing either.
+    # Round 2 saved these rows (#2700 and the #2571 completed controls); main
+    # and this branch refuse them.
+    "2700": ISSUE_SOURCE,
+    "2571a completed": HEAD + " Mara yelled ‘Run!’ (her sole warning) and dashed past the Rev. Green.",
+    "2571b completed": HEAD + " Mara yelled ‘Run!’ (her sole warning) and ran across the flooded road.",
+    # #2852 known limit: a truthful nested speech that ends on a plural `s’`.
+    "nested speech ending s’": "‘We fixed the Smiths’ fence and shouted “Done!” for the Joneses’ she said. Mara left.",
 }
+# The sources whose possessive-shaped closer the marks do not settle (#2852).
+UNRESOLVED_SOURCES = frozenset({"2569 clipped", "2569 completed", "uncertain only", "2709 exhibit",
+                                "2571a clipped", "2571b clipped", "lead-in title", "lead-in title ending ?",
+                                "lead-in title ending ,", "lead-in title ending !", "2700", "2571a completed",
+                                "2571b completed", "nested speech ending s’"})
 
 # Correct Skips main saves; the rows are main's. Titles, nicknames, scare
 # quotes, elisions and dialect in double-quote dialogue, and nested speech
@@ -78,6 +100,11 @@ CORRECT_SKIPS = {
     "displayed exhibit": (
         HEAD, [("SPOKEN", "Yes"),
                ("NARRATOR", "she said, holding up 'Exhibit «Q»' to the jurors’ faces.")]),
+    # #2852: a later speech that its own closing tag follows. A speech after a
+    # lead-in tag is refused (`UNVOUCHED_SOURCES`, owner decision 2026-12-11).
+    "speech tagged after": (HEAD + " ‘Run!’ Mara shouted.", [
+        ("SPOKEN", "Yes"), ("NARRATOR", "she said, holding up 'Exhibit «Q»' to the jurors’ faces."),
+        ("SPOKEN", "Run!"), ("NARRATOR", "Mara shouted.")]),
     "dq+title narr": (
         "“Come here,” she said. Later she read ‘Hamlet’ aloud to him.",
         [("SPOKEN", "Come here,"),
@@ -244,14 +271,14 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
         return harness.api("post", "/api/generate_script/skip",
                            {"chunk": checkpoint["failed"]["chunk"]})
 
-    def _assert_refused(self, harness, path, checkpoint):
+    def _assert_refused(self, harness, path, checkpoint, findings=REFUSAL):
         token = script.get_script_recovery_token(checkpoint)
         before = harness.snapshot()
         response = self._skip(harness, checkpoint)
         self.assertEqual(422, response.status_code, response.text)
         detail = response.json()["detail"]
         self.assertIn("paste a segmentation by hand", detail["message"])
-        self.assertEqual(REFUSAL, detail["findings"])
+        self.assertEqual(findings, detail["findings"])
         after = json.loads(path.read_text())
         self.assertEqual(before, harness.snapshot())
         self.assertEqual(token, script.get_script_recovery_token(after))
@@ -273,13 +300,14 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
     def test_skip_refuses_an_unvouched_split_and_keeps_the_checkpoint(self):
         for label, source in UNVOUCHED_SOURCES.items():
             with self.subTest(source=label):
-                self._assert_refused(*self._failed_segment(source))
+                self._assert_refused(*self._failed_segment(source), findings=(
+                    UNRESOLVED_REFUSAL if label in UNRESOLVED_SOURCES else REFUSAL))
 
     def test_a_quote_control_turned_off_does_not_license_the_split(self):
         # The controls set what the model's rows are checked against; they do
         # not make the marks' split right. Each control alone, then both.
         for off in ((QUOTE_CONTROLS[0],), (QUOTE_CONTROLS[1],), QUOTE_CONTROLS):
-            for label in ("2700", "uncertain only", "unadopted only", "open continuation"):
+            for label in ("2569 clipped", "uncertain only", "unadopted only", "open continuation"):
                 with self.subTest(off=off, source=label):
                     self._assert_refused(*self._failed_segment(UNVOUCHED_SOURCES[label], off=off))
 
@@ -336,8 +364,9 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
                     self.assertEqual((None, None), quote_regions_decision("lexical", source, analysis))
                     _rows, resolution = quote_regions_decision("quotes", source, analysis)
                 self.assertEqual("quote_forced", resolution)
-        # The issue's sources are refused for their single-quoted speech.
-        self.assertTrue(is_single_quote_split_unvouched(analyze_outer_quote_regions(ISSUE_SOURCE)))
+        # The #2569 sources are refused for their single-quoted speech.
+        self.assertTrue(is_single_quote_split_unvouched(
+            analyze_outer_quote_regions(UNVOUCHED_SOURCES["2569 clipped"])))
         self.assertFalse(is_single_quote_split_unvouched(analyze_outer_quote_regions(OPEN_CONTINUATION)))
 
     def test_a_forced_split_the_marks_settle_is_not_refused(self):
@@ -376,7 +405,8 @@ class SkipUnvouchedSplitTests(unittest.TestCase):
                 self.assertEqual(certified, resolution)
                 if resolution == "quote_forced":
                     self.assertTrue(is_marks_split_unvouched(analysis))
-                    self._assert_refused(*self._failed_segment(source))
+                    self._assert_refused(*self._failed_segment(source), findings=(
+                        UNRESOLVED_REFUSAL if analysis.get("unresolved_single_boundary") else REFUSAL))
                 else:
                     self.assertFalse(is_marks_split_unvouched(analysis))
                     self._assert_saved(*self._failed_segment(source),
