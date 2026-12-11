@@ -9298,6 +9298,7 @@
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_a_term_inside_one_speech_keeps_mains_regions"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_each_listed_elision_reads_as_one"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_known_limits_keep_mains_certification"
+    , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_narration_immediately_after_the_opener_keeps_the_split_uncertain"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_the_closer_search_replays_each_mark_once"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_the_elision_words_are_a_closed_list"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_the_issue_splits_are_the_marks_own"
