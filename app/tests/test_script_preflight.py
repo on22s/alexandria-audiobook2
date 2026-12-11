@@ -3315,8 +3315,17 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 ("‘Go,’ she said, ‘home “now” then.’", ["go", "home", "now", "then"], 1),
                 ("‘Go,’ he said, ‘home.’ “Go, ‘home.” Now,’ she said.", ["go", "home"], 2),
                 ('"Go home," he said. "I told her, \'Go,\' then he said, \'home.\'"',
-                 ["go", "home"], 1)):
+                 ["go", "home"], 1),
+                # The first body holds the double quote: the copy runs from it to
+                # the next body at the same depth, not from the inner quote.
+                ("‘Sign it “Pickwick,” then,’ said Sam; ‘it is a good name.’",
+                 ["sign", "it", "pickwick", "then", "it", "is", "a", "good", "name"], 1)):
             self._assert_exact_capacity(source, words, capacity)
+        # A single span that opens on a double's first character is not a body,
+        # so it makes no copy of the fused line to count against.
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Gohomeshesaidnowgo.", f"C{i}") for i in range(2)],
+            "“‘Go home,” she said, now.’ ‘Go home,’ he said."))
 
     def test_seam_duplicate_narration_excludes_source_excluded_quotes_symmetrically(self):
         """Role-specific seam checks exclude source-excluded quotes from narrator counts (#2558)."""

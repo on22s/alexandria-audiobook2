@@ -1443,8 +1443,19 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
         nonlocal source_interruptions
         if source_interruptions is None:
             jumps = {}
-            for (_previous_begin, previous_stop), (begin, stop) in zip(
-                    source_quotation_ranges, source_quotation_ranges[1:]):
+            pairs = []
+            open_ranges = []
+            last_child = {}
+            for begin, stop in source_quotation_ranges:
+                while open_ranges and open_ranges[-1][1] <= begin:
+                    open_ranges.pop()
+                parent = (open_ranges[-1] if open_ranges and stop <= open_ranges[-1][1]
+                          else None)
+                if parent in last_child:
+                    pairs.append((last_child[parent], (begin, stop)))
+                last_child[parent] = (begin, stop)
+                open_ranges.append((begin, stop))
+            for (_previous_begin, previous_stop), (begin, stop) in pairs:
                 if previous_stop >= begin:
                     continue
                 hard = bisect_left(source_hard_boundaries, previous_stop)
