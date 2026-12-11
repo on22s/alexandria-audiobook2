@@ -1962,7 +1962,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             result.update(_get_auto_quote_reading(text, _all_single_spans, auto_quote_roles, previous_tail,
                                                   next_head, abstention_sink=abstentions))
             if abstentions:
-                # The quotes the parse gate left to Pass 2 (#2625), with the reason.
+                # The quotes the parse gate left to the Step 1 model (#2625), with the reason.
                 result["auto_quote_abstentions"] = abstentions
         elif repairs or unpaired_opener or _contains_paired_quote(text) or _all_single_spans:
             result["auto_quote_unverified"] = True
@@ -6152,7 +6152,7 @@ class AutoQuoteRoleAbstention(Exception):
     """Auto's rules and the dependency parse did not confirm the same report verb (#2625).
 
     Raised while one quote's role is being decided. The quote is then left
-    to Pass 2, exactly as an ambiguous reading is.
+    to the Step 1 model, exactly as an ambiguous reading is.
     """
 
     def __init__(self, reason):
@@ -6309,7 +6309,7 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, repo
     if examined is None:
         # The rules named no listed matrix verb: a head subordinator or noun
         # prefix hid one, or the verb ("announced") is not on the list. No
-        # token can be compared, so the clause is left to Pass 2 (#2625).
+        # token can be compared, so the clause is left to the Step 1 model (#2625).
         return False, (clause, None, None)
     return False, examined
 

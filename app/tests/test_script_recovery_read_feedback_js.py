@@ -284,6 +284,29 @@ assert(!panel.innerHTML.includes('could not be read'));
 assert.strictEqual(element('btn-retry-script').style.display, 'inline-block');
 ''')
 
+    def test_a_keyed_skip_or_paste_refusal_shows_the_translation(self):
+        # #2713: a legacy checkpoint refuses Skip and paste with a keyed
+        # message; the panel shows the translated text, not the English.
+        self.run_scenario(r'''
+for (const handler of ['onSkipRecoveryChunk', 'onInjectRecoverySegmentation']) {
+    reset();
+    context._scriptRecoveryDetail = detail();
+    element('script-recovery-inject').value = '[{"type":"SPOKEN","text":"x"}]';
+    context.API.post = async () => {
+        const refusal = Error('ENGLISH depth refusal');
+        refusal.status = 409;
+        refusal.detail = 'ENGLISH depth refusal';
+        refusal.messageKey = 'safety.generation.recovery_quote_depth_unknown';
+        throw refusal;
+    };
+    context.describeApiError = error => 'TRANSLATED ' + error.messageKey;
+    await context[handler]();
+    const shown = element('script-recovery-findings').innerHTML;
+    assert(shown.includes('TRANSLATED safety.generation.recovery_quote_depth_unknown'), handler + ': ' + shown);
+    assert(!shown.includes('ENGLISH'), handler + ': ' + shown);
+}
+''')
+
     def test_existing_selection_guard_still_blocks_a_changed_book_fallback(self):
         self.run_scenario(r'''
 reset();

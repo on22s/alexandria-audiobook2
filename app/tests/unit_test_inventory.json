@@ -9263,6 +9263,22 @@
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_the_issue_splits_are_the_marks_own"
     , "tests.test_issue_2709_quote_walker_ambiguity.QuoteWalkerAmbiguityTests.test_unclosed_openers_keep_the_pair_cache_small"
   ]
+  , "test_issue_2713_recovery_quote_depth": [
+    "tests.test_issue_2713_recovery_quote_depth.CarriedDepthPasteTests.test_the_speech_tail_as_narration_is_refused"
+    , "tests.test_issue_2713_recovery_quote_depth.CarriedDepthPasteTests.test_the_truthful_rows_pass"
+    , "tests.test_issue_2713_recovery_quote_depth.DisplayedObjectRepairTests.test_the_exhibit_label_stays_in_the_narrator_row"
+    , "tests.test_issue_2713_recovery_quote_depth.DisplayedObjectRepairTests.test_without_the_guard_the_repair_splits_the_label"
+    , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_a_chunk_without_quotes_is_refused_too"
+    , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_paste_refuses_truthful_and_wrong_rows_alike"
+    , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_skip_refuses_every_continuation_shape"
+    , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_the_first_chunk_has_a_known_depth"
+    , "tests.test_issue_2713_recovery_quote_depth.LegacyCheckpointDepthTests.test_the_refusal_is_translated"
+    , "tests.test_issue_2713_recovery_quote_depth.MixedConventionRecoveryTests.test_british_sibling_is_never_saved_as_the_forced_split"
+    , "tests.test_issue_2713_recovery_quote_depth.MixedConventionRecoveryTests.test_later_same_convention_closer_saves_only_the_two_row_reading"
+    , "tests.test_issue_2713_recovery_quote_depth.MixedConventionRecoveryTests.test_yes_family_truthful_rows_pass"
+    , "tests.test_issue_2713_recovery_quote_depth.SkipGateOrderTests.test_a_split_the_gate_refuses_keeps_the_gate_refusal"
+    , "tests.test_issue_2713_recovery_quote_depth.SkipGateOrderTests.test_an_unvouched_split_names_the_marks_not_the_gate"
+  ]
   , "test_issue_2735_unpaired_quote_auto_roles": [
     "tests.test_issue_2735_unpaired_quote_auto_roles.CheckpointBeforeUpgradeTests.test_interrupted_run_from_the_old_code_resumes_through_retry"
     , "tests.test_issue_2735_unpaired_quote_auto_roles.CheckpointBeforeUpgradeTests.test_saved_prefix_with_the_old_split_still_matches"
@@ -16990,7 +17006,8 @@
     , "tests.test_script_recovery_matrix.ScriptRecoveryMatrixTests.test_selection_fence_bundle_mutation"
   ]
   , "test_script_recovery_read_feedback_js": [
-    "tests.test_script_recovery_read_feedback_js.ScriptRecoveryReadFeedbackJsTests.test_a_later_successful_read_clears_the_unknown_state"
+    "tests.test_script_recovery_read_feedback_js.ScriptRecoveryReadFeedbackJsTests.test_a_keyed_skip_or_paste_refusal_shows_the_translation"
+    , "tests.test_script_recovery_read_feedback_js.ScriptRecoveryReadFeedbackJsTests.test_a_later_successful_read_clears_the_unknown_state"
     , "tests.test_script_recovery_read_feedback_js.ScriptRecoveryReadFeedbackJsTests.test_absence_and_fence_clear_detail_so_fallback_and_copy_stay_inert"
     , "tests.test_script_recovery_read_feedback_js.ScriptRecoveryReadFeedbackJsTests.test_accepted_retry_survives_later_generate_rejection"
     , "tests.test_script_recovery_read_feedback_js.ScriptRecoveryReadFeedbackJsTests.test_accepted_selector_switch_invalidates_a_held_detail_read"
