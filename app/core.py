@@ -552,6 +552,11 @@ def _task_log_path(task_name: str) -> str:
     return os.path.join(API_LOG_DIR, f"{safe}-latest.log")
 
 
+# How many task logs this process has started, by task. A batch appends its
+# run_end only to a log it started itself, never to the previous run's (#2743).
+_started_task_logs = {}
+
+
 def _init_task_log(task_name: str, extra_header: str = "") -> str:
     """Start a fresh on-disk log for a task run with a header banner, swallowing
     any OSError (e.g. read-only filesystem). Returns the log path regardless."""
@@ -559,6 +564,7 @@ def _init_task_log(task_name: str, extra_header: str = "") -> str:
     try:
         with open(log_path, "w", encoding="utf-8") as f:
             f.write(f"# {task_name} log — {time.strftime('%Y-%m-%d %H:%M:%S')}\n{extra_header}")
+        _started_task_logs[task_name] = _started_task_logs.get(task_name, 0) + 1
     except OSError as error:
         record_failure('task_log_create_failed', error, task=task_name, resource=log_path)
     return log_path
@@ -1820,7 +1826,11 @@ _RUN_END_STATES = {'completed': 'finished', 'failed': 'failed', 'cancelled': 'ca
 
 
 def record_task_run_end(task_name, status, elapsed_seconds, log_path):
-    """Append the run_end line to the task log file and write its diagnostics record."""
+    """Append the run_end line to the task log file and write its diagnostics record.
+
+    `log_path` None writes the record only. Best-effort: the callers run it
+    ahead of their state cleanup, so no failure here may escape (#2743).
+    """
     def report(line):
         if not log_path:
             return
@@ -1829,10 +1839,13 @@ def record_task_run_end(task_name, status, elapsed_seconds, log_path):
                 handle.write(line + '\n')
         except OSError as error:
             record_failure('task_log_write_failed', error, task=task_name, resource=log_path)
-    from review_startup import record_run_event
-    record_run_event('run_end', {'task': task_name, 'status': status,
-                                 'elapsed_seconds': round(elapsed_seconds, 1)},
-                     report=report, one_line=True)
+    try:
+        from review_startup import record_run_event
+        record_run_event('run_end', {'task': task_name, 'status': status,
+                                     'elapsed_seconds': round(elapsed_seconds, 1)},
+                         report=report, one_line=True)
+    except Exception as error:
+        record_failure('task_run_end_failed', error, task=task_name, resource=log_path)
 
 
 def _run_claimed_background_task(task_name: str, callback) -> None:
@@ -1841,6 +1854,7 @@ def _run_claimed_background_task(task_name: str, callback) -> None:
     run_id = None
     error = None
     run_started = time.monotonic()
+    logs_started = _started_task_logs.get(task_name, 0)
     with _gpu_lock:
         owner = _task_claims.get(task_name)
         direct_claim = owner["id"] if owner is not None and owner["phase"] == "claimed" else None
@@ -1869,9 +1883,13 @@ def _run_claimed_background_task(task_name: str, callback) -> None:
             if "pid" in state:
                 state["pid"] = None
         if task_name in BATCH_RUN_END_TASKS:
+            # A batch refused before it started its log records run_end in
+            # diagnostics only; the file on disk is the previous run's.
+            log_started = _started_task_logs.get(task_name, 0) != logs_started
             record_task_run_end(task_name,
                                 _RUN_END_STATES[_run_history_final_status(state, task_name, error)],
-                                time.monotonic() - run_started, _task_log_path(task_name))
+                                time.monotonic() - run_started,
+                                _task_log_path(task_name) if log_started else None)
         state["running"] = False
         state.pop("run_id", None)
         if run_id:
@@ -2093,6 +2111,14 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                         log_fh.flush()
                     except OSError as e:
                         record_failure('worker_log_write_failed', e, task=task_name, resource=log_file)
+                        # As on the write path below: warn once, close, stop writing to disk.
+                        state["logs"].append(f"WARNING: Log file write failed ({type(e).__name__}). "
+                                             "Subsequent logs will only appear in memory.")
+                        try:
+                            log_fh.close()
+                        except OSError:
+                            pass
+                        log_fh = None
                     log_lines_since_flush = 0
                     last_flush_time = time.time()
                 if not state.get("paused"):

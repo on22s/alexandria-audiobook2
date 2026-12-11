@@ -740,5 +740,217 @@ class AdaptedRequestRepeatGuardTest(unittest.TestCase):
         self.assertEqual(2, len(client.calls))
 
 
+
+class RetryHistoryProviderSwitchTest(unittest.TestCase):
+    """#2522: retry history stays with the provider that built it.
+
+    A real OpenAI SDK on a mock transport answers for each provider, inside a
+    real FailoverClient. The feedback, attempt count and deterministic keys a
+    primary built must not reach the secondary, and the repeat guard must read
+    the temperature the planned request sends, not the typed one.
+    """
+
+    setUp = DeterministicRetryTest.setUp
+    _restore = DeterministicRetryTest._restore
+
+    GOOD = json.dumps([{"speaker": "NARRATOR", "text": "one two three",
+                        "instruct": "neutral"}])
+    # Parses, but the quality gate rejects it, so the retry carries feedback.
+    REJECTED = json.dumps([{"speaker": "NARRATOR", "text": "", "instruct": ""}])
+    FEEDBACK = "Your previous response was rejected"
+
+    @staticmethod
+    def _gate(entries):
+        passed = all(entry.get("text") for entry in entries)
+        return {"passed": passed, "findings": [] if passed else [{"code": "empty_entry"}]}
+
+    @staticmethod
+    def _reply(body, content):
+        return httpx2.Response(200, json={
+            "id": "test", "object": "chat.completion", "created": 0,
+            "model": body["model"], "choices": [{
+                "index": 0, "message": {"role": "assistant", "content": content},
+                "finish_reason": "stop"}]})
+
+    def _providers(self, primary_handler, secondary_handler):
+        primary = OpenAI(base_url="http://primary.test/v1", api_key="test", max_retries=0,
+                         http_client=httpx2.Client(transport=httpx2.MockTransport(primary_handler)))
+        secondary = OpenAI(base_url="http://secondary.test/v1", api_key="test", max_retries=0,
+                           http_client=httpx2.Client(transport=httpx2.MockTransport(secondary_handler)))
+        self.addCleanup(primary.close)
+        self.addCleanup(secondary.close)
+        return primary, secondary
+
+    def _call(self, client, params, attempts, retries=3, resume_state=None):
+        with redirect_stdout(io.StringIO()):
+            return generate_script.call_llm_for_entries(
+                client, "qwen3-14b", "sys", "user", params, max_retries=retries,
+                log_name="retry.log", label="ATTRIBUTE", validate_entries=self._gate,
+                attempt_observer=attempts.append, _resume_state=resume_state)
+
+    def test_a_switch_during_a_rejected_reply_sends_the_secondary_the_original_request(self):
+        from llm_provider import ConfiguredOpenAI, FailoverClient
+
+        bodies = {"primary": [], "secondary": []}
+
+        def primary_handler(request):
+            body = json.loads(request.content)
+            bodies["primary"].append(body)
+            client.failover({"category": "rate_limit", "status_code": 429})
+            return self._reply(body, self.REJECTED)
+
+        def secondary_handler(request):
+            body = json.loads(request.content)
+            bodies["secondary"].append(body)
+            return self._reply(body, self.GOOD)
+
+        primary, secondary = self._providers(primary_handler, secondary_handler)
+        client = FailoverClient(ConfiguredOpenAI(primary, {}), "qwen3-14b",
+                                ConfiguredOpenAI(secondary, {}), "qwen3-32b")
+        params = generate_script.LLMGenParams(temperature=0.7, max_tokens=256,
+                                              provider_extra_body={"temperature": 0.0})
+        attempts = []
+        with redirect_stdout(io.StringIO()):
+            result = self._call(client, params, attempts)
+
+        self.assertEqual(json.loads(self.GOOD), result)
+        self.assertEqual(1, len(bodies["primary"]))
+        self.assertEqual(1, len(bodies["secondary"]))
+        sent, first = bodies["secondary"][0], bodies["primary"][0]
+        # No primary feedback, budget or attempt count reaches the secondary.
+        self.assertEqual("user", sent["messages"][-1]["content"])
+        self.assertEqual(first["max_tokens"], sent["max_tokens"])
+        self.assertEqual(("qwen3-32b", 0.0), (sent["model"], sent["temperature"]))
+        self.assertEqual([1, 1], [attempt["attempt"] for attempt in attempts])
+
+    def _paused_run(self, *, switch_while_paused, resume_states=None):
+        """Primary: one rejected reply, then a 503 with no API budget left.
+        The operator pause resumes; another worker may switch the shared
+        client meanwhile. Returns the bodies each provider received."""
+        from llm_provider import ConfiguredOpenAI, FailoverClient
+        from unittest.mock import patch
+
+        class _PauseFailover(FailoverClient):
+            # The run's own switch declines, so the exhausted request pauses.
+            allow_switch = False
+
+            def failover(self, details):
+                return super().failover(details) if self.allow_switch else False
+
+        bodies = {"primary": [], "secondary": []}
+
+        def primary_handler(request):
+            body = json.loads(request.content)
+            bodies["primary"].append(body)
+            if len(bodies["primary"]) == 2:
+                return httpx2.Response(503, json={"error": {"message": "unavailable"}})
+            return self._reply(body, self.REJECTED if len(bodies["primary"]) == 1 else self.GOOD)
+
+        def secondary_handler(request):
+            body = json.loads(request.content)
+            bodies["secondary"].append(body)
+            return self._reply(body, self.GOOD)
+
+        primary, secondary = self._providers(primary_handler, secondary_handler)
+        client = _PauseFailover(ConfiguredOpenAI(primary, {}), "qwen3-14b",
+                                ConfiguredOpenAI(secondary, {}), "qwen3-32b")
+
+        def pause(_details):
+            if switch_while_paused:
+                client.allow_switch = True
+                client.failover({"category": "rate_limit", "status_code": 429})
+            return True
+
+        real_call = generate_script.call_llm_for_entries
+
+        def capture(*args, **kwargs):
+            if resume_states is not None:
+                resume_states.append(kwargs.get("_resume_state"))
+            return real_call(*args, **kwargs)
+
+        params = generate_script.LLMGenParams(
+            temperature=0.0, max_tokens=256, api_retry_limit=0,
+            retry_initial_delay_seconds=0, on_api_exhaustion="pause")
+        attempts = []
+        with patch.object(generate_script, "pause_for_operator", side_effect=pause), \
+                patch.object(generate_script, "call_llm_for_entries", side_effect=capture):
+            result = self._call(client, params, attempts)
+        self.assertEqual(json.loads(self.GOOD), result)
+        return bodies, attempts
+
+    def test_operator_pause_keeps_retry_history_only_on_the_same_provider(self):
+        bodies, attempts = self._paused_run(switch_while_paused=False)
+        self.assertEqual([], bodies["secondary"])
+        resumed = bodies["primary"][2]["messages"][-1]["content"]
+        self.assertIn(self.FEEDBACK, resumed)
+        self.assertEqual([1, 2, 3], [attempt["attempt"] for attempt in attempts])
+
+        bodies, attempts = self._paused_run(switch_while_paused=True)
+        self.assertEqual(2, len(bodies["primary"]))
+        self.assertEqual(1, len(bodies["secondary"]))
+        # The secondary starts fresh: no feedback, a first attempt, the planned budget.
+        self.assertEqual("user", bodies["secondary"][0]["messages"][-1]["content"])
+        self.assertEqual(bodies["primary"][0]["max_tokens"], bodies["secondary"][0]["max_tokens"])
+        self.assertEqual([1, 2, 1], [attempt["attempt"] for attempt in attempts])
+
+    def test_a_deterministic_key_never_blocks_another_provider(self):
+        from llm_provider import ConfiguredOpenAI, FailoverClient
+
+        # The primary's preserved state holds the key of its rejected "user" request.
+        states = []
+        self._paused_run(switch_while_paused=False, resume_states=states)
+        primary_state = states[1]
+        self.assertEqual(0, primary_state["run_profile_index"])
+        self.assertTrue(primary_state["attempted_prompts"])
+        # Seed that state, as if it belonged to the secondary: the key's own
+        # provider must still keep it from blocking the secondary's request.
+        bodies = []
+
+        def secondary_handler(request):
+            body = json.loads(request.content)
+            bodies.append(body)
+            return self._reply(body, self.GOOD)
+
+        primary, secondary = self._providers(
+            lambda request: self.fail("the primary must not be asked"), secondary_handler)
+        client = FailoverClient(ConfiguredOpenAI(primary, {}), "qwen3-14b",
+                                ConfiguredOpenAI(secondary, {}), "qwen3-14b")
+        with redirect_stdout(io.StringIO()):
+            client.failover({"category": "rate_limit", "status_code": 429})
+        seeded = dict(primary_state, run_profile_index=1, retry_feedback=None,
+                      quality_attempt=0, attempt_offset=0)
+        params = generate_script.LLMGenParams(temperature=0.0, max_tokens=256)
+        result = self._call(client, params, [], resume_state=seeded)
+        self.assertEqual(json.loads(self.GOOD), result)
+        self.assertEqual(["user"], [body["messages"][-1]["content"] for body in bodies])
+
+    def test_repeat_guard_reads_the_planned_temperature_for_a_rejected_reply(self):
+        from llm_provider import ConfiguredOpenAI
+
+        # Every reply parses and is rejected the same way, so attempt 3 would
+        # repeat attempt 2 byte for byte. Only a request that sends
+        # temperature 0 may stop there.
+        for typed, body_temperature, wire, requests in ((0.7, 0.0, 0.0, 2), (0.0, 0.7, 0.7, 4)):
+            with self.subTest(typed=typed, body_temperature=body_temperature):
+                bodies = []
+
+                def handle(request):
+                    body = json.loads(request.content)
+                    bodies.append(body)
+                    return self._reply(body, self.REJECTED)
+
+                with OpenAI(base_url="http://provider.test/v1", api_key="test", max_retries=0,
+                            http_client=httpx2.Client(transport=httpx2.MockTransport(handle))) as sdk:
+                    params = generate_script.LLMGenParams(
+                        temperature=typed, max_tokens=256,
+                        provider_extra_body={"temperature": body_temperature})
+                    attempts = []
+                    self._call(ConfiguredOpenAI(sdk, {}), params, attempts)
+                self.assertEqual([wire] * requests, [body["temperature"] for body in bodies])
+                prompts = [body["messages"][-1]["content"] for body in bodies]
+                self.assertEqual("user", prompts[0])
+                self.assertTrue(all(self.FEEDBACK in prompt for prompt in prompts[1:]))
+
+
 if __name__ == "__main__":
     unittest.main()

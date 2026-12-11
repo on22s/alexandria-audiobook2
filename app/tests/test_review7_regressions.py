@@ -318,8 +318,9 @@ class Review7Regressions(unittest.TestCase):
         self.assertEqual(progress['source_words'], progress['source_words_completed'])
 
     def test_segment_skip_counts_spaced_quote_marks_like_the_worker(self):
-        # The route recounts words the way the worker counted source_words.
-        source = 'MIRA said « Bonjour » and " Adieu " to DANA. ' + SOURCE
+        # The route recounts words the way the worker counted source_words,
+        # on every Unicode space: U+3000, NBSP and U+2003 here (#2741).
+        source = 'MIRA said　« Bonjour\xa0» and " Adieu " to DANA. ' + SOURCE
         h, command, _, _, checkpoint, manifest, code = self._fixture(
             fail=('segment',), source_text=source)
         self.assertEqual(200, _post(h, 'skip', {'chunk': 1}).status_code)

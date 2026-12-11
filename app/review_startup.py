@@ -329,6 +329,9 @@ def get_run_info(task, resume, *, config, llm, settings=None):
     run's own output-changing values. Paths, endpoints, keys and book text
     are never read into the record.
     """
+    # get_safe_run_fields keeps any one-word string value. Pass only settings
+    # and identifiers here, never a name or other book text: a one-word
+    # character name would pass it (#2743).
     from llm_provider import is_official_openai_endpoint
     if resume not in RUN_RESUME_STATES:
         raise ValueError('Invalid run resume state')
@@ -419,6 +422,8 @@ def format_run_line(stage, fields):
 
 _COMMAND_FLAG = re.compile(r'--?[A-Za-z][A-Za-z0-9-]{0,63}')
 _COMMAND_VALUE = re.compile(r'[0-9]{1,12}(\.[0-9]{1,6})?|[0-9a-f]{32}|[0-9a-f]{64}')
+# A source digest identifies the book file, so it is not kept as an id (#2743).
+_SOURCE_DIGEST_FLAGS = frozenset({'--active-source-sha256', '--source-sha256'})
 
 
 def get_safe_command_line(command):
@@ -431,7 +436,9 @@ def get_safe_command_line(command):
     for arg in command:
         arg = str(arg)
         name = re.split(r'[\\/]', arg)[-1]
-        if _COMMAND_FLAG.fullmatch(arg) or _COMMAND_VALUE.fullmatch(arg):
+        if safe and safe[-1] in _SOURCE_DIGEST_FLAGS:
+            safe.append('<redacted>')
+        elif _COMMAND_FLAG.fullmatch(arg) or _COMMAND_VALUE.fullmatch(arg):
             safe.append(arg)
         elif name.endswith('.py') and get_safe_file_name(arg) == name:
             safe.append(name)
@@ -531,12 +538,33 @@ def bind_run_context(task=None, *, config=None, llm=None):
         _run_context['llm'] = llm
 
 
+class RunRefusal(SystemExit):
+    """A worker refusal: a message for the user and a reason code for the run record.
+
+    It exits 1 and prints the message, as `SystemExit(message)` does. The
+    message is free text, so only the reason code reaches the record (#2743).
+    """
+
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
 def get_refusal_code(error):
-    """The error type that stopped a run; for an exit, the error it handled."""
+    """The refusal's reason code; else the error type, or for an exit the error it handled."""
+    if isinstance(error, RunRefusal):
+        return error.reason
     if isinstance(error, SystemExit):
         cause = error.__cause__ or error.__context__
         return type(cause).__name__ if cause is not None else 'SystemExit'
     return type(error).__name__
+
+
+def get_exit_code(error):
+    """The process status a SystemExit produces: None exits 0 and a message exits 1."""
+    if error.code is None:
+        return 0
+    return error.code if isinstance(error.code, int) else 1
 
 
 def record_run_refusal(main):
@@ -553,8 +581,8 @@ def record_run_refusal(main):
                 record_run_info(_run_context['task'], 'unknown', config=_run_context.get('config'),
                                 llm=_run_context.get('llm'), settings={
                                     'refusal': get_refusal_code(error),
-                                    'exit_code': error.code if isinstance(error, SystemExit)
-                                    and isinstance(error.code, int) else None})
+                                    'exit_code': get_exit_code(error)
+                                    if isinstance(error, SystemExit) else None})
             raise
         finally:
             _run_context.clear()
