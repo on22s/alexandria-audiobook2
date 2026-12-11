@@ -578,10 +578,14 @@ class SourceTagTests(unittest.TestCase):
                 ('No,', '“Go,” Nita said. “No,” came the reply.'),
                 ('No,', '“Go,” Nita said. “No,” was her answer.'),
                 ('No,', '“Go,” Nita said. “No,” came his quiet answer.'),
+                ('No,', '“Go,” Nita said. “No,” came the quiet reply.'),
                 # A tag in parentheses, or behind a colon with words after the
                 # verb that the direct rule cannot read.
                 ('No', '“Go,” Nita said. “No” (Kit said).'),
                 ('No', '“Go,” Nita said. “No” (Kit said quietly).'),
+                # A title outside the dotted vocabulary inside the
+                # parentheses: its period is dropped before the read.
+                ('No', '“Go,” Nita said. “No” (Col. Vale said).'),
                 ('No', '“Go,” Nita said. “No”: Kit said it flatly.'),
                 ('No,', '“Go,” Nita said. “No,” Kit said it flatly.'),
                 # A coordinated title written with "&" and no spaces.
@@ -612,6 +616,13 @@ class SourceTagTests(unittest.TestCase):
                 ('No,', '“Go,” Nita said. “No,” she said it flatly.'),
                 ('No.', '“Go,” Nita said. “No.” And she said it flatly.'),
                 ('No,', '“Go,” Nita said. “No,” The man said it flatly.'),
+                # A lowercase subject that is not a pronoun or a determiner is
+                # not a name either, so the named clause does not read it.
+                ('No,', '“Go,” Nita said. “No,” somebody said it flatly.'),
+                # The determiner-inverted subject is the determiner and at
+                # most two words; "came the quiet reply." above is the
+                # positive side of this boundary.
+                ('No,', '“Go,” Nita said. “No,” came the quiet old reply.'),
                 ('No', '“Go,” Nita said. “No” (she smiled).'),
                 ('No.', '“Go,” Nita said. “No.” Slowly and somewhat '
                         'reluctantly, she laughed.'),
@@ -794,6 +805,13 @@ class SourceTagTests(unittest.TestCase):
                 self.assertEqual({0: 'VALE'}, get_attribution_tag_evidence(
                     [{'type': 'SPOKEN', 'text': 'Go,'}],
                     f'“Go,” says {title}. Vale. Ben looked at Vale.', names))
+        # The guard rejects a bare title only when a space or tab follows its
+        # period. At the end of the text or before a line break, the bare
+        # title is still read as the tag's whole name.
+        for ending in (' says Mr.', ' says Mr.\n', ' says Mr.\n\nVale left.'):
+            with self.subTest(ending=ending):
+                self.assertEqual('Mr', pq._SOURCE_SPEECH_TAG.match(ending)
+                                 .group('after'))
         # A period after any other word still ends the tag, even when a
         # capitalised word follows it as it would follow a title.
         self.assertEqual(
@@ -810,6 +828,85 @@ class SourceTagTests(unittest.TestCase):
         self.assertEqual({0: 'VALE'}, get_attribution_tag_evidence(
             frozen, '“Wait,” returns Vale, “go on,” says Mr. and Mrs. Vale '
                     'with the air of tired people, “and stop.”', names))
+
+    def test_an_inverted_tag_with_a_long_tail_names_its_own_speaker(self):
+        # #2387 F1: "says Mr. Ben with the air of a tired man," is the
+        # quotation's own tag, however long its tail. The quotation inherits
+        # the earlier "returns Vale," only when its own tag names Vale too.
+        # Before the fix it inherited Vale whatever its tag named, and the
+        # validator then told a right BEN answer that the tag names VALE.
+        names = {'VALE', 'BEN', 'KIT'}
+        frozen = [
+            {'type': 'SPOKEN', 'text': 'Wait,'},
+            {'type': 'NARRATOR', 'text': 'returns Vale,'},
+            {'type': 'SPOKEN', 'text': 'go on,'},
+            {'type': 'NARRATOR', 'text': 'says Ben with the air of a man,'},
+            {'type': 'SPOKEN', 'text': 'and stop.'},
+        ]
+
+        def source(verb, name, gap=' '):
+            return (f'“Wait,” returns Vale, “go on,” {verb}{gap}{name} with '
+                    'the air of a tired man, “and stop.”')
+
+        def answers(speaker):
+            return [{'n': 0, 'speaker': 'VALE'}, {'n': 1, 'speaker': 'NARRATOR'},
+                    {'n': 2, 'speaker': speaker},
+                    {'n': 3, 'speaker': 'NARRATOR'}, {'n': 4, 'speaker': speaker}]
+
+        for title in ('', 'Mr. ', 'Mrs. ', 'Ms. ', 'Dr. ', 'MR. ', 'MRS. ',
+                      'DR. '):
+            for verb, gap in (('says', ' '), ('says', '\n'),
+                              ('observes', ' ')):
+                other = source(verb, f'{title}Ben', gap)
+                same = source(verb, f'{title}Vale', gap)
+                with self.subTest(other=other):
+                    self.assertEqual({0: 'VALE'}, get_attribution_tag_evidence(
+                        frozen, other, names))
+                    report = validate_attribution(
+                        frozen, answers('BEN'), source_text=other,
+                        known_names=names)
+                    self.assertTrue(report['passed'], report)
+                with self.subTest(same=same):
+                    self.assertEqual({0: 'VALE', 2: 'VALE'},
+                                     get_attribution_tag_evidence(
+                                         frozen, same, names))
+                    # The same-speaker tag still corrects a wrong answer.
+                    report = validate_attribution(
+                        frozen, answers('BEN'), source_text=same,
+                        known_names=names)
+                    self.assertEqual(
+                        ['speaker_contradicts_source_tag'],
+                        [finding['code'] for finding in report['findings']])
+                    self.assertEqual('VALE', report['findings'][0]['expected'])
+        # A tag that does not name exactly one person inherits nothing: a
+        # coordinated subject that starts with Vale, a possessive, and a name
+        # only the source attests.
+        for name in ('Vale and Ben', 'Vale & Ben', 'Vale’s brother',
+                     'Mary Vale'):
+            with self.subTest(abstains=name):
+                self.assertEqual({0: 'VALE'}, get_attribution_tag_evidence(
+                    frozen, source('says', name), names))
+        # A pronoun is not a name, so it may be Vale and keeps the
+        # continuation, as before.
+        self.assertEqual({0: 'VALE', 2: 'VALE'}, get_attribution_tag_evidence(
+            frozen, source('says', 'he'), names))
+        # In the paragraph check, an earlier inverted tag with a long tail
+        # names its speaker too. A third quotation inherits Kit only when that
+        # tag names Kit.
+        frozen = [
+            {'type': 'SPOKEN', 'text': 'Wait,'},
+            {'type': 'NARRATOR', 'text': 'says Kit with the air of a man.'},
+            {'type': 'SPOKEN', 'text': 'Go,'},
+            {'type': 'NARRATOR', 'text': 'Kit said.'},
+            {'type': 'SPOKEN', 'text': 'Now.'},
+        ]
+        for name, expected in (('Kit', {2: 'KIT', 4: 'KIT'}),
+                               ('Mr. Ben', {2: 'KIT'})):
+            paragraph = (f'“Wait,” says {name} with the air of a tired man. '
+                         '“Go,” Kit said. “Now.”')
+            with self.subTest(paragraph=paragraph):
+                self.assertEqual(expected, get_attribution_tag_evidence(
+                    frozen, paragraph, names))
 
     def test_continuation_hard_wrap_matches_the_one_line_form(self):
         # Gutenberg prose is hard-wrapped. A single line break inside a
@@ -1715,6 +1812,18 @@ class SourceTagTests(unittest.TestCase):
                 if not joins:
                     self.assertEqual('speaker_contradicts_source_tag',
                                      report['findings'][0]['code'])
+        # The same rule with a one-word name: "SR VALE" joins the tag's
+        # "Sister Vale", and the trailing Senior suffix "VALE SR" does not.
+        source = '“Let us go,” said Sister Vale. Ben waited.'
+        for label, joins in (('SR VALE', True), ('VALE SR', False)):
+            roster = {label, 'BEN'}
+            with self.subTest(short_sister_label=label):
+                self.assertEqual({0: 'SISTER VALE'},
+                                 get_attribution_tag_evidence(entry, source, roster))
+                report = validate_attribution(
+                    entry, [{'n': 0, 'speaker': label}],
+                    source_text=source, known_names=roster)
+                self.assertIs(joins, report['passed'], report)
         # "the Elder" cannot reach the join: the tag matcher rejects the
         # lowercase "the" in the name, so the tag abstains instead. The verdict
         # is still a pass, and "JOHN VALE ELDER" above covers the word itself.

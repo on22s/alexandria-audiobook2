@@ -798,6 +798,7 @@
     , "tests.test_attribution_source_tags.SourceTagTests.test_alias_chain_through_the_fold_accepts_mains_correct_answer"
     , "tests.test_attribution_source_tags.SourceTagTests.test_alias_chains_follow_to_the_final_label_and_cycles_terminate"
     , "tests.test_attribution_source_tags.SourceTagTests.test_aliases_and_first_name_ambiguity"
+    , "tests.test_attribution_source_tags.SourceTagTests.test_an_inverted_tag_with_a_long_tail_names_its_own_speaker"
     , "tests.test_attribution_source_tags.SourceTagTests.test_both_tag_orders_reject_another_real_character"
     , "tests.test_attribution_source_tags.SourceTagTests.test_caller_supplied_tag_evidence_is_canonicalised"
     , "tests.test_attribution_source_tags.SourceTagTests.test_continuation_abstains_after_a_question"

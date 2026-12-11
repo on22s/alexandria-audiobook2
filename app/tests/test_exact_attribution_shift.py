@@ -112,6 +112,8 @@ class ExactShiftTests(unittest.TestCase):
             frozen = [FROZEN[0], {**FROZEN[1], 'text': wrapped}]
             with self.subTest(source=source):
                 result = self.repair(frozen=frozen, source=source)
+                # The repair must run; without the wrapped read it abstains.
+                self.assertIn('accepted_metadata', result)
                 repair = result['accepted_metadata']['repairs'][0]
                 self.assertEqual(wrapped, source[slice(*repair['narration_bounds'])])
                 self.assertEqual('Alice', source[slice(*repair['name_bounds'])])

@@ -7383,6 +7383,18 @@ _CONTINUATION_OWN_TAG_DETERMINER_INVERTED = re.compile(
 _CONTINUATION_OWN_TAG_NAMED_CLAUSE = re.compile(
     rf"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?(?P<subject>{_TAG_NAME})[ \t]+"
     rf"{_SOURCE_TAG_VERBS}\b", re.IGNORECASE)
+# A direct reporting verb followed by a capitalised word is the quotation's
+# own inverted tag, however many words follow the name ("says Mr. Ben with
+# the air of a tired man,"). The verb-first shape above reads at most three
+# words before punctuation, so a longer tail used to let the quotation inherit
+# the earlier speaker (#2387 F1). Up to five words are read, so the word after
+# the name shows whether the subject is coordinated ("Kit and Ben").
+_CONTINUATION_OWN_TAG_INVERTED_NAMED = re.compile(
+    r"^[ \t]*(?:[,;\u2014\u2013-][ \t]*)?"
+    rf"{_SOURCE_TAG_VERBS}[ \t]+"
+    rf"(?P<title>{_TAG_DOTTED_TITLE}[ \t]+)?"
+    rf"(?P<words>{_TAG_WORD}(?:[ \t]+{_TAG_WORD}){{0,4}})", re.IGNORECASE)
+_CONTINUATION_COORDINATORS = frozenset({"and", "or"})
 # A colon may introduce the tag ("No": Kit said it flatly.), and a tag may sit
 # in parentheses ("No" (Kit said).) (#2454). A parenthesis holds a tag only
 # when it is subject-first: a stage direction there ("(apostrophising Adèle)",
@@ -13719,6 +13731,48 @@ def _is_continuation_named_clause(tail):
     return _get_continuation_named_clause_subject(tail) is not None
 
 
+def _get_continuation_inverted_named_tag(tail):
+    """The inverted tag with a capitalised subject that opens `tail`, or None.
+
+    `tail` is the text after the closing quote, with or without the guard's
+    flattened titles. "says Mr. Ben with the air of a tired man," and "said
+    Kit and Ben," match. "said he with a smile," does not, because its
+    subject is lowercase.
+    """
+    match = _CONTINUATION_OWN_TAG_INVERTED_NAMED.match(tail)
+    if match is None:
+        return None
+    first = match.group("title") or match.group("words")
+    return match if first[:1].isupper() else None
+
+
+def _get_continuation_inverted_tag_subject(tail):
+    """The one name an inverted tag at the start of `tail` gives, or None.
+
+    `tail` is the folded text after the closing quote. The subject is the
+    dotted title, if any, and the capitalised words after the verb ("Mr. Ben"
+    in "says Mr. Ben with the air of a tired man,"). The title keeps its
+    period, because the resolver reads "Mr. Ben" as a title and "Mr Ben" as
+    an unknown two-word name. It is None when the subject is coordinated
+    ("Kit and Ben", "Mr. and Mrs. Vale"), because the tag names two people. A
+    possessive ("Kit's mother") and a capitalised pronoun, determiner or
+    sentence opener ("said I", "said The man") are left to the resolver,
+    which names nobody for them.
+    """
+    tail = _CONTINUATION_AMPERSAND.sub(
+        " and ", _CONTINUATION_COLON_INTRODUCER.sub(" ", tail, count=1))
+    match = _get_continuation_inverted_named_tag(tail)
+    if match is None:
+        return None
+    words = match.group("words").split()
+    count = 0
+    while count < len(words) and words[count][:1].isupper():
+        count += 1
+    if count < len(words) and words[count].casefold() in _CONTINUATION_COORDINATORS:
+        return None
+    return ((match.group("title") or "") + " ".join(words[:count])).strip()
+
+
 def _get_continuation_guard_text(tail):
     """`tail` as the own-tag shapes read it: no colon introducer, flat titles."""
     return _flatten_continuation_dotted_title(
@@ -13735,7 +13789,7 @@ def _has_continuation_own_tag(tail):
     ("began Kit.", "interposed Kit.", "came Kit's reply.", "came the
     reply."), behind a colon or in parentheses ("(Kit said)."), or with
     words the direct rule cannot read after its verb ("Kit said it
-    flatly."). A subject longer
+    flatly.", "says Mr. Ben with the air of a tired man,"). A subject longer
     than the direct rule's four-word cap ("the old man by the door said.")
     is still recognised, because a quotation with a tag of its own must never
     inherit the previous speaker. A title abbreviation's period ("Mrs. Bennet
@@ -13766,7 +13820,8 @@ def _has_continuation_own_tag(tail):
                 or subject[0].casefold()
                 in _CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS):
             return True
-    if _is_continuation_named_clause(tail):
+    if (_is_continuation_named_clause(tail)
+            or _get_continuation_inverted_named_tag(tail) is not None):
         return True
     return (_CONTINUATION_OWN_TAG_DETERMINER_INVERTED.match(tail) is not None
             or _CONTINUATION_OWN_TAG_INVERTED.match(tail) is not None
@@ -14183,8 +14238,14 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         # No direct tag after this quotation. A dash-attached tag or a
         # clause-shaped tag ("Kit began.", "Kit went on.") is still the
         # quotation's own tag, so it abstains instead of inheriting one.
+        # An inverted tag that names one person ("says Mr. Ben with the air
+        # of a tired man,") is kept, and the quotation inherits only when that
+        # person is the continuation's speaker (#2387 F1).
+        own_subject = None
         if _has_continuation_own_tag(tail):
-            continue
+            own_subject = _get_continuation_inverted_tag_subject(tail)
+            if own_subject is None:
+                continue
         # Otherwise a bare tag between this quotation and the previous one in
         # the same paragraph (``"Go," Nita said. "Now."``) names this
         # continuation's speaker. This is validation-only name evidence: it
@@ -14223,6 +14284,9 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         speaker = resolve_tag_speaker(cont_tag)
         if speaker is None:
             continue
+        if (own_subject is not None
+                and resolve_name_speaker(own_subject) != speaker):
+            continue
         beat = _get_continuation_action_beat_subject(tail)
         if beat is not None and resolve_name_speaker(beat) != speaker:
             # The quotation is followed by a clause about another character, so
@@ -14247,10 +14311,13 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 # (#2391 r6 LOW 1). A named clause ("Kit asked herself.")
                 # names its speaker, so its subject is resolved first. It
                 # abstains only when it names someone else or cannot be
-                # resolved (#2454).
-                subject = _get_continuation_named_clause_subject(
-                    _get_continuation_guard_text(
-                        _fold_continuation_line_wraps(gap)))
+                # resolved (#2454). An inverted tag that names one person
+                # ("says Mr. Ben with the air of a tired man,") is read the
+                # same way (#2387 F1).
+                gap_tail = _fold_continuation_line_wraps(gap)
+                subject = (_get_continuation_named_clause_subject(
+                    _get_continuation_guard_text(gap_tail))
+                           or _get_continuation_inverted_tag_subject(gap_tail))
                 paragraph_speakers.add(
                     None if subject is None else resolve_name_speaker(subject))
             earlier -= 1
