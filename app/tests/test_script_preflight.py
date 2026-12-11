@@ -3172,6 +3172,11 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
             with self.subTest(source=alone):
                 self._assert_capacity(alone, "Wellsolong.", 1, 1)
                 self._assert_capacity(alone, "Wellsolong.", 2, 1)
+        # A copy claims only the words it spells, not its whole first and
+        # last bodies, so the remaining "home go," ... "home." is a copy too.
+        for line in ("Go home.", "Gohome."):
+            with self.subTest(source="claimed span", line=line):
+                self._assert_capacity('"Go," she said, "home go," he said, "home."', line, 2, 2)
         # A sentence inside the narration means the story moved on, maybe to
         # another speaker. Whole bodies across it are still one line; part
         # of a body is not, so this splice of two remarks hides no duplicate.
