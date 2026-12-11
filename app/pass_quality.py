@@ -5871,7 +5871,8 @@ _AUTO_ASIDE_CLOSERS = {"(": ")", "[": "]"}
 # two or more hyphens ("--", the TeX "---"), and an en dash or horizontal bar
 # with a letter or a space beside it, spaced or not ("radio–as if–played",
 # "in 1914–1918–played"). A single hyphen ("well-known") and a dash between
-# digits ("1914–1918") are not dashes (#2625 rounds 34-35).
+# digits ("1914–1918") are not dashes (#2625 rounds 34-35), nor is a bar
+# printed as a minus sign before a digit ("at –5 degrees", #2692).
 _AUTO_DASH_ASIDE = re.compile(r"—[^—.!?;\n]*—")
 _AUTO_HYPHEN_DASH = r"(?<!-)-{2,}(?!-)"
 _AUTO_DASH_SIDE = r"[^\W\d_]|\s"
@@ -5879,7 +5880,7 @@ _AUTO_FRESH_DASH_ASIDE = re.compile("|".join(
     # The lazy body ends the aside at the first closing dash of the same spelling.
     rf"{dash}[^.!?;\n]*?{dash}" for dash in (
         "—", _AUTO_HYPHEN_DASH,
-        *(rf"(?:(?<={_AUTO_DASH_SIDE}){bar}|{bar}(?={_AUTO_DASH_SIDE}))" for bar in "–―"))))
+        *(rf"(?:(?<={_AUTO_DASH_SIDE}){bar}(?!\d)|{bar}(?={_AUTO_DASH_SIDE}))" for bar in "–―"))))
 _AUTO_COMMA_RELATIVE = re.compile(r",\s*(?:which|who)\b[^,;.!?]*,", re.I)
 _AUTO_RELATIVE_ASIDE = re.compile(r"\s*(?:which|who|whom|whose|that|where|when)\b", re.I)
 
@@ -6227,7 +6228,13 @@ _AUTO_REPORT_TIME = (
 # Fresh policy builds its past-day tails from _AUTO_PAST_DAY (single source,
 # Rule 15) so a past date can never both date an emission and look like the
 # report verb's overt object (#2625 round 34). Saved grammars keep _AUTO_REPORT_TIME.
-_AUTO_FRESH_REPORT_TIME = rf"(?:{_AUTO_REPORT_TIME}|{_AUTO_PAST_DAY.pattern})"
+# A short adjunct may come before the past day: a preposition and up to two
+# words ("at 5 p.m. yesterday", "at six last night") or an -ly adverb ("loudly
+# yesterday"). A clock time or an adverb then cannot make the past day look
+# like part of the verb's object, while "said the code the day before" keeps
+# its object (#2691).
+_AUTO_PAST_DAY_ADJUNCT = rf"(?:(?:{_AUTO_BOUND_SINGLE_PREPS})\s+(?:[\w.’'-]+\s+){{0,2}}|[\w’'-]+ly\s+)"
+_AUTO_FRESH_REPORT_TIME = rf"(?:{_AUTO_REPORT_TIME}|{_AUTO_PAST_DAY_ADJUNCT}?(?:{_AUTO_PAST_DAY.pattern}))"
 
 
 def _compile_auto_qualifier_tail(adjunct):

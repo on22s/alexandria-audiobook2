@@ -1115,6 +1115,55 @@ class ParseGateChunkTests(unittest.TestCase):
                     self.assertFalse(worker.validate_segment_for_params(
                         source, [{"type": "NARRATOR", "text": source}], saved_params, saved)["passed"])
 
+    def test_a_clock_time_or_adverb_before_a_qualifiers_past_day_never_forces_speech(self):
+        # #2691: a preposition with up to two words, or an -ly adverb, may come
+        # before the past day, so the date stays the qualifier's own.
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        self.assert_leads([(lead, [frame], ["parser_unavailable"]) for lead in (
+            "As the clerk had claimed at 5 pm yesterday, the brass radio played a warning.",
+            "As the clerk had claimed at 5 p.m. yesterday, the brass radio played a warning.",
+            "As the clerk had claimed at six yesterday, the brass radio played a warning.",
+            "As the clerk had said at 9 am last night, the brass radio played a warning.",
+            "As the clerk had claimed loudly yesterday, the brass radio played a warning.",
+            "The brass radio played a warning, as the clerk had claimed at 5 pm yesterday.")],
+            {"speech", "narration"})
+        # An overt object before the past day still dates the emission.
+        self.assert_leads([(lead, [], ["parser_unavailable"]) for lead in (
+            "As the clerk had said it loudly yesterday, the brass radio played a warning.",
+            "As the clerk had claimed the code at six yesterday, the brass radio played a warning.")],
+            {"speech"}, {"speech", "narration"})
+
+    def test_round_35_review_leftovers(self):
+        # #2692 review nits. The marks are synthetic.
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        both = {"speech", "narration"}
+        # Nit 1: a non-title abbreviation ends the fronted qualifier's sentence,
+        # so the host's own date decides speech. The no-dot twin abstains.
+        self.assert_leads([("As Capt. Hale had claimed, the brass radio played a warning yesterday.", [], [])],
+                          {"speech"})
+        self.assert_leads([("As Capt Hale had claimed, the brass radio played a warning yesterday.",
+                            [frame], ["parser_unavailable"])], both)
+        # Nit 2: the killers of three scorer mutants. A period before a quote
+        # mark may end a sentence; a dash aside is lazy and stops at a period.
+        self.assert_leads([
+            ("The ferry, yesterday, left at 5 p.m. ‘Somewhere’ a radio played a warning.", [], []),
+            ("The brass radio–old and dented–played a warning–as if in reply–to the bell.",
+             ["no_rules_verb"], ["parser_unavailable"]),
+            ("Hale left–quietly. The brass radio–as if in reply–played a warning.", [frame], [frame])], both)
+        # Nit 3: an en dash printed as a minus sign is not an aside dash, so the
+        # host keeps its date, as the twin without minus signs does.
+        self.assert_leads([(lead, [], []) for lead in (
+            "The brass radio played a warning at –5 degrees yesterday and at –3 degrees today.",
+            "The brass radio played a warning at 5 degrees yesterday and at 3 degrees today.")], {"speech"})
+        # A censored word's hyphens still read as a dash pair. The marks cannot
+        # tell "D---n" from "radio---as", and the result is only an abstention.
+        self.assert_leads([("The brass radio played a warning yesterday, D---n it, and the clerk swore B---s today.",
+                            ["no_parse_verb"], ["parser_unavailable"])], both)
+        # Nit 4: "U.S." before a capital may end a sentence, so the date is in
+        # another sentence and the quote is left to the Step 1 model.
+        self.assert_leads([("Last night the U.S. Army radio played a warning.", [], [])], both)
+        self.assert_leads([("Last night the US Army radio played a warning.", [], [])], {"speech"})
+
     def test_a_factive_comment_clause_with_a_past_date_still_forces_speech(self):
         # #2625 round 35 N2, an open owner question: "noted" asserts its
         # complement, so the clause's date dates the emission (since round 27).
