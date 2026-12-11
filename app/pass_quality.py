@@ -11,6 +11,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
+from functools import lru_cache
 from typing import NamedTuple
 
 from english_noun_heads import (DEPICTION_OBJECT_NOUNS as _DEPICTION_OBJECT_NOUNS,
@@ -1050,6 +1051,30 @@ def get_single_quoted_speech_spans(text, *, mixed_siblings=True):
     (abstain) instead of closing at the inner mark.
     """
     return _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[0]
+
+
+def get_unambiguous_single_quoted_speech_spans(text):
+    """-> the `get_single_quoted_speech_spans` spans that cannot be apostrophes.
+
+    The duplicate gate reads these spans as quotation bodies, and a body cut
+    at an apostrophe would refuse every copy of a line that crosses it
+    (#2887). A span is kept only when both of these hold:
+
+    - It reads as a speech of its own (`is_speech_shaped_single_span`). An
+      opener straight after a word is an elision (`that ‘ere`, `give ‘em`) or
+      a title, and a closer straight after a letter can be a possessive or a
+      dropped letter (`haddocks’ eyes`, `o’ their`).
+    - No mark from its opener to its closer has two readings in the scan (a
+      plural possessive or a dialect elision that could also close it), and a
+      curly opener does not start an elision (`‘Tis`) that the scan already
+      refuses for the straight mark.
+    """
+    spans, _failed, ambiguous, _elision, _settled = _scan_single_quoted_speech_spans(text)
+    marks = sorted(ambiguous)
+    return [span for span in spans
+            if bisect.bisect_left(marks, span[0]) == bisect.bisect_right(marks, span[3])
+            and not _STRAIGHT_SINGLE_ELISION.match(text, span[1])
+            and is_speech_shaped_single_span(text, span)]
 
 
 def is_double_quote_inside_span(text, start, end):
@@ -13938,6 +13963,18 @@ def _resolve_attribution_answer(name, aliases, alias_index, established_names):
     return resolved if personal is None else personal
 
 
+@lru_cache(maxsize=1)
+def _get_tag_attestation_memo(source_digest):
+    """-> the tag-name attestation verdicts for one source; callers fill it.
+
+    Every attribution batch of a book passes the whole book as its source, and
+    a book repeats few tag names, so each name is scanned once per source, not
+    once per tag (#2511). The memo is keyed by the source digest, so another
+    source never reads a stale verdict, and only the latest source is kept.
+    """
+    return {}
+
+
 def get_attribution_tag_proofs(entries, source_text, established_names=(),
                                speaker_aliases=None):
     """Map batch indexes to uniquely resolved tags on the quotations they follow.
@@ -13986,6 +14023,9 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         folded_source, [needle for needle in folded_needles if needle])
     source_digest = get_attribution_source_digest(source_text)
     context_digest = get_attribution_snapshot_digest([sorted(established_names), aliases])
+    # An unencodable source has no digest, so it gets a memo of its own.
+    attestation_memo = ({} if source_digest is None
+                        else _get_tag_attestation_memo(source_digest))
 
     def resolve_name_speaker(name):
         """Speaker a tag or beat name resolves to, or None when unsure."""
@@ -14014,10 +14054,14 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 return next(iter(candidates)) if len(candidates) == 1 else None
             return _resolve_dotted_tag_speaker(
                 name, identity_labels, candidates, aliases, alias_index)
-        if not exact_form and is_attested_name(name, source_text):
-            # An ambiguous accent fallback cannot erase proof for the spelling
-            # the source actually uses. Ambiguity on that spelling still abstains.
-            return name.upper()
+        if not exact_form:
+            attested = attestation_memo.get(name)
+            if attested is None:
+                attested = attestation_memo[name] = is_attested_name(name, source_text)
+            if attested:
+                # An ambiguous accent fallback cannot erase proof for the spelling
+                # the source actually uses. Ambiguity on that spelling still abstains.
+                return name.upper()
         return None
 
     def resolve_tag_speaker(match):

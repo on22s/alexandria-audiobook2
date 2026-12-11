@@ -3223,21 +3223,109 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 with self.subTest(source=source, line=spelling):
                     self._assert_capacity(source, spelling, 2, capacity)
 
-    def test_a_single_quoted_interrupted_copy_is_not_counted_yet(self):
-        """Pins today's verdict for single quotes (#2724 leftover R3).
+    def _assert_exact_capacity(self, source, words, capacity):
+        """`capacity` emissions pass and one more blocks, in all five spellings."""
+        for separator in (" ", "", "-", "​", "‌"):
+            line = separator.join([words[0].capitalize()] + words[1:]) + "."
+            with self.subTest(source=source, line=line):
+                self._assert_capacity(source, line, capacity, capacity)
+                self._assert_capacity(source, line, capacity + 1, capacity)
 
-        The gate finds no quotation bodies in single-quoted speech, because
-        the quotation parser pairs no `'` marks, so a single-quoted
-        interrupted copy is never counted. Beside a double-quoted one it
-        leaves the line one copy short, and two faithful lines block. Counting
-        it needs the parser to tell quotation marks from apostrophes
-        (`don't`, `'tis`, plural `s'`). When that lands, this test should
-        expect two copies.
+    def test_a_single_quoted_interrupted_copy_is_counted(self):
+        """Single-quoted speech has quotation bodies too (#2887).
+
+        The gate read bodies only from the double-quote parser, so
+        `'Go,' he said, 'home.'` was never a copy of `Go home.`. Beside a
+        double-quoted copy the line was one copy short and two faithful lines
+        blocked, and a source with only single-quoted copies let any number of
+        emissions pass. Straight and curly marks are covered.
         """
-        source = '"Go," she said, "home." She ran. \'Go,\' he said, \'home.\''
-        for line in ("Go home.", "Gohome."):
-            with self.subTest(line=line):
-                self._assert_capacity(source, line, 2, 1)
+        single = "'Go,' he said, 'home.'"
+        for source, capacity in (
+                ('"Go," she said, "home." She ran. ' + single, 2),
+                ('"Go," she said, "home." She ran. ‘Go,’ he said, ‘home.’', 2),
+                (single, 1),
+                ("'Go,' she said, 'home.' She ran. " + single, 2)):
+            self._assert_exact_capacity(source, ["go", "home"], capacity)
+
+    def test_an_apostrophe_never_bounds_a_single_quoted_body(self):
+        """Apostrophes stay inside a single-quoted body (#2887).
+
+        Single-quoted bodies come from the apostrophe-aware parser that the
+        quote analysis uses (#2331). A contraction or an elision inside the
+        speech (`don't`, `'tis`, `'em`) neither opens nor closes a body, so
+        each interrupted copy counts. A mark with two readings, a plural
+        possessive (`the Smiths'`) or a dropped g (`goin'`), leaves its span
+        out, so the line stays narration as before and both whole copies
+        count. Single quotes inside a double-quoted body stay part of that
+        body, so `'go,' then 'home.'` there is not a second copy.
+        """
+        for source, words in (
+                ("'I don't,' she said, 'know.' ", ["i", "dont", "know"]),
+                ("''Tis late,' she said, 'go.' ", ["tis", "late", "go"]),
+                ("'Get 'em,' she said, 'out.' ", ["get", "em", "out"]),
+                ("'Go to the Smiths' house,' she said. ",
+                 ["go", "to", "the", "smiths", "house"]),
+                ("'I was goin' home,' she said. ", ["i", "was", "goin", "home"])):
+            self._assert_exact_capacity(source * 2, words, 2)
+        for source in ('"He said \'go,\' then \'home.\'" She ran. "Go home!" he said.',
+                       '“He said ‘go,’ then ‘home.’” She ran. '
+                       '“Go home!” he said.'):
+            self._assert_exact_capacity(source, ["go", "home"], 1)
+
+    def test_a_single_quoted_body_must_read_as_speech(self):
+        """Only a span shaped like speech is a single-quoted body (#2887).
+
+        Each source opens with a real interrupted copy, which counts. The
+        second pair is not speech: it opens straight after a word (`read
+        'Go,'`), or its curly opener is the elision in `‘Tis` or `‘Em`. Read
+        as bodies, those pairs would make a second interrupted copy.
+        """
+        for source, words in (
+                ("‘Go,’ he said, ‘home.’ The sign read ‘Go,’ the map read ‘home.’",
+                 ["go", "home"]),
+                ("'Go,' he said, 'home.' The sign read 'Go,' the map read 'home.'",
+                 ["go", "home"]),
+                ("‘‘Tis late,’ she said, ‘now.’ ‘Tis late,’ he said, ‘now.’",
+                 ["tis", "late", "now"]),
+                ("‘‘Em lads ran,’ she said, ‘home.’ ‘Em lads ran,’ he said, ‘home.’",
+                 ["em", "lads", "ran", "home"])):
+            self._assert_exact_capacity(source, words, 1)
+
+    def test_a_single_quoted_body_keeps_the_double_quotes_it_holds(self):
+        """Nested speech belongs to its outer body, in both directions (#2887).
+
+        A single-quoted body that holds a double-quoted one is kept, so
+        `‘Go,’ she said, ‘I read “home.” …’` is not a copy of `Go home.`.
+        A single-quoted span that opens inside a double-quoted body is left
+        to that body: the double-quoted `“Go, ‘home.”` is the copy, and the
+        `'Go,'` and `'home.'` inside the last source are not a second one.
+        A span that closes inside one is left out too: in
+        `‘“run,’ he said—‘fast!’”` the single-quoted `‘“run,’` crosses the
+        double-quoted body, and counting it made a second copy of the joined
+        line (a public Gutenberg book has this shape).
+        """
+        source = "“Go,” she said, ‘“run,’ he said—‘fast!’”"
+        line = "Go run,’ he said—‘fast!"
+        self._assert_capacity(source, line, 1, 1)
+        self._assert_capacity(source, line, 2, 1)
+        for source, words, capacity in (
+                ("‘Go,’ he said, ‘home.’ ‘Go,’ she said, ‘I read “home.” Then I left.’",
+                 ["go", "home"], 1),
+                ("‘Go,’ she said, ‘home “now” then.’", ["go", "home", "now", "then"], 1),
+                ("‘Go,’ he said, ‘home.’ “Go, ‘home.” Now,’ she said.", ["go", "home"], 2),
+                ('"Go home," he said. "I told her, \'Go,\' then he said, \'home.\'"',
+                 ["go", "home"], 1),
+                # The first body holds the double quote: the copy runs from it to
+                # the next body at the same depth, not from the inner quote.
+                ("‘Sign it “Pickwick,” then,’ said Sam; ‘it is a good name.’",
+                 ["sign", "it", "pickwick", "then", "it", "is", "a", "good", "name"], 1)):
+            self._assert_exact_capacity(source, words, capacity)
+        # A single span that opens on a double's first character is not a body,
+        # so it makes no copy of the fused line to count against.
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Gohomeshesaidnowgo.", f"C{i}") for i in range(2)],
+            "“‘Go home,” she said, now.’ ‘Go home,’ he said."))
 
     def test_seam_duplicate_narration_excludes_source_excluded_quotes_symmetrically(self):
         """Role-specific seam checks exclude source-excluded quotes from narrator counts (#2558)."""

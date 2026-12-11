@@ -789,6 +789,18 @@ class AutoQuoteRoleTests(unittest.TestCase):
                 self.assertFalse(worker.is_completed_prefix_matching(
                     changed, chunks, 2, auto_quote_roles=True))
 
+    def test_unspaced_rows_before_a_rules_chunk_pair_with_the_spaced_source(self):
+        # #2741: the ordinary rows before an Auto chunk keep 「待て」 with no
+        # space beside it, next to a row cut at 「走れ」。. Only the spaced
+        # rows match the spaced source; stripped rows do not.
+        first = "「走れ」。彼は「待て」と言った。"
+        rows = [spoken("走れ"), narrator("。彼は「待て」と言った。"), *TRUTH]
+        self.assertTrue(worker.is_completed_prefix_matching(
+            rows, [first, SOURCE], 2, auto_quote_roles=True))
+        changed = [spoken("走れ"), narrator("。彼は「待つ」と言った。"), *TRUTH]
+        self.assertFalse(worker.is_completed_prefix_matching(
+            changed, [first, SOURCE], 2, auto_quote_roles=True))
+
     def test_admitted_worker_and_pasted_recovery(self):
         self._assert_worker_and_pasted_recovery(sealed=True)
 
