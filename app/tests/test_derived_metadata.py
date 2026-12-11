@@ -335,7 +335,8 @@ class DerivedMetadataTests(unittest.TestCase):
         for key,value in (('user.name','fixture'),('user.email','fixture@example.invalid')):
             subprocess.run(['git','-C',str(root),'config',key,value],check=True, env=get_isolated_git_environment())
         (root/'tools').mkdir();(root/'app/env/bin').mkdir(parents=True)
-        for name in ('ready.sh','resolve_generated.sh','tools/regen_derived.sh','tools/install_git_hooks.sh'):
+        for name in ('ready.sh','resolve_generated.sh','tools/regen_derived.sh','tools/install_git_hooks.sh',
+                     'tools/stage_derived.sh'):
             shutil.copyfile(ROOT/name,root/name);(root/name).chmod(0o755)
         python=self.fake_interpreter(root/'app/env/bin/python',root)
         for name in ('results_index.csv','LEGACY_ATTRIBUTION_AUDIT_2026-08-05.md','ab_test_runtime/audit/artifact_structural_audit.json',
