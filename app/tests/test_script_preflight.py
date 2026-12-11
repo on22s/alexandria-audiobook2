@@ -3007,17 +3007,15 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                     self._assert_capacity(source, line, 2, 2)
                     self._assert_capacity(source, line, 3, 2)
 
-    def test_only_whole_interrupted_bodies_in_one_paragraph_are_a_copy(self):
+    def test_an_interrupted_copy_is_whole_words_in_one_paragraph(self):
         """A real duplicate still blocks beside runs that are not copies (#2724).
 
-        Each of these sources holds the words of `Go home` around narration
-        without holding the line: the run starts or ends inside a body,
-        inside an invisible-split word, or crosses a paragraph break. None is
-        a copy, so the duplicated line keeps its one real copy and blocks.
+        Each of these sources holds the letters of `Go home` around
+        narration without holding the line: the run starts or ends inside an
+        invisible-split word, or crosses a paragraph break. None is a copy,
+        so the duplicated line keeps its one real copy and blocks.
         """
-        not_copies = ('"Xx go," she said, "home."',
-                      '"Go," she said, "home yy."',
-                      '"Ab‌go," she said, "home."',
+        not_copies = ('"Ab‌go," she said, "home."',
                       '"Go," she said, "home‌yy."',
                       '"Go,"\n\nshe said, "home."',
                       '"Go," she said,\n\n"home."')
@@ -3134,29 +3132,38 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         # outside a body is no copy either, so the skip is tried there too.
         self._assert_capacity('"Go," she said, "home," I said, "I."', "Go home I.", 2, 1)
 
-    def test_an_interrupted_copy_may_end_at_a_sentence_inside_its_last_body(self):
-        """An interrupted line is a copy up to a sentence end (#2724).
+    def test_an_interrupted_copy_may_start_or_end_inside_a_body(self):
+        """An interrupted line is a copy from any word to any word (#2724).
 
         `"Well," he said, "so long. I have to go."` holds `Well, so long.`,
-        as a whole quotation holding `so long. I have to go` holds `So
-        long.` Without this, the shorter line beside it had one copy, so two
-        faithful lines were refused. A paragraph break inside the quotation
-        ends the copy too. The copy still ends at a sentence: a run that
-        stops before `and`, or inside an invisible-split word, is not a copy.
+        as a whole quotation `"Well, so long. I have to go."` does. A line
+        may also start inside its first body (`"Aye, well," he said, "so
+        long."`), and the words around it need not end a sentence. Without
+        this, a shorter line beside a longer interrupted one had one copy,
+        so two faithful lines were refused. A copy still never starts or
+        ends inside an invisible-split word.
         """
         first = '"Well," he said, "so long." She ran. '
-        for rest in ('"so long. I have to go."', '"so long.\n\n"I have to go."'):
-            source = first + '"Well," he said, ' + rest
+        for second in ('"Well," he said, "so long. I have to go."',
+                       '"Well," he said, "so long.\n\n"I have to go."',
+                       '"Well," he said, "so long and good luck."',
+                       '"Aye. Well," he said, "so long."',
+                       '"Aye, well," he said, "so long, I say."'):
+            source = first + second
             for line in ("Well, so long.", "Wellsolong.", "Well​so​long."):
                 with self.subTest(source=source, line=line):
                     self._assert_capacity(source, line, 2, 2)
                     self._assert_capacity(source, line, 3, 2)
-        self._assert_capacity('"Well," he said, "so long. I have to go."',
-                              "Wellsolong.", 2, 1)
-        for rest in ('"so long and good luck."', '"so long‌er. Go."'):
+        for alone in ('"Well," he said, "so long. I have to go."',
+                      '"Xx well," she said, "so long."'):
+            with self.subTest(source=alone):
+                self._assert_capacity(alone, "Wellsolong.", 1, 1)
+                self._assert_capacity(alone, "Wellsolong.", 2, 1)
+        for second in ('"Well," he said, "so long‌er. Go."',
+                       '"Ab‌well," he said, "so long."'):
             for line in ("Well, so long.", "Wellsolong."):
-                with self.subTest(rest=rest, line=line):
-                    self._assert_capacity(first + '"Well," he said, ' + rest, line, 2, 1)
+                with self.subTest(source=second, line=line):
+                    self._assert_capacity(first + second, line, 2, 1)
 
     def test_a_single_quoted_interrupted_copy_is_not_counted_yet(self):
         """Pins today's verdict for single quotes (#2724 leftover R3).

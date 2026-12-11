@@ -1409,19 +1409,17 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
     def get_source_interruptions():
         """Bodies that narration interrupts, built once per source (#2724).
 
-        Returns two maps over original token indices. The first maps each
-        body's first token to its end. The second maps a body's end to the next
-        body, as `(begin, stop, sentence, numeric)`, when narration in the same
+        Maps a body's end, as an original token index, to the next body, as
+        `(begin, stop, sentence, numeric)`, when narration in the same
         paragraph separates the two: `"Go," she said, "home."` is one line
         that the narration interrupts. `sentence` says whether a sentence end
         sits anywhere between the two bodies. `numeric` says whether the first
         body ends and the next begins with a numeral, read by the same rule as
         the run's numeric breaks (#2484, #2701). Adjacent bodies are not in the
-        second map: the fused pass reads them as one body cut by its marks.
+        map: the fused pass reads them as one body cut by its marks.
         """
         nonlocal source_interruptions
         if source_interruptions is None:
-            body_stops = {begin: stop for begin, stop in source_quotation_ranges}
             jumps = {}
             for (_previous_begin, previous_stop), (begin, stop) in zip(
                     source_quotation_ranges, source_quotation_ranges[1:]):
@@ -1436,7 +1434,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     begin, stop, not all(source_run_gaps[gap] for gap in gaps),
                     source_numeral_edge(previous_stop - 1, True)
                     and source_numeral_edge(begin, False))
-            source_interruptions = (body_stops, jumps)
+            source_interruptions = jumps
         return source_interruptions
 
     def ensure_normalized_source_joinable():
@@ -2467,7 +2465,7 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     positions = normalized_source_positions.get(group_key[:cut])
                     if positions:
                         starts.update(positions)
-                body_stops, interruptions = get_source_interruptions()
+                interruptions = get_source_interruptions()
                 for start in sorted(starts):
                     length = len(normalized_tokens[start])
                     stop = start + 1
@@ -2476,11 +2474,16 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     # narration that interrupts its line, so `"Go," she
                     # said, "home."` is one copy of "Go home." in every
                     # spelling (#2724). `body_stop` is the end of the body
-                    # the run is in, or None once the run leaves it.
-                    origin = normalized_origins[start]
-                    body_stop = (body_stops.get(origin)
-                                 if not start or normalized_origins[start - 1] != origin
-                                 else None)
+                    # the run is in, or None once the run leaves it. Like a
+                    # whole copy, the line may start at any word of that
+                    # body, never inside one: `"Aye, go," she said, "home."`
+                    # holds `Go home.` `first_begin` is where the body begins.
+                    origin = first_begin = normalized_origins[start]
+                    body_stop = None
+                    if not start or normalized_origins[start - 1] != origin:
+                        body = bisect_right(get_source_body_starts(), origin) - 1
+                        if body >= 0 and origin < source_quotation_ranges[body][1]:
+                            first_begin, body_stop = source_quotation_ranges[body]
                     interrupted = False
                     jump = retry = None
                     while True:
@@ -2562,17 +2565,14 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                                 break
                             length += len(piece)
                             stop += 1
-                        # An interrupted copy is whole bodies: it ends where
-                        # its last body ends, never inside a word. Like a
-                        # whole copy, it may also end inside its last body
-                        # where a sentence ends, so `"Well," he said, "so
-                        # long. I must go."` holds `Well so long.` (#2724).
+                        # An interrupted copy ends inside its last body, at
+                        # any word of it but never inside one, as a whole
+                        # copy may: `"Well," he said, "so long. I must go."`
+                        # holds `Well so long.` (#2724).
                         copy = length == key_length and not (interrupted and (
                             body_stop is None
                             or (stop < len(normalized_tokens)
-                                and normalized_origins[stop] == normalized_origins[stop - 1])
-                            or (normalized_origins[stop - 1] + 1 != body_stop
-                                and normalized_source_joinable[stop])))
+                                and normalized_origins[stop] == normalized_origins[stop - 1])))
                         if copy or retry is None:
                             break
                         # The read through the narration found no copy: go
@@ -2586,14 +2586,16 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                                  normalized_origins[stop - 1] + 1)
                     if any(index in claimed for index in span):
                         continue
-                    # An interrupted copy that ends at a sentence inside its
-                    # last body is judged with that whole body, and claims
+                    # An interrupted copy that starts or ends inside a body is
+                    # judged with its whole first and last bodies, and claims
                     # only the words it spells.
+                    judged = (range(first_begin, body_stop) if interrupted
+                              else span)
                     if _claim_crosses_source_boundary(
-                            span.start, body_stop if interrupted else span.stop,
+                            judged.start, judged.stop,
                             source_hard_boundaries, source_quotation_ranges,
                             () if crossed_unemitted_sentence else source_sentence_breaks,
-                            first=get_quotation_scan_start(span.start)):
+                            first=get_quotation_scan_start(judged.start)):
                         # The run may contain complete quotation bodies, but
                         # not part of one, and not adjacent fragments unless
                         # every adjacent pair ends a sentence the emitted line
