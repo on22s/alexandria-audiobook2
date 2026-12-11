@@ -636,9 +636,11 @@ class QuoteWalkerAmbiguityTests(unittest.TestCase):
         # Review 5 nit 1: the analysis closes the speech on the stray `"`, one
         # mark before the walk's closer, and repairs the `”` it leaves. The
         # whole term is still inside that speech, so main's split stays
-        # certified. A space before the `”` is no narration.
+        # certified. A space before the `”` is no narration, and neither is a
+        # line break (#2778).
         for source in ("“They call it ‘courtin’ an’ singin’ so,\"” Ma said.",
-                       "“They call it ‘courtin’ an’ singin’ so,\" ” Ma said."):
+                       "“They call it ‘courtin’ an’ singin’ so,\" ” Ma said.",
+                       "“They call it ‘courtin’ an’ singin’ so,\"\n” Ma said."):
             with self.subTest(source=source):
                 analysis, decisions = _decide(source)
                 self.assertFalse(analysis["uncertain_single_quoted_speech"])
