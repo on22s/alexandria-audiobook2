@@ -749,7 +749,8 @@ class SourceTagTests(unittest.TestCase):
                 self.assertEqual({2: speaker, 4: speaker},
                                  get_attribution_tag_evidence(
                                      frozen, source, names))
-        # The clause names another speaker, or a name nobody can resolve.
+        # The clause names another speaker: Ben from the roster, or Zork,
+        # whom only the source attests.
         for source in (
                 '“Is it late?” Ben asked himself. “It is late,” continued '
                 'Kit, “and cold.”',
@@ -758,6 +759,11 @@ class SourceTagTests(unittest.TestCase):
             with self.subTest(abstains=source):
                 self.assertEqual({2: 'KIT'}, get_attribution_tag_evidence(
                     frozen, source, names))
+        # The subject does not resolve to one speaker: "Kit" fits both Kits
+        # of the roster, so the clause may name the other one.
+        self.assertEqual({2: 'KIT VALE'}, get_attribution_tag_evidence(
+            frozen, '“Is it late?” Kit asked herself. “It is late,” continued '
+                    'Kit Vale, “and cold.”', {'KIT VALE', 'KIT BROWN'}))
 
     def test_a_dotted_title_period_does_not_end_the_tag_name(self):
         # Leftover A of #2387: when the words after "Mr. Vale" do not complete
