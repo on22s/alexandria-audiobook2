@@ -3016,6 +3016,7 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         so the duplicated line keeps its one real copy and blocks.
         """
         not_copies = ('"Ab‌go," she said, "home."',
+                      '"Ab," go‌she said, "home."',
                       '"Go," she said, "home‌yy."',
                       '"Go,"\n\nshe said, "home."',
                       '"Go," she said,\n\n"home."')
