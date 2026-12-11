@@ -3440,13 +3440,13 @@ class DashDialogueTagTests(unittest.TestCase):
         self.assertEqual("dash_lines", detect_convention(book))
         self.assertTrue(dialogue_spans._weak_dash_dialogue_established(book))
         start = book.index(line)
-        self.assertIsNone(
-            dialogue_spans._get_weak_dash_speech_body_start(
+        self.assertFalse(
+            dialogue_spans._has_weak_dash_speech_opener(
                 book, start, start + len(line)))
         # One side alone opens: `?--` is the tight sentence-end opener.
         start = book.index(interrupted)
-        self.assertIsNotNone(
-            dialogue_spans._get_weak_dash_speech_body_start(
+        self.assertIs(True,
+            dialogue_spans._has_weak_dash_speech_opener(
                 book, start, start + len(interrupted)))
         self.assertEqual([interrupted, "Seguía lloviendo."],
                          [book[start:stop] for start, stop in
@@ -3547,6 +3547,80 @@ class DashDialogueTagTests(unittest.TestCase):
                     self.assertEqual("weak_dash_ambiguity",
                                      row["dialogue_ambiguity"])
                 self.assertEqual([], mapped["narration_changes"])
+
+    def test_trailing_weak_dash_opener_routes_the_next_line(self):
+        """#2456: a hard wrap can leave the `--` opener last on its line.
+
+        `Pepe le dijo: --` opens the speech on the next line, so that line is
+        routed (model speaker kept) like any other opener's continuation,
+        never certified NARRATOR. Trailing blanks and a CRLF wrap read the
+        same. A line that holds only hyphens is a rule, not an opener.
+        """
+        base = ["--¿Vienes mañana a la feria? --preguntó Juan.",
+                "--No lo sé todavía --dijo Ana--. Depende del tiempo.",
+                "--¿Y si llueve? --insistió él.",
+                "--Entonces me quedo en casa.",
+                "--¡Qué pena! --exclamó Juan."]
+        for opener, wrap in (("Pepe le dijo: --", "\n"),
+                             ("Pepe le dijo: --  ", "\r\n"),
+                             ("Pepe le dijo:--", "\n"),
+                             ("Pepe le dijo: ---", "\n")):
+            paragraph = opener + wrap + "Señora, yo no puedo."
+            book = "\n".join(base) + "\n\n" + paragraph + "\n\n" + "\n".join(base)
+            with self.subTest(paragraph=paragraph):
+                self.assertEqual("dash_lines", detect_convention(book))
+                self.assertTrue(
+                    dialogue_spans._weak_dash_dialogue_established(book))
+                self.assertEqual(
+                    [opener, "Señora, yo no puedo."],
+                    [book[start:stop] for start, stop in
+                     dialogue_spans._weak_dash_continuation_ranges(book)])
+                mapped = apply_dialogue_map(
+                    [{"speaker": "ANA", "text": "Señora, yo no puedo."}], book)
+                row = mapped["entries"][0]
+                self.assertEqual("ANA", row["speaker"])
+                self.assertNotIn("spoken", row)
+                self.assertEqual("weak_dash_ambiguity", row["dialogue_ambiguity"])
+                self.assertEqual([], mapped["narration_changes"])
+        # The opener may be the last character of the text: nothing follows it
+        # to join, so it opens.
+        self.assertIs(True, dialogue_spans._has_weak_dash_speech_opener(
+            "Pepe le dijo: --", 0, len("Pepe le dijo: --")))
+        # A rule of hyphens alone on its line opens nothing, so the narration
+        # after it stays narration.
+        rule = "Capítulo uno\n----------\nEra de noche."
+        book = "\n".join(base) + "\n\n" + rule + "\n\n" + "\n".join(base)
+        self.assertTrue(dialogue_spans._weak_dash_dialogue_established(book))
+        self.assertEqual([], dialogue_spans._weak_dash_continuation_ranges(book))
+        start = book.index("----------")
+        self.assertIs(False, dialogue_spans._has_weak_dash_speech_opener(
+            book, start, start + len("----------")))
+        mapped = apply_dialogue_map(
+            [{"speaker": "NARRATOR", "text": "Era de noche."}], book)
+        self.assertIs(False, mapped["entries"][0]["spoken"])
+        self.assertNotIn("dialogue_ambiguity", mapped["entries"][0])
+
+    def test_weak_dash_join_edge_guards(self):
+        """#2457: the two edge guards of the word-join check.
+
+        A `--` at the very start of the text has no character before it, so
+        it is an opener: it must not read the text's last character as its
+        left side. `_` is a word character, so `a_--_b` is a join and opens
+        nothing.
+        """
+        text = "--hola mundo"
+        self.assertIs(False, dialogue_spans._weak_dash_run_joins_words(text, 0, 2))
+        self.assertIs(True, dialogue_spans._has_weak_dash_speech_opener(
+            text, 0, len(text)))
+        text = "a_--_b"
+        self.assertIs(True, dialogue_spans._weak_dash_run_joins_words(text, 2, 4))
+        self.assertIs(False, dialogue_spans._has_weak_dash_speech_opener(
+            text, 0, len(text)))
+        # One underscore side alone is not a join: the other side opens.
+        text = "a_-- b"
+        self.assertIs(False, dialogue_spans._weak_dash_run_joins_words(text, 2, 4))
+        self.assertIs(True, dialogue_spans._has_weak_dash_speech_opener(
+            text, 0, len(text)))
 
     def test_hard_wrapped_em_dash_continuation_keeps_main_behaviour(self):
         """An em/en-dash book keeps main's wrapped-continuation narration.

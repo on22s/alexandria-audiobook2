@@ -316,8 +316,8 @@ def _weak_dash_run_joins_words(text, start, stop):
     return not _DASH_VERB.match(text, stop)
 
 
-def _get_weak_dash_speech_body_start(text, start, end):
-    """-> offset of the speech a weak `--` opens on this line, or None.
+def _has_weak_dash_speech_opener(text, start, end):
+    """-> True when a weak `--` on this line opens speech.
 
     The ONE opener question (Rule 15, #2447 r11 BLOCKER 1): any hyphen run of
     two or more on the line opens speech unless a word character sits on BOTH
@@ -328,10 +328,12 @@ def _get_weak_dash_speech_body_start(text, start, end):
     `--- ` typo are the same opener. `start` is the first non-space character
     of the line and `end` its end offset.
 
-    The body offset returned is where the speech itself begins (after the
-    dash and its padding). The caller routes the WHOLE line and every later
-    line of the paragraph through it, so a speech whose tag sits after a
-    dropped opening dash (`¿En dónde…?--preguntó X--.`) is routed too
+    The speech may start on the next line: a hard wrap can leave the opener
+    last on its line (`Pepe le dijo: --`), and it opens the paragraph's
+    following lines like any other opener (#2456). A line that holds only
+    hyphens is a rule, not an opener. The caller routes the WHOLE line and
+    every later line of the paragraph through it, so a speech whose tag sits
+    after a dropped opening dash (`¿En dónde…?--preguntó X--.`) is routed too
     (#2447 r9, r10, r11).
     """
     for run in _WEAK_DASH_RUN.finditer(text, start, end):
@@ -340,9 +342,9 @@ def _get_weak_dash_speech_body_start(text, start, end):
         body = run.end()
         while body < end and text[body] in " \t":
             body += 1
-        if body < end:
-            return body
-    return None
+        if body < end or text[start:run.start()].strip(" \t-"):
+            return True
+    return False
 
 
 def _weak_dash_continuation_ranges(text):
@@ -362,7 +364,7 @@ def _weak_dash_continuation_ranges(text):
     instead (dialogue ambiguity, model speaker kept), never narration.
     Paragraphs are read with the shared `_paragraph_breaks` reading, so this
     cannot disagree with the rest of the module about where a paragraph ends
-    (Rule 15). Openers are the one shared `_get_weak_dash_speech_body_start`
+    (Rule 15). Openers are the one shared `_has_weak_dash_speech_opener`
     question, so a `word--word` interruption never starts a route. The caller
     asks only when `_weak_dash_dialogue_established` returned True, which
     refuses a book with any strong `—`/`–` line (`has_strong_dash_line`), so
@@ -386,7 +388,7 @@ def _weak_dash_continuation_ranges(text):
                 # Already inside a speech: the whole line is its continuation.
                 ranges.append((start, end))
                 continue
-            if _get_weak_dash_speech_body_start(text, start, end) is not None:
+            if _has_weak_dash_speech_opener(text, start, end):
                 # The line carries a weak `--` opener anywhere in it. The WHOLE
                 # line is routed, not only the text after the dash, so a speech
                 # whose tag follows a dropped opening dash keeps the model's
