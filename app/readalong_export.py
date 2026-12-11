@@ -1567,6 +1567,31 @@ def get_retained_epub_candidate_path(source_txt, cancel_check=None, *, origin_ha
         source_file_missing=source_file_missing))
 
 
+# Saved metadata and run manifests nest about six containers deep. A deeper
+# document is refused at read time, so the saved-metadata rewrite never
+# re-serializes one near the recursion limit. Without this bound the only
+# limit is the decoder's, which runs about two stack frames deeper than that
+# write (#2459).
+_MAX_JSON_DOCUMENT_DEPTH = 100
+
+
+def _is_nested_deeper_than(value, limit):
+    """Whether a decoded JSON value nests more than `limit` containers.
+
+    The top-level object is depth 1. The walk keeps its own stack, so the
+    check cannot itself reach the recursion limit.
+    """
+    pending = [(value, 1)]
+    while pending:
+        item, depth = pending.pop()
+        children = item.values() if isinstance(item, dict) else item
+        if depth > limit:
+            return True
+        pending.extend((child, depth + 1) for child in children
+                       if isinstance(child, (dict, list)))
+    return False
+
+
 def _read_bounded_json_document(path, cancel_check):
     """-> (document, error). ``error`` is None for an absent candidate.
 
@@ -1574,7 +1599,8 @@ def _read_bounded_json_document(path, cancel_check):
     like "this book recorded no normalizations". A parse failure here covers
     every way ``json.loads`` can reject the bytes: invalid UTF-8, invalid JSON,
     recursion beyond the decoder's limit, and a plain ``ValueError`` such as
-    CPython's integer-string conversion limit for an oversized number.
+    CPython's integer-string conversion limit for an oversized number. An
+    object that nests deeper than ``_MAX_JSON_DOCUMENT_DEPTH`` is refused too.
     """
     from project_scope_files import capture_scope_file
 
@@ -1596,6 +1622,8 @@ def _read_bounded_json_document(path, cancel_check):
         return None, f"is not valid JSON ({error.__class__.__name__})"
     if not isinstance(doc, dict):
         return None, "is not a JSON object"
+    if _is_nested_deeper_than(doc, _MAX_JSON_DOCUMENT_DEPTH):
+        return None, f"nests deeper than {_MAX_JSON_DOCUMENT_DEPTH} levels"
     return doc, None
 
 
@@ -1788,10 +1816,11 @@ def get_refreshed_saved_script_metadata(script_path, script_bytes, *, cancel_che
     the one producer above (Rule 15). A companion with neither normalization
     field nor authorized records is left byte-identical. Returns None when the
     book has no ``.meta.json``; a companion that is unreadable, is not a JSON
-    object, or cannot be parsed — invalid UTF-8, invalid JSON, recursion beyond
-    the decoder limit, or a plain ``ValueError`` such as an oversized integer —
-    is left unchanged and reported in the log, so the rewrite still proceeds and
-    the stale companion keeps failing closed at read time. A parseable companion
+    object, nests deeper than ``_MAX_JSON_DOCUMENT_DEPTH``, or cannot be parsed
+    — invalid UTF-8, invalid JSON, recursion beyond the decoder limit, or a
+    plain ``ValueError`` such as an oversized integer — is left unchanged and
+    reported in the log, so the rewrite still proceeds and the stale companion
+    keeps failing closed at read time. A parseable companion
     is re-serialized the way Save writes it (ASCII-escaped), so a value such as
     a hand-edited lone-surrogate escape round-trips instead of failing the write.
     """

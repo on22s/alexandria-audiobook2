@@ -4354,6 +4354,8 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
             if end is None and analysis.get("auto_quote_strict_unbalanced"):
                 # Before #2735 this chunk had no spans and was compared as text.
                 # A checkpoint saved then holds the rows it certified (#2735).
+                # Comparing them as plain words is enough: the Pass 1 gate
+                # already checked those rows before they were saved (#2773).
                 continue
             if end is None:
                 return False
@@ -7164,7 +7166,9 @@ def _get_auto_reader_confirmation(subjects, prior, confirmation, *, adjacent, gr
     distinct_readers = set() if adjacent else None
     numbers = set()
     reader_pronouns = set()
-    context = [prior.rsplit("\n\n", 1)[-1]]
+    # The prior paragraph only. A blank line is dialogue_spans.BLANK_LINE, so
+    # one holding spaces or tabs ends a paragraph here too (#2773).
+    context = [_BLANK_LINE.split(prior)[-1]]
     plural = len(subjects) > 1
     for subject in subjects:
         noun = subject["reader"] or subject["noun"]
@@ -7253,7 +7257,7 @@ def _get_auto_bound_confirmation(subjects, prior, confirmation, *, suffix_trunca
             subject_numbers.update(w for w in comp if w in _NUMBER_WORDS)
             if _matches_noun_set(comp[-1], _AUTO_BOUND_ALL_READER_WORDS):
                 subject_stems.add(_auto_bound_stem(comp[-1]))
-    prior_paragraph = (prior or "").rsplit("\n\n", 1)[-1]
+    prior_paragraph = _BLANK_LINE.split(prior or "")[-1]
     has_rival, same_stem_rivals = _find_competing_groups(prior_paragraph, subject_stems)
     for subject in subjects:
         q_rival, q_same = _find_competing_groups(subject["qualifier"] or "", subject_stems)

@@ -80,8 +80,11 @@ def _number_gap_line_breaks(gap):
     """The line-break sequences inside a gap, CRLF counted as one break.
 
     The characters are the project's line endings plus the vertical controls
-    and C0 information separators readers break on (#2304 gate 3, gate 6 L1).
-    ``\r\n`` is one ending even though it is two characters, so a single
+    and C0 information separators that Python's ``str.splitlines`` breaks on
+    (#2304 gate 3, gate 6 L1). The paragraph iterator,
+    ``source_normalization.iter_source_paragraph_ranges``, reads those
+    controls as horizontal space, so they end a numeral here without ending a
+    paragraph there. ``\r\n`` is one ending even though it is two characters, so a single
     Windows wrap is one break and not the blank line a page number needs.
     """
     breaks = []
