@@ -7173,7 +7173,8 @@
     , "tests.test_everything_reclamation.EverythingReclamationTests.test_failed_reclamation_is_counted_without_skipping_the_later_attempt"
   ]
   , "test_exact_attribution_shift": [
-    "tests.test_exact_attribution_shift.ExactShiftTests.test_alias_and_ambiguous_identity"
+    "tests.test_exact_attribution_shift.ExactShiftTests.test_a_tag_name_is_scanned_once_per_source"
+    , "tests.test_exact_attribution_shift.ExactShiftTests.test_alias_and_ambiguous_identity"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_all_eleven_builtin_provider_paths"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_ambiguous_accent_fold_keeps_source_attested_spelling"
     , "tests.test_exact_attribution_shift.ExactShiftTests.test_api_retry_keeps_transform_and_only_accepts_final_attempt"

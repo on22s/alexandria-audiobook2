@@ -10,6 +10,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
+from functools import lru_cache
 from typing import NamedTuple
 
 from english_noun_heads import (DEPICTION_OBJECT_NOUNS as _DEPICTION_OBJECT_NOUNS,
@@ -13704,6 +13705,18 @@ def _resolve_attribution_answer(name, aliases, alias_index, established_names):
     return resolved if personal is None else personal
 
 
+@lru_cache(maxsize=1)
+def _get_tag_attestation_memo(source_digest):
+    """-> the tag-name attestation verdicts for one source; callers fill it.
+
+    Every attribution batch of a book passes the whole book as its source, and
+    a book repeats few tag names, so each name is scanned once per source, not
+    once per tag (#2511). The memo is keyed by the source digest, so another
+    source never reads a stale verdict, and only the latest source is kept.
+    """
+    return {}
+
+
 def get_attribution_tag_proofs(entries, source_text, established_names=(),
                                speaker_aliases=None):
     """Map batch indexes to uniquely resolved tags on the quotations they follow.
@@ -13752,6 +13765,9 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         folded_source, [needle for needle in folded_needles if needle])
     source_digest = get_attribution_source_digest(source_text)
     context_digest = get_attribution_snapshot_digest([sorted(established_names), aliases])
+    # An unencodable source has no digest, so it gets a memo of its own.
+    attestation_memo = ({} if source_digest is None
+                        else _get_tag_attestation_memo(source_digest))
 
     def resolve_name_speaker(name):
         """Speaker a tag or beat name resolves to, or None when unsure."""
@@ -13780,10 +13796,14 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 return next(iter(candidates)) if len(candidates) == 1 else None
             return _resolve_dotted_tag_speaker(
                 name, identity_labels, candidates, aliases, alias_index)
-        if not exact_form and is_attested_name(name, source_text):
-            # An ambiguous accent fallback cannot erase proof for the spelling
-            # the source actually uses. Ambiguity on that spelling still abstains.
-            return name.upper()
+        if not exact_form:
+            attested = attestation_memo.get(name)
+            if attested is None:
+                attested = attestation_memo[name] = is_attested_name(name, source_text)
+            if attested:
+                # An ambiguous accent fallback cannot erase proof for the spelling
+                # the source actually uses. Ambiguity on that spelling still abstains.
+                return name.upper()
         return None
 
     def resolve_tag_speaker(match):
