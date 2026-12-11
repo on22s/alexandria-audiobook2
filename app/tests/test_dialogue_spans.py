@@ -6309,6 +6309,29 @@ class QuoteLineBreakRegionTests(unittest.TestCase):
                         expected.append(f'And I was sure of it.{middle}\n\n"But then I saw you')
                     self.assertEqual(expected + ["Go,"], spoken)
 
+    def test_a_damaged_continuation_can_have_no_earlier_pair(self):
+        # There is no previous closer to look up in the empty pair list.
+        source = '"More.\n\n"Q” x.'
+        self.assertEqual([], _spoken_texts(source))
+
+    def test_a_mid_line_pair_does_not_trigger_a_nested_line_repair(self):
+        # Pin today's reading. Without a nested line, the continuation
+        # stays in narration even though the curly mark could close it.
+        source = '"x" y "z.\n\n"Q” he said.'
+        self.assertEqual(['x'], _spoken_texts(source))
+
+    def test_the_tail_itself_cannot_count_as_an_earlier_closer(self):
+        source = '"Q\n"R" s. "T\n\n "m” n "o" p'
+        self.assertEqual(['Q', 's.', 'm” n'], _spoken_texts(source))
+
+    def test_a_straight_mark_claimed_by_a_curly_quote_cannot_start_a_continuation(self):
+        source = '"A\n"b" c. "D "e”\n\n "m” n "o" p'
+        self.assertEqual(['A\n"b', 'D "e”\n\n "m” n'], _spoken_texts(source))
+
+    def test_the_first_claimed_reopening_stops_the_speech_before_the_second(self):
+        source = '"A,\n"n" b," she said. "C.\n\n"Q”\n\n"But” she said.'
+        self.assertEqual(['A,', 'b,', 'C.\n\n"Q'], _spoken_texts(source))
+
     def test_a_final_straight_closer_needs_no_mark_after_it(self):
         # The final straight mark closes the curly quote. Looking for
         # another closer would read past the end of the mark list.
