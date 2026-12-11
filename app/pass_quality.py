@@ -1051,6 +1051,30 @@ def get_single_quoted_speech_spans(text, *, mixed_siblings=True):
     return _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[0]
 
 
+def get_unambiguous_single_quoted_speech_spans(text):
+    """-> the `get_single_quoted_speech_spans` spans that cannot be apostrophes.
+
+    The duplicate gate reads these spans as quotation bodies, and a body cut
+    at an apostrophe would refuse every copy of a line that crosses it
+    (#2887). A span is kept only when both of these hold:
+
+    - It reads as a speech of its own (`is_speech_shaped_single_span`). An
+      opener straight after a word is an elision (`that ‘ere`, `give ‘em`) or
+      a title, and a closer straight after a letter can be a possessive or a
+      dropped letter (`haddocks’ eyes`, `o’ their`).
+    - No mark from its opener to its closer has two readings in the scan (a
+      plural possessive or a dialect elision that could also close it), and a
+      curly opener does not start an elision (`‘Tis`) that the scan already
+      refuses for the straight mark.
+    """
+    spans, _failed, ambiguous, _elision, _settled = _scan_single_quoted_speech_spans(text)
+    marks = sorted(ambiguous)
+    return [span for span in spans
+            if bisect.bisect_left(marks, span[0]) == bisect.bisect_right(marks, span[3])
+            and not _STRAIGHT_SINGLE_ELISION.match(text, span[1])
+            and is_speech_shaped_single_span(text, span)]
+
+
 def is_double_quote_inside_span(text, start, end):
     """Does the single-quoted speech between these offsets quote someone with a
     paired other-convention phrase?"""

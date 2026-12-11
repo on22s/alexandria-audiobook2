@@ -3223,21 +3223,55 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 with self.subTest(source=source, line=spelling):
                     self._assert_capacity(source, spelling, 2, capacity)
 
-    def test_a_single_quoted_interrupted_copy_is_not_counted_yet(self):
-        """Pins today's verdict for single quotes (#2724 leftover R3).
+    def _assert_exact_capacity(self, source, words, capacity):
+        """`capacity` emissions pass and one more blocks, in all five spellings."""
+        for separator in (" ", "", "-", "​", "‌"):
+            line = separator.join([words[0].capitalize()] + words[1:]) + "."
+            with self.subTest(source=source, line=line):
+                self._assert_capacity(source, line, capacity, capacity)
+                self._assert_capacity(source, line, capacity + 1, capacity)
 
-        The gate finds no quotation bodies in single-quoted speech, because
-        the quotation parser pairs no `'` marks, so a single-quoted
-        interrupted copy is never counted. Beside a double-quoted one it
-        leaves the line one copy short, and two faithful lines block. Counting
-        it needs the parser to tell quotation marks from apostrophes
-        (`don't`, `'tis`, plural `s'`). When that lands, this test should
-        expect two copies.
+    def test_a_single_quoted_interrupted_copy_is_counted(self):
+        """Single-quoted speech has quotation bodies too (#2887).
+
+        The gate read bodies only from the double-quote parser, so
+        `'Go,' he said, 'home.'` was never a copy of `Go home.`. Beside a
+        double-quoted copy the line was one copy short and two faithful lines
+        blocked, and a source with only single-quoted copies let any number of
+        emissions pass. Straight and curly marks are covered.
         """
-        source = '"Go," she said, "home." She ran. \'Go,\' he said, \'home.\''
-        for line in ("Go home.", "Gohome."):
-            with self.subTest(line=line):
-                self._assert_capacity(source, line, 2, 1)
+        single = "'Go,' he said, 'home.'"
+        for source, capacity in (
+                ('"Go," she said, "home." She ran. ' + single, 2),
+                ('"Go," she said, "home." She ran. ‘Go,’ he said, ‘home.’', 2),
+                (single, 1),
+                ("'Go,' she said, 'home.' She ran. " + single, 2)):
+            self._assert_exact_capacity(source, ["go", "home"], capacity)
+
+    def test_an_apostrophe_never_bounds_a_single_quoted_body(self):
+        """Apostrophes stay inside a single-quoted body (#2887).
+
+        Single-quoted bodies come from the apostrophe-aware parser that the
+        quote analysis uses (#2331). A contraction or an elision inside the
+        speech (`don't`, `'tis`, `'em`) neither opens nor closes a body, so
+        each interrupted copy counts. A mark with two readings, a plural
+        possessive (`the Smiths'`) or a dropped g (`goin'`), leaves its span
+        out, so the line stays narration as before and both whole copies
+        count. Single quotes inside a double-quoted body stay part of that
+        body, so `'go,' then 'home.'` there is not a second copy.
+        """
+        for source, words in (
+                ("'I don't,' she said, 'know.' ", ["i", "dont", "know"]),
+                ("''Tis late,' she said, 'go.' ", ["tis", "late", "go"]),
+                ("'Get 'em,' she said, 'out.' ", ["get", "em", "out"]),
+                ("'Go to the Smiths' house,' she said. ",
+                 ["go", "to", "the", "smiths", "house"]),
+                ("'I was goin' home,' she said. ", ["i", "was", "goin", "home"])):
+            self._assert_exact_capacity(source * 2, words, 2)
+        for source in ('"He said \'go,\' then \'home.\'" She ran. "Go home!" he said.',
+                       '“He said ‘go,’ then ‘home.’” She ran. '
+                       '“Go home!” he said.'):
+            self._assert_exact_capacity(source, ["go", "home"], 1)
 
     def test_seam_duplicate_narration_excludes_source_excluded_quotes_symmetrically(self):
         """Role-specific seam checks exclude source-excluded quotes from narrator counts (#2558)."""
