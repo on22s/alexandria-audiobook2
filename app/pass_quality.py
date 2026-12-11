@@ -7183,7 +7183,7 @@ _AUTO_REPORTING_CLAUSES[READING_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True
 # These abbreviations can stop the matcher at a period. They do not
 # establish identities or extend the title vocabulary used by validation.
 _TAG_ABBREVIATIONS = frozenset({
-    "capt", "cmdr", "col", "gen", "lt", "maj", "sgt", "rev", "prof",
+    "capt", "cmdr", "col", "gen", "lt", "maj", "sgt", "cpl", "pvt", "rev", "prof",
     "st", "fr", "sr", "m", "mme", "mlle", "messrs", "hon", "adm", "brig", "supt",
 })
 _TAG_OTHER_TITLE = rf"(?:{'|'.join(sorted(_TAG_ABBREVIATIONS))})\."

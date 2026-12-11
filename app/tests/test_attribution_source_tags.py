@@ -113,7 +113,8 @@ class SourceTagTests(unittest.TestCase):
 
     def test_an_abbreviated_title_never_supplies_the_speaker(self):
         names = {'VALE', 'BEN', 'KIT'}
-        for title in ('Col.', 'Capt.', 'Gen.', 'Rev.', 'St.', 'Prof.', 'Lt.', 'Sgt.', 'Maj.', 'M.'):
+        for title in ('Col.', 'Capt.', 'Gen.', 'Rev.', 'St.', 'Prof.',
+                      'Lt.', 'Sgt.', 'Maj.', 'M.', 'Pvt.', 'Cpl.'):
             for tag in (f'says {title} Ben.', f'says {title}\nBen with a nod,'):
                 with self.subTest(tag=tag):
                     source = f'“Wait,” returns Vale, “{self.TEXT}” {tag}'
