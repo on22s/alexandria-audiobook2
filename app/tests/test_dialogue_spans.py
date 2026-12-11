@@ -4068,6 +4068,30 @@ class DashDialogueTagTests(unittest.TestCase):
                 self.assertIs(False, ambiguous)
                 self.assertEqual(expected, parts)
 
+    def test_a_shared_verb_subjectless_incise_still_splits_as_a_tag(self):
+        """#2442 item 1: owner decision of 2026-12-11, keep today's verdict.
+
+        `murmura` is a French past form and a Spanish present form. A
+        subjectless incise with a shared verb therefore splits as a confident
+        tag, exactly as a Spanish `—murmuró.` does. Routing it would need a
+        language signal for the line, or would cost confident Spanish tags.
+        The owner chose to keep this behaviour. A French-only verb in the same
+        place is still routed, as before.
+        """
+        for line, expected in (
+            ("— Mais celui d'hier —murmura.",
+             [("SPOKEN", "Mais celui d'hier"), ("NARRATOR", "murmura.")]),
+            ("— Pero el de ayer —murmuró.",
+             [("SPOKEN", "Pero el de ayer"), ("NARRATOR", "murmuró.")]),
+        ):
+            with self.subTest(split=line):
+                ambiguous, parts = self._parts(line)
+                self.assertIs(False, ambiguous)
+                self.assertEqual(expected, parts)
+        ambiguous, parts = self._parts("— Mais celui d'hier —disait.")
+        self.assertIs(True, ambiguous)
+        self.assertEqual([("SPOKEN", "Mais celui d'hier —disait.")], parts)
+
     def test_imperatives_after_speech_punctuation_are_still_imperatives(self):
         """`!`/`?`/`…` introduce the same subjectless imperative as a comma.
 
