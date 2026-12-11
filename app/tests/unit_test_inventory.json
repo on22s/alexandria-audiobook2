@@ -16736,6 +16736,8 @@
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_run_may_cross_an_entry_boundary"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_run_must_end_on_a_word_boundary"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_scattered_remainder_does_not_excuse_a_duplicate"
+    , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_single_quoted_body_keeps_the_double_quotes_it_holds"
+    , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_single_quoted_body_must_read_as_speech"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_single_quoted_interrupted_copy_is_counted"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_soft_wrap_before_a_combining_mark_is_a_known_limit"
     , "tests.test_script_preflight.ContainedSeparateDuplicateTests.test_a_soft_wrap_gain_beside_a_heading_is_a_known_limit"

@@ -3273,6 +3273,43 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                        '“Go home!” he said.'):
             self._assert_exact_capacity(source, ["go", "home"], 1)
 
+    def test_a_single_quoted_body_must_read_as_speech(self):
+        """Only a span shaped like speech is a single-quoted body (#2887).
+
+        Each source opens with a real interrupted copy, which counts. The
+        second pair is not speech: it opens straight after a word (`read
+        'Go,'`), or its curly opener is the elision in `‘Tis` or `‘Em`. Read
+        as bodies, those pairs would make a second interrupted copy.
+        """
+        for source, words in (
+                ("‘Go,’ he said, ‘home.’ The sign read ‘Go,’ the map read ‘home.’",
+                 ["go", "home"]),
+                ("'Go,' he said, 'home.' The sign read 'Go,' the map read 'home.'",
+                 ["go", "home"]),
+                ("‘‘Tis late,’ she said, ‘now.’ ‘Tis late,’ he said, ‘now.’",
+                 ["tis", "late", "now"]),
+                ("‘‘Em lads ran,’ she said, ‘home.’ ‘Em lads ran,’ he said, ‘home.’",
+                 ["em", "lads", "ran", "home"])):
+            self._assert_exact_capacity(source, words, 1)
+
+    def test_a_single_quoted_body_keeps_the_double_quotes_it_holds(self):
+        """Nested speech belongs to its outer body, in both directions (#2887).
+
+        A single-quoted body that holds a double-quoted one is kept, so
+        `‘Go,’ she said, ‘I read “home.” …’` is not a copy of `Go home.`.
+        A single-quoted span that opens inside a double-quoted body is left
+        to that body: the double-quoted `“Go, ‘home.”` is the copy, and the
+        `'Go,'` and `'home.'` inside the last source are not a second one.
+        """
+        for source, words, capacity in (
+                ("‘Go,’ he said, ‘home.’ ‘Go,’ she said, ‘I read “home.” Then I left.’",
+                 ["go", "home"], 1),
+                ("‘Go,’ she said, ‘home “now” then.’", ["go", "home", "now", "then"], 1),
+                ("‘Go,’ he said, ‘home.’ “Go, ‘home.” Now,’ she said.", ["go", "home"], 2),
+                ('"Go home," he said. "I told her, \'Go,\' then he said, \'home.\'"',
+                 ["go", "home"], 1)):
+            self._assert_exact_capacity(source, words, capacity)
+
     def test_seam_duplicate_narration_excludes_source_excluded_quotes_symmetrically(self):
         """Role-specific seam checks exclude source-excluded quotes from narrator counts (#2558)."""
         from pass_quality import analyze_outer_quote_regions, validate_segment_quality
