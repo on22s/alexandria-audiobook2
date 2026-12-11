@@ -24,11 +24,13 @@ LATIN = "The quick brown fox jumps over the lazy dog. " * 1000
 CHINESE = ("这是服务器应当如实报告的提示词文本。" * 3000)[:45000]
 JAPANESE = ("これはサーバーが正直に報告すべきプロンプトです。" * 2000)[:45000]
 
-# Faithful token counts for prompts tokenizers pack many-to-one, from the
-# review's Qwen3 measurements: dot leaders 6.08-6.61 chars/token, "#" rules
-# 10.95, trailing spaces 6.43, blank lines 7.47, space runs 7.59, a 100-space
-# indent 16.9. Each fixture reports fewer tokens than the measured rate allows,
-# so the count is honest-or-harsher and the prompt still must not warn.
+# Faithful token counts for prompts tokenizers pack many-to-one. Each fixture
+# was counted alone, as the test sends it, with tiktoken cl100k_base and
+# o200k_base (#2697): dot leaders 8.35 chars/token, "#" rules 33.67, trailing
+# spaces 7.46, blank lines 31.85 and 15.97, space runs 40.50, a 100-space
+# indent 26.25. Each divisor is the smallest whole number that reports no more
+# tokens than either encoding counts, so the report is honest-or-harsher and
+# the prompt still must not warn.
 TOC = "".join(f"Chapter {index}: A title long enough to wrap {'.' * 80} {index}\n"
               for index in range(300))
 RULES = ("#" * 100 + "\n") * 60
@@ -67,10 +69,10 @@ class SuspectPromptTokensTest(unittest.TestCase):
                 self.assertIsNone(get_suspect_prompt_tokens(self.messages, usage))
 
     def test_dense_scripts_with_honest_counts_are_not_suspect(self):
-        # Qwen3 measures Chinese at ~1.66 chars/token and Japanese at ~0.95
-        # (review of this PR); the estimate assumes 3, so both stay under it.
+        # Qwen3 measures Chinese at ~1.66 chars/token and Japanese at ~1.50
+        # (#2359 reviews); the estimate assumes 3, so both stay under it.
         # The bound to state in the PR: detection needs reported < chars/6, so
-        # a server keeping more than ~28% of a Chinese prompt or ~16% of a
+        # a server keeping more than ~28% of a Chinese prompt or ~25% of a
         # Japanese one is not caught.
         for prompt, chars_per_token in ((CHINESE, 1.7), (JAPANESE, 1.0)):
             with self.subTest(characters=len(prompt)):
@@ -97,9 +99,9 @@ class SuspectPromptTokensTest(unittest.TestCase):
 
     def test_compressible_prompts_with_faithful_counts_are_not_suspect(self):
         for label, prompt, chars_per_token in (
-                ("dot leaders", TOC, 7), ("rules", RULES, 12),
-                ("trailing spaces", PADDED, 7), ("blank lines", BLANK_LINES, 8),
-                ("space runs", SPACE_RUNS, 8), ("indent", INDENTED, 17)):
+                ("dot leaders", TOC, 9), ("rules", RULES, 34),
+                ("trailing spaces", PADDED, 8), ("blank lines", BLANK_LINES, 32),
+                ("space runs", SPACE_RUNS, 41), ("indent", INDENTED, 27)):
             with self.subTest(prompt=label, characters=len(prompt)):
                 reported = len(prompt) // chars_per_token
                 self.assertIsNone(get_suspect_prompt_tokens(
@@ -197,6 +199,11 @@ class CastListTruncationTest(unittest.TestCase):
         self.assertEqual(100, windows[0]["usage"]["prompt_tokens"])
         self.assertIn("WARNING: server reported prompt_tokens=100 for a request estimated at",
                       "\n".join(reports))
+        # The window line prints the admission estimate; the warning prints
+        # the packed one and must say so, or one log shows two different
+        # numbers under one name (#2697).
+        self.assertIn(f"estimated at {windows[0]['prompt_tokens_estimate']} tokens "
+                      "with runs of repeated characters counted once;", "\n".join(reports))
 
     def test_whole_book_cast_records_the_fact(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -441,6 +448,36 @@ class QualityRetryUsageShapeTest(unittest.TestCase):
                 self.assertEqual([expected_completion, expected_completion],
                                  [record["completion_tokens"] for record in attempts])
                 self.assertIn("Retry policy: retry_same_budget", output)
+
+    def test_reasoning_tokens_are_read_from_dict_and_object_usage(self):
+        # #2697: dict usage used to record (None, 'unreported') while the
+        # same count on an object recorded (15, 'provider').
+        for label, usage, expected in (
+                ("object", NS(completion_tokens=100,
+                              completion_tokens_details=NS(reasoning_tokens=15)), (15, "provider")),
+                ("dict", {"completion_tokens": 100,
+                          "completion_tokens_details": {"reasoning_tokens": 15}}, (15, "provider")),
+                ("object with dict details", NS(completion_tokens=100,
+                                                completion_tokens_details={"reasoning_tokens": 15}),
+                 (15, "provider")),
+                ("dict integral float", {"completion_tokens": 100,
+                                         "completion_tokens_details": {"reasoning_tokens": 15.0}},
+                 (15, "provider")),
+                ("dict zero", {"completion_tokens": 100,
+                               "completion_tokens_details": {"reasoning_tokens": 0}}, (0, "provider")),
+                ("object string", NS(completion_tokens=100,
+                                     completion_tokens_details=NS(reasoning_tokens="15")),
+                 (None, "unreported")),
+                ("dict bool", {"completion_tokens": 100,
+                               "completion_tokens_details": {"reasoning_tokens": True}},
+                 (None, "unreported")),
+                ("dict without details", {"completion_tokens": 100}, (None, "unreported")),
+                ("missing", None, (None, "unreported"))):
+            with self.subTest(usage=label):
+                _result, _sent, attempts, _output = self.run_quality_retry(usage)
+                self.assertEqual([expected, expected],
+                                 [(record["reasoning_tokens"], record["reasoning_tokens_source"])
+                                  for record in attempts])
 
 
 if __name__ == "__main__":

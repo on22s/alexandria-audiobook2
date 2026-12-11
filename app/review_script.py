@@ -35,7 +35,8 @@ import unicodedata
 from dataclasses import fields, replace
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from config_settings import load_app_config, get_review_labels_only, validate_review_batch_size
+from config_settings import (load_app_config, get_review_labels_only, validate_review_batch_size,
+                             get_llm_retry_delay_settings)
 from llm_provider import (make_llm_client, make_run_client, get_run_model_binding,
                           get_run_fingerprint_identity, get_effective_authorization,
                           get_explicit_authorization, has_unresolved_authorization_reference,
@@ -4169,10 +4170,7 @@ def main():
         provider_extra_body=llm_config.get("provider_extra_body"),
         structured_output=llm_config.get("structured_output", "auto"),
         api_retry_limit=llm_config.get("api_retry_limit"),
-        retry_initial_delay_seconds=llm_config.get("retry_initial_delay_seconds", 1),
-        retry_multiplier=llm_config.get("retry_multiplier", 2),
-        retry_max_delay_seconds=llm_config.get("retry_max_delay_seconds", 30),
-        retry_jitter=llm_config.get("retry_jitter", 0.2),
+        **get_llm_retry_delay_settings(llm_config),
         on_api_exhaustion=llm_config.get("on_api_exhaustion", "fail"),
     )
 

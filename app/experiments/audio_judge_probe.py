@@ -32,6 +32,7 @@ if str(APP_DIR) not in sys.path:
 
 from config_settings import load_app_config
 from llm_provider import make_llm_client
+from llm_request_budget import get_usage_count
 
 INSTRUCTION = (
     "Transcribe the speech in this audio verbatim. Do not guess. If the audio "
@@ -148,8 +149,8 @@ def get_response_cost(usage, pricing):
         return float(reported)
     if pricing is None or usage is None:
         return None
-    prompt_tokens = getattr(usage, "prompt_tokens", None) if not isinstance(usage, dict) else usage.get("prompt_tokens")
-    completion_tokens = getattr(usage, "completion_tokens", None) if not isinstance(usage, dict) else usage.get("completion_tokens")
+    prompt_tokens = get_usage_count(usage, "prompt_tokens")
+    completion_tokens = get_usage_count(usage, "completion_tokens")
     if prompt_tokens is None or completion_tokens is None:
         return None
     return prompt_tokens * pricing[0] + completion_tokens * pricing[1]

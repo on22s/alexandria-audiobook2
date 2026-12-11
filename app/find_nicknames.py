@@ -20,7 +20,7 @@ import unicodedata
 import argparse
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
-from config_settings import load_app_config
+from config_settings import load_app_config, get_llm_retry_delay_settings
 from llm_provider import get_effective_authorization, make_run_client
 from generate_script import LLMGenParams, call_llm_for_object, ensure_run_request_params
 from utils import safe_load_json, file_lock, atomic_json_write, extract_json_object, warn_unparseable_llm_json, get_runtime_data_dir, get_app_config_path
@@ -554,10 +554,7 @@ def main():
         provider_extra_body=llm.get("provider_extra_body"),
         structured_output=llm.get("structured_output", "auto"),
         api_retry_limit=llm.get("api_retry_limit"),
-        retry_initial_delay_seconds=llm.get("retry_initial_delay_seconds", 1),
-        retry_multiplier=llm.get("retry_multiplier", 2),
-        retry_max_delay_seconds=llm.get("retry_max_delay_seconds", 30),
-        retry_jitter=llm.get("retry_jitter", 0.2),
+        **get_llm_retry_delay_settings(llm),
         on_api_exhaustion=llm.get("on_api_exhaustion", "fail"))
     existing = get_existing_aliases(aliases_path)
 

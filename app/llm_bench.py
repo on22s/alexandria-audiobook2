@@ -20,6 +20,7 @@ from core import llm_timeout_seconds
 
 import lmstudio_settings
 from config_settings import load_app_config
+from llm_request_budget import get_usage_count, get_usage_value
 from utils import atomic_json_write, file_lock
 
 _BENCH_SYSTEM_PROMPT = "You are a creative writing assistant."
@@ -73,12 +74,12 @@ def _one_call(client, model, max_tokens, timeout):
         temperature=0.7,
     )
     usage = getattr(resp, "usage", None)
-    completion = getattr(usage, "completion_tokens", None) if usage else None
+    completion = get_usage_count(usage, "completion_tokens")
     content = (resp.choices[0].message.content or "") if getattr(resp, "choices", None) else ""
     if not isinstance(content, str) or not content.strip():
         raise ValueError("benchmark response has no completion text")
-    if completion is not None:
-        if not isinstance(completion, int) or isinstance(completion, bool) or completion <= 0:
+    if get_usage_value(usage, "completion_tokens") is not None:
+        if not completion:
             raise ValueError("benchmark completion_tokens must be a positive integer")
         return completion, time.time() - t0
     # Some OpenAI-compatible servers omit `usage`; estimate from the reply length

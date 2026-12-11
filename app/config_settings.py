@@ -81,6 +81,20 @@ class LLMConfig(BaseModel):
     retry_jitter: float = Field(default=0.2, ge=0, le=1)
 
 
+_LLM_RETRY_DELAY_FIELDS = ("retry_initial_delay_seconds", "retry_multiplier",
+                           "retry_max_delay_seconds", "retry_jitter")
+
+
+def get_llm_retry_delay_settings(llm):
+    """Return the four retry-delay settings from an ``llm`` config dict.
+
+    A setting the dict omits takes its ``LLMConfig`` default, so every caller
+    shares one copy of those defaults (#2805).
+    """
+    return {name: llm.get(name, LLMConfig.model_fields[name].default)
+            for name in _LLM_RETRY_DELAY_FIELDS}
+
+
 class TTSConfig(BaseModel):
     # Model-setting defaults come from the engine's own table (#1671).
     mode: Literal["local", "external", "mlx"] = TTS_MODEL_DEFAULTS["mode"]
