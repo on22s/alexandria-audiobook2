@@ -187,7 +187,8 @@ class BoundedBatchHighlightsTests(unittest.TestCase):
                     if any(str(arg).endswith('find_nicknames.py') for arg in command):
                         alias = {'variant':token,'canonical':'ALICE','evidence':'fixture evidence','book':name}
                         aliases.append(alias)
-                        return 0,['Found 1 nickname/alias mapping(s):', "    '%s' -> 'ALICE' (fixture evidence)"%token]
+                        return 0,['Found 1 nickname/alias mapping(s):', "    '%s' -> 'ALICE'"%token,
+                                  'NICKNAME_EVIDENCE_JSON: '+json.dumps({token:'fixture evidence'})]
                     n = len(per_book)
                     highlights = {'text_rewrites':[{'speaker':'ALICE','before':'old '+token+'_'+str(j),
                         'after':'new '+token+'_'+str(j),'magnitude':100 if n in (12,13,24,25) else 10} for j in range(6)],
