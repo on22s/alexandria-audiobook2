@@ -595,6 +595,7 @@
     "'This is a character-state voice; apply it from Voice changes on its state card'",
     "'This is a child voice. Confirm before designing a shouting clip for it.'",
     "'This line exceeds the occurrence editor text limit.'",
+    "'This older checkpoint does not record whether this chunk starts inside a quotation, so a skipped or pasted split cannot be checked. Use Retry this chunk to regenerate it. The checkpoint was preserved.'",
     "'This older checkpoint has no book-selection identity. Review the recovery details and explicitly confirm the current selection; the checkpoint was preserved.'",
     "'This outlier check belongs to another book snapshot.'",
     "'This preflight no longer owns the Script task.'",
@@ -975,8 +976,8 @@
     "str(exc)",
     "str(exc)",
     "{'code': 'voice_overrides', 'overrides': blocked, 'message': f'An alias, voice timeline or narrator strategy keeps another voice in effect for {names}. Confirm to clear it so the suggested voice is used.'}",
-    "{'message': 'Even the deterministic split does not pass the fidelity gate; paste a segmentation by hand.', 'findings': result['report'].get('findings', [])}",
     "{'message': 'Mark every speaker ready before exporting.', 'speakers': missing}",
+    "{'message': 'The quote marks do not settle which text is speech; paste a segmentation by hand.' if unvouched else 'Even the deterministic split does not pass the fidelity gate; paste a segmentation by hand.', 'findings': findings}",
     "{'message': 'The segmentation does not pass the fidelity gate.', 'findings': result['report'].get('findings', []), 'metrics': result['report'].get('metrics', {})}"
   ]
 }

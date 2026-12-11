@@ -5821,11 +5821,20 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
             checkpoint["stage"] = "instruct"
             unit = {"batch_indices": failed.get("indices") or []}
         else:
+            if admitted_records is None and failed.get("chunk") != 1:
+                # A checkpoint saved before admitted_records existed cannot say
+                # whether this chunk opens inside a quotation. Read alone, the
+                # marks can turn speech into narration, so neither Skip nor a
+                # paste is checked against a guessed depth (#2713, #2776).
+                raise AppError(409, 'This older checkpoint does not record whether this chunk starts '
+                                    'inside a quotation, so a skipped or pasted split cannot be checked. '
+                                    'Use Retry this chunk to regenerate it. The checkpoint was preserved.',
+                               key='safety.generation.recovery_quote_depth_unknown')
             quoted = failed.get("quoted_must_be_spoken", True)
             unquoted = failed.get("unquoted_must_be_narrator", True)
             analysis = chunk_analysis = marks = None
             policy = get_spec_auto_quote_policy(spec)
-            if admitted_records and (policy or pass_fallback):
+            if admitted_records:
                 analyses = iter_chunk_quote_analyses(
                     [record["text"] for record in admitted_records], auto_quote_roles=policy or False)
                 chunk_analysis = next(item for number, item in enumerate(analyses, 1) if number == failed["chunk"])
@@ -5839,9 +5848,12 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                          else analyze_outer_quote_regions(failed["source"]))
                 entries = [{"type": r["type"], "text": r["text"].strip()}
                            for r in marks["regions"] if r.get("text", "").strip()]
+            # A chunk the run entered inside a quotation is checked at that
+            # depth, as generation checks it, for Skip and paste alike (#2713).
             report = validate_segment_quality(
                 failed["source"], entries, source_cut=source_cut,
-                quote_analysis=analysis or (marks if marks and marks["initial_depth"] else None),
+                quote_analysis=analysis or (
+                    chunk_analysis if chunk_analysis and chunk_analysis["initial_depth"] else None),
                 auto_quote_roles=analysis is not None,
                 quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted)
             # A dropped run of words (#1921) triggers retries during generation;
@@ -6058,10 +6070,15 @@ async def generate_script_skip(request: SkipChunkRequest):
                                       admission_selection=admission_selection,
                                       admission_snapshot=admission_snapshot)
     if not result["accepted"]:
+        findings = result["report"].get("findings", [])
+        # The unvouched check runs only after the gate passed (#2713).
+        unvouched = {finding.get("code") for finding in findings} == {"unvouched_quote_split"}
         raise HTTPException(status_code=422, detail={
-            "message": "Even the deterministic split does not pass the fidelity gate; "
-                       "paste a segmentation by hand.",
-            "findings": result["report"].get("findings", [])})
+            "message": ("The quote marks do not settle which text is speech; "
+                        "paste a segmentation by hand." if unvouched else
+                        "Even the deterministic split does not pass the fidelity gate; "
+                        "paste a segmentation by hand."),
+            "findings": findings})
     return result
 
 
