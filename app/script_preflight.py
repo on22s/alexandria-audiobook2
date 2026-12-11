@@ -1419,9 +1419,8 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                     continue
                 gaps = range(previous_stop, begin + 1)
                 hard = bisect_left(source_hard_boundaries, previous_stop)
-                if ((hard < len(source_hard_boundaries)
-                        and source_hard_boundaries[hard] <= begin)
-                        or not all(source_run_paragraphs[gap] for gap in gaps)):
+                if (hard < len(source_hard_boundaries)
+                        and source_hard_boundaries[hard] <= begin):
                     continue
                 jumps[previous_stop] = (
                     begin, stop, not all(source_run_gaps[gap] for gap in gaps))
@@ -2485,9 +2484,6 @@ def find_contained_source_duplicates(entries, source_text, *, source_normalized=
                                 begin, body_stop, sentence = jump
                                 target = (begin if not normalized_source_changed
                                           else bisect_left(normalized_origins, begin))
-                                if (target >= len(normalized_tokens)
-                                        or normalized_origins[target] != begin):
-                                    break
                                 if (normalized_tokens[stop - 1][-1:].isdigit()
                                         and normalized_tokens[target][:1].isdigit()
                                         and length not in get_common_emitted_word_boundaries()):

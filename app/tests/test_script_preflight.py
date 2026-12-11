@@ -3014,11 +3014,13 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                       '"Go," she said, "home yy."',
                       '"Ab‌go," she said, "home."',
                       '"Go," she said, "home‌yy."',
-                      '"Go,"\n\nshe said, "home."')
+                      '"Go,"\n\nshe said, "home."',
+                      '"Go," she said,\n\n"home."')
         for source in not_copies:
-            with self.subTest(source=source):
-                self.assertEqual([], self._duplicate_findings(
-                    [_entry("Gohome.", f"C{i}") for i in range(2)], source))
+            for line in ("Gohome.", "Go home."):
+                with self.subTest(source=source, line=line):
+                    self.assertEqual([], self._duplicate_findings(
+                        [_entry(line, f"C{i}") for i in range(2)], source))
         real = " ".join(not_copies) + ' "Go," he said, "home."'
         for line in self.INTERRUPTED_SPELLINGS:
             with self.subTest(source=real, line=line):
@@ -3041,18 +3043,26 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         takes the words of a copy that narration interrupts with a comma.
         """
         self._assert_capacity('"Go," she said, "home."', "Goshesaidhome.", 2, 1)
+        # A run that has read into the narration never skips the rest of it,
+        # even from the middle of an invisible-split word.
+        self.assertEqual([], self._duplicate_findings(
+            [_entry("Gonowhome.", f"C{i}") for i in range(2)],
+            '"Go," now‌she said, "home."'))
         numbers = '"Room 56!" "Room 5," she said, "6."'
         fused, = self._duplicate_findings(
             [_entry("Room56.", f"C{i}") for i in range(2)], numbers)
         self.assertEqual(1, fused["details"]["source_occurrences"])
         self.assertEqual([], self._duplicate_findings(
             [_entry("Room 5 6.", f"C{i}") for i in range(2)], numbers))
-        sentence = '"Go!" she cried. "Home!"'
-        for line in ("Go home.", "Go! Home!"):
-            with self.subTest(source=sentence, line=line):
-                self._assert_capacity(sentence, line, 2, 1)
-        self.assertEqual([], self._duplicate_findings(
-            [_entry("Gohome.", f"C{i}") for i in range(2)], sentence))
+        # The mark may close the first body or end the narration.
+        for sentence in ('"Go!" she cried. "Home!"', '"Go!" she cried, "home!"',
+                         '"Go," she said. "Home!"'):
+            for line in ("Go home.", "Go! Home!"):
+                with self.subTest(source=sentence, line=line):
+                    self._assert_capacity(sentence, line, 2, 1)
+            with self.subTest(source=sentence, line="Gohome."):
+                self.assertEqual([], self._duplicate_findings(
+                    [_entry("Gohome.", f"C{i}") for i in range(2)], sentence))
         # `No, no!` is the one comma-interrupted line. Read as sentences, the
         # outer bodies would pair with it into two copies instead of one.
         chain = '"No!" he cried. "No," she said, "no!" he cried. "No."'
