@@ -5890,7 +5890,7 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                 failed["source"], entries, source_cut=source_cut,
                 quote_analysis=analysis or (
                     chunk_analysis if chunk_analysis and chunk_analysis["initial_depth"] else None),
-                auto_quote_roles=analysis is not None,
+                auto_quote_roles=policy if analysis is not None else False,
                 quoted_must_be_spoken=quoted, unquoted_must_be_narrator=unquoted)
             # A dropped run of words (#1921) triggers retries during generation;
             # a pasted recovery reply with only that finding is accepted as before.

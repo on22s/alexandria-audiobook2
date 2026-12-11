@@ -397,7 +397,9 @@ class ReviewLineTests(unittest.TestCase):
 class NicknameLineTests(unittest.TestCase):
     """find_nicknames runs inside batch review and writes to its task log."""
 
-    def run_main(self, root, script, aliases, append=True):
+    EVIDENCE = f'The text says "{SENTENCE}" and QV is Quill.'
+
+    def run_main(self, root, script, aliases, append=True, found=({}, {})):
         import find_nicknames
         out = io.StringIO()
         argv = ['find_nicknames.py', '--input', str(script), '--aliases-file', str(aliases)] + ['--append'] * append
@@ -412,7 +414,7 @@ class NicknameLineTests(unittest.TestCase):
             stack.enter_context(patch.object(find_nicknames, 'make_run_client', return_value=object()))
             stack.enter_context(patch.object(find_nicknames, 'ensure_cached_or_benchmarked_concurrency',
                                              return_value=1))
-            stack.enter_context(patch.object(find_nicknames, 'find_nicknames', return_value=({}, {})))
+            stack.enter_context(patch.object(find_nicknames, 'find_nicknames', return_value=found))
             stack.enter_context(redirect_stdout(out))
             try:
                 find_nicknames.main()
@@ -439,6 +441,143 @@ class NicknameLineTests(unittest.TestCase):
         for log in (missing, unreadable, unreadable_new, saved):
             assert_private_free(self, log, root)
             self.assertNotIn('/srv/tester', log)
+
+
+    def test_alias_evidence_stays_out_of_the_nickname_task_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            script = root / 'book.json'
+            script.write_text(json.dumps([{'speaker': 'QUILL VARNABY', 'text': 'Hello.'}]), encoding='utf-8')
+            found = ({'QV': 'QUILL VARNABY'}, {'QV': self.EVIDENCE})
+            text = run_task('nicknames', root, ['python', '-u', 'find_nicknames.py'],
+                            lambda: print(self.run_main(root, script, root / 'aliases.json', found=found)))
+        # The alias line reached both the log file and the live log (Rule 21).
+        self.assertEqual(2, text.count("'QV' -> 'QUILL VARNABY'"), text)
+        self.assertNotIn('NICKNAME_EVIDENCE_JSON', text)
+        assert_private_free(self, text, root)
+
+    def test_batch_review_report_keeps_the_evidence_its_log_drops(self):
+        import core
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            script = root / 'book.json'
+            script.write_text(json.dumps([{'speaker': 'QUILL VARNABY', 'text': 'Hello.'}]), encoding='utf-8')
+            found = ({'QV': 'QUILL VARNABY'}, {'QV': self.EVIDENCE})
+            replay = root / 'nicknames_output.txt'
+            replay.write_text(self.run_main(root, script, root / 'aliases.json', found=found), encoding='utf-8')
+            log_file = root / 'batch_review-latest.log'
+            state = {'logs': [], 'cancel': False, 'pid': None, 'process': None}
+            # Batch review streams each book's nickname step with a "[i] " prefix.
+            rc, own = core._stream_subprocess_to_logs([sys.executable, '-c', REPLAY, str(replay), '0'],
+                                                      str(root), state, log_prefix='[1] ',
+                                                      log_file=str(log_file))
+            posted = '\n'.join([log_file.read_text(encoding='utf-8')] + state['logs'])
+        self.assertEqual(0, rc)
+        aliases = [{**alias, 'book': 'Gull Book'} for alias in core._extract_new_aliases(own)]
+        self.assertEqual([{'variant': 'QV', 'canonical': 'QUILL VARNABY', 'evidence': self.EVIDENCE,
+                           'book': 'Gull Book'}], aliases)
+        summary = core._format_pass_summary('Batch review', core._new_review_totals(), aliases, True)
+        self.assertIn("'QV' -> 'QUILL VARNABY'  [Gull Book]", summary)
+        self.assertIn("[1] 'QV' -> 'QUILL VARNABY'", posted)
+        for text in (posted, summary):
+            assert_private_free(self, text, root)
+        # The Reports tab shows the batch review report, which keeps the reason.
+        self.assertIn(self.EVIDENCE, '\n'.join(core._markdown_aliases_lines(aliases)))
+
+
+DENY_OPEN = """import errno, os, runpy, sys
+target, real_open = sys.argv[1], os.open
+def denied(path, *args, **kwargs):
+    if os.fspath(path) == target:
+        raise PermissionError(errno.EACCES, 'Permission denied', os.fspath(path))
+    return real_open(path, *args, **kwargs)
+os.open = denied
+sys.argv = ['review_script.py', '--input', target, '--output', target]
+runpy.run_path('review_script.py', run_name='__main__')
+"""
+
+
+class FatalErrorTests(unittest.TestCase):
+    """A fatal error names the file it hit, never the folders above it."""
+
+    def test_a_fatal_review_error_names_the_file_in_its_marker_and_traceback(self):
+        import core
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            book = root / 'home' / 'tester' / 'My Books' / 'book.json'
+            book.parent.mkdir(parents=True)
+            book.write_text('[]', encoding='utf-8')
+            log_file = root / 'batch_review-latest.log'
+            state = {'logs': [], 'cancel': False, 'pid': None, 'process': None}
+            with patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(root)}):
+                rc, own = core._stream_subprocess_to_logs(
+                    [sys.executable, '-c', DENY_OPEN, str(book)], str(Path(review.__file__).parent),
+                    state, log_prefix='[1] ', log_file=str(log_file))
+            posted = '\n'.join([log_file.read_text(encoding='utf-8')] + state['logs'])
+        self.assertNotEqual(0, rc)
+        self.assertIn('REVIEW_FAILURE_JSON: {"message": "PermissionError (Permission denied): book.json"}',
+                      posted)
+        self.assertEqual('PermissionError (Permission denied): book.json',
+                         core._extract_review_failure(own)['message'])
+        # The traceback keeps its frames and the error, with file names only.
+        self.assertRegex(posted, r'File "review_script\.py", line \d+, in main')
+        self.assertIn("PermissionError: [Errno 13] Permission denied: 'book.json'", posted)
+        self.assertNotRegex(posted, r'File "[^"]*[\\/]')
+        self.assertNotIn(str(Path(review.__file__).parent), posted)
+        self.assertNotIn('tester', posted)
+        assert_private_free(self, posted, root)
+
+    def test_a_failure_message_keeps_its_text_and_loses_its_folders(self):
+        cases = {
+            PermissionError(errno.EACCES, 'Permission denied', '/srv/tester/Books/book.json'):
+                'PermissionError (Permission denied): book.json',
+            OSError(errno.EXDEV, 'Invalid cross-device link', 'C:\\Users\\tester\\a.tmp',
+                    None, '/srv/tester/b.json'): 'OSError (Invalid cross-device link): a.tmp -> b.json',
+            TimeoutError('Could not acquire file lock on /srv/tester/book.json.lock within 10 seconds.'):
+                'TimeoutError (Could not acquire file lock on book.json.lock within 10 seconds.)',
+            RuntimeError('Checkpoint /srv/tester/book.json is stale\nsecond line'):
+                'Checkpoint book.json is stale',
+            'Review stopped with exit code 2.': 'Review stopped with exit code 2.',
+        }
+        for error, expected in cases.items():
+            with self.subTest(expected):
+                self.assertEqual(expected, review.get_review_failure_message(error))
+
+    def test_three_pass_errors_name_the_file_not_its_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            folder = root / 'home' / 'tester'
+            folder.mkdir(parents=True)
+            checkpoint = tp.three_pass_checkpoint_path(str(root / 'out.json'))
+            Path(checkpoint).write_text('{}', encoding='utf-8')
+            denied = PermissionError(errno.EACCES, 'Permission denied', checkpoint)
+            with patch('generation_checkpoint_deltas.get_generation_checkpoint_snapshot', side_effect=denied):
+                layout = run_three_pass(root)
+            with patch.object(tp, 'get_output_source_cut_plan',
+                              side_effect=lambda _path, _book, plan: (plan, None, None)), \
+                    patch.object(tp, 'load_generation_delta_checkpoint', side_effect=denied):
+                unreadable = run_three_pass(root)
+            os.remove(checkpoint)
+            with patch.object(tp, 'DEFAULT_MODEL_PROFILES_PATH', str(folder / 'profiles.json')):
+                profiles = run_three_pass(root)
+            changed = ValueError(f'Source {folder / "book.txt"} changed while it was read')
+            with patch.object(tp, 'get_prepared_source_with_preprocessing', side_effect=changed):
+                source = run_three_pass(root)
+            config = PermissionError(errno.EACCES, 'Permission denied', str(folder / 'config.json'))
+            with patch.object(tp, 'get_generation_config', side_effect=config):
+                settings = run_three_pass(root)
+        name = Path(checkpoint).name
+        self.assertIn(f"Cannot read saved generation layout: [Errno 13] Permission denied: '{name}'", layout)
+        self.assertIn(f"Error: Invalid three-pass checkpoint {name}: [Errno 13] Permission denied: '{name}'",
+                      unreadable)
+        self.assertIn('Error: Cannot load three-pass model profiles from profiles.json: ', profiles)
+        self.assertIn("No such file or directory: 'profiles.json'", profiles)
+        self.assertIn('Error: Source book.txt changed while it was read', source)
+        self.assertIn("error: [Errno 13] Permission denied: 'config.json'", settings)
+        for log in (layout, unreadable, profiles, source, settings):
+            self.assertIn('[exit ', log)
+            self.assertNotIn('tester', log)
+            assert_private_free(self, log, root)
 
 
 class BookTextLineTests(unittest.TestCase):
