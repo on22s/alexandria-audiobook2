@@ -67,7 +67,7 @@ from pass_quality import (NAME_ATTESTATION_ATTESTED,
                           ATTACHED_AUTO_QUOTE_ROLES, GOVERNING_AUTO_QUOTE_ROLES,
                           CLAUSE_AUTO_QUOTE_ROLES, READING_AUTO_QUOTE_ROLES, BOUND_AUTO_QUOTE_ROLES,
                           READER_EVENT_AUTO_QUOTE_ROLES, ADJACENT_AUTO_QUOTE_ROLES, REFERENCE_AUTO_QUOTE_ROLES, SCOPED_AUTO_QUOTE_ROLES, CONTEXT_AUTO_QUOTE_ROLES, DEVICE_AUTO_QUOTE_ROLES, MATRIX_REPORT_AUTO_QUOTE_ROLES, REPORT_SUBJECT_AUTO_QUOTE_ROLES, TIMED_QUALIFIER_AUTO_QUOTE_ROLES, ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES, QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES, HOST_PREDICATE_AUTO_QUOTE_ROLES, ORDERED_ASIDE_AUTO_QUOTE_ROLES, ASIDE_SPAN_AUTO_QUOTE_ROLES, MAIN_CLAUSE_AUTO_QUOTE_ROLES, ASSERTION_AUTO_QUOTE_ROLES, TIME_AUTO_QUOTE_ROLES, EVENT_AUTO_QUOTE_ROLES, UTTERANCE_AUTO_QUOTE_ROLES,
-                          is_attached_auto_quote_policy,
+                          is_attached_auto_quote_policy, get_auto_quote_gate_policy,
                           validate_segment_quality, validate_attribution,
                           get_attribution_tag_evidence,
                           get_attribution_shift_feedback_report,
@@ -1592,7 +1592,7 @@ def get_segment_auto_quote_policy(params, plan=None):
         quoted = params.quoted_must_be_spoken
         unquoted = params.unquoted_must_be_narrator
         policy = get_auto_quote_policy(plan) if plan is not None else params.auto_quote_roles
-    return segmentation == "auto" and quoted and unquoted and policy
+    return get_auto_quote_gate_policy(segmentation, quoted, unquoted, policy)
 
 
 def _is_grounded_quote_policy(policy):
@@ -1952,12 +1952,13 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
         return None, None, "llm_mode"
     if mode == "auto" and not (quoted_must_be_spoken and unquoted_must_be_narrator):
         return None, None, "quote_gate_disabled"
-    if mode == "auto" and auto_quote_roles and analysis.get("auto_quote_unverified"):
+    policy = get_auto_quote_gate_policy(mode, quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles)
+    if policy and analysis.get("auto_quote_unverified"):
         # #2735: Auto could not pair this chunk's quote marks, or could pair them
         # only by a reading it cannot confirm. Ask the model rather than certify
         # the pre-#2690 split.
         return None, None, "auto_quote_unverified"
-    spans = analysis.get("auto_quote_spans") if mode == "auto" and auto_quote_roles else None
+    spans = analysis.get("auto_quote_spans") if policy else None
     if spans:
         if auto_quote_roles == LEGACY_AUTO_QUOTE_ROLES:
             return None, None, "auto_quote_roles_legacy"
@@ -2011,7 +2012,7 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
             # Auto without spans here means the chunk's marks paired but no
             # quote needed a role other than its default (#2735).
             reason = ("auto_quote_roles_agree" if spans else "auto_quote_roles_skipped_no_auto_quote_spans"
-                      if mode == "auto" and auto_quote_roles else "segment_gate_passed")
+                      if policy else "segment_gate_passed")
             return regions, ("quote_presegmented_repaired" if analysis["repairs"]
                              else "quote_presegmented_continuation"
                              if (analysis.get("initial_depth") or analysis.get("final_depth"))

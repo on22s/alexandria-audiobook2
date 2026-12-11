@@ -3990,6 +3990,15 @@ def get_checkpoint_segment_cut(records, chunks_done, stage, *, failed_quote_cont
     return None
 
 
+def get_auto_quote_gate_policy(segmentation, quoted_must_be_spoken, unquoted_must_be_narrator, policy):
+    """-> the Auto quote-role policy a segment gate applies, or False (#2755).
+
+    Auto quote roles apply only in Auto segmentation with both quote controls
+    on. Every caller that asks whether a run uses them asks here (Rule 15).
+    """
+    return segmentation == "auto" and quoted_must_be_spoken and unquoted_must_be_narrator and policy
+
+
 def validate_segment_quality(source_text, entries, quote_analysis=None, *,
                              quoted_must_be_spoken=True,
                              unquoted_must_be_narrator=True, source_cut=None, auto_quote_roles=False):
@@ -4052,7 +4061,9 @@ def validate_segment_quality(source_text, entries, quote_analysis=None, *,
         findings.append({"code": "missing_source_run",
                          "value": sum(span["token_count"] for span in missing_runs),
                          "message": "A run of source words is absent from the response."})
-    if auto_quote_roles and quoted_must_be_spoken and unquoted_must_be_narrator:
+    # `auto_quote_roles` is the policy of an Auto run's segment gate: only Auto
+    # segmentation passes one.
+    if get_auto_quote_gate_policy("auto", quoted_must_be_spoken, unquoted_must_be_narrator, auto_quote_roles):
         analysis = quote_analysis or analyze_outer_quote_regions(source_text, auto_quote_roles=auto_quote_roles)
         spans = get_auto_quote_reply_spans(source_text, analysis, auto_quote_roles)
         if is_attached_auto_quote_policy(auto_quote_roles):
