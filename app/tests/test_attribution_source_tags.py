@@ -723,6 +723,42 @@ class SourceTagTests(unittest.TestCase):
         self.assertNotIn(4, get_attribution_tag_evidence(
             frozen, '“Go,” said Nita. “No,” said Kit. “Yes.”', names))
 
+    def test_a_named_clause_in_the_paragraph_names_its_speaker(self):
+        # #2454, owner decision of 2026-12-11: an earlier named clause ("Kit
+        # asked herself.") is an own tag the direct read cannot resolve. The
+        # paragraph two-speaker check now resolves its subject. It abstains
+        # only when the subject names another speaker or cannot be resolved.
+        frozen = [
+            {'type': 'SPOKEN', 'text': 'Is it late?'},
+            {'type': 'NARRATOR', 'text': 'Kit asked herself.'},
+            {'type': 'SPOKEN', 'text': 'It is late,'},
+            {'type': 'NARRATOR', 'text': 'continued Kit,'},
+            {'type': 'SPOKEN', 'text': 'and cold.'},
+        ]
+        names = {'KIT', 'BEN', 'MRS VALE'}
+        for source, speaker in (
+                ('“Is it late?” Kit asked herself. “It is late,” continued '
+                 'Kit, “and cold.”', 'KIT'),
+                ('“Is it late?” Kit\nasked herself. “It is late,” continued '
+                 'Kit, “and cold.”', 'KIT'),
+                ('“Is it late?”: Kit asked herself. “It is late,” continued '
+                 'Kit, “and cold.”', 'KIT'),
+                ('“Is it late?” Mrs. Vale asked herself. “It is late,” '
+                 'continued Mrs. Vale, “and cold.”', 'MRS VALE')):
+            with self.subTest(agrees=source):
+                self.assertEqual({2: speaker, 4: speaker},
+                                 get_attribution_tag_evidence(
+                                     frozen, source, names))
+        # The clause names another speaker, or a name nobody can resolve.
+        for source in (
+                '“Is it late?” Ben asked himself. “It is late,” continued '
+                'Kit, “and cold.”',
+                '“Is it late?” Zork asked himself. “It is late,” continued '
+                'Kit, “and cold.”'):
+            with self.subTest(abstains=source):
+                self.assertEqual({2: 'KIT'}, get_attribution_tag_evidence(
+                    frozen, source, names))
+
     def test_a_dotted_title_period_does_not_end_the_tag_name(self):
         # Leftover A of #2387: when the words after "Mr. Vale" do not complete
         # a direct tag, the name used to back off to the bare title "Mr", with

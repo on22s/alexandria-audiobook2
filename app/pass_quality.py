@@ -13568,21 +13568,36 @@ def _get_continuation_tag_verb(match):
     return None
 
 
-def _is_continuation_named_clause(tail):
-    """Whether `tail` opens with a capitalised name and a direct speech verb.
+def _get_continuation_named_clause_subject(tail):
+    """The name that opens `tail` before a direct speech verb, or None.
 
     "Kit said it flatly." is the quotation's own tag even though the direct
-    rule cannot read the words after the verb (#2454). A pronoun, a
-    determiner or a sentence opener as the first word is not a name.
+    rule cannot read the words after the verb (#2454), and its subject is
+    "Kit". A pronoun, a determiner or a sentence opener as the first word is
+    not a name, so those return None.
     """
     named = _CONTINUATION_OWN_TAG_NAMED_CLAUSE.match(tail)
     if named is None:
-        return False
-    first = named.group("subject").split()[0]
+        return None
+    subject = named.group("subject")
+    first = subject.split()[0]
     key = first.casefold()
-    return (first[:1].isupper() and key not in _CONTINUATION_TAG_PRONOUNS
+    if (first[:1].isupper() and key not in _CONTINUATION_TAG_PRONOUNS
             and key not in _CONTINUATION_OWN_TAG_SUBJECT_DETERMINERS
-            and key not in _SENTENCE_OPENING_WORDS)
+            and key not in _SENTENCE_OPENING_WORDS):
+        return subject
+    return None
+
+
+def _is_continuation_named_clause(tail):
+    """Whether `tail` opens with a capitalised name and a direct speech verb."""
+    return _get_continuation_named_clause_subject(tail) is not None
+
+
+def _get_continuation_guard_text(tail):
+    """`tail` as the own-tag shapes read it: no colon introducer, flat titles."""
+    return _flatten_continuation_dotted_title(
+        _CONTINUATION_COLON_INTRODUCER.sub(" ", tail, count=1))
 
 
 def _has_continuation_own_tag(tail):
@@ -13611,8 +13626,7 @@ def _has_continuation_own_tag(tail):
         if (_SOURCE_SPEECH_TAG.match(inner)
                 or _is_continuation_named_clause(inner)):
             return True
-    tail = _flatten_continuation_dotted_title(
-        _CONTINUATION_COLON_INTRODUCER.sub(" ", tail, count=1))
+    tail = _get_continuation_guard_text(tail)
     if _SOURCE_SPEECH_TAG.match(tail):
         return True
     dash = _DASH_TAG_INTRODUCER.match(tail)
@@ -14086,8 +14100,15 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
                 # A tag the direct read cannot resolve (a dotted title, a long
                 # subject) still marks another speaker. The paragraph holds two
                 # tagged speakers, so the nearer tag may be either: abstain
-                # (#2391 r6 LOW 1).
-                paragraph_speakers.add(None)
+                # (#2391 r6 LOW 1). A named clause ("Kit asked herself.")
+                # names its speaker, so its subject is resolved first. It
+                # abstains only when it names someone else or cannot be
+                # resolved (#2454).
+                subject = _get_continuation_named_clause_subject(
+                    _get_continuation_guard_text(
+                        _fold_continuation_line_wraps(gap)))
+                paragraph_speakers.add(
+                    None if subject is None else resolve_name_speaker(subject))
             earlier -= 1
         if len(paragraph_speakers) >= 2:
             continue
