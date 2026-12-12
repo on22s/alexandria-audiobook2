@@ -474,7 +474,8 @@ function renderEditorQualityInbox(resetLimit = false) {
     const filter = document.getElementById('editor-quality-filter').value;
     const rows = editorReviewData.rows.map(row => ({...row, issues: [...row.issues,
         ...(row.audio === 'present' && (!row.speech || row.speech === 'not_checked') && !row.issues.includes('speech_historical') ? ['speech_not_checked'] : [])]}));
-    const actionable = rows.some(row => row.issues.length) || !!editorReviewData.outlier_error;
+    const orphans = Object.entries(editorReviewData.delivery_clip_orphans || {});
+    const actionable = rows.some(row => row.issues.length) || !!editorReviewData.outlier_error || orphans.length > 0;
     if (phoneStatus) { phoneStatus.textContent = t('editor.phone.summary', '{count} lines need review. Unrendered or unchecked lines are not approved.', {count: rows.filter(row => row.issues.length).length}); }
     if (panel) { panel.dataset.empty = String(!actionable); }
     if (details) {
@@ -492,6 +493,10 @@ function renderEditorQualityInbox(resetLimit = false) {
         outlier_unmeasured: rows.filter(row => !row.outlier || row.outlier.status === 'unmeasured').length,
         outlier_unavailable: rows.filter(row => row.outlier?.status === 'unavailable' || row.outlier?.missing?.length).length});
     if (editorReviewData.outlier_error) { status.textContent += ' ' + editorReviewData.outlier_error; }
+    if (orphans.length) {
+        status.textContent += ' ' + t('editor.review.queue.delivery-orphans', 'Delivery clips assigned to missing lines: {counts}.',
+            {counts: orphans.map(([name, count]) => name + ': ' + count).join(' · ')});
+    }
     const shown = matches.slice(0, editorReviewLimit);
     more.hidden = shown.length === matches.length;
     const chunkNames = new Map(cachedChunks.map(chunk => [chunk.uid, chunk.speaker || chunk.type || 'Unknown speaker']));

@@ -34,6 +34,7 @@ from core import (
 )
 from delivery_clip_design import get_references_in_use, is_delivery_clip_filename
 from utils import atomic_json_write, file_lock, get_unique_id
+from voice_storage import translate_voice_storage_errors
 from voice_reference_import import import_reference_audio
 from audio_channel_staging import AudioChannelStaging
 from audio_channel_preview import render_audio_channel_preview
@@ -218,37 +219,54 @@ async def voice_design_preview(request: VoiceDesignPreviewRequest):
 
 def _generate_voice_design_preview(request):
     try:
-        # Model initialization allocates VRAM too, so it belongs inside the same
-        # reservation as inference rather than happening before the lock check.
-        engine = project_manager.get_engine()
-        if not engine:
-            raise HTTPException(status_code=500, detail="Failed to initialize TTS engine")
-        # Match tts.py's `lang = language or self._language`: '' is not an
-        # effective language, so the engine falls back to its configured one.
-        effective_language = request.language or getattr(engine, "_language", None)
-        wav_path, _ = engine.generate_voice_design(
-            description=request.description,
-            sample_text=request.sample_text,
-            language=request.language,
-            seed=request.seed,
-        )
-        # Return relative URL for the static mount
-        filename = os.path.basename(wav_path)
-        _write_preview_receipt(filename, wav_path, seed=request.seed,
-                               language=effective_language,
-                               description=request.description,
-                               sample_text=request.sample_text)
-        return {"status": "ok", "audio_url": f"/designed_voices/previews/{filename}"}
+        with translate_voice_storage_errors():
+            return _render_voice_design_preview(request)
+    except AppError:
+        raise
     except UnsupportedVoiceBackendError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except Exception as e:
         logger.exception("Voice design preview failed")
         raise HTTPException(status_code=500, detail="Voice design preview failed — see server logs for details.") from e
 
+
+def _render_voice_design_preview(request):
+    # Model initialization allocates VRAM too, so it belongs inside the same
+    # reservation as inference rather than happening before the lock check.
+    engine = project_manager.get_engine()
+    if not engine:
+        raise HTTPException(status_code=500, detail="Failed to initialize TTS engine")
+    # Match tts.py's `lang = language or self._language`: '' is not an
+    # effective language, so the engine falls back to its configured one.
+    effective_language = request.language or getattr(engine, "_language", None)
+    wav_path, _ = engine.generate_voice_design(
+        description=request.description,
+        sample_text=request.sample_text,
+        language=request.language,
+        seed=request.seed,
+    )
+    # Return relative URL for the static mount
+    filename = os.path.basename(wav_path)
+    try:
+        _write_preview_receipt(filename, wav_path, seed=request.seed,
+                               language=effective_language,
+                               description=request.description,
+                               sample_text=request.sample_text)
+    except OSError:
+        # A new WAV without its receipt could be mistaken for a legacy preview.
+        try:
+            Path(wav_path).unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Could not remove unreceipted voice preview", exc_info=True)
+        raise
+    return {"status": "ok", "audio_url": f"/designed_voices/previews/{filename}"}
+
+
 @router.post("/api/voice_design/save")
 async def voice_design_save(request: VoiceDesignSaveRequest):
     """Save a preview voice as a permanent designed voice."""
-    return await asyncio.to_thread(_save_voice_design, request)
+    with translate_voice_storage_errors():
+        return await asyncio.to_thread(_save_voice_design, request)
 
 
 def _save_voice_design(request):
@@ -424,7 +442,8 @@ def _remove_delivery_clip_files(row_id, manifest, released_reference):
 @router.delete("/api/voice_design/{voice_id}")
 async def voice_design_delete(voice_id: str):
     """Delete a saved designed voice."""
-    return await asyncio.to_thread(_delete_voice_design, voice_id)
+    with translate_voice_storage_errors():
+        return await asyncio.to_thread(_delete_voice_design, voice_id)
 
 
 def _delete_voice_design(voice_id):

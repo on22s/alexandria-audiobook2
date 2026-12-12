@@ -81,6 +81,20 @@ def ambiguous_uids(chunks):
     return _index_uids(chunks)[1]
 
 
+def normalize_anchor_uid(value):
+    """Validate an optional stable chunk anchor carried by a timeline point."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("from_uid must be a string")
+    if not value or value != value.strip():
+        raise ValueError("from_uid must be a non-empty string without surrounding whitespace")
+    if len(value) > 128:
+        raise ValueError("from_uid is too long")
+    value.encode("utf-8")
+    return value
+
+
 def get_anchor_uid(chunks, index):
     """The stable uid of the row at an ABSOLUTE book index, or None."""
     rows = chunks if isinstance(chunks, (list, tuple)) else []

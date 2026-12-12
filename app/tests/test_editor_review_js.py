@@ -51,6 +51,28 @@ let completed=false;process.on('beforeExit',()=>assert(completed,'scenario must 
 
 
 class EditorReviewJsTests(unittest.TestCase):
+    def test_orphans_alone_open_the_editor_review_and_clear_on_refresh(self):
+        self.run_js(r'''
+const snapshot = facts();
+for (const row of snapshot.rows) { row.issues = []; row.speech = 'no_content_candidate'; }
+snapshot.delivery_clip_orphans = {Ada: 2, Bo: 1};
+context.API.get = async () => snapshot;
+const panel = document.getElementById('editor-quality-panel');
+Object.defineProperty(panel, 'dataset', {value: {}});
+const details = el('editor-review-details', 'details');
+details.open = false;
+const status = document.getElementById('editor-quality-status');
+await context.refreshEditorReview();
+assert.strictEqual(panel.dataset.empty, 'false');
+assert.strictEqual(details.open, true);
+assert(status.textContent.includes('Ada: 2'));
+assert(status.textContent.includes('Bo: 1'));
+snapshot.delivery_clip_orphans = {};
+await context.refreshEditorReview();
+assert.strictEqual(panel.dataset.empty, 'true');
+assert(!status.textContent.includes('Ada: 2'));
+''')
+
     def test_editor_reloads_when_a_voice_write_finishes_after_navigation(self):
         self.run_js(r'''
 let reloads = 0, release;

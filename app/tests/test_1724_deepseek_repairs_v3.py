@@ -335,12 +335,12 @@ class DeepSeekRepairsV3BackendTests(unittest.TestCase):
 
             with patch.object(voices, 'get_book_snapshot', side_effect=deny):
                 snapshot = client.get('/api/voice_config/snapshot')
-                self.assertIn(snapshot.status_code, (409, 503), snapshot.text)
+                self.assertEqual(409, snapshot.status_code, snapshot.text)
                 preview = client.post('/api/voice_config/single-voice-preview',
                                       json={'source_speaker': 'ALICE', **guards})
-                self.assertIn(preview.status_code, (409, 503), preview.text)
+                self.assertEqual(409, preview.status_code, preview.text)
                 listing = client.get('/api/voices')
-                self.assertIn(listing.status_code, (409, 503), listing.text)
+                self.assertEqual(409, listing.status_code, listing.text)
 
 
 class ReadAdmissionEntryTests(unittest.TestCase):
@@ -354,7 +354,9 @@ class ReadAdmissionEntryTests(unittest.TestCase):
         (root / 'state.json').write_text('{"active_book_id":"book","book_generation":"one"}')
         stack.enter_context(patch.object(voices, 'VOICE_CONFIG_PATH', str(path)))
         stack.enter_context(patch.object(voices, 'SCRIPT_PATH', str(script)))
+        from core import AppError, handle_app_error
         app = FastAPI()
+        app.add_exception_handler(AppError, handle_app_error)
         app.include_router(voices.router)
         return stack.enter_context(TestClient(app, raise_server_exceptions=False)), path
 
@@ -367,7 +369,7 @@ class ReadAdmissionEntryTests(unittest.TestCase):
             cases = [
                 ('oserror', OSError('synthetic admission IO failure'), 409),
                 ('valueerror-journal', ValueError('invalid journal'), 409),
-                ('timeout', TimeoutError('synthetic busy'), 503),
+                ('timeout', TimeoutError('synthetic busy'), 409),
             ]
             # Realistic entry failure: the context manager raises from
             # __enter__, exactly like a real admission/lock failure.
@@ -390,6 +392,9 @@ class ReadAdmissionEntryTests(unittest.TestCase):
                     preview = client.post('/api/voice_config/single-voice-preview',
                                           json={'source_speaker': 'ALICE', **guards})
                     self.assertEqual(expected, preview.status_code, preview.text)
+                    if label == 'timeout':
+                        for response in (listing, snapshot, preview):
+                            self.assertEqual('error.book.busy', response.json().get('message_key'), response.text)
             self.assertEqual(before, path.read_bytes(), 'files unchanged on refusal')
             # Programmer errors stay visible (never masked as refusals).
             with patch.object(voices, 'ensure_book_state', entry_raiser(TypeError('bug'))):
@@ -402,7 +407,7 @@ class ReadAdmissionEntryTests(unittest.TestCase):
             client, path = self._client(root, stack)
             with patch.object(voices, 'file_lock', side_effect=TimeoutError('busy')):
                 snapshot = client.get('/api/voice_config/snapshot')
-                self.assertEqual(503, snapshot.status_code, snapshot.text)
+                self.assertEqual(409, snapshot.status_code, snapshot.text)
 
 
 class SavedScriptLoadIdentityTests(unittest.TestCase):

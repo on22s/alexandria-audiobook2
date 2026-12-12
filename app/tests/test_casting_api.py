@@ -48,9 +48,28 @@ class CastingApiTests(unittest.TestCase):
         counts = core._script_line_counts
         stack.enter_context(patch.object(voice_library, '_script_line_counts', side_effect=lambda path=None: counts(path or str(self.script))))
         app = FastAPI()
+        app.add_exception_handler(core.AppError, core.handle_app_error)
         app.include_router(casting.router)
         app.include_router(voice_library.router)
         self.client = stack.enter_context(TestClient(app))
+
+    def test_catalog_member_storage_errors_leave_the_cast_intact(self):
+        import errno
+        from fastapi.testclient import TestClient
+        from routers import voice_library
+        self.client.post('/api/voice_library/casts', json={'name': 'Collection'}).raise_for_status()
+        before = self.library.read_bytes()
+        for method, error, status, key in (
+                ('file_lock', TimeoutError('private path'), 409, 'error.voice.library_busy'),
+                ('atomic_json_write', OSError(errno.ENOSPC, 'private path'), 507, 'error.voice.disk_full')):
+            with self.subTest(method=method), patch.object(voice_library, method, side_effect=error), \
+                    TestClient(self.client.app, raise_server_exceptions=False) as client:
+                response = client.post('/api/voice_library/catalog_member', json={
+                    'cast': 'Collection', 'voice_id': 'persona/dh_1/abel_1', 'name': 'ADAM'})
+                self.assertEqual(status, response.status_code, response.text)
+                self.assertEqual(key, response.json()['message_key'])
+                self.assertNotIn('private path', response.text)
+                self.assertEqual(before, self.library.read_bytes())
 
     def test_collection_saves_clone_and_applies_through_existing_book_fence(self):
         created = self.client.post('/api/voice_library/casts', json={'name': 'Collection'})

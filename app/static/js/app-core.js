@@ -276,6 +276,34 @@
                 : t('script.recovery.setup-change-other', 'other run settings');
         }
 
+        function formatDeliveryProblems(problems, fallback) {
+            const reasons = {
+                unknown_clip: () => t('delivery.reason.unknown_clip', 'unknown delivery clip'),
+                narrator: () => t('delivery.reason.narrator', 'narrator lines cannot use delivery clips'),
+                not_clone: () => t('delivery.reason.not_clone', 'only clone voices can use delivery clips'),
+                clip_missing: () => t('delivery.reason.clip_missing', 'the voice has no such clip at this line'),
+                clip_invalid: () => t('delivery.reason.clip_invalid', 'the clip record is incomplete'),
+                clip_stale: () => t('delivery.reason.clip_stale', 'the clip was made for a different reference'),
+                voice_invalid: () => t('delivery.reason.voice_invalid', 'the voice timeline is malformed'),
+                lines_invalid: () => t('delivery.reason.lines_invalid', 'the saved delivery clip assignments are malformed'),
+                speaker_mismatch: () => t('delivery.reason.speaker_mismatch', 'the line is not spoken by this voice'),
+                file_missing: () => t('delivery.reason.file_missing', 'the clip file is missing'),
+                clip_changed: () => t('delivery.reason.clip_changed', 'the clip file changed after it was registered'),
+                reference_changed: () => t('delivery.reason.reference_changed', "the voice's reference audio changed after the clip was made"),
+            };
+            const lines = [];
+            for (const [index, entries] of Object.entries(problems)) {
+                if (!Array.isArray(entries)) { return fallback; }
+                for (const entry of entries) {
+                    if (!Object.hasOwn(reasons, entry?.reason)) { return fallback; }
+                    lines.push(t('delivery.refused-line', 'chunk {index} ({voice}: {reason})', {
+                        index, voice: [entry.speaker, entry.clip].filter(Boolean).join(' '), reason: reasons[entry.reason]()
+                    }));
+                }
+            }
+            return lines.join('; ') || fallback;
+        }
+
         // The one decision about which text a server refusal shows (Rule 15).
         function describeApiError(error) {
             const english = error?.message || String(error);
@@ -287,6 +315,9 @@
                 ? error.messageValues : {};
             if (Array.isArray(error?.data?.setup_changes) && Object.hasOwn(values, 'settings')) {
                 values = {...values, settings: formatSetupChanges(error.data.setup_changes)};
+            }
+            if (key === 'error.generation.delivery_clips_unusable' && error?.data?.delivery_problems) {
+                values = {...values, lines: formatDeliveryProblems(error.data.delivery_problems, values.lines)};
             }
             const hasValues = Object.keys(values).length > 0;
             if (key.startsWith('safety') && !hasValues) {
@@ -5921,7 +5952,9 @@
             if (!have.length) { return true; }
             const cast = _keepCastName();
             try {
-                try { await API.post('/api/voice_library/casts', { name: cast }); } catch (e) { if (e.status !== 409) { throw e; } }
+                // Only the unkeyed "Cast already exists" 409 means the cast is
+                // there. A keyed 409 (a busy library) must stop the run.
+                try { await API.post('/api/voice_library/casts', { name: cast }); } catch (e) { if (e.status !== 409 || e.messageKey) { throw e; } }
                 const res = await API.post('/api/voice_library/save', { cast, characters: have, cast_specific: [] });
                 showToast(t('voice.library.saved', 'Saved {count} current voices to the library as "{cast}".', {count: have.length, cast}), 'success');
                 if (typeof loadCastLibrary === 'function') { try { await loadCastLibrary(); } catch (e) { /* display only */ } }

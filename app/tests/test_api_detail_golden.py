@@ -45,7 +45,7 @@ class GoldenCorpusTests(unittest.TestCase):
         self.assertGreater(len(self.fixture['strings']), 700)
         self.assertIn("'Active book changed; reload voices before saving'",
                       self.fixture['strings'])
-        self.assertIn("'Book or voices are busy; please try again.'",
+        self.assertIn("'The voice library is busy. Try again in a moment.'",
                       self.fixture['strings'])
         self.assertTrue(any(text.startswith("f'Could not complete or confirm {operation}")
                             for text in self.fixture['strings']))

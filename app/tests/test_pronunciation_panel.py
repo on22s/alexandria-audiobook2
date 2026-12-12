@@ -337,12 +337,24 @@ class PronunciationPanelTests(unittest.TestCase):
                 self.assertEqual({'detail': f'Delivery clips cannot be used on {lines}. Fix the clip or clear '
                                             'these assignments, then generate again.',
                                   'message_key': 'error.generation.delivery_clips_unusable',
-                                  'message_values': {'lines': lines}}, response.json())
+                                  'message_values': {'lines': lines},
+                                  'data': {'delivery_problems': {'0': [
+                                      {'speaker': 'Hero', 'clip': 'whisper', 'reason': 'clip_changed'}]}}},
+                                 response.json())
                 self.assertEqual([], seen)
                 self.assertEqual('failed', core.process_state['audio']['status'])
                 self.assertFalse(core.process_state['audio']['running'])
                 response = audition(1, 'b')
                 self.assertEqual(200, response.status_code, response.text if response.status_code != 200 else '')
+                self.assertEqual([neutral], seen)
+                # A legacy assignment has no uid. Its index is relative to the whole book.
+                config = self.root/'voice_config.json'
+                voices = json.loads(config.read_text())
+                voices['Hero']['delivery_lines'] = [{'from_index': 1, 'clip': 'whisper'}]
+                config.write_text(json.dumps(voices))
+                response = audition(1, 'b')
+                self.assertEqual(409, response.status_code, response.text)
+                self.assertIn('chunk 1 (Hero whisper:', response.json()['detail'])
                 self.assertEqual([neutral], seen)
 
     @use_private_cpu_fixture_lock()

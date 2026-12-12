@@ -5,6 +5,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from core import DATA_DIR
+from voice_storage import translate_voice_storage_errors
 from project_scope_admission import ensure_scope_admission
 from project_scope_apply import (apply_source_scope, apply_source_scope_undo,
     get_source_scope_undo_status, discard_source_scope_undo)
@@ -47,7 +48,7 @@ def _get_public_preview(plan):
 
 def _run_scope_operation(operation, request=None):
     try:
-        with ensure_scope_admission(DATA_DIR):
+        with translate_voice_storage_errors(book=True), ensure_scope_admission(DATA_DIR):
             if operation=='preview':return _get_public_preview(get_scope_preview(DATA_DIR,request.start_entry))
             if operation=='apply':return apply_source_scope(DATA_DIR,request.start_entry,request.expected_revision)
             if operation=='undo_status':return get_source_scope_undo_status(DATA_DIR)
