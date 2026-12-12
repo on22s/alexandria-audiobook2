@@ -967,6 +967,75 @@ def verify_review_source_identity(data_dir, expected):
         raise ValueError('Review source identity changed during review; edits were preserved') from None
 
 
+def _get_bound_generation_base(data_dir, state, source_path, source_sha256):
+    """A generation may replace an unbound script, but cannot inherit its rows."""
+    from book_state_transaction import get_book_operation_token
+    from project_scope_files import capture_scope_file
+
+    selected = state.get('input_file_path')
+    if (is_script_selection_pending(state) or not isinstance(selected, str)
+            or os.path.abspath(selected) != os.path.abspath(source_path)):
+        return None
+    _, raw = capture_scope_file(data_dir, BINDING_NAME, limit=MAX_BINDING_BYTES, include_bytes=True)
+    if raw is None:
+        return None
+    try:
+        check_binding_source(raw, get_book_operation_token(data_dir, state=state),
+                             source_sha256, source_path=selected)
+        return _read_published_script_for_rebind(data_dir, parse_script_binding(raw))
+    except ValueError:
+        return None
+
+
+def _apply_active_publication_locked(data_dir, replacements, old_script, *, before_replace=None):
+    """Publish a script and its planned snapshot in one recoverable book transaction."""
+    from book_state_transaction import apply_book_state_locked, get_book_operation_token
+    from chunk_status_journal import get_chunk_status_journal_path
+
+    chunks = Path(data_dir) / 'chunks.json'
+    journal = Path(get_chunk_status_journal_path(chunks))
+    for old in (chunks, journal):
+        if os.path.lexists(old) and (old.is_symlink() or not old.is_file()):
+            raise ValueError('Existing chunk artifact requires inspection')
+    removals = [chunks.name, journal.name]
+    if old_script is not None and (chunks.exists() or journal.exists()):
+        from project import ProjectManager
+        from publication_chunks import get_publication_chunks
+        manager = ProjectManager(str(data_dir), create_audio_dir=False)
+        rows = manager._get_saved_chunks_locked()
+        voices = replacements.get('voice_config.json')
+        planned = get_publication_chunks(
+            manager, rows, _validated_script_entries(old_script),
+            _validated_script_entries(replacements['annotated_script.json']),
+            get_book_operation_token(data_dir), json.loads(voices) if voices is not None else None)
+        if planned is not None:
+            replacements = {**replacements, chunks.name: json.dumps(
+                planned, ensure_ascii=False, indent=2, allow_nan=False).encode()}
+            removals = [journal.name]
+    apply_book_state_locked(data_dir, replacements, removals, before_replace=before_replace)
+
+
+def publish_active_cli_generation(data_dir, script_bytes, source_path, source_sha256, *,
+                                  expected_token, before_replace):
+    """Direct CLI output can replace the active script without an app-owned run."""
+    from book_state_transaction import get_book_operation_token, reuse_book_state
+    from utils import file_lock
+
+    root = Path(data_dir)
+    with (reuse_book_state(data_dir), file_lock(str(root / 'state.json')),
+          file_lock(str(root / 'annotated_script.json')), file_lock(str(root / 'chunks.json')),
+          file_lock(str(root / BINDING_NAME)), file_lock(str(root / 'voice_config.json'))):
+        state = _read_selection_state(data_dir, required=False)
+        if get_book_operation_token(data_dir, state=state) != expected_token:
+            raise ValueError('Book selection changed during script generation')
+        old_script = _get_bound_generation_base(data_dir, state, source_path, source_sha256)
+        replacements = {'annotated_script.json': script_bytes}
+        if old_script is not None:
+            replacements[BINDING_NAME] = _binding_for_controlled_edit_locked(
+                data_dir, old_script, script_bytes)
+        _apply_active_publication_locked(data_dir, replacements, old_script, before_replace=before_replace)
+
+
 def publish_controlled_script_edit(data_dir, old_script, new_script, *,
                                    voice_config_path=None, voice_mapping=None,
                                    remap_voice_config=None, registry_staging=None,
@@ -974,15 +1043,13 @@ def publish_controlled_script_edit(data_dir, old_script, new_script, *,
                                    expected_source_identity=None):
     """Publish a review edit and its voice remap in one recoverable commit."""
     import contextlib
-    from book_state_transaction import apply_book_state_locked, reuse_book_state
-    from chunk_status_journal import get_chunk_status_journal_path
+    from book_state_transaction import reuse_book_state
     from project_scope_files import capture_scope_file
     from utils import file_lock
 
     root = Path(data_dir)
     script = root / 'annotated_script.json'
     chunks = root / 'chunks.json'
-    journal = Path(get_chunk_status_journal_path(chunks))
     registry = _staged_registry_path(data_dir, registry_staging)
     alias_capture = Path(alias_registry_path) if alias_registry_path else None
     if (alias_capture is not None and registry is not None
@@ -1001,8 +1068,7 @@ def publish_controlled_script_edit(data_dir, old_script, new_script, *,
     with (reuse_book_state(data_dir), contextlib.ExitStack() as locks):
         for path in (root / 'state.json', script, chunks, root / BINDING_NAME):
             locks.enter_context(file_lock(str(path)))
-        if capture_voice:
-            locks.enter_context(file_lock(str(voice)))
+        locks.enter_context(file_lock(str(voice)))
         if registry is not None:
             locks.enter_context(file_lock(str(registry)))
         elif alias_capture is not None:
@@ -1026,10 +1092,7 @@ def publish_controlled_script_edit(data_dir, old_script, new_script, *,
                                                          remap_voice_config, expected_voice_sha256)
             if moved:
                 replacements[voice.name] = voice_committed
-        for old in (chunks, journal):
-            if os.path.lexists(old) and (old.is_symlink() or not old.is_file()):
-                raise ValueError('Existing chunk artifact requires inspection')
-        apply_book_state_locked(data_dir, replacements, [chunks.name, journal.name])
+        _apply_active_publication_locked(data_dir, replacements, old_script if binding else None)
         companions = {'aliases': _committed_identity(alias_capture or registry, alias_committed),
                       'voice': _committed_identity(voice if capture_voice else None, voice_committed)}
         raw_sha, entries_sha = _output_proof_values(new_script)
@@ -1175,9 +1238,7 @@ def publish_generated_script(data_dir, expected_token, expected_source_path,
     values read after generation. The cancellation route revokes this run under
     the same book lock, so either cancellation or this publication wins.
     """
-    from book_state_transaction import (apply_book_state_locked, reuse_book_state,
-                                        get_book_operation_token)
-    from chunk_status_journal import get_chunk_status_journal_path
+    from book_state_transaction import reuse_book_state, get_book_operation_token
     from project_scope_files import capture_scope_file
     from utils import file_lock
 
@@ -1202,7 +1263,8 @@ def publish_generated_script(data_dir, expected_token, expected_source_path,
     manifest_path = root / 'annotated_script.json.threepass_manifest.json'
     with (reuse_book_state(data_dir), file_lock(str(root / 'state.json')),
           file_lock(str(root / 'annotated_script.json')),
-          file_lock(str(chunks)), file_lock(str(manifest_path))):
+          file_lock(str(chunks)), file_lock(str(root / BINDING_NAME)),
+          file_lock(str(root / 'voice_config.json')), file_lock(str(manifest_path))):
         state = _read_selection_state(data_dir, required=True)
         if (state.get('input_file_path') != expected_source_path
                 or get_book_operation_token(data_dir, state=state) != expected_token):
@@ -1230,10 +1292,8 @@ def publish_generated_script(data_dir, expected_token, expected_source_path,
             raise ValueError(STALE_SOURCE_MESSAGE)
         binding = make_script_selection_binding(expected_token, expected_source_sha256,
                                                 script_bytes, source_path=expected_source_path)
-        journal = Path(get_chunk_status_journal_path(chunks))
-        for old in (chunks, journal):
-            if os.path.lexists(old) and (old.is_symlink() or not old.is_file()):
-                raise ValueError('Existing chunk artifact requires inspection')
+        old_script = _get_bound_generation_base(data_dir, state, expected_source_path,
+                                                expected_source_sha256)
         replacements = {
             'annotated_script.json': script_bytes,
             BINDING_NAME: json.dumps(binding, sort_keys=True, separators=(',', ':')).encode(),
@@ -1272,5 +1332,4 @@ def publish_generated_script(data_dir, expected_token, expected_source_path,
             }
             replacements[manifest_path.name] = json.dumps(
                 manifest, ensure_ascii=False, indent=2, allow_nan=False).encode()
-        apply_book_state_locked(data_dir, replacements, [chunks.name, journal.name],
-                                before_replace=before_replace)
+        _apply_active_publication_locked(data_dir, replacements, old_script, before_replace=before_replace)

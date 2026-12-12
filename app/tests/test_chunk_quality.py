@@ -903,7 +903,7 @@ class AcceptedNearMissResumeTests(unittest.TestCase):
                     base_url="http://fixture", gen_params=params, chunk_size=6000,
                     output_path=output, all_entries=[], chunk_times=[], start_time=time.monotonic(),
                     total_chunks=2, client=object(), source_normalizations=[], response_log="fixture.log",
-                    data_dir=tmp, args=SimpleNamespace(output=output), source_unicode=audit_unicode_text(book),
+                    data_dir=tmp, active_token=None, args=SimpleNamespace(output=output), source_unicode=audit_unicode_text(book),
                     input_file_path=str(source_path), input_sha256=source_hash,
                     request_preflight={})
                 with patch.object(generate_script, "process_chunk_adaptively", side_effect=process) as calls, \

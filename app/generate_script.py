@@ -8,7 +8,7 @@ from functools import partial
 import hashlib
 import uuid
 from typing import Literal
-from chunk_status_journal import is_active_script_output, remove_chunk_snapshot
+from chunk_status_journal import is_active_script_output
 from generation_checkpoint_shards import (GenerationCheckpointShards,
     load_generation_shard_checkpoint, remove_generation_shard_checkpoint)
 import os
@@ -249,8 +249,9 @@ def validate_generation_output_path(input_path, output_path):
         raise ValueError('Generation output must not replace its source input')
 
 
-def publish_completed_generation(output_path, entries, manifest, input_path, input_sha256):
-    """Publish the verified output before binding its completion evidence."""
+def publish_completed_generation(output_path, entries, manifest, input_path, input_sha256, *,
+                                 data_dir=None, expected_token=None):
+    """Publish verified output. Active scripts require the token captured before generation."""
     validate_generation_output_path(input_path, output_path)
     if manifest.get('status') != 'verified':
         raise ValueError('Cannot publish an unverified generation')
@@ -261,7 +262,16 @@ def publish_completed_generation(output_path, entries, manifest, input_path, inp
     # protects the three-pass publication boundary.
     from script_selection_binding import require_unchanged_source
     require_unchanged_source(input_path, input_sha256)
-    atomic_json_write(entries, output_path, allow_nonatomic_fallback=False)
+    if data_dir is None:
+        data_dir = get_runtime_data_dir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if is_active_script_output(data_dir, output_path):
+        from script_selection_binding import publish_active_cli_generation
+        publish_active_cli_generation(
+            data_dir, json.dumps(entries, ensure_ascii=False, indent=2, allow_nan=False).encode(),
+            input_path, input_sha256, expected_token=expected_token,
+            before_replace=lambda: require_unchanged_source(input_path, input_sha256))
+    else:
+        atomic_json_write(entries, output_path, allow_nonatomic_fallback=False)
     save_generation_quality_manifest(output_path, {
         **manifest, 'status': 'complete',
         'completion_artifact': {'version': 1, 'input_sha256': input_sha256,
@@ -2678,6 +2688,8 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
 
+    from book_state_transaction import get_book_operation_token
+    active_token = get_book_operation_token(data_dir) if is_active_script_output(data_dir, output_path) else None
     book_content, input_sha256 = get_generation_input(input_file_path)
 
     book_content, preprocessing = get_preprocessed_source(
@@ -3083,15 +3095,8 @@ def main():
             input_sha256=input_sha256, strip_front_matter=args.strip_front_matter)
         final_manifest["literal_source_policy"] = all_entries[0]["_literal_source_policy"]
     publish_completed_generation(output_path, all_entries, final_manifest,
-                                 input_file_path, input_sha256)
+                                 input_file_path, input_sha256, data_dir=data_dir, expected_token=active_token)
     clear_generation_checkpoint(output_path)
-
-    # Clear chunks whenever publication replaced the active script, including
-    # an explicit spelling of its default path.
-    if is_active_script_output(data_dir, output_path):
-        chunks_path = os.path.join(data_dir, "chunks.json")
-        if remove_chunk_snapshot(chunks_path):
-            print("Cleared old chunks.json")
 
     # Summary (check both "speaker" and "type" fields)
     speakers = set(entry.get("speaker") or entry.get("type") or "UNKNOWN" for entry in all_entries)

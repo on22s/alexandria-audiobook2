@@ -1,0 +1,415 @@
+"""Active script publication preserves only proven, unambiguous Editor work."""
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import generate_script as single
+from project import ProjectManager
+import script_selection_binding as binding
+from take_retention import make_retained_take
+from tests.test_generation_model_binding import config
+from tests.test_support import write_three_pass_completion_manifest
+import three_pass_generate as three
+
+
+MODES = ('app', 'review', 'single', 'three', 'batch')
+LINES = [dict(speaker='Alice', text='Ann waited beside the garden gate.', pause_after=250),
+         dict(speaker='Ben', text='The gardener watered the flowers.', pause_after=250)]
+
+
+def encode(entries):
+    return json.dumps(entries, ensure_ascii=False, indent=2).encode()
+
+
+class PublicationTests(unittest.TestCase):
+    def seed(self, entries, *, audio=b'synthetic audio'):
+        from pronunciation import get_occurrence_pronunciation_candidates
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.source = self.root / 'source.txt'
+        self.source.write_bytes(' '.join(row['text'] for row in entries).encode())
+        self.script = self.root / 'annotated_script.json'
+        self.script.write_bytes(encode(entries))
+        (self.root / 'config.json').write_bytes(encode(config()))
+        (self.root / 'state.json').write_bytes(encode(dict(active_book_id='fixture', book_generation='one',
+            input_file_path=str(self.source), script_generation_run_id='f'*32,
+            script_generation_base_sha256=hashlib.sha256(self.script.read_bytes()).hexdigest())))
+        self.selection = binding.capture_generation_selection(str(self.root), str(self.source))
+        self.token = self.selection['book_token']
+        self.digest = self.selection['source_sha256']
+        (self.root / binding.BINDING_NAME).write_bytes(encode(binding.make_script_selection_binding(
+            self.token, self.digest, self.script.read_bytes(), source_path=str(self.source))))
+        self.manager = ProjectManager(str(self.root))
+        self.voices = Path(self.manager.voice_config_path)
+        self.voices.write_bytes(encode({name: dict(type='custom', voice='Ryan', seed=42)
+                                        for name in ('Alice', 'Ben')}))
+        rows = self.manager.load_chunks()
+        self.assertEqual(len(entries), len(rows))
+        for i, row in enumerate(rows):
+            text = row['text']
+            anchor = get_occurrence_pronunciation_candidates(text, row['uid'], text, text.split()[0])['candidates'][0]
+            rule = {k: v for k, v in anchor.items() if k not in ('before', 'after')}
+            rule.update(id='rule', state='approved', replacement='Ahn')
+            row.update(pause_after=500, voice_revision='voice', pronunciation_rules=[rule],
+                       source_entry_indices=[i], character_style='quiet', default_style='steady',
+                       style_timeline=[])
+        self.manager.save_chunks(rows)
+        journal = self.manager._get_status_journal_locked()
+        for i, row in enumerate(rows):
+            path = 'voicelines/' + row['uid'] + '.wav'
+            (self.root / path).write_bytes(audio)
+            changes = dict(status='done', audio_path=path, audio_revision='a'*32, take=i+2,
+                           pronunciation_receipt={'selected': True}, synthesis_receipt={'fixture': i},
+                           speech_verification={'book_token': self.token}, speech_verification_failure=None,
+                           speech_verification_recheck=None, speech_retry_attempts=[], error=None,
+                           drift={'seconds': 0}, outlier=False)
+            changes['_retained_take'] = make_retained_take(self.root, {**row, **changes})
+            journal.apply_update(row['uid'], changes)
+        self.journal = journal.path
+        return self.manager.load_chunks()
+
+    def get_book_bytes(self):
+        paths = [self.script, self.journal, Path(self.manager.chunks_path), self.root / binding.BINDING_NAME]
+        return [path.read_bytes() for path in paths]
+
+    def publish(self, mode, entries):
+        if mode == 'review':
+            binding.publish_controlled_script_edit(str(self.root), self.script.read_bytes(), encode(entries))
+        elif mode == 'app':
+            binding.publish_generated_script(str(self.root), self.token, str(self.source), self.digest,
+                                             encode(entries), expected_run_id='f'*32)
+        else:
+            self.run_cli(mode, entries)
+        self.assertEqual(entries, json.loads(self.script.read_bytes()))
+        self.assertFalse(self.journal.exists())
+        return ProjectManager(str(self.root)).load_chunks()
+
+    def run_cli(self, mode, entries):
+        def generate(*args, **kwargs):
+            write_three_pass_completion_manifest(three.three_pass_manifest_path(kwargs['output_path']),
+                entries, run_id=kwargs['run_id'],
+                status='publishing' if kwargs.get('defer_final_publication') else 'complete')
+            return entries
+
+        module = single if mode == 'single' else three
+        argv = [module.__name__, str(self.source), '--output', str(self.script)]
+        if mode == 'batch':
+            snapshot = self.root / 'captured.txt'
+            snapshot.write_bytes(self.source.read_bytes())
+            argv += ['--batch-source-snapshot', str(snapshot), self.digest, '--batch-backup-output']
+        with patch.dict(os.environ, {'ALEXANDRIA_DATA_DIR': str(self.root)}), \
+             patch.object(sys, 'argv', argv), contextlib.redirect_stdout(io.StringIO()), \
+             patch.object(module, 'ensure_ideal_settings',
+                          return_value=(False, {'context_length': 32768, 'parallel': 1}, 'fixture')), \
+             patch('llm_provider.make_llm_client', return_value=SimpleNamespace()), \
+             patch.object(single, 'process_chunk_adaptively', return_value=(entries, False)), \
+             patch.object(single, 'validate_chunk_quality', return_value={'passed': True}), \
+             patch.object(single, 'build_final_generation_repair',
+                          return_value=dict(entries=entries, unresolved=[], changes=[])), \
+             patch.object(single, 'apply_dialogue_map', return_value=dict(entries=entries, convention=None)), \
+             patch.object(single, 'passes_final_generation_gate', return_value=True), \
+             patch.object(three, 'make_run_client', return_value=object()), \
+             patch.object(three, 'run_three_pass', side_effect=generate):
+            module.main()
+
+    def assert_fresh(self, row, old):
+        self.assertNotIn(row['uid'], {item['uid'] for item in old})
+        self.assertEqual('pending', row['status'])
+        self.assertIsNone(row['audio_path'])
+        self.assertFalse(set(row) & {'take', 'voice_revision', 'pronunciation_rules', 'take_publication',
+                                     'speech_verification', 'synthesis_receipt', '_retained_take'})
+
+    def test_unchanged_keeps_whole_journal_rows(self):
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                old = self.seed(LINES)
+                self.assertTrue(self.journal.exists())
+                self.assertEqual(old, self.publish(mode, LINES))
+                for row in old:
+                    self.assertEqual(b'synthetic audio', (self.root / row['audio_path']).read_bytes())
+
+    def test_changed_line_only_starts_fresh(self):
+        for mode in MODES:
+            for change in (dict(text='The bridge was open.'), dict(speaker='Carl'), dict(instruct='Firmly.'),
+                           dict(focus_speaker='Carl'), dict(pause_after=300)):
+                with self.subTest(mode=mode, change=change):
+                    old = self.seed(LINES)
+                    new = self.publish(mode, [{**LINES[0], **change}, LINES[1]])
+                    self.assert_fresh(new[0], old)
+                    self.assertEqual(change.get('pause_after', 250), new[0]['pause_after'])
+                    self.assertEqual(old[1], new[1])
+
+    def test_ambiguous_pair_resets_even_when_count_is_unchanged(self):
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                entries = [LINES[0], *LINES]
+                old = self.seed(entries)
+                new = self.publish(mode, entries)
+                for row in new[:2]:
+                    self.assert_fresh(row, old)
+                self.assertEqual(old[2], new[2])
+
+    def test_editor_duplicate_resets_both_rows(self):
+        for mode in ('review', 'app'):
+            with self.subTest(mode=mode):
+                rows = self.seed(LINES)
+                rows[1].update(speaker=rows[0]['speaker'], text=rows[0]['text'])
+                rows[1].pop('pronunciation_rules')
+                self.manager.save_chunks(rows)
+                try:
+                    new = self.publish(mode, LINES)
+                except KeyError as error:
+                    self.fail(f'Publication tried to reuse a missing Editor row: {error}')
+                for row in new:
+                    self.assert_fresh(row, rows)
+
+    def test_changed_back_never_resurrects_old_take(self):
+        for mode in ('review', 'single', 'three', 'batch'):
+            with self.subTest(mode=mode):
+                old = self.seed(LINES)
+                mid = self.publish(mode, [{**LINES[0], 'text': 'The bridge was open.'}, LINES[1]])
+                self.assert_fresh(mid[0], old)
+                self.assertEqual(old[1], mid[1])
+                new = self.publish(mode, LINES)
+                self.assert_fresh(new[0], old + mid)
+                self.assertEqual(old[1], new[1])
+
+    def test_script_pause_without_override_supplies_new_pause(self):
+        old = self.seed(LINES)
+        old[0]['pause_after'] = LINES[0]['pause_after']
+        self.manager.save_chunks(old)
+        new = self.publish('review', [{**LINES[0], 'pause_after': 900}, LINES[1]])
+        self.assertEqual([{**old[0], 'pause_after': 900}, old[1]], new)
+
+    def test_old_book_evidence_is_never_rebound(self):
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                old = self.seed(LINES)
+                for row in old:
+                    self.manager._get_status_journal_locked().apply_update(row['uid'], {
+                        '_retained_take': {**row['_retained_take'], 'book_token': '0'*64}})
+                self.assertEqual('0'*64, self.manager.load_chunks()[0]['_retained_take']['book_token'])
+                for row in self.publish(mode, LINES):
+                    self.assert_fresh(row, old)
+                current = self.seed(LINES)
+                self.assertEqual(current, self.publish(mode, LINES))
+
+    def test_timeline_is_resolved_at_the_final_position(self):
+        for point in ('later', 'crossed', 'anchored', 'lost'):
+            with self.subTest(point=point):
+                old = self.seed(LINES)
+                voices = json.loads(self.voices.read_bytes())
+                change = dict(from_index=2 if point == 'later' else 1, character_style='quiet')
+                if point in ('anchored', 'lost'):
+                    change.update(from_uid=old[0]['uid'] if point == 'anchored' else 'missing')
+                voices['Alice']['style_timeline'] = [change]
+                self.voices.write_bytes(encode(voices))
+                new = self.publish('review', [dict(speaker='Carl', text='A new line.'), *LINES])
+                self.assert_fresh(new[0], old)
+                self.assertEqual({**old[1], 'id': 2, 'source_entry_indices': [2]}, new[2])
+                if point in ('crossed', 'lost'):
+                    self.assert_fresh(new[1], old)
+                else:
+                    self.assertEqual({**old[0], 'id': 1, 'source_entry_indices': [1]}, new[1])
+
+    def test_remapped_voice_only_invalidates_affected_line(self):
+        old = self.seed(LINES)
+        def remap(voices, mapping):
+            return {**voices, 'Alice': {**voices['Alice'], 'voice': 'Serena'}}, 1
+        binding.publish_controlled_script_edit(str(self.root), encode(LINES), encode(LINES),
+            voice_config_path=str(self.voices), voice_mapping={'Alice': 'Alice'}, remap_voice_config=remap)
+        new = self.manager.load_chunks()
+        self.assert_fresh(new[0], old)
+        self.assertEqual(old[1], new[1])
+
+    def test_fallback_after_reset_rejects_neighbour(self):
+        old = self.seed(LINES)
+        voices = json.loads(self.voices.read_bytes())
+        # Losing Ben's UID moves Alice's style point from index 1 to index 0.
+        voices['Alice']['style_timeline'] = [
+            dict(from_uid=old[1]['uid'], from_index=0, character_style='quiet')]
+        self.voices.write_bytes(encode(voices))
+
+        def remap(current, mapping):
+            return {**current, 'Ben': {**current['Ben'], 'voice': 'Serena'}}, 1
+
+        binding.publish_controlled_script_edit(str(self.root), encode(LINES), encode(LINES),
+            voice_config_path=str(self.voices), voice_mapping={'Ben': 'Ben'}, remap_voice_config=remap)
+        new = self.manager.load_chunks()
+        self.assert_fresh(new[1], old)
+        self.assert_fresh(new[0], old)
+
+    def test_editor_fields_must_still_match_the_script(self):
+        from literal_policy import bind_literal_chunks, bind_literal_policy, get_literal_policy
+        policy = get_literal_policy(bind_literal_policy(LINES[0]['text'], LINES[:1]))
+        for field in ('chapter_origin', 'literal', 'narrator_version', 'spoken', 'receipt_uid', 'audio_path'):
+            with self.subTest(field=field):
+                old = self.seed(LINES)
+                if field == 'chapter_origin':
+                    old[0]['chapter_origin']['is_heading'] = True
+                elif field == 'literal':
+                    old[0] = bind_literal_chunks(old[:1], policy)[0]
+                elif field == 'receipt_uid':
+                    old[0]['speech_verification']['uid'] = old[1]['uid']
+                elif field == 'audio_path':
+                    old[0]['audio_path'] = None
+                else:
+                    old[0][field] = 'v2' if field == 'narrator_version' else True
+                self.manager.save_chunks(old)
+                new = self.publish('review', LINES)
+                self.assert_fresh(new[0], old)
+                self.assertEqual(old[1], new[1])
+
+    @unittest.skipUnless(os.name == 'posix' and os.geteuid() != 0, 'chmod requires non-root POSIX')
+    def test_unreadable_audio_resets_only_its_row(self):
+        import soundfile as sf
+        wav = io.BytesIO()
+        sf.write(wav, [0.1] * 2400, 24000, format='WAV')
+        old = self.seed(LINES, audio=wav.getvalue())
+        audio = self.root / old[0]['audio_path']
+        audio.chmod(0)
+        try:
+            with self.assertRaises(PermissionError):
+                audio.read_bytes()
+            new = self.publish('review', LINES)
+        finally:
+            audio.chmod(0o600)
+        self.assert_fresh(new[0], old)
+        self.assertEqual(old[1], new[1])
+        self.assertEqual(wav.getvalue(), audio.read_bytes())
+
+    def test_stale_rule_or_missing_audio_resets_only_its_row(self):
+        for reason in ('anchor', 'audio', 'delivery', 'indices', 'verification'):
+            with self.subTest(reason=reason):
+                old = self.seed(LINES)
+                if reason == 'anchor':
+                    old[0]['pronunciation_rules'][0]['uid'] = old[1]['uid']
+                elif reason == 'audio':
+                    (self.root / old[0]['audio_path']).unlink()
+                elif reason == 'delivery':
+                    old[0]['instruct'] = 'Edited.'
+                elif reason == 'verification':
+                    old[0]['speech_verification']['input_digest'] = '0'*64
+                else:
+                    old[0]['source_entry_indices'] = [1]
+                self.manager.save_chunks(old)
+                new = self.publish('review', LINES)
+                self.assert_fresh(new[0], old)
+                self.assertEqual(old[1], new[1])
+
+    def test_changed_source_or_old_binding_never_lends_its_rows(self):
+        for field in ('source_sha256', 'source_path_sha256', 'book_token',
+                      'published_script_sha256', 'published_entries_sha256'):
+            with self.subTest(field=field):
+                old = self.seed(LINES)
+                path = self.root / binding.BINDING_NAME
+                path.write_bytes(encode({**json.loads(path.read_bytes()), field: '0'*64}))
+                for row in self.publish('app', LINES):
+                    self.assert_fresh(row, old)
+                current = self.seed(LINES)
+                self.assertEqual(current, self.publish('app', LINES))
+
+    def test_unbound_review_and_pending_selection_reset_all_rows(self):
+        for mode in ('review', 'app'):
+            with self.subTest(mode=mode):
+                old = self.seed(LINES)
+                if mode == 'review':
+                    (self.root / binding.BINDING_NAME).unlink()
+                else:
+                    state = self.root / 'state.json'
+                    state.write_bytes(encode({**json.loads(state.read_bytes()), 'script_selection_pending': True}))
+                for row in self.publish(mode, LINES):
+                    self.assert_fresh(row, old)
+
+    def test_identical_source_bytes_at_another_path_do_not_authorize_reuse(self):
+        old = self.seed(LINES)
+        other = self.root / 'other.txt'
+        other.write_bytes(self.source.read_bytes())
+        self.source = other
+        for row in self.publish('single', LINES):
+            self.assert_fresh(row, old)
+
+    def test_missing_or_wrong_cli_token_refuses_and_changes_nothing(self):
+        for kwargs in ({}, {'expected_token': '0'*64}):
+            with self.subTest(kwargs=kwargs):
+                self.seed(LINES)
+                before = self.get_book_bytes()
+                with self.assertRaisesRegex(ValueError, 'Book selection changed during script generation'):
+                    single.publish_completed_generation(str(self.script), LINES[:1], {'status': 'verified'},
+                        str(self.source), self.digest, data_dir=str(self.root), **kwargs)
+                self.assertEqual(before, self.get_book_bytes())
+                self.assertFalse(Path(single.get_generation_quality_path(str(self.script))).exists())
+
+    def test_planned_rows_must_fit_the_retention_limit(self):
+        from publication_chunks import get_publication_chunks
+        from take_retention import get_retained_take_bytes
+        old = self.seed(LINES)
+        # Admit the input normally, then exercise the output validator at its byte boundary.
+        size = sum(get_retained_take_bytes(row) for row in old)
+        with patch('take_retention.MAX_BOOK_RECEIPT_BYTES', size):
+            self.assertEqual(old, get_publication_chunks(self.manager, old, LINES, LINES, self.token, None))
+        with patch('take_retention.MAX_BOOK_RECEIPT_BYTES', size - 1):
+            with self.assertRaisesRegex(ValueError, 'exceeds its book limit'):
+                get_publication_chunks(self.manager, old, LINES, LINES, self.token, None)
+
+    def test_publication_rolls_back_snapshot_and_journal_with_script(self):
+        old = self.seed(LINES)
+        before = self.get_book_bytes()
+        def interrupt():
+            if not self.journal.exists():
+                raise ValueError('late refusal')
+        with self.assertRaisesRegex(ValueError, 'late refusal'):
+            binding.publish_generated_script(str(self.root), self.token, str(self.source), self.digest,
+                encode([LINES[1]]), expected_run_id='f'*32, before_replace=interrupt)
+        self.assertEqual(before, self.get_book_bytes())
+        self.assertEqual([{**old[1], 'id': 0, 'source_entry_indices': [0]}], self.publish('review', [LINES[1]]))
+
+    def test_real_take_proof_survives_only_with_matching_dependencies(self):
+        from tests.test_take_publication import TakePublicationTests
+        fixture = TakePublicationTests()
+        with fixture.fixture() as (root, manager, _, _), fixture.owner():
+            engine = fixture.engine()
+            Path(manager.voice_config_path).write_bytes(encode(
+                {'NARRATOR': dict(type='custom', voice='Ryan', seed=42)}))
+            Path(manager.config_path).write_bytes(encode({'tts': engine.get_model_settings()}))
+            row = manager.load_chunks()[0]
+            source = root / 'source.txt'
+            source.write_bytes(row['text'].encode())
+            state = root / 'state.json'
+            state.write_bytes(encode({**json.loads(state.read_bytes()), 'input_file_path': str(source)}))
+            selection = binding.capture_generation_selection(str(root), str(source))
+            script = encode([{'text': row['text'], 'speaker': row['speaker']}])
+            Path(manager.script_path).write_bytes(script)
+            (root / binding.BINDING_NAME).write_bytes(encode(binding.make_script_selection_binding(
+                selection['book_token'], selection['source_sha256'], script, source_path=str(source))))
+            parent, admission = fixture.admission(manager, engine, row)
+            pcm, _, synthesis, observed = fixture.render(root, engine, parent, row)
+            manager._publish_generated_chunk_audio({**row, '_synthesis_receipt': synthesis,
+                '_speech_input': observed}, str(pcm), 'NARRATOR',
+                recovery_parent=parent, publication_admission=admission)
+            origin = manager.load_chunks()[0]
+            proof = origin['take_publication']
+            self.assertEqual(3, proof['version'])
+            binding.publish_controlled_script_edit(str(root), script, script)
+            self.assertEqual(origin, manager.load_chunks()[0])
+            for key in (*proof['dependencies'], 'speech_sha256', 'synthesis_sha256', 'book_token', 'audio'):
+                with self.subTest(key=key):
+                    altered = dict(proof)
+                    if key in proof['dependencies']:
+                        altered['dependencies'] = {**proof['dependencies'], key: '0'*64}
+                    elif key == 'audio':
+                        altered['audio'] = {**proof['audio'], 'sha256': '0'*64}
+                    else:
+                        altered[key] = '0'*64
+                    manager.save_chunks([{**origin, 'take_publication': altered}])
+                    binding.publish_controlled_script_edit(str(root), script, script)
+                    self.assert_fresh(manager.load_chunks()[0], [origin])
