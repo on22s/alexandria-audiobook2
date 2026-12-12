@@ -41,8 +41,11 @@ await initial();const old=context.loadCharacterAliases(true);const stale=gets.at
 const loading=context.loadScript('Book B');await tick();
 assert.strictEqual(gets.length,3,'successful switch must request current aliases');
 assert(!panel.innerHTML.includes('ALICE'));await context.saveCharacterAliases();assert.strictEqual(posts.length,0);
-gets.at(-1).resolve({NEW:'BOB'});await loading;assert(panel.innerHTML.includes('BOB'));
-stale.resolve({STALE:'ALICE'});await old;assert(!panel.innerHTML.includes('ALICE'));assert(panel.innerHTML.includes('BOB'));
+assert.strictEqual(gets.at(-1).url, '/api/character_aliases?include_reasons=true');
+const result = evidence => ({aliases:{NEW:'BOB'},discovered_aliases:[{variant:'NEW',canonical:'BOB',evidence}]});
+gets.at(-1).resolve(result('Book B reason'));await loading;assert(panel.innerHTML.includes('BOB'));
+stale.resolve(result('Book A reason'));await old;
+assert(!panel.innerHTML.includes('Book A reason'));assert(panel.innerHTML.includes('Book B reason'));
 await context.saveCharacterAliases();assert.deepStrictEqual(JSON.parse(JSON.stringify(posts)),[{url:'/api/character_aliases',data:{NEW:'BOB'}}]);
 ''')
 

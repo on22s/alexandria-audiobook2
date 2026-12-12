@@ -1,6 +1,10 @@
 """Three-pass script generation orchestrator (segment -> attribute -> instruct).
 See docs/superpowers/specs/2026-07-21-three-pass-script-generation-design.md."""
 
+if __name__ == '__main__':
+    from review_startup import install_path_free_excepthook
+    install_path_free_excepthook()
+
 import argparse
 from script_recovery_facts import three_pass_checkpoint_path, three_pass_manifest_path
 from script_recovery_guard import (RECOVERY_CAST_INVALIDATED_DETAIL, SCRIPT_PATH_NAME,

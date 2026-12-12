@@ -12,6 +12,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -23,7 +24,7 @@ from unittest.mock import patch
 import generate_script
 import review_script as review
 import three_pass_generate as tp
-from review_startup import get_safe_error, get_safe_file_name, get_safe_load_error
+from review_startup import get_path_free_traceback, get_safe_error, get_safe_file_name, get_safe_load_error
 from validation_reporting import format_validation_findings, get_text_fingerprint
 
 DIR_MARK = 'PrivDirMarkerQ7'
@@ -456,6 +457,152 @@ class NicknameLineTests(unittest.TestCase):
         self.assertNotIn('NICKNAME_EVIDENCE_JSON', text)
         assert_private_free(self, text, root)
 
+    def test_nickname_status_delivers_reasons_only_for_the_successful_run(self):
+        import asyncio
+        import core
+        from routers import script
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            book = root / 'book.json'
+            book.write_text(json.dumps([{'speaker': 'QUILL', 'text': 'Hello.'}]), encoding='utf-8')
+            output = self.run_main(root, book, root / 'aliases.json',
+                                   found=({'QV': 'QUILL'}, {'QV': self.EVIDENCE}))
+            replay = root / 'stdout.txt'
+            replay.write_text(output, encoding='utf-8')
+            state = dict(core.process_state['nicknames'], running=False, cancel=False)
+            with patch.dict(core.process_state, nicknames=state), patch.object(core, 'API_LOG_DIR', str(root)):
+                for code in (0, 1):
+                    core.run_process([sys.executable, '-c', REPLAY, str(replay), str(code)], 'nicknames')
+                    status = asyncio.run(script.get_status('nicknames'))
+                    expected = [{'variant': 'QV', 'canonical': 'QUILL', 'evidence': self.EVIDENCE}]
+                    self.assertEqual(expected if not code else [], status.get('discovered_aliases', []))
+                    self.assertNotIn(SENTENCE, str(status['logs']))
+                    self.assertNotIn(SENTENCE, (root / 'nicknames-latest.log').read_text(encoding='utf-8'))
+
+    def test_nickname_claim_and_publication_refusal_clear_the_previous_result(self):
+        import asyncio
+        import core
+        from routers import script
+        old = [{'variant': 'QV', 'canonical': 'QUILL', 'evidence': self.EVIDENCE}]
+        state = dict(core.process_state['nicknames'], discovered_aliases=old)
+        with patch.dict(core.process_state, nicknames=state):
+            with core._gpu_lock:
+                core._publish_task_claim_state('nicknames', False)
+            self.assertNotIn('discovered_aliases', asyncio.run(script.get_status('nicknames')))
+            state.update(running=False, discovered_aliases=old)
+            refusal = script.HTTPException(status_code=409, detail='No published script')
+            with patch.object(script, '_require_published_script', side_effect=refusal):
+                self.assertEqual(1, script._run_published_script_process(['find_nicknames.py'], 'nicknames'))
+            status = asyncio.run(script.get_status('nicknames'))
+            self.assertEqual('failed', status['status'])
+            self.assertNotIn('discovered_aliases', status)
+            self.assertNotIn(SENTENCE, str(status['logs']))
+
+    def test_discovery_keeps_safe_pairs_when_book_admission_fails(self):
+        import find_nicknames
+        from book_state_transaction import BookTransactionError
+        for error in (TimeoutError(), BookTransactionError('damaged journal')):
+            with self.subTest(error=type(error)), tempfile.TemporaryDirectory() as tmp:
+                root = make_root(tmp)
+                book = root / 'annotated_script.json'
+                book.write_text('[{"speaker":"QUILL","text":"Hello."}]')
+                aliases = root / 'character_aliases.json'
+                aliases.write_text('{"Doc":"OTHER"}')
+                found = ({'QV': 'QUILL', 'Doc': 'QUILL'}, {'QV': self.EVIDENCE, 'Doc': 'A title.'})
+                with patch.object(find_nicknames, 'ensure_book_state', side_effect=error):
+                    self.run_main(root, book, aliases, found=found)
+                self.assertEqual({'QV': 'QUILL', 'Doc': 'OTHER'}, json.loads(aliases.read_text()))
+                self.assertFalse(aliases.with_suffix('.reasons.json').exists())
+
+    def test_nickname_reasons_follow_the_saved_book_and_survive_a_restart(self):
+        from fastapi.testclient import TestClient
+        from routers import script, scripts_library
+        from tests import test_saved_book_publication as publication
+        with publication.SavedBookPublicationTests().fixture() as (root, api), ExitStack() as stack:
+            book = root / 'annotated_script.json'
+            aliases = root / 'character_aliases.json'
+            companion = aliases.with_suffix('.reasons.json').name
+            ignored = subprocess.run(['git', 'check-ignore', '--no-index', companion, 'app/' + companion],
+                                     cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True)
+            self.assertEqual([companion, 'app/' + companion], ignored.stdout.splitlines(), ignored.stderr)
+            for name in ('AUDIOBOOK_PATH', 'M4B_PATH', 'CHUNKS_PATH'):
+                stack.enter_context(patch.object(scripts_library, name, str(root / Path(getattr(scripts_library, name)).name)))
+            stack.enter_context(patch.multiple(script, DATA_DIR=str(root), SCRIPT_PATH=str(book),
+                                               CHARACTER_ALIASES_PATH=str(aliases)))
+            api.include_router(script.router)
+            client = stack.enter_context(TestClient(api))
+            editor = '/api/character_aliases?include_reasons=true'
+            expected = [{'variant': 'QV', 'canonical': 'Alice', 'evidence': self.EVIDENCE}]
+            self.assertEqual({'aliases': {}, 'discovered_aliases': []}, client.get(editor).json())
+            import find_nicknames
+            from book_state_transaction import is_book_state_admitted
+            from utils import file_lock
+
+            def locked_registry(path, **kwargs):
+                self.assertTrue(is_book_state_admitted(root))
+                return file_lock(path, **kwargs)
+
+            for module in (find_nicknames, script):
+                with patch.object(module, 'file_lock', side_effect=locked_registry) as lock:
+                    if module is find_nicknames:
+                        self.run_main(root, book, aliases, found=({'QV': 'Alice'}, {'QV': self.EVIDENCE}))
+                    else:
+                        self.assertEqual(expected, client.get(editor).json()['discovered_aliases'])
+                    self.assertEqual(aliases, Path(lock.call_args.args[0]))
+            self.assertEqual({'QV': 'Alice'}, client.get('/api/character_aliases').json())
+            state = root / 'state.json'
+            published = state.read_bytes()
+            state.write_text(json.dumps(dict(json.loads(published), script_selection_pending=True)))
+            self.assertEqual([], client.get(editor).json()['discovered_aliases'])
+            state.write_bytes(published)
+            aliases.write_text('{"QV":"OTHER"}')
+            self.assertEqual([], client.get(editor).json()['discovered_aliases'])
+            aliases.write_text('{"QV":"Alice"}')
+            self.assertEqual(200, client.post('/api/scripts/save', json={'name': 'copy'}).status_code)
+            # Same text and same alias pair, but a different book id and no saved reasons.
+            (root / 'scripts' / 'other.json').write_bytes(book.read_bytes())
+            for name, reasons in (('other', []), ('copy', expected)):
+                loaded = client.post('/api/scripts/load', json={'name': name})
+                self.assertEqual(200, loaded.status_code, loaded.text)
+                self.assertEqual(reasons, client.get(editor).json()['discovered_aliases'])
+            probe = ('import asyncio, json; from routers import script; '
+                     'print(json.dumps(asyncio.run(script.get_character_aliases(include_reasons=True))))')
+            result = subprocess.run([sys.executable, '-c', probe], cwd=Path(script.__file__).parents[1],
+                                    env=dict(os.environ, ALEXANDRIA_DATA_DIR=str(root)),
+                                    capture_output=True, text=True, timeout=60, check=True)
+            self.assertEqual(expected, json.loads(result.stdout.splitlines()[-1])['discovered_aliases'])
+            book.write_text('[{"speaker":"Alice","text":"Different words."}]')
+            self.assertEqual([], client.get(editor).json()['discovered_aliases'])
+
+    def test_batch_reasons_survive_review_but_not_correction_or_deletion(self):
+        import core
+        from tests import test_alias_registry_admission as admission
+        from routers import script
+        with admission.AliasRegistryAdmissionTests().fixture() as (root, aliases, client):
+            library = root / 'scripts'
+            library.mkdir()
+            saved = library / 'copy.json'
+            saved.write_text('[{"speaker":"QUILL","text":"Hello."}]')
+            (library / 'copy.meta.json').write_text('{"book_id":"book"}')
+            active = root / 'annotated_script.json'
+            active.write_text('[{"speaker":"QV","text":"Hello."}]')
+            editor = '/api/character_aliases?include_reasons=true'
+            with patch.object(core, 'SCRIPTS_DIR', str(library)), patch.object(script, 'SCRIPT_PATH', str(active)):
+                found = ({'QV': 'QUILL', 'Doc': 'QUILL'}, {'QV': self.EVIDENCE, 'Doc': 'A title.'})
+                # Another writer already set EXISTING to ROOT. A refused proposal
+                # for QUILL must never become evidence for that human choice.
+                self.run_main(root, saved, aliases, found=(
+                    dict(found[0], EXISTING='QUILL'), dict(found[1], EXISTING='Rejected clue')))
+                self.assertNotIn('EXISTING', json.loads(aliases.with_suffix('.reasons.json').read_text()))
+                pairs = client.get('/api/character_aliases').json()
+                self.assertEqual(200, client.post('/api/character_aliases', json=pairs).status_code)
+                self.assertEqual([{'variant': v, 'canonical': 'QUILL', 'evidence': why}
+                                  for v, why in found[1].items()], client.get(editor).json().get('discovered_aliases'))
+                # Correct QV and remove Doc. Recreating either pair must not resurrect its reason.
+                for replacement in ({'QV': 'OTHER'}, pairs):
+                    self.assertEqual(200, client.post('/api/character_aliases', json=replacement).status_code)
+                    self.assertEqual([], client.get(editor).json()['discovered_aliases'])
+
     def test_batch_review_report_keeps_the_evidence_its_log_drops(self):
         import core
         with tempfile.TemporaryDirectory() as tmp:
@@ -500,6 +647,85 @@ runpy.run_path('review_script.py', run_name='__main__')
 class FatalErrorTests(unittest.TestCase):
     """A fatal error names the file it hit, never the folders above it."""
 
+    def test_worker_import_crashes_report_only_file_names(self):
+        # Fail on the first worker import after the hook, before any model code.
+        crash = """
+import builtins, os, runpy, sys
+worker, target = sys.argv[1:]
+original = builtins.__import__
+def fail(name, globals=None, *args, **kwargs):
+    if (globals and os.path.basename(globals.get('__file__', '')) == worker
+            and name != 'review_startup'):
+        raise PermissionError(13, 'denied', target)
+    return original(name, globals, *args, **kwargs)
+builtins.__import__ = fail
+runpy.run_path(os.path.abspath(worker), run_name='__main__')
+"""
+        for worker in ('three_pass_generate.py', 'generate_script.py', 'generate_personas.py',
+                       'find_nicknames.py', 'train_lora.py', 'cast_list.py'):
+            with self.subTest(worker=worker):
+                target = os.path.join(os.sep, 'home', DIR_MARK, 'book.json')
+                result = subprocess.run([sys.executable, '-c', crash, worker, target],
+                                        cwd=Path(review.__file__).parent, text=True, capture_output=True, timeout=30)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(f'File "{worker}", line ', result.stderr)
+                self.assertIn("PermissionError: [Errno 13] denied: 'book.json'", result.stderr)
+                self.assertNotIn(DIR_MARK, result.stderr)
+                self.assertNotRegex(result.stderr, r'File "[^"]*[\\/]')
+
+    def test_caught_training_failure_uses_the_same_filter(self):
+        crash = """
+import runpy, sys, voice_manifest
+def deny(path):
+    raise PermissionError(13, 'denied', path)
+voice_manifest.validate_adapter_training_output = deny
+sys.argv = ['train_lora.py', '--data_dir', '.', '--output_dir', sys.argv[1]]
+runpy.run_path('train_lora.py', run_name='__main__')
+"""
+        result = subprocess.run([sys.executable, '-c', crash, f'/srv/{DIR_MARK}/adapter'],
+                                cwd=Path(review.__file__).parent, text=True, capture_output=True, timeout=30)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("[ERROR] [Errno 13] denied: 'adapter'", result.stdout)
+        self.assertIn('File "train_lora.py", line ', result.stderr)
+        self.assertIn("PermissionError: [Errno 13] denied: 'adapter'", result.stderr)
+        self.assertNotIn(DIR_MARK, result.stdout + result.stderr)
+
+    def test_traceback_keeps_only_the_leaf_even_with_quotes_or_windows_separators(self):
+        for path in ('/srv/tester/The "Gull"/app/x.py', '/srv/tester/a", line 5, Gull/app/x.py',
+                     r'C:\Users\tester\app\x.py'):
+            with self.subTest(path=path):
+                try:
+                    exec(compile('raise ValueError("bad")', path, 'exec'))
+                except ValueError as error:
+                    trace = get_path_free_traceback(error)
+                self.assertIn('File "x.py", line 1, in <module>', trace)
+                self.assertNotIn('Gull', trace)
+                self.assertNotIn('tester', trace)
+
+    def test_syntax_error_keeps_division_and_caret(self):
+        path = '/srv/tester/x.py'
+        try:
+            compile('x = a / b +\n', path, 'exec')
+        except SyntaxError as error:
+            trace = get_path_free_traceback(error)
+        self.assertIn('File "x.py", line 1', trace)
+        self.assertRegex(trace, r'x = a / b \+\n +\^')
+        self.assertNotIn('tester', trace)
+
+    def test_syntax_error_source_hides_quoted_paths(self):
+        for source, shown in (('open("/srv/tester/My Books/book.txt" +', 'open("book.txt" +'),
+                              (r'open(r"C:\tester\My Books\book.txt" +', 'open(r"book.txt" +'),
+                              ('x = /home/tester/book.txt +', 'x = book.txt +'),
+                              ('open("/srv/tester/My Books / Old/book.txt', 'open("book.txt'),
+                              ('open("/srv/tester/book.txt', 'open("book.txt')):
+            with self.subTest(source=source):
+                try:
+                    compile(source + '\n', 'worker.py', 'exec')
+                except SyntaxError as error:
+                    trace = get_path_free_traceback(error)
+                self.assertIn(shown, trace)
+                self.assertNotIn('tester', trace)
+
     def test_a_fatal_review_error_names_the_file_in_its_marker_and_traceback(self):
         import core
         with tempfile.TemporaryDirectory() as tmp:
@@ -531,6 +757,8 @@ class FatalErrorTests(unittest.TestCase):
         cases = {
             PermissionError(errno.EACCES, 'Permission denied', '/srv/tester/Books/book.json'):
                 'PermissionError (Permission denied): book.json',
+            PermissionError(errno.EACCES, 'denied', b'/srv/tester/book.json'):
+                'PermissionError (denied): book.json',
             OSError(errno.EXDEV, 'Invalid cross-device link', 'C:\\Users\\tester\\a.tmp',
                     None, '/srv/tester/b.json'): 'OSError (Invalid cross-device link): a.tmp -> b.json',
             TimeoutError('Could not acquire file lock on /srv/tester/book.json.lock within 10 seconds.'):
@@ -767,6 +995,8 @@ class HelperTests(unittest.TestCase):
                 "RuntimeError ([Errno 2] No such file: 'cast.json' (3 tries))",
             # A quoted relative path whose folder name holds a space.
             OSError("cannot replace 'My Books/cast.json'"): "OSError (cannot replace 'cast.json')",
+            ValueError('invalid books/jane/x.json'): 'ValueError (invalid x.json)',
+            ValueError('invalid ~jane/books/y.json'): 'ValueError (invalid y.json)',
             ValueError(''): 'ValueError',
         }
         for error, expected in cases.items():

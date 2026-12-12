@@ -85,6 +85,41 @@ for(const tabName of ['editor','voices','setup']){
 }
 ''')
 
+    def test_page_reload_restores_the_active_books_alias_reasons(self):
+        self.run_js(r'''
+const fields = {};
+const element = id => fields[id] ||= {value:'saved', innerHTML:'', style:{display:'none'}};
+const ctx = {document:{getElementById:element}, llmProfiles:{}, passPromptDefaults:{}, console,
+    t:(key, english, values) => english.replace('{reason}', values?.reason),
+    API:{get:async path => {
+        if (path === '/api/config') { return {tts:{}, current_file:'book.txt'}; }
+        assert.strictEqual(path, '/api/character_aliases?include_reasons=true');
+        return {aliases:{QV:'QUILL'}, discovered_aliases:[{variant:'QV', canonical:'QUILL', evidence:'Harbour clue'}]};
+    }}};
+ctx.window = ctx;
+for (const name of ['renderConfigWarnings','applyPauseSupport','renderActiveLlmModeBadge','populateLlmInputs',
+                    'onLlmModeChange','toggleSubBatchFields','toggleTTSMode','renderPromptPresets','renderPassPromptPresets']) {
+    ctx[name] = () => {};
+}
+vm.createContext(ctx);
+function load(start, end) {
+    const at = source.indexOf(start);
+    vm.runInContext(source.slice(at, source.indexOf(end, at)), ctx);
+}
+load('function escapeHtml(', '// Parse a numeric input');
+load('let characterAliasesLoaded', '// One-line "N changes:');
+load('let currentBookFilename =', '// Reset prompts and generation settings to factory defaults');
+(async () => {
+    await ctx.loadConfig();
+    await new Promise(resolve => setImmediate(resolve));
+    const panel = element('nickname-aliases-panel');
+    assert.match(panel.innerHTML, /Reason: Harbour clue/);
+    assert.strictEqual(panel.style.display, 'block');
+    ctx.applyCurrentBookFilename('other.txt');
+    assert(!panel.innerHTML.includes('Harbour clue'));
+})().catch(e => { console.error(e); process.exitCode = 1; });
+''')
+
     def test_actual_config_loader_displays_filenames_as_text(self):
         names = ['normal.epub', '<img src=x onerror="boom()">.epub', '</span><script>boom()</script>', "日本語 & 'quotes' \"test\""]
         output = self.run_js('const names=' + json.dumps(names) + r''';

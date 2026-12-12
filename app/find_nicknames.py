@@ -10,14 +10,21 @@ review pass then loads that file and applies the mappings deterministically, so 
 can "re-run review with the nicknames in mind". The file is plain JSON and meant to
 be human-editable before you re-run the review.
 """
+if __name__ == '__main__':
+    from review_startup import install_path_free_excepthook
+    install_path_free_excepthook()
+
 import os
 from core import llm_timeout_seconds, NICKNAME_EVIDENCE_MARKER
+from alias_registry_apply import get_nickname_book_key, save_alias_reasons
+from book_state_transaction import ensure_book_state
 import sys
 import json
 import re
 import time
 import unicodedata
 import argparse
+from contextlib import ExitStack
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 from config_settings import load_app_config, get_llm_retry_delay_settings
@@ -464,7 +471,7 @@ def get_existing_aliases(path):
     return current
 
 
-def save_discovered_aliases(path, aliases, roster=()):
+def save_discovered_aliases(path, aliases, roster=(), *, book_key=None, evidence=None):
     """Merge discovery into the latest registry without replacing human edits."""
     with file_lock(path):
         current = get_existing_aliases(path)
@@ -473,6 +480,10 @@ def save_discovered_aliases(path, aliases, roster=()):
         merged.update(safe)
         if safe or not os.path.exists(path):
             atomic_json_write(merged, path, allow_nonatomic_fallback=False)
+            if book_key:
+                reasons = {variant: reason for variant, reason in (evidence or {}).items()
+                           if variant in safe and aliases.get(variant) == safe[variant]}
+                save_alias_reasons(path, merged, book_key=book_key, discoveries=reasons)
     return merged
 
 
@@ -563,6 +574,7 @@ def main():
                                        context_length=context_length,
                                        concurrency=concurrency, params=params)
 
+    reasons = {variant: str(evidence[variant]) for variant in aliases if evidence.get(variant)}
     if aliases:
         print(f"\nFound {len(aliases)} nickname/alias mapping(s):")
         for variant, canonical in aliases.items():
@@ -570,14 +582,22 @@ def main():
         # The evidence often quotes the book. This marker line stays out of
         # the task log; batch review's report shows it (#2868). ASCII JSON,
         # so it prints on any stdout encoding (#2062).
-        reasons = {variant: str(evidence[variant]) for variant in aliases if evidence.get(variant)}
         if reasons:
             print(f"{NICKNAME_EVIDENCE_MARKER}: {json.dumps(reasons)}")
     else:
         print("\nNo new nicknames found.")
 
-    merged = save_discovered_aliases(aliases_path, aliases,
-                                     roster=collect_context(entries, max_cooccur=0)[0])
+    roster = collect_context(entries, max_cooccur=0)[0]
+    with ExitStack() as locks:
+        try:
+            locks.enter_context(ensure_book_state(data_dir, recover=False))
+            book_key = get_nickname_book_key(data_dir, script_path, entries)
+        except (OSError, ValueError, RecursionError):
+            # The registry is shared. Only the evidence needs a verified book.
+            book_key = None
+            print("WARNING: Book unavailable. Saving aliases without nickname reasons.")
+        merged = save_discovered_aliases(aliases_path, aliases, roster=roster,
+                                         book_key=book_key, evidence=reasons)
     print(f"\nAlias file saved to: {get_safe_file_name(aliases_path)} ({len(merged)} total entries)")
     print("Task find_nicknames completed successfully.")
 

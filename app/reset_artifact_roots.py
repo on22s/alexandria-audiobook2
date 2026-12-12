@@ -32,6 +32,9 @@ from utils import file_lock, get_app_config_path
 # is the active book's own state. CHECKPOINTS carry their own shard epochs.
 STATE_FILES = tuple(name for name in STATIC_ARTIFACTS
                     if not name.startswith('take_history/')) + CHECKPOINTS
+# Reasons can quote the book. Clear them with the registry but keep them
+# out of the recovery bundle inventory.
+STATE_FILES += ('character_aliases.reasons.json',)
 # Recent export receipt handling recovers these before Reset may clear them.
 RECEIPT_FILES = (PUBLICATIONS_FILE, PUBLICATION_JOURNAL, PUBLICATION_SET_JOURNAL)
 FILE_ARTIFACTS = (STATE_FILES
