@@ -9717,6 +9717,18 @@
     , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_skip_keeps_the_checkpoint_for_rejected_displays_with_a_later_tag"
     , "tests.test_issue_2901_single_quote_doubts.RecoveryRouteTests.test_the_no_lead_in_paste_and_skip_save_the_truthful_rows"
   ]
+  , "test_issue_2984_nested_quote_pairing": [
+    "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_a_guillemet_title_settles_the_term_but_not_the_unclosed_speech"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_a_lost_closer_cannot_turn_a_tag_into_speech"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_auto_checks_clear_straight_pairs_and_defers_on_ambiguous_marks"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_each_polish_speech_keeps_its_own_closer"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_nested_titles_leave_the_tag_outside"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_paste_and_skip_store_separate_tags"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_scene_continuation_keeps_the_title_and_measurement_inside"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_the_evidence_walk_keeps_the_whole_quote"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_the_padded_closer_leaves_both_measurements_in_speech"
+    , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_the_source_map_counts_each_outer_speech_once"
+  ]
   , "test_issue_628_whitespace_entries": [
     "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_an_empty_unit_standing_for_real_text_is_kept_for_the_gate"
     , "tests.test_issue_628_whitespace_entries.DropWhitespaceEntries.test_line_break_units_between_quotations_are_dropped"
