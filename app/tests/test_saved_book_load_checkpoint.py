@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import core
 from routers import scripts_library
 
 
@@ -22,6 +23,7 @@ class SavedBookLoadCheckpointTests(unittest.TestCase):
             for suffix in suffixes:
                 Path(str(active) + suffix).write_text("{}", encoding="utf-8")
             with patch.object(scripts_library, "SCRIPT_PATH", str(active)), \
+                 patch.object(core, "DATA_DIR", str(root)), \
                  patch.object(scripts_library, "DATA_DIR", str(root)), \
                  patch.object(scripts_library, "AUDIOBOOK_PATH", str(root / "cloned_audiobook.mp3")), \
                  patch.object(scripts_library, "M4B_PATH", str(root / "audiobook.m4b")), \
