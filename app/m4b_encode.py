@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import time
 
-from subprocess_ownership import start_owned_subprocess
+from subprocess_ownership import keep_export_cancellation_primary, start_owned_subprocess
 from tts import ensure_audio_export_active
 from export_staging import create_export_staging
 from pcm_worker_contract import get_duration_encode_timeout
@@ -94,7 +94,8 @@ def encode_m4b(command, duration_seconds, cancel_check=None, progress_callback=N
                 if process is not None:
                     try:
                         if process.poll() is None:
-                            ensure_failed_subprocess_stopped(process, {})
+                            with keep_export_cancellation_primary():
+                                ensure_failed_subprocess_stopped(process, {})
                     finally:
                         control = getattr(process, '_alexandria_control', None)
                         if control is not None:
