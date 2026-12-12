@@ -35,8 +35,8 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
 REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 [ -n "${REPO:-}" ] || exit 0
 if ! git -C "$REPO" symbolic-ref -q HEAD >/dev/null; then
-    if [ "$caller" = "post-merge" ]; then
-        echo "post-merge: detached HEAD, derived files may be stale. Run ./ready.sh before pushing." >&2
+    if [ "$caller" = "post-merge" ] || [ "${2:-}" = "rebase" ]; then
+        echo "$caller: detached HEAD, derived files may be stale. Run ./ready.sh before pushing." >&2
     fi
     exit 0
 fi

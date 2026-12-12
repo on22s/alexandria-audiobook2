@@ -9,11 +9,6 @@ source "$SCRIPT_DIR/run_chains/lib/subset_outputs.sh" || exit 1
 OUT_DIR="$SCRIPT_DIR/test_corpus_output"
 MODEL="Qwen2.5-14B-Instruct-Q6_K.gguf"
 FALLBACK="Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf"
-mkdir -p "$OUT_DIR"
-if ! rm -f -- "$OUT_DIR/DONE.flag" "$OUT_DIR/ABORTED.flag"; then
-    echo "Could not clear previous subset status; refusing to start." >&2
-    exit 1
-fi
 
 list="$SCRIPT_DIR/run_subset.local.list"
 if [[ ! -f "$list" ]] || ! mapfile -t pairs < "$list" || (( ${#pairs[@]} == 0 )); then
@@ -24,20 +19,52 @@ fi
 # Check the entire list before starting the first worker.
 audios=()
 sources=()
-for pair in "${pairs[@]}"; do
+stems=()
+outputs=()
+declare -A output_lines=()
+for index in "${!pairs[@]}"; do
+    line=$((index + 1))
+    pair=${pairs[index]}
+    if (( line == 1 )); then
+        pair=${pair#$'\xef\xbb\xbf'}
+    fi
     pair=${pair%$'\r'}
-    if [[ ! $pair =~ ^([^|]+)\|([^|]+)$ ]]; then
-        echo "Invalid run_subset.local.list line $((${#audios[@]} + 1)). Expected wav|source." >&2
+    if [[ $pair =~ ^[[:space:]]*(\#|$) ]]; then
+        continue
+    fi
+
+    # read -r trims only the outer spaces and tabs. Keep shell syntax literal.
+    IFS=$' \t' read -r audio <<< "${pair%%|*}"
+    IFS=$' \t' read -r source <<< "${pair#*|}"
+    if [[ $pair != *'|'* || $source = *'|'* || ! $audio =~ [^[:space:]] || ! $source =~ [^[:space:]] ]]; then
+        echo "Invalid run_subset.local.list line $line. Expected wav|source. '|' cannot appear in a path." >&2
         exit 1
     fi
-    audio=${BASH_REMATCH[1]}
-    source=${BASH_REMATCH[2]}
     [[ $audio = /* ]] || audio="${AUDIO_DIR:?Set AUDIO_DIR to the audiobook directory}/$audio"
     [[ $source = /* ]] || source="${SOURCE_DIR:?Set SOURCE_DIR to the source-book directory}/$source"
+    stem=$(basename -- "$audio" | sed 's/\.[^.]*$//')
+    name="$OUT_DIR/dataset_${stem}.zip"
+    if [[ -n ${output_lines[$name]:-} ]]; then
+        echo "Duplicate output on lines ${output_lines[$name]} and $line." >&2
+        exit 1
+    fi
+    output_lines[$name]=$line
     audios+=("$audio")
     sources+=("$source")
+    stems+=("$stem")
+    outputs+=("$name")
 done
-count=${#pairs[@]}
+count=${#audios[@]}
+if (( count == 0 )); then
+    echo "Provide at least one wav|source pair in run_subset.local.list." >&2
+    exit 1
+fi
+
+mkdir -p "$OUT_DIR" || exit 1
+if ! rm -f -- "$OUT_DIR/DONE.flag" "$OUT_DIR/ABORTED.flag"; then
+    echo "Could not clear previous subset status; refusing to start." >&2
+    exit 1
+fi
 
 notify() {
     # Best-effort desktop notification + audible bell. Failures are ignored
@@ -51,8 +78,8 @@ start_epoch=$(date +%s)
 for ((i=1; i<=count; i++)); do
     audio=${audios[i-1]}
     source=${sources[i-1]}
-    stem=$(basename "$audio" | sed 's/\.[^.]*$//')
-    output="$OUT_DIR/dataset_${stem}.zip"
+    stem=${stems[i-1]}
+    output=${outputs[i-1]}
 
     echo ""
     echo "═════════════════════════════════════════════════════════════════"

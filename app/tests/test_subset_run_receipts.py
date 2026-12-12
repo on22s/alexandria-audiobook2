@@ -74,12 +74,73 @@ class SubsetRunReceiptTests(unittest.TestCase):
                 self.assertFalse(self.calls.exists())
                 self.assertFalse((self.output / "DONE.flag").exists())
 
+    def test_refused_start_preserves_both_receipts(self):
+        valid = "One.wav|One.txt\n"
+        for content, settings in ((None, {}), (valid + "bad line", {}),
+                                  (valid, {"AUDIO_DIR": ""}), (valid, {"SOURCE_DIR": ""})):
+            with self.subTest(content=content, settings=settings):
+                if content is None:
+                    self.pairs.unlink()
+                else:
+                    self.pairs.write_text(content)
+                flags = [self.output / name for name in ("DONE.flag", "ABORTED.flag")]
+                for flag in flags:
+                    flag.write_bytes(flag.name.encode())
+                result = self.run_script("run_subset.sh", **settings)
+                self.assertNotEqual(0, result.returncode)
+                self.assertFalse(self.calls.exists())
+                for flag in flags:
+                    self.assertTrue(flag.exists(), flag.name)
+                    self.assertEqual(flag.name.encode(), flag.read_bytes())
+
+    def test_duplicate_outputs_report_only_line_numbers_before_dispatch(self):
+        first = "a/Clip.wav|a/Clip.txt\n"
+        for content, lines in ((first * 2, "1 and 2"),
+                               (first + "b/Clip.wav|b/Clip.txt\n", "1 and 2"),
+                               ("# list\n" + first + "\nClip.flac|Other.txt\n", "2 and 4")):
+            with self.subTest(content=content):
+                self.pairs.write_text(content)
+                result = self.run_script("run_subset.sh")
+                self.assertNotEqual(0, result.returncode)
+                self.assertEqual(f"Duplicate output on lines {lines}.\n", result.stderr)
+                self.assertEqual("", result.stdout)
+                self.assertFalse(self.calls.exists())
+
+    def test_invalid_fields_explain_separator_and_stop_before_dispatch(self):
+        for row in ("One|Two.wav|Two.txt", "Two.wav|One|Two.txt", " \t|Two.txt", "Two.wav|\t "):
+            with self.subTest(row=row):
+                self.pairs.write_text("One.wav|One.txt\n" + row + "\n")
+                result = self.run_script("run_subset.sh")
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("line 2", result.stderr)
+                self.assertIn("'|' cannot appear in a path", result.stderr)
+                self.assertFalse(self.calls.exists())
+
+    def test_skip_blank_lines_and_comments_but_require_a_pair(self):
+        notes = "  # example | comment\n\n \t\n"
+        self.pairs.write_text(notes)
+        result = self.run_script("run_subset.sh")
+        self.assertNotEqual(0, result.returncode)
+        self.assertFalse(self.calls.exists())
+        self.pairs.write_text(notes + "One.wav|One.txt\n\n# end\n")
+        result = self.run_script("run_subset.sh")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertRegex((self.output / "DONE.flag").read_text(), r"(?m)^Books: +1$")
+
+    def test_strip_initial_bom_and_trim_both_fields(self):
+        self.pairs.write_bytes(b"\xef\xbb\xbf \tPart one.wav \t| \tBook one.txt\t \r\n")
+        result = self.run_script("run_subset.sh")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(f"{self.root}/audio/Part one.wav\n{self.root}/sources/Book one.txt\n".encode(),
+                         self.calls.read_bytes())
+        self.assertTrue((self.output / "dataset_Part one.zip").exists())
+
     def test_literal_pairs_reach_worker_in_order(self):
         self.pairs.write_bytes(b"Part one.wav|Book $USER.txt\r\n/fixture/Two.wav|/fixture/Two.epub")
         result = self.run_script("run_subset.sh")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual([str(self.root / "audio/Part one.wav"), str(self.root / "sources/Book $USER.txt"),
-                          "/fixture/Two.wav", "/fixture/Two.epub"], self.calls.read_text().splitlines())
+                          "/fixture/Two.wav", "/fixture/Two.epub", ""], self.calls.read_bytes().decode().split("\n"))
         self.assertRegex((self.output / "DONE.flag").read_text(), r"(?m)^Books: +2$")
 
     def test_only_the_local_list_is_ignored(self):

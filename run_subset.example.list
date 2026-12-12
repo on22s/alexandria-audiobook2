@@ -1,2 +1,6 @@
+# Use one wav|source pair per line. Paths cannot contain '|'.
+# Blank lines and lines starting with # after whitespace are ignored.
+# Spaces and tabs around each path are trimmed. Keep both paths nonempty.
+# Each audio filename must be unique after removing its last extension.
 Sample One.wav|Sample One.epub
 Sample Two.wav|Sample Two.txt

@@ -1246,6 +1246,7 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             self._copy_hook_files(
                 repo,
                 ".githooks/post-merge",
+                ".githooks/post-rewrite",
                 "tools/regen_derived_commit.sh",
             )
             (repo / ".gitattributes").write_text(
@@ -1272,7 +1273,7 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             (repo / "app" / "tests" / "unit_test_inventory.json").write_text("base inventory\n", encoding="utf-8")
             (repo / "note.txt").write_text("base\n", encoding="utf-8")
             self._git(repo, "add", "-f", "--",
-                      ".gitattributes", ".githooks/post-merge",
+                      ".gitattributes", ".githooks/post-merge", ".githooks/post-rewrite",
                       "tools/regen_derived_commit.sh", "tools/regen_derived.sh", STAGING_HELPER,
                       "RESULTS_INDEX.md",
                       "ab_test_runtime/audit/goal_evidence_audit.json",
@@ -1317,11 +1318,19 @@ class HookExcludeAndLoudFailureTests(unittest.TestCase):
             self.assertEqual("main inventory",
                              self._git(repo, "show", "HEAD:app/tests/unit_test_inventory.json").stdout.strip())
             self.assertEqual("", self._git(repo, "status", "--porcelain").stdout)
-            rewrite = subprocess.run(
-                [get_bash_executable(), str(repo / "tools/regen_derived_commit.sh"), "post-rewrite"],
-                cwd=repo, env=get_isolated_git_environment(), capture_output=True, text=True, check=True,
-            )
-            self.assertEqual("", rewrite.stderr)
+
+    def test_detached_rebase_warns_but_amend_stays_silent(self):
+        with self._divergent_merge_repo() as (repo, _):
+            self._git(repo, "checkout", "-q", "--detach")
+            amend = self._git(repo, "commit", "-q", "--amend", "-m", "amended change")
+            self.assertEqual("", amend.stderr)
+            rebase = self._git(repo, "rebase", "side")
+            self.assertIn("post-rewrite: detached HEAD", rebase.stderr)
+            self.assertIn("./ready.sh", rebase.stderr)
+            self.assertEqual("amended change", self._git(repo, "log", "-1", "--format=%s").stdout.strip())
+            self.assertEqual("side inventory",
+                             self._git(repo, "show", "HEAD:app/tests/unit_test_inventory.json").stdout.strip())
+            self.assertEqual("", self._git(repo, "status", "--porcelain").stdout)
 
     def test_post_merge_commits_excluded_derived_path_after_real_merge(self):
         with self._divergent_merge_repo() as (repo, private):
