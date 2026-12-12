@@ -77,11 +77,12 @@ class OpenQuoteTests(unittest.TestCase):
         wrapped = "«Se lo digo\ncon estas palabras: «ven aquí» y después te vas."
         self.assertEqual(1, pq.analyze_outer_quote_regions(wrapped, allow_open_end=True)["final_depth"])
 
-    def test_skip_refuses_unresolved_dash_tags_only_with_evidence(self):
-        for source in ("—No volveré —había respondido.", "— Je viens —disait—, mais attends, dit Emma."):
+    def test_skip_refuses_unverified_dash_lines(self):
+        for source in ("—No volveré —había respondido.", "— Je viens —disait—, mais attends, dit Emma.",
+                       "— Quelle folie ! s'écria-t-elle. Ne fais pas cela.", "— Go — in the rain."):
             with self.subTest(source=source):
                 self.assert_unvouched(source)
-        for source in ("— Go — in the rain.", "— Sì — disse Marco, ridendo.", "— Да, сказал он."):
+        for source in ("— Quelle folie ! s'écria-t-elle.", "— Sì, disse Marco.", "— Sim, disse ele.", "— Да, сказал он."):
             self.assertFalse(tp.is_marks_split_unvouched(pq.analyze_outer_quote_regions(source)))
 
     def test_tag_before_reopening_is_unvouched_in_all_styles(self):
@@ -140,6 +141,11 @@ class OpenQuoteTests(unittest.TestCase):
                 self.assertFalse(pq.validate_segment_quality(source, wrong, analysis, auto_quote_roles=True)["passed"])
         truth = rows(("SPOKEN", first[1:]), ("SPOKEN", second[1:].strip()))
         self.assertTrue(pq.validate_segment_quality(source, truth, analysis, auto_quote_roles=True)["passed"])
+        damaged = "She sang “Fall down . . . “\n\nThe lights went down.\n\n“We close at ten, Mara said."
+        truth = rows(("NARRATOR", "She sang"), ("SPOKEN", "Fall down . . ."), ("NARRATOR", "The lights went down."),
+                     ("SPOKEN", "We close at ten,"), ("NARRATOR", "Mara said."))
+        self.assertTrue(pq.validate_segment_quality(
+            damaged, truth, pq.analyze_outer_quote_regions(damaged), auto_quote_roles=True)["passed"])
 
     def test_curly_term_in_straight_speech(self):
         source = '"He called it “home” then," Tom said.'
@@ -186,6 +192,7 @@ class OpenQuoteTests(unittest.TestCase):
         from tests.test_recovery_validation_matrix import _Harness, _config, _factory, _payloads
 
         for source, expected in (("“Go on, Tom asked.\n\n“Then we left.”", None),
+                                 ("— Quelle folie ! s'écria-t-elle. Ne fais pas cela.", None),
                                  ("王明喊道：“快躲开！\n\n石块滚落下来。", None),
                                  ("„Wir treffen uns um 6“, sagte sie.",
                                   rows(("SPOKEN", "Wir treffen uns um 6"), ("NARRATOR", ", sagte sie.")))):

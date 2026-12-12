@@ -50,7 +50,6 @@ from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             get_dash_mark as _get_dash_mark,
                             get_guillemet_direction as _get_guillemet_direction,
                             has_strong_dash_line as _has_strong_dash_line,
-                            has_unverified_dash_tag as _has_unverified_dash_tag,
                             is_quote_reporting_tag as _is_quote_reporting_tag,
                             is_inch_mark as _is_inch_mark,
                             is_measurement_continuation as _is_measurement_continuation,
@@ -2122,8 +2121,6 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                         wrapped_dash = True
             if ambiguous:
                 unverified_dash = True
-                unverified_split |= any(kind == "SPOKEN" and _has_unverified_dash_tag(text, start, end)
-                                        for kind, start, end in parts)
             for part_type, part_start, part_end in parts:
                 part_text = text[part_start:part_end].strip()
                 if part_text:
@@ -2546,6 +2543,8 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
         result.update(unresolved_single_boundary=True,
                       uncertain_single_quoted_speech=True)
     if unverified_dash:
+        # Skip cannot vouch for the speech or narration after an unresolved dash break (#3071).
+        result["unverified_quote_split"] = True
         result["unverified_dash"] = True
         # The gate can still vouch for the opening speech of each unverified
         # line (#2329 finding 5); the rest of the line is unchecked.
@@ -3951,7 +3950,9 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
                     and _is_paragraph_continuation_opener(source_text, second)):
                 for start, limit in ((first, stop), (second, end)):
                     word = _ROW_PLACEMENT_WORDS.search(source_text, start, limit)
-                    if word:
+                    # A misprinted closer at the end of a paragraph cannot
+                    # establish speech in the next plain paragraph (#2901).
+                    if word and not _BLANK_LINE.search(source_text, start, word.start()):
                         speech_starts.add(word.start())
     unverified_numbers = (_get_unverified_entry_numbers(source_text, entries, unverified_ranges,
                                                          speech_starts=speech_starts)

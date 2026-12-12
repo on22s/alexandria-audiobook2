@@ -2635,12 +2635,6 @@ def _dash_tabled_tag_word(words, index):
                 and words[index + 1].group().lower() == "on")
 
 
-def _is_compound_tag_verb(words, index):
-    return (words[index].group().lower() in _DASH_COMPOUND_AUXILIARIES
-            and index + 1 < len(words)
-            and words[index + 1].group().lower() in _DASH_COMPOUND_PARTICIPLES)
-
-
 def _dash_tag_verb(words):
     """-> (verb_index, subject_index) for the tag verb in `words`, or None.
 
@@ -2651,7 +2645,10 @@ def _dash_tag_verb(words):
     for index in range(min(len(words), 4)):
         if _dash_tabled_tag_word(words, index):
             return index, index + 1
-        if (_is_compound_tag_verb(words, index)
+        if (words[index].group().lower() in _DASH_COMPOUND_AUXILIARIES
+                and index + 1 < len(words)
+                and words[index + 1].group().lower()
+                in _DASH_COMPOUND_PARTICIPLES
                 # A compound tag names its subject (`ha dicho Ana`). Without
                 # one, `ha dicho:` is reported speech inside a speech line,
                 # not a tag (#2390 review 3, measured Vergara line).
@@ -2702,19 +2699,6 @@ def is_quote_reporting_tag(tail, *, allow_bare=False):
         # missing closer, but cannot prove a digit-ended German close.
         return True
     return _dash_tag_evidence(clause, 0, len(clause), ",")
-
-
-def has_unverified_dash_tag(text, start, end):
-    """Can an ambiguous spoken part still contain a subjectless tag?"""
-    for mark in _DASH_MARK_RE.finditer(text, start, end):
-        stop, delimiter = _dash_tag_clause_end(text, mark.end(), end)
-        words = _dash_tag_tokens(text, mark.end(), stop)
-        if len(words) == 2 and delimiter in (".", "!", "?", "…") and _is_compound_tag_verb(words, 0):
-            return True
-        if (len(words) == 1 and delimiter in _DASH_SEPS
-                and _get_dash_tag_verdict(text, mark.end(), stop, mark.group()) == _DASH_FRENCH_INCISE):
-            return True
-    return False
 
 
 def _get_dash_tag_verdict(text, pos, limit, introducer):

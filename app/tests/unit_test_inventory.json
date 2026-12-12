@@ -12181,7 +12181,7 @@
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_repeated_nested_term_belongs_to_its_source_position"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_second_corner_opener_leaves_the_tag_outside"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_skip_keeps_failed_state_or_saves_a_proven_german_close"
-    , "tests.test_open_quote_recovery.OpenQuoteTests.test_skip_refuses_unresolved_dash_tags_only_with_evidence"
+    , "tests.test_open_quote_recovery.OpenQuoteTests.test_skip_refuses_unverified_dash_lines"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_spaced_ellipsis_closer_cannot_vouch_for_the_next_paragraph"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_tag_before_reopening_is_unvouched_in_all_styles"
     , "tests.test_open_quote_recovery.OpenQuoteTests.test_tag_identity_stops_at_paragraphs_and_questions"
