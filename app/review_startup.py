@@ -613,6 +613,9 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
         try:
             for token in tokenize.generate_tokens(iter([line]).__next__):
                 end = token.end[1]
+                if token.type == tokenize.ERRORTOKEN and token.string.strip() in ('"', "'"):
+                    # An unterminated quote: the rest is not code.
+                    return clean_line(line)
                 if token.type == tokenize.OP and token.string.startswith('/'):
                     stop = token.start[1]
                 elif token.string == '\\' and end == len(line):
@@ -624,9 +627,11 @@ def get_path_free_text(text, *, syntax_source=False, frame_source=False):
                     continue
                 pieces.extend((clean_line(line[start:stop]), line[stop:end]))
                 start = end
-        except (tokenize.TokenError, IndentationError):
-            # A single frame line can be part of a multiline statement.
-            pass
+        except (tokenize.TokenError, IndentationError) as error:
+            # A single frame line can be part of a multiline statement. The
+            # tail of a multiline string is text, not code.
+            if 'string' in str(error.args[0] if error.args else ''):
+                return clean_line(line)
         pieces.append(clean_line(line[start:]))
         return ''.join(pieces)
 

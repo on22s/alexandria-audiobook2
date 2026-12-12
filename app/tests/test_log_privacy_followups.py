@@ -240,6 +240,30 @@ class DiagnosticLogs(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(text, get_path_free_text(text))
 
+    def test_connection_hosts_need_address_or_hyphen_evidence(self):
+        for text, expected in [
+                ('Connection to fd::beef lost', 'Connection to <redacted> lost'),
+                ('Connection to atlas:ssh lost', 'Connection to <redacted> lost'),
+                ('Connection to my-host closed; my-host down', 'Connection to <redacted> closed; <redacted> down')]:
+            with self.subTest(text=text):
+                self.assertEqual(expected, get_path_free_text(text))
+
+    def test_frame_lines_that_do_not_tokenize(self):
+        # The tail of a multiline string or an unterminated quote is text, so
+        # the whole line is cleaned. An unfinished call is still code.
+        for line, expected in [
+                ('/home/alice/Zq7 Dir/a.epub""" + 1/0', '0'),
+                ("x = '/home/alice/Zq7 Dir/a.epub", "x = 'a.epub"),
+                ("f(a/b, 'Zq7 Dir/a.epub", 'a.epub'),
+                ("and/or the Zq7 Dir/a.epub'''", "a.epub'''"),
+                ('x = compute(total/count,', 'x = compute(total/count,'),
+                ('result = f(a//b, [', 'result = f(a//b, ['),
+                ('x = total/count + \\', 'x = total/count + \\')]:
+            with self.subTest(line=line):
+                cleaned = get_path_free_text('    ' + line, syntax_source=True, frame_source=True)
+                self.assertEqual('    ' + expected, cleaned)
+                self.assertNotIn('Zq7', cleaned)
+
     def test_ssh_and_host_fields_keep_the_reason_and_file(self):
         for message, expected in [
                 ('Could not resolve hostname zq7host:: unknown', 'Could not resolve hostname <redacted> unknown'),
