@@ -348,6 +348,19 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
         self.assertEqual([("Count to 6", "SPOKEN"), ("the Butcher", "NARRATOR")],
                          get_roles(closer, analyze(closer)))
 
+    def test_a_digit_before_a_nested_closer_is_no_inch_mark(self):
+        """#2773: the inch skip reads only an outer or a first-level `”`.
+
+        Inside a nested quotation the `”` after `8` closes it. Skipping it
+        would pair the marks as one speech and certify that split; the marks
+        have two readings, so Auto asks the model.
+        """
+        text = '“He said “it was 8” long” and left,” Tom said.'
+        analysis = analyze(text)
+        self.assertTrue(analysis["auto_quote_unverified"])
+        self.assertNotIn("auto_quote_spans", analysis)
+        self.assertEqual((None, None, "auto_quote_unverified"), decide(text, analysis))
+
     def test_a_blank_line_is_dialogue_spans_blank_line(self):
         """L2: whitespace-only and CRLF blank lines start a paragraph, as in #2709."""
         for blank in ("\n \n", "\n\t\n", "\r\n\r\n", "\n\n\n", "\n\xa0\n", "\u2028\u2028", "\u2029"):
@@ -379,6 +392,58 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
                     regions, resolution, _ = decide(variant, analyze(variant))
                     self.assertEqual("quote_presegmented", resolution)
                     self.assertEqual(rows, [{"type": r["type"], "text": r["text"]} for r in regions])
+
+    def test_the_reading_confirmations_read_only_the_prior_paragraph(self):
+        """#2773: a rival in an earlier paragraph never blocks a reader's voice.
+
+        Both confirmations keep only the paragraph before the reading clause,
+        and every blank line `dialogue_spans.BLANK_LINE` reads ends it, not
+        only a bare `\\n\\n`. In the same paragraph the rival still blocks.
+        """
+        def subjects(lead, policy):
+            grammar = pq._AUTO_READING_GRAMMARS[policy]
+            words = grammar.lead.search(lead)["subjects"]
+            found, position = [], 0
+            while position < len(words):
+                subject = grammar.subject.match(words, position)
+                found.append(subject)
+                joined = pq._AUTO_CONJUNCTION.match(words, subject.end())
+                position = joined.end() if joined else subject.end()
+            return found
+
+        guard = subjects("The guard read: ", True)
+        guards = subjects("The guards read: ", pq.BOUND_AUTO_QUOTE_ROLES)
+        for blank in ("\n\n", "\n \n", "\n\t\n", "\r\n\r\n"):
+            with self.subTest(blank=blank):
+                self.assertEqual("SPOKEN", pq._get_auto_reader_confirmation(
+                    guard, f"Another guard waited.{blank}", "His voice carried.",
+                    adjacent=False, grounded=False, body="Wait!"))
+                self.assertEqual("SPOKEN", pq._get_auto_bound_confirmation(
+                    guards, f"The musicians waited.{blank}",
+                    "Their voices carried through the chapel."))
+        self.assertIsNone(pq._get_auto_reader_confirmation(
+            guard, "Another guard waited. ", "His voice carried.",
+            adjacent=False, grounded=False, body="Wait!"))
+        self.assertIsNone(pq._get_auto_bound_confirmation(
+            guards, "The musicians waited. ", "Their voices carried through the chapel."))
+
+        # The public analyzer reaches both helpers once a sentence sits
+        # between the blank line and the reading clause (Q-E score 2, N1).
+        public = (
+            (True, "Another guard waited.{}It was dark. The guard read: “Wait!” His voice carried."),
+            (pq.BOUND_AUTO_QUOTE_ROLES,
+             "The musicians waited.{}It was dark. The guards read: “Wait!” Their voices carried through the chapel."),
+        )
+        for policy, shape in public:
+            settled = "auto_quote_roles_skipped_no_auto_quote_spans"
+            for blank, reason in (("\n \n", settled), ("\n\t\n", settled),
+                                  ("\r\n\r\n", settled), ("\n", "auto_quote_role_undecided")):
+                text = shape.format(blank)
+                with self.subTest(policy=policy, blank=blank):
+                    analysis = pq.analyze_outer_quote_regions(text, auto_quote_roles=policy)
+                    decision = tp.quote_regions_decision(
+                        "auto", text, analysis, auto_quote_roles=policy, with_reason=True)
+                    self.assertEqual(reason, decision[-1])
 
     def test_wrong_way_closer_and_crossing_boundaries_defer_to_model(self):
         cases = (
@@ -504,6 +569,26 @@ class CheckpointBeforeUpgradeTests(unittest.TestCase):
                     narrator("Tom said.\n\nHe was known as “the Butcher” in the north."), spoken("Run,"),
                     narrator("Mara said.")]
         self.assertTrue(pq.is_completed_prefix_matching(new_rows, chunks[:2], 2, auto_quote_roles=POLICY))
+
+    def test_saved_prefix_with_a_curly_inch_mark_still_matches(self):
+        # #2773: the inch mark leaves the strict pairing unbalanced, so the
+        # code before #2735 certified the marks' split with no spans. The
+        # reading must say so even though no reopening mark was skipped.
+        inch = 'The board was 6” wide. “Run,” She inspected the term “North”.'
+        with patch.object(pq, "_get_auto_quote_reading", side_effect=get_main_reading):
+            old_rows = pq.analyze_outer_quote_regions(inch, auto_quote_roles=POLICY)["regions"]
+            self.assertEqual("quote_presegmented", decide(inch, analyze(inch))[1])
+        analysis = analyze(inch)
+        self.assertTrue(analysis["auto_quote_strict_unbalanced"])
+        self.assertNotIn("auto_quote_continuations", analysis)
+        later_rows = [narrator("He was known as “the Butcher” in the north."), spoken("Run,"),
+                      narrator("Mara said.")]
+        chunks = [NARRATION, inch, TAIL]
+        rows = [narrator(NARRATION), *old_rows, *later_rows]
+        for count, length in ((1, 1), (2, 1 + len(old_rows)), (3, len(rows))):
+            with self.subTest(count=count):
+                self.assertTrue(pq.is_completed_prefix_matching(rows[:length], chunks, count,
+                                                                auto_quote_roles=POLICY))
 
     def test_interrupted_run_from_the_old_code_resumes_through_retry(self):
         # The matrix transport answers every speech as MIRA, so MIRA speaks.
