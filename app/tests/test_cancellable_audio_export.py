@@ -13,6 +13,54 @@ from tts import ExportCancelled
 
 
 class CancellableAudioExportTests(unittest.TestCase):
+    def test_failed_forced_stop_preserves_export_cancellation_but_not_owner_failure(self):
+        import io
+        from unittest.mock import Mock
+        import core
+        import m4b_encode
+        import media_process
+        from windows_subprocess_owner import WindowsOwnerCleanupError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'previous.mp3'
+            output.write_bytes(b'previous')
+            segment = AudioSegment.silent(duration=100)
+            for module, stop_module, stop_name, run in (
+                    (media_process, media_process, 'stop_owned_subprocess',
+                     lambda check: media_process.run_owned_media_check(['probe'], check, 5)),
+                    (audio_export, core, 'ensure_failed_subprocess_stopped',
+                     lambda check: audio_export.export_audio_segment(segment, output, 'mp3', check)),
+                    (m4b_encode, core, 'ensure_failed_subprocess_stopped',
+                     lambda check: m4b_encode.encode_m4b(['encoder', str(output)], 1, check))):
+                for fault in ('cancel', 'ordinary', 'owner'):
+                    with self.subTest(module=module.__name__, fault=fault):
+                        process = Mock(stdout=None, stderr=io.BytesIO())
+                        process.poll.return_value = None
+                        stop_error = PermissionError('stop denied')
+                        failure = ExportCancelled() if fault != 'ordinary' else ValueError('work')
+                        close = process._alexandria_control.close
+                        if fault == 'owner':
+                            owner = Mock()
+                            owner.job.get_process_ids.return_value = [42]
+                            close.side_effect = WindowsOwnerCleanupError(owner, OSError(5, 'denied'))
+
+                        def check():
+                            if launch.called:
+                                raise failure
+                            return False
+
+                        with patch.object(module, 'start_owned_subprocess', return_value=process) as launch, \
+                                patch.object(stop_module, stop_name, side_effect=stop_error) as stop:
+                            expected = dict(cancel=failure, ordinary=stop_error, owner=close.side_effect)[fault]
+                            with self.assertRaises(type(expected)) as raised:
+                                run(check)
+                        self.assertIs(expected, raised.exception)
+                        if fault == 'cancel':
+                            self.assertIs(stop_error, failure.__cause__)
+                        stop.assert_called_once()
+                        close.assert_called_once_with()
+                        self.assertEqual(b'previous', output.read_bytes())
+
     def test_fresh_wav_worker_needs_no_application_or_model_import(self):
         import subprocess
         code = '''

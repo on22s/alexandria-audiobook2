@@ -1896,6 +1896,8 @@ def _start_merge_audio(background_tasks, request):
                     status="cancelled" if cancelled else "failed",
                     error=None if cancelled else str(e),
                     logs_append='Merge cancelled' if cancelled else f"Merge error: {get_safe_error(e)}")
+                if isinstance(e, WindowsOwnerCleanupError):
+                    raise
             finally:
                 # Release owns running-state removal only for the live claim;
                 # clearing cancel here must not erase a successor's request.
@@ -2223,11 +2225,14 @@ async def merge_m4b_endpoint(request: M4bExportRequest, background_tasks: Backgr
             record_export_quality_error(quality_attempt, e)
             process_state["m4b_export"]["result"] = get_export_task_error(e)
             process_state["m4b_export"]["logs"].append(f"Export error: {get_safe_error(e)}")
+            if isinstance(e, WindowsOwnerCleanupError):
+                raise
         finally:
             process_state["m4b_export"]["running"] = False
 
     await asyncio.to_thread(_reserve_export_task, background_tasks,
                             "m4b_export", admission, task)
+    process_state["m4b_export"].pop("status", None)
     process_state["m4b_export"]["result"] = None
     return {"status": "started"}
 
@@ -2336,11 +2341,14 @@ async def export_chapters(request: ChapterExportRequest, background_tasks: Backg
             record_export_quality_error(quality_attempt, e)
             publish(result=get_export_task_error(e))
             log(f"Export error: {get_safe_error(e)}")
+            if isinstance(e, WindowsOwnerCleanupError):
+                raise
         finally:
             publish(running=False, cancel=False)
 
     await asyncio.to_thread(_reserve_export_task, background_tasks,
                             "chapter_export", admission, task)
+    state.pop("status", None)
     state["result"] = None
     return {"status": "started"}
 
@@ -2769,6 +2777,7 @@ def _start_readalong_sidecar(background_tasks, request):
         state = process_state["readalong_sidecar"]
         # Initialize BEFORE scheduling: an eager worker that completes
         # during registration must never have its result erased.
+        state.pop("status", None)
         state["result"] = None
         state["logs"] = ["Starting read-along sidecar..."]
         state["readalong_generation"] = int(state.get("readalong_generation") or 0) + 1
@@ -2800,12 +2809,13 @@ def _start_readalong_sidecar(background_tasks, request):
                 outcome = "complete" if success else "failed"
                 state["logs"].append(f"Read-along sidecar {outcome}: {get_path_free_text(msg)}")
             except Exception as e:
-                if not _is_current_readalong_generation("readalong_sidecar", generation):
-                    return
-                state["result"] = _readalong_task_error(e)
-                state["logs"].append('Read-along sidecar cancelled' if isinstance(
-                    e, (ExportCancelled, AudioGenerationCancelled))
-                    else f"Read-along sidecar error: {get_safe_error(e)}")
+                if _is_current_readalong_generation("readalong_sidecar", generation):
+                    state["result"] = _readalong_task_error(e)
+                    state["logs"].append('Read-along sidecar cancelled' if isinstance(
+                        e, (ExportCancelled, AudioGenerationCancelled))
+                        else f"Read-along sidecar error: {get_safe_error(e)}")
+                if isinstance(e, WindowsOwnerCleanupError):
+                    raise
             finally:
                 if _is_current_readalong_generation("readalong_sidecar", generation):
                     state["running"] = False
