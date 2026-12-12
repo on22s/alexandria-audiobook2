@@ -9807,10 +9807,13 @@
   ]
   , "test_issue_2984_nested_quote_pairing": [
     "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_a_damaged_low_quote_cannot_turn_its_words_into_a_label"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_a_doubtful_closer_keeps_the_title_in_the_spoken_reply"
     , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_a_measurement_cannot_supply_the_only_closer"
     , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_a_straight_term_can_stay_in_the_spoken_row"
     , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_an_unclosed_guillemet_or_title_cannot_swallow_a_tag"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_an_unpunctuated_tag_can_also_end_a_guillemet_speech"
     , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_an_unpunctuated_tag_ends_the_low_quote_continuation"
+    , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_auto_checks_other_roles_beside_a_nested_straight_term"
     , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_narration_can_split_at_unspaced_punctuation_inside_one_region"
     , "tests.test_issue_2984_nested_quote_pairing.AmbiguousQuoteTests.test_skip_keeps_the_failed_checkpoint_for_ambiguous_marks"
     , "tests.test_issue_2984_nested_quote_pairing.NestedQuotePairingTests.test_a_guillemet_title_settles_the_term_but_not_the_unclosed_speech"
