@@ -46,30 +46,30 @@ class ActiveStyleTests(unittest.TestCase):
 
 class EngineReceivesTheAnchorTests(unittest.TestCase):
     def test_the_custom_path_sends_the_anchor_in_force_at_the_line(self):
-        """Through the real engine method up to the point the model would
-        load: the instruct it prints (and would send) carries the anchor for
-        that line's position, and the per-line emotion after it."""
-        import contextlib, io
+        """Check the actual provider argument and the public log independently."""
+        import contextlib
+        import io
+        from unittest.mock import Mock
+
         entry = {"type": "custom", "voice": "Ryan", "character_style": "young and eager",
                  "style_timeline": [{"from_index": 300, "character_style": "thirty, worn, lower"}]}
-        engine = tts.TTSEngine.__new__(tts.TTSEngine)
+        engine = tts.TTSEngine({"tts": {"mode": "local", "device": "cpu"}})
+        model = Mock()
+        model.generate_custom_voice.return_value = ([], 24000)
         seen = []
-        # CI hides torch (ci_env); the method imports it before the print
-        import sys, types
-        fake_torch = types.ModuleType("torch")
-        fake_torch.manual_seed = lambda *_: None
-
-        def no_model():
-            raise RuntimeError("stop before loading the model")
-        engine._init_local_custom = no_model
-        for index in (0, 300, 900):
-            config = tts.voice_config_for_chunk({"HERO": entry}, "HERO", index)
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.suppress(Exception), \
-                 patch.dict(sys.modules, {"torch": sys.modules.get("torch") or fake_torch}):
-                engine._local_generate_custom("Hello.", "Cold fury.", "HERO", config, "/nonexistent/out.wav")
-            line = next((l for l in out.getvalue().splitlines() if "generating with instruct=" in l), "")
-            seen.append((index, line.split("instruct='")[1].split("'")[0] if "instruct='" in line else None))
+        with patch.object(engine, "_init_local_custom", return_value=model):
+            for index in (0, 300, 900):
+                config = tts.voice_config_for_chunk({"HERO": entry}, "HERO", index)
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertFalse(engine._local_generate_custom(
+                        "Hello.", "Cold fury.", "HERO", config, "/nonexistent/out.wav"))
+                model.generate_custom_voice.assert_called_once()
+                instruction = model.generate_custom_voice.call_args.kwargs["instruct"]
+                seen.append((index, instruction))
+                model.generate_custom_voice.reset_mock()
+                self.assertNotIn(instruction, out.getvalue())
+                self.assertNotIn("Hello.", out.getvalue())
+                self.assertIn(f"instruct={len(instruction)} chars", out.getvalue())
         self.assertEqual([(0, "young and eager Cold fury."), (300, "thirty, worn, lower Cold fury."),
                           (900, "thirty, worn, lower Cold fury.")], seen)
 

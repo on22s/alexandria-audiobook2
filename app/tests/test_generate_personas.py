@@ -681,7 +681,7 @@ with patch.object(personas, 'get_runtime_data_dir', return_value=root), \
                                             capture_output=True, text=True, timeout=30)
                     if fail == 'yes':
                         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
-                        self.assertIn('Failed to save voice_config.json: injected cast write failure', result.stdout)
+                        self.assertIn('Failed to save voice_config.json: PermissionError (injected cast write failure)', result.stdout)
                         self.assertIn('PermissionError: injected cast write failure', result.stderr)
                         self.assertNotIn('Updated voice_config saved', result.stdout)
                         self.assertEqual(original, cast.read_bytes())

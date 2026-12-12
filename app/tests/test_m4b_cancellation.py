@@ -72,7 +72,7 @@ class M4bCancellationTests(unittest.TestCase):
             self.assertEqual(b'previous complete', output.read_bytes())
             self.assertEqual(400, client.post('/api/merge_m4b/cancel').status_code)
 
-    def test_cancel_after_encoder_exit_refuses_publication_and_failure_retains_stderr(self):
+    def test_cancel_after_encoder_exit_refuses_publication_and_failure_reports_stderr_size(self):
         for failure in (False, True):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp); pm, chunks = _project(tmp); pm.save_chunks(chunks)
@@ -82,11 +82,13 @@ class M4bCancellationTests(unittest.TestCase):
                     nonlocal cancelled
                     Path(command[-1]).write_bytes(b'new unpublished encode')
                     cancelled = not failure
-                    return (7, 'actual encoder error') if failure else (0, '')
+                    return (7, 'open /PrivateFolder/audio.wav failed') if failure else (0, '')
                 with patch('m4b_encode.encode_m4b', side_effect=encode):
                     result = pm.merge_m4b(cancel_check=lambda: cancelled, progress_callback=messages.append)
                 self.assertEqual((False, 'FFmpeg failed (exit 7)' if failure else 'Export cancelled'), result)
-                if failure: self.assertIn('FFmpeg stderr: actual encoder error', messages)
+                if failure:
+                    self.assertNotIn('PrivateFolder', str(messages))
+                    self.assertIn('FFmpeg failed (exit 7, 36 stderr chars)', messages)
                 self.assertEqual(b'previous complete', output.read_bytes())
                 self.assertFalse(list(root.glob('.m4b*')))
                 self.assertFalse(list(root.glob('audiobook.m4b.pending.*')))

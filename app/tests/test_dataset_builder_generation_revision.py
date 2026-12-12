@@ -262,6 +262,11 @@ class DatasetGenerationRevisionTests(unittest.TestCase):
         self.assertEqual('warm, calm', rows[0]['description'])
         self.assertEqual('done', rows[0]['status'])
         self.assertEqual('Created', self.engine.generate_voice_design.call_args.kwargs['sample_text'])
+        from validation_reporting import get_text_fingerprint
+        log = '\n'.join(routes.process_state['dataset_builder']['logs'])
+        self.assertIn('[1/1] sample=0 chars=7 ' + get_text_fingerprint('Created'), log)
+        self.assertNotIn('Created', log)
+        self.assertNotIn('calm', log)
 
 
     def test_unreadable_state_is_a_failure_not_a_first_run(self):
@@ -593,6 +598,27 @@ class DatasetGenerationRevisionTests(unittest.TestCase):
         self.assertEqual(200, second.status_code, second.text)
         self.assertEqual(2000, self.engine.generate_voice_design.call_args.kwargs['seed'])
 
+    def test_preview_cleanup_and_state_failures_keep_filenames_private(self):
+        self.save(self.state([{'text': 'Sample', 'status': 'done'}]))
+        private = str(self.root / 'private-dir' / 'preview.wav')
+        error = PermissionError(13, 'denied', private)
+        with self.assertLogs(routes.logger) as log:
+            with patch.object(routes, 'publish_sample_audio'), patch.object(os, 'unlink', side_effect=error):
+                routes.generate_sample_audio(self.engine, 'target.wav', description='warm', sample_text='Sample', seed=1)
+            with patch.object(os, 'lstat', side_effect=error), self.assertRaises(routes.AppError):
+                routes._load_builder_state_for_generation('voice')
+            with patch('builtins.open', side_effect=error):
+                with self.assertRaises(routes.AppError):
+                    routes._load_builder_state_for_generation('voice')
+                routes._load_builder_state('voice')
+            (self.builder / 'voice/sample_000.wav').write_bytes(self.audio)
+            with patch.object(routes, 'apply_dataset_publication', side_effect=error), self.assertRaises(routes.HTTPException):
+                routes._dataset_builder_save_sync(routes.DatasetSaveRequest(name='voice'))
+        self.assertEqual(5, len(log.output))
+        for line in log.output:
+            self.assertIn('PermissionError', line)
+            self.assertNotIn(str(self.root), line)
+
     def test_successful_retry_drops_obsolete_provider_diagnostic(self):
         self.save(self.state([{'text': 'Saved', 'seed': 0, 'status': 'pending'}]))
         body = self.single_request('Saved')
@@ -600,7 +626,7 @@ class DatasetGenerationRevisionTests(unittest.TestCase):
         self.engine.generate_voice_design.side_effect = RuntimeError('SYNTHETIC-DETAIL')
         with patch.object(routes, 'claim_gpu_task'), \
              patch.object(routes, 'release_gpu_task_claim'), \
-             patch.object(logging.getLogger('AlexandriaUI'), 'exception'), \
+             self.assertLogs(routes.logger) as log, \
              TestClient(self.app) as client:
             failed = client.post('/api/dataset_builder/generate_sample', json=body)
             self.engine.generate_voice_design.side_effect = render
@@ -609,6 +635,8 @@ class DatasetGenerationRevisionTests(unittest.TestCase):
             meta = client.post('/api/dataset_builder/update_meta',
                                json={'name': 'voice', 'description': 'warm', 'global_seed': '0'})
         self.assertEqual(200, succeeded.status_code, succeeded.text)
+        self.assertIn('RuntimeError', log.output[0])
+        self.assertNotIn('SYNTHETIC-DETAIL', ''.join(log.output))
         self.assertNotIn('SYNTHETIC-DETAIL', succeeded.text)
         self.assertNotIn('SYNTHETIC-DETAIL', meta.text)
         self.assertNotIn('error', self.load()['samples'][0])

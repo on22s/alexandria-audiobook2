@@ -95,7 +95,6 @@
   "app/three_pass_generate.py: 'source_encoding.read_source_text' imported but unused": 1,
   "app/three_pass_generate.py: local variable 'model_profile' is assigned to but never used": 1,
   "app/time_unit_suite.py: 'unit_test_sharding.get_test_module_key' imported but unused": 1,
-  "app/train_lora.py: 'dataset_metadata.get_training_reference_preview' imported but unused": 1,
   "app/train_lora.py: f-string is missing placeholders": 4,
   "app/tts.py: 'gpu_stats.OOM_MARKERS as _RAW_RECOVERY_ALLOCATION_MARKERS' imported but unused": 1,
   "app/tts.py: 'lora_evidence.get_file_sha256' imported but unused": 1,

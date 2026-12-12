@@ -100,6 +100,15 @@ class TrainingFixture:
             yield
 
 class TrainingOOMLoopTests(unittest.TestCase):
+    def test_completed_training_logs_only_the_adapter_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = TrainingFixture(tmp, ['success'])
+            with fixture.patches():
+                train_lora.train(fixture.args)
+            self.assertIn('[DONE] Adapter saved to output (best_loss=', fixture.logs.getvalue())
+            self.assertNotIn(tmp, fixture.logs.getvalue())
+            self.assertTrue((fixture.output / 'adapter_model.safetensors').is_file())
+
     def test_less_than_half_success_refuses_all_adapter_and_metadata_publication(self):
         for modes in (['success','forward_oom','forward_oom'],['success','forward_oom','success','forward_oom','forward_oom','forward_oom']):
             with self.subTest(modes=modes),tempfile.TemporaryDirectory() as tmp:

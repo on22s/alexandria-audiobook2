@@ -2,6 +2,8 @@
 from contextlib import ExitStack
 import hashlib
 import json
+import logging
+import sys
 import export_staging
 from tests.export_staging_assertions import delivery_names
 import os
@@ -27,7 +29,15 @@ class M4bSourceCleanupTests(unittest.TestCase):
                 callbacks = []
                 original_error = ValueError('synthetic original encoder failure')
 
-                cleanup_error = PermissionError('synthetic cover cleanup failure')
+                cleanup_error = PermissionError(13, 'synthetic cover cleanup failure', str(root / 'cover.png'))
+                warning_errors = []
+                logger = logging.getLogger('AlexandriaUI')
+                warn = logger.warning
+
+                def record_warning(*args, **kwargs):
+                    warning_errors.append(sys.exc_info()[1])
+                    warn(*args, **kwargs)
+
                 def remove_contents(path, *, authority=None, **kwargs):
                     owned = Path(path)
                     marker = json.loads((owned / export_staging.MARKER).read_text())
@@ -44,6 +54,7 @@ class M4bSourceCleanupTests(unittest.TestCase):
                                 ExportCancelled() if fault == 'cancel' else None)
                             stack.enter_context(patch.object(m4b_encode, 'encode_m4b',
                                 side_effect=side_effect, return_value=(1, 'synthetic encoder failure')))
+                        stack.enter_context(patch.object(logger, 'warning', side_effect=record_warning))
                         with self.assertLogs('AlexandriaUI', level='WARNING') as logs:
                             if fault == 'exception':
                                 with self.assertRaises(ValueError) as raised:
@@ -59,7 +70,9 @@ class M4bSourceCleanupTests(unittest.TestCase):
                         self.assertEqual(1, len(logs.records))
                         self.assertEqual('M4B source-cover temporary files could not be removed.',
                                          logs.records[0].getMessage())
-                        self.assertIs(cleanup_error, logs.records[0].exc_info[1])
+                        self.assertIs(cleanup_error, warning_errors[0])
+                        self.assertNotIn(str(root), logs.output[0])
+                        self.assertIsNone(logs.records[0].exc_info)
                     self.assertEqual(1, len(remaining))
                     marker = json.loads((remaining[0] / export_staging.MARKER).read_text())
                     self.assertEqual(str(root.resolve()), marker['parent'])

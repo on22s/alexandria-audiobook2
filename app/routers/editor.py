@@ -1,6 +1,7 @@
 from audio_generation_owner import AUDIO_GENERATION_CANCELLED, AudioGenerationCancelled
 from merge_integrity import get_source_integrity, is_source_integrity_admitted
 from pathlib import Path
+from review_startup import get_path_free_text, get_safe_error
 from review_report import get_review_report_info, apply_review_report_explanation
 from completed_review_receipt import get_review_progress_paths
 from book_state_transaction import (ensure_book_state, reuse_book_state,
@@ -1321,12 +1322,13 @@ async def update_chunk(index: int, update: ChunkUpdate,
                        expected_book_token: Annotated[str, Query(min_length=64, max_length=64)],
                        expected_uid: Annotated[str, Query(min_length=1, max_length=128)]):
     updates = update.model_dump(exclude_unset=True)
-    logger.info(f"Updating chunk {index} with data: {updates}")
+    fields = {key: len(value) if isinstance(value, str) else None for key, value in updates.items()}
+    logger.info("Updating chunk %s, field lengths: %s", index, fields)
     chunk = await asyncio.to_thread(_apply_chunk_edit, apply_chunk_update, index, updates,
                                     expected_book_token, expected_uid)
     if not chunk:
         raise HTTPException(status_code=404, detail="Chunk not found")
-    logger.info(f"Chunk {index} updated, instruct is now: '{chunk.get('instruct', '')}'")
+    logger.info("Chunk %s updated, instruct chars=%s", index, len(chunk.get("instruct") or ""))
     return chunk
 
 @router.post("/api/chunks/{index}/insert")
@@ -3186,14 +3188,14 @@ def _start_readaloud_epub(background_tasks, request):
                     elif msg == "Export cancelled":
                         state["logs"].append("EPUB read-aloud cancelled: Export cancelled")
                     else:
-                        state["logs"].append(f"EPUB read-aloud failed: {msg}")
+                        state["logs"].append(f"EPUB read-aloud failed: {get_path_free_text(msg)}")
                 except Exception as e:
                     if not _is_current_readalong_generation("readaloud_epub", generation):
                         return
                     state["result"] = _readalong_task_error(e)
                     state["logs"].append('EPUB read-aloud cancelled' if isinstance(
                         e, (ExportCancelled, AudioGenerationCancelled))
-                        else f"EPUB read-aloud error: {e}")
+                        else f"EPUB read-aloud error: {get_safe_error(e)}")
                 finally:
                     if _is_current_readalong_generation("readaloud_epub", generation):
                         _save_readaloud_log(state)

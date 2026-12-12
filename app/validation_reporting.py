@@ -13,6 +13,7 @@ def get_text_fingerprint(text):
     is `sha256:ba7816bf8f01`. To find a logged line in a local copy, hash each
     candidate the same way and compare. What each logged hash covers:
 
+    - Training and Dataset Builder: the selected reference or sample text.
     - `source line`: the finding's `source_line`, the `text` of the frozen
       entry Step 2 or Step 3 checked. A quoted line may be stored with or
       without its outer quote marks, so try both.
@@ -36,7 +37,9 @@ def get_text_fingerprint(text):
     hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:12])"
     'candidate text'`.
     """
-    return "sha256:" + hashlib.sha256(str(text).encode("utf-8")).hexdigest()[:12]
+    # JSON can carry an unpaired surrogate in an invalid model field.
+    raw = str(text).encode("utf-8", errors="surrogatepass")
+    return "sha256:" + hashlib.sha256(raw).hexdigest()[:12]
 
 
 # From the first double quote to the last, so a phrase that holds its own
@@ -67,10 +70,10 @@ def is_log_safe_label(value):
             and len(value.split()) <= _LABEL_MAX_WORDS)
 
 
-def get_log_safe_value(value):
+def get_log_safe_value(value, *, allow_label=True):
     """A model value for the task log: a number or short name as JSON,
     anything else as its fingerprint and length (#2744)."""
-    if value in (None, "") or type(value) in (bool, int, float) or is_log_safe_label(value):
+    if value in (None, "") or type(value) in (bool, int, float) or (allow_label and is_log_safe_label(value)):
         return json.dumps(value, ensure_ascii=False)
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     return f"{get_text_fingerprint(text)} chars={len(text)}"
@@ -91,11 +94,12 @@ def format_validation_findings(findings, *, quote_source=True):
             continue
         value = finding.get("value")
         if not quote_source:
-            message = get_log_safe_message(message)
-            # Some messages name the rejected value itself, such as a
-            # speaker that contradicts the source tag.
-            if isinstance(value, str) and value and not is_log_safe_label(value):
+            # Replace the complete value before hashing any quotes inside it.
+            # Punctuation alone can also be part of the surrounding prose.
+            if (isinstance(value, str) and not is_log_safe_label(value)
+                    and any(char.isalnum() for char in value)):
                 message = message.replace(value, get_text_fingerprint(value))
+            message = get_log_safe_message(message)
         details = []
         if finding.get("entry_number") is not None:
             details.append(f"entry {finding['entry_number']}")

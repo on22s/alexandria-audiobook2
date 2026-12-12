@@ -178,7 +178,8 @@ class LegacyBatchCleanupTests(unittest.TestCase):
             self.assertIs(error, ctx.exception)
             # Bounded retry policy preserved (3 attempts); other owned path retired.
             self.assertEqual(3, attempts.get(str(denied)))
-            self.assertIn(str(denied), out.getvalue())
+            self.assertIn(f"Could not delete temp file {denied.name}", out.getvalue())
+            self.assertNotIn(str(root), out.getvalue())
             self.assertFalse((root / "temp_batch_1.wav").exists())
             # Explicit residual under permanent denial; the TemporaryDirectory
             # fixture retires it after the patch. No universal deletion claim.
@@ -450,7 +451,7 @@ class LegacyBatchCleanupTests(unittest.TestCase):
 
         class BadReprError(OSError):
             def __str__(self):
-                return "printable secondary message"
+                return "printable secondary message: /PrivateFolder/missing.wav"
 
             def __repr__(self):
                 raise RuntimeError("repr boom")
@@ -520,6 +521,7 @@ class LegacyBatchCleanupTests(unittest.TestCase):
                     self.assertIs(error, ctx.exception)
                     warnings = [line for line in logs.output
                                 if "BadReprError" in line and "printable secondary message" in line]
+                    self.assertNotIn("PrivateFolder", str(logs.output))
                     self.assertEqual(1, len(warnings), logs.output)
                     for rel, data in published.items():
                         self.assertEqual(data, (root / rel).read_bytes())
