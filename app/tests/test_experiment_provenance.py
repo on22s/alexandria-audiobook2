@@ -426,11 +426,13 @@ class ReproducibleHarnessTests(unittest.TestCase):
         sibling = self.repo.with_name(self.repo.name + "tmp")
         args = Namespace(root=str(self.repo), inside=str(self.repo / "run/inputs.json"),
                          outside=str(sibling / "run/manifest.json"),
-                         escaped=str(self.repo / ".." / sibling.name / "run/goals.md"))
+                         escaped=str(self.repo / ".." / sibling.name / "run/goals.md"),
+                         trailing=str(sibling) + os.sep)
         with patch("experiments.provenance.REPO", str(self.repo)):
             captured = provenance("fixture.py", args)
         self.assertEqual({"root": ".", "inside": os.path.join("run", "inputs.json"),
-                          "outside": "manifest.json", "escaped": "goals.md"}, captured["args"])
+                          "outside": "manifest.json", "escaped": "goals.md",
+                          "trailing": sibling.name}, captured["args"])
 
     def test_provenance_captures_commit_tree_proof_only_for_clean_source(self):
         from experiments.provenance import provenance

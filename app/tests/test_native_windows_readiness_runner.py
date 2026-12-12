@@ -176,7 +176,11 @@ class AdapterFixtureStartupTests(unittest.TestCase):
         self.assertEqual([], get_stale_preload_variables(settings, dict(settings, HOMETOWN='here')))
 
     def test_changed_home_recomputes_hub_cache_in_child(self):
-        from tests.test_support import start_adapter_fixture_process
+        from tests.test_support import get_stale_preload_variables, start_adapter_fixture_process
+        # The real child below proves the outcome only when the developer
+        # shell has no XDG_CACHE_HOME or HF_HOME, as in CI: clearing either
+        # alone forces the spawn fallback. Pin the HOME check directly too.
+        self.assertEqual(['HOME'], get_stale_preload_variables({'HOME': '/a'}, {'HOME': '/b'}))
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
             report = Path(tmp) / 'hub-home'
             warm = start_adapter_fixture_process(_report_hub_home, report)
