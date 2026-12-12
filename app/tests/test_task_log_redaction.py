@@ -713,11 +713,11 @@ runpy.run_path('train_lora.py', run_name='__main__')
         self.assertNotIn('tester', trace)
 
     def test_syntax_error_source_hides_quoted_paths(self):
-        for source, shown in (('open("/home/tester/My Books/book.txt" +', 'open("book.txt" +'),
+        for source, shown in (('open("/srv/tester/My Books/book.txt" +', 'open("book.txt" +'),
                               (r'open(r"C:\tester\My Books\book.txt" +', 'open(r"book.txt" +'),
                               ('x = /home/tester/book.txt +', 'x = book.txt +'),
-                              ('open("/home/tester/My Books / Old/book.txt', 'open("book.txt'),
-                              ('open("/home/tester/book.txt', 'open("book.txt')):
+                              ('open("/srv/tester/My Books / Old/book.txt', 'open("book.txt'),
+                              ('open("/srv/tester/book.txt', 'open("book.txt')):
             with self.subTest(source=source):
                 try:
                     compile(source + '\n', 'worker.py', 'exec')
