@@ -37,6 +37,7 @@ class _FakeClient:
             # Hung until the test or tearDown releases it, and never longer than
             # the 5 s the server used to sleep: far past the 1 s deadline, yet an
             # engine that never times out still fails in base's time.
+            self.hung_thread = threading.get_ident()
             _FakeClient.release.wait(5)
         out = os.path.join(_FakeClient.tmp, f"gen_{threading.get_ident()}_{len(self.calls)}.wav")
         with wave.open(out, "wb") as f:
@@ -81,12 +82,12 @@ class ExternalPoolTests(unittest.TestCase):
         self._mod.start()
         self._factory = patch.object(tts_module, "create_external_client", side_effect=lambda url, timeout: _FakeClient(url))
         self._factory.start()
-        self._external_calls = []
+        self._external_calls = {}
         submit = tts_module.TTSEngine._submit_external
 
-        def tracked_submit(engine, *args):
-            future = submit(engine, *args)
-            self._external_calls.append(future)
+        def tracked_submit(engine, function, cancelled, *args):
+            future = submit(engine, function, cancelled, *args)
+            self._external_calls[future] = cancelled
             return future
         self._submit = patch.object(tts_module.TTSEngine, "_submit_external", tracked_submit)
         self._submit.start()
@@ -101,6 +102,22 @@ class ExternalPoolTests(unittest.TestCase):
         self._factory.stop()
         self._mod.stop()
         self.tmp.cleanup()
+
+    def _release_timed_out_calls(self, expected):
+        running = [cancelled for future, cancelled in self._external_calls.items() if future.running()]
+        self.assertEqual(expected, len(running), "missing hung external request")
+        self.assertTrue(all(event.is_set() for event in running), "timeout did not cancel the request")
+        # Advance only the hung workers' clocks after the real timeout. Cleanup
+        # must still work four seconds later, beyond a short cancellation grace.
+        workers = {c.hung_thread for c in _FakeClient.instances if hasattr(c, "hung_thread")}
+        self.assertEqual(expected, len(workers))
+        monotonic = time.monotonic
+
+        def late_time():
+            return monotonic() + (4 if threading.get_ident() in workers else 0)
+
+        with patch.object(time, "monotonic", late_time):
+            self._finish_late_calls()
 
     def _finish_late_calls(self):
         """Let every hung request return, then wait until the engine has handled it."""
@@ -204,6 +221,7 @@ class ExternalPoolTests(unittest.TestCase):
         self.assertEqual([0], result["completed"])
         self.assertEqual(1, len(result["failed"]))
         self.assertIn("timed out after 1s", result["failed"][0][1])
+        self._release_timed_out_calls(1)
 
     def test_timed_out_call_never_publishes_its_late_audio(self):
         _FakeClient.behaviour_for = {"http://one:7860": "hang"}
@@ -214,8 +232,9 @@ class ExternalPoolTests(unittest.TestCase):
 
         # The client writes only after its delayed request returns. The batch
         # has already declared failure, so that late result must stay private.
-        self._finish_late_calls()
+        self._release_timed_out_calls(1)
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "temp_batch_0.wav")))
+        self.assertEqual([], glob.glob(os.path.join(self.tmp.name, "*.pending.*")))
 
     def test_single_custom_and_clone_timeout_preserve_prior_audio(self):
         _FakeClient.behaviour_for = {"http://one:7860": "hang"}
@@ -232,7 +251,9 @@ class ExternalPoolTests(unittest.TestCase):
         self.assertLess(time.time() - started, 3.5)
         self.assertEqual(b"previous", Path(custom).read_bytes())
         self.assertEqual(b"previous", Path(clone).read_bytes())
-        self._finish_late_calls()
+        self._release_timed_out_calls(2)
+        self.assertEqual(b"previous", Path(custom).read_bytes())
+        self.assertEqual(b"previous", Path(clone).read_bytes())
         self.assertEqual([], glob.glob(os.path.join(self.tmp.name, "*.pending.*")))
 
 
