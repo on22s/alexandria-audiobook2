@@ -10,7 +10,7 @@ import stat
 from urllib.parse import unquote
 import zipfile
 
-from alexandria_alignment import validate_epub_archive
+from alexandria_alignment import split_xml_tokens, validate_epub_archive
 from epub_package import get_epub_package, split_epub_href
 from m4b_cover import MAX_COVER_BYTES, get_normalized_cover
 
@@ -113,7 +113,7 @@ def get_epub_publication_candidate(archive_bytes, *, filename, text_sha256):
                      if (meta.get('name') or '').casefold() == 'cover' and meta.get('content')}
         items = [item for manifest in package.findall(namespace + 'manifest')
                  for item in manifest.findall(namespace + 'item')]
-        selected = [item for item in items if 'cover-image' in (item.get('properties') or '').split()
+        selected = [item for item in items if 'cover-image' in split_xml_tokens(item.get('properties'))
                     or item.get('id') in cover_ids]
         if len(cover_ids) > 1 or (selected and cover_ids - {item.get('id') for item in selected}):
             result['cover_status'] = 'ambiguous'

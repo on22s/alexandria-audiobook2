@@ -160,6 +160,14 @@ class SourceTagTests(unittest.TestCase):
                     self.assertTrue(self.report(source, speaker.upper(), names)['passed'])
                     self.assertEqual(({}, {}), get_attribution_tag_proofs(self.FROZEN, source, names))
 
+    def test_undotted_names_need_a_whole_word_at_the_folded_offset(self):
+        for prior, name, expected in (('Jo came.', 'Jo', {0: 'JO'}),
+                                      ('The chil\u00add left.', 'Jo', {}),
+                                      ('2Kit came.', 'Kit', {})):
+            with self.subTest(prior=prior):
+                source = f'{prior} “{self.TEXT}” said {name}. Vale left.'
+                self.assertEqual(expected, get_attribution_tag_evidence(self.FROZEN, source))
+
     def test_only_an_exact_roster_label_can_override_a_period_only_spelling(self):
         source = f'K. arrived. K. waited. “{self.TEXT}” said K. “Go.”'
         entries = self.FROZEN + [{'type': 'SPOKEN', 'text': 'Go.'}]
@@ -187,6 +195,17 @@ class SourceTagTests(unittest.TestCase):
                     self.assertEqual(name.upper(), proof[0]['speaker'])
                     self.assertEqual(name, source[slice(*proof[0]['name_bounds'])])
                     self.assertEqual(f' said {name}', source[slice(*proof[0]['reporting_tag_bounds'])])
+
+    def test_a_titled_name_cannot_prove_the_short_roster_name(self):
+        for rank in ("Gen", "Col", "St"):
+            names = {rank.upper(), "VALE"}
+            for tail in ("Vale, smiling.", "Vale.", "Vale with a nod.", "Vale with a little smile."):
+                source = f'Vale came. “{self.TEXT}” said {rank}. {tail}'
+                with self.subTest(source=source):
+                    self.assertEqual({}, get_attribution_tag_evidence(self.FROZEN, source, names))
+                    self.assertTrue(self.report(source, "VALE", names)["passed"])
+            source = f'Vale came. “{self.TEXT}” said {rank}. Vale left.'
+            self.assertEqual({0: rank.upper()}, get_attribution_tag_evidence(self.FROZEN, source, names))
 
     def test_a_short_tail_keeps_only_same_speaker_continuations(self):
         names = {'VALE', 'BEN'}

@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool
 from audio_encoding_layout import get_audio_encoding_layout
 from audio_export_plan import MAX_PLAN_REGIONS
 from tts import ExportCancelled, ensure_audio_export_active
+from windows_subprocess_owner import WindowsOwnerCleanupError
 
 MAX_PROBE_BYTES = 32 * 1024 * 1024
 MAX_DIAGNOSTICS = 16
@@ -508,6 +509,8 @@ def validate_finished_export(path, plan, cancel_check=None, progress_callback=No
             raise ValueError('Finished export contains an unexpected long silent interval.')
         report.update(stage='complete', status='review' if evidence.unexpected_count else 'verified')
         return report
+    except WindowsOwnerCleanupError:
+        raise
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         if isinstance(error, ExportQualityError):
             report.update(error.report)

@@ -1132,6 +1132,19 @@ class ParseGateChunkTests(unittest.TestCase):
             "The intercom played a warning. The intercom was muted.",
             "A warning was played by the clerk.", "The radio of Capt. Hale broke.")], {"speech"})
 
+    def test_separated_device_emissions_leave_both_labels_open(self):
+        frame = pq.EMISSION_FRAME_QUALIFIER
+        self.assert_leads([(lead, [frame], [frame]) for lead in (
+            "The radio suddenly played a warning.", "The radio then played a warning.",
+            "The radio in the hall played a warning.", "The old radio near the door blared a warning.",
+            "The radio in the corner was playing a warning.", "The radios played a warning.",
+            "A warning was played over the radio.", "A warning came over the radio.",
+            "A warning was played over the radios.", "A warning was played by the radios.")],
+            {"speech", "narration"})
+        self.assert_leads([(lead, [], []) for lead in (
+            "The radio in the hall broke.", "The clerk then played a warning.",
+            "The radio was silent. The clerk played a warning.")], {"speech"})
+
     def test_damaged_device_asides_do_not_force_speech(self):
         frame = pq.EMISSION_FRAME_QUALIFIER
         for left, right in (("–", "—"), ("—", "--"), ("(", "]"), ("[", ""), ("—", ""),

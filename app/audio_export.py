@@ -13,7 +13,7 @@ import tempfile
 from typing import BinaryIO, Literal, TextIO, overload
 import wave
 
-from subprocess_ownership import start_owned_subprocess
+from subprocess_ownership import keep_export_cancellation_primary, start_owned_subprocess
 from media_process import get_media_process_environment
 from export_staging import create_export_staging
 
@@ -393,7 +393,8 @@ def export_audio_segment(segment, path, format_name, cancel_check, mastering=Non
                 if process is not None:
                     try:
                         if process.poll() is None:
-                            ensure_failed_subprocess_stopped(process, {})
+                            with keep_export_cancellation_primary():
+                                ensure_failed_subprocess_stopped(process, {})
                     finally:
                         control = getattr(process, '_alexandria_control', None)
                         if control is not None:
