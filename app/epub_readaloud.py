@@ -3750,7 +3750,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
         member_index = _get_archive_member_index(infos)
         nav_item_info = manifest.get(nav_items[0].get('id')) if nav_items else None
         retained_ncx = {item["path"] for item in manifest.values()
-                        if nav_items and is_ncx_document(item.get('media_type'))}
+                        if is_ncx_document(item.get('media_type'))}
         xhtml_paths = {item["path"] for item in manifest.values()
                        if item.get('media_type') == XHTML_MEDIA_TYPE}
         for info in infos:

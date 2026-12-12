@@ -17,7 +17,7 @@ from alexandria_alignment import (EpubMarkupRefusal, decode_epub_markup,
                                   encode_epub_markup_as_utf8,
                                   get_epub_declared_encoding,
                                   get_epub_markup_refusal, get_epub_xml_parser_encoding,
-                                  is_epub_declaration_usable,
+                                  get_epub_utf8_recovery, is_epub_declaration_usable,
                                   is_safe_epub_member_name, is_unusable_epub_codec,
                                   read_epub_member_chunk,
                                   repair_sigil_opf_identifier, split_xml_tokens)
@@ -134,6 +134,8 @@ def parse_epub_xml(raw, resource=None, *, package=False):
     navigation labels before parsing. Import may narrate labels and checks
     the original declaration.
     """
+    if not package:
+        raw = get_epub_utf8_recovery(raw) or raw
     refusal = get_epub_markup_refusal(raw, resource, package=package)
     if refusal is not None:
         raise refusal

@@ -138,6 +138,7 @@ from alexandria_alignment import (
     decode_epub_markup,
     get_epub_mixed_encoding_count,
     get_epub_mixed_navigation_labels,
+    get_epub_utf8_recovery,
     get_toc_navigation,
     is_safe_epub_member_name,
     validate_epub_manifest_ids,
@@ -1179,6 +1180,8 @@ def _resolve_navigation_target_and_record_ambiguity(
 def _apply_mixed_navigation_warnings(raw, member, report):
     labels = get_epub_mixed_navigation_labels(raw, member)
     if report is not None:
+        if not labels and get_epub_utf8_recovery(raw) is not None:
+            report.apply_row('encoding_warning', resource=member, reason='recovered_utf8', count=1)
         for _, _, _, warning in labels:
             report.apply_row('encoding_warning', count=1, **warning)
     return bool(labels)
@@ -1871,7 +1874,11 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             first_hidden_location = xml_stats['first_hidden_location']
             hidden_anchors = xml_stats['hidden_anchors']
             if report is not None:
-                _apply_epub_encoding_warnings(report, html_bytes, text, href, spine_index)
+                recovered_page = get_epub_utf8_recovery(html_bytes)
+                if recovered_page is not None:
+                    report.apply_row('encoding_warning', resource=href, spine_index=spine_index,
+                                     reason='recovered_utf8', count=1)
+                _apply_epub_encoding_warnings(report, recovered_page or html_bytes, text, href, spine_index)
             body_characters = len(text.strip())
             processed_paths.add(href)
             decisions = (_get_epub_toc_title_decisions(text, anchor_positions, targets,

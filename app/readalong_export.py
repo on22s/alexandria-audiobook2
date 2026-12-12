@@ -2049,6 +2049,9 @@ def build_epub_export(manager, cancel_check, progress_callback=None, *, chunks=N
                 raise
             if progress_callback is not None:
                 for warning in report.get('encoding_warnings', ()):
+                    if warning['reason'] == 'mixed_navigation_title':
+                        progress_callback(f"Replaced a mixed-encoding title in {warning['resource']}.")
+                        continue
                     progress_callback(
                         f"Mixed encoding in {warning['resource']} at label {warning['label_position']}. "
                         "The exported table of contents uses a replacement title.")

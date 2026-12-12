@@ -1908,10 +1908,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         self.assertIn('After.', loaded)
         self.assertNotIn('no readable text after omitting', loaded)
 
-    def test_an_unusable_declaration_over_non_utf8_bytes_still_narrates_hidden(self):
-        # If the recovered bytes are not valid UTF-8 there is no fallback text
-        # to scan. Extraction refuses the member and load_epub keeps
-        # origin/main's ebooklib narration, hidden text included.
+    def test_an_unusable_declaration_over_non_utf8_bytes_refuses_in_every_reader(self):
         doc = (
             b'<?xml version="1.0" encoding="bogus"?>\n'
             b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title>'
@@ -1920,9 +1917,16 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         raw = make_epub('', raw_document=doc, toc_links=[])
         with self.assertRaisesRegex(ValueError, 'unreadable encoding'):
             extract_epub_text('synthetic.epub', archive_bytes=raw)
-        loaded = _load_bytes(raw)
-        self.assertIn('SECRET', loaded)
-        self.assertIn('After.', loaded)
+        with self.assertRaisesRegex(ValueError, 'unreadable encoding.*ch1.xhtml'):
+            _load_bytes(raw)
+        doc = doc.replace(b'bogus', b'x-cp1252').replace(b'Caf\xe9', 'Gruß— Fuß— schön'.encode('cp1252'))
+        raw = make_epub('', raw_document=doc, toc_links=[])
+        with self.assertRaisesRegex(ValueError, 'unreadable encoding.*ch1.xhtml'):
+            _load_bytes(raw)
+        with self.assertRaisesRegex(ValueError, 'unreadable encoding.*ch1.xhtml'):
+            extract_epub_text('s.epub', archive_bytes=raw)
+        with self.assertRaisesRegex(ValueError, 'Spine document is malformed'):
+            get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
 
     def test_python_only_codecs_are_invalid_declarations(self):
         # L1 rev2: these pass codecs.lookup() and several decode 8-bit bytes
@@ -2016,23 +2020,17 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     self.assertNotIn('SECRET', loaded)
 
     def test_a_usable_non_ascii_codec_refuses_a_byte_it_leaves_undefined(self):
-        # #2520 pinned load_epub narrating U+FFFD for cp1252's undefined 0x81
-        # (#2504). #2449: the declared decode cannot read it, so the chapter
-        # is refused by codec instead. The pair 0xC2 0x81 is also UTF-8 for
-        # U+0081, and one narrated UTF-8 sequence outweighs a single-byte
-        # declaration (#2707 review 4 H1), so it is refused as mislabelled.
+        # An isolated undefined byte refuses. The UTF-8 pair is U+0081.
         def doc(byte):
             return (b'<?xml version="1.0" encoding="cp1252"?>'
                     b'<html xmlns="http://www.w3.org/1999/xhtml"><head>'
                     b'<title>T</title></head><body><p>A' + byte + b'B</p>'
                     b'<p hidden="">SECRET</p><p>After.</p></body></html>')
-        for byte, message in ((b'\x81', r"is not valid cp1252: .*'ch1\.xhtml'"),
-                              (b'\xc2\x81', r"declares cp1252 but its narrated text "
-                                           r"is valid UTF-8.*'ch1\.xhtml'")):
-            raw = make_epub('', raw_document=doc(byte), toc_links=[])
-            with self.subTest(byte=byte), self.assertRaisesRegex(
-                    alignment.EpubMarkupRefusal, message):
-                _load_bytes(raw)
+        with self.assertRaisesRegex(alignment.EpubMarkupRefusal, r"is not valid cp1252: .*'ch1\.xhtml'"):
+            _load_bytes(make_epub('', raw_document=doc(b'\x81'), toc_links=[]))
+        loaded = _load_bytes(make_epub('', raw_document=doc(b'\xc2\x81'), toc_links=[]))
+        self.assertIn('A\x81B', loaded)
+        self.assertNotIn('SECRET', loaded)
 
     def test_strip_hidden_xml_declines_undecodable_bytes_and_keeps_a_literal_replacement(self):
         # The docstring's None contract: an unusable declaration over bytes
@@ -3316,7 +3314,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         self.assertEqual(8, sum(character > '\x7f' for character in latin))
         self.assertEqual(8, alignment._UTF8_CONTRADICTION_MIN_SEQUENCES)
         self.assertEqual(1, alignment._UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE)
-        for label in ('ISO-8859-1', 'windows-1252', 'Shift_JIS', 'EUC-JP', 'GBK',
+        for label in ('windows-1251', 'Shift_JIS', 'EUC-JP', 'GBK',
                       'Big5', 'EUC-KR'):
             doc = page(latin, declaration=(
                 f'<?xml version="1.0" encoding="{label}"?>')).encode()
@@ -3509,10 +3507,40 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     (row['resource'], row['reason'], row['count']) for row in report['rows']
                     if row['kind'] == 'encoding_warning'])
         for body in ('bad\xff', 'CafÃ©'):
-            codec = 'utf-8' if body.startswith('bad') else 'ISO-8859-1'
+            codec = 'utf-8' if body.startswith('bad') else 'windows-1251'
             doc = self._page(body, declaration=(
                 f'<?xml version="1.0" encoding="{codec}"?>')).encode('latin-1')
             self.assertTrue(all(self._every_reader_refusal(doc, 'application/xhtml+xml').values()))
+
+    def test_latin_utf8_recovery_warns_without_quoting_the_chapter(self):
+        prefix = 'Voilà » et là » puis '
+        rows = [
+            ('windows-1252', prefix.encode('cp1252') + 'été'.encode(), prefix + 'été'),
+            ('windows-1252', (prefix + 'été').encode(), prefix + 'été'),
+            ('cp1252', 'Ã©'.encode('cp1252'), 'é'),
+            ('ISO-8859-1', 'été'.encode(), 'été'),
+            ('ISO-8859-15', 'été'.encode(), 'été'),
+            ('windows-1250', 'été'.encode(), 'été'),
+        ]
+        for label, body, expected in rows:
+            with self.subTest(label=label, body=body):
+                doc = self._page('BODY', declaration=(
+                    f'<?xml version="1.0" encoding="{label}"?>')).encode().replace(b'BODY', body)
+                self.assertEqual({expected}, set(self._every_reader(doc, 'application/xhtml+xml').values()))
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+                self.assertEqual(expected, text)
+                warnings = [r for r in report['rows'] if r['kind'] == 'encoding_warning']
+                self.assertEqual([('OEBPS/ch1.xhtml', 'recovered_utf8', 1)], [
+                    (r['resource'], r['reason'], r['count']) for r in warnings])
+                self.assertNotIn(expected, str(warnings))
+        for body in ('Plain', prefix + 'été', 'Café', 'Gruß— Fuß— schön'):
+            doc = self._page(body, declaration=(
+                '<?xml version="1.0" encoding="windows-1252"?>')).encode('cp1252')
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+            self.assertEqual(body, text)
+            self.assertNotIn('recovered_utf8', str(report))
 
     def test_repeated_legacy_punctuation_needs_independent_word_evidence(self):
         from epub_readaloud import _svg_has_text
@@ -3530,8 +3558,16 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                      'Allé » et voilà » puis café » : fin !'):
             doc = self._page(body, declaration=declaration)
             raw = doc.encode('utf-8' if body.startswith('é') else 'cp1252').replace(b'BAD', b'\x92')
-            self.assertIsNotNone(alignment.get_epub_markup_refusal(raw), body)
+            if body in ('Gruß… Fuß…', 'Allé » et voilà » puis café » : fin !'):
+                # No independent legacy evidence. Strict UTF-8 wins, never the
+                # mixed Windows punctuation exception.
+                self.assertFalse(alignment._is_repeated_windows_punctuation(raw, raw.decode()))
+                self.assertIn(body.encode('cp1252').decode(), alignment.decode_epub_markup(raw))
+            else:
+                self.assertIsNotNone(alignment.get_epub_markup_refusal(raw), body)
 
+        other = self._page('Gruß™ Fuß™ schön', declaration=declaration).encode('cp1252')
+        self.assertIn('looks mostly UTF-8', str(alignment.get_epub_markup_refusal(other)))
         for mark in ('…', '–', '—'):
             endings = f'Gruß{mark} Fuß{mark}'
             for body in (f'{endings} schön CafÃ©', f'{endings} a×b', f'{endings} aªb',
@@ -3610,7 +3646,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             ('unclosed p', f'<p>Plain text.<img src="a.png" alt="{latin}"/>'),
         )
         for case, body in rows:
-            doc = (f'<?xml version="1.0" encoding="ISO-8859-1"?>'
+            doc = (f'<?xml version="1.0" encoding="windows-1251"?>'
                    f'<html xmlns="{XHTML_NS}"><head>{title}</head>'
                    f'<body>{body}</body></html>').encode()
             with self.subTest(case=case):
@@ -3625,13 +3661,13 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                                 media_type='text/html')
                 self.assertIn('Plain', extract_epub_text('s.epub', archive_bytes=raw))
                 self.assertNotIn('Ã', _load_bytes(raw))
-        doc = (f'<?xml version="1.0" encoding="ISO-8859-1"?>'
+        doc = (f'<?xml version="1.0" encoding="windows-1251"?>'
                f'<html xmlns="{XHTML_NS}"><head><title>T</title></head>'
                f'<body><p>{latin}<br>text.</p></body></html>').encode()
         self.assertRegex(str(alignment.get_epub_markup_refusal(
-            doc, 'OEBPS/ch1.xhtml')), self._contradiction('ISO-8859-1'))
+            doc, 'OEBPS/ch1.xhtml')), self._contradiction('windows-1251'))
         for reader, refusal in self._every_reader_refusal(doc, 'text/html').items():
-            self.assertRegex(str(refusal), self._contradiction('ISO-8859-1'), reader)
+            self.assertRegex(str(refusal), self._contradiction('windows-1251'), reader)
 
     def test_a_bounded_slice_is_unfinished_not_malformed(self):
         # #2707 review 3 N1: the streaming SVG probe decides a bounded slice
@@ -3681,12 +3717,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                                     self._contradiction('ISO-8859-1', r'OEBPS/a\.svg')):
             _svg_has_text(io.BytesIO(doc), resource='OEBPS/a.svg')
 
-    def test_a_short_mislabelled_single_byte_page_is_refused(self):
-        # #2707 review 4 H1: one threshold of eight sequences let every short
-        # French, German, Spanish or English page of a UTF-8 book that
-        # declares ISO-8859-1 or windows-1252 reach the narrator as mojibake
-        # ("Les MisÃ©rables"). A single-byte codec's letters cannot form
-        # UTF-8 on their own, so one narrated sequence refuses it.
+    def test_a_short_mislabelled_latin_page_reads_as_utf8(self):
+        # A single sequence is enough. Check the spoken text for both media types.
         rows = (
             ('French title page', '<h1>Les Misérables</h1>'
              '<p>Tome premier — Fantine</p>', 'Les Misérables'),
@@ -3704,7 +3736,10 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                        f'<html xmlns="{XHTML_NS}"><head><title>{title}</title></head>'
                        f'<body>{body}</body></html>').encode()
                 with self.subTest(label=label, case=case):
-                    self._assert_every_reader_refuses(doc, label)
+                    expected = _normalised(' '.join(ET.fromstring(
+                        doc.replace(label.encode(), b'utf-8')).find('{*}body').itertext()))
+                    for media in ('application/xhtml+xml', 'text/html'):
+                        self.assertEqual({expected}, set(self._every_reader(doc, media).values()))
         # Cyrillic under its single-byte codecs.
         for label in ('windows-1251', 'KOI8-R'):
             doc = self._page('Глава 1', declaration=(
@@ -3733,15 +3768,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     self.assertEqual(dict.fromkeys(
                         ('extraction', 'load_epub', 'read-aloud'),
                         _normalised(text)), self._every_reader(doc, media_type))
-        # The accepted false refusal, pinned so the choice stays visible: a
-        # real windows-1252 ``ß`` directly before an ellipsis is DF 85, which
-        # is also the UTF-8 sequence for U+07C5. Under published letter
-        # frequencies this shape is the most likely one, at most 3.3e-4 per
-        # short German page.
+        # These bytes are also valid UTF-8. The reading is ambiguous.
         doc = self._page('Gruß…', declaration=(
             '<?xml version="1.0" encoding="windows-1252"?>')).encode('cp1252')
         self.assertIn(b'\xdf\x85', doc)
-        self._assert_every_reader_refuses(doc, 'windows-1252')
+        self.assertEqual({'Gru\u07c5'}, set(self._every_reader(doc, 'application/xhtml+xml').values()))
 
     def test_only_narrated_utf8_counts_toward_a_multi_byte_threshold(self):
         # #2707 review 4 M1: the count covered the whole member, so a real
@@ -3791,8 +3822,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             ('GBK', 'gbk', '章开始他走进房间'),
             ('Shift_JIS', 'shift_jis', '第始他走进房间信'),
             ('EUC-KR', 'euc_kr', '人大个们为年就以'),
-            ('ISO-8859-1', 'iso8859-1', '𠀀'),
-            ('ISO-8859-1', 'iso8859-1', '\U0001f600'),
+            ('ISO-8859-5', 'iso8859-5', '𠀀'),
+            ('ISO-8859-5', 'iso8859-5', '\U0001f600'),
             ('GBK', 'gbk', '\U0001f600' * 8),
         )
         for label, name, text in rows:
@@ -3846,11 +3877,11 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         for title in (f'<title>{self._LATIN_8}</title>',
                       f'<svg xmlns="http://www.w3.org/2000/svg"><title>'
                       f'{self._LATIN_8}</title></svg>'):
-            doc = (f'<?xml version="1.0" encoding="ISO-8859-1"?>'
+            doc = (f'<?xml version="1.0" encoding="windows-1251"?>'
                    f'<html xmlns="{XHTML_NS}"><head><title>T</title></head>'
                    f'<body>{title}<p>plain<br>text.</p></body></html>').encode()
             with self.subTest(title=title[:12]):
-                self._assert_every_reader_refuses(doc, 'ISO-8859-1')
+                self._assert_every_reader_refuses(doc, 'windows-1251')
 
     def test_a_close_tag_in_a_head_title_is_decided_alike_on_every_python(self):
         # #2707 review 4 L2: 3.10.11's tokenizer ends a <title> at </style>,
@@ -5604,8 +5635,8 @@ class FuzzRefusalContractTests(unittest.TestCase):
                 ('contains U\\+0000', b'<html>A\0B</html>'),
                 ('contains U\\+000B', '\t<html>A\vB</html>'.encode('utf-16-le')),
                 ('malformed UTF-16', '\t<html/>'.encode('utf-16-le') + b'\0'),
-                ('declares ISO-8859-1 but its narrated text is valid UTF-8',
-                 b'<?xml version="1.0" encoding="ISO-8859-1"?><html><body>Caf\xc3\xa9</body></html>'),
+                ('declares windows-1251 but its narrated text is valid UTF-8',
+                 b'<?xml version="1.0" encoding="windows-1251"?><html><body>Caf\xc3\xa9</body></html>'),
                 ('looks mostly UTF-8', b'<?xml version="1.0" encoding="ISO-8859-1"?>'
                  b'<html><body>\xc3\xa9\xc3\xa9\x92</body></html>')):
             raw = make_epub('', raw_document=doc, toc_links=[])
@@ -5621,6 +5652,9 @@ class FuzzRefusalContractTests(unittest.TestCase):
                 ('declares an unreadable encoding', make_epub('', raw_document=unreadable))):
             check_refusal(prefix, lambda: extract_epub_text('s.epub', archive_bytes=raw),
                           common.is_expected_epub_extract_value_error)
+        check_refusal('declares an unreadable encoding',
+                      lambda: _load_bytes(make_epub('', raw_document=unreadable)),
+                      common.is_expected_load_epub_value_error)
         check_refusal('no readable spine documents', lambda: _load_bytes(make_multi_epub([])),
                       common.is_expected_load_epub_value_error)
 
