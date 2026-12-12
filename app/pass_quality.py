@@ -4,7 +4,6 @@ instruct enforce a hard per-entry text freeze (they may only add fields)."""
 
 import bisect
 import copy
-import functools
 import hashlib
 import json
 import math
