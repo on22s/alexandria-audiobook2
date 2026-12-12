@@ -21,7 +21,7 @@ import readalong_export
 import speaker_identity
 import tts
 from project import GENERATION_INPUTS_CHANGED
-from review_startup import get_path_free_text, get_safe_error
+from review_startup import _LOG_TOKEN, get_path_free_text, get_path_free_traceback, get_safe_error
 from routers import editor
 from tests import test_private_task_logs
 from validation_reporting import get_text_fingerprint
@@ -192,6 +192,12 @@ class DiagnosticLogs(unittest.TestCase):
                 ("host='zq7host.py' retry zq7host.py:443", '<redacted> retry <redacted>:443'),
                 ('name.example:42', '<redacted>'),
                 ('name.example:42.', '<redacted>.'),
+                ("host='.' retry ... at /srv/Zq7Private/a.mp3 . done", '<redacted> retry ... at a.mp3 . done'),
+                ('host=api my-api', '<redacted> my-api'),
+                ("host='fe80::1%eth0' retry fe80::1%eth0", '<redacted> retry <redacted>'),
+                ("host='FE80::1' retry FE80::1", '<redacted> retry <redacted>'),
+                # A dotted Python basename is indistinguishable from a multi-label .py host.
+                ('worker.test.py:42 bad', '<redacted> bad'),
                 ('zq7host.example:7', '<redacted>')]:
             with self.subTest(message=message):
                 self.assertEqual(expected, get_path_free_text(message))
@@ -217,6 +223,7 @@ class DiagnosticLogs(unittest.TestCase):
                     self.assertNotIn(private, log)
         for text in ('cannot open host.json: invalid', 'read zq7host.example failed', 'worker.py:42: bad value',
                      'File worker.py:42 in run', 'config.json:12', 'main.js:13', 'config.yaml:4', 'config.yml:5',
+                     'seq 1:2:3:4:5:6:7:8 kept', 'my-worker.py:42 bad',
                      'loss:0.52 lr:0.0001', 'at 12:30:45 UTC', 'timecode 01:02:03:04 marker',
                      # A bare two-label .py domain looks like a Python source location.
                      'worker.py:42', 'zq7host.py:443 refused',
@@ -224,7 +231,174 @@ class DiagnosticLogs(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(text, get_path_free_text(text))
 
+    def test_connection_prose_does_not_hide_repeated_words(self):
+        for text in ('Connecting to the server failed; the model is not loaded',
+                     'connection to LM Studio lost; LM Studio may be down',
+                     'Failed to resolve conflict in chunk 3; conflict kept',
+                     'Connecting to database...', 'connection to backend refused: backend restarting',
+                     'Connecting to TTS server...\nTTS is offline'):
+            with self.subTest(text=text):
+                self.assertEqual(text, get_path_free_text(text))
+
+    def test_connection_hosts_need_address_or_hyphen_evidence(self):
+        for text, expected in [
+                ('Connection to fd::beef lost', 'Connection to <redacted> lost'),
+                ('Connection to atlas:ssh lost', 'Connection to <redacted> lost'),
+                ('Connection to my-host closed; my-host down', 'Connection to <redacted> closed; <redacted> down')]:
+            with self.subTest(text=text):
+                self.assertEqual(expected, get_path_free_text(text))
+
+    def test_frame_lines_that_do_not_tokenize(self):
+        # The tail of a multiline string or an unterminated quote is text, so
+        # the whole line is cleaned. An unfinished call is still code.
+        for line, expected in [
+                ('/srv/alice/Zq7 Dir/a.epub""" + 1/0', '0'),
+                ("x = '/srv/alice/Zq7 Dir/a.epub", "x = 'a.epub"),
+                ("f(a/b, 'Zq7 Dir/a.epub", 'a.epub'),
+                ("and/or the Zq7 Dir/a.epub'''", "a.epub'''"),
+                ('x = compute(total/count,', 'x = compute(total/count,'),
+                ('result = f(a//b, [', 'result = f(a//b, ['),
+                ('x = total/count + \\', 'x = total/count + \\')]:
+            with self.subTest(line=line):
+                cleaned = get_path_free_text('    ' + line, syntax_source=True, frame_source=True)
+                self.assertEqual('    ' + expected, cleaned)
+                self.assertNotIn('Zq7', cleaned)
+
+    def test_ssh_and_host_fields_keep_the_reason_and_file(self):
+        for message, expected in [
+                ('Could not resolve hostname zq7host:: unknown', 'Could not resolve hostname <redacted> unknown'),
+                ("host='zq7host:' refused", '<redacted> refused'),
+                ('Connection to atlas port 22 timed out', 'Connection to <redacted> port 22 timed out'),
+                ('Connection to atlas closed by remote host.', 'Connection to <redacted> closed by remote host.'),
+                ('Connecting to atlas failed; atlas down', 'Connecting to <redacted> failed; <redacted> down'),
+                ('Connection to atlas timed out', 'Connection to <redacted> timed out'),
+                ('Connection to atlas refused', 'Connection to <redacted> refused'),
+                ('Failed to resolve atlas.example', 'Failed to resolve <redacted>'),
+                ('Connecting to zq7host lost', 'Connecting to <redacted> lost'),
+                ('Connection to [atlas] lost', 'Connection to <redacted> lost'),
+                ('Connection to atlas:22 lost', 'Connection to <redacted> lost'),
+                ("Connection to 'atlas' lost", 'Connection to <redacted> lost'),
+                ('ssh: connect to host zq7host.example port 22: Connection refused',
+                 'ssh: connect to host <redacted> port 22: Connection refused'),
+                ('ssh: Could not resolve hostname zq7host.example: unknown',
+                 'ssh: Could not resolve hostname <redacted>: unknown'),
+                ('ssh: Could not resolve hostname zq7host: retry zq7host',
+                 'ssh: Could not resolve hostname <redacted>: retry <redacted>'),
+                ('Connection closed by 10.0.7.7 port 22', 'Connection closed by <redacted> port 22'),
+                ('kex_exchange_identification: Connection closed by remote host 10.0.7.7 port 22',
+                 'kex_exchange_identification: Connection closed by remote host <redacted> port 22'),
+                ('Connection to zq7host closed by remote host.', 'Connection to <redacted> closed by remote host.'),
+                ('Connection to 10.0.7.7 port 22 timed out', 'Connection to <redacted> port 22 timed out'),
+                ("Warning: Permanently added 'zq7host,10.0.7.7' (ED25519) to the list of known hosts.",
+                 'Warning: Permanently added <redacted> (ED25519) to the list of known hosts.'),
+                ('ssh -p 2222 zq7host failed', 'ssh -p 2222 <redacted> failed'),
+                ('ssh zq7host failed', 'ssh <redacted> failed'),
+                ('Host key verification failed for zq7host', 'Host key verification failed for <redacted>'),
+                ('channel 0: open failed: connect failed: Connection refused zq7host',
+                 'channel 0: open failed: connect failed: Connection refused <redacted>'),
+                ("Failed to resolve 'zq7host.example'", 'Failed to resolve <redacted>'),
+                ('getaddrinfo failed for zq7host.example', 'getaddrinfo failed for <redacted>'),
+                ('Name or service not known: zq7host.example', 'Name or service not known: <redacted>'),
+                ('Connection to host zq7host failed', 'Connection to host <redacted> failed'),
+                ('SSH exit 255', 'SSH exit 255'),
+                ("[Connect call failed ('10.0.7.7', 1234)]", '[Connect call failed (<redacted>, 1234)]'),
+                ('connecting to 10.0.7.7 failed', 'connecting to <redacted> failed'),
+                ('connecting to 2001:db8::7 failed', 'connecting to <redacted> failed'),
+                ('connecting to fe80::7%eth0 failed', 'connecting to <redacted> failed'),
+                ('server_hostname=zq7host remote_host=zq7host host_name=zq7host',
+                 '<redacted> <redacted> <redacted>'),
+                ("host_name=b'My Zq7 Books/a.mp3'", '<redacted>'),
+                ("remote_host='Rock 80's Zq7 Books/a.mp3'", '<redacted>'),
+                ('zq7user@zq7host: Permission denied; retry zq7host later',
+                 '<redacted>: Permission denied; retry <redacted> later'),
+                ('connect to zq7host.example:22 refused; zq7host.example down',
+                 'connect to <redacted> refused; <redacted> down'),
+                ('zq7user@[2001:db8::7]:22 retry 2001:db8::7', '<redacted> retry <redacted>'),
+                ("host=' zq7host' retry zq7host", '<redacted> retry <redacted>'),
+                ('worker.py:42 retry worker.py', 'worker.py:42 retry worker.py'),
+                ('user@host format is required', '<redacted> format is required'),
+                ("SSH to 'zq7host.example' failed", 'SSH to <redacted> failed'),
+                ('zq7user@fe80::1: Permission denied', '<redacted>: Permission denied'),
+                ('zq7user@zq7host.example: Permission denied (publickey).',
+                 '<redacted>: Permission denied (publickey).'),
+                ('connect to zq7user@zq7host.example:22 refused', 'connect to <redacted> refused'),
+                ('zq7-user@[2001:db8::5]:22 refused', '<redacted> refused'),
+                ("{'host': 'zq7host.example', 'port': 7860}", "{<redacted>, 'port': 7860}"),
+                ('{"hostname": "zq7host.example"}', '{<redacted>}'),
+                ('Host: zq7host.example', '<redacted>'),
+                ('hostname=zq7host.example', '<redacted>'),
+                ("host='zq7user@zq7host.example' retry zq7user@zq7host.example", '<redacted> retry <redacted>'),
+                ("host='zq7user@zq7host.example' retry zq7host.example", '<redacted> retry <redacted>'),
+                ("host='[2001:db8::5]' retry 2001:db8::5", '<redacted> retry <redacted>'),
+                ("host='[2001:db8::5]:22' retry 2001:db8::5", '<redacted> retry <redacted>'),
+                ("host='[.]' retry ...", '<redacted> retry ...'),
+                ("host='zq7host.example:22' retry zq7host.example", '<redacted> retry <redacted>'),
+                ('ghost=ok vhost: ready', 'ghost=ok vhost: ready')]:
+            with self.subTest(message=message):
+                self.assertEqual(expected + ' in a.mp3', get_path_free_text(message + ' in /srv/Zq7Private/a.mp3'))
+
+    def test_login_scan_starts_only_at_a_user_boundary(self):
+        # Retrying every suffix of a long identifier without an @ is quadratic.
+        self.assertIsNone(_LOG_TOKEN.match('longidentifier', 1))
+        self.assertIsNone(_LOG_TOKEN.match('longidentifier@host', 1))
+        self.assertIsNotNone(_LOG_TOKEN.fullmatch('longidentifier@host'))
+
+    def test_prefixed_paths_hide_folders_in_messages_and_tracebacks(self):
+        for message, expected in [
+                (OSError(2, 'No such file', b'My Zq7 Books/a.epub'), "[Errno 2] No such file: b'a.epub'"),
+                (OSError(2, 'No such file', b'Zq7 Dir/a.epub', None, b'Zq7 Other/b.epub'),
+                 "[Errno 2] No such file: b'b.epub'"),
+                ("open(f'Zq7 Dir/{x}.epub') failed", "open(f'{x}.epub') failed"),
+                ("open(b'1Zq7 Dir/a.epub')", "open(b'a.epub')"),
+                ("x = b'Zq7 dir / x/a.epub", "x = b'a.epub"),
+                ('host_name=b"My Zq7 Books/a.mp3', '<redacted>'),
+                ("ssh: Could not resolve hostname b'My Zq7 Books/a.mp3", 'ssh: Could not resolve hostname <redacted>'),
+                ("open(u'Zq7 dir / x/a.epub') failed", "open(u'a.epub') failed"),
+                (r"x = r'C:\Users\bob\Zq7 Books\a.epub' + y", "x = r'a.epub' + y"),
+                *((f"open({prefix}'Zq7 Books/a.epub')", f"open({prefix}'a.epub')")
+                  for prefix in ('r', 'rb', 'Br', 'fr', 'RF', 'B', 'F', 'U', 't', 'tr', 'RT'))]:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+                error = message if isinstance(message, OSError) else ValueError(message)
+                self.assertEqual(f'{type(error).__name__}: {expected}\n', get_path_free_traceback(error))
+
+    def test_apostrophes_preserve_prose_and_do_not_end_paths(self):
+        for message, expected in [
+                ("Can't open /srv/Zq7Private/a.mp3", "Can't open a.mp3"),
+                ("Bob's voice is 3/10 done", "Bob's voice is 3/10 done"),
+                ("Rob's book /home/alice/Zq7/a.epub ok", "Rob's book a.epub ok"),
+                ("It's at /srv/Zq7Private/x.mp3", "It's at x.mp3"),
+                ("It's O'Brien's turn in the 80's", "It's O'Brien's turn in the 80's"),
+                ("the 80's were rock 'n' roll", "the 80's were rock 'n' roll"),
+                ("'5' items in /srv/Zq7Private/x.mp3", "'5' items in x.mp3"),
+                ("lock on 'Zq7 Rock 80's/a.mp3'", "lock on 'a.mp3'"),
+                ("lock on 'Zq7 Rock 80's Disc 1/a.mp3'", "lock on 'a.mp3'"),
+                ("lock on 'Zq7 Hits 1990's/01 Intro.mp3' (timeout 10s)", "lock on '01 Intro.mp3' (timeout 10s)"),
+                ("lock on Zq7_80's/a.mp3", "lock on a.mp3"),
+                ("lock on 'Zq7 R's/a.mp3'", "lock on 'a.mp3'"),
+                ("Connection to 'Zq7 O'Brien Private Folder/a.epub' failed", "Connection to 'a.epub' failed"),
+                ("remote_host=/srv/alice/My Zq7 Books/a.epub failed", "a.epub failed"),
+                ("lock on 'Zq7 Rock 80's/01 Intro.mp3'", "lock on '01 Intro.mp3'"),
+                ("lock on '/srv/alice/Zq7 80's/a.mp3'", "lock on 'a.mp3'"),
+                ('cannot open "Zq7 Rock 80\'s/a.mp3"', 'cannot open "a.mp3"'),
+                ("log_'Zq7 Books/a.mp3'", "log_'a.mp3'"),
+                ("/srv/alice/Zq7'x/a.epub'", "a.epub'"),
+                ("/srv/alice/Zq7-'x/a.epub'", "a.epub'"),
+                ("'x/Zq7dir'/srv/alice/b.epub", "'b.epub"),
+                ("'x/a' and 'b/c' /srv/alice/d.txt", "'d.txt"),
+                ('/srv/alice/Zq7/a.epub:12: warning', '<redacted>: warning'),
+                ("lock on 'Zq7Private O'Brien Disc 1/01 Intro.mp3'", "lock on '01 Intro.mp3'"),
+                (r"lock on 'Zq7Private O'Brien Disc 1\01 Intro.mp3'", "lock on '01 Intro.mp3'"),
+                ("run app/adapter_checkpoint_transaction.py --recover-output '/srv/O'\"'\"'Zq7/lora_models/voice'",
+                 "run adapter_checkpoint_transaction.py --recover-output 'voice'"),
+                ('lock on /srv/Zq7Private "foo/bar" /a.mp3', 'lock on a.mp3'),
+                ("It's 3/4 done, see https://example.test/private", "It's 3/4 done, see <redacted>")]:
+            with self.subTest(message=message):
+                self.assertEqual(expected, get_path_free_text(message))
+
     def test_loader_handles_quotes_fractions_and_tabs(self):
+        self.assertEqual('expected 3/4 entries in 4, got 2/4', get_path_free_text(
+            'expected 3/4 entries in /srv/alice/Zq7 1/4, got 2/4'))
         # The final component can be a file name. We deliberately keep it
         # when the line has the complete expected/got count format.
         self.assertEqual('expected 3/4 entries in Zq7Private, got 1/2', get_path_free_text(
