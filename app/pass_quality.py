@@ -1705,8 +1705,12 @@ def _is_title_shaped_single_span(text, span):
     before = opener
     while before and text[before - 1] in " \t":
         before -= 1
+    # Read the span's own last character. The #2860 look-inside a final
+    # nested pair is for speech adoption; here it would make `'Exhibit «Q.»'`
+    # speech-shaped and let the gate accept it as speech.
+    words = text[start:end].rstrip()
     return (before > 0 and text[before - 1].isalnum()
-            and not _ends_on_speech_punctuation(text, start, end))
+            and not (words[-1:] in _SPEECH_SPAN_FINAL or words.endswith("--")))
 
 
 def _is_nested_straight_term(text, index, outer_opener):
