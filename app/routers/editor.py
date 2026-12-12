@@ -9,6 +9,7 @@ from book_state_transaction import (ensure_book_state, reuse_book_state,
     get_book_fault_response, get_book_operation_identity, get_book_operation_token)
 from chunk_status_journal import get_chunk_state_file_version, get_chunk_status_journal_path
 from task_ownership import ensure_startup_recovery
+from windows_subprocess_owner import WindowsOwnerCleanupError
 import asyncio
 import copy
 import hashlib
@@ -3166,6 +3167,7 @@ def _start_readaloud_epub(background_tasks, request):
                     "Verify the timing settings before retrying." % (type(error).__name__, str(error)[:300]))) from error
             state = process_state["readaloud_epub"]
             # Initialize BEFORE scheduling (see _start_readalong_sidecar).
+            state.pop("status", None)  # Clear the previous Windows cleanup failure.
             state["result"] = None
             state["logs"] = ["Starting EPUB read-aloud export..."]
             state["readalong_generation"] = int(state.get("readalong_generation") or 0) + 1
@@ -3243,12 +3245,13 @@ def _start_readaloud_epub(background_tasks, request):
                     else:
                         state["logs"].append(f"EPUB read-aloud failed: {get_path_free_text(msg)}")
                 except Exception as e:
-                    if not _is_current_readalong_generation("readaloud_epub", generation):
-                        return
-                    state["result"] = _readalong_task_error(e)
-                    state["logs"].append('EPUB read-aloud cancelled' if isinstance(
-                        e, (ExportCancelled, AudioGenerationCancelled))
-                        else f"EPUB read-aloud error: {get_safe_error(e)}")
+                    if _is_current_readalong_generation("readaloud_epub", generation):
+                        state["result"] = _readalong_task_error(e)
+                        state["logs"].append('EPUB read-aloud cancelled' if isinstance(
+                            e, (ExportCancelled, AudioGenerationCancelled))
+                            else f"EPUB read-aloud error: {get_safe_error(e)}")
+                    if isinstance(e, WindowsOwnerCleanupError):
+                        raise
                 finally:
                     if _is_current_readalong_generation("readaloud_epub", generation):
                         _save_readaloud_log(state)
