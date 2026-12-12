@@ -377,8 +377,9 @@ def provenance(script_file, args=None, **extra):
             # their basenames identify the inputs, which is the useful part.
             for k, v in list(recorded.items()):
                 if isinstance(v, str) and os.path.isabs(v):
-                    recorded[k] = os.path.relpath(v, REPO) \
-                        if v.startswith(REPO) else os.path.basename(v)
+                    path = os.path.normpath(v)
+                    recorded[k] = os.path.relpath(path, REPO) \
+                        if path == REPO or path.startswith(REPO + os.sep) else os.path.basename(path)
             block["args"] = recorded
             # Promoted out of args as well as left inside it. This is the field
             # whose absence made two artifacts indistinguishable, and a reader

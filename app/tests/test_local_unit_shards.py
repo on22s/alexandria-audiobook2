@@ -1283,6 +1283,31 @@ class CommonDirectoryCacheTests(unittest.TestCase):
             child, repoint, answer_changes=True))
         self.assertEqual(content, head.read_bytes())
 
+    def test_respelled_head_link_invalidates_the_checkout_and_linked_worktree(self):
+        if not self.CACHING:
+            self.assertIsNone(self.local._get_common_directory_inputs(self.child))
+            return
+        _source, worktree, commondir = self.linked_worktree()
+        for checkout, gitdir, expected in (
+                (self.child, self.child / '.git', self.parent / '.git'),
+                (worktree, commondir.parent, 'git refused')):
+            with self.subTest(checkout=checkout):
+                head = gitdir / 'HEAD'
+                (gitdir / 'refs').mkdir(exist_ok=True)
+                (gitdir / 'refs/x').write_bytes(head.read_bytes())
+                head.unlink()
+                head.symlink_to('refs/x')
+                target = head.resolve(strict=True)
+
+                def respell():
+                    head.unlink()
+                    head.symlink_to('./refs/x')
+
+                # Git checks the literal refs/ prefix in this checkout's HEAD.
+                self.assertEqual(expected, self.assert_asks_git_again(
+                    checkout, respell, answer_changes=True))
+                self.assertEqual(target, head.resolve(strict=True))
+
     def test_objects_replaced_by_a_file_answers_the_parent(self):
         def replace():
             shutil.rmtree(self.child / '.git/objects')
@@ -1416,25 +1441,23 @@ class CommonDirectoryCacheTests(unittest.TestCase):
             self.assertEqual((own, 1), self.ask(self.child))
 
     def test_git_directory_of_another_owner_is_never_cached(self):
-        # In a linked worktree the git directory is not the .git entry, so its
-        # owner is a check of its own. A normal user cannot give a directory
-        # away, so os.stat reports another owner for the git directory alone.
-        source, worktree, _commondir = self.linked_worktree()
-        gitdir = (source / '.git/worktrees/worktree').resolve()
+        # In a linked worktree all three ownership checks cover distinct paths.
+        source, worktree, commondir = self.linked_worktree()
         if self.CACHING:
             self.assertIsNotNone(self.local._get_common_directory_inputs(worktree))
         real_stat = os.stat
 
         def stat(path, *arguments, **options):
             result = real_stat(path, *arguments, **options)
-            if Path(path) == gitdir:
-                return SimpleNamespace(st_uid=result.st_uid + 1)
+            if Path(path) == foreign:
+                return SimpleNamespace(st_uid=result.st_uid + 1, st_mode=result.st_mode)
             return result
-        with patch.object(self.local.os, 'stat', stat):
-            self.assertIsNone(self.local._get_common_directory_inputs(worktree))
-            common = (source / '.git').resolve()
-            self.assertEqual((common, 1), self.ask(worktree))
-            self.assertEqual((common, 1), self.ask(worktree))
+        for foreign in (worktree, worktree / '.git', commondir.parent):
+            with self.subTest(foreign=foreign), patch.object(self.local.os, 'stat', stat):
+                self.assertIsNone(self.local._get_common_directory_inputs(worktree))
+                common = (source / '.git').resolve()
+                self.assertEqual((common, 1), self.ask(worktree))
+                self.assertEqual((common, 1), self.ask(worktree))
 
     def test_variables_git_never_sees_keep_the_stored_answer(self):
         own = self.prime(self.child)

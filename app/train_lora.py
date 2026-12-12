@@ -18,6 +18,10 @@ Usage:
         --epochs 50 --lr 1e-6 --lora_r 64 --lora_alpha 128
 """
 
+if __name__ == '__main__':
+    from review_startup import install_path_free_excepthook
+    install_path_free_excepthook()
+
 import argparse
 import gc
 import hashlib
@@ -30,11 +34,11 @@ import shutil
 import subprocess
 import sys
 import time
-import traceback
 
 from device_utils import (enable_rocm_optimizations, is_oom_failure,
                           normalize_device, resolve_device)
-from dataset_metadata import get_training_metadata, get_training_reference_path
+from dataset_metadata import get_training_metadata, get_training_reference_path, get_training_reference_text
+from review_startup import get_safe_error, get_safe_file_name
 from voice_manifest import validate_adapter_training_output
 from utils import is_path_inside
 from adapter_checkpoint_transaction import save_adapter_checkpoint, validate_adapter_checkpoint_generation
@@ -122,9 +126,6 @@ def deduplicate_evaluation_candidates(output_dir, records):
         retained.append(retained_record)
         seen[digest] = record["id"]
     return retained, skipped, production_hash
-
-
-from dataset_metadata import get_training_reference_preview, get_training_reference_text
 
 
 def get_training_checkpoint_metadata(args, samples, ref_audio_path, ref_sample_text,
@@ -351,10 +352,10 @@ def load_dataset(data_dir, hf_model, processor, device, dtype, max_audio_seconds
     try:
         ref_audio_path = get_training_reference_path(data_dir, entries)
     except ValueError as error:
-        print(f"[ERROR] {error}", flush=True)
+        print(f"[ERROR] {get_safe_error(error)}", flush=True)
         sys.exit(1)
 
-    print(f"[DATA] Using reference audio: {os.path.basename(ref_audio_path)}", flush=True)
+    print(f"[DATA] Using reference audio: {get_safe_file_name(ref_audio_path)}", flush=True)
 
     ref_duration = get_training_audio_duration(ref_audio_path)
     if ref_duration > max_audio_seconds:
@@ -386,22 +387,23 @@ def load_dataset(data_dir, hf_model, processor, device, dtype, max_audio_seconds
     for i, entry in enumerate(entries):
         audio_rel = entry.get("audio_filepath") or entry.get("audio", "")
         audio_path = os.path.realpath(os.path.join(data_dir, audio_rel))
+        audio_name = get_safe_file_name(audio_rel)
         if not is_path_inside(audio_path, data_dir):
-            print(f"[DATA] SKIP {i+1}/{len(entries)}: {audio_rel} (escapes dataset directory)", flush=True)
+            print(f"[DATA] SKIP {i+1}/{len(entries)}: {audio_name} (escapes dataset directory)", flush=True)
             skipped_missing += 1
             continue
         text = entry["text"]
 
         if not os.path.exists(audio_path):
-            print(f"[DATA] SKIP {i+1}/{len(entries)}: {audio_rel} (file not found)", flush=True)
+            print(f"[DATA] SKIP {i+1}/{len(entries)}: {audio_name} (file not found)", flush=True)
             skipped_missing += 1
             continue
 
-        print(f"[DATA] Tokenizing {i+1}/{len(entries)}: {os.path.basename(audio_path)}", flush=True)
+        print(f"[DATA] Tokenizing {i+1}/{len(entries)}: {get_safe_file_name(audio_path)}", flush=True)
 
         duration = get_training_audio_duration(audio_path)
         if duration > max_audio_seconds:
-            print(f"[DATA] SKIP {i+1}/{len(entries)}: {audio_rel} ({duration:.1f}s > {max_audio_seconds}s)", flush=True)
+            print(f"[DATA] SKIP {i+1}/{len(entries)}: {audio_name} ({duration:.1f}s > {max_audio_seconds}s)", flush=True)
             skipped_too_long += 1
             continue
 
@@ -409,7 +411,7 @@ def load_dataset(data_dir, hf_model, processor, device, dtype, max_audio_seconds
         audio, sr = librosa.load(audio_path, sr=None, mono=True, duration=decode_seconds)
         duration = len(audio) / sr
         if duration > max_audio_seconds:
-            print(f"[DATA] SKIP {i+1}/{len(entries)}: {audio_rel} ({duration:.1f}s > {max_audio_seconds}s)", flush=True)
+            print(f"[DATA] SKIP {i+1}/{len(entries)}: {audio_name} ({duration:.1f}s > {max_audio_seconds}s)", flush=True)
             skipped_too_long += 1
             continue
 
@@ -1071,7 +1073,7 @@ def train(args):
         print(f"[TRAIN] Evaluation candidate {skipped_candidate['id']} skipped: "
               f"duplicate of {skipped_candidate['duplicate_of']}", flush=True)
 
-    print(f"[DONE] Adapter saved to {args.output_dir} "
+    print(f"[DONE] Adapter saved to {get_safe_file_name(args.output_dir)} "
           f"(best_loss={best_loss:.4f}, time={training_time:.0f}s)", flush=True)
 
 
@@ -1080,6 +1082,7 @@ if __name__ == "__main__":
     try:
         train(args)
     except Exception as e:
-        print(f"[ERROR] {e}", flush=True)
-        traceback.print_exc()
+        from review_startup import get_path_free_text
+        print(f"[ERROR] {get_path_free_text(e)}", flush=True)
+        sys.excepthook(*sys.exc_info())
         sys.exit(1)
