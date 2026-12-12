@@ -1376,6 +1376,18 @@ def _toc_title_already_present(label, window):
     return False
 
 
+def _block_starts_with_toc_label(block, label):
+    """Whether `block` opens with the whole `label`, as a heading or a heading
+    with a subtitle does. Prose that merely mentions the title does not, and
+    `Chapter 10` does not open with `Chapter 1`."""
+    normalized_block = _normalize_toc_label(block)
+    normalized_label = _normalize_toc_label(label)
+    if not normalized_label or not normalized_block.startswith(normalized_label):
+        return False
+    rest = normalized_block[len(normalized_label):]
+    return not rest or not rest[0].isalnum()
+
+
 def _get_epub_toc_title_decisions(text, anchor_positions, toc_targets, *, hidden_anchors=None):
     decisions = []
     seen = set()
@@ -1403,8 +1415,9 @@ def _get_epub_toc_title_decisions(text, anchor_positions, toc_targets, *, hidden
             start = boundary + 2 if boundary >= 0 else 0
             if text.startswith('\n\n', position):
                 # A trailing heading anchor and the next block's anchor can
-                # share this offset. Only suppress a complete preceding title.
-                present = _normalize_toc_label(text[start:position]) == _normalize_toc_label(label)
+                # share this offset. Only suppress a preceding block that
+                # opens with the title, such as the heading itself.
+                present = _block_starts_with_toc_label(text[start:position], label)
                 if not present:
                     position += 2
             else:
@@ -1412,6 +1425,11 @@ def _get_epub_toc_title_decisions(text, anchor_positions, toc_targets, *, hidden
                 # the final paragraph places the title before that paragraph.
                 position = start
                 present = _toc_title_already_present(label, text[position:position + 500])
+                if not present and start >= 2:
+                    # The heading just before this paragraph may already say it.
+                    previous = text.rfind('\n\n', 0, start - 2)
+                    present = _block_starts_with_toc_label(
+                        text[previous + 2 if previous >= 0 else 0:start - 2], label)
         reason = 'label_already_near_target' if present else 'insert_navigation_label'
         decisions.append({'fragment': fragment, 'label': label, 'position': position, 'reason': reason})
     return decisions

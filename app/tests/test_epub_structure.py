@@ -1,7 +1,9 @@
 """Synthetic EPUB navigation, chapter text and exported timing agree."""
+import importlib.util
 import io
 import unittest
 import zipfile
+from pathlib import Path
 
 import alexandria_alignment as alignment
 from epub_readaloud import _read_archive_member_bounded, get_spine_documents
@@ -12,6 +14,15 @@ from tests.test_epub_readaloud import _put_member
 from tests.test_epub_readaloud_multibody import XHTML_NS as X
 from tests.test_epub_readaloud_title_prefix import _build, _clips
 from tests.test_epub_readaloud_uri import make_epub3
+
+
+def _load_fuzz_common():
+    """Load tools/fuzz/_common.py without leaving it on sys.path."""
+    path = Path(__file__).resolve().parents[2] / 'tools' / 'fuzz' / '_common.py'
+    spec = importlib.util.spec_from_file_location('epub_structure_fuzz_common', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class EpubStructureTests(unittest.TestCase):
@@ -59,11 +70,14 @@ class EpubStructureTests(unittest.TestCase):
 
     def test_unused_member_names_match_publication_rules(self):
         raw = make_epub3()
+        fuzz_common = _load_fuzz_common()
         for member in ('.', '..', '/', 'OEBPS/..', '/abs.txt', 'C:/x', 'OEBPS/./x', 'a//b'):
             with self.subTest(member=member):
                 book = _put_member(raw, member, b'')
-                with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
+                with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member') as caught:
                     extract_epub_text('test.epub', archive_bytes=book)
+                # The weekly fuzz job must read this refusal as expected.
+                self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(caught.exception))
                 with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
                     _build(book, ['Chapter One Hello synthetic world.'])
         book = _put_member(raw, 'OEBPS/', b'')
@@ -96,6 +110,37 @@ class EpubStructureTests(unittest.TestCase):
                 for qwen in (False, True):
                     clips, _ = _clips(_build(raw, text.split('\n\n'), qwen=qwen)[0])
                     self.assertEqual(expected.split('\n\n'), [clip[1] for clip in clips])
+
+    def test_a_heading_that_opens_with_the_title_is_not_doubled(self):
+        # The heading may carry a subtitle, or sit just before the paragraph
+        # that holds an inline anchor. Prose that mentions the title, and a
+        # longer word that starts with it, still get the label.
+        for body, expected, reason, position in (
+                ('<h1>Chapter One</h1><p>Alpha <span id="c1">rises</span>.</p>',
+                 'Chapter One\n\nAlpha rises.', 'label_already_near_target', 13),
+                ('<h2>Chapter One: Departure<a id="c1"/></h2><p>Body.</p>',
+                 'Chapter One: Departure\n\nBody.', 'label_already_near_target', 22),
+                ('<h2>Chapter One<br/>Departure<a id="c1"/></h2><p>Body.</p>',
+                 'Chapter One\nDeparture\n\nBody.', 'label_already_near_target', 21),
+                ('<p>He read Chapter One.</p><p id="c1">Body.</p>',
+                 'He read Chapter One.\n\nChapter One\n\nBody.', 'insert_navigation_label', 22),
+                ('<h2>Chapter Ones<a id="c1"/></h2><p>Body.</p>',
+                 'Chapter Ones\n\nChapter One\n\nBody.', 'insert_navigation_label', 14),
+                ('<p>Chapter Ones.</p><p>Alpha <span id="c1">rises</span>.</p>',
+                 'Chapter Ones.\n\nChapter One\n\nAlpha rises.', 'insert_navigation_label', 15)):
+            with self.subTest(body=body):
+                raw = _make_epub_to(f'<html xmlns="{X}"><body>{body}</body></html>', 'c1')
+                text, rows = _report_rows(raw, 'navigation_target')
+                self.assertEqual(expected, text)
+                self.assertEqual((reason, position), (rows[0]['reason'], rows[0]['position']))
+        for body in ('<h1>Chapter One</h1><p>Alpha <span id="c1">rises</span>.</p>',
+                     '<h2>Chapter One: Departure<a id="c1"/></h2><p>Body.</p>'):
+            with self.subTest(export=body):
+                raw = _make_epub_to(f'<html xmlns="{X}"><body>{body}</body></html>', 'c1')
+                text, _ = _report_rows(raw, 'navigation_target')
+                clips, _ = _clips(_build(raw, text.split('\n\n'))[0])
+                self.assertEqual(text.split('\n\n')[0], clips[0][1])
+                self.assertEqual(1, sum(clip[1].startswith('Chapter One') for clip in clips))
 
     def test_title_in_later_chunk_of_a_paragraph_span(self):
         body = '<p>Rain falls.</p><p id="c1">Alpha.</p>'

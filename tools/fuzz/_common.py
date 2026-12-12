@@ -321,6 +321,9 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     "EPUB exceeds source upload limit",
     "Invalid EPUB package member",
     "Unsafe EPUB package member",
+    # routers.script.extract_epub_text refuses any archive name that
+    # read-along export would refuse, even an unused one.
+    "Unsafe EPUB archive member: ",
     "Invalid EPUB: no rootfile found in container.xml",
     "Invalid EPUB: duplicate manifest id ",
     # app.epub_package.get_epub_package's documented refusals (#2375): an XML

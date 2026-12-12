@@ -31,6 +31,8 @@ class FinalUiRepairTests(fixtures._FixtureMixin):
                 readalong_export.get_retained_epub_bytes(source, grow_after_open)
         self.assertEqual(b"bookC", source.read_bytes())
         self.assertEqual("EPUB grew beyond its size limit.", str(caught.exception))
+        # Callers such as readalong_export's verify() catch ValueError.
+        self.assertIsInstance(caught.exception, ValueError)
 
     def _run_late_cancel(self, kind, *, reset=False):
         scenario = r"""

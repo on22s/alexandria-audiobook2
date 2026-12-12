@@ -7130,7 +7130,8 @@
     , "tests.test_epub_scene_break_rule.SceneBreakPauseTests.test_trailing_silent_parts_after_a_break_do_not_create_a_chunk"
   ]
   , "test_epub_structure": [
-    "tests.test_epub_structure.EpubStructureTests.test_alias_spine_members_are_refused_by_every_reader"
+    "tests.test_epub_structure.EpubStructureTests.test_a_heading_that_opens_with_the_title_is_not_doubled"
+    , "tests.test_epub_structure.EpubStructureTests.test_alias_spine_members_are_refused_by_every_reader"
     , "tests.test_epub_structure.EpubStructureTests.test_empty_first_toc_stops_the_search_across_documents"
     , "tests.test_epub_structure.EpubStructureTests.test_existing_title_is_spoken_and_highlighted_once"
     , "tests.test_epub_structure.EpubStructureTests.test_first_xml_toc_in_all_readers"
