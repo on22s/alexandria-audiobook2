@@ -793,6 +793,8 @@
   , "test_attribution_source_tags": [
     "tests.test_attribution_source_tags.SourceTagTests.test_a_dotted_title_period_does_not_end_the_tag_name"
     , "tests.test_attribution_source_tags.SourceTagTests.test_a_named_clause_in_the_paragraph_names_its_speaker"
+    , "tests.test_attribution_source_tags.SourceTagTests.test_a_period_only_spelling_cannot_prove_its_own_speaker"
+    , "tests.test_attribution_source_tags.SourceTagTests.test_a_roster_name_can_end_a_sentence_even_if_it_looks_like_a_rank"
     , "tests.test_attribution_source_tags.SourceTagTests.test_a_short_tail_keeps_only_same_speaker_continuations"
     , "tests.test_attribution_source_tags.SourceTagTests.test_abbreviated_and_full_titles_remain_the_same_identity"
     , "tests.test_attribution_source_tags.SourceTagTests.test_alias_and_identity_joining_prevents_same_character_false_flags"
@@ -837,6 +839,7 @@
     , "tests.test_attribution_source_tags.SourceTagTests.test_nfc_alone_joins_composed_and_decomposed_kana"
     , "tests.test_attribution_source_tags.SourceTagTests.test_non_manner_ly_word_fills_the_adverb_slot"
     , "tests.test_attribution_source_tags.SourceTagTests.test_object_pronoun_list_is_complete"
+    , "tests.test_attribution_source_tags.SourceTagTests.test_only_an_exact_roster_label_can_override_a_period_only_spelling"
     , "tests.test_attribution_source_tags.SourceTagTests.test_own_tag_boundaries_after_an_inverted_verb"
     , "tests.test_attribution_source_tags.SourceTagTests.test_real_retry_corrects_the_label_without_changing_text"
     , "tests.test_attribution_source_tags.SourceTagTests.test_roster_holding_both_fold_spellings_keeps_mains_tag_proof"

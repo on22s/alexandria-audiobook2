@@ -6402,8 +6402,9 @@ _AUTO_FRESH_EMISSION_VERB = (
     rf"(?:{_AUTO_EMISSION_VERB}|sounded|blared|began to play|had been playing)".replace(" ", r"\s+"))
 _AUTO_FRESH_EMISSION = re.compile(rf"\b(?P<owner>{_AUTO_FRESH_SOURCE})\s+{_AUTO_FRESH_EMISSION_VERB}\b", re.I)
 _AUTO_FRESH_SILENCE = re.compile(_AUTO_HOST_SILENCE.pattern.replace(_AUTO_SOURCE, _AUTO_FRESH_SOURCE), re.I)
-# A passive or a device separated from its predicate by an owner or a
-# damaged aside does not establish whose words were audible (#2925).
+# Only a direct device subject binds a date to its emission. In a passive
+# "played by the radio" can also mean "played beside the radio". Leave
+# that attachment, an intervening owner or a damaged aside undecided (#2925).
 _AUTO_UNCERTAIN_EMISSION = re.compile(
     rf"\b{_AUTO_FRESH_EMISSION_VERB}\s+by\s+(?:[\w-]+\s+){{0,4}}{_AUTO_FRESH_SOURCE}\b|"
     rf"\b{_AUTO_FRESH_SOURCE}\b(?:\s+of\s+(?:[\w’'-]+\x00?\s+){{1,5}}|"
@@ -7492,14 +7493,15 @@ _AUTO_REPORTING_CLAUSES[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[BOUND_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[REPORT_SUBJECT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[MATRIX_REPORT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[TIMED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[TIME_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[READING_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
-# These abbreviations can stop the matcher at a period. They do not
-# establish identities or extend the title vocabulary used by validation.
+# Read these titles together with a following name for roster lookup.
+# The book itself determines whether a bare word needs a roster match.
 _TAG_ABBREVIATIONS = frozenset({
     "capt", "cmdr", "col", "gen", "lt", "maj", "sgt", "cpl", "pvt", "rev", "prof",
     "st", "fr", "sr", "m", "mme", "mlle", "messrs", "hon", "adm", "brig", "supt",
 })
 _TAG_OTHER_TITLE = rf"(?:{'|'.join(sorted(_TAG_ABBREVIATIONS))})\."
 _TAG_OTHER_TITLE_START = re.compile(_TAG_OTHER_TITLE, re.I)
+_TAG_PERIOD = re.compile(r"[ \t]*\.")
 _SOURCE_SPEECH_TAG = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"
     rf"(?P<before>{_TAG_NAME})(?:[ \t]+(?P<adv_before>{_TAG_ADVERB}))?[ \t]+"
@@ -14131,11 +14133,18 @@ def _fold_continuation_line_wraps(text):
     return _CONTINUATION_LINE_WRAP.sub(" ", paragraph)
 
 
-def _get_direct_speech_tag(tail):
+def _get_direct_speech_tag(tail, roster_keys):
     """Leave a lowercase tail after an inverted name to the own-tag check."""
     tag = _SOURCE_SPEECH_TAG.match(tail)
-    if tag and tag["after"] and not _TAG_OTHER_TITLE_START.match(tag["after"]):
-        words = tag["after"].split()
+    if tag and tag["after"]:
+        name = tag["after"]
+        if title := _TAG_OTHER_TITLE_START.match(name):
+            # "said Gen. Vale left." ends at the roster name. Match again
+            # up to its period so both proof offsets end there too.
+            if title[0][:-1].casefold() in roster_keys:
+                return _SOURCE_SPEECH_TAG.match(tail, 0, tag.start("after") + title.end())
+            return tag
+        words = name.split()
         # A capital after a particle may still belong to the name
         # ("Vale de Vere"). Keep that unresolved direct tag.
         if words[0][:1].isupper() and words[-1][:1].islower():
@@ -14246,9 +14255,11 @@ def _get_continuation_inverted_tag_subject(tail):
     match = _get_continuation_inverted_named_tag(tail)
     if match is None:
         return None
-    if _TAG_OTHER_TITLE_START.match(tail, match.start("words")):
-        return None
+    # A failed direct read must not recover an initial or title as an
+    # alias when checking earlier speakers in the paragraph.
     words = match.group("words").split()
+    if not match["title"] and len(words) == 1 and _TAG_PERIOD.match(tail, match.end("words")):
+        return None
     count = 0
     while count < len(words) and words[count][:1].isupper():
         count += 1
@@ -14551,8 +14562,16 @@ def _get_tag_source_index(source_text):
         from array import array
         folded, offsets = remove_silent_word_characters_with_offsets(source_text)
         # Avoid retaining a Python integer for every character of the book.
-        return spans, quote_bounds, span_index, folded, array("Q", offsets)
-    return spans, quote_bounds, span_index, source_text, range(len(source_text))
+        offsets = array("Q", offsets)
+    else:
+        folded, offsets = source_text, range(len(source_text))
+    # Scan whole words once per book. A prefix of a longer word cannot
+    # establish an undotted name. A lone letter can also name the letter
+    # itself, so an initial always needs a roster match (#2918).
+    undotted = {word[0].casefold() for word in re.finditer(rf"\b{_TAG_WORD}", folded)
+                if len(word[0]) > 1 and word[0][0].isupper()
+                and not _TAG_PERIOD.match(folded, word.end())}
+    return spans, quote_bounds, span_index, folded, offsets, undotted
 
 
 def get_attribution_tag_proofs(entries, source_text, established_names=(),
@@ -14583,7 +14602,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     # The tag and answer paths share one form/identity index (#2509, Rule 15).
     form_index, identities, established_forms, identity_labels = (
         _get_attribution_name_resolution(established_names, aliases, alias_index))
-    spans, quote_bounds, span_index, folded_source, source_offsets = _get_tag_source_index(source_text)
+    roster_keys = {remove_silent_word_characters(label).casefold() for label in established_names}
+    spans, quote_bounds, span_index, folded_source, source_offsets, undotted = _get_tag_source_index(source_text)
     # One folded traversal for the whole batch (#2316), so repeated retries do
     # not rescan the source and an occurrence count still spans every entry.
     folded_needles = [remove_silent_word_characters(entry.get("text", "").strip())
@@ -14643,9 +14663,15 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
             if form_index.resolve(label) is None:
                 return None
             return resolve_name_speaker(label)
-        if (match["after"] and match.string[match.end("after"):].lstrip(" \t").startswith(".")
-                and remove_silent_word_characters(name).casefold() in _TAG_ABBREVIATIONS):
-            return None
+        if (match["after"] and len(name.split()) == 1
+                and _TAG_PERIOD.match(match.string, match.end("after"))):
+            # Source attestation alone would let "said J. P. Huddle."
+            # prove J. Neither a partial roster name nor an alias suffices.
+            key = remove_silent_word_characters(name).casefold()
+            # Keep the title guard when the matcher backed off a longer
+            # subject ("Capt. Ben with the air of a tired man").
+            if key not in roster_keys and (key not in undotted or key in _TAG_ABBREVIATIONS):
+                return None
         return resolve_name_speaker(name)
 
     established_pool = established_names | set(aliases.values())
@@ -14672,7 +14698,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         if not after_span:
             return None
         direct = _get_direct_speech_tag(
-            _fold_continuation_line_wraps(after_span[1:]))
+            _fold_continuation_line_wraps(after_span[1:]), roster_keys)
         if not direct:
             return None
         if direct.group("adv_before") and (direct.group("adv_after")
@@ -14713,7 +14739,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         # spaces (#2391 r5).
         line_tail = _get_direct_tag_tail(after[1:])
         tail = _fold_continuation_line_wraps(after[1:])
-        tag = _get_direct_speech_tag(line_tail)
+        tag = _get_direct_speech_tag(line_tail, roster_keys)
         if tag:
             # At most one optional -ly adverb, before or after the verb.
             if tag.group("adv_before") and (tag.group("adv_after")

@@ -97,12 +97,16 @@ class SourceTagTests(unittest.TestCase):
 
     def test_batches_reuse_only_the_current_books_quote_index(self):
         import dialogue_spans
+        import pass_quality as pq
+        pq._get_tag_source_index.cache_clear()
+        self.addCleanup(pq._get_tag_source_index.cache_clear)
         source = '“Wait,” Mara said. “Go\u00adod.” Elena said.'
         second = [{'type': 'SPOKEN', 'text': 'Good.'}]
         with patch.object(dialogue_spans, 'spoken_spans', wraps=dialogue_spans.spoken_spans) as scan:
             first, _ = get_attribution_tag_proofs([{'type': 'SPOKEN', 'text': 'Wait,'}], source, self.NAMES)
             proof, _ = get_attribution_tag_proofs(second, source, self.NAMES)
             self.assertEqual('MARA', first[0]['speaker'])
+            self.assertIn(0, proof)
             self.assertEqual('ELENA', proof[0]['speaker'])
             self.assertEqual('Go\u00adod.', source[slice(*proof[0]['quote_bounds'])])
             self.assertEqual({0: 'MARA'}, get_attribution_tag_evidence(
@@ -110,6 +114,10 @@ class SourceTagTests(unittest.TestCase):
             self.assertEqual(1, scan.call_count)
             self.assertEqual({}, get_attribution_tag_evidence(second, source + ' Good.', self.NAMES))
             self.assertEqual(2, scan.call_count)
+            plain = '“Good.” Elena said.'
+            proof, _ = get_attribution_tag_proofs(second, plain, self.NAMES)
+            self.assertIn(0, proof)
+            self.assertEqual([1, 6], proof[0]['quote_bounds'])
 
     def test_an_abbreviated_title_never_supplies_the_speaker(self):
         names = {'VALE', 'BEN', 'KIT'}
@@ -120,6 +128,13 @@ class SourceTagTests(unittest.TestCase):
                     source = f'“Wait,” returns Vale, “{self.TEXT}” {tag}'
                     self.assertEqual(({}, {}), get_attribution_tag_proofs(self.FROZEN, source, names))
                     self.assertTrue(self.report(source, 'BEN', names)['passed'])
+        for title in ('Capt', 'Col', 'Cpl', 'Pvt'):
+            with self.subTest(undotted=title):
+                source = f'{title} Ben entered. “{self.TEXT}” says {title}. Ben.'
+                self.assertEqual(({}, {}), get_attribution_tag_proofs(self.FROZEN, source, {'VALE', 'BEN'}))
+                self.assertTrue(self.report(source, 'BEN', {'VALE', 'BEN'})['passed'])
+        source = f'Capt Ben entered. “{self.TEXT}” says Capt. Ben with the air of a tired man.'
+        self.assertEqual(({}, {}), get_attribution_tag_proofs(self.FROZEN, source, names))
         source = f'“{self.TEXT}” says Mlle. Anne.'
         proof, _ = get_attribution_tag_proofs(self.FROZEN, source, {'MLLE ANNE', 'MLLE LUCY'})
         self.assertIn(0, proof)
@@ -129,6 +144,49 @@ class SourceTagTests(unittest.TestCase):
         self.assertEqual({0: 'KIT'}, get_attribution_tag_evidence(self.FROZEN, source, names))
         source = f'“First,” says Col. Ben with a nod. “Wait,” returns Vale, “{self.TEXT}”'
         self.assertEqual(({}, {}), get_attribution_tag_proofs(self.FROZEN, source, names, {'COL': 'VALE'}))
+
+    def test_a_period_only_spelling_cannot_prove_its_own_speaker(self):
+        names = {'VALE', 'BEN', 'KIT', 'HUDDLE'}
+        titles = ('Lieut.', 'Mdlle.', 'Mons.', 'Insp.', 'Sen.', 'Gov.', 'Pres.', 'Det.',
+                  'Bro.', 'Sra.', 'Srta.', 'Rt.', 'Comdr.', 'Serg.', 'Sergt.', 'Adjt.',
+                  'Ens.', 'Msgr.', 'Bp.', 'Hr.', 'Frl.', 'Sig.', 'Dña.', "Gen'l.",
+                  'Lieut.-Col.', 'Lt.-Col.', 'Cpt.', 'Cdr.', 'J.', 'J. R.')
+        for title in (*titles, 'J. P.'):
+            speaker = 'Huddle' if title == 'J. P.' else 'Ben'
+            prior = f'{title} {speaker} arrived. {title} {speaker} waited.'
+            for tag in (f'said {title} {speaker}.', f'says {title}\n{speaker} with a nod,'):
+                with self.subTest(tag=tag):
+                    source = f'{prior} “Wait,” returns Vale, “{self.TEXT}” {tag}'
+                    self.assertTrue(self.report(source, speaker.upper(), names)['passed'])
+                    self.assertEqual(({}, {}), get_attribution_tag_proofs(self.FROZEN, source, names))
+
+    def test_only_an_exact_roster_label_can_override_a_period_only_spelling(self):
+        source = f'K. arrived. K. waited. “{self.TEXT}” said K. “Go.”'
+        entries = self.FROZEN + [{'type': 'SPOKEN', 'text': 'Go.'}]
+        for names, aliases in (((), {}), ({'K VALE'}, {}), ({'VALE'}, {'K': 'VALE'})):
+            with self.subTest(names=names):
+                self.assertEqual(({}, {}), get_attribution_tag_proofs(entries, source, names, aliases))
+        self.assertEqual({0: 'K', 1: 'K'}, get_attribution_tag_evidence(entries, source, {'K'}))
+        source = f'The letter J was missing. “{self.TEXT}” said J. P. Huddle.'
+        self.assertEqual({}, get_attribution_tag_evidence(self.FROZEN, source))
+        source = f'“First,” says Lieut. Ben with a nod. “Wait,” returns Vale, “{self.TEXT}”'
+        self.assertEqual(({}, {}), get_attribution_tag_proofs(
+            self.FROZEN, source, {'VALE', 'BEN'}, {'LIEUT': 'VALE'}))
+        # A separate whole word without a period is ordinary name evidence.
+        source = f'Kitten waited. “{self.TEXT}” said Kit. Vale left.'
+        self.assertEqual({}, get_attribution_tag_evidence(self.FROZEN, source))
+        self.assertEqual({0: 'KIT'}, get_attribution_tag_evidence(self.FROZEN, 'Kit came. ' + source))
+
+    def test_a_roster_name_can_end_a_sentence_even_if_it_looks_like_a_rank(self):
+        for name in ('Gen', 'Maj', 'Hon', 'Col', 'Lt', 'Fr', 'St'):
+            for following in ('Vale left.', '“Go.”'):
+                with self.subTest(name=name, following=following):
+                    source = f'“{self.TEXT}” said {name}. {following}'
+                    proof, _ = get_attribution_tag_proofs(self.FROZEN, source, {name.upper(), 'VALE'})
+                    self.assertIn(0, proof)
+                    self.assertEqual(name.upper(), proof[0]['speaker'])
+                    self.assertEqual(name, source[slice(*proof[0]['name_bounds'])])
+                    self.assertEqual(f' said {name}', source[slice(*proof[0]['reporting_tag_bounds'])])
 
     def test_a_short_tail_keeps_only_same_speaker_continuations(self):
         names = {'VALE', 'BEN'}
@@ -2037,7 +2095,12 @@ class SourceTagTests(unittest.TestCase):
         # the saved alias, and an exact dotted alias target is unchanged.
         copied_roster = {'ANNA', 'MR. JOSE'}
         copied_aliases = {'MR. JOSE': 'ANNA'}
-        accented_source = '“Yes,” said José.'
+        # Neither spelling is a whole roster label. Give each an undotted
+        # mention before testing the alias and accent rules below.
+        for spelling in ('José', 'Jose'):
+            self.assertEqual({}, get_attribution_tag_evidence(
+                entry, f'“Yes,” said {spelling}.', copied_roster, copied_aliases))
+        accented_source = 'José waited. “Yes,” said José.'
         self.assertEqual({0: 'JOSÉ'}, get_attribution_tag_evidence(
             entry, accented_source, copied_roster, copied_aliases))
         report = validate_attribution(
@@ -2051,7 +2114,7 @@ class SourceTagTests(unittest.TestCase):
             entry, [{'n': 0, 'speaker': 'JOSÉ'}],
             source_text=accented_source, known_names=copied_roster,
             speaker_aliases=copied_aliases)['passed'])
-        plain_source = '“Yes,” said Jose.'
+        plain_source = 'Jose waited. “Yes,” said Jose.'
         self.assertEqual({0: 'ANNA'}, get_attribution_tag_evidence(
             entry, plain_source, copied_roster, copied_aliases))
         exact_roster = {'ANNA', 'JOSE', 'MS. JOSE'}

@@ -1125,6 +1125,7 @@ class ParseGateChunkTests(unittest.TestCase):
             "The intercom played a warning.")], both)
         self.assert_leads([(lead, [frame], [frame]) for lead in (
             "A warning was played by the brass radio.", "The radio of Capt. Hale played a warning.",
+            "A warning was played by the radio yesterday.",
             "The radio of Captain Hale played a warning.")], both)
         self.assert_leads([(lead, [], []) for lead in (
             "The radio blared a warning yesterday.", "No intercom played a warning.",
@@ -1154,6 +1155,7 @@ class ParseGateChunkTests(unittest.TestCase):
             "As the clerk claimed in 1914 to 1918, the brass radio played a warning yesterday.")], both)
         self.assert_leads([(lead, [], []) for lead in (
             "The radio played a warning yesterday.", "The radio played a warning a fortnight earlier.",
+            "The radio played a warning, a fortnight earlier.",
             "The radio played a warning before the clerk arrived yesterday.")], {"speech"})
 
     def test_a_quoted_lead_is_voiced_separately_from_the_reading(self):
