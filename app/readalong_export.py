@@ -40,7 +40,6 @@ import copy
 import hashlib
 import json
 import logging
-from review_startup import get_safe_file_name
 import os
 import re
 from contextlib import contextmanager
@@ -54,6 +53,7 @@ from export_quality import (get_export_file_identity,
                             get_admitted_export_report, ensure_export_stage_current)
 from readalong_sidecar import (build_readalong_sidecar, get_audio_file_sha256,
                                map_word_spans_to_frames, get_readalong_timing_report)
+from review_startup import get_safe_file_name
 from speech_text import get_speech_preparation
 from script_selection_binding import SELECTION_STATE_RESTORE_ADVICE
 from tts import ExportCancelled, ensure_audio_export_active, iter_timeline, get_trim_bounds_ms

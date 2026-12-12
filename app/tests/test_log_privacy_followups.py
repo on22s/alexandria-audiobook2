@@ -13,6 +13,8 @@ import core
 import lmstudio_settings as settings
 import readalong_export
 import speaker_identity
+import tts
+from project import GENERATION_INPUTS_CHANGED
 from routers import editor
 from tests import test_private_task_logs
 from validation_reporting import get_text_fingerprint
@@ -53,6 +55,31 @@ class WorkerLogs(unittest.TestCase):
             self.assertIn(reason, line)
             self.assertNotIn(PRIVATE, line)
             self.assertNotIn(SENTENCE, line)
+
+    def test_storage_warnings_keep_parse_location_and_disk_reason(self):
+        error = json.JSONDecodeError('Expecting value', SENTENCE + '\n  ', len(SENTENCE) + 3)
+        with self.assertLogs(core.logger, 'WARNING') as captured, \
+             patch.object(core.shutil, 'disk_usage', side_effect=OSError(28, 'No space left on device', PATH)):
+            core._warn_corrupted_json('config', PATH, 'using default', error)
+            self.assertEqual((False, 0), core.check_disk_space(PATH, 1))
+        self.assertIn('line 2 column 3', captured.output[0])
+        self.assertIn('No space left on device', captured.output[1])
+        self.assertNotIn(PRIVATE, str(captured.output))
+        self.assertNotIn(SENTENCE, str(captured.output))
+
+    def test_stream_cleanup_failure_keeps_frames_and_raises_original_error(self):
+        process = SimpleNamespace(pid=123, stdout=io.StringIO())
+        with patch.object(core, 'start_owned_subprocess', return_value=process), \
+             patch.object(core.threading.Thread, 'start', side_effect=RuntimeError('stream failed')), \
+             patch.object(core, 'ensure_failed_subprocess_stopped', side_effect=OSError(MESSAGE)), \
+             self.assertLogs(core.logger, 'ERROR') as captured, self.assertRaisesRegex(RuntimeError, 'stream failed'):
+            core._stream_subprocess_to_logs(['worker'], '.', {'logs': []})
+        log = '\n'.join(captured.output)
+        self.assertIn('Failed to stop subprocess', log)
+        self.assertIn('OSError', log)
+        self.assertIn('_stream_subprocess_to_logs', log)
+        self.assertNotIn('Traceback (most recent', log)
+        self.assertNotIn(PRIVATE, log)
 
     def test_history_failures_preserve_the_worker_result(self):
         for start_error in (None, OSError(MESSAGE)):
@@ -120,6 +147,17 @@ class DiagnosticLogs(unittest.TestCase):
                 ("Timed out on '/srv/O'Brien/PrivateShelf/a.lock' after 5s", "Timed out on 'a.lock' after 5s"),
                 (r"lock on C:\Users\Jane's Audiobooks\a.lock within 5s", "lock on a.lock within 5s"),
                 ('lock on /srv/The "Gull" Books/a.lock within 5s', 'lock on a.lock within 5s'),
+                ("lock on 'PrivateShelf Books/x.lock' for 'a'", "lock on 'x.lock' for 'a'"),
+                ('cannot decode /srv/PrivateShelf Disc 1/01 Intro.mp3', 'cannot decode 01 Intro.mp3'),
+                ('cannot decode /srv/PrivateShelf Disc 1/01.mp3', 'cannot decode 01.mp3'),
+                ('cannot open /srv/PrivateShelf Shelf 7/12', 'cannot open 12'),
+                ("lock on 'PrivateShelf Disc 1/01 Intro.mp3' for 'a'", "lock on '01 Intro.mp3' for 'a'"),
+                ('cannot open /srv/PrivateShelf.json, got 7/12', 'cannot open 12'),
+                ('cannot open /srv/PrivateShelf, got 7/12', 'cannot open 12'),
+                ('cannot open /srv/PrivateShelf Shelf N/A', 'cannot open A'),
+                ('cannot open /srv/PrivateShelf (1/12)', 'cannot open 12)'),
+                (r'cannot open C:\Music\PrivateShelf Disc 1/02 Intro.mp3', 'cannot open 02 Intro.mp3'),
+                ("lock on '/srv/PrivateShelf Vol 2/3 x.lock' after 5s", "lock on '3 x.lock' after 5s"),
                 ('expected 3/4 entries in /srv/PrivateShelf/x.json, got 1/2', 'expected 3/4 entries in x.json, got 1/2'),
                 ('ratio 1/2 of chunk 3/4 failed: N/A', 'ratio 1/2 of chunk 3/4 failed: N/A'),
                 ('bad\tvalue x', 'bad value x'),
@@ -143,6 +181,7 @@ class DiagnosticLogs(unittest.TestCase):
                 (False, None, failure, 'lms_missing'),
                 (False, 'lms', failure, 'lms_load_exit_17'),
                 (False, 'lms', OSError(MESSAGE), 'lms_load_error:OSError'),
+                (True, None, None, 'remote_server_start_failed'),
                 (True, None, failure, 'ssh_exit_17'),
                 (True, None, OSError(MESSAGE), 'ssh_error:OSError')]:
             with self.subTest(expected=expected), redirect_stdout(io.StringIO()) as out, \
@@ -150,7 +189,7 @@ class DiagnosticLogs(unittest.TestCase):
                  patch.object(settings, 'find_lms_binary', return_value=binary), \
                  patch.object(settings, 'get_lmstudio_status', return_value=status), \
                  patch.object(settings, 'get_safe_local_settings', return_value=settings.DEFAULT_SETTINGS), \
-                 patch.object(settings, 'ensure_remote_server_running', return_value=(True, '')), \
+                 patch.object(settings, 'ensure_remote_server_running', return_value=(result is not None, MESSAGE)), \
                  patch.object(settings, '_ssh_run', side_effect=[result]), \
                  patch.object(settings.subprocess, 'run', side_effect=[failure, result]):
                 if remote:
@@ -221,6 +260,35 @@ class EditorLogs(unittest.TestCase):
                     else:
                         self.assertIn(get_text_fingerprint(MESSAGE), state['logs'][-1])
 
+    def test_render_logs_distinguish_fixed_reasons_and_private_tts_failures(self):
+        fixed = [editor.AUDIO_GENERATION_CANCELLED, GENERATION_INPUTS_CHANGED,
+                 'TTS engine not initialized', 'Invalid chunk index', 'Generation returned False']
+        cases = [(message, message) for message in fixed]
+        for error, category in [(MemoryError(), 'out_of_memory'), (TimeoutError(), 'timeout'),
+                                (FileNotFoundError(), 'missing_asset'), (tts.GeneratedAudioError(), 'invalid_audio'),
+                                (tts.UnsupportedVoiceBackendError(), 'unsupported_backend')]:
+            _, action = tts.get_tts_failure_classification(error)
+            message = tts.TTSFailure(category, SENTENCE + ' ' + MESSAGE, action).get_message()
+            cases.append((message, category + ' ' + get_text_fingerprint(message)))
+        for message in (SENTENCE, 'Invalid chunk index ' + SENTENCE):
+            cases.append((message, get_text_fingerprint(message)))
+        for endpoint, method in [(editor.generate_chunk_endpoint, 'generate_chunk_audio'),
+                                 (editor.generate_batch_endpoint, 'generate_chunks_parallel'),
+                                 (editor.generate_batch_fast_endpoint, 'generate_chunks_batch')]:
+            single = method == 'generate_chunk_audio'
+            for message, expected in cases:
+                with self.subTest(method=method, reason=expected):
+                    getattr(self.manager, method).return_value = ((False, message) if single else
+                        {'completed': [], 'failed': [(0, message)]})
+                    request = 0 if single else editor.BatchGenerateRequest(indices=[0])
+                    asyncio.run(endpoint(request, None))
+                    state = self.run_job('audio')
+                    cancelled = single and message == editor.AUDIO_GENERATION_CANCELLED
+                    self.assertEqual('cancelled' if cancelled else 'failed', state['status'])
+                    self.assertEqual(None if cancelled else message, state['error'])
+                    self.assertIn('failed: ' + expected, state['logs'][-1])
+                    self.assertNotIn(SENTENCE, str(state['logs']))
+
     def test_restore_refusal_has_frame_evidence_without_a_traceback(self):
         with patch('take_restoration.capture_restore_target'), \
              patch('take_restoration.restore_editor_take', side_effect=PermissionError(13, 'denied', PATH)), \
@@ -246,6 +314,8 @@ class EditorLogs(unittest.TestCase):
                     def fail(*args, **kwargs):
                         progress = args[2] if args else kwargs['progress_callback']
                         progress('Reading ' + PATH)
+                        if key == 'chapter_export':
+                            progress('Writing chapter 3 (1/12)')
                         if raised:
                             raise PermissionError(13, 'denied', PATH)
                         return False, MESSAGE
@@ -257,7 +327,26 @@ class EditorLogs(unittest.TestCase):
                         asyncio.run(endpoint(*args))
                     state = self.run_job(key)
                     self.assertIn('Reading voice.pt', state['logs'])
+                    if key == 'chapter_export':
+                        self.assertIn('Writing chapter 3 (1/12)', state['logs'])
                     self.assertIn(PATH, state['error'] if key == 'audio' else state['result']['message'])
+
+    def test_epub_progress_is_safe_in_live_and_saved_logs(self):
+        def build(manager, cancel, progress, **kwargs):
+            progress('Reading ' + PATH)
+            return False, MESSAGE
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(editor, 'DATA_DIR', tmp), \
+             patch.object(core, 'API_LOG_DIR', tmp), patch.object(core, 'is_task_running', return_value=False), \
+             patch.object(readalong_export, 'build_epub_export', side_effect=build):
+            editor._start_readaloud_epub(None, None)
+            state = self.run_job('readaloud_epub')
+            self.assertIn('Reading voice.pt', state['logs'])
+            self.assertEqual(MESSAGE, state['result']['message'])
+            saved = Path(tmp, 'readaloud_epub-latest.log').read_text(encoding='utf-8')
+            self.assertIn('Reading voice.pt', saved)
+            self.assertNotIn(PRIVATE, saved)
+            self.assertNotIn('tts.invalid', saved)
 
     def test_word_timing_and_speech_keep_the_http_detail(self):
         async def run(task, callback, **kwargs):
@@ -280,16 +369,32 @@ class EditorLogs(unittest.TestCase):
              patch.object(editor.voice_drift, 'get_speaker_model_python'), \
              patch.object(editor.voice_drift, 'check_voice_drift', return_value={'error': MESSAGE}):
             asyncio.run(editor.drift_check_endpoint(editor.DriftCheckRequest(), None))
-            self.run_job('drift_check')
+            self.assertIn('NOT MEASURED: Cannot open voice.pt at <redacted>', self.run_job('drift_check')['logs'])
+
+    def test_drift_flag_keeps_score_and_reference_name(self):
+        report = {'error': None, 'results': [dict(index=7, flagged=True, score=0.3, reference=PATH)]}
+        with patch.object(editor, '_load_voicelab_config', return_value={}), patch.object(editor, 'safe_load_json'), \
+             patch.object(editor.voice_drift, 'get_speaker_model_python'), \
+             patch.object(editor.voice_drift, 'check_voice_drift', return_value=report), \
+             patch.object(editor.voice_drift, 'apply_drift_results', return_value=1):
+            asyncio.run(editor.drift_check_endpoint(editor.DriftCheckRequest(), None))
+            self.assertIn('  Chunk 7 drifted: 0.3 vs voice.pt', self.run_job('drift_check')['logs'])
+
     def test_outlier_worker_does_not_log_private_paths(self):
-        from chunk_outlier_check import OutlierCheckError
-        for error in (OutlierCheckError(MESSAGE), OSError(MESSAGE)):
+        from chunk_outlier_check import OutlierCheckCancelled, OutlierCheckError
+        for error in (OutlierCheckCancelled(MESSAGE), OutlierCheckError(MESSAGE), OSError(MESSAGE)):
             with self.subTest(error=error), patch.object(editor, 'is_task_running', return_value=False), \
                  patch('chunk_outlier_check.get_outlier_snapshot', return_value={'chunks': []}), \
                  patch('chunk_outlier_check.check_chunk_outliers', side_effect=error), \
                  self.assertLogs(editor.logger, 'ERROR') if isinstance(error, OSError) else nullcontext() as captured:
                 asyncio.run(editor.outlier_check_endpoint(Mock(), None))
-                self.assertEqual('failed', self.run_job('outlier_check')['status'])
+                state = self.run_job('outlier_check')
+                if isinstance(error, OutlierCheckCancelled):
+                    self.assertEqual('cancelled', state['status'])
+                    self.assertIsNone(state['error'])
+                    self.assertIn('Cannot open voice.pt at <redacted>', state['logs'])
+                else:
+                    self.assertEqual('failed', state['status'])
                 if captured:
                     self.assertNotIn(PRIVATE, str(captured.output))
 

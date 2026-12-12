@@ -412,7 +412,8 @@ class SingleChunkTaskReportingTests(unittest.TestCase):
                     self.assertEqual('error',saved['status'])
                     self.assertEqual(message,saved['error'])
                     from validation_reporting import get_log_safe_value
-                    self.assertEqual('Generation failed: '+get_log_safe_value(message, allow_label=False),terminal['logs'][-1])
+                    reason = get_log_safe_value(message, allow_label=False) if outcome=='engine_error' else message
+                    self.assertEqual('Generation failed: '+reason,terminal['logs'][-1])
                     self.assertFalse(list(Path(manager.voicelines_dir).iterdir()))
                 self.assertEqual(original_script,Path(manager.script_path).read_bytes())
                 self.assertEqual(original_config,Path(manager.voice_config_path).read_bytes())

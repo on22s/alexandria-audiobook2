@@ -77,13 +77,14 @@ from editor_poll_snapshot import EditorPollSnapshots, get_snapshot_digest
 from editor_review_facts import get_editor_review_facts
 from speech_verification_receipt import get_speech_verification_chunk_view
 from utils import safe_load_json, is_path_inside, is_windows_reserved_device_name
-from project import (CHAPTER_EXPORT_DIR, CHAPTER_TEMPLATE_FIELDS, NARRATOR_GENERATION_FIELDS,
+from project import (GENERATION_INPUTS_CHANGED, CHAPTER_EXPORT_DIR, CHAPTER_TEMPLATE_FIELDS, NARRATOR_GENERATION_FIELDS,
                      DEFAULT_CHAPTER_TEMPLATE, get_chapter_export_rows, get_chapter_selection, get_index_selection,
                      get_chunk_generation_requests, get_playback_pause_plan,
                      get_playback_trim_plan, get_speaker)
 from runtime_estimate import get_book_runtime_estimate
 from routers.voices import get_script_speaker
-from tts import (get_configured_narrator_spelling, get_voice_config_key, is_narrator_name,
+from tts import (GeneratedAudioError, UnsupportedVoiceBackendError, get_tts_failure_classification,
+                 get_configured_narrator_spelling, get_voice_config_key, is_narrator_name,
                  iter_dispatch_voice_names, voice_category, get_chunk_render_voice_selection, get_ensemble_member_names,
                  ExportCancelled, ensure_audio_export_active, get_pause_duration_ms)
 from timeline_anchors import TIMELINE_KEYS, get_style_timeline_index, resolve_timeline_anchors
@@ -1412,7 +1413,7 @@ async def generate_chunk_endpoint(index: int, background_tasks: BackgroundTasks,
                 if success:
                     log(f"Generation complete: {get_safe_file_name(message)}")
                 else:
-                    log(f"Generation failed: {get_log_safe_value(message, allow_label=False)}")
+                    log(f"Generation failed: {_get_render_log_reason(message)}")
             except Exception as exc:
                 logger.error("Single-chunk generation error: %s", get_exception_evidence(exc))
                 _set_audio_task_state(status="failed", error=str(exc))
@@ -1902,6 +1903,29 @@ def _start_merge_audio(background_tasks, request):
         # Keep the existing atomic owned GPU/TTS admission after integrity approval.
     schedule_claimed_background_task(background_tasks, "audio", task)
     return {"status": "started"}
+
+# Project returns the formatted TTSFailure message. Recover the category
+# from its fixed action without copying the classifier's wording here.
+_RENDER_ACTIONS = {
+    action: category
+    for category, action in map(get_tts_failure_classification, (
+        UnsupportedVoiceBackendError(), MemoryError(), GeneratedAudioError(),
+        FileNotFoundError(), TimeoutError()))
+    if action
+}
+
+
+def _get_render_log_reason(message):
+    if message in (AUDIO_GENERATION_CANCELLED, GENERATION_INPUTS_CHANGED,
+                   "TTS engine not initialized", "Invalid chunk index", "Generation returned False"):
+        return message
+    fingerprint = get_log_safe_value(message, allow_label=False)
+    if isinstance(message, str):
+        for action, category in _RENDER_ACTIONS.items():
+            if message.endswith(" " + action):
+                return f"{category} {fingerprint}"
+    return fingerprint
+
 
 def _set_audio_task_state(*, logs_append=None, **fields):
     """Publish audio worker state only while its exact claim is current.
@@ -3495,7 +3519,7 @@ async def generate_batch_endpoint(request: BatchGenerateRequest, background_task
                                           logs_append=msg)
                 if results["failed"]:
                     for idx, err in results["failed"]:
-                        _set_audio_task_state(logs_append=f"  Chunk {idx} failed: {get_log_safe_value(err, allow_label=False)}")
+                        _set_audio_task_state(logs_append=f"  Chunk {idx} failed: {_get_render_log_reason(err)}")
             except Exception as e:
                 logger.error("Batch generation error: %s", get_exception_evidence(e))
                 _set_audio_task_state(status="failed", error=str(e),
@@ -3565,7 +3589,7 @@ async def generate_batch_fast_endpoint(request: BatchGenerateRequest, background
                                           logs_append=msg)
                 if results["failed"]:
                     for idx, err in results["failed"]:
-                        _set_audio_task_state(logs_append=f"  Chunk {idx} failed: {get_log_safe_value(err, allow_label=False)}")
+                        _set_audio_task_state(logs_append=f"  Chunk {idx} failed: {_get_render_log_reason(err)}")
             except Exception as e:
                 logger.error("Batch generation error: %s", get_exception_evidence(e))
                 _set_audio_task_state(status="failed", error=str(e),

@@ -43,7 +43,8 @@ if APP_DIR not in sys.path:
 
 from voicelab_settings import get_profiler_paths
 from voice_manifest import get_voice_manifest, get_resolved_adapter_path, validate_adapter_name
-from adapter_checkpoint_transaction import (ensure_adapter_checkpoint, get_adapter_generation_sha256,
+from adapter_checkpoint_transaction import (AdapterReferenceError, ensure_adapter_checkpoint,
+                                            get_adapter_generation_sha256,
                                             get_adapter_serving_metadata, GENERATION_FILES)
 from device_utils import normalize_device
 from utils import atomic_json_write
@@ -563,21 +564,21 @@ def get_profile_reference(entry, manifest_path):
             if path.is_symlink() or not path.is_file():
                 raise ValueError('Adapter serving artifact must be a regular file: ' + name)
         if (adapter / 'ref_sample.wav').stat().st_size > MAX_REF_WAV_BYTES:
-            raise ValueError('Adapter reference audio exceeds the byte limit')
+            raise AdapterReferenceError('Adapter reference audio exceeds the byte limit')
         generation = get_adapter_generation_sha256(adapter)
         with (adapter / 'ref_sample.wav').open('rb') as handle:
             if os.fstat(handle.fileno()).st_size > MAX_REF_WAV_BYTES:
-                raise ValueError('Adapter reference audio exceeds the byte limit')
+                raise AdapterReferenceError('Adapter reference audio exceeds the byte limit')
             # Bound JSON overhead too; the paired transcript retains its own 1-MiB cap.
             meta = get_adapter_serving_metadata(adapter, MAX_REF_WAV_BYTES + MAX_REF_TEXT_BYTES)
             text = meta['ref_sample_text']
             if len(text.encode('utf-8')) > MAX_REF_TEXT_BYTES:
-                raise ValueError('Adapter reference text exceeds the byte limit')
+                raise AdapterReferenceError('Adapter reference text exceeds the byte limit')
             wav_bytes = handle.read(MAX_REF_WAV_BYTES + 1)
         if len(wav_bytes) > MAX_REF_WAV_BYTES:
-            raise ValueError('Adapter reference audio exceeds the byte limit')
+            raise AdapterReferenceError('Adapter reference audio exceeds the byte limit')
         if get_adapter_generation_sha256(adapter) != generation:
-            raise ValueError('Adapter generation changed during reference capture')
+            raise AdapterReferenceError('Adapter generation changed during reference capture')
     return wav_bytes, text
 
 
@@ -718,7 +719,7 @@ def main() -> int:
             try:
                 atomic_csv_write(csv_rows, args.output_csv)
             except OSError as e:
-                print(f"ERROR: unable to write profile CSV: {type(e).__name__}", flush=True)
+                print(f"ERROR: unable to write profile CSV: {get_safe_error(e)}", flush=True)
                 return 1
             print(f"CSV: {get_safe_file_name(args.output_csv)}")
         print("All already profiled. Use --overwrite to redo.")
@@ -766,12 +767,7 @@ def main() -> int:
             wav_bytes, ref_text = get_profile_reference(entry, args.manifest)
         except Exception as e:
             # Other validation messages can quote a rejected adapter ID.
-            reason = str(e) if isinstance(e, ValueError) and str(e) in (
-                'Adapter reference audio exceeds the byte limit',
-                'Adapter reference text exceeds the byte limit',
-                'Adapter metadata exceeds the byte limit',
-                'Adapter generation changed during reference capture',
-            ) else type(e).__name__
+            reason = str(e) if isinstance(e, AdapterReferenceError) else type(e).__name__
             print(f"  ERROR reading serving reference: {reason}", flush=True)
             errors += 1
             continue
@@ -837,7 +833,7 @@ def main() -> int:
             try:
                 atomic_json_write(manifest, args.manifest, allow_nonatomic_fallback=False)
             except OSError as e:
-                print(f"ERROR: unable to checkpoint profiler manifest: {type(e).__name__}", flush=True)
+                print(f"ERROR: unable to checkpoint profiler manifest: {get_safe_error(e)}", flush=True)
                 return 1
 
         if not llm_failed:
@@ -848,7 +844,7 @@ def main() -> int:
         try:
             atomic_csv_write(csv_rows, args.output_csv)
         except OSError as e:
-            print(f"ERROR: unable to write profile CSV: {type(e).__name__}", flush=True)
+            print(f"ERROR: unable to write profile CSV: {get_safe_error(e)}", flush=True)
             return 1
         print(f"\nCSV: {get_safe_file_name(args.output_csv)}")
 

@@ -266,19 +266,20 @@ class VoiceLabPipelineScriptTests(unittest.TestCase):
             original = '[{"id":"voice","zip_source":"voice.zip"}]'
             Path(manifest_path).write_text(original, encoding="utf-8")
             Path(model_path).write_bytes(b"model")
-            fake_llama = SimpleNamespace(Llama=lambda **kwargs: (_ for _ in ()).throw(
-                RuntimeError("HIP out of memory")))
             argv = ["voice_profiler.py", "--manifest", manifest_path,
                     "--model", model_path, "--output_csv", csv_path]
-            output = io.StringIO()
-            with patch.object(sys, "argv", argv), \
-                 patch.dict(sys.modules, {"llama_cpp": fake_llama}), \
-                 redirect_stdout(output):
-                rc = voice_profiler.main()
-
-            self.assertEqual(1, rc)
-            self.assertIn("insufficient GPU memory", output.getvalue())
-            self.assertEqual(original, Path(manifest_path).read_text(encoding="utf-8"))
+            for message, reason in [("HIP out of memory", "insufficient GPU memory"),
+                                    ("cannot open /srv/PrivateShelf/model.bin",
+                                     "profiler model initialization failed: RuntimeError")]:
+                def fail(**kwargs):
+                    raise RuntimeError(message)
+                with self.subTest(reason=reason), patch.object(sys, "argv", argv), \
+                     patch.dict(sys.modules, {"llama_cpp": SimpleNamespace(Llama=fail)}), \
+                     redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(1, voice_profiler.main())
+                    self.assertIn(reason, output.getvalue())
+                    self.assertNotIn("PrivateShelf", output.getvalue())
+                    self.assertEqual(original, Path(manifest_path).read_text(encoding="utf-8"))
 
     def test_profiler_defaults_are_checkout_and_data_root_relative(self):
         with tempfile.TemporaryDirectory() as checkout, tempfile.TemporaryDirectory() as data:

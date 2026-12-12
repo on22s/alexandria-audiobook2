@@ -482,7 +482,8 @@ def get_safe_file_name(path):
 # A directory can contain spaces and either quote. Keep everything between
 # the first and last path separators private, even if quotes are unbalanced.
 _URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://\S+")
-_NON_PATH_SLASH = re.compile(r"(?<!\S)(?:[0-9]+/[0-9]+|N/A)(?=[.,;:)]?(?:\s|$))")
+_COUNT_RESULT = re.compile(r"^([^\\/\n]*\bexpected [0-9]+/[0-9]+\b[^\n]*, got [0-9]+)/([0-9]+)$", re.M)
+_SLASH_TOKEN = re.compile(r"""(?<!\S)\(?(?:[0-9]+/[0-9]+|N/A)(?=[.,;:)]?(?:\s|$))|['"\\/\n]""")
 _QUOTED_PATH = re.compile(r"""(['"])([^'"\n]*[\\/][^'"\n]*)\1""")
 _PATH = re.compile(
     r"""(?:(?<=['"])[^'"\n\\/]*|(?<![^\s'"])[^\s'"\\/]*)[\\/](?:[^\n]*[\\/])?[^\s'"]*""")
@@ -491,9 +492,22 @@ _PATH = re.compile(
 def get_path_free_text(text, *, syntax_source=False):
     """Free text with paths cut to file names and endpoint URLs removed."""
     text = _URL.sub('<redacted>', str(text).replace('\0', '<redacted>'))
-    # Protect standalone ratios and N/A without splitting a longer path
-    # around them. Restore them only if the path filter kept that text.
-    text = _NON_PATH_SLASH.sub(lambda match: match.group().replace('/', '\0'), text)
+    # Protect the result in "expected N/M entries in <file>, got K/L".
+    # Otherwise, once a path or quote starts, treat "Disc 1/01 Intro.mp3"
+    # as a folder and file even when the slash looks like a fraction.
+    text = _COUNT_RESULT.sub(lambda m: m[1] + '\0' + m[2], text)
+    in_path = False
+
+    def protect_counter(match):
+        nonlocal in_path
+        token = match.group()
+        if len(token) == 1:
+            in_path = token != '\n'
+        elif not in_path:
+            return token.replace('/', '\0')
+        return token
+
+    text = _SLASH_TOKEN.sub(protect_counter, text)
     # Handle a separate quoted file in a diagnostic that also names a
     # bare file. With extra quotes the boundary is ambiguous, so the
     # whole span goes through the conservative filter below.

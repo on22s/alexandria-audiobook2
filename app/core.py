@@ -98,7 +98,8 @@ def _warn_corrupted_json(kind: str, path: str, action: str, e: Exception) -> Non
     falling back to some default. Shared by every site that catches a JSON
     parse failure on a config/state/manifest file - keeps the message format
     in one place instead of over a dozen independently-written copies."""
-    logger.warning(f"Corrupted {kind} at {get_safe_file_name(path)}, {action}: {type(e).__name__}")
+    reason = get_safe_error(e) if isinstance(e, (OSError, json.JSONDecodeError)) else type(e).__name__
+    logger.warning(f"Corrupted {kind} at {get_safe_file_name(path)}, {action}: {reason}")
 
 
 def _load_manifest(path, *, for_update=False, record_diagnostics=True):
@@ -175,7 +176,7 @@ def check_disk_space(path, required_gb):
         free_gb = stat.free / (1024 ** 3)
         return free_gb >= required_gb, free_gb
     except (OSError, ValueError) as e:
-        logger.warning(f"Could not check disk space for {get_safe_file_name(path)}: {type(e).__name__}")
+        logger.warning(f"Could not check disk space for {get_safe_file_name(path)}: {get_safe_error(e)}")
         return False, 0.0
 
 

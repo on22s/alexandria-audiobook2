@@ -380,12 +380,7 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
                        ("[EPOCH]", "[DONE]", "[ERROR]", "[TRAIN] Early", "[TRAIN] Safe",
                         "[DATA] Found", "[DATA] Prepared", "[DATA] Duration",
                         "[DATA] Using reference", "[TRAIN] ===", "[TRAIN]   ")):
-                    # The native split report names the two fixed dataset
-                    # partitions. Filtering across their slashes hides the count.
-                    if not re.fullmatch(r"\[DATA\] Found \d+ entries in train/metadata\.jsonl "
-                                        r"\(\d+ held out in val/ and NOT trained on\)", line):
-                        line = get_path_free_text(line)
-                    print(f"  {line}", flush=True)
+                    print(f"  {get_path_free_text(line)}", flush=True)
             proc.wait()
         finally:
             try:
