@@ -226,6 +226,108 @@ class QwenClaimTests(_FixtureMixin):
         self.assertIn("readaloud_epub", core.GPU_TASKS)
 
 
+class ExportOwnerTests(_FixtureMixin):
+    def test_failed_encoder_close_retains_the_registered_export_until_job_exit(self):
+        import core
+        import windows_subprocess_owner as windows
+        from unittest.mock import Mock
+
+        tmp = self._mkdtmp()
+        editor, manager = self._fixture(tmp)
+        for name, encoder, start in (
+                ("readalong_sidecar", "audio_export.export_pcm_mp3",
+                 lambda tasks: editor._start_readalong_sidecar(tasks, None)),
+                ("audio", "audio_export.export_pcm_mp3",
+                 lambda tasks: editor._start_merge_audio(tasks, None)),
+                ("m4b_export", "m4b_encode.encode_m4b",
+                 lambda tasks: asyncio.run(editor.merge_m4b_endpoint(editor.M4bExportRequest(), tasks))),
+                ("chapter_export", "audio_export.export_audio_segment",
+                 lambda tasks: asyncio.run(editor.export_chapters(editor.ChapterExportRequest(), tasks)))):
+            state = dict(running=False, cancel=False, logs=[])
+            job, process = Mock(), Mock(pid=41)
+            job.get_process_ids.return_value = [42]
+            job.get_active_process_count.side_effect = lambda: len(job.get_process_ids())
+            job.terminate.side_effect = OSError(5, "denied")
+            job.close.side_effect = lambda: setattr(job, "handle", None)
+            control = windows.WindowsOwnerControl(job, process, Mock())
+            with self.subTest(task=name), (Path(tmp) / "gpu.lock").open("a") as gpu, \
+                    patch.dict(core.process_state, {name: state}), \
+                    patch.object(core, "_task_claims", {}), patch.object(core, "_gpu_leases", {}), \
+                    patch.object(core, "acquire_gpu_lock", return_value=gpu), \
+                    patch.object(core, "release_gpu_lock") as release, \
+                    patch.object(windows, "_retained_windows_owners", set()):
+                tasks = _CaptureTasks()
+                reap = core._reap_gpu_leases
+                with patch.object(core, "_reap_gpu_leases"):
+                    start(tasks)
+                    claim = core._task_claims[name]
+                    lease = claim["lease"]
+                    self.addCleanup(lambda lease=lease: lease.close() if not lease.closed else None)
+                    claim["lease"] = Mock(wraps=lease)
+                    function, args, kwargs = tasks.registered[0]
+                    with patch(encoder, side_effect=lambda *a, **kw: control.close()) as encode, \
+                            self.assertLogs(level="ERROR"), \
+                            self.assertRaises(windows.WindowsOwnerCleanupError) as raised:
+                        function(*args, **kwargs)
+                    encode.assert_called_once()
+                self.assertIs(control.cleanup_error, raised.exception)
+                self.assertEqual("cleanup_failed", claim["phase"])
+                self.assertIs(process, state["process"])
+                self.assertEqual("failed", (state if name == "audio" else state["result"])["status"])
+                self.assertTrue(core.get_task_lifecycle(name)["ownership_unconfirmed"])
+                with self.assertRaisesRegex(core.HTTPException, "already running"):
+                    core.check_global_gpu_lock(name)
+                if name != "audio":
+                    core.check_global_gpu_lock("audio")
+                claim["lease"].close.assert_not_called()
+                release.assert_not_called()
+                job.get_process_ids.return_value = []
+                control._cleanup_retry_at = 0
+                with patch.object(core.time, "sleep", side_effect=AssertionError("job still held")):
+                    reap()
+                self.assertFalse(core.release_gpu_task_claim(name, claim["id"]))
+                job.close.assert_called_once_with()
+                claim["lease"].close.assert_called_once_with()
+                self.assertEqual(int(name == "audio"), release.call_count)
+                retry = _CaptureTasks()
+                start(retry)
+                pending = core.get_task_lifecycle(name)
+                function, args, kwargs = retry.registered[0]
+                retry_target = "readalong_export.build_sidecar_export" if name == "readalong_sidecar" else encoder
+                with patch(retry_target, side_effect=PermissionError("ordinary failure")) as encode:
+                    function(*args, **kwargs)
+                encode.assert_called_once()
+                self.assertEqual("running", pending["status"])
+                self.assertEqual("failed", (state if name == "audio" else state["result"])["status"])
+                self.assertNotIn(name, core._task_claims)
+                self.assertFalse(core.get_task_lifecycle(name)["ownership_unconfirmed"])
+
+        import readalong_export
+        with patch("audio_export.export_pcm_mp3", side_effect=PermissionError("ordinary encode")):
+            ok, message = readalong_export.build_sidecar_export(manager, lambda: False)
+        self.assertFalse(ok)
+        self.assertIn("ordinary encode", message)
+
+    def test_finished_media_probe_preserves_owner_failure_and_wraps_ordinary_io(self):
+        import export_quality as quality
+        from windows_subprocess_owner import WindowsOwnerCleanupError
+        from unittest.mock import Mock
+
+        path = Path(self._mkdtmp()) / "stage.mp3"
+        path.write_bytes(b"stage")
+        plan = quality.get_export_quality_plan(24000, 24000, 1, format_name="mp3")
+        owner = Mock()
+        owner.job.get_process_ids.return_value = [42]
+        failure = WindowsOwnerCleanupError(owner, OSError(5, "denied"))
+        with patch.object(quality, "_run_owned_check", side_effect=PermissionError("ordinary")):
+            with self.assertRaisesRegex(quality.ExportQualityError, "ordinary"):
+                quality.validate_finished_export(path, plan)
+        with patch.object(quality, "_run_owned_check", side_effect=failure):
+            with self.assertRaises(WindowsOwnerCleanupError) as raised:
+                quality.validate_finished_export(path, plan)
+            self.assertIs(failure, raised.exception)
+
+
 class ReadaloudOwnerTests(_FixtureMixin):
     def test_source_capture_preserves_cleanup_error_without_selected_source(self):
         import readalong_export as export

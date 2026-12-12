@@ -2989,6 +2989,7 @@
   , "test_cancellable_audio_export": [
     "tests.test_cancellable_audio_export.CancellableAudioExportTests.test_cancel_during_native_worker_reaps_child_and_preserves_previous_chapter"
     , "tests.test_cancellable_audio_export.CancellableAudioExportTests.test_encoder_failure_preserves_previous_output_and_cleans_staging"
+    , "tests.test_cancellable_audio_export.CancellableAudioExportTests.test_failed_forced_stop_preserves_export_cancellation_but_not_owner_failure"
     , "tests.test_cancellable_audio_export.CancellableAudioExportTests.test_fresh_wav_worker_needs_no_application_or_model_import"
     , "tests.test_cancellable_audio_export.CancellableAudioExportTests.test_full_and_incremental_chapter_encoder_cancel_preserves_outputs_and_manifest"
     , "tests.test_cancellable_audio_export.CancellableAudioExportTests.test_real_mp3_encoding_produces_decodable_audio"
@@ -6997,9 +6998,12 @@
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_declarations_that_already_match_or_are_not_encodings_are_unchanged"
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_every_declaration_in_a_page_names_utf8"
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_labels_that_are_utf8_or_not_declarations_stay_put"
+    , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_manifest_properties_use_xml_whitespace_for_overlay_and_cover"
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_namespace_and_prefix_scoping_for_meta_elements"
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_non_ascii_whitespace_around_utf8_label_is_rewritten"
+    , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_unicode_namespace_scopes_and_meta_only_rewrites"
     , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_unterminated_markup_is_consumed_by_one_match"
+    , "tests.test_epub_readaloud.ReencodedMetaCharsetTests.test_validator_refuses_stale_xhtml_charset_after_build"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_generated_navigation_report_includes_unlabelled_nested_points"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_legacy_auxiliary_pages_export_like_the_utf8_control"
     , "tests.test_epub_readaloud.RetainedLegacyXhtmlExportTests.test_legacy_navigation_document_exports_in_the_same_copy_path"
@@ -14486,7 +14490,9 @@
     , "tests.test_readalong_player_js.ReadalongPlayerJsTests.test_wrong_audio_generic_playback_but_sync_gated"
   ]
   , "test_readalong_qwen": [
-    "tests.test_readalong_qwen.QwenBuildTests.test_builder_accepts_canonical_capability_runtime_identity"
+    "tests.test_readalong_qwen.ExportOwnerTests.test_failed_encoder_close_retains_the_registered_export_until_job_exit"
+    , "tests.test_readalong_qwen.ExportOwnerTests.test_finished_media_probe_preserves_owner_failure_and_wraps_ordinary_io"
+    , "tests.test_readalong_qwen.QwenBuildTests.test_builder_accepts_canonical_capability_runtime_identity"
     , "tests.test_readalong_qwen.QwenBuildTests.test_chunk_build_unchanged"
     , "tests.test_readalong_qwen.QwenBuildTests.test_model_language_subset_refuses_before_assembly"
     , "tests.test_readalong_qwen.QwenBuildTests.test_qwen_build_sentence_pars_and_receipt"

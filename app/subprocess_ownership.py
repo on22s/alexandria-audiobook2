@@ -201,7 +201,7 @@ class OwnedSubprocessCancelled(ValueError):
 
 
 @contextmanager
-def _keep_cancellation_primary(error):
+def _keep_cancellation_primary(error, cancellation_types=(OwnedSubprocessCancelled,)):
     """Raise a stop failure, unless it would replace a cancellation in flight.
 
     A cancelled job must still be reported as cancelled, so the stop failure
@@ -210,9 +210,16 @@ def _keep_cancellation_primary(error):
     try:
         yield
     except BaseException as cleanup_error:
-        if isinstance(error, OwnedSubprocessCancelled):
+        if isinstance(error, cancellation_types):
             raise error from cleanup_error
         raise
+
+
+def keep_export_cancellation_primary():
+    """Guard only a failed stop. Owner close must still reach the task runner."""
+    # Queue and remote launchers deploy subprocess_ownership by itself.
+    from audio_generation_owner import ExportCancelled
+    return _keep_cancellation_primary(sys.exc_info()[1], (OwnedSubprocessCancelled, ExportCancelled))
 
 
 def release_owned_subprocess(process, error=None):
