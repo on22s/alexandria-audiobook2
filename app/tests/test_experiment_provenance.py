@@ -420,6 +420,18 @@ class ReproducibleHarnessTests(unittest.TestCase):
                 mutate(changed["git"])
                 self.assertNotEqual("verified", check_harness_provenance(changed, str(clone))[0])
 
+    def test_provenance_records_prefix_sibling_by_basename(self):
+        from argparse import Namespace
+        from experiments.provenance import provenance
+        sibling = self.repo.with_name(self.repo.name + "tmp")
+        args = Namespace(root=str(self.repo), inside=str(self.repo / "run/inputs.json"),
+                         outside=str(sibling / "run/manifest.json"),
+                         escaped=str(self.repo / ".." / sibling.name / "run/goals.md"))
+        with patch("experiments.provenance.REPO", str(self.repo)):
+            captured = provenance("fixture.py", args)
+        self.assertEqual({"root": ".", "inside": os.path.join("run", "inputs.json"),
+                          "outside": "manifest.json", "escaped": "goals.md"}, captured["args"])
+
     def test_provenance_captures_commit_tree_proof_only_for_clean_source(self):
         from experiments.provenance import provenance
         commit = self.commit("capture\n")
