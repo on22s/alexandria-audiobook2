@@ -72,7 +72,8 @@ class AutoQuoteMentionTests(unittest.TestCase):
         for text in ('The words “Life is real” were written for him.', 'The words “Hold fast!” were carved in stone.',
                      'She saw these words appended, "North wall."', 'A sermon called in the printed volume, “Light.”',
                      'It was called “Daybreak.”', 'I saw the title--it was "Snow;" I left.',
-                     'I saw the title, it was “Snow.”'):
+                     'I saw the title, it was “Snow.”',
+                     'I pondered the signification of "Rain," then saw the title--it was "Snow;" I left.'):
             with self.subTest(text):
                 self.assert_saved(text, [narrator(text)], [narrator(text)])
                 self.assert_hint(text, [narrator(text)])

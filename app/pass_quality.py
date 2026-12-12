@@ -3304,6 +3304,7 @@ def _walk_auto_quote_rows(source, entries, spans, first, continuations=()):
 _AUTO_WRITTEN_LEAD = re.compile(
     r"\b(?:called(?:\s+(?:in\s+the\s+(?:printed\s+)?volume|the\s+(?:book|sermon|story)))?,?"
     r"|(?:the|these|those)\s+words(?:\s+appended,?)?|words\s+appended,?"
+    r"|the\s+(?:signification|meaning)\s+of"
     r"|the\s+title(?:\s+of\s+the\s+book)?\s*(?:[,—–-]+\s*(?:it\s+)?)?(?:was|is))\s*$", re.I)
 _AUTO_HINT_LETTER = re.compile(r"[A-Z][+\-−]{0,2}")
 _AUTO_HINT_DASH_AFTER = re.compile(r"\s*[—–-]")
