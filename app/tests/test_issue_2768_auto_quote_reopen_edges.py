@@ -156,6 +156,9 @@ class InchOrCloserTests(unittest.TestCase):
     def test_only_a_first_curly_opener_settles_a_quoted_number(self):
         text = "He saw the big black number “21”, and crosses.\n\n“Oh, kisses,” he laughed."
         self.assertFalse(pq._has_inch_or_reopen_mark(text))
+        # The quoted number may end its paragraph.
+        self.assertFalse(pq._has_inch_or_reopen_mark(
+            "He saw the number “21”\n\n“Oh, kisses,” he laughed."))
         self.assertEqual([("NARRATOR", "He saw the big black number"), ("SPOKEN", "21"),
                           ("NARRATOR", ", and crosses."), ("SPOKEN", "Oh, kisses,"),
                           ("NARRATOR", "he laughed.")], certified(text))

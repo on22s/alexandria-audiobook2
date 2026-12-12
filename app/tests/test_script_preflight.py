@@ -3342,6 +3342,11 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         gap = " She walked to the door and waited for the rain to stop." * 3
         source = f"'{start},' she said.{gap} 'now.' " + f'"{start} now," he said.'
         self._assert_capacity(source, start + " now.", 2, 1)
+        # A double-quoted speech before the copy must not hide the reply's opener.
+        source = (f"\"Hi,\" he said. '{start},' she said, 'now.'\n\n"
+                  f"{start} now, she thought.")
+        self._assert_capacity(source, start + " now.", 2, 2)
+        self._assert_capacity(source, start + " now.", 3, 2)
 
     def test_an_apostrophe_never_bounds_a_single_quoted_body(self):
         """Apostrophes stay inside a single-quoted body (#2887).
