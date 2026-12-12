@@ -559,6 +559,15 @@ class QuoteWalkerAmbiguityTests(unittest.TestCase):
                 for mode, decision in decisions.items():
                     self.assertEqual((expected, "quote_presegmented"), decision, mode)
 
+        # With either closer missing, Skip would save the tag as speech.
+        for source in (original.replace("Wojna”", "Wojna"), original.replace(",” Ma", ", Ma")):
+            with self.subTest(missing_closer=source):
+                analysis, decisions = _decide(source)
+                self.assertTrue(analysis["uncertain_single_quoted_speech"])
+                self.assertTrue(is_marks_split_unvouched(analysis))
+                self.assertEqual((None, None), decisions["auto"])
+                self.assertEqual("quote_forced", decisions["quotes"][1])
+
     def test_a_term_inside_one_speech_keeps_mains_regions(self):
         # Review 4 L1 and L2: the certified split is main's, read by hand.
         expected = {

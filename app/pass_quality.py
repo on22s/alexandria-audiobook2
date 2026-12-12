@@ -432,6 +432,13 @@ def _find_orphan_single_closer(text, index, limit, memo, opener):
         while level is not None and level[0] > opener:
             level = level[1]
         if level is not None and level[0] in closes:
+            # A nested English title can take the only closer of a Polish
+            # speech. That pair cannot settle a term while the outer speech
+            # is still missing its own closer (#2775).
+            low = open_at.get("„")
+            if (text[level[0]] == "“" and low is not None
+                    and low[0] < level[0] and low[0] not in closes):
+                continue
             memo.setdefault("settled_levels", []).append((level[0], closes[level[0]]))
             return -1
     open_marks = {}  # the openers after `index` still unclosed
