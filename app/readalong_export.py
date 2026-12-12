@@ -88,6 +88,7 @@ def _open_retained_epub(path, cancel_check=None):
 def get_retained_epub_bytes(path, cancel_check=None):
     """Read one bounded retained upload once, checking its descriptor version."""
     import io
+    from audio_source_io import EpubSizeLimitError
     with _open_retained_epub(path, cancel_check) as stream, io.BytesIO() as content:
         size = 0
         while True:
@@ -97,7 +98,7 @@ def get_retained_epub_bytes(path, cancel_check=None):
                 break
             size += len(block)
             if size > MAX_RETAINED_EPUB_BYTES:
-                raise ValueError("Retained EPUB grew beyond its bound.")
+                raise EpubSizeLimitError()
             content.write(block)
         return content.getvalue()
 

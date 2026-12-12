@@ -535,14 +535,12 @@ def _get_extracted_segment_texts(raw, path, root, segments):
     return {element: _visible_text(shadow, _EXCLUDE_METADATA) for element, shadow in segment_roots.items()}
 
 
-def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments, get_targets, chunk):
+def _get_inserted_title_prefixes(archive_bytes, path, media_type, root, segments, get_targets):
     """Map real insertion offsets to segment starts in the unlabelled chapter."""
     if _first_visible_body(root)[1] is None:
         return {}
     targets = get_targets().get(path, ())
-    chunk_words = set(chunk)
-    if not any(words[0] in chunk_words
-               for _, label in targets if (words := get_spoken_words(label))):
+    if not targets:
         return {}
     from routers.script import _get_epub_toc_title_decisions, get_epub_resource_text_with_anchors
     from speech_policy import SCENE_BREAK_MARKER
@@ -1263,7 +1261,9 @@ def map_spine_to_chunks(spine_segments, script_entries, *, start=0, threshold=No
                                 initial_consumed=consumed)
                 if allow_span else (None, cursor, False, (), {}))
             if not members and inserted_titles is None and get_inserted_titles is not None:
-                inserted_titles = get_inserted_titles(script_words[cursor])
+                # A span can reach a label several chunks past the cursor.
+                # Cache the document's insertions independently of that cursor.
+                inserted_titles = get_inserted_titles()
             if not members and allow_span and inserted_titles:
                 # A single chunk can cover the preceding paragraph, an
                 # inserted title and its paragraph. Require exact book order

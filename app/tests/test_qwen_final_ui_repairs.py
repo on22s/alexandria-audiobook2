@@ -11,6 +11,27 @@ import tests.test_qwen_review_v2_repairs as review_helpers
 
 
 class FinalUiRepairTests(fixtures._FixtureMixin):
+    def test_retained_epub_byte_read_reports_growth_after_admission(self):
+        import audio_source_io
+        import readalong_export
+        source = Path(self._mkdtmp()) / "book.source.epub"
+        source.write_bytes(b"book")
+        checks = 0
+
+        def grow_after_open():
+            nonlocal checks
+            checks += 1
+            if checks == 2:
+                with source.open("ab") as writer:
+                    writer.write(b"C")
+            return False
+
+        with patch.object(readalong_export, "MAX_RETAINED_EPUB_BYTES", 4):
+            with self.assertRaises(audio_source_io.EpubSizeLimitError) as caught:
+                readalong_export.get_retained_epub_bytes(source, grow_after_open)
+        self.assertEqual(b"bookC", source.read_bytes())
+        self.assertEqual("EPUB grew beyond its size limit.", str(caught.exception))
+
     def _run_late_cancel(self, kind, *, reset=False):
         scenario = r"""
 (async function() {

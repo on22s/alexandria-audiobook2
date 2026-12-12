@@ -2669,7 +2669,8 @@ if EPUB_AVAILABLE:
                 try:
                     root = epub_package.parse_epub_xhtml_chapter(data, errors='strict')
                     nav = get_toc_navigation(root)
-                except (ET.ParseError, EpubMarkupRefusal, epub_package.EpubXmlEncodingError):
+                except (ET.ParseError, EpubMarkupRefusal, epub_package.EpubMarkupRefusal,
+                        epub_package.EpubXmlEncodingError):
                     nav = None
                 if nav is None:
                     if self.allow_missing_toc:

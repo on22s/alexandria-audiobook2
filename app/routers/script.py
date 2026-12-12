@@ -1399,15 +1399,19 @@ def _get_epub_toc_title_decisions(text, anchor_positions, toc_targets, *, hidden
             continue
         present = _toc_title_already_present(label, text[position:position + 500])
         if position and not present:
-            # A block's anchor precedes the separator that the extractor
-            # flushes with the next text. Inline and terminal anchors belong
-            # to the current paragraph. Never split a word or glue a label
-            # to the previous sentence.
+            boundary = text.rfind('\n\n', 0, position)
+            start = boundary + 2 if boundary >= 0 else 0
             if text.startswith('\n\n', position):
-                position += 2
+                # A trailing heading anchor and the next block's anchor can
+                # share this offset. Only suppress a complete preceding title.
+                present = _normalize_toc_label(text[start:position]) == _normalize_toc_label(label)
+                if not present:
+                    position += 2
             else:
-                boundary = text.rfind('\n\n', 0, position)
-                position = boundary + 2 if boundary >= 0 else 0
+                # Inline anchors use their paragraph start. An anchor after
+                # the final paragraph places the title before that paragraph.
+                position = start
+                present = _toc_title_already_present(label, text[position:position + 500])
         reason = 'label_already_near_target' if present else 'insert_navigation_label'
         decisions.append({'fragment': fragment, 'label': label, 'position': position, 'reason': reason})
     return decisions
@@ -1568,6 +1572,11 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         validate_epub_archive(epub_path, archive_bytes=archive_bytes)
     source = io.BytesIO(archive_bytes) if archive_bytes is not None else epub_path
     with zipfile.ZipFile(source, 'r') as zf:
+        # Read-along retains the whole archive, including unused assets.
+        # Check ZIP names here, before following any navigation or spine link.
+        for member in zf.namelist():
+            if not is_safe_epub_member_name(member, allow_directory=True):
+                raise ValueError(f"Unsafe EPUB archive member: {member}")
         # Share the package parser with bounded publication metadata review.
         if report is not None:
             opf_path, opf, package_details = get_epub_package(zf, include_details=True)
@@ -1745,8 +1754,6 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
                     f'Missing EPUB spine resource at spine index {spine_index}: '
                     f'{declared_href!r} is not in the archive',
                     spine_index=spine_index, item_id=item_id, resource=declared_href)
-            if not is_safe_epub_member_name(member, strict=False):
-                raise ValueError(f"Unsafe EPUB archive member: {member}")
             href = member
             # Counted before the linear decision: this is a declared text
             # document even when it is outside the primary reading order, so a

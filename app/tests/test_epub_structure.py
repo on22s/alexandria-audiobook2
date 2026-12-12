@@ -1,18 +1,115 @@
 """Synthetic EPUB navigation, chapter text and exported timing agree."""
 import io
 import unittest
+import zipfile
 
 import alexandria_alignment as alignment
-from epub_readaloud import get_spine_documents
+from epub_readaloud import _read_archive_member_bounded, get_spine_documents
 from routers.script import extract_epub_text
 from tests.test_epub_head_metadata import _export, _make_epub_to, _report_rows
 from tests.test_epub_navigation_document import navigation_epub
+from tests.test_epub_readaloud import _put_member
 from tests.test_epub_readaloud_multibody import XHTML_NS as X
 from tests.test_epub_readaloud_title_prefix import _build, _clips
 from tests.test_epub_readaloud_uri import make_epub3
 
 
 class EpubStructureTests(unittest.TestCase):
+    def test_script_copy_recovers_from_package_navigation_refusal(self):
+        # CI can import the package before the CLI tests load their own copy.
+        from tests.test_alignment_regressions import load_script
+        script = load_script('alexandria_alignment')
+        self.assertIsNot(script.EpubMarkupRefusal, alignment.EpubMarkupRefusal)
+        raw = navigation_epub(nav_body='<html/>'.encode('utf-32'))
+        book = script.read_epub_book(io.BytesIO(raw))
+        self.assertFalse(book.toc)
+        self.assertIn(b'Story begins.', book.get_item_with_id('one').content)
+        self.assertIn(b'Story ends.', book.get_item_with_id('two').content)
+
+    def test_empty_first_toc_stops_the_search_across_documents(self):
+        raw = navigation_epub(nav_in_spine=False)
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            package = archive.read('book.opf')
+            nav = archive.read('nav.xhtml')
+        first = b'<item id="first" href="first.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+        raw = _put_member(raw, 'book.opf', package.replace(b'<manifest>', b'<manifest>' + first))
+        empty = (f'<html xmlns="{X}" xmlns:epub="http://www.idpf.org/2007/ops">'
+                 '<body><nav epub:type="toc"><ol/></nav></body></html>')
+        raw = _put_member(raw, 'first.xhtml', empty)
+        self.assertEqual('Story begins.\n\nStory ends.', extract_epub_text('test.epub', archive_bytes=raw))
+        self.assertFalse(get_spine_documents(raw)[-1]['toc'])
+        control = _put_member(raw, 'first.xhtml', nav.replace(b'epub:type="toc"', b'epub:type="landmarks"'))
+        self.assertIn('A Cold Morning', extract_epub_text('test.epub', archive_bytes=control))
+
+    def test_navigation_aliases_refused_before_import_and_publication(self):
+        for filename in ('nav.xhtml', 'toc.ncx'):
+            ncx = filename == 'toc.ncx'
+            raw = navigation_epub(nav_in_spine=False, include_ncx=ncx, omit_nav_member=ncx)
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                package = archive.read('book.opf')
+                navigation = archive.read(filename)
+            for member in ('.', '..'):
+                with self.subTest(filename=filename, member=member):
+                    changed = package.replace(filename.encode(), member.encode())
+                    book = _put_member(_put_member(raw, 'book.opf', changed), member, navigation)
+                    with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
+                        extract_epub_text('test.epub', archive_bytes=book)
+                    with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
+                        _build(book, ['Story begins.', 'Story ends.'])
+
+    def test_unused_member_names_match_publication_rules(self):
+        raw = make_epub3()
+        for member in ('.', '..', '/', 'OEBPS/..', '/abs.txt', 'C:/x', 'OEBPS/./x', 'a//b'):
+            with self.subTest(member=member):
+                book = _put_member(raw, member, b'')
+                with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
+                    extract_epub_text('test.epub', archive_bytes=book)
+                with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
+                    _build(book, ['Chapter One Hello synthetic world.'])
+        book = _put_member(raw, 'OEBPS/', b'')
+        text = extract_epub_text('test.epub', archive_bytes=book)
+        self.assertEqual('Chapter One\n\nHello synthetic world.', text)
+        _build(book, [text])
+
+    def test_strict_archive_members_and_tolerant_double_slash(self):
+        self.assertFalse(alignment.is_safe_epub_member_name('//', strict=False))
+        for name in ('a\\b', 'a\x00b', '/a', 'C:/a', 'a/../b', 'a/./b', 'a//b', 'a/'):
+            with self.subTest(name=name):
+                self.assertFalse(alignment.is_safe_epub_member_name(name))
+        raw = _put_member(make_epub3(), 'OEBPS/./x', b'asset')
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
+                _read_archive_member_bounded(archive, 'OEBPS/./x', 10)
+
+    def test_existing_title_is_spoken_and_highlighted_once(self):
+        for body, expected, position in (
+                ('<h2>Chapter One<a id="c1"/></h2><p>Body.</p>', 'Chapter One\n\nBody.', 11),
+                ('<p><b>Chapter One</b><a id="c1"/></p><p>Body.</p>', 'Chapter One\n\nBody.', 11),
+                ('<p>Chapter One <span id="c1">begins</span> here.</p>', 'Chapter One begins here.', 0),
+                ('<p>Before <span id="c1">Chapter One</span> here.</p>', 'Before Chapter One here.', 7)):
+            with self.subTest(body=body):
+                raw = _make_epub_to(f'<html xmlns="{X}"><body>{body}</body></html>', 'c1')
+                text, rows = _report_rows(raw, 'navigation_target')
+                self.assertEqual(expected, text)
+                self.assertEqual('label_already_near_target', rows[0]['reason'])
+                self.assertEqual(position, rows[0]['position'])
+                for qwen in (False, True):
+                    clips, _ = _clips(_build(raw, text.split('\n\n'), qwen=qwen)[0])
+                    self.assertEqual(expected.split('\n\n'), [clip[1] for clip in clips])
+
+    def test_title_in_later_chunk_of_a_paragraph_span(self):
+        body = '<p>Rain falls.</p><p id="c1">Alpha.</p>'
+        raw = _make_epub_to(f'<html xmlns="{X}"><body>{body}</body></html>', 'c1')
+        text, rows = _report_rows(raw, 'navigation_target')
+        self.assertEqual('Rain falls.\n\nChapter One\n\nAlpha.', text)
+        self.assertEqual(len('Rain falls.\n\n'), rows[0]['position'])
+        chunks = text.split(' ', 1)
+        _build(raw, chunks)
+        clips, _ = _clips(_build(raw, chunks, qwen=True)[0])
+        self.assertEqual([('Rain falls.', '00:00:00.000', '00:00:00.650'),
+                          ('Alpha.', '00:00:01.150', '00:00:01.400')],
+                         [(clip[1], *clip[2:]) for clip in clips])
+
     def test_first_xml_toc_in_all_readers(self):
         link = '<ol><li><a href="one.xhtml">First</a></li></ol>'
         later = '<nav epub:type="toc">' + link.replace('First', 'Later') + '</nav>'
