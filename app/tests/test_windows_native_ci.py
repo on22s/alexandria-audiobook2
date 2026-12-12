@@ -4932,6 +4932,7 @@ class NativeWindowsCiTests(unittest.TestCase):
                    if isinstance(node, ast.FunctionDef) and node.name.startswith('test_')}
         self.assertEqual({'test_inherited_pipe_retains_detached_child_ownership',
                           'test_closed_pipe_retains_detached_child_ownership',
+                          'test_readaloud_retains_live_job_until_exit_and_allows_fresh_build',
                           'test_current_python_environment_override_and_explicit_handle_are_preserved',
                           'test_inherited_hidden_drive_environment_survives_python_bootstrap',
                           'test_native_high_bit_worker_exit_status_is_preserved',
@@ -4943,10 +4944,12 @@ class NativeWindowsCiTests(unittest.TestCase):
         self.assertEqual({'test_private_stage_finish_removes_stage_and_slot',
                           'test_hard_exit_recovery_removes_private_slot',
                           'test_live_owner_is_preserved'}, retirement_methods)
-        self.assertIn('result.testsRun == 9 and not result.skipped', source)
+        self.assertIn('result.testsRun == 10 and not result.skipped', source)
         workflow = (ROOT / '.github/workflows/tests.yml').read_text().split('  windows-owner:', 1)[1]
         self.assertIn('runs-on: windows-latest', workflow)
         self.assertIn('run: python tests/native_windows_owner_checks.py', workflow)
+        self.assertLess(workflow.index('Verify native Windows transaction codec executables'),
+                        workflow.index('run: python tests/native_windows_owner_checks.py'))
         self.assertIn('python -m venv --system-site-packages .native-owner-venv', workflow)
         self.assertIn('assert sys.executable != sys._base_executable', workflow)
         self.assertIn('.native-owner-venv/Scripts/python.exe tests/native_windows_owner_checks.py', workflow)

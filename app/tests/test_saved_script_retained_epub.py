@@ -1385,6 +1385,8 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
         """Nonregular read-aloud artifacts are refused at the route, never served or hung on."""
         import shutil
         import sys
+        import project_scope_exports as scope
+        from export_quality import get_export_file_version
         with self.fixture() as (root, api, epub_bytes):
             self.upload_and_load(api, root, epub_bytes)
             self.bind_saved_script(root)
@@ -1408,10 +1410,10 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                     os.mkfifo(path)
                 elif kind == "directory":
                     path.mkdir()
-                else:
+                elif kind == "replacement":
                     os.link(kept, path)
 
-            kinds = ["directory", "hardlink"]
+            kinds = ["directory", "replacement"]
             if hasattr(os, "mkfifo"):
                 kinds.append("fifo")
             if sys.platform != "win32":
@@ -1425,6 +1427,29 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                 path = root / name
                 self.assertTrue(path.is_file(), name)
                 kept = root / (name + ".kept")
+                # A backup link keeps the inode but may change ctime. Test
+                # publication drift separately from the readers' link policy.
+                with self.subTest(artifact=name, kind="hardlink"):
+                    before = get_export_file_version(path)
+                    os.link(path, kept)
+                    try:
+                        linked = get_export_file_version(path)
+                        self.assertEqual(before[:4], linked[:4])
+                        self.assertEqual(2, path.stat().st_nlink)
+                        response = get()
+                        if name != "cloned_audiobook.mp3" and linked != before:
+                            self.assertEqual(409, response.status_code, response.text[:200])
+                            # Model a filesystem with unchanged version fields.
+                            records = scope.read_publication_receipts(root)
+                            self.assertEqual(before, records[name]["file_version"])
+                            records[name]["file_version"] = linked
+                            with patch.object(scope, "read_publication_receipts", return_value=records):
+                                response = get()
+                        self.assertEqual(200, response.status_code, response.text[:200])
+                        self.assertEqual(served.content, response.content)
+                    finally:
+                        kept.unlink()
+                # Keep the separate replacement check with a different inode.
                 shutil.copy2(path, kept)
                 path.unlink()
                 for kind in kinds:
@@ -1437,9 +1462,7 @@ class SavedScriptRetainedEpubTests(unittest.TestCase):
                                 path.rmdir()
                             else:
                                 path.unlink()
-                        if (name, kind) == ("cloned_audiobook.mp3", "hardlink"):
-                            # Exported audio admits backup hardlinks on purpose;
-                            # its bytes are still hashed against the receipt.
+                        if (name, kind) == ("cloned_audiobook.mp3", "replacement"):
                             self.assertEqual(200, response.status_code, response.text[:200])
                             self.assertEqual(served.content, response.content)
                         else:

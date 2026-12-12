@@ -1074,6 +1074,8 @@ def build_sidecar_export(manager, cancel_check, progress_callback=None, *,
         return True, f"readalong.sidecar.json ({len(raw_bytes)} bytes)"
     except ExportCancelled:
         return False, "Export cancelled"
+    except WindowsOwnerCleanupError:
+        raise
     except Exception as error:
         return False, f"Read-along sidecar failed: {error} Rebuild the export and retry."
     finally:

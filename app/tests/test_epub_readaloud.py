@@ -2845,6 +2845,62 @@ class ReencodedMetaCharsetTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(_make_source_epub())) as archive:
             return archive.read(name).decode('utf-8')
 
+    def test_validator_refuses_stale_xhtml_charset_after_build(self):
+        built, _ = build_epub_readaloud(
+            retained_epub_bytes=_make_source_epub(), audio_bytes=b'abc',
+            audio_filename='audiobook.mp3', script_entries=_script_entries())
+        for path in ('OEBPS/nav.xhtml', 'OEBPS/ch1.xhtml'):
+            with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                text = archive.read(path).decode()
+            for declaration in ('<meta charset="utf-16"/>',
+                                '<meta http-equiv="Content-Type" content="text/html;charset=latin1"/>'):
+                with self.subTest(path=path, declaration=declaration):
+                    payload = _with_head_meta(text, declaration)
+                    with self.assertRaisesRegex(ValueError, 'charset'):
+                        validate_epub_readaloud(_put_member(built, path, payload.encode()))
+                    control = _with_head_meta(text, '<link charset="utf-16"/><meta charset="utf8"/>')
+                    validate_epub_readaloud(_put_member(built, path, control.encode()))
+
+    def test_unicode_namespace_scopes_and_meta_only_rewrites(self):
+        ns = 'http://www.w3.org/1999/xhtml'
+        escaped = ns.replace('h', '&#104;', 1)
+        page = self._source('OEBPS/nav.xhtml')
+        keep = ('<link charset="latin1"/><script charset="shift_jis"/>'
+                '<META charset="latin1"/><meta charset="unicode20utf8"/>'
+                '<meta charset="x-unicode20utf8"/>')
+        scoped = (f'<é xmlns:h="{escaped}"><h:link charset="latin1"/>'
+                  '<h:meta charset="utf-16"/></é>'
+                  f'<a xmlns="urn:other"><b xmlns="{escaped}"><meta charset="utf-16"/></b></a>'
+                  '<s:svg xmlns:s="urn:svg" xmlns="urn:other"><meta charset="latin1"/></s:svg>'
+                  '<meta charset="utf-16"/>')
+        actual, _ = self._build_member('OEBPS/nav.xhtml', _with_head_meta(page, keep + scoped).encode())
+        expected, _ = self._build_member('OEBPS/nav.xhtml', page.encode())
+        self.assertEqual(_with_head_meta(expected.decode(), keep + scoped.replace('utf-16', 'utf-8')),
+                         actual.decode())
+
+    def test_manifest_properties_use_xml_whitespace_for_overlay_and_cover(self):
+        from epub_publication import get_epub_publication_candidate
+        name = 'OEBPS/content.opf'
+        original = self._source(name)
+        for space in (' ', '\u00a0'):
+            with self.subTest(space=space):
+                props = 'cover-image' + space + 'other'
+                opf = original.replace('cover-image', props)
+                source = _put_member(_make_source_epub(), name, opf.encode())
+                candidate = get_epub_publication_candidate(source, filename='book.epub', text_sha256='0'*64)
+                self.assertEqual(space != ' ', candidate['cover_status'] == 'not_declared')
+        props = 'other\u00a0media-overlay'
+        opf = original.replace('properties="nav"', f'properties="nav {props} media-overlay"')
+        built, _ = build_epub_readaloud(
+            retained_epub_bytes=_put_member(_make_source_epub(), name, opf.encode()),
+            audio_bytes=b'abc', audio_filename='audiobook.mp3', script_entries=_script_entries())
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            emitted = archive.read(name).decode()
+        self.assertIn(f'properties="nav {props}"', emitted)
+        validate_epub_readaloud(built)
+        with self.assertRaisesRegex(ValueError, 'properties token'):
+            validate_epub_readaloud(_put_member(built, name, emitted.replace(props, 'media-overlay').encode()))
+
     def test_a_reencoded_document_exports_like_its_utf8_twin(self):
         # The same document written in its own codec and in UTF-8 must build
         # identical bytes: the XML declaration and every <meta> encoding
