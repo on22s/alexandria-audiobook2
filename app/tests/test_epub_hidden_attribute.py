@@ -3820,20 +3820,69 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                                                   errors='strict')
 
     def test_cdata_text_is_narrated_in_xhtml_and_omitted_in_html(self):
-        # XML treats CDATA as text. The two HTML tokenizers omit it.
-        # The XHTML disagreement with load_epub is tracked as a leftover issue.
+        # Only the text/html import and alignment paths omit CDATA.
         from tests.test_epub_readaloud_title_prefix import _build
         doc = ('<?xml version="1.0" encoding="utf-8"?>' + self._page(
             'Alpha <![CDATA[Gamma]]> Omega.')).encode()
         for media_type in ('application/xhtml+xml', 'text/html'):
             with self.subTest(media_type=media_type):
                 script = 'Alpha Gamma Omega.' if media_type == 'application/xhtml+xml' else 'Alpha Omega.'
-                self.assertEqual({'extraction': script, 'load_epub': 'Alpha Omega.',
+                self.assertEqual({'extraction': script, 'load_epub': script,
                                   'read-aloud': 'Alpha Gamma Omega.'},
                                  self._every_reader(doc, media_type))
         raw = make_epub('', raw_document=doc, toc_links=[])
         with self.assertRaisesRegex(ValueError, 'No unambiguous synchronization'):
             _build(raw, ['Alpha Omega.'])
+
+    def test_alignment_uses_literal_xhtml_text_after_the_subset(self):
+        for dtd, body, expected in (
+                ('<!DOCTYPE html [<!ENTITY e "Sub">]>', 'Alpha.', 'Alpha.'),
+                ('<!DOCTYPE html [<!ENTITY e "Sub"><!ENTITY m "<b>Mark</b>">'
+                 '<!ENTITY copy "Wrong">]>', 'Alpha.', 'Alpha.'),
+                ('<!DOCTYPE html [<!ENTITY copy "Sub">]>', '&copy; Alpha.', '&copy; Alpha.'),
+                ('<!DOCTYPE html [<!ENTITY e "Sub">]>', '<span hidden="">Secret</span>&e;', '&e;'),
+                ('', '<span hidden=""><![CDATA[Secret]]></span>'
+                 'Al<![CDATA[pha <b> &amp;]]> Omega.', 'Alpha <b> &amp; Omega.')):
+            with self.subTest(dtd=dtd, body=body):
+                doc = (dtd + self._page(body)).encode()
+                self.assertEqual(dict.fromkeys(('extraction', 'load_epub', 'read-aloud'), expected),
+                                 self._every_reader(doc, 'application/xhtml+xml'))
+
+    def test_alignment_keeps_only_chapter_cdata(self):
+        for inner, after, expected in (
+                ('<p><![CDATA[Head]]></p>', '<body><p><![CDATA[Alpha.]]></p></body>', 'Alpha.'),
+                ('<body><p><![CDATA[Old.]]></p></body>', '', 'Old.'),
+                ('<body><p><![CDATA[Old.]]></p></body>', '<p>***</p>', 'Old.'),
+                ('<body><p><![CDATA[Old.]]></p></body>', '<p>★</p>', '★'),
+                ('<body><p><![CDATA[Old.]]></p></body>', '<body><p>Alpha.</p></body>', 'Alpha.')):
+            with self.subTest(inner=inner, after=after):
+                doc = f'<html xmlns="{XHTML_NS}"><head>{inner}</head>{after}</html>'
+                self.assertEqual(dict.fromkeys(('extraction', 'load_epub', 'read-aloud'), expected),
+                                 self._every_reader(doc.encode(), 'application/xhtml+xml'))
+
+    def test_head_body_fallback_uses_spoken_words_in_both_readers(self):
+        from tests.test_epub_head_metadata import DTD
+        # The external DTD lets Expat accept &nbsp; but the overlay tree
+        # cannot resolve it. A silent ornament must not displace the chapter.
+        for outside, expected in (('***', 'Old one.'), ('&nbsp;Other.', 'Other.'), ('★', '★')):
+            with self.subTest(outside=outside):
+                doc = (f'{DTD}<html xmlns="{XHTML_NS}"><head><body><p>Old&nbsp;one.</p></body>'
+                       f'</head><body><p>{outside}</p></body></html>')
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                with self.assertRaisesRegex(ValueError, 'malformed'):
+                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(expected, extract_epub_text('test.epub', archive_bytes=raw))
+                self.assertEqual(expected, _normalised(_load_bytes(raw)))
+
+    def test_head_body_alignment_releases_the_standalone_app_path(self):
+        import sys
+        doc = (f'<!DOCTYPE html><html xmlns="{XHTML_NS}"><head><body><p>Old.</p></body>'
+               '</head><body><p>***</p></body></html>')
+        app_dir = str(Path(alignment.__file__).resolve().parent / 'app')
+        paths = [entry for entry in sys.path if entry != app_dir]
+        with mock.patch.object(sys, 'path', paths.copy()):
+            self.assertIn('Old.', alignment.strip_hidden_xml(doc).visible)
+            self.assertEqual(paths, sys.path)
 
     def test_comments_end_as_html5_on_every_tokenizer(self):
         # #2707 review 1: 3.10.11's html.parser (the Windows runner) ends a
@@ -4329,7 +4378,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
     def test_the_decision_skips_what_the_html_extractor_skips(self):
         # #2449: the decision runs extraction's tokenizer itself. The
         # extractor takes its skip set, text/html raw-text tags, cut hints
-        # and DOCTYPE hint from the alignment module (round 6 and #2711,
+        # and XHTML text cut from the alignment module (round 6 and #2711,
         # Rule 15). The root module cannot import ruby_text, so the ruby
         # names are held twice; this pins them.
         self.assertIs(alignment.HTML_SKIPPED_TAGS,
@@ -4338,8 +4387,10 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                       script._HTMLTextExtractor.RCDATA_TAGS)
         self.assertIs(alignment.HTML_SKIP_OPEN_RE, script.HTML_SKIP_OPEN_RE)
         self.assertIs(alignment.XHTML_HEAD_OPEN_RE, script.XHTML_HEAD_OPEN_RE)
-        self.assertIs(alignment.is_extraction_doctype_hazard,
-                      script.is_extraction_doctype_hazard)
+        with mock.patch.object(alignment, "is_extraction_doctype_hazard",
+                               wraps=alignment.is_extraction_doctype_hazard) as hazard:
+            _omit_xml_ignored_subtrees('<!DOCTYPE html [<!ENTITY e "x">]><p>One.</p>')
+            hazard.assert_called_once()
         import ruby_text
         self.assertEqual(
             (ruby_text.RUBY_TAG, ruby_text.RUBY_READING_TAG,
@@ -4614,7 +4665,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                      '<p>Hello there.</p>{inner}</body></head>{after}</html>')
         rows = {
             'CDATA inside a prefixed paragraph': (self._narrated_doc(
-                body=f'<h:p xmlns:h="{xhtml}"><![CDATA[表紙]]></h:p>'), extraction | read_aloud),
+                body=f'<h:p xmlns:h="{xhtml}"><![CDATA[表紙]]></h:p>'), extraction | read_aloud | load_epub),
             'XHTML script with a prefix': (self._narrated_doc(
                 body=f'<h:script xmlns:h="{xhtml}">表紙</h:script>'),
                 {'text/html extraction', 'text/html load_epub', 'application/xhtml+xml load_epub'}),
@@ -4634,12 +4685,12 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 body='<xmp><style><!-- </xmp> --></style><!-- 表紙 --></xmp>'),
                 extraction),
             'a DOCTYPE extraction drops opens a comment': (
-                '<!DOCTYPE html SYSTEM "a><!--<style">' + commentless, extraction),
+                '<!DOCTYPE html SYSTEM "a><!--<style">' + commentless, extraction | load_epub),
             # Round 6 (score 4 L-C): extraction drops the prolog for an
             # internal subset too, and keeps it otherwise; a kept prolog's
             # comment swallows the xmp's text, so no reader narrates it.
             'an internal subset extraction drops opens a comment': (
-                '<!DOCTYPE html [<!ENTITY z "a><!--">]>' + commentless, extraction),
+                '<!DOCTYPE html [<!ENTITY z "a><!--">]>' + commentless, extraction | load_epub),
             'a DOCTYPE extraction keeps opens a comment': (
                 '<!DOCTYPE html SYSTEM "a><!--<b">' + commentless, set()),
             'a body inside the head, after a PI comment': (head_body.format(
@@ -4830,8 +4881,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'xmp close hidden in a PI': set(),
             'xmp close in a hidden comment': load_epub,
             'xmp close in a style comment': set(),
-            'a DOCTYPE extraction drops opens a comment': set(),
-            'an internal subset extraction drops opens a comment': set(),
+            'a DOCTYPE extraction drops opens a comment': load_epub,
+            'an internal subset extraction drops opens a comment': load_epub,
             'a body inside the head, after a PI comment': set(),
             'xmp close in a hidden comment and in a PI': set(),
             'xmp close hidden in a PI, a head without a title': set(),

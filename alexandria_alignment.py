@@ -1153,9 +1153,48 @@ def is_xhtml_skipped_tag(name, namespace='', *, xhtml_root=True, skip_set=HTML_S
     return is_skip
 
 
+def _needs_xhtml_text_projection(text):
+    return '<!DOCTYPE' in text or '<![CDATA[' in text
+
+
 def needs_xhtml_projection(text):
     """Only a well-formed chapter can use the extra XML rules (#2660)."""
-    return '<!DOCTYPE' in text or '<![CDATA[' in text or bool(_PREFIXED_TAG.search(text))
+    return _needs_xhtml_text_projection(text) or bool(_PREFIXED_TAG.search(text))
+
+
+def get_tolerant_xhtml_markup(text):
+    """Keep malformed chapter text after a complete internal subset (#3036).
+
+    HTMLParser ends a DOCTYPE at the first ">", even in a declaration.
+    Trust only Expat's end offset. A broken prolog gets no guessed cut.
+    """
+    if '<!DOCTYPE' not in text:
+        return text
+    try:
+        data = text.encode('utf-8')
+    except UnicodeEncodeError:
+        return text
+    parser = expat.ParserCreate(encoding='utf-8')
+    parser.DefaultHandler = lambda _data: None
+    end = None
+
+    def start_doctype(_name, _system, _public, subset):
+        if subset:
+            parser.EndDoctypeDeclHandler = end_doctype
+
+    def end_doctype():
+        nonlocal end
+        end = parser.CurrentByteIndex + 1
+
+    parser.StartDoctypeDeclHandler = start_doctype
+    try:
+        parser.Parse(data, True)
+    except expat.ExpatError:
+        if end is not None:
+            return data[end:].decode('utf-8')
+    finally:
+        parser.StartDoctypeDeclHandler = parser.EndDoctypeDeclHandler = None
+    return text
 
 
 def _is_xhtml_extraction_cut(text):
@@ -1364,12 +1403,10 @@ def _is_marked_damage_narrated(marked, *, partial=False,
         encoded = marked.encode('utf-8')
     except UnicodeEncodeError:
         return True  # the walk below cannot read it either
-    # load_epub cuts the hidden elements from an XHTML chapter before
-    # ebooklib re-parses it (step 6 below). A hidden attribute is always
-    # spelled out.
-    hidden = (strip_hidden_xml(marked) if EPUB_AVAILABLE and 'hidden' in marked
-              else None)
-    if hidden is not None and not hidden.saw_hidden:
+    # Check the same XML projection that load_epub hands to ebooklib.
+    hidden = (strip_hidden_xml(marked) if EPUB_AVAILABLE and (
+        'hidden' in marked or _needs_xhtml_text_projection(marked)) else None)
+    if hidden is not None and not hidden.omitted:
         hidden = None
     if EPUB_AVAILABLE and _is_decode_damage_narrated_by_load_epub(
             marked, None if hidden is not None else _utf8_markup(marked),
@@ -1461,7 +1498,7 @@ def _is_marked_damage_narrated(marked, *, partial=False,
             # anyway let 3.10.11's tokenizer, which ends a ``title`` at
             # ``</style>``, refuse it there alone (#2707 review 4 L2).
             scan = _ExtractionDamageScan(())
-            scan.feed(marked)
+            scan.feed(get_tolerant_xhtml_markup(marked))
             scan.close()
             if scan.narrated >= at_least:
                 return True
@@ -1478,17 +1515,10 @@ def _is_marked_damage_narrated(marked, *, partial=False,
     # extraction's DOCTYPE hint says so, and a body inside the head that it
     # may extract alone, which it decides from text the decision cannot see,
     # so that variant is scanned too (#2449).
-    def cut(**options):
-        return cut_xml_subtrees(marked, skip_tags=HTML_SKIPPED_TAGS,
-                                omit_processing_instructions=True,
-                                omit_xhtml_head=True,
-                                doctype_hazard=is_extraction_doctype_hazard,
-                                **options)
-
     try:
-        cuts = [cut()] if xhtml_cut else []
+        cuts = [get_xhtml_text_cut(marked)] if xhtml_cut else []
         if cuts and cuts[0].head_body_start is not None:
-            cuts.append(cut(keep_subtree_at=cuts[0].head_body_start))
+            cuts.append(get_xhtml_text_cut(marked, keep_subtree_at=cuts[0].head_body_start))
     except ValueError:
         return True  # extraction refuses what it cannot cut
     for kept in cuts:
@@ -1498,8 +1528,7 @@ def _is_marked_damage_narrated(marked, *, partial=False,
         scan.feed(kept.visible)
         if scan.narrated >= at_least:
             return True
-    # load_epub's own input for an XHTML chapter with hidden elements: what
-    # its hidden cut leaves.
+    # load_epub re-parses the projected XHTML, including escaped CDATA.
     return bool(hidden is not None and hidden.saw_visible_element
                 and _is_decode_damage_narrated_by_load_epub(
                     hidden.visible, _utf8_markup(hidden.visible), at_least))
@@ -2301,6 +2330,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             start = parser.CurrentByteIndex
             candidate.extend(view[cursor:start])
             candidate.extend(b'&amp;')
+            # The literal reference itself survives as visible text.
+            character_data(name)
             cursor = start + 1
             omitted = True
 
@@ -2584,6 +2615,33 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                          head_body_start, dropped_text_line)
 
 
+def get_xhtml_text_cut(content, *, omit_hidden=True, omit_head=True,
+                       keep_subtree_at=None, on_element=None, relocate_element=None):
+    """Project a whole chapter or its head body for the HTML tokenizers."""
+    return cut_xml_subtrees(content, skip_tags=HTML_SKIPPED_TAGS,
+                            omit_processing_instructions=True,
+                            doctype_hazard=is_extraction_doctype_hazard,
+                            omit_hidden=omit_hidden, omit_xhtml_head=omit_head,
+                            keep_subtree_at=keep_subtree_at, on_element=on_element,
+                            relocate_element=relocate_element)
+
+
+def _ensure_head_body_decision(content, outside):
+    # The standalone CLI needs app/ for the overlay reader and its lazy
+    # speech imports. Keep that path only for the older layout decision.
+    app_dir = str(Path(__file__).resolve().parent / 'app')
+    original_path = sys.path if app_dir not in sys.path else None
+    if original_path is not None:
+        sys.path = [*original_path, app_dir]
+    try:
+        from epub_readaloud import get_head_body_chapter_decision
+        return get_head_body_chapter_decision(
+            content, get_fallback_text=lambda: _extract_bs4_visible_text(_parse_html_soup(outside)))
+    finally:
+        if original_path is not None:
+            sys.path = original_path
+
+
 def strip_hidden_xml(content):
     """Return the walker's :class:`XmlSubtreeCut` for ``content``, or ``None``.
 
@@ -2593,8 +2651,8 @@ def strip_hidden_xml(content):
     an EPUB decode refusal (including bytes a usable codec cannot decode in
     narrated text, #2449), or an XML walk refusal. A usable codec may still
     insert U+FFFD in text no reader narrates, and those substitutions
-    can appear in a successful cut. Strings go directly to
-    :func:`cut_xml_subtrees`.
+    can appear in a successful cut. For a chapter with CDATA or a
+    DOCTYPE, project XML text before the HTML parser reads it.
     """
     if not isinstance(content, str):
         try:
@@ -2610,6 +2668,15 @@ def strip_hidden_xml(content):
             # narrate unchanged.
             return None
     try:
+        if _needs_xhtml_text_projection(content):
+            # Project literal text before ebooklib's HTML tokenizer can
+            # discard CDATA or expose part of the internal subset.
+            cut = get_xhtml_text_cut(content)
+            if cut.head_body_start is not None:
+                # Decoration outside the head need not carry any spoken words.
+                if _ensure_head_body_decision(content, cut.visible):
+                    return get_xhtml_text_cut(content, keep_subtree_at=cut.head_body_start)
+            return cut
         return cut_xml_subtrees(content)
     except (UnicodeEncodeError, UnicodeDecodeError, ValueError, TypeError,
             LookupError):
@@ -2627,10 +2694,8 @@ def _extract_bs4_visible_text(soup) -> str:
     never contains it, but a ``text/html`` spine member is parsed whole
     (#2369). Hidden decisions are not made here: ``load_epub`` cuts hidden
     subtrees from the raw XML first, using the same parse as extraction
-    (Rule 15). A CDATA section is skipped as extraction skips it: lxml drops
-    it from an ``EpubHtml`` chapter, but ``html.parser`` keeps it in a
-    ``text/html`` item, which narrated text extraction leaves out (#2707
-    review 1).
+    (Rule 15). XHTML CDATA has already become escaped text. Ignore
+    CDATA nodes that the HTML tokenizer keeps in a ``text/html`` item.
     """
     string_types = soup.interesting_string_types or soup.MAIN_CONTENT_STRING_TYPES
     chunks = []
@@ -3073,8 +3138,8 @@ def load_epub(path: str | BinaryIO) -> str:
         item_hidden = False
         hidden_text_removed = False
         visible_text_remains = False
-        if hidden_applies and hidden_scan.saw_hidden:
-            item_hidden = True
+        if hidden_applies and hidden_scan.omitted:
+            item_hidden = hidden_scan.saw_hidden
             hidden_text_removed = hidden_scan.hidden_text_removed
             visible_text_remains = hidden_scan.visible_text_remains
             # A hidden body (or any hidden element) is just a subtree: the
@@ -3083,7 +3148,7 @@ def load_epub(path: str | BinaryIO) -> str:
             # siblings, and origin/main narrated them.
             if hidden_scan.saw_visible_element:
                 visible_xml = hidden_scan.visible
-                if (declared_usable and '\ufffd' in visible_xml
+                if (item_hidden and declared_usable and '\ufffd' in visible_xml
                         and codecs.lookup(_decode_head_encoding(content)[0]).name == 'ascii'):
                     # The ASCII decode preserves markup syntax. Retry the
                     # hidden cut for visible UTF-8 text, and keep the checked
