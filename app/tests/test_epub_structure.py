@@ -74,10 +74,12 @@ class EpubStructureTests(unittest.TestCase):
         for member in ('.', '..', '/', 'OEBPS/..', '/abs.txt', 'C:/x', 'OEBPS/./x', 'a//b'):
             with self.subTest(member=member):
                 book = _put_member(raw, member, b'')
-                with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member') as caught:
-                    extract_epub_text('test.epub', archive_bytes=book)
-                # The weekly fuzz job must read this refusal as expected.
-                self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(caught.exception))
+                with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
+                    try:
+                        extract_epub_text('test.epub', archive_bytes=book)
+                    except ValueError as error:
+                        self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(error))
+                        raise
                 with self.assertRaisesRegex(ValueError, 'Unsafe EPUB archive member'):
                     _build(book, ['Chapter One Hello synthetic world.'])
         book = _put_member(raw, 'OEBPS/', b'')

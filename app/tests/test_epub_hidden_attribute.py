@@ -3451,6 +3451,77 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         for mixed in (inner, doc + b'\xff\xfe'):
             self.assertIn('mostly UTF-8', str(alignment.get_epub_markup_refusal(mixed)))
 
+    def test_utf8_bom_decides_the_chapter_in_every_reader(self):
+        for name in ('ISO-8859-1', 'GBK', 'UTF-16', 'Shift_JIS'):
+            with self.subTest(name=name):
+                doc = self._page('Il était une fois', declaration=(
+                    f'<?xml version="1.0" encoding="{name}"?>')).encode('utf-8-sig')
+                self.assertIsNone(alignment.get_epub_markup_refusal(doc))
+                self.assertEqual(dict.fromkeys(
+                    ('extraction', 'load_epub', 'read-aloud'), 'Il était une fois'),
+                    self._every_reader(doc, 'application/xhtml+xml'))
+        for encoding in ('utf-16-le', 'utf-16-be'):
+            for lead in ('', '\t'):
+                doc = (lead + self._page('Café')).encode(encoding)
+                self.assertEqual(set(self._every_reader(
+                    doc, 'application/xhtml+xml').values()), {'Café'})
+
+    def test_report_warns_only_about_visible_encoding_evidence(self):
+        rows = (
+            ('utf-8', 'A�B�<!--�-->', 'literal_replacement_character', 2),
+            ('utf-16', 'A�B', 'literal_replacement_character', 1),
+            ('ISO-8859-1', 'CafÃ©\x92', 'ambiguous_mixed_encoding', 1),
+            ('windows-1252', 'Gruß… schön', 'ambiguous_mixed_encoding', 1),
+            ('utf-8', 'Fine<!--�--><span hidden="">�</span>', None, 0),
+            ('ISO-8859-1', 'Café<!--Ã©-->', None, 0),
+            ('GB18030', '第一章', None, 0),
+            ('Shift_JIS', '日本語', None, 0),
+        )
+        for codec, body, reason, count in rows:
+            with self.subTest(codec=codec, body=body):
+                doc = self._page(body, declaration=(
+                    f'<?xml version="1.0" encoding="{codec}"?>')).encode(codec)
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+                self.assertEqual(text, extract_epub_text('s.epub', archive_bytes=raw))
+                self.assertEqual(text, body.split('<')[0])
+                warnings = [r for r in report['rows'] if r['kind'] == 'encoding_warning']
+                self.assertEqual([(r['resource'], r['reason'], r['count']) for r in warnings],
+                                 [('OEBPS/ch1.xhtml', reason, count)] if reason else [])
+        nav = ('<?xml version="1.0" encoding="ISO-8859-1"?>'
+               f'<html xmlns="{XHTML_NS}" xmlns:epub="http://www.idpf.org/2007/ops">'
+               '<body><nav epub:type="toc"><ol><li><a href="ch1.xhtml">CafÃ©\x92</a>'
+               '</li></ol></nav></body></html>').encode('latin-1')
+        raw = make_epub('<p>Story.</p>', nav_document=nav)
+        text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+        self.assertIn('CafÃ©\x92', text)
+        self.assertEqual(['OEBPS/nav.xhtml'], [row['resource'] for row in report['rows']
+                                               if row['kind'] == 'encoding_warning'])
+        for body in ('bad\xff', 'CafÃ©'):
+            codec = 'utf-8' if body.startswith('bad') else 'ISO-8859-1'
+            doc = self._page(body, declaration=(
+                f'<?xml version="1.0" encoding="{codec}"?>')).encode('latin-1')
+            self.assertTrue(all(self._every_reader_refusal(doc, 'application/xhtml+xml').values()))
+
+    def test_repeated_legacy_punctuation_needs_independent_word_evidence(self):
+        declaration = '<?xml version="1.0" encoding="windows-1252"?>'
+        for body in ('Gruß… Fuß… schön', 'Allé » et été » puis café » : fin !'):
+            with self.subTest(body=body):
+                doc = self._page(body, declaration=declaration).encode('cp1252')
+                self.assertEqual(set(self._every_reader(
+                    doc, 'application/xhtml+xml').values()), {_normalised(body)})
+        for body in ('ééBAD', 'Gruß… Fuß…<!-- schön -->', 'Gruß… Fuß…BAD', 'Gruß… Fuß…'):
+            doc = self._page(body, declaration=declaration)
+            raw = doc.encode('utf-8' if body.startswith('é') else 'cp1252').replace(b'BAD', b'\x92')
+            self.assertIsNotNone(alignment.get_epub_markup_refusal(raw), body)
+
+    def test_mixed_cjk_does_not_use_the_single_byte_majority(self):
+        # Each GBK 目录 contributes two valid UTF-8 pairs. 中 contributes
+        # two invalid bytes. The net score exceeds the CJK threshold of 8.
+        label = '目录' * 6 + '中'
+        doc = self._page(label, declaration='<?xml version="1.0" encoding="GBK"?>').encode('gbk')
+        self.assertEqual(set(self._every_reader(doc, 'application/xhtml+xml').values()), {label})
+
     def test_mixed_utf8_must_outnumber_bad_bytes_in_a_single_byte_chapter(self):
         def page(body):
             return self._page(body, declaration=(
@@ -5440,6 +5511,38 @@ class HtmlMediaTypeHiddenPolicyTests(unittest.TestCase):
 class FuzzRefusalContractTests(unittest.TestCase):
     """The #2448 refusals are documented, so the fuzz harness's closed set takes them."""
 
+    def test_fuzz_refusals_must_come_from_the_documented_site(self):
+        from tools.fuzz import _common as common
+
+        def planted(message):
+            try:
+                raise ValueError(message)
+            except ValueError as error:
+                return error
+
+        foreign = planted('EPUB archive has too many entries')
+        self.assertFalse(common.is_expected_epub_extract_value_error(foreign))
+        self.assertFalse(common.is_expected_load_epub_value_error(foreign))
+        self.assertFalse(common.is_expected_epub_extract_value_error(ValueError(str(foreign))))
+        raw = make_epub('', raw_document=b'<html><body>\xff</body></html>')
+        try:
+            extract_epub_text('s.epub', archive_bytes=raw)
+        except ValueError as real:
+            self.assertTrue(common.is_expected_epub_extract_value_error(real))
+            wrapper = planted(str(real))
+            wrapper.__cause__ = real.__cause__
+            self.assertFalse(common.is_expected_epub_extract_value_error(wrapper))
+        else:
+            self.fail('expected a malformed spine resource')
+        with mock.patch.object(script, 'get_epub_xhtml_text',
+                               side_effect=planted('invalid XML: unrelated failure')):
+            try:
+                extract_epub_text('s.epub', archive_bytes=raw)
+            except ValueError as wrapped:
+                self.assertFalse(common.is_expected_epub_extract_value_error(wrapped))
+            else:
+                self.fail('expected the planted error')
+
     def test_the_utf32_and_nul_refusals_are_expected_values(self):
         # L2 rev1 / review 3 L1: tools/fuzz/_common.py crashes on an
         # undocumented ValueError. Every named refusal must be accepted at
@@ -5447,32 +5550,28 @@ class FuzzRefusalContractTests(unittest.TestCase):
         # level (a package member), and the per-resource wrapper's cause.
         # (The truncated-UTF-16 refusal is review 6 NIT-2; the C0-control name
         # is review 7 NIT-D.)
-        import importlib
-        common = importlib.import_module('tools.fuzz._common')
-        messages = (
-            "EPUB resource is UTF-32 encoded, which EPUB 3.3 does not allow: "
-            "'OEBPS/ch1.xhtml'",
-            "EPUB resource is not well-formed: it starts with U+0000, which "
-            "XML 1.0 does not allow: 'OEBPS/ch1.xhtml'",
-            "EPUB resource is not well-formed: it contains U+0000, which "
-            "XML 1.0 does not allow: 'OEBPS/ch1.xhtml'",
-            "EPUB resource is not well-formed: it contains U+000B, which "
-            "XML 1.0 does not allow: 'OEBPS/ch1.xhtml'",
-            "EPUB resource is malformed UTF-16 (odd length or unpaired "
-            "surrogate at the end): 'OEBPS/ch1.xhtml'",
-            "EPUB resource looks mostly UTF-8 but declares ISO-8859-1. "
-            "Repair the mixed encoding and save as UTF-8: 'OEBPS/ch1.xhtml'",
-        )
-        for message in messages:
-            with self.subTest(message=message):
-                refusal = alignment.EpubMarkupRefusal(message)
-                self.assertTrue(common.is_expected_load_epub_value_error(refusal))
-                self.assertTrue(common.is_expected_epub_extract_value_error(refusal))
-                wrapped = ValueError(
-                    "Malformed EPUB resource at spine index 0: "
-                    f"{message}")
-                wrapped.__cause__ = refusal
-                self.assertTrue(common.is_expected_epub_extract_value_error(wrapped))
+        from epub_package import parse_epub_xml
+        from tools.fuzz import _common as common
+        for prefix, doc in (
+                ('UTF-32 encoded', '<html/>'.encode('utf-32')),
+                ('starts with U\\+0000', b'\0\0\0<html/>'),
+                ('contains U\\+0000', b'<html>A\0B</html>'),
+                ('contains U\\+000B', '\t<html>A\vB</html>'.encode('utf-16-le')),
+                ('malformed UTF-16', '\t<html/>'.encode('utf-16-le') + b'\0'),
+                ('looks mostly UTF-8', b'<?xml version="1.0" encoding="ISO-8859-1"?>'
+                 b'<html><body>\xc3\xa9\xc3\xa9\x92</body></html>')):
+            raw = make_epub('', raw_document=doc, toc_links=[])
+            for reader, accept in (
+                    (lambda: _load_bytes(raw), common.is_expected_load_epub_value_error),
+                    (lambda: parse_epub_xml(doc), common.is_expected_epub_extract_value_error),
+                    (lambda: extract_epub_text('s.epub', archive_bytes=raw),
+                     common.is_expected_epub_extract_value_error)):
+                with self.subTest(prefix=prefix, reader=reader), self.assertRaisesRegex(ValueError, prefix):
+                    try:
+                        reader()
+                    except ValueError as error:
+                        self.assertTrue(accept(error), error)
+                        raise
 
 
 if __name__ == '__main__':

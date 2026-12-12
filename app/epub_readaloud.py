@@ -60,6 +60,7 @@ from alexandria_alignment import (
     HTML_SKIPPED_TAGS,
     get_epub_markup_refusal,
     get_epub_navigation_export_bytes,
+    get_epub_xml_parser_encoding,
     get_toc_navigation,
     is_toc_navigation,
     is_safe_epub_member_name,
@@ -1808,7 +1809,7 @@ def _normalize_retained_xhtml(raw, path, *, navigation=False):
     pages keep their declared codec.
     """
     if navigation:
-        raw = get_epub_navigation_export_bytes(raw)
+        raw = get_epub_navigation_export_bytes(raw, path)
     try:
         return encode_epub_markup_as_utf8(
             _normalize_meta_charset_to_utf8(
@@ -1973,8 +1974,6 @@ def _svg_has_text(stream, cancel_check=None, resource=None):
             pass
 
     target = _Target()
-    # streaming target, no tree retained.
-    parser = ET.XMLParser(target=target)  # nosec B314
     # Classify the declaration from the first stream chunk with the same
     # shared decision the tree parser uses: Expat would hand punycode/idna/
     # undefined to Python's codec and raise raw UnicodeError text. Read the
@@ -1991,6 +1990,8 @@ def _svg_has_text(stream, cancel_check=None, resource=None):
         refusal = get_epub_declaration_refusal(chunk)
         if refusal is not None:
             raise refusal
+    # Streaming target, no tree retained. Use the tree reader's BOM rule.
+    parser = ET.XMLParser(target=target, encoding=get_epub_xml_parser_encoding(chunk))  # nosec B314
     # Feed the FULL document before close: an early-found text
     # element must not turn close() into an incomplete-document
     # ParseError (which callers treat as malformed/tolerated).
@@ -3043,10 +3044,12 @@ def get_ncx_points(archive_bytes, manifest, opf_path):
             return []
         raw = _read_archive_member_bounded(
             archive, ncx_path, _get_retained_xml_limit(), member_index=member_index)
+    # A contradictory mixed label must not silently become a missing TOC.
+    raw = get_epub_navigation_export_bytes(raw, ncx_path)
     try:
         # The bounded NCX uses the same strict multi-byte retry as a nav.
         root = parse_epub_xhtml_chapter(
-            get_epub_navigation_export_bytes(raw), ncx_path,
+            raw, ncx_path,
             errors='strict', package=True)
     except (EpubMarkupRefusal, ET.ParseError, EpubXmlEncodingError):
         # Advisory navigation, in the spine or out of it (#2461's rule; review

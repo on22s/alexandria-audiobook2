@@ -972,7 +972,6 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
                 page = archive.read(member).decode('utf-8')
             for actual, bom, declared in (
                     ('utf-8', b'', 'UTF-16'),
-                    ('utf-8', codecs.BOM_UTF8, 'UTF-16'),
                     ('utf-16-le', codecs.BOM_UTF16_LE, 'UTF-8'),
                     ('utf-16-be', codecs.BOM_UTF16_BE, 'UTF-8'),
                     ('utf-16-le', codecs.BOM_UTF16_LE, 'UTF-16BE'),
@@ -997,6 +996,7 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
                 expected = archive.read(member)
             for actual, bom, declared in (
                     ('utf-8', codecs.BOM_UTF8, 'UTF-8'),
+                    ('utf-8', codecs.BOM_UTF8, 'UTF-16'),
                     ('utf-8', codecs.BOM_UTF8, 'bogus'),
                     ('utf-16-le', codecs.BOM_UTF16_LE, 'UTF-16'),
                     ('utf-16-be', codecs.BOM_UTF16_BE, 'UTF-16'),
@@ -1009,8 +1009,8 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
                     with zipfile.ZipFile(io.BytesIO(built)) as archive:
                         self.assertEqual(expected, archive.read(member))
 
-            # The old validator honors some single-byte declarations over a
-            # UTF-8 BOM. Preserve their original bytes and parser behavior.
+            # A conflicting single-byte declaration must not override the
+            # UTF-8 BOM in the retained document or in the exported nav.
             body = ('<nav epub:type="toc"><ol><li><a href="ch1.xhtml">Open</a>'
                     '</li></ol></nav>' if member.endswith('/nav.xhtml') else '<p>Appendix</p>')
             payload = codecs.BOM_UTF8 + _retained_page(
@@ -1020,7 +1020,8 @@ class RetainedLegacyXhtmlExportTests(unittest.TestCase):
             with self.subTest(member=member, declared='windows-1252'):
                 built, _ = self._build(_put_member(raw, member, payload))
                 with zipfile.ZipFile(io.BytesIO(built)) as archive:
-                    self.assertEqual(payload, archive.read(member))
+                    self.assertEqual(payload[3:].replace(b'windows-1252', b'utf-8', 1),
+                                     archive.read(member))
 
     def test_retained_literal_replacement_character_survives(self):
         raw = _with_retained_pages(_make_source_epub(), 'utf-8')
@@ -1193,6 +1194,41 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
             opf = archive.read('OEBPS/content.opf').replace(b'version="3.0"', b'version="2.0"')
         return _add_ncx(_put_member(source, 'OEBPS/content.opf', opf), ncx, keep_nav=False)
 
+    def test_navigation_export_obeys_bom_and_recovers_unreadable_legacy_labels(self):
+        from routers.script import extract_epub_text
+        for bom, name, label in ((True, 'ISO-8859-1', 'Café'), (True, 'GBK', '第一章'),
+                                 (False, 'GBK', '第一章'), (False, 'GB18030', '第一章')):
+            with self.subTest(bom=bom, name=name):
+                declaration = f'<?xml version="1.0" encoding="{name}"?>'.encode()
+                if bom:
+                    declaration = codecs.BOM_UTF8 + declaration
+                ncx = declaration + _NCX.replace(b'Chapter One', label.encode())
+                if not bom:
+                    with self.assertRaises(UnicodeDecodeError):
+                        ncx.decode(name)
+                raw = self._epub2(_make_source_epub(), ncx)
+                text = extract_epub_text('s.epub', archive_bytes=raw)
+                self.assertEqual(label in text, bom)
+                built, _ = build_epub_readaloud(
+                    retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                    audio_filename='audiobook.mp3', script_entries=_script_entries())
+                self._assert_nav_label(built, label)
+                self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
+                with zipfile.ZipFile(io.BytesIO(built)) as archive:
+                    self.assertEqual(ncx, archive.read('OEBPS/toc.ncx'))
+
+    def test_nav_recovery_does_not_repair_malformed_declarations(self):
+        # Python accepts a space in a codec alias. XML EncName does not.
+        invalid = (b'<?xml version="1.0" encoding="ISO 8859-1"?>'
+                   + _NCX.replace(b'Chapter One', 'Café'.encode()))
+        self.assertEqual(invalid, alignment.get_epub_navigation_export_bytes(invalid))
+        # A valid BOM overrides even a readable single-byte declaration.
+        svg = codecs.BOM_UTF8 + b'<?xml version="1.0" encoding="GBK"?><svg><text>ABC</text></svg>'
+        self.assertTrue(er._svg_has_text(io.BytesIO(svg)))
+        valid = codecs.BOM_UTF8 + invalid.replace(b'ISO 8859-1', b'ISO-8859-1')
+        self.assertIn('Café', ''.join(ET.fromstring(
+            alignment.get_epub_navigation_export_bytes(valid)).itertext()))
+
     def test_an_ncx_its_utf8_contradicts_exports(self):
         # #2707 review 5 F1: an EPUB 2 book whose NCX declares ISO-8859-1 over
         # UTF-8 labels imported, then failed the read-aloud export with "no
@@ -1266,17 +1302,25 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
                 with zipfile.ZipFile(io.BytesIO(built)) as archive:
                     self.assertEqual(ncx, archive.read('OEBPS/toc.ncx'))
-        # Export recovers only strictly valid UTF-8. A label with one stray
-        # byte is never recovered by inserting U+FFFD (#2504 is undecided).
-        ncx = (b'<?xml version="1.0" encoding="ISO-8859-1"?>'
-               + _NCX.replace(b'Chapter One', 'Café Noël'.encode() + b'\x92'))
-        built, _ = build_epub_readaloud(
-            retained_epub_bytes=self._epub2(_make_source_epub(), ncx),
-            audio_bytes=b'\xff\xfbx', audio_filename='audiobook.mp3',
-            script_entries=_script_entries())
-        with zipfile.ZipFile(io.BytesIO(built)) as archive:
-            nav = ET.fromstring(archive.read('OEBPS/nav.xhtml'))
-        self.assertNotIn('\ufffd', nav.find('.//{*}a').text)
+
+    def test_mixed_navigation_fails_by_name_before_exporting_garbled_text(self):
+        from routers.script import extract_epub_text
+        source = _make_source_epub()
+        declaration = b'<?xml version="1.0" encoding="ISO-8859-1"?>'
+        with zipfile.ZipFile(io.BytesIO(source)) as archive:
+            nav = archive.read('OEBPS/nav.xhtml').split(b'?>', 1)[1]
+        for member, body in (('toc.ncx', _NCX), ('nav.xhtml', nav)):
+            with self.subTest(member=member):
+                mixed = declaration + body.replace(b'Chapter One', 'Café Noël'.encode() + b'\x92')
+                raw = (self._epub2(source, mixed) if member == 'toc.ncx'
+                       else _put_member(source, 'OEBPS/nav.xhtml', mixed))
+                text = extract_epub_text('s.epub', archive_bytes=raw)
+                self.assertNotIn('CafÃ', text)
+                self.assertNotIn('\ufffd', text)
+                with self.assertRaisesRegex(ValueError, 'mostly UTF-8.*' + member):
+                    build_epub_readaloud(
+                        retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
+                        audio_filename='audiobook.mp3', script_entries=_script_entries())
 
 
 class Utf32MarkupRefusalReaderTests(unittest.TestCase):

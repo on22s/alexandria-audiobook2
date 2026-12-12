@@ -1033,12 +1033,17 @@ class EpubSpineResolutionAndMissingResourceTests(unittest.TestCase):
             sys.path.insert(0, tools_fuzz)
         try:
             import _common as fuzz_common
-            missing_err = EpubMissingSpineResourceError(
-                "Missing EPUB spine resource at spine index 1: 'OPS/two.xhtml' is not in the archive")
-            ambig_err = EpubAmbiguousResourceError(
-                "Ambiguous EPUB resource at spine index 1: 'OPS/two.xhtml' matches ['OPS/TWO.xhtml', 'OPS/Two.xhtml']")
-            self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(missing_err))
-            self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(ambig_err))
+            for raw, expected in (
+                    (_three_chapter_epub(omit=('OPS/two.xhtml',)), EpubMissingSpineResourceError),
+                    (_three_chapter_epub(rename={'OPS/two.xhtml': 'OPS/Two.xhtml'},
+                                         extra_members={'OPS/TWO.xhtml': '<html/>'}),
+                     EpubAmbiguousResourceError)):
+                with self.assertRaises(expected):
+                    try:
+                        self.extract(raw)
+                    except ValueError as error:
+                        self.assertTrue(fuzz_common.is_expected_epub_extract_value_error(error))
+                        raise
             self.assertFalse(fuzz_common.is_expected_epub_extract_value_error(
                 ValueError('planted-unexpected-valueerror')))
         finally:

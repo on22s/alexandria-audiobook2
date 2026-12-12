@@ -565,7 +565,9 @@ def _check_retained_epub_xml_declaration(raw):
     if transport is None:
         compatible = codec not in _UTF16_32_CODECS
     elif transport == 'utf-8':
-        compatible = codec in ('utf-8', 'utf-8-sig')
+        # A UTF-8 BOM wins even over a conflicting declaration. Its
+        # grammar and the actual UTF-8 bytes still have to be valid.
+        return
     else:
         compatible = codec in ('utf-16', transport)
     if not compatible:
@@ -590,6 +592,11 @@ def _declared_multibyte_encoding_fits(raw: bytes, encoding: str) -> bool:
     return '\ufffd' not in decoded and decoded.lstrip().startswith('<')
 
 
+def get_epub_xml_parser_encoding(raw):
+    """Override Expat's declaration only for a UTF-8 byte order mark."""
+    return 'utf-8' if raw.startswith(codecs.BOM_UTF8) else None
+
+
 def _decode_head_encoding(raw: bytes) -> tuple[str, bool]:
     """Return ``(codec, declared_usable)`` for an EPUB markup item.
 
@@ -608,10 +615,7 @@ def _decode_head_encoding(raw: bytes) -> tuple[str, bool]:
         return 'utf-16-le', True
     if raw.startswith(b'\0<'):
         return 'utf-16-be', True
-    if raw.startswith(b'\xef\xbb\xbf'):
-        # A leading UTF-8 BOM keeps the existing BOM-first text decode
-        # (``utf-8-sig``); the declaration is not consulted here, exactly as
-        # before (#2368). ``parse_epub_xml`` still reads past the BOM.
+    if get_epub_xml_parser_encoding(raw):
         return 'utf-8-sig', True
     encoding, declared, unterminated = get_epub_declared_encoding(raw)
     if not declared:
@@ -1821,6 +1825,54 @@ def _get_utf8_contradiction_threshold(name):
             else _UTF8_CONTRADICTION_MIN_SEQUENCES)
 
 
+def _get_epub_legacy_encoding(data):
+    """Return the usable legacy codec whose bytes may contradict UTF-8."""
+    encoding, usable = _decode_head_encoding(data)
+    if not usable:
+        return None
+    name = codecs.lookup(encoding).name
+    if name in _UTF8_COMPATIBLE_DECLARATIONS or name in _UTF16_32_CODECS:
+        return None
+    return name
+
+
+def _is_repeated_windows_punctuation(data, text):
+    """Recognize word-final ß… and accented letters before NBSP + » (#2956).
+
+    Only discount an entire mixed reading made of these coincidences.
+    Require independent evidence of legacy letters in spoken words. A
+    comment, stray punctuation or repeated genuine UTF-8 cannot suffice.
+    """
+    pairs = sum(1 for _ in re.finditer(
+        rb'(?<=[A-Za-z])(?:\xdf\x85|[\xe1-\xec\xee-\xef]\xa0\xbb)(?![A-Za-z])', data))
+    if pairs < 2 or pairs != sum(1 for _ in _UTF8_SEQUENCE_RE.finditer(text)):
+        return False
+    for match in _INVALID_UTF8_BYTE_RE.finditer(text):
+        i = match.start()
+        if (ord(match[0]) < 0xdcc0 or not chr(ord(match[0]) - 0xdc00).isalpha()
+                or not re.search('[A-Za-z]', text[max(0, i - 1):i + 2])):
+            return False
+    return _is_marked_damage_narrated(
+        _INVALID_UTF8_BYTE_RE.sub(_DECODE_DAMAGE_MARK, text),
+        unresolved_is_narrated=False)
+
+
+def get_epub_mixed_encoding_count(data, visible):
+    """Count possible UTF-8 sequences among accepted legacy body text."""
+    if visible.isascii():
+        return 0
+    name = _get_epub_legacy_encoding(data)
+    if (not name or _get_utf8_contradiction_threshold(name)
+            != _UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE):
+        return 0
+    # Only the extracted words count. Entities outside the codec break
+    # byte runs instead of joining the letters on either side.
+    reading = visible.encode(name, 'replace').decode('utf-8', 'surrogateescape')
+    if not _INVALID_UTF8_BYTE_RE.search(reading):
+        return 0
+    return sum(1 for _ in _UTF8_SEQUENCE_RE.finditer(reading))
+
+
 def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False):
     """Return the refusal for a declaration that UTF-8 bytes contradict, or None.
 
@@ -1844,12 +1896,11 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
     declaration, also refuse mixed input when narrated UTF-8 sequences
     outnumber invalid bytes in the same reading. Ties keep the declaration. Do
     not apply that estimate to CJK codecs, where valid pairs are common.
+    Repeated Windows-1252 word endings with independent legacy evidence
+    keep their declared reading and receive an import warning.
     """
-    encoding, usable = _decode_head_encoding(data)
-    if not usable or data.isascii():
-        return None
-    name = codecs.lookup(encoding).name
-    if name in _UTF8_COMPATIBLE_DECLARATIONS or name in _UTF16_32_CODECS:
+    name = _get_epub_legacy_encoding(data)
+    if not name or data.isascii():
         return None
     threshold = _get_utf8_contradiction_threshold(name)
     mixed = False
@@ -1877,6 +1928,9 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
                                       unresolved_is_narrated=partial,
                                       at_least=threshold):
         return None
+    if (mixed and not partial and name == 'cp1252'
+            and _is_repeated_windows_punctuation(data, text)):
+        return None
     # Name the label as written in the file (``windows-1252``), not Python's
     # codec name (``cp1252``), so the user can find it (#2707 review 5 N2).
     # The declaration is present here: a member without one reads as UTF-8.
@@ -1893,18 +1947,33 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
     return EpubMarkupRefusal(f'{message}.')
 
 
-def get_epub_navigation_export_bytes(raw):
-    """Recover only strictly valid UTF-8 in a contradicted nav or NCX.
+def get_epub_navigation_export_bytes(raw, resource=None):
+    """Recover strict UTF-8 labels without changing the imported script.
 
-    Import drops these labels because it may narrate them. Export can
-    restore them without changing the script or adding replacement text.
+    Short labels can be valid in both codecs. Trust the declared codec
+    below the usual threshold unless it cannot read the label (#2957).
+    A mixed majority cannot be recovered losslessly (#2959).
     """
-    if _get_contradicted_declaration_refusal(raw) is None:
-        return raw
+    refusal = _get_contradicted_declaration_refusal(raw, resource)
+    if get_epub_xml_parser_encoding(raw):
+        declared = get_epub_declared_encoding(raw)[0]
+        if declared is None or is_unusable_epub_codec(declared):
+            return raw
+    elif refusal is None:
+        encoding = _get_epub_legacy_encoding(raw)
+        if not encoding:
+            return raw
+        if get_epub_markup_refusal(raw, resource, package=True) is None:
+            return raw
     try:
-        text = raw.decode('utf-8')
         _check_retained_epub_xml_declaration(raw)
     except ValueError:
+        return raw
+    try:
+        text = raw.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        if refusal is not None:
+            raise refusal
         return raw
     return encode_epub_markup_as_utf8(text, preserve_declaration_limit=True)
 

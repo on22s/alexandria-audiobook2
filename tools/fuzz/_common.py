@@ -367,6 +367,7 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
 # the documented inner message as ``__cause__``.
 _MALFORMED_RESOURCE_VALUE_ERROR_PREFIX = "Malformed EPUB resource at spine index "
 _EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES = (
+    "EPUB resource declares an unreadable encoding",
     "invalid Unicode: ",
     "invalid XML: ",
     "invalid XML while ",
@@ -410,11 +411,42 @@ _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
 )
 
 
+_SCRIPT = APP_DIR / "routers" / "script.py"
+_ALIGNMENT = REPO_ROOT / "alexandria_alignment.py"
+_PACKAGE = APP_DIR / "epub_package.py"
+_MARKUP_SITES = {"_decode_epub_markup_checked", "_decode_epub_markup_text",
+                 "_decode_bomless_utf16_markup_text"}
+_RESOURCE_SITES = {
+    _SCRIPT: {"_ensure_skipped_elements_closed", "_omit_xml_ignored_subtrees"},
+    _ALIGNMENT: _MARKUP_SITES | {
+        "cut_xml_subtrees", "_xml_start_tag_end", "processing_instruction",
+        "start_element", "end_element"},
+}
+_EXTRACT_SITES = {
+    _SCRIPT: {"extract_epub_text"},
+    _PACKAGE: {"get_epub_package", "read_member", "parse_epub_xml", "resolve"},
+    _ALIGNMENT: _MARKUP_SITES | {"validate_epub_archive", "validate_epub_manifest_ids"},
+}
+_LOAD_SITES = {
+    _ALIGNMENT: _MARKUP_SITES | {
+        "validate_epub_archive", "validate_epub_manifest_ids", "load_epub"},
+}
+
+
+def _is_epub_refusal_site(exc, sites):
+    """Match the throwing function, never a caller that happens to wrap it."""
+    frames = _traceback_frames(exc)
+    if not frames:
+        return False
+    code = frames[-1].tb_frame.f_code
+    return code.co_name in sites.get(_resolved_path(code.co_filename), ())
+
+
 def is_expected_epub_extract_value_error(exc: BaseException) -> bool:
     """Return whether a ValueError is a documented extract_epub_text refusal.
 
     The per-resource wrapper is accepted only when its ``__cause__`` is one of
-    the four documented XHTML/XML parser messages; an unexpected ValueError
+    the documented markup or parser messages; an unexpected ValueError
     from the extraction try block is wrapped in the same prefix and must still
     crash the harness.
 
@@ -429,11 +461,14 @@ def is_expected_epub_extract_value_error(exc: BaseException) -> bool:
     if message.startswith(_MALFORMED_RESOURCE_VALUE_ERROR_PREFIX):
         cause = exc.__cause__
         return (
-            isinstance(cause, ValueError)
+            _is_epub_refusal_site(exc, {_SCRIPT: {"extract_epub_text"}})
+            and isinstance(cause, ValueError)
             and str(cause).startswith(_EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES)
+            and _is_epub_refusal_site(cause, _RESOURCE_SITES)
         )
     return (
-        message.startswith(_EXTRACT_VALUE_ERROR_PREFIXES)
+        (message.startswith(_EXTRACT_VALUE_ERROR_PREFIXES)
+         and _is_epub_refusal_site(exc, _EXTRACT_SITES))
         or is_expected_zip_value_error(exc)
     )
 
@@ -442,7 +477,9 @@ def is_expected_load_epub_value_error(exc: BaseException) -> bool:
     """Return whether a ValueError is a documented load_epub refusal."""
     if not isinstance(exc, ValueError):
         return False
-    return str(exc).startswith(_LOAD_EPUB_VALUE_ERROR_PREFIXES) or is_expected_zip_value_error(exc)
+    return ((str(exc).startswith(_LOAD_EPUB_VALUE_ERROR_PREFIXES)
+             and _is_epub_refusal_site(exc, _LOAD_SITES))
+            or is_expected_zip_value_error(exc))
 
 
 def require_linux() -> None:
