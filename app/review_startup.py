@@ -486,9 +486,7 @@ def get_safe_error(error):
     hold paths, counts and codes, not book text.
     """
     reason = error.strerror if isinstance(error, OSError) else None
-    if not reason:
-        lines = str(error).strip().splitlines()
-        reason = get_path_free_text(lines[0]) if lines else None
+    reason = _get_first_error_line(reason or error)
     return f'{type(error).__name__} ({reason})' if reason else type(error).__name__
 
 
@@ -517,10 +515,17 @@ def get_path_free_traceback(error):
 def get_safe_load_error(error):
     """Why a file failed to load, for the task log and a parser error.
 
-    A ValueError is the loader's own validation message, kept as written
-    minus paths; any other error goes through `get_safe_error` (#2744).
+    A ValueError keeps the first line of the loader's message minus paths.
+    Any other error goes through `get_safe_error` (#2744).
     """
-    return get_path_free_text(error) if isinstance(error, ValueError) else get_safe_error(error)
+    return _get_first_error_line(error) if isinstance(error, ValueError) else get_safe_error(error)
+
+
+def _get_first_error_line(error):
+    lines = str(error).strip().splitlines()
+    if not lines:
+        return ''
+    return get_path_free_text(lines[0]) if lines[0].isprintable() else '<redacted>'
 
 
 # The worker run this process is executing: what record_run_refusal needs to
