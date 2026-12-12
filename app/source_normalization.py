@@ -18,6 +18,13 @@ EXTREME_PHRASE_REPEAT_MIN = 20
 EXTREME_PHRASE_REPEAT_KEEP = 3
 EXTREME_PHRASE_MAX_WORDS = 5
 
+# A single line ending wraps text. U+2029 ends a paragraph on its own.
+_NEWLINE = r"(?:\r\n|\r(?!\n)|[\n\u2028\u2029])"
+_NEXT_LINE = rf"[^\S\r\n\u2028\u2029]*{_NEWLINE}"
+# Quote walkers test each line in turn. Match only the first break there,
+# or a run of empty lines costs a scan of every remaining suffix.
+PARAGRAPH_BREAK = re.compile(rf"(?:{_NEWLINE}{_NEXT_LINE}|\u2029)")
+_PARAGRAPH_RUN = re.compile(rf"{PARAGRAPH_BREAK.pattern}(?:{_NEXT_LINE})*")
 
 
 def iter_source_paragraph_ranges(text):
@@ -26,10 +33,8 @@ def iter_source_paragraph_ranges(text):
     CRLF is atomic; a single line ending is a wrap, while U+2029 explicitly
     ends a paragraph. Blank lines may contain any Unicode whitespace.
     """
-    newline = r"(?:\r\n|\r(?!\n)|[\n\u2028\u2029])"
-    paragraph_break = r"(?:" + newline + r"(?:[^\S\r\n\u2028\u2029]*" + newline + r")+|\u2029)"
     start = 0
-    for match in re.finditer(paragraph_break, text):
+    for match in _PARAGRAPH_RUN.finditer(text):
         yield start, match.end()
         start = match.end()
     if start < len(text):

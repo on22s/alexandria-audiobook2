@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 
 import cast_list
+import dialogue_spans
+import pass_quality
 import source_normalization as normalization
 from tests.test_incremental_cast import ALICE, Client
 from tests import test_incremental_cast as fixtures
@@ -52,6 +54,33 @@ class ParagraphFollowupTests(unittest.TestCase):
             self.assertEqual(source, ''.join(source[start:end] for start, end in spans))
             self.assertEqual(0, spans[0][0])
             self.assertEqual(len(source), spans[-1][1])
+
+    def test_scene_continuation_stops_at_the_next_paragraph(self):
+        for gap in ("\u2028", *SEPARATORS):
+            with self.subTest(gap=gap):
+                source = f"‘Rain fell.\n\n* * *\n\nThe hall{gap}emptied.’ 'Who called?' Ada asked."
+                spans = pass_quality.get_single_quoted_speech_spans(source)
+                speeches = [source[start:end] for _, start, end, _ in spans]
+                expected = ["Who called?"]
+                if gap == "\u2028":
+                    expected.insert(0, source[1:source.index("’")])
+                self.assertEqual(expected, speeches)
+
+    def test_quote_walkers_and_source_agree_on_paragraph_boundaries(self):
+        for gap in (*SEPARATORS, "\r\n\u2003\n", "\n\n\n\n"):
+            with self.subTest(gap=gap):
+                text = f"One.{gap}\u3000Two."
+                start = len("One." + gap)
+                self.assertEqual([(0, start), (start, len(text))],
+                                 list(normalization.iter_source_paragraph_ranges(text)))
+                self.assertEqual([(4, start + 1)], dialogue_spans._paragraph_breaks(text))
+                self.assertEqual(start, dialogue_spans._paragraph_start(text, start + 1))
+                self.assertEqual("One.", pass_quality._fold_continuation_line_wraps(text))
+                self.assertIsNotNone(pass_quality._AUTO_SENTENCE_BREAK.match(gap))
+        for gap in ("\r\n", "\u2028", "\xa0", "\x85"):
+            text = f"One.{gap}Two."
+            self.assertEqual([], dialogue_spans._paragraph_breaks(text))
+            self.assertEqual(0, dialogue_spans._paragraph_start(text, text.index("Two")))
 
     def test_whitespace_window_records_coverage_without_a_model_request(self):
         for whitespace in ('\n' * 20, '\u2029' * 20, '\n\u3000' * 9 + '\n\n'):
