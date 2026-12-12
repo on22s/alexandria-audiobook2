@@ -141,10 +141,11 @@ def parse_epub_xml(raw, resource=None, *, package=False):
     if refusal is not None:
         raise refusal
     try:
-        # reviewed: callers bound the member read; expat is the only parser
         encoding = get_epub_xml_parser_encoding(raw)
         if encoding:
+            # The caller bounds the input. Expat honors the UTF-8 BOM.
             return ET.fromstring(raw, parser=ET.XMLParser(encoding=encoding))  # nosec B314
+        # reviewed: callers bound the member read; expat is the only parser
         return ET.fromstring(raw)  # nosec B314
     except ET.ParseError as error:
         if getattr(error, 'code', None) == _XML_DECL_ERROR:
