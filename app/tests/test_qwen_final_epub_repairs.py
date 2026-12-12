@@ -231,6 +231,19 @@ class FinalEpubAdmissionTests(unittest.TestCase):
                 self.assertIsInstance(caught.exception.__cause__, RuntimeError)
                 self.assertNotIn("malformed", str(caught.exception))
 
+    def test_corrupt_bzip2_metadata_has_malformed_value_error_contract(self):
+        raw = _source_epub("<p>Echo.</p>")
+        for member in ("META-INF/container.xml", "OEBPS/content.opf"):
+            corrupt = _with_compression_method(raw, member, zipfile.ZIP_BZIP2)
+            with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
+                source = Path(tmp) / "book.source.epub"
+                source.write_bytes(corrupt)
+                for candidate in (io.BytesIO(corrupt), source):
+                    with self.subTest(member=member, form=type(candidate).__name__):
+                        reason = "malformed" if zipfile.bz2 else "unsupported or unavailable"
+                        with self.assertRaisesRegex(ValueError, reason):
+                            er.get_epub_language_from_path(candidate)
+
     def test_corrupt_lzma_metadata_has_malformed_value_error_contract(self):
         if zipfile.lzma is None:
             diagnostic = "unsupported or unavailable"
