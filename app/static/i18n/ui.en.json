@@ -3563,6 +3563,7 @@
   "safety.export.previous_scope": "This export predates the selected source scope. Rebuild it before downloading.",
   "safety.generation.admission_source_changed": "The selected source changed during admission; no worker was started.",
   "safety.generation.book_recovery_detail": "{detail}",
+  "safety.generation.bracket_roles_book_changed": "Active book changed; reload Setup before choosing how bracketed paragraphs are read.",
   "safety.generation.cancel_owner_changed": "This task is not the current script generation; check its activity before cancelling.",
   "safety.generation.recovery_changed": "Recovery checkpoint changed before start.",
   "safety.generation.recovery_destination_refusal": "The failed batch does not map to unique saved rows; the checkpoint was preserved. Start a new run.",

@@ -752,6 +752,16 @@
       },
       "BatchScriptTask": {
         "properties": {
+          "bracket_roles": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BracketRolesChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "filename": {
             "title": "Filename",
             "type": "string"
@@ -1130,6 +1140,72 @@
           "file"
         ],
         "title": "Body_upload_m4b_cover_api_m4b_cover_post",
+        "type": "object"
+      },
+      "BracketRolesChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "angle": {
+            "default": "narration",
+            "enum": [
+              "narration",
+              "speech",
+              "system"
+            ],
+            "title": "Angle",
+            "type": "string"
+          },
+          "double_angle": {
+            "default": "narration",
+            "enum": [
+              "narration",
+              "speech",
+              "system"
+            ],
+            "title": "Double Angle",
+            "type": "string"
+          },
+          "lenticular": {
+            "default": "narration",
+            "enum": [
+              "narration",
+              "speech",
+              "system"
+            ],
+            "title": "Lenticular",
+            "type": "string"
+          },
+          "square": {
+            "default": "narration",
+            "enum": [
+              "narration",
+              "speech",
+              "system"
+            ],
+            "title": "Square",
+            "type": "string"
+          }
+        },
+        "title": "BracketRolesChoice",
+        "type": "object"
+      },
+      "BracketRolesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bracket_roles": {
+            "$ref": "#/components/schemas/BracketRolesChoice"
+          },
+          "expected_book_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Expected Book Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bracket_roles",
+          "expected_book_token"
+        ],
+        "title": "BracketRolesRequest",
         "type": "object"
       },
       "CalibreConfigRequest": {
@@ -12013,6 +12089,56 @@
           }
         },
         "summary": "Generate Script Batch Start"
+      }
+    },
+    "/api/generate_script/bracket_roles": {
+      "get": {
+        "operationId": "get_bracket_roles_endpoint_api_generate_script_bracket_roles_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Bracket Roles Endpoint"
+      },
+      "post": {
+        "operationId": "save_bracket_roles_endpoint_api_generate_script_bracket_roles_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BracketRolesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Bracket Roles Endpoint"
       }
     },
     "/api/generate_script/cancel": {

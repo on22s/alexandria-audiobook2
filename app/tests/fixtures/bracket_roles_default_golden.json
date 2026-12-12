@@ -1,0 +1,307 @@
+{
+ "auto": [
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    0,
+    68
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "The goblin tilted its head.\n\n[Hello?]\n\nIt was the only word it knew."
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    71,
+    81
+   ],
+   "speaker": "MARA",
+   "spoken": true,
+   "text": "Stay back,"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    83,
+    129
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "Mara said.\n\n<Over here.>\n\nTomas looked around."
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    131,
+    145
+   ],
+   "speaker": "MARA",
+   "spoken": true,
+   "text": "Who said that?"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    147,
+    169
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "he asked.\n\n《Who goes?》"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    172,
+    180
+   ],
+   "speaker": "MARA",
+   "spoken": true,
+   "text": "Only us,"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    182,
+    192
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "Mara said."
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    194,
+    222
+   ],
+   "speaker": "MARA",
+   "spoken": true,
+   "text": "Did it just say [Appraisal]?"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    225,
+    377
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "【Level up】\n\nThe System chimed. The System glowed. The System went dark.\n\n<Can you hear me?> the voice asked.\n\nHe used [Appraisal] on it.\n\n[Hello?] <Hi.>"
+  },
+  {
+   "dialogue_ambiguity": "other_convention",
+   "instruct": "Calm.",
+   "source_span": [
+    380,
+    385
+   ],
+   "speaker": "MARA",
+   "text": "Wait."
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    387,
+    394
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "[Halt!]"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    396,
+    399
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "Go,"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    401,
+    412
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "Tomas said."
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    415,
+    420
+   ],
+   "speaker": "MARA",
+   "spoken": true,
+   "text": "Fine,"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    422,
+    432
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "Mara said."
+  }
+ ],
+ "llm": [
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    0,
+    68
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "The goblin tilted its head.\n\n[Hello?]\n\nIt was the only word it knew."
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    71,
+    81
+   ],
+   "speaker": "MARA",
+   "spoken": true,
+   "text": "Stay back,"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    83,
+    129
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "Mara said.\n\n<Over here.>\n\nTomas looked around."
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    131,
+    145
+   ],
+   "speaker": "MARA",
+   "spoken": true,
+   "text": "Who said that?"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    147,
+    169
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "he asked.\n\n《Who goes?》"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    172,
+    180
+   ],
+   "speaker": "MARA",
+   "spoken": true,
+   "text": "Only us,"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    182,
+    192
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "Mara said."
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    194,
+    222
+   ],
+   "speaker": "MARA",
+   "spoken": true,
+   "text": "Did it just say [Appraisal]?"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    225,
+    377
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "【Level up】\n\nThe System chimed. The System glowed. The System went dark.\n\n<Can you hear me?> the voice asked.\n\nHe used [Appraisal] on it.\n\n[Hello?] <Hi.>"
+  },
+  {
+   "dialogue_ambiguity": "other_convention",
+   "instruct": "Calm.",
+   "source_span": [
+    380,
+    385
+   ],
+   "speaker": "MARA",
+   "text": "Wait."
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    387,
+    394
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "[Halt!]"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    396,
+    399
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "Go,"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    401,
+    412
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "Tomas said."
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    415,
+    420
+   ],
+   "speaker": "MARA",
+   "spoken": true,
+   "text": "Fine,"
+  },
+  {
+   "instruct": "Calm.",
+   "source_span": [
+    422,
+    432
+   ],
+   "speaker": "NARRATOR",
+   "spoken": false,
+   "text": "Mara said."
+  }
+ ],
+ "settings_sha256": "fc67ee2f69056bba4864b2bfec5b24a472a98774813ebc5ef9f7a601ed6d8f9a"
+}

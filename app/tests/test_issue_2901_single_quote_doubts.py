@@ -20,6 +20,7 @@ import io
 import json
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pass_quality
 from pass_quality import analyze_outer_quote_regions, validate_segment_quality
@@ -248,10 +249,12 @@ class NoLeadInTests(unittest.TestCase):
 class RecoveryRouteTests(unittest.TestCase):
     """Check the saved rows and the failed checkpoint through the recovery routes."""
 
-    def _failed(self, source):
+    def _failed(self, source, mode="llm"):
         case = {"case": "issue-2901", "inputs": {}, "order": [], "expected": {},
                 "observed": {}, "artifacts": {}, "comparison": {}}
-        harness = _Harness(case, config=_config(force_segment_llm=True), source_text=source)
+        config = _config()
+        config["generation"]["three_pass_segmentation"] = mode
+        harness = _Harness(case, config=config, source_text=source)
         self.addCleanup(harness.close)
         command, *_ = harness.admit()
         with contextlib.redirect_stdout(io.StringIO()):
@@ -310,6 +313,31 @@ class RecoveryRouteTests(unittest.TestCase):
                 self._assert_kept(harness, path, checkpoint, response)
                 self.assertEqual(before, harness.snapshot())
 
+    def test_paste_uses_the_run_mode_and_book_end_for_unpaired_quotes(self):
+        source = "She sang “Fall down, fall down . . . “\n\nThe lights went down.\n\n“We close at ten,” Mara said."
+        rows = _rows(("NARRATOR", "She sang"), ("SPOKEN", "Fall down, fall down . . ."),
+                     ("NARRATOR", "The lights went down."), ("SPOKEN", "We close at ten,"),
+                     ("NARRATOR", "Mara said."))
+        narrated = [rows[0], dict(rows[1], type="NARRATOR"), *rows[2:]]
+        for mode, text, paste, refused in (
+                ("quotes", source, narrated, [2, 3]), ("llm", source, narrated, [2, 3]),
+                ("auto", source, narrated, []), ("auto", source.replace("”", ""), rows, [])):
+            with self.subTest(mode=mode, source=text):
+                # Quotes can resolve this chunk without a request. Force the
+                # failure only to create a checkpoint under each run policy.
+                with patch("three_pass_generate.segment_chunk_adaptively", return_value=[]):
+                    harness, path, checkpoint = self._failed(text, mode)
+                before = harness.snapshot()
+                response = harness.api("post", "/api/generate_script/inject", {"chunk": 1, "entries": paste})
+                if refused:
+                    self._assert_kept(harness, path, checkpoint, response,
+                                      expected=[("quote_region_misclassified", None)] * len(refused))
+                    self.assertEqual(refused, [f["entry_number"] for f in response.json()["detail"]["findings"]])
+                    self.assertEqual(before, harness.snapshot())
+                else:
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertEqual(paste, json.loads(path.read_text())["segmented"])
+
     def test_paste_checks_only_the_rows_outside_an_unpairable_stretch(self):
         from tests.test_issue_2768_auto_quote_reopen_edges import LOST_TRUTH, _lost_closer
         from tests.test_issue_2815_unpaired_quote_stretch import STRETCH, _stretch_source, _stretch_truth
@@ -318,7 +346,7 @@ class RecoveryRouteTests(unittest.TestCase):
         cases.append((_lost_closer("“", "”"), LOST_TRUTH))
         for source, truth in cases:
             with self.subTest(source=source):
-                harness, path, checkpoint = self._failed(source)
+                harness, path, checkpoint = self._failed(source, "auto")
                 rows = _rows(*truth)
                 # Narrating the last closed speech must still fail.
                 wrong = [*rows[:3], dict(rows[3], type="NARRATOR"), *rows[4:]]
