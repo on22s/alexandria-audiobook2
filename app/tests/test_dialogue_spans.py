@@ -1399,6 +1399,11 @@ class SpanTest(unittest.TestCase):
             with self.subTest(count=count):
                 self.assertEqual(english + (german if count > 2 else []), _spoken_texts(source))
 
+    def test_three_german_signs_outvote_two_english_speeches(self):
+        source = '“Hi,” he said. The signs read „Ausgang“, „Eingang“ and „Kasse“. “Go,” she said.'
+        self.assertEqual(['Hi,', 'Ausgang', 'Eingang', 'Kasse', 'Go,'], _spoken_texts(source))
+        self.assertEqual('paired_quotes', detect_convention(source))
+
     def test_crossing_pairs_of_two_conventions_each_count(self):
         # `“I „j” k“` crosses a German pair with an English one; both count,
         # so the German speeches keep their convention.
@@ -6326,6 +6331,39 @@ class QuoteLineBreakRegionTests(unittest.TestCase):
                     expected.append(f'And I was sure of it.{nl}{nl}"But then I saw you,')
                 with self.subTest(source=source):
                     self.assertEqual(expected, _spoken_texts(source))
+
+    def test_a_verse_is_not_a_nested_term_when_the_next_marks_are_damaged(self):
+        verse = 'One\n"Two\n"Three'
+        for tail, rest in (('\n“Wait!" she said. "Go," he said.', ['Go,']),
+                           ('"\n\n"Go," he said.', ['Go,']),
+                           ('" Go"', ['Go'])):
+            source = f'"{verse}" she sang.{tail}'
+            with self.subTest(source=source):
+                self.assertEqual([verse] + rest, _spoken_texts(source))
+
+    def test_a_nested_term_ends_the_run_of_verse_openers(self):
+        source = '"Wait.\n"—she said.\n"Say\n"now" again," he said. "Go'
+        self.assertEqual(['Wait.', 'Say', 'again,'], _spoken_texts(source))
+
+    def test_a_crlf_reopening_keeps_the_first_paragraph_before_another_speech(self):
+        speech = 'Then\r\nwe stopped.\r\n\r\n"Then we stopped!'
+        for tail, expected in (
+                ('"Bring the lamp “21” before?" St.\r\nClair said.', ['Bring the lamp “21” before?']),
+                ('"Say\r\n"now" again," he said. "Go', ['Say', 'again,'])):
+            source = f'"{speech}" he sang.\r\n{tail}'
+            with self.subTest(source=source):
+                self.assertEqual([speech] + expected, _spoken_texts(source))
+
+    def test_a_curly_reopening_cannot_borrow_a_later_speech_closer(self):
+        self.assertEqual(['Wait.\n\n“Go'], _spoken_texts('"Wait.\n\n“Go" she said.'))
+        self.assertEqual(['Oh.'], _spoken_texts('"Wait.\n\n“Oh.” I said “Go" she said.'))
+
+    def test_damaged_marks_before_verse_keep_all_three_lines_and_the_tag(self):
+        # The first closer is missing and the next is mismatched. The
+        # recovered speech still includes both tags, but loses no verse.
+        speech = ('Go home now! she said. "Look at the sky,” Tom asked.\n\n'
+                  '"We waited all night\n"We waited all night\n"We waited all night')
+        self.assertEqual([speech], _spoken_texts(f'"{speech}" she\nsang.'))
 
     def test_a_damaged_continuation_keeps_the_completed_pairs_before_it(self):
         prefix = '"You told me\n"never" before," she said. "And I was sure of it.'

@@ -3019,7 +3019,9 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         if emissions <= capacity:
             self.assertEqual([], self._duplicate_findings(entries, source))
             return
-        finding, = self._duplicate_findings(entries, source)
+        findings = self._duplicate_findings(entries, source)
+        self.assertEqual(1, len(findings), findings)
+        finding, = findings
         self.assertEqual("blocking", finding["severity"])
         self.assertEqual(capacity, finding["details"]["source_occurrences"])
         self.assertEqual(emissions, finding["details"]["all_text_occurrences"])
@@ -3325,6 +3327,21 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
                 self._assert_capacity(source, start + " now.", 2, 2)
                 self._assert_capacity(source, start + " now.", 3, 2)
                 self._assert_capacity(source.replace("she said,", "the heading,"), start + " now.", 2, 1)
+
+    def test_interrupted_possessives_count_like_plain_speech_across_quote_styles(self):
+        for body in ("Go home", "Go to the Smiths' house"):
+            line = body + " now."
+            for tail in (".' she said. 'Now.'", "!' she said, 'now.'",
+                         ",' she said, ‘now.’", ",' she said, \"now.\""):
+                source = f"'{body}{tail}" + f' "{body} now," he said.'
+                with self.subTest(source=source):
+                    self._assert_capacity(source, line, 2, 2)
+                    self._assert_capacity(source, line, 3, 2)
+        # A distant speech cannot supply the second half of the copy.
+        start = "Go to the Smiths' house"
+        gap = " She walked to the door and waited for the rain to stop." * 3
+        source = f"'{start},' she said.{gap} 'now.' " + f'"{start} now," he said.'
+        self._assert_capacity(source, start + " now.", 2, 1)
 
     def test_an_apostrophe_never_bounds_a_single_quoted_body(self):
         """Apostrophes stay inside a single-quoted body (#2887).

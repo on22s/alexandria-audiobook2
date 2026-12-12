@@ -124,6 +124,19 @@ class AnalysisTests(unittest.TestCase):
             with self.subTest(source=label):
                 self.assertNotIn("unresolved_single_boundary", analyze_outer_quote_regions(source))
 
+    def test_only_a_nearby_tagged_reply_resolves_a_possessive_copy(self):
+        first = "'Go to the Smiths' house.'"
+        reply = " she said. 'Now.'"
+        for source, expected in (
+                (first + reply, ["Go to the Smiths' house.", "Now."]),
+                (first + " she said.\n\n'Now.'", ["Now."]),
+                (first.replace("Smiths", "Smith") + reply, ["Now."]),
+                ("She read " + first + reply, ["Now."]),
+                (first + " the heading. 'Now.'", ["Now."])):
+            with self.subTest(source=source):
+                spans = pass_quality.get_unambiguous_single_quoted_speech_spans(source)
+                self.assertEqual(expected, [source[a:b] for _, a, b, _ in spans])
+
     def test_a_possessive_closer_may_stand_before_punctuation(self):
         for text, index, expected in (
                 ("the jurors’, and", 10, True),

@@ -1073,7 +1073,7 @@ def get_single_quoted_speech_spans(text, *, mixed_siblings=True):
     return _scan_single_quoted_speech_spans(text, mixed_siblings=mixed_siblings)[0]
 
 
-def get_unambiguous_single_quoted_speech_spans(text):
+def get_unambiguous_single_quoted_speech_spans(text, *, paired_openers=()):
     """-> the `get_single_quoted_speech_spans` spans that cannot be apostrophes.
 
     The duplicate gate reads these spans as quotation bodies, and a body cut
@@ -1091,7 +1091,9 @@ def get_unambiguous_single_quoted_speech_spans(text):
 
     For an interrupted copy the scan may also find a later orphan
     closer. Use it only when the intervening mark is a possessive or
-    elision and the next speech follows a reporting tag (#2912).
+    elision and the next speech follows a reporting tag (#2912). The
+    duplicate gate supplies the openers of its trusted paired quotes,
+    so the next speech can use either convention.
     """
     spans, _failed, ambiguous, elisions, _settled = _scan_single_quoted_speech_spans(text)
     marks = sorted(ambiguous)
@@ -1099,12 +1101,12 @@ def get_unambiguous_single_quoted_speech_spans(text):
               if bisect.bisect_left(marks, span[0]) == bisect.bisect_right(marks, span[3])
               and not _STRAIGHT_SINGLE_ELISION.match(text, span[1])
               and is_speech_shaped_single_span(text, span)]
-    if not elisions or not bodies:
+    if not elisions or not (bodies or paired_openers):
         return bodies
     ends = {span[0]: span[3] for span in spans}
-    starts = [span[0] for span in bodies]
+    starts = sorted([span[0] for span in bodies] + list(paired_openers))
     for span in elisions:
-        opener, start, end, closer = span
+        opener, start, _end, closer = span
         mark = ends.get(opener)
         if mark is None:
             continue
@@ -1113,8 +1115,7 @@ def get_unambiguous_single_quoted_speech_spans(text):
             continue
         next_opener = starts[following]
         gap = text[closer + 1:next_opener]
-        if (text[opener] == text[next_opener] and text[end - 1] == ","
-                and (_is_possessive_shaped_mark(text, mark) or _is_elided_word_before(text, mark))
+        if ((_is_possessive_shaped_mark(text, mark) or _is_elided_word_before(text, mark))
                 and not _STRAIGHT_SINGLE_ELISION.match(text, start)
                 and is_speech_shaped_single_span(text, span)
                 and not _BLANK_LINE.search(gap) and _is_mixed_sibling_reporting_tag(gap)):
@@ -2909,10 +2910,12 @@ def _has_inch_or_reopen_mark(text):
         before = text[start:position].count(opener)
         if not before or (opener == mark and before % 2 == 0):
             continue
-        # A quoted number followed by punctuation has no measurement
-        # phrase to continue (#2931). Keep "8” long" ambiguous.
+        # Only the first curly opener can isolate a number here (#2931).
+        # A later one may nest inside speech. Straight marks have no
+        # direction, so parity alone cannot settle that reading.
         left = text.rfind(opener, start, position)
-        if (all(_is_number_char(char) for char in text[left + 1:position])
+        if (before == 1 and opener != mark
+                and all(_is_number_char(char) for char in text[left + 1:position])
                 and (position + 1 == end or text[position + 1] in ",.;:!?")):
             continue
         if any(char in _QUOTE_CHARS for char in text[position + 1:end]):
