@@ -184,7 +184,11 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
                 self.assertNotIn("auto_quote_strict_unbalanced", analysis)
                 with patch.object(pq, "_get_auto_quote_reading", side_effect=get_main_reading):
                     main = analyze(text)
-                self.assertEqual(main, analysis)
+                if text.startswith('"'):
+                    self.assertEqual({**main, "auto_quote_straight_defaults": [(0, text.rindex('"'), "SPOKEN")]},
+                                     analysis)
+                else:
+                    self.assertEqual(main, analysis)
         # Once it reopens, a paragraph without the mark means a closer went missing.
         text = '“A.\n\n“B.\n\nC.\n\n“D,” he said.'
         self.assertIsNone(continued(text)[0])
@@ -313,8 +317,13 @@ class UnpairedQuoteAutoRolesTests(unittest.TestCase):
                 self.assertNotIn("auto_quote_unverified", analysis)
                 self.assertEqual([(first, "SPOKEN"), ("the Butcher", "NARRATOR")], get_roles(text, analysis))
                 self.assertEqual((None, None, "auto_quote_roles_disagree"), decide(text, analysis))
+        # The second opener starts a Polish speech, so the English notice
+        # no longer needs a repair (#2473). Its role still requires the model.
+        notice = "The notice read: “Keep clear.” „Wait!” Tavi replied."
+        self.assertEqual([], analyze(notice)["repairs"])
+        self.assertEqual((None, None, "auto_quote_roles_disagree"), decide(notice, analyze(notice)))
         # A repaired chunk is unverified even when its marks pair.
-        repaired = "The notice read: “Keep clear.” „Wait!” Tavi replied."
+        repaired = "“Wait. “No!” he said.”"
         analysis = analyze(repaired)
         self.assertEqual(["inferred_missing_close_quote"], [r["code"] for r in analysis["repairs"]])
         self.assertIsNotNone(pq._paired_quote_intervals(repaired, 0, len(repaired)))
