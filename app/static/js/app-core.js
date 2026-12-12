@@ -3274,6 +3274,9 @@
                         ? t('script.upload.status-reused', 'Reused existing copy: {file}', {file: res.stored_filename})
                         : t('script.upload.status-loaded', 'Loaded: {file}', {file: res.stored_filename});
                     statusEl.innerHTML = `<span class="text-success"><i class="fas fa-check me-1"></i>${escapeHtml(fileStatus)}</span>`;
+                    if (res.readaloud_warning) {
+                        statusEl.innerHTML += ` <span class="text-warning">${escapeHtml(res.readaloud_warning)}</span>`;
+                    }
                     document.getElementById('cast-list-panel').style.display = 'none';
                     clearCastListEditor();
                     await loadCastList(false);

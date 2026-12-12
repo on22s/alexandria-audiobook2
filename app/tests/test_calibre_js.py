@@ -705,10 +705,11 @@ vm.runInContext("let scriptBatchUploads=[];function renderScriptBatchUploads(){}
 """
         body += 'await readyPreview(' + json.dumps(PAGE) + ',' + json.dumps(PREVIEW) + ');\n'
         body += r"""
-apiPost=async(url)=>{if(url==='/api/calibre/capture'){return {job_token:'""" + JOB + r"""',status:'capturing'};} if(url==='/api/calibre/import'){return """ + json.dumps(IMPORTED) + r""";} throw new Error(url);};
+apiPost=async(url)=>{if(url==='/api/calibre/capture'){return {job_token:'""" + JOB + r"""',status:'capturing'};} if(url==='/api/calibre/import'){return """ + json.dumps({**IMPORTED, 'upload': {**IMPORTED['upload'], 'readaloud_warning': 'Read-along export unavailable'}}) + r""";} throw new Error(url);};
 apiGet=async url=>{if(url==='/api/uploads'){return [{filename:'calibre-abc.txt',size:12345}];} return """ + json.dumps(CAPTURED) + r""";};
 await click('calibre-capture-start');tick(1000);await settle();
 await click('calibre-import-confirm');await settle();
+assert.ok(el('calibre-status').textContent.includes('Read-along export unavailable'));
 const sel=el('existing-upload-select');
 assert.ok(String(sel.innerHTML).includes('calibre-abc.txt'),'actual core loadExistingScriptUploads populated inventory');
 assert.strictEqual(sel.value||'','', 'actual core refresh does not select the imported file');

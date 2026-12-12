@@ -326,6 +326,20 @@ class EpubExtractionReportTests(unittest.TestCase):
 
 
 class EpubReportUploadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_export_warning_is_visible_without_report_opt_in(self):
+        from tests.test_epub_readaloud import _put_member
+        raw = _put_member(archive(), 'OPS/./asset.css', b'')
+        async with uploads.UploadPublicationSourceTests().environment() as (_, directory, client):
+            for flag in ('false', 'true'):
+                response = await client.post('/api/upload?select_active=false&include_extraction_report=' + flag,
+                                             files={'file': ('sample.epub', raw)})
+                self.assertEqual(200, response.status_code, response.text)
+                data = response.json()
+                self.assertIn('Read-along export', data['readaloud_warning'])
+                self.assertEqual(flag == 'true', 'extraction_report' in data)
+                if flag == 'true':
+                    self.assertEqual(data['readaloud_warning'], data['extraction_report']['readaloud_warning'])
+
     async def test_opt_in_response_matches_published_text_and_default_upload(self):
         async with uploads.UploadPublicationSourceTests().environment() as (_, directory, client):
             raw = archive()

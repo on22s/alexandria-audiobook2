@@ -421,6 +421,8 @@ class EpubNavigationDocumentTests(unittest.TestCase):
         for options, expected in (({'nav_in_spine': True, 'chapter_in_spine': False}, True),
                                   ({'nav_in_spine': True, 'chapter_in_spine': False,
                                     'cover': True}, True),
+                                  ({'nav_in_spine': True, 'chapter_in_spine': False,
+                                    'omit_nav_member': True}, False),
                                   ({}, False),
                                   ({'nav_in_spine': False}, False),
                                   # A declared chapter that yields no text is
@@ -434,6 +436,9 @@ class EpubNavigationDocumentTests(unittest.TestCase):
                     include_navigation_only=True,
                 )
                 self.assertEqual(expected, navigation_only)
+                if options.get('omit_nav_member'):
+                    self.assertEqual(['missing_archive_resource'],
+                                     [row['reason'] for row in report['rows'] if row['kind'] == 'spine'])
                 self.assertNotIn('navigation_only_text', report)
 
     def test_nav_in_spine_with_linear_no_is_still_the_navigation_document(self):
@@ -820,6 +825,12 @@ class NavigationOnlyImportTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual('error.upload.epub_corrupt',
                                      response.json().get('message_key'))
                     self.assertEqual([], list(Path(script.UPLOADS_DIR).iterdir()))
+
+    async def test_invalid_opf_character_reference_has_a_keyed_refusal(self):
+        async with upload_client() as client:
+            response = await self.post(client, navigation_epub(nav_properties='scripted&#12;nav'))
+        self.assertEqual(400, response.status_code)
+        self.assertEqual('error.upload.epub_corrupt', response.json()['message_key'])
 
     async def test_a_navigation_only_book_names_the_skipped_navigation_document(self):
         for options in ({'chapter_in_spine': False},

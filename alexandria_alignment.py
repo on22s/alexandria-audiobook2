@@ -2707,6 +2707,9 @@ def validate_epub_archive(path: str | BinaryIO, *, archive_bytes: bytes | None =
             raise ValueError("EPUB archive expands beyond 256 MB")
         expanded = 0
         for member in members:
+            name = getattr(member, 'filename', None)
+            if name is not None and not is_safe_epub_member_name(name, strict=False):
+                raise ValueError(f"Unsafe EPUB archive member: {name}")
             if member.is_dir():
                 continue
             ratio = member.file_size / max(1, member.compress_size)
@@ -2757,6 +2760,11 @@ def is_safe_epub_member_name(name, *, strict=True, allow_directory=False):
     return name == path.as_posix() or (allow_directory and name == path.as_posix() + '/')
 
 
+def is_linear_spine_value(value):
+    """Only the exact OPF value no excludes a chapter from narration."""
+    return value != 'no'
+
+
 def is_toc_navigation(element):
     """Only a nav with the lowercase EPUB type token toc qualifies."""
     return (isinstance(element.tag, str) and element.tag.rsplit('}', 1)[-1] == 'nav'
@@ -2778,48 +2786,65 @@ if EPUB_AVAILABLE:
         allow_missing_toc = False
 
         def read_file(self, name):
-            # Check the same normalized member EbookLib will read.
-            if not is_safe_epub_member_name(posixpath.normpath(name), strict=False):
+            # Use the actual ZIP path, including for EbookLib's manifest reads.
+            path = posixpath.normpath(name)
+            if not is_safe_epub_member_name(path):
                 raise ValueError(f"Unsafe EPUB archive member: {name}")
-            return super().read_file(name)
+            if hasattr(self, 'resolver'):
+                resolved, _ = self.resolver.resolve(path)
+                if resolved is not None:
+                    path = resolved
+            return super().read_file(path)
+
+        def _load_manifest(self):
+            # Import lazily: the CLI starts with only the root on sys.path,
+            # and epub_package imports this module's decoder.
+            try:
+                import epub_package
+            except ModuleNotFoundError as error:
+                if error.name != 'epub_package':
+                    raise
+                from app import epub_package
+            self.package_reader = epub_package
+            self.namespace = f"{{{epub.NAMESPACES['OPF']}}}"
+            items = self.container.find(self.namespace + 'manifest').iterfind(self.namespace + 'item')
+            self.manifest, _ = epub_package.get_epub_manifest(self.opf_file, items)
+            self.resolver = epub_package.EpubResourceResolver(
+                self.zf.namelist(), epub_package.get_declared_manifest_paths(self.manifest),
+                package_path=self.opf_file)
+            super()._load_manifest()
+
+        def _parse_ncx(self, data):
+            # _load_spine selects the NCX together with the EPUB 3 navigation.
+            pass
+
+        def _load_spine(self):
+            super()._load_spine()
+            package = self.container.getroot()
+            refs = self.package_reader.get_spine_itemrefs(package, self.namespace)
+            self.book.spine = [(ref.get('idref'), ref.get('linear', 'yes')) for ref in refs]
+            found_toc = False
+
+            def note_toc(nav):
+                nonlocal found_toc
+                found_toc = True
+                if not any(child.tag.rsplit('}', 1)[-1] == 'ol' for child in nav):
+                    self.recovered_ordered_list = True
+
+            entries, _ = self.package_reader.get_epub_toc_entries(
+                self.zf, package, self.namespace, self.manifest, resolver=self.resolver, on_toc=note_toc)
+            if (not self.allow_missing_toc and not found_toc
+                    and any(isinstance(item, epub.EpubNav) for item in self.book.items)):
+                raise _MissingToc
+            self.book.toc = [
+                epub.Link(posixpath.relpath(path, self.opf_dir or '.') +
+                          ('#' + fragment if fragment else ''), label)
+                for path, fragment, label in entries]
 
         def _parse_nav(self, data, base_path, navtype="toc"):
             if navtype == "toc":
-                # EbookLib tests every attribute for exact equality to "toc".
-                # Give it just the selected list with a canonical type. Parse
-                # XML first so namespace aliases and XML whitespace survive.
-                import xml.etree.ElementTree as ET
-                # Import lazily because epub_package imports our decoder.
-                # The standalone CLI has only the repository root on sys.path.
-                try:
-                    import epub_package
-                except ModuleNotFoundError as error:
-                    if error.name != 'epub_package':
-                        raise
-                    from app import epub_package
-                try:
-                    root = epub_package.parse_epub_xhtml_chapter(data, errors='strict')
-                    nav = get_toc_navigation(root)
-                except (ET.ParseError, EpubMarkupRefusal, epub_package.EpubMarkupRefusal,
-                        epub_package.EpubXmlEncodingError):
-                    nav = None
-                if nav is None:
-                    if self.allow_missing_toc:
-                        return None
-                    raise _MissingToc
-                for node in nav.iter():
-                    node.tag = node.tag.rsplit('}', 1)[-1]
-                nav.attrib.clear()
-                nav.set('epub:type', 'toc')
-                nav.tail = None
-                try:
-                    data = ET.tostring(nav, encoding='utf-8', method='html')
-                except RecursionError:
-                    # An excessively nested advisory list cannot supply a TOC.
-                    return None
-                nav_nodes = [nav]
-            else:
-                nav_nodes = epub.parse_html_string(data).xpath("//nav[@*='page-list']")
+                return
+            nav_nodes = epub.parse_html_string(data).xpath("//nav[@*='page-list']")
             if nav_nodes and nav_nodes[0].find("ol") is None:
                 self.recovered_ordered_list = True
                 return None
@@ -2902,7 +2927,7 @@ def _needs_manifest_properties(book) -> bool:
     their properties restored from the loaded manifest.
     """
     for item_id, linear in book.spine:
-        if linear == 'no':
+        if not is_linear_spine_value(linear):
             continue
         item = book.get_item_with_id(item_id)
         if item is None or not _is_html_document(getattr(item, 'media_type', '')):
@@ -2986,7 +3011,7 @@ def load_epub(path: str | BinaryIO) -> str:
         item = book.get_item_with_id(item_id)
         if item is None:
             raise ValueError(f"EPUB spine references missing document: {item_id}")
-        if linear == 'no':
+        if not is_linear_spine_value(linear):
             continue
         if (item.get_type() != ebooklib.ITEM_DOCUMENT
                 and not _is_html_document(getattr(item, 'media_type', ''))):

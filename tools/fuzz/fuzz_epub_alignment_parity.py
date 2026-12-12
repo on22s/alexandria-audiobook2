@@ -28,7 +28,7 @@ from _common import (
     require_linux,
     set_headless_env,
 )
-from _epub_builder import NAV_PROSE_SENTINEL, build_structured_epub
+from _epub_builder import CHAPTER_PROSE_SENTINEL, NAV_PROSE_SENTINEL, build_structured_epub
 
 require_linux()
 set_headless_env()
@@ -162,6 +162,10 @@ def test_one_input(data: bytes) -> None:
     # (unless one failed for a non-empty-spine reason on a valid book we constructed).
     if extract_error is not None:
         return
+
+    if spec.has_non_nav_chapter and spec.chapter_linear == "no":
+        if CHAPTER_PROSE_SENTINEL in extracted_text or CHAPTER_PROSE_SENTINEL in (aligned_text or ""):
+            raise AssertionError("A reader narrated a non-linear story chapter")
 
     nav_spine_rows = [
         row for row in report["rows"]
