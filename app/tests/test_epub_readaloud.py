@@ -2853,13 +2853,15 @@ class ReencodedMetaCharsetTests(unittest.TestCase):
             with zipfile.ZipFile(io.BytesIO(built)) as archive:
                 text = archive.read(path).decode()
             for declaration in ('<meta charset="utf-16"/>',
+                                '<h:meta xmlns:h="http://www.w3.org/1999/xhtml" CHARSET="utf&#45;16"/>',
                                 '<meta http-equiv="Content-Type" content="text/html;charset=latin1"/>'):
                 with self.subTest(path=path, declaration=declaration):
                     payload = _with_head_meta(text, declaration)
                     with self.assertRaisesRegex(ValueError, 'charset'):
                         validate_epub_readaloud(_put_member(built, path, payload.encode()))
-                    control = _with_head_meta(text, '<link charset="utf-16"/><meta charset="utf8"/>')
-                    validate_epub_readaloud(_put_member(built, path, control.encode()))
+            control = _with_head_meta(text, '<link charset="utf-16"/><meta charset="utf8"/>'
+                                      '<meta xmlns="" charset="utf-16"/>')
+            validate_epub_readaloud(_put_member(built, path, control.encode()))
 
     def test_unicode_namespace_scopes_and_meta_only_rewrites(self):
         ns = 'http://www.w3.org/1999/xhtml'

@@ -2777,11 +2777,14 @@ def validate_epub_readaloud(archive_bytes):
                     root = parse_epub_xml(raw, path)
                 except (ET.ParseError, EpubXmlEncodingError) as error:
                     raise ValueError("Built EPUB XHTML is malformed.") from error
-                markup = decode_epub_markup(raw, resource=path, errors='strict', package=True)
-                if _normalize_meta_charset_to_utf8(markup) != markup:
-                    raise ValueError("Built EPUB XHTML declares a non-UTF-8 meta charset.")
                 ids = set()
                 for el in root.iter():
+                    if el.tag == f"{{{XHTML_NS}}}meta":
+                        # Use Expat's reading of retained bytes. Check only the
+                        # attributes so nested markup and tails are never rescanned.
+                        markup = ET.tostring(ET.Element('meta', el.attrib), encoding='unicode')
+                        if _normalize_meta_charset_to_utf8(markup) != markup:
+                            raise ValueError("Built EPUB XHTML declares a non-UTF-8 meta charset.")
                     # Equal aliases on one element are fine; clashes across
                     # elements make overlay fragments ambiguous in XML.
                     element_ids = {el.get('id'), el.get('{http://www.w3.org/XML/1998/namespace}id')}
