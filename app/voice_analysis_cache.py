@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from lora_evidence import get_file_sha256
+from review_startup import get_safe_error, get_safe_file_name
 
 
 def get_voice_analysis_model_files(model, savedir):
@@ -151,7 +152,8 @@ def _load_voice_analysis_pickle_file(path, default):
             # app-owned cache file, never request bytes.
             return pickle.load(handle)  # nosec B301
     except (EOFError, pickle.UnpicklingError, OSError, ValueError) as exc:
-        print(f"Warning: unreadable cache {path}: {exc}; rebuilding")
+        reason = get_safe_error(exc) if isinstance(exc, OSError) else type(exc).__name__
+        print(f"Warning: unreadable cache {get_safe_file_name(path)}: {reason}; rebuilding")
         try:
             os.replace(path, path.with_suffix(path.suffix + ".corrupt"))
         except OSError:
@@ -173,7 +175,7 @@ def _get_voice_analysis_shard_sequence(name):
 def _quarantine_voice_analysis_shard(shard, reason):
     """Warn and preserve a shard this reader cannot merge; never delete evidence."""
     import os
-    print(f"Warning: invalid cache shard {shard}: {reason}; preserving as .corrupt")
+    print(f"Warning: invalid cache shard {get_safe_file_name(shard)}: {reason}; preserving as .corrupt")
     target = shard.with_suffix(shard.suffix + ".corrupt")
     counter = 0
     while target.exists():
@@ -199,9 +201,9 @@ def _get_voice_analysis_shard_problem(value, record):
     if record["nested"]:
         for component, entries in updates.items():
             if not isinstance(entries, dict):
-                return f"nested update {component!r} is not a mapping"
+                return "nested update is not a mapping"
             if isinstance(value, dict) and component in value and not isinstance(value[component], dict):
-                return f"nested update {component!r} cannot merge with the existing value"
+                return "nested update cannot merge with the existing value"
     return None
 
 
