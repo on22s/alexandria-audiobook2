@@ -513,11 +513,23 @@ def get_path_free_text(text, *, syntax_source=False):
     # whole span goes through the conservative filter below.
     if text.count("'") + text.count('"') == 2:
         text = _QUOTED_PATH.sub(lambda m: m[1] + get_safe_file_name(m[2]) + m[1], text)
-    # An unterminated string can contain a spaced slash in a folder name.
-    # Keep the whole path together for the bare path filter in that case.
-    if syntax_source and (text.count('"') % 2 or text.count("'") % 2):
-        syntax_source = False
-    parts = re.split(r'(?<=\s)/(?=\s)', text) if syntax_source else [text]
+    # Only split division outside strings. A path can contain a spaced
+    # slash even when a syntax error left its closing quote missing.
+    parts = []
+    start = 0
+    if syntax_source:
+        quote = None
+        for token in re.finditer(r"""\\.|['"]|(?<=\s)/(?=\s)""", text):
+            mark = token[0]
+            if quote:
+                if mark == quote:
+                    quote = None
+            elif mark in ("'", '"'):
+                quote = mark
+            elif mark == '/':
+                parts.append(text[start:token.start()])
+                start = token.end()
+    parts.append(text[start:])
     return '/'.join(_PATH.sub(lambda match: get_safe_file_name(match.group(0)), part)
                     for part in parts).replace('\0', '/')
 
@@ -620,6 +632,9 @@ class RunRefusal(SystemExit):
         super().__init__(message)
         self.reason = reason
 
+    def __reduce__(self):
+        return type(self), (self.reason, self.code)
+
 
 def get_refusal_code(error):
     """The refusal's reason code; else the error type, or for an exit the error it handled."""
@@ -635,7 +650,7 @@ def get_exit_code(error):
     """The process status a SystemExit produces: None exits 0 and a message exits 1."""
     if error.code is None:
         return 0
-    return error.code if isinstance(error.code, int) else 1
+    return int(error.code) if isinstance(error.code, int) else 1
 
 
 def record_run_refusal(main):
