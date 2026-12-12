@@ -2889,7 +2889,7 @@ class TTSEngine:
         try:
             self.get_voice_backend(category)
         except UnsupportedVoiceBackendError as error:
-            print(f"Error: unsupported TTS backend for {category} voice")
+            print(f"Error: unsupported TTS backend for {category} voice. Try local TTS mode.")
             apply_tts_failure(error)
             return False
 
@@ -3257,7 +3257,8 @@ class TTSEngine:
             return True
 
         except Exception as e:
-            print(f"Error generating LoRA voice: {get_exception_evidence(e)}")
+            print("Error: LoRA voices require local TTS mode." if isinstance(e, UnsupportedVoiceBackendError)
+                  else f"Error generating LoRA voice: {get_exception_evidence(e)}")
             apply_tts_failure(e)
             return False
 
