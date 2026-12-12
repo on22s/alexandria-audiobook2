@@ -123,15 +123,40 @@ class AutoQuoteMentionTests(unittest.TestCase):
             with self.subTest(line):
                 text = lead + line + tail
                 rows = [narrator(lead), spoken(line[1:-1]), narrator(tail)]
-                analysis = pq.analyze_outer_quote_regions(text)
-                self.assertEqual(rows, tp.quote_regions_decision("auto", text, analysis)[0])
-                self.assertFalse(pq.validate_segment_quality(text, [narrator(text)], auto_quote_roles=True)["passed"])
-                self.assert_saved(text, rows, rows)
+                self.assert_bound_speech(text, rows)
                 mixed = sign + text
                 mixed_rows = [narrator(sign + lead), *rows[1:]]
                 self.assert_hint(mixed, mixed_rows)
                 self.assertFalse(pq.validate_segment_quality(mixed, [narrator(mixed)], auto_quote_roles=True)["passed"])
         self.assert_hint(sign, [narrator(sign)])
+
+    def test_particle_after_whitespace_and_short_korean_quotation(self):
+        for space in (" ", "\t", "　", "\n"):
+            with self.subTest(space=space):
+                text = f"彼は「行こう」{space}と言った。"
+                self.assert_bound_speech(text, [narrator("彼は"), spoken("行こう"), narrator("と言った。")])
+        self.assert_bound_speech("그는 “가자”고 했다.", [narrator("그는"), spoken("가자"), narrator("고 했다.")])
+        text = "그는 “가자” 고양이를 보았다."
+        self.assert_hint(text, [narrator(text)])
+
+    def assert_bound_speech(self, text, rows):
+        analysis = pq.analyze_outer_quote_regions(text)
+        self.assertEqual(rows, tp.quote_regions_decision("auto", text, analysis)[0])
+        self.assertFalse(pq.validate_segment_quality(text, [narrator(text)], auto_quote_roles=True)["passed"])
+        self.assert_saved(text, rows, rows)
+
+    def test_saved_policies_keep_an_ambiguous_reading_before_a_particle(self):
+        text = "He read “Exit”と言った。"
+        for policy in (pq.GROUNDED_AUTO_QUOTE_ROLES, pq.REPORT_SUBJECT_AUTO_QUOTE_ROLES):
+            with self.subTest(policy=policy):
+                analysis = pq.analyze_outer_quote_regions(text, auto_quote_roles=policy)
+                self.assertEqual([(8, 13, None)], pq.get_auto_quote_reply_spans(text, analysis, policy))
+                self.assertIsNone(tp.quote_regions_decision("auto", text, analysis, auto_quote_roles=policy)[0])
+
+    def test_noun_linking_particle_binds_only_the_first_quote(self):
+        text = "彼は「出口」と『青い空』を見た。"
+        self.assert_hint(text, [narrator("彼は"), spoken("出口"), narrator("と『青い空』を見た。")])
+        self.assertFalse(pq.validate_segment_quality(text, [narrator(text)], auto_quote_roles=True)["passed"])
 
     def test_written_lead_does_not_reach_a_later_punctuated_utterance(self):
         text = 'It was called “Dawn.” Then came “Run!”'

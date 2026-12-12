@@ -9675,9 +9675,21 @@
         function buildHtmlChoice(chunk) {
             const choice = chunk.html_choice;
             if (!choice) { return ''; }
-            const pick = choice.model === 'story'
-                ? t('core.editor.html-picked-story', 'Model chose story text.')
-                : t('core.editor.html-picked-markup', 'Model chose HTML.');
+            const isStory = choice.model === 'story';
+            let pick;
+            if (choice.origin === 'model') {
+                pick = isStory ? t('core.editor.html-picked-story', 'Model chose story text.')
+                    : t('core.editor.html-picked-markup', 'Model chose HTML.');
+            } else if (choice.origin === 'paste') {
+                pick = isStory ? t('core.editor.html-paste-story', 'Pasted reply chose story text.')
+                    : t('core.editor.html-paste-markup', 'Pasted reply chose HTML.');
+            } else if (choice.origin === 'marks') {
+                pick = isStory ? t('core.editor.html-marks-story', 'Quote marks indicate story text.')
+                    : t('core.editor.html-marks-markup', 'Quote marks indicate HTML.');
+            } else {
+                pick = isStory ? t('core.editor.html-saved-story', 'Saved as story text.')
+                    : t('core.editor.html-saved-markup', 'Saved as HTML.');
+            }
             const speaker = choice.role === 'system' ? 'SYSTEM' : choice.speaker || '';
             const story = choice.role === 'system'
                 ? t('core.editor.html-system', 'Story text (System)')
@@ -9691,6 +9703,7 @@
 
         function onHtmlChoice(button) {
             const row = button.closest('.chunk-row');
+            if (!row) { return; }
             const select = row.querySelector('select');
             if (!row.isConnected || !ensureVoiceRosterOptions(select)) { return; }
             const speaker = button.dataset.speaker;

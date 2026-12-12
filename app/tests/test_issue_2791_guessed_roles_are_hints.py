@@ -229,7 +229,7 @@ class HintShapeTests(unittest.TestCase):
         "a Chinese exclamation after a comma": ("他看着她，“快跑！”然后转身离开。", "快跑！", False),
         "a Chinese line after a full stop": ("她笑了。“走吧”他说。", "走吧", False),
         "a Chinese line with no mark": ("他看着她“走吧”然后转身离开。", "走吧", True),
-        "a Japanese line in corner brackets": ("彼は「行こう。」そう決めた。", "行こう。", False),
+        "a Japanese line without a particle": ("彼は「行こう。」そう決めた。", "行こう。", False),
         "a Japanese sign with no mark": ("彼は「出口」を見た。", "出口", True),
         "a Latin word in a Chinese sentence": ("他说“OK”然后走了。", "OK", True),
         "a Latin word before Chinese text": ("Then he heard “OK” 然后走了。", "OK", True),
@@ -255,6 +255,14 @@ class HintShapeTests(unittest.TestCase):
         # #2893: a corner bracket inside the body is a word mark.
         "a word in corner brackets": ("He kept saying “「Run」” to everyone.", "「Run」", False),
     }
+
+    def test_japanese_particle_decides_the_role_instead_of_guessing(self):
+        text = LEAD + "彼は「行こう。」と言った。" + TAIL
+        analysis = analyze(text)
+        self.assertNotIn("行こう。", guessed(text, analysis))
+        self.assertIn((text.index("「"), text.index("」"), "SPOKEN"), analysis["auto_quote_spans"])
+        narrated = [{"type": "NARRATOR", "text": text.split("\n\n")[0]}, *TAIL_CORRECT]
+        self.assertFalse(validate(text, narrated)["passed"])
 
     def test_hint_shapes_and_their_near_misses(self):
         for label, (middle, body, hint) in self.CASES.items():

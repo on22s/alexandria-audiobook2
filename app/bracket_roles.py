@@ -223,11 +223,11 @@ def get_bracket_gate_rows(chunk, rows, paragraphs):
     return view
 
 
-def _get_bracket_row(row, text, role):
+def _get_bracket_row(row, text, role, origin):
     if role.startswith("hint_"):
         role = role.removeprefix("hint_")
         story = row["type"] == "SPOKEN"
-        row = {**row, "html_choice": {"model": "story" if story else "html", "role": role}}
+        row = {**row, "html_choice": {"model": "story" if story else "html", "role": role, "origin": origin}}
         if not story:
             return {**row, "text": text}
     row = {**row, "text": text, BRACKET_ROLE_FIELD: role}
@@ -235,7 +235,7 @@ def _get_bracket_row(row, text, role):
     return row
 
 
-def _split_row(chunk, row, span, inside):
+def _split_row(chunk, row, span, inside, origin):
     """-> the pieces of a NARRATOR row that holds the `inside` paragraphs."""
     text = row["text"]
     sources = [(span[0] + match.start(), span[0] + match.end())
@@ -248,14 +248,14 @@ def _split_row(chunk, row, span, inside):
         before = text[cursor:targets[first][0]].strip()
         if before:
             pieces.append({**row, "text": before})
-        pieces.append(_get_bracket_row(row, text[targets[first][0]:targets[last][1]], role))
+        pieces.append(_get_bracket_row(row, text[targets[first][0]:targets[last][1]], role, origin))
         cursor = targets[last][1]
     if after := text[cursor:].strip():
         pieces.append({**row, "text": after})
     return pieces
 
 
-def get_bracket_role_rows(chunk, rows, paragraphs):
+def get_bracket_role_rows(chunk, rows, paragraphs, *, origin="marks"):
     """-> (rows, {'applied', 'unapplied'}) with each paragraph given its role.
 
     A NARRATOR row that holds a paragraph is split at it into before /
@@ -285,9 +285,9 @@ def get_bracket_role_rows(chunk, rows, paragraphs):
     result = []
     for index, row in enumerate(rows):
         if index in splits:
-            result.extend(_split_row(chunk, row, spans[index], splits[index]))
+            result.extend(_split_row(chunk, row, spans[index], splits[index], origin))
         elif index in retypes:
-            result.append(_get_bracket_row(row, row["text"], retypes[index]))
+            result.append(_get_bracket_row(row, row["text"], retypes[index], origin))
         else:
             result.append(row)
     return result, counts

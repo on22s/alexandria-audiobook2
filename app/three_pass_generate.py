@@ -4399,7 +4399,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
             # The book's bracket choice (#2808), after the chunk's rows are
             # final, the same way for model and quote-mark chunks.
             seg, bracket_counts = get_bracket_role_rows(chunks[i], seg, get_bracket_paragraphs(
-                chunks[i], quote_analyses[i], params.bracket_roles))
+                chunks[i], quote_analyses[i], params.bracket_roles), origin="marks" if by_marks else "model")
             for key, count in bracket_counts.items():
                 bracket_totals[key] += count
             if any(bracket_counts.values()):

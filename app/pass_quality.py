@@ -2846,8 +2846,10 @@ def _is_auto_reporting_subject(match, *, attached):
 def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suffix_truncated=False):
     """Return a role only for a governing tag, a display, or a lexical use."""
     # A quotative particle supplies the speech tag even without punctuation.
-    if policy is True and suffix.lstrip(" \t").startswith(("と", "って", "라고")):
-        return "SPOKEN"
+    if policy is True:
+        tail = suffix.lstrip()
+        if tail.startswith(("と", "って", "라고")) or re.match(r"고(?=\s|$)", tail):
+            return "SPOKEN"
     attached = policy != GROUNDED_AUTO_QUOTE_ROLES
     clause_policy = policy in _AUTO_CLAUSE_POLICIES
     starts_sentence = policy in _AUTO_ADJACENT_POLICIES and body.rstrip()[-1:] in _SENTENCE_END and suffix.lstrip()[:1].isupper()

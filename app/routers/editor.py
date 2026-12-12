@@ -705,6 +705,8 @@ def _get_script_html_choices(path, version):
         if (isinstance(choice, dict) and choice.get("model") in ("html", "story")
                 and choice.get("role") in ("system", "speech")):
             flag = {"model": choice["model"], "role": choice["role"]}
+            if choice.get("origin") in ("model", "marks", "paste"):
+                flag["origin"] = choice["origin"]
             if choice["model"] == "story" and isinstance(entry.get("speaker"), str):
                 flag["speaker"] = entry["speaker"]
         choices.setdefault(text, []).append(flag)
@@ -727,7 +729,7 @@ def _get_editor_html_choices(chunks):
         if isinstance(text, str) and text in choices:
             positions.setdefault(text, []).append(index)
     return {index: flag for text, flags in choices.items() if len(positions.get(text, ())) == len(flags)
-            for index, flag in zip(positions[text], flags) if flag}
+            for index, flag in zip(positions[text], flags, strict=True) if flag}
 
 
 def _get_editor_chunk_views(chunks, book_token):

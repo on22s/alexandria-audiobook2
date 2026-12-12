@@ -214,22 +214,30 @@ def get_html_lines(chunks):
                     tag = "!", {}
             lines.append((index, start, text, tag))
 
-    pairs, stack, parents = {}, [], {}
+    # Keep the open positions by tag as well as in document order. Repeated
+    # unmatched closers and long lists of unclosed items stay linear.
+    pairs, stack, parents, openings = set(), [], {}, {}
     for i, (_, _, text, tag) in enumerate(lines):
         if not tag:
             continue
         name, attrs = tag
         if name.startswith("/"):
-            if stack and stack[-1][0] == name[1:]:
-                _, opened = stack.pop()
-                pairs[opened], pairs[i] = i, opened
+            if openings.get(name[1:]):
+                # </ul>, for example, also closes intervening <li> tags.
+                opened = openings[name[1:]][-1]
+                pairs.add(i)
+                while stack and stack[-1][1] >= opened:
+                    child, position = stack.pop()
+                    openings[child].pop()
+                    pairs.add(position)
         elif name != "!":
-            if stack and stack[-1][0] in _PARENTS.get(name, ()):
-                parents[i] = stack[-1][1]
+            parents[i] = max((openings[p][-1] for p in _PARENTS.get(name, ())
+                              if openings.get(p)), default=None)
             if name not in _VOID and not text.endswith("/>"):
                 stack.append((name, i))
+                openings.setdefault(name, []).append(i)
 
-    for i, (index, start, text, tag) in enumerate(lines):
+    for i, (index, start, _text, tag) in enumerate(lines):
         if not tag:
             continue
         name, attrs = tag

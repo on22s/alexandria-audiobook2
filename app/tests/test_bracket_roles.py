@@ -607,13 +607,21 @@ SOURCE_E2E = ('MIRA looked at the door.\n\n[Hello?]\n\nNothing moved.\n\n'
               '"Who is there?" asked MIRA.\n\n【Level up】\n\n"Gone," said DANA.')
 
 
+OMITTED_ENDS = (
+    "<ul>\n\n<li>\n\nOne\n\n<li>\n\nTwo\n\n</ul>",
+    "<table>\n\n<tr>\n\n<td>\n\nA\n\n<td>\n\nB\n\n</table>",
+    "<select>\n\n<option>\n\nRed\n\n<option>\n\nBlue\n\n</select>",
+    "<div>\n\nIntro.\n\n<p>\n\nBody.\n\n</div>",
+)
+
+
 class RecoveryTests(unittest.TestCase):
     """Admission, a failed Step 1, Skip or paste, then Retry, on the real routes."""
 
     ROLES = {"square": "speech", "lenticular": "system"}
 
-    def _failed(self):
-        harness = _Harness({}, config=_config(force_segment_llm=True), source_text=SOURCE_E2E)
+    def _failed(self, source=None):
+        harness = _Harness({}, config=_config(force_segment_llm=True), source_text=source or SOURCE_E2E)
         self.addCleanup(harness.close)
         state = json.loads((harness.root / "state.json").read_text())
         atomic_json_write({**state, br.BRACKET_ROLES_KEY: self.ROLES}, harness.root / "state.json")
@@ -631,8 +639,7 @@ class RecoveryTests(unittest.TestCase):
     def test_paste_restores_the_hint_with_the_admitted_angle_choice(self):
         source = 'MIRA waited.\n\n<input disabled>\n\n<audio muted>\n\n“Gone,” said DANA.'
         self.ROLES = {"angle": "system"}
-        with patch(__name__ + ".SOURCE_E2E", source):
-            harness, _ = self._failed()
+        harness, _ = self._failed(source)
         failed = self._checkpoint(harness)
         self.assertEqual([3, 5], failed["failed"].get("html_hints"))
         self.assertIn("HTML markup is NARRATOR", script.build_recovery_detail(failed)["prompt"]["system"])
@@ -652,7 +659,40 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(200, response.status_code, response.text)
         self.assertEqual(0, harness.worker(harness.scheduled[-1][4], _factory(_payloads())))
         self.assertEqual("SYSTEM", _row(harness.rows(), "<input disabled>")["speaker"])
+        for tag in ("<input disabled>", "<audio muted>"):
+            self.assertEqual("paste", _row(harness.rows(), tag)["html_choice"].get("origin"))
         self.assertEqual("html", _row(harness.rows(), "<audio muted>")["html_choice"]["model"])
+
+    def test_omitted_end_tags_stay_narrated_on_paste_and_skip(self):
+        self.ROLES = {"angle": "speech"}
+        for fragment in OMITTED_ENDS:
+            source = f'MIRA read the page source:\n\n{fragment}\n\n“Gone,” said DANA.'
+            for action in ("inject", "skip"):
+                with self.subTest(fragment=fragment, action=action):
+                    harness, _ = self._failed(source)
+                    body = {"chunk": 1}
+                    if action == "inject":
+                        body["entries"] = support.get_marks_rows(source)
+                    with self._client() as client:
+                        response = client.post("/api/generate_script/" + action, json=body)
+                    self.assertEqual(200, response.status_code, response.text)
+                    rows = self._checkpoint(harness)["segmented"]
+                    self.assertEqual(support.get_marks_rows(source), rows)
+                    self.doCleanups()
+
+    def test_skip_keeps_attribute_quotes_and_records_the_marks(self):
+        self.ROLES = {"angle": "speech"}
+        source = '<a title="One">\n\nWait.\n\n</a>\n\nLater.\n\n<input disabled>\n\n<audio muted>'
+        harness, _ = self._failed(source)
+        with self._client() as client:
+            response = client.post("/api/generate_script/skip", json={"chunk": 1})
+        self.assertEqual(200, response.status_code, response.text)
+        rows = self._checkpoint(harness)["segmented"]
+        self.assertEqual(source, "\n\n".join(row["text"] for row in rows))
+        self.assertEqual({"NARRATOR"}, {row["type"] for row in rows})
+        for tag in ("<input disabled>", "<audio muted>"):
+            self.assertEqual({"model": "html", "origin": "marks", "role": "speech"},
+                             _row(rows, tag)["html_choice"])
 
     def test_a_default_run_records_no_choice(self):
         harness = _Harness({}, config=_config(force_segment_llm=True), source_text=SOURCE_E2E)
@@ -1034,12 +1074,66 @@ class HtmlContextTests(unittest.TestCase):
             self.assertEqual([tag], [text[p[0]:p[1]] for p in _paragraphs(text, self.ROLES)])
         self.assertFalse(_paragraphs('“Wait.\n\n<input disabled>\n\nLeave,” Mara said.', self.ROLES))
 
+    def test_omitted_end_tags_keep_every_tag_with_the_narrator(self):
+        for fragment in OMITTED_ENDS:
+            source = f'Mara read the page source:\n\n{fragment}\n\n“Gone,” said Mara.'
+            for mode in ("auto", "quotes", "llm"):
+                with self.subTest(fragment=fragment, mode=mode):
+                    rows, _ = support.run_book(mode, source, support.get_marks_rows(source),
+                                               bracket_roles={"angle": "speech"})
+                    self.assertEqual(["Gone,"], [r["text"] for r in rows if r["speaker"] != "NARRATOR"])
+                    self.assertEqual("MARA", _row(rows, "Gone,")["speaker"])
+                    self.assertEqual(source.split("“")[0].strip(), rows[0]["text"])
+                    self.assertFalse(any("html_choice" in r for r in rows))
+
+    def test_parent_fit_crosses_an_intervening_tag_but_stops_at_the_closer(self):
+        from bracket_html import get_html_lines
+        chunks = ["<form>", "Intro.", "<div>", "Name:", "<input>", "End.", "</form>", "Later.", "<input>"]
+        self.assertEqual(["markup", "markup", "markup", "markup", "story"],
+                         [line[0] for line in get_html_lines(chunks) if line])
+
+    def test_html_evidence_and_malformed_attribute_separators(self):
+        from bracket_html import get_html_lines
+        for lines, expected in (
+                (["<form>", "<input>"], ["markup", "markup"]),
+                (['<audio src="tone.ogg">'], ["markup"]),
+                (['<video src="clip.mp4">'], ["markup"]),
+                (["</div>", "</span>"], ["borderline", "borderline"]),
+                (["<br>", "Text.", "</br>"], ["story", None, "story"]),
+                (["<div/>", "Text.", "</div>"], ["story", None, "story"]),
+                (['<p title="x"class="y">', "</p>"], [None, "story"])):
+            with self.subTest(lines=lines):
+                self.assertEqual(expected, [line.get(0) for line in get_html_lines(lines)])
+
+    def test_standalone_segment_keeps_inherited_speech_depth(self):
+        chunk = '<input disabled>\n\nGo,” Mara said.'
+        inherited = analyze_outer_quote_regions(chunk, initial_depth=1)
+        params = support.get_params("auto", bracket_roles=self.ROLES)
+        analysis = tp.get_segment_analysis(chunk, params, inherited)
+        self.assertEqual(1, analysis["initial_depth"])
+        self.assertEqual({"type": "SPOKEN", "text": "<input disabled>"}, analysis["regions"][0])
+
+    def test_auto_sends_prose_among_tags_to_the_model(self):
+        source = "<form>\n\nHello.\n\n</form>"
+        analysis = next(iter_chunk_quote_analyses([source], bracket_roles=self.ROLES))
+        self.assertEqual((None, None, "no_quote_boundaries"),
+                         tp.quote_regions_decision("auto", source, analysis, with_reason=True))
+
+    def test_quotes_uses_marks_for_borderline_lines_without_a_segment_request(self):
+        with patch.object(tp, "segment_chunk", wraps=tp.segment_chunk) as request:
+            rows, _ = support.run_book("quotes", self.SOURCE, self.REPLY, bracket_roles=self.ROLES)
+        request.assert_not_called()
+        for tag in ("<input disabled>", "<audio muted>"):
+            row = _row(rows, tag)
+            self.assertEqual("NARRATOR", row["speaker"])
+            self.assertEqual({"model": "html", "role": "system", "origin": "marks"}, row["html_choice"])
+
     def test_markup_relationships_survive_admitted_cuts(self):
         chunks = ["<FORM>", "Name:", "<INPUT DISABLED>", "</form>", '<A HREF="x">', "Name", "</a>",
                   "<audio muted>", '<source src="song.ogg">', "</audio>", "<BR>", "<HR>"]
         # Run through the same context iterator the worker and recovery use.
         self.assertFalse(_paragraphs("\n\n".join(chunks), self.ROLES))
-        for chunk, analysis in zip(chunks, iter_chunk_quote_analyses(chunks, bracket_roles=self.ROLES)):
+        for chunk, analysis in zip(chunks, iter_chunk_quote_analyses(chunks, bracket_roles=self.ROLES), strict=True):
             self.assertFalse(_paragraphs(chunk, self.ROLES, analysis))
             self.assertFalse(analysis.get("html_hints"))
             if "<" in chunk:
@@ -1072,7 +1166,7 @@ class HtmlContextTests(unittest.TestCase):
         labels = [{"n": 1, "type": "SPOKEN"}, {"n": 2, "type": "NARRATOR"}]
         rows = options["transform_entries"](labels)["entries"]
         self.assertEqual([{"type": label["type"], "text": line}
-                          for line, label in zip(stacked.splitlines(), labels)], rows)
+                          for line, label in zip(stacked.splitlines(), labels, strict=True)], rows)
         self.assertTrue(options["validate_entries"](rows)["passed"])
 
     def test_attributes_do_not_turn_into_dialogue(self):
@@ -1100,12 +1194,39 @@ class HtmlContextTests(unittest.TestCase):
             self.assertEqual([self.SOURCE], tp.get_three_pass_planning_entries(self.SOURCE, settings, params)[2])
             rows, _ = support.run_book("auto", self.SOURCE, self.REPLY, bracket_roles=params.bracket_roles)
             for line, model, voice in (("<input disabled>", "story", speaker), ("<audio muted>", "html", "NARRATOR")):
-                self.assertEqual({"model": model, "role": role}, _row(rows, line).get("html_choice"))
+                self.assertEqual({"model": model, "role": role, "origin": "model"},
+                                 _row(rows, line).get("html_choice"))
                 self.assertEqual(voice, _row(rows, line)["speaker"])
+            self.assertEqual(role, _row(rows, "<input disabled>").get("bracket_role"))
             self.assertNotIn("html_choice", _row(rows, "Stop,"))
             self.assertEqual("MARA", _row(rows, "Stop,")["speaker"])
             self.assertFalse(tp.validate_segment_for_params(self.SOURCE, [dict(r, type="NARRATOR")
                                                                          for r in self.REPLY], params)["passed"])
+
+    def test_delivery_replacement_keeps_the_accepted_story_role(self):
+        def replace_entry(prior, item, direction):
+            return {"text": prior["text"], "speaker": prior["speaker"], "instruct": item["instruct"]}
+
+        with patch.object(tp, "get_directed_entry", side_effect=replace_entry) as delivery:
+            rows, _ = support.run_book("auto", self.SOURCE, self.REPLY, bracket_roles={"angle": "speech"})
+        self.assertTrue(any(call.args[0]["text"] == "<input disabled>" for call in delivery.call_args_list))
+        story = _row(rows, "<input disabled>")
+        self.assertEqual("speech", story.get("bracket_role"))
+        self.assertEqual({"model": "story", "role": "speech", "origin": "model"}, story.get("html_choice"))
+
+    def test_editor_limits_flags_to_valid_single_rows_and_keeps_the_named_speaker(self):
+        from project import group_into_chunks
+        choice = {"model": "story", "role": "speech", "origin": "paste"}
+        rows = [{"text": "First.", "speaker": "MARA", "html_choice": choice},
+                {"text": "Second.", "speaker": "MARA"},
+                {"text": "<audio muted>", "speaker": "DANA", "html_choice": dict(choice, role="other")},
+                {"text": "<input disabled>", "speaker": "MARA", "html_choice": choice}]
+        chunks = group_into_chunks(rows)
+        self.assertEqual("First. Second.", chunks[0]["text"])
+        with tempfile.TemporaryDirectory() as root, patch.object(editor, "SCRIPT_PATH", Path(root) / "book.json"):
+            atomic_json_write(rows, editor.SCRIPT_PATH)
+            views = editor._get_editor_chunk_views(chunks, "book")
+        self.assertEqual([None, None, dict(choice, speaker="MARA")], [v.get("html_choice") for v in views])
 
     def test_editor_keeps_picks_separate_on_repeated_lines(self):
         from project import group_into_chunks

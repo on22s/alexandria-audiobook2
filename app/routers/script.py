@@ -6078,7 +6078,8 @@ def apply_manual_recovery(entries, resolution, expected_checkpoint_token=None,
                     "message": "The quote marks do not settle which text is speech."}]}}
             rows = [{"type": e["type"], "text": e["text"]} for e in entries]
             if bracket_paragraphs:
-                rows, _ = get_bracket_role_rows(failed["source"], rows, bracket_paragraphs)
+                rows, _ = get_bracket_role_rows(
+                    failed["source"], rows, bracket_paragraphs, origin="marks" if pass_fallback else "paste")
             checkpoint["segmented"] = list(checkpoint.get("segmented") or []) + rows
             checkpoint["chunks_done"] = int(failed["chunk"])
             resolutions = list(checkpoint.get("resolutions") or [])
