@@ -28,13 +28,15 @@ from pathlib import Path
 root=Path(os.environ['FIXTURE_ROOT'])
 descendant=subprocess.Popen([sys.executable,'-c','import time;time.sleep(40)'])
 def stop(sig,frame):
+ (root/'stopped').write_text(str(sig))
  try:descendant.wait(timeout=2)
  except subprocess.TimeoutExpired:descendant.terminate();descendant.wait(timeout=2)
  raise SystemExit(128+sig)
 signal.signal(signal.SIGTERM,stop)
 signal.signal(signal.SIGINT,stop)
-(root/'pids.json').write_text(json.dumps({'wrapper':os.getppid(),'worker':os.getpid(),
+(root/'pids.tmp').write_text(json.dumps({'wrapper':os.getppid(),'worker':os.getpid(),
  'descendant':descendant.pid,'group':os.getpgrp(),'argv':sys.argv[1:]}))
+os.replace(root/'pids.tmp', root/'pids.json')
 while True:time.sleep(.1)
 ''')
     child.chmod(0o755)
@@ -66,14 +68,22 @@ class RestartSignalTreeTests(unittest.TestCase):
                 unrelated=subprocess.Popen(['sleep','40'],start_new_session=True)
                 pids=None
                 try:
-                    deadline=time.monotonic()+4
+                    # A ceiling, not a wait: the loop returns once the worker starts.
+                    deadline=time.monotonic()+30
                     while time.monotonic()<deadline:
                         if (root/'pids.json').exists():
                             pids=json.loads((root/'pids.json').read_text());break
                         time.sleep(.01)
                     self.assertIsNotNone(pids);self.assertTrue(is_live(pids['worker']));self.assertTrue(is_live(pids['descendant']))
-                    os.kill(pids['wrapper'],sig);process.wait(timeout=5)
+                    os.kill(pids['wrapper'],sig)
+                    # Allow the wrapper's 20 s TERM grace plus 10 s for scheduling.
+                    # Both descendants must already be gone when the owner exits.
+                    process.wait(timeout=30)
                     self.assertEqual(expected,process.returncode)
+                    # The worker must get TERM, so it can finish checkpoint writes;
+                    # the 20 s KILL fallback alone would also clear it (T1 score 1).
+                    self.assertTrue((root/'stopped').exists(),'preparer was killed without TERM')
+                    self.assertEqual(str(int(signal.SIGTERM)),(root/'stopped').read_text())
                     self.assertFalse(is_live(pids['worker']),'preparer survived wrapper shutdown')
                     self.assertFalse(is_live(pids['descendant']),'preparer descendant survived wrapper shutdown')
                     self.assertIsNone(unrelated.poll())

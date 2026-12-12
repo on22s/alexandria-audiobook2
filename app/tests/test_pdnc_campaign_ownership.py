@@ -154,7 +154,7 @@ p=r/'ab_test_runtime/experiments'/('pdnc_evidence__'+phase+'__local-llamacpp.jso
             self.addCleanup(self.stop_fixture_process, external)
             (self.root / 'server.pid').write_text(str(external.pid))
         process = self.launch(CHAIN, FIXTURE_EVALUATOR_BLOCK='1')
-        self.wait_marker('blocked')
+        self.wait_marker('blocked', process)
         # wait_marker only proves the marker exists; the child may still be writing
         # it. Re-read until it parses as a whole document, bounded like wait_marker.
         deadline = time.monotonic() + 5
