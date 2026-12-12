@@ -255,6 +255,39 @@ class ReadaloudOwnerTests(_FixtureMixin):
     def test_runtime_identity_failure_holds_claim_until_job_empties(self):
         self._check_owner_failure(at_identity=True)
 
+    def test_ordinary_editor_error_is_reported_and_releases_the_claim(self):
+        import core
+        import readalong_export
+        from unittest.mock import Mock
+
+        tmp = self._mkdtmp()
+        editor, _manager = self._fixture(tmp)
+        tasks = _CaptureTasks()
+        name = "readaloud_epub"
+        with (Path(tmp) / "gpu.lock").open("a") as gpu, \
+                patch.object(core, "API_LOG_DIR", tmp), \
+                patch.dict(core.process_state, {name: dict(running=False, cancel=False)}), \
+                patch.object(core, "_task_claims", {}), patch.object(core, "_gpu_leases", {}), \
+                patch.object(core, "acquire_gpu_lock", return_value=gpu), \
+                patch.object(core, "release_gpu_lock"), \
+                patch.object(core.project_manager, "ensure_idle_local_models_released", return_value=True):
+            editor._start_readaloud_epub(tasks, editor.ReadaloudEpubRequest(timing_mode="chunk"))
+            claim = core._task_claims[name]
+            lease = claim["lease"]
+            self.addCleanup(lambda: lease.close() if not lease.closed else None)
+            claim["lease"] = Mock(wraps=lease)
+            function, args, kwargs = tasks.registered[0]
+            # An ordinary OSError is a failed build, not an owner-cleanup failure.
+            with patch.object(readalong_export, "build_epub_export",
+                              side_effect=PermissionError(13, "denied")):
+                function(*args, **kwargs)
+            state = core.process_state[name]
+            self.assertEqual("failed", state["result"]["status"])
+            self.assertFalse(state.get("_windows_cleanup_failed"))
+            self.assertNotIn(name, core._task_claims)
+            claim["lease"].close.assert_called_once_with()
+            self.assertEqual("idle", core.get_task_lifecycle(name)["status"])
+
     def _check_owner_failure(self, *, at_identity):
         import core
         import qwen_runtime
