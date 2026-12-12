@@ -15,7 +15,7 @@ SOURCE = Path(os.environ.get('ARCHIVED_CORPUS_SOURCE', ROOT / 'run_chains/archiv
 
 @requires_linux_queue_tools
 class ArchivedCorpusFailureTests(unittest.TestCase):
-    def run_case(self, codes):
+    def run_case(self, codes, *, mapping=True):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             archive = root / 'run_chains/archive'
@@ -23,7 +23,10 @@ class ArchivedCorpusFailureTests(unittest.TestCase):
             shutil.copytree(ROOT / 'run_chains/lib', archive.parent / 'lib')
             chain = archive / 'run_random_corpus.sh'
             shutil.copyfile(SOURCE, chain)
-            worker = archive / 'run_with_restart.sh'
+            worker = root / 'run_with_restart.sh'
+            if mapping:
+                (root / '.local_books.tsv').write_text(''.join(
+                    f'local_book_{key}_pair\tClip {key}.wav|Text $USER {key}.txt\n' for key in 'abh'))
             worker.write_text('#!' + sys.executable + '\nimport json,os,sys\nfrom pathlib import Path\n'
                 'p=Path(os.environ["CPU_DISPATCHES"])\n'
                 'count=len(p.read_text().splitlines()) if p.exists() else 0\n'
@@ -34,7 +37,8 @@ class ArchivedCorpusFailureTests(unittest.TestCase):
                    'SOURCE_DIR': str(root / 'sources with spaces'), 'CPU_DISPATCHES': str(root / 'dispatch.jsonl'),
                    'CPU_EXIT_CODES': json.dumps(codes)}
             result = subprocess.run(['bash', str(chain)], env=env, capture_output=True, text=True, timeout=10)
-            dispatches = [json.loads(row) for row in (root / 'dispatch.jsonl').read_text().splitlines()]
+            log = root / 'dispatch.jsonl'
+            dispatches = [json.loads(row) for row in log.read_text().splitlines()] if log.exists() else []
             return result, dispatches
 
     def test_failed_workers_still_attempt_later_pairs_and_cannot_print_success(self):
@@ -51,10 +55,19 @@ class ArchivedCorpusFailureTests(unittest.TestCase):
                 self.assertTrue(all('--limit' in args and args[args.index('--limit') + 1] == '5'
                                     for args in dispatches))
 
+    def test_missing_mapping_refuses_before_worker(self):
+        result, dispatches = self.run_case([0, 0, 0], mapping=False)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn(".local_books.tsv", result.stderr)
+        self.assertEqual([], dispatches)
+
     def test_success_requires_all_three_workers(self):
         result, dispatches = self.run_case([0, 0, 0])
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(3, len(dispatches))
+        for key, args in zip("bha", dispatches, strict=True):
+            self.assertEqual(f"Clip {key}.wav", Path(args[args.index("--audio") + 1]).name)
+            self.assertEqual(f"Text $USER {key}.txt", Path(args[args.index("--source") + 1]).name)
         self.assertIn('3/3 stages ok', result.stdout)
         self.assertIn('Random corpus test complete', result.stdout)
 

@@ -20,7 +20,7 @@
   },
   {
    "dataset": "narrator_michael_kramer_the_hero_of_ages_char1_vol01.zip",
-   "book": "Michael Kramer The Hero of Ages-converted",
+   "book": "local_book_d",
    "pool": 7050
   },
   {
@@ -85,7 +85,7 @@
   },
   {
    "dataset": "narrator_cherami_leigh_cyberpunk_2077_char1_vol01.zip",
-   "book": "Cherami Leigh Cyberpunk 2077-converted",
+   "book": "local_book_c",
    "pool": 4200
   },
   {
@@ -195,7 +195,7 @@
   },
   {
    "dataset": "narrator_cliff_kurt_mushoku_tensei_char1_vol01.zip",
-   "book": "Cliff Kurt Mushoku Tensei-converted",
+   "book": "local_book_b",
    "pool": 1950
   },
   {
@@ -210,7 +210,7 @@
   },
   {
    "dataset": "narrator_j_michael_tatum_spice_and_wolf_vol._10_char2_vol01.zip",
-   "book": "J Michael Tatum Spice and Wolf, Vol. 10-converted",
+   "book": "local_book_a",
    "pool": 1650
   },
   {
@@ -225,7 +225,7 @@
   },
   {
    "dataset": "narrator_j_michael_tatum_spice_and_wolf_vol._10_char1_vol01.zip",
-   "book": "J Michael Tatum Spice and Wolf, Vol. 10-converted",
+   "book": "local_book_a",
    "pool": 1350
   },
   {

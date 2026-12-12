@@ -250,7 +250,7 @@
   {
    "adapter": "husky_baritone_40s_m_1",
    "dataset": "narrator_j_michael_tatum_spice_and_wolf_vol_10_char2_vol01",
-   "source_volume": "J Michael Tatum Spice and Wolf, Vol. 10-converted_vol08.zip",
+   "source_volume": "local_book_a_vol08.zip",
    "clips_embedded": 150,
    "tightness": 0.7239,
    "spread": 0.2379,
@@ -360,7 +360,7 @@
   {
    "adapter": "silky_alto_40s_f_cyberpunk",
    "dataset": "narrator_cherami_leigh_cyberpunk_2077_char1_vol01",
-   "source_volume": "Cherami Leigh Cyberpunk 2077-converted_vol02.zip",
+   "source_volume": "local_book_c_vol02.zip",
    "clips_embedded": 150,
    "tightness": 0.8346,
    "spread": 0.0593,
@@ -570,7 +570,7 @@
   {
    "adapter": "warm_baritone_30s_m_fantasy_1",
    "dataset": "narrator_cliff_kurt_mushoku_tensei_char1_vol01",
-   "source_volume": "Cliff Kurt Mushoku Tensei-converted_vol12.zip",
+   "source_volume": "local_book_b_vol12.zip",
    "clips_embedded": 150,
    "tightness": 0.8373,
    "spread": 0.075,
@@ -620,7 +620,7 @@
   {
    "adapter": "warm_baritone_40s_m_3",
    "dataset": "narrator_j_michael_tatum_spice_and_wolf_vol_10_char1_vol01",
-   "source_volume": "J Michael Tatum Spice and Wolf, Vol. 10-converted_vol14.zip",
+   "source_volume": "local_book_a_vol14.zip",
    "clips_embedded": 117,
    "tightness": 0.8828,
    "spread": 0.0419,
@@ -650,7 +650,7 @@
   {
    "adapter": "warm_baritone_40s_m_fantasy",
    "dataset": "narrator_j_michael_tatum_spice_and_wolf_vol_10_char3_vol01",
-   "source_volume": "J Michael Tatum Spice and Wolf, Vol. 10-converted_vol09.zip",
+   "source_volume": "local_book_a_vol09.zip",
    "clips_embedded": 150,
    "tightness": 0.6857,
    "spread": 0.205,
@@ -710,7 +710,7 @@
   {
    "adapter": "warm_bass_50s_m_fantasy",
    "dataset": "narrator_michael_kramer_the_hero_of_ages_char1_vol01",
-   "source_volume": "Michael Kramer The Hero of Ages-converted_vol02.zip",
+   "source_volume": "local_book_d_vol02.zip",
    "clips_embedded": 150,
    "tightness": 0.8858,
    "spread": 0.0435,

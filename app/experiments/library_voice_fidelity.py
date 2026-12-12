@@ -21,7 +21,7 @@ proven only that it can repeat its own training data.
 An honest held-out number needs clips from the source audiobooks that never
 entered any dataset. That is a preparer run, not this script.
 
-METRICS. Speaker embedding (ECAPA, via the sibling interpreter that has
+METRICS. Speaker embedding (ECAPA, via an interpreter that has
 speechbrain), plus the preservation set: vocal tract length from formant
 dispersion, f0 median and spread, jitter, shimmer, HNR, and duration ratio.
 Deliberately NOT a gender or age label - this asks only whether the adapter
@@ -238,6 +238,12 @@ def get_completed_library_fidelity(path, models, zips, work, lines, seed, limit_
     return document
 
 
+def get_experiment_ecapa_python():
+    """An explicit experiment override takes precedence over automatic selection."""
+    from voice_reference import get_speaker_model_python
+    return os.environ.get("ALEXANDRIA_SIBLING_PYTHON") or get_speaker_model_python()
+
+
 def ecapa_pairs(pairs, python_bin, timeout=3600):
     """Speaker-embedding cosine, run under the interpreter that has
     speechbrain. Never falls back to an acoustic distance: a silent
@@ -296,10 +302,7 @@ def main():
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--work", default=os.path.join(
         REPO, "ab_test_runtime", "library_fidelity"))
-    ap.add_argument("--ecapa-python", default=os.environ.get(
-        "ALEXANDRIA_SIBLING_PYTHON",
-        os.path.join(os.path.dirname(REPO), "alexandria-audiobook.git",
-                     "app", "env", "bin", "python")))
+    ap.add_argument("--ecapa-python")
     ap.add_argument("--out", default=os.path.join(
         REPO, "ab_test_runtime", "experiments", "library_voice_fidelity.json"))
     ap.add_argument("--check-artifact", action="store_true",
@@ -321,6 +324,8 @@ def main():
         print("COMPLETE: fidelity seed and all adapter/clip records validated")
         return
 
+    if args.ecapa_python is None:
+        args.ecapa_python = get_experiment_ecapa_python()
     sys.path.insert(0, os.path.join(APP, "experiments"))
     import importlib.util
     spec = importlib.util.spec_from_file_location(

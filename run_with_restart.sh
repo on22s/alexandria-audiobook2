@@ -36,6 +36,16 @@
 #   - The preparer's source-marker check protects against accidentally
 #     resuming into a different audio file's progress — see docs/guides/PREPARER_GUIDE.md.
 
+# Bash cannot trap HUP if the launcher ignored it. Replace this bootstrap
+# before entering either the queue or the inherited-lease supervisor.
+if [[ $(trap -p HUP) == "trap -- '' SIGHUP" ]]; then
+    exec python3 -I -S -c '
+import os, signal, sys
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
+os.execv(sys.argv[1], sys.argv[1:])
+' "$BASH" "$0" "$@"
+fi
+
 set -u
 shopt -s -o pipefail
 
