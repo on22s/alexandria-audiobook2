@@ -91,6 +91,7 @@ import unicodedata
 from difflib import SequenceMatcher
 
 from silent_word_characters import remove_silent_word_characters
+from validation_reporting import get_log_safe_value
 
 
 MAX_ALIAS_COUNT = 10000
@@ -1087,7 +1088,7 @@ def get_resolved_speaker_merge_map(mapping):
     mapping = get_validated_alias_map(mapping)
     _, cyclic = _get_alias_roots(mapping)
     for variant in sorted(cyclic):
-        print(f"  [skip] alias cycle reached from '{variant}'")
+        print(f"  [skip] alias cycle reached from {get_log_safe_value(variant, allow_label=False)}")
     # Same traversal decision as `_get_alias_roots`: the ordered index over
     # sources and targets, so a target/roster label stops a fold-only hop
     # (#2464 r6 B2).
@@ -1153,13 +1154,14 @@ def get_safe_alias_proposals(proposal_maps, roster, existing_aliases=None, flatt
                     or (fold_only and key in human_keys) or key in conflicts):
                 continue
             if not is_speaker_merge_allowed(variant, canonical):
-                print(f"  [skip] protected speaker mapping '{variant}' -> '{canonical}'")
+                print(f"  [skip] protected speaker mapping {get_log_safe_value(variant, allow_label=False)}"
+                      f" -> {get_log_safe_value(canonical, allow_label=False)}")
                 continue
             previous = choices.get(key)
             if previous and _identity_key(previous[1]) != _identity_key(canonical):
                 choices.pop(key)
                 conflicts.add(key)
-                print(f"  [skip] conflicting automatic alias targets for '{variant}'")
+                print(f"  [skip] conflicting automatic alias targets for {get_log_safe_value(variant, allow_label=False)}")
                 continue
             choices.setdefault(key, (variant, canonical))
     proposed = dict(choices.values())
@@ -1170,12 +1172,12 @@ def get_safe_alias_proposals(proposal_maps, roster, existing_aliases=None, flatt
     safe = {}
     for variant in proposed:
         if variant in cyclic:
-            print(f"  [skip] alias cycle reached from '{variant}'")
+            print(f"  [skip] alias cycle reached from {get_log_safe_value(variant, allow_label=False)}")
             continue
         canonical = roots[variant]
         root = resolve_speaker_label(canonical, allowed_roots)
         if root is None:
-            print(f"  [skip] alias target '{canonical}' is not a roster or human-approved root")
+            print(f"  [skip] alias target {get_log_safe_value(canonical, allow_label=False)} is not a roster or human-approved root")
             continue
         if variant != root and is_speaker_merge_allowed(variant, root):
             safe[variant] = root if flatten else proposed[variant]

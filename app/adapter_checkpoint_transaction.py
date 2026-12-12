@@ -21,6 +21,11 @@ from lora_evidence import GENERATION_FILES, get_adapter_generation_sha256, get_f
 from utils import file_lock
 from voice_manifest import get_resolved_adapter_path_locked
 
+
+class AdapterReferenceError(ValueError):
+    """A fixed reference refusal safe to include in the profiler log."""
+
+
 def get_adapter_checkpoint_journal(adapter_dir):
     return get_adapter_checkpoint_generation_journal(adapter_dir)
 
@@ -205,10 +210,10 @@ def get_adapter_serving_metadata(adapter_dir, max_metadata_bytes=None):
     adapter = Path(adapter_dir)
     with (adapter / 'training_meta.json').open('rb') as handle:
         if max_metadata_bytes is not None and os.fstat(handle.fileno()).st_size > max_metadata_bytes:
-            raise ValueError('Adapter metadata exceeds the byte limit')
+            raise AdapterReferenceError('Adapter metadata exceeds the byte limit')
         content = handle.read() if max_metadata_bytes is None else handle.read(max_metadata_bytes + 1)
     if max_metadata_bytes is not None and len(content) > max_metadata_bytes:
-        raise ValueError('Adapter metadata exceeds the byte limit')
+        raise AdapterReferenceError('Adapter metadata exceeds the byte limit')
     meta = json.loads(content.decode('utf-8'))
     if not isinstance(meta, dict) or not isinstance(meta.get('ref_sample_text'), str) or not meta['ref_sample_text'].strip():
         raise ValueError('ref_sample_text missing from training_meta.json')
