@@ -3096,6 +3096,7 @@
   "safety.editor.speech.snapshot-changed": "已记录语音重新检查，但审阅快照已更改。请刷新审阅以获取当前证据。",
   "safety.editor.word-timing.cancel-unconfirmed": "计时取消未确认",
   "safety.generation.admission_source_changed": "在准备运行时，所选源文本发生了变化，未启动工作进程。",
+  "safety.generation.bracket_roles_book_changed": "当前书籍已更改；请先重新加载设置，再选择括号段落的朗读方式。",
   "safety.generation.recovery_changed": "恢复检查点在开始前发生了变化。",
   "safety.generation.recovery_destination_refusal": "无法将失败批次唯一对应到已保存的行。已保留检查点。请开始新的运行。",
   "safety.generation.recovery_evidence_refusal": "失败批次的记录格式无效。已保留检查点。请开始新的运行。",

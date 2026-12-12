@@ -43,6 +43,8 @@ from generate_script import (call_llm_for_entries, split_into_chunks,
                              ensure_run_request_params, validate_generation_output_path)
 from chunk_quality import is_segment_near_miss
 from dialogue_spans import apply_dialogue_map, is_inch_mark
+from bracket_roles import (SYSTEM_SPEAKER, get_bracket_gate_rows, get_bracket_paragraphs,
+                           get_bracket_role_rows, get_bracket_roles, is_bracket_system_row)
 from script_preflight import (audit_unicode_text,
                               replacement_load_is_acceptable,
                               replacement_repair_hint)
@@ -226,8 +228,13 @@ def get_generation_setting_sources(model_profile, command_line_values):
 def resolve_three_pass_generation_settings(config, chunk_size_override=None,
                                            segmentation_override=None,
                                            pass1_format_override=None,
-                                           delivery_direction_override=None):
-    """Resolve model-profile-sensitive settings shared by runtime and preflight."""
+                                           delivery_direction_override=None,
+                                           bracket_roles=None):
+    """Resolve model-profile-sensitive settings shared by runtime and preflight.
+
+    `bracket_roles` is the book's own choice (#2808), not a config value. Its
+    key is present only off the default, so a default run's settings and run
+    spec are unchanged."""
     llm = get_active_llm_config(config)
     gen = config.get("generation") or {}
     model_name = llm.get("model_name")
@@ -265,6 +272,8 @@ def resolve_three_pass_generation_settings(config, chunk_size_override=None,
         "attribute_prompt_variant": gen.get("three_pass_attribute_prompt_variant") or "michel2_full",
         "delivery_direction": resolve_delivery_direction(config, delivery_direction_override),
     }
+    if roles := get_bracket_roles(bracket_roles):
+        settings["bracket_roles"] = roles
     from experimental_prompts import resolve_experimental_prompt
     if settings["pass1_format"] == "compact":
         system, user = resolve_experimental_prompt(config, "pass1_compact")
@@ -361,7 +370,8 @@ def get_three_pass_run_params(config, lm_status, reasoning_effort=None, generati
         api_retry_limit=llm.get("api_retry_limit"),
         **get_llm_retry_delay_settings(llm),
         on_api_exhaustion=llm.get("on_api_exhaustion", "fail"),
-        delivery_direction=generation_settings.get("delivery_direction", "off"))
+        delivery_direction=generation_settings.get("delivery_direction", "off"),
+        bracket_roles=generation_settings.get("bracket_roles"))
     params.segment_system_prompt, params.segment_user_prompt_template = resolve_three_pass_prompt(
         config, "pass1")
     params.instruct_system_prompt, params.instruct_user_prompt_template = resolve_three_pass_prompt(
@@ -606,7 +616,9 @@ def attested_new_speakers(entries, roster_seen, source_text):
         if (not get_normalized_speaker_label(speaker)
                 or speaker in ("NARRATOR", "UNKNOWN")
                 or speaker in roster_seen or speaker in new
-                or entry.get("attribution_unchecked")):
+                or entry.get("attribution_unchecked")
+                # SYSTEM is the book's choice, not a name the prose attests (#2838).
+                or is_bracket_system_row(entry)):
             continue
         if (get_name_attestation_verdict(speaker, source_text, MIN_ROSTER_ATTESTATIONS)
                 != NAME_ATTESTATION_ATTESTED):
@@ -809,6 +821,9 @@ def get_gap_counts(entries):
 
 def get_deterministic_named_entry(entry, cast=None):
     """Resolve entries whose speaker is explicit without invoking the LLM."""
+    if is_bracket_system_row(entry):
+        # The book's choice names the speaker (#2838); a cast alias cannot rename it.
+        return {"speaker": SYSTEM_SPEAKER, "text": entry["text"], "bracket_role": "system"}
     if entry.get("type") == "NARRATOR":
         return {"speaker": "NARRATOR", "text": entry["text"]}
     if is_nonverbal_text(entry.get("text")):
@@ -1652,9 +1667,19 @@ def get_segment_request_prompts(params, *, chunk=None, quote_analysis=None):
 
 
 def validate_segment_for_params(source_text, entries, params, quote_analysis=None):
-    """Run pass 1's fidelity gate with the current quote controls."""
+    """Run pass 1's fidelity gate with the current quote controls.
+
+    With the book's bracket choice set (#2808), the gate reads a view where a
+    Speech paragraph's SPOKEN rows are narration, as the quote marks expect.
+    Every model reply passes through here, so every model path gets it."""
+    gate_entries = entries
+    if getattr(params, "bracket_roles", None) and isinstance(entries, list):
+        gate_entries = get_bracket_gate_rows(source_text, entries, get_bracket_paragraphs(
+            source_text, quote_analysis or analyze_outer_quote_regions(
+                source_text, auto_quote_roles=get_segment_auto_quote_policy(params)),
+            params.bracket_roles))
     quality = validate_segment_quality(
-        source_text, entries, quote_analysis=quote_analysis, auto_quote_roles=get_segment_auto_quote_policy(params),
+        source_text, gate_entries, quote_analysis=quote_analysis, auto_quote_roles=get_segment_auto_quote_policy(params),
         quoted_must_be_spoken=params.quoted_must_be_spoken,
         unquoted_must_be_narrator=params.unquoted_must_be_narrator)
     if getattr(params, "literal_source_preserving", False):
@@ -2825,6 +2850,10 @@ def _get_three_pass_quote_plan(source_text, settings, params, *, interrupted_che
                     auto_quote_roles=False)
             elif (_is_grounded_quote_policy(get_segment_auto_quote_policy(params)) and (spans := analysis.get("auto_quote_spans"))):
                 regions = get_forecast_quote_entries(chunk, spans)
+        if regions is not None and params.bracket_roles:
+            # Count the book's bracket choice in the forecast, as the run applies it (#2808).
+            regions, _ = get_bracket_role_rows(chunk, regions, get_bracket_paragraphs(
+                chunk, analysis, params.bracket_roles))
         predicted_entries.extend(regions if regions is not None else [{"type": "SPOKEN", "text": chunk}])
 
     return chunks, predicted_entries, unresolved_analyses, chunks_without_quote_marks
@@ -2895,7 +2924,8 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
         pass1_format=settings.get("pass1_format", "ordinary"),
         delivery_direction=settings.get("delivery_direction", "off"),
         compact_system_prompt=settings.get("compact_system_prompt"),
-        compact_user_prompt_template=settings.get("compact_user_prompt_template"))
+        compact_user_prompt_template=settings.get("compact_user_prompt_template"),
+        bracket_roles=settings.get("bracket_roles"))
     if "relocate_source_cuts" in settings:
         params = replace(params, auto_quote_roles=get_auto_quote_policy(settings["relocate_source_cuts"]))
     instruct_context_chars = settings.get("instruct_context_chars", 0)
@@ -2989,7 +3019,8 @@ def build_three_pass_request_preflight(source_text, settings, context_length,
     established = get_seeded_attribution_roster(initial_names, cast, narrator)
     estimated_roster = established
     narrator_indices = {index for index, entry in enumerate(resolved)
-                        if entry is not None and entry["speaker"] == "NARRATOR"}
+                        if entry is not None and (entry["speaker"] == "NARRATOR"
+                                                  or is_bracket_system_row(entry))}
     estimated_names = 0
     attribute_batch_size = int(settings.get("attribute_batch_size") or BATCH_SIZE)
     context_chars = int(settings.get("attribute_context_chars") or 0)
@@ -3428,6 +3459,11 @@ def three_pass_fingerprint(source_text, model_name, chunk_size, params=None,
             settings["delivery_direction"] = params.delivery_direction
             settings["delivery_direction_prompts_sha256"] = hashlib.sha256("\n".join(
                 load_instruct_prompts(params.delivery_direction)).encode("utf-8")).hexdigest()
+        # Only off the default (#2808), so a book that keeps narration resumes
+        # unchanged; a changed choice restarts instead of mixing rows.
+        if getattr(params, "bracket_roles", None):
+            settings["bracket_roles"] = params.bracket_roles
+            settings["bracket_roles_version"] = 1
         if getattr(params, "max_input_tokens", None) is not None:
             settings["max_input_tokens"] = params.max_input_tokens
         from llm_request_budget import get_task_output_fingerprint
@@ -4213,6 +4249,7 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         progress.set_total(1, model_total)
         progress.restore_done(1, sum(needs_model[:chunks_done]))
     model_number = sum(needs_model[:chunks_done])
+    bracket_totals = {"applied": 0, "unapplied": 0}
     for i in range(chunks_done, len(chunks)):
         sink = []
         failures = []
@@ -4311,10 +4348,24 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
                     for attempt in attempts[attempts_before:][-20:]]})
             emit_manifest("failed", failed_pass="segment", failed_chunk=i + 1)
             raise RuntimeError(f"pass 1 (segment) failed on chunk {i + 1}/{len(chunks)}")
+        if params.bracket_roles:
+            # The book's bracket choice (#2808), after the chunk's rows are
+            # final, the same way for model and quote-mark chunks.
+            seg, bracket_counts = get_bracket_role_rows(chunks[i], seg, get_bracket_paragraphs(
+                chunks[i], quote_analyses[i], params.bracket_roles))
+            for key, count in bracket_counts.items():
+                bracket_totals[key] += count
+            if any(bracket_counts.values()):
+                print(f"Step 1: chunk {i + 1}: bracketed paragraphs: {bracket_counts['applied']} given "
+                      f"the book's choice, {bracket_counts['unapplied']} left as the rows read "
+                      "(no row holds them whole)", flush=True)
         segmented.extend(seg)
         chunks_done = i + 1
         elapsed_s["segment"] = seg_base + time.time() - seg_start
         save("segment")
+    if params.bracket_roles:
+        print(f"Step 1: bracketed paragraphs in this run: {bracket_totals['applied']} given the "
+              f"book's choice, {bracket_totals['unapplied']} left as the rows read", flush=True)
     elapsed_s["segment"] = seg_base + time.time() - seg_start
     passes["segment"] = {"elapsed_s": round(elapsed_s["segment"], 3),
                          "status": ("incomplete" if any(
@@ -4339,7 +4390,8 @@ def run_three_pass(client, model_name, source_text, params, chunk_size,
         # `if named[index] is not None: continue` would skip them - leaving
         # `deterministic` empty on resume, so the narration silently stopped
         # being sent as context for exactly the runs that were restarted.
-        if resolved is not None and resolved.get("speaker") == "NARRATOR":
+        if resolved is not None and (resolved.get("speaker") == "NARRATOR"
+                                     or is_bracket_system_row(resolved)):
             deterministic[index] = resolved
         if named[index] is None:
             named[index] = resolved
@@ -5365,6 +5417,10 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                              "write only a .partial.json result, and exit nonzero.")
     parser.add_argument("--literal-source-preserving", action="store_true",
                         help="Preserve ordered source words; keep speech expansion in speech preparation.")
+    parser.add_argument("--bracket-roles", type=json.loads, default=None,
+                        help='The book\'s choice for whole-bracket paragraphs (#2808), as JSON: '
+                             '{"square"|"angle"|"double_angle"|"lenticular": '
+                             '"narration"|"speech"|"system"}. Default: narration for all.')
     args = parser.parse_args()
     from review_startup import bind_run_context, get_safe_model_name
     if not args.preflight:
@@ -5504,7 +5560,8 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
                                else resolve_three_pass_generation_settings(
                                    config, args.chunk_size, segmentation_override=args.segmentation,
                                    pass1_format_override=args.pass1_format,
-                                   delivery_direction_override=args.delivery_direction))
+                                   delivery_direction_override=args.delivery_direction,
+                                   bracket_roles=args.bracket_roles))
     except ValueError as exc:
         print(f"Error: {get_path_free_text(exc)}")
         sys.exit(1)
@@ -5746,6 +5803,7 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
             'speaker_traits': speaker_traits, 'cast_list': cast is not None,
             'first_person_narrator_set': bool(narrator), 'strip_front_matter': args.strip_front_matter,
             'literal_source_preserving': bool(params.literal_source_preserving),
+            **({'bracket_roles': params.bracket_roles} if params.bracket_roles else {}),
             **get_generation_setting_sources(model_profile, {
                 **({} if admitted_receipt is not None else {
                     'chunk_size': args.chunk_size, 'quote_mode': args.segmentation,

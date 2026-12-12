@@ -1118,6 +1118,10 @@ class LLMGenParams:
     # Derived from the issuing plan on replay. compare=False: review receipts
     # compare params, and review never sets it (#2625).
     auto_quote_roles: bool | Literal["mixed_v1", "grounded_v1", "attached_v1", "governing_v1", "clause_v1", "reading_v1", "bound_v1", "reader_event_v1", "adjacent_v1"] = field(default=True, compare=False)
+    # The book's whole-bracket paragraph choice (bracket_roles.get_bracket_roles),
+    # None at the default. compare=False: review receipts compare params, and
+    # review never sets it (#2808).
+    bracket_roles: dict | None = field(default=None, compare=False)
 
 
 
