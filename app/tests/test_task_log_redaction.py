@@ -711,6 +711,35 @@ runpy.run_path('train_lora.py', run_name='__main__')
         self.assertIn("No such file: b'a.epub'", trace)
         self.assertNotIn('Zq7', trace)
 
+    def test_traceback_keeps_frame_operators_and_separate_literals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for source, expected in [
+                    ('ratio = total/count', 'ratio = total/count'),
+                    ('pct = 100*done//total', 'pct = 100*done//total'),
+                    ("output = directory/'output.m4b'", "output = directory/'output.m4b'"),
+                    ("current_manifest = check(stage/'manifest.json', stage).lstat()",
+                     "current_manifest = check(stage/'manifest.json', stage).lstat()"),
+                    ("show(b'Zq7 Dir/a.epub', b'Zq7 Other/b.epub', done // total)",
+                     "show(b'a.epub', b'b.epub', done // total)"),
+                    ("show('https://zq7host.example/a', 'Zq7 Books/b.epub')",
+                     "show('<redacted>', 'b.epub')"),
+                    ("show({'host': 'zq7host'}, 'Zq7 Books/b.epub')",
+                     "show({<redacted>}, 'b.epub')"),
+                    ("show('host=zq7host', 'zq7host', 'Zq7 Books/b.epub')",
+                     "show('<redacted>', '<redacted>', 'b.epub')"),
+                    ("ratio = total/count  # /srv/Zq7/a.epub", "ratio = total/count  # a.epub")]:
+                with self.subTest(source=source):
+                    script = Path(tmp, 'worker.py')
+                    script.write_text(source + '\n', encoding='utf-8')
+                    try:
+                        exec(compile(source, str(script), 'exec'), dict(done=1, total=0, count=0, directory=None))
+                    except (NameError, TypeError, ZeroDivisionError) as error:
+                        trace = get_path_free_traceback(error)
+                    else:
+                        self.fail('Expected a traceback')
+                    self.assertIn('    ' + expected + '\n', trace)
+                    self.assertNotIn('Zq7', trace)
+
     def test_syntax_error_keeps_division_and_caret(self):
         path = '/srv/tester/x.py'
         try:

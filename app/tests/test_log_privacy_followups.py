@@ -231,8 +231,29 @@ class DiagnosticLogs(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(text, get_path_free_text(text))
 
+    def test_connection_prose_does_not_hide_repeated_words(self):
+        for text in ('Connecting to the server failed; the model is not loaded',
+                     'connection to LM Studio lost; LM Studio may be down',
+                     'Failed to resolve conflict in chunk 3; conflict kept',
+                     'Connecting to database...', 'connection to backend refused: backend restarting',
+                     'Connecting to TTS server...\nTTS is offline'):
+            with self.subTest(text=text):
+                self.assertEqual(text, get_path_free_text(text))
+
     def test_ssh_and_host_fields_keep_the_reason_and_file(self):
         for message, expected in [
+                ('Could not resolve hostname zq7host:: unknown', 'Could not resolve hostname <redacted> unknown'),
+                ("host='zq7host:' refused", '<redacted> refused'),
+                ('Connection to atlas port 22 timed out', 'Connection to <redacted> port 22 timed out'),
+                ('Connection to atlas closed by remote host.', 'Connection to <redacted> closed by remote host.'),
+                ('Connecting to atlas failed; atlas down', 'Connecting to <redacted> failed; <redacted> down'),
+                ('Connection to atlas timed out', 'Connection to <redacted> timed out'),
+                ('Connection to atlas refused', 'Connection to <redacted> refused'),
+                ('Failed to resolve atlas.example', 'Failed to resolve <redacted>'),
+                ('Connecting to zq7host lost', 'Connecting to <redacted> lost'),
+                ('Connection to [atlas] lost', 'Connection to <redacted> lost'),
+                ('Connection to atlas:22 lost', 'Connection to <redacted> lost'),
+                ("Connection to 'atlas' lost", 'Connection to <redacted> lost'),
                 ('ssh: connect to host zq7host.example port 22: Connection refused',
                  'ssh: connect to host <redacted> port 22: Connection refused'),
                 ('ssh: Could not resolve hostname zq7host.example: unknown',
@@ -304,13 +325,14 @@ class DiagnosticLogs(unittest.TestCase):
                 (OSError(2, 'No such file', b'Zq7 Dir/a.epub', None, b'Zq7 Other/b.epub'),
                  "[Errno 2] No such file: b'b.epub'"),
                 ("open(f'Zq7 Dir/{x}.epub') failed", "open(f'{x}.epub') failed"),
+                ("open(b'1Zq7 Dir/a.epub')", "open(b'a.epub')"),
                 ("x = b'Zq7 dir / x/a.epub", "x = b'a.epub"),
                 ('host_name=b"My Zq7 Books/a.mp3', '<redacted>'),
                 ("ssh: Could not resolve hostname b'My Zq7 Books/a.mp3", 'ssh: Could not resolve hostname <redacted>'),
                 ("open(u'Zq7 dir / x/a.epub') failed", "open(u'a.epub') failed"),
                 (r"x = r'C:\Users\bob\Zq7 Books\a.epub' + y", "x = r'a.epub' + y"),
                 *((f"open({prefix}'Zq7 Books/a.epub')", f"open({prefix}'a.epub')")
-                  for prefix in ('r', 'rb', 'Br', 'fr', 'RF', 'B', 'F', 'U'))]:
+                  for prefix in ('r', 'rb', 'Br', 'fr', 'RF', 'B', 'F', 'U', 't', 'tr', 'RT'))]:
             with self.subTest(message=message):
                 self.assertEqual(expected, get_path_free_text(message))
                 error = message if isinstance(message, OSError) else ValueError(message)
@@ -319,6 +341,8 @@ class DiagnosticLogs(unittest.TestCase):
     def test_apostrophes_preserve_prose_and_do_not_end_paths(self):
         for message, expected in [
                 ("Can't open /srv/Zq7Private/a.mp3", "Can't open a.mp3"),
+                ("Bob's voice is 3/10 done", "Bob's voice is 3/10 done"),
+                ("Rob's book /home/alice/Zq7/a.epub ok", "Rob's book a.epub ok"),
                 ("It's at /srv/Zq7Private/x.mp3", "It's at x.mp3"),
                 ("It's O'Brien's turn in the 80's", "It's O'Brien's turn in the 80's"),
                 ("the 80's were rock 'n' roll", "the 80's were rock 'n' roll"),

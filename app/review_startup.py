@@ -8,6 +8,7 @@ import re
 import time
 import uuid
 import hashlib
+import tokenize
 import traceback
 import threading
 import sys
@@ -481,14 +482,19 @@ def get_safe_file_name(path):
 
 # Tokenize the whole diagnostic together. In particular an apostrophe in a
 # word must have the same meaning for counters, quoted paths and division.
-_STRING_PREFIX = r"(?:[bruf]|[bf]r|r[bf])"
+_STRING_PREFIX = r"(?:[bruft]|[bft]r|r[bft])"
 _WORD_APOSTROPHE = r"(?<=[^\W_])'(?=[^\W\d_])"
 _LOG_TOKEN = re.compile(
     r"(?P<url>\b[a-z][a-z0-9+.-]*://\S+)"
     r"|(?:(?P<ssh>\b(?:(?:connect to host|could not resolve hostname|SSH to)[ \t]+"
-    r"|(?:Connection closed by(?: remote host)?|connect(?:ion|ing) to(?: host)?|Permanently added"
+    r"|(?:Connection closed by(?: remote host)?|Permanently added"
     r"|ssh -p \d+|ssh(?= [\w.-]+ failed\b)|Host key verification failed for"
-    r"|Failed to resolve|getaddrinfo failed for|Name or service not known:|connect failed: Connection refused)[ \t]+"
+    r"|getaddrinfo failed for|Name or service not known:|connect failed: Connection refused"
+    # These phrases also introduce prose. Require an explicit host, address
+    # punctuation, a digit, or an SSH status before hiding a word and its repeats.
+    r"|(?:connect(?:ion|ing) to|Failed to resolve)"
+    r"""(?: host|(?=[ \t]+(?:['"\[]|[\w.-]*(?:[\d:@]|\.\w)"""
+    r"|[\w-]+[ \t]+(?:port \d+|closed|failed|refused(?!:)|timed out)\b))))[ \t]+"
     # Leave paths following "Connection to" to the quote and separator rules.
     r"""(?=['"][\w@.:%\[\],-]+['"]|[\w@.:%\[\]-]+(?:[\s,)}]|$))|Connect call failed \())"""
     r"""|(?:\bhost(?:name)?|'host(?:name)?'|"host(?:name)?")[ \t]*[:=][ \t]*"""
@@ -515,7 +521,7 @@ _HOST_VALUE = re.compile(r"(?P<name>\w[\w.-]*|\[[\w:.%-]+\])(?::\d+)?|[a-f0-9]*:
 _COUNT_RESULT = re.compile(r"^([^\\/\n]*\bexpected [0-9]+/[0-9]+\b[^\n]*, got [0-9]+)/([0-9]+)$")
 
 
-def get_path_free_text(text, *, syntax_source=False):
+def get_path_free_text(text, *, syntax_source=False, frame_source=False):
     """Free text with paths cut to file names and endpoints removed."""
     hosts = set()
 
@@ -535,12 +541,17 @@ def get_path_free_text(text, *, syntax_source=False):
             pieces.append(gap)
             end = match.end()
             token = match[0]
+            # A URL or bare host can consume a source literal's closing quote.
+            closing = (frame_source and quote and end == len(line) and token.endswith(quote)
+                       and (match['url'] or match['bare']))
             if match['url']:
                 token = '\0'
             elif match.lastgroup in ('login', 'endpoint', 'single', 'double', 'bare'):
                 # Only reuse host-shaped values. A separator or a number in
                 # a malformed field must never remove one elsewhere.
                 value = match[match.lastgroup].strip()
+                if closing:
+                    value = value[:-1]
                 colon = match['bare'] and value.endswith(':') and not value.endswith('::')
                 if colon:
                     value = value[:-1]
@@ -573,6 +584,8 @@ def get_path_free_text(text, *, syntax_source=False):
                 paths[-1] = (paths[-1][0], len(pieces))
             escaped = token == '\\' and (not escaped or bool(gap))
             pieces.append(token)
+            if closing:
+                pieces.append(quote)
         pieces.append(line[end:])
         if paths:
             # Spaces and quotes are legal inside a folder. Keep everything
@@ -590,7 +603,35 @@ def get_path_free_text(text, *, syntax_source=False):
                 pieces[start:stop] = [get_safe_file_name(path) + (':' if path.endswith('\0:') else '')]
         return ''.join(pieces)
 
-    text = '\n'.join(clean_line(line) for line in str(text).split('\n'))
+    def clean_frame_line(line):
+        # A frame contains executed Python. Keep operators outside literals
+        # intact, and don't let one URL or path swallow the next argument.
+        if not line.startswith('    '):
+            return clean_line(line)
+        pieces = []
+        start = 0
+        try:
+            for token in tokenize.generate_tokens(iter([line]).__next__):
+                end = token.end[1]
+                if token.type == tokenize.OP and token.string.startswith('/'):
+                    stop = token.start[1]
+                elif token.string == '\\' and end == len(line):
+                    stop = token.start[1]
+                elif token.type == tokenize.STRING and not line[end:].lstrip().startswith(':'):
+                    # Leave mapping keys with their values for host redaction.
+                    stop = end
+                else:
+                    continue
+                pieces.extend((clean_line(line[start:stop]), line[stop:end]))
+                start = end
+        except (tokenize.TokenError, IndentationError):
+            # A single frame line can be part of a multiline statement.
+            pass
+        pieces.append(clean_line(line[start:]))
+        return ''.join(pieces)
+
+    clean = clean_frame_line if frame_source else clean_line
+    text = '\n'.join(clean(line) for line in str(text).split('\n'))
     # SSH and urllib3 can repeat the host in the failure reason.
     for host in sorted(hosts, key=len, reverse=True):
         text = re.sub(r'(?<![\w-])' + re.escape(host) + r'(?![\w-])', '\0', text, flags=re.I)
@@ -635,7 +676,7 @@ def get_path_free_traceback(error):
         syntax_source = bool(frame and not chunk[frame.end():].strip())
         if frame:
             chunks.append(frame.group(1) + get_safe_file_name(frame.group(2)) + frame.group(3)
-                          + get_path_free_text(chunk[frame.end():], syntax_source=True))
+                          + get_path_free_text(chunk[frame.end():], syntax_source=True, frame_source=True))
         else:
             chunks.extend(get_path_free_text(line) for line in chunk.splitlines(keepends=True))
     return ''.join(chunks)
