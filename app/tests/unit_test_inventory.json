@@ -7305,6 +7305,15 @@
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_utf16_internal_reference_stays_literal_in_both_overlays"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_visible_words_in_both_overlays"
   ]
+  , "test_european_dash_dialogue": [
+    "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_comma_tags_and_truthful_gate"
+    , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_horizontal_dash_spacing_and_line_boundaries"
+    , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_interrupted_speech_and_enclitics"
+    , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_padded_guillemets_before_punctuation"
+    , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_padded_pairs_outvote_a_breadcrumb"
+    , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_padding_preserves_proof_offsets"
+    , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_pronouns_and_clitics_do_not_license_speech_clauses"
+  ]
   , "test_evaluation_directory_containment": [
     "tests.test_evaluation_directory_containment.EvaluationDirectoryContainmentTests.test_candidate_cleanup_rejects_escape_without_deleting_owned_or_outside_files"
     , "tests.test_evaluation_directory_containment.EvaluationDirectoryContainmentTests.test_containment_module_import_does_not_require_resampling_runtime"

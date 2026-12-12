@@ -39,6 +39,7 @@ _VALID_SEGMENT_TYPES = {"NARRATOR", "SPOKEN"}
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
                             _is_closer_shaped as _is_straight_closer_shaped,
+                            HORIZONTAL_SPACE as _HORIZONTAL_SPACE,
                             LINE_BREAK as _LINE_BREAK,
                             PAIRED as _PAIRED, QUOTE_MARKS as _DS_QUOTE_MARKS,
                             classify_german_high_marks as _classify_german_high_marks,
@@ -1973,7 +1974,7 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             continue
         if (dash_is_dialogue and not depth
                 and _get_dash_mark(text, index)[1] == "strong"
-                and not text[text.rfind("\n", 0, index) + 1:index].strip(" \t")):
+                and not text[text.rfind("\n", 0, index) + 1:index].strip(_HORIZONTAL_SPACE)):
             # Continental line-dash dialogue: split at evidenced tags via the
             # single shared rule in dialogue_spans (#2329).
             flush()
@@ -14754,8 +14755,8 @@ def _get_tag_source_index(source_text):
     span_index = {}
     for span_pos, (start, end) in enumerate(spans):
         content = source_text[start:end]
-        content_start = start + len(content) - len(content.lstrip(" \t"))
-        content_end = end - len(content) + len(content.rstrip(" \t"))
+        content_start = start + len(content) - len(content.lstrip(_HORIZONTAL_SPACE))
+        content_end = end - len(content) + len(content.rstrip(_HORIZONTAL_SPACE))
         quote_bounds[remove_silent_word_characters(
             source_text[content_start:content_end])] = (content_start, content_end)
         span_index[(content_start, content_end)] = span_pos
@@ -14895,7 +14896,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     def get_following_tag_speaker(span_pos):
         """Speaker named by the tag immediately after a span, or None."""
         span_end = spans[span_pos][1]
-        after_span = source_text[span_end:span_end + 160].lstrip(" \t")
+        after_span = source_text[span_end:span_end + 160].lstrip(_HORIZONTAL_SPACE)
         if not after_span:
             return None
         direct = _get_direct_speech_tag(
@@ -14928,8 +14929,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         end = source_offsets[matches[0] + len(needle) - 1] + 1
         if quote_bounds.get(needle) != (start, end):
             continue
-        before = source_text[max(0, start - 8):start].rstrip(" \t")
-        after = source_text[end:end + 160].lstrip(" \t")
+        before = source_text[max(0, start - 8):start].rstrip(_HORIZONTAL_SPACE)
+        after = source_text[end:end + 160].lstrip(_HORIZONTAL_SPACE)
         if not before or not after or (before[-1], after[0]) not in _TAG_QUOTE_PAIRS:
             continue
         # The direct tag reads the paragraph with each single hard line wrap
