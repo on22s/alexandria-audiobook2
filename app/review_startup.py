@@ -486,14 +486,17 @@ _URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://\S+")
 # quotes too, so a later URL path cannot swallow the intervening reason.
 _HOST = re.compile(
     r"""\bhost[ \t]*=[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|([^\s,)]+))"""
-    # Match the whole IPv6 endpoint before considering a bare host.
-    r"|(?<![\w.-])(?:(?:[a-f0-9]{0,4}:){2,7}[a-f0-9]{1,4}"
-    # Keep clocks and source locations such as worker.py:42.
-    r"|(?!\d+:|[\w.-]+\.(?:py|json|js|ya?ml):\d+\b)"
+    # A numeric IPv6 endpoint without :: needs eight groups before the port.
+    # Keep shorter numeric sequences such as 01:02:03:04 as timecodes.
+    r"|(?<![\w.-])(?:(?!(?:[0-9]{1,4}:){3,7}[0-9]{1,5}\b(?!:))"
+    r"(?:[a-f0-9]{0,4}:){2,7}[a-f0-9]{1,4}"
+    # Keep worker.py:42 but hide multi-label domains such as api.example.com.py:443.
+    r"|(?!\d+:|[\w-]+\.py:\d+\b|[\w.-]+\.(?:json|js|ya?ml):\d+\b)"
     r"(?:\[[\w:.%-]+\]|[\w-][\w.-]*))"
     # A decimal point belongs to the number. A final period ends the sentence.
-    r":[0-9]{1,5}\b(?:(?![.\d])|(?=\.(?:\s|$)))",
+    r":[0-9]{1,5}\b(?!\.?\d)",
     re.I)
+_HOST_VALUE = re.compile(r"\w[\w.-]*|\[[\w:.%-]+\]|[a-f0-9]*:[a-f0-9:]+(?:%[\w.-]+)?", re.I)
 _COUNT_RESULT = re.compile(r"^([^\\/\n]*\bexpected [0-9]+/[0-9]+\b[^\n]*, got [0-9]+)/([0-9]+)$", re.M)
 _SLASH_TOKEN = re.compile(
     r"(?P<apostrophe>(?<=[^\W\d_])'(?=[^\W\d_]))"
@@ -505,19 +508,21 @@ _PATH = re.compile(
 
 def get_path_free_text(text, *, syntax_source=False):
     """Free text with paths cut to file names and endpoints removed."""
-    text = _URL.sub('<redacted>', str(text).replace('\0', '<redacted>'))
+    text = _URL.sub('\0', str(text))
     # urllib3 repeats the pool host in the DNS or timeout reason.
     hosts = set()
 
     def hide_host(match):
         value = match[1] or match[2] or match[3]
-        if value:
+        # Always hide the field. Never replace path separators or counts
+        # elsewhere in the message just because they appeared in a field.
+        if value and value != 'None' and not value.isdecimal() and _HOST_VALUE.fullmatch(value):
             hosts.add(value)
         return '\0'
 
     text = _HOST.sub(hide_host, text)
     for host in sorted(hosts, key=len, reverse=True):
-        text = text.replace(host, '\0')
+        text = re.sub(r'(?<![\w-])' + re.escape(host) + r'(?![\w-])', '\0', text, flags=re.I)
     text = text.replace('\0', '<redacted>')
     # Protect the result in "expected N/M entries in <file>, got K/L".
     # Inside quotes or after a separator, treat "Disc 1/01 Intro.mp3"

@@ -38,7 +38,7 @@ def get_adapter_checkpoint_generation_recovery_command(models_dir, ignore_journa
                 raise ValueError('invalid adapter identity')
         except (OSError, ValueError):
             return 'inspect retained checkpoint generation journal ' + shlex.quote(str(journal))
-        return 'app/adapter_checkpoint_transaction.py --recover-output ' + shlex.quote(str(root / name))
+        return 'adapter_checkpoint_transaction.py --recover-output ' + shlex.quote(str(root / name))
     return None
 
 

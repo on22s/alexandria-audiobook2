@@ -12,7 +12,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from adapter_publication import NAMING_PUBLICATION_JOURNAL, CLI_PUBLICATION_JOURNAL
+from adapter_publication import (NAMING_PUBLICATION_JOURNAL, CLI_PUBLICATION_JOURNAL,
+                                 get_adapter_checkpoint_generation_journal)
 from validation_reporting import get_text_fingerprint
 from adapter_naming_transaction import _apply_adapter_changes_locked, apply_adapter_naming_locked, lock_adapter_naming, recover_adapter_naming_locked
 from tests.test_support import (use_private_cpu_fixture_lock, write_test_adapter,
@@ -142,15 +143,19 @@ class NamingTransactionTests(unittest.TestCase):
                         self.assertIn("unsafe adapter name: 'invalid'", err.getvalue())
                     self.assertNotIn('Zq7Private', out.getvalue() + err.getvalue())
             manifest.write_text('[]')
+            checkpoint = get_adapter_checkpoint_generation_journal(models / 'zq7voice')
             for journal, command in [
                     (CLI_PUBLICATION_JOURNAL, 'promote_adapters.py --recover'),
+                    (checkpoint.name, 'adapter_checkpoint_transaction.py --recover-output'),
                     (NAMING_PUBLICATION_JOURNAL, 'name_voices.py --recover with the same --manifest and --models-dir')]:
                 with self.subTest(journal=journal), contextlib.redirect_stdout(io.StringIO()) as out, \
                      contextlib.redirect_stderr(io.StringIO()) as err:
-                    (models / journal).touch()
+                    (models / journal).write_text(json.dumps({'adapter': 'zq7voice'}))
                     self.assertEqual(1, _invoke(models))
                     (models / journal).unlink()
                     self.assertIn('publication recovery is required: run ' + command, err.getvalue())
+                    if journal == checkpoint.name:
+                        self.assertIn('zq7voice', err.getvalue())
                     self.assertNotIn('Zq7Private', out.getvalue() + err.getvalue())
 
     def fixture(self, root):

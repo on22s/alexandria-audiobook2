@@ -170,12 +170,34 @@ class DiagnosticLogs(unittest.TestCase):
         for message, expected in [
                 ("host = 'x' failed at x", '<redacted> failed at <redacted>'),
                 ('HOST = "x" failed at x', '<redacted> failed at <redacted>'),
+                ("host='/' failed opening /srv/Zq7Private/a.mp3", '<redacted> failed opening a.mp3'),
+                ("host=' ' failed at chunk 3/4", '<redacted> failed at chunk 3/4'),
+                ('host=api error: rapid api failure', '<redacted> error: rapid <redacted> failure'),
+                ('host=api api-v2 my_api api2', '<redacted> api-v2 my_api api2'),
+                ('host=zq7host.example retry ZQ7HOST.EXAMPLE', '<redacted> retry <redacted>'),
+                ('host=None while loading None', '<redacted> while loading None'),
+                ('host=1 chunk 1/12 of 11', '<redacted> chunk 1/12 of 11'),
+                ("host='zq7host' host='zq7host.example' retry zq7host.example and zq7host",
+                 '<redacted> <redacted> retry <redacted> and <redacted>'),
+                ("host='red' was red", '<redacted> was <redacted>'),
+                ("host='redacted' was redacted", '<redacted> was <redacted>'),
+                ('host=redacted url=https://example.test/path', '<redacted> url=<redacted>'),
+                ("host='[fe80::1%eth0]' retry [fe80::1%eth0]", '<redacted> retry <redacted>'),
+                ("host='fe80::1' retry fe80::1", '<redacted> retry <redacted>'),
                 ('connect to fe80::abcd:7860 refused', 'connect to <redacted> refused'),
+                ('connect to 1:2:3:4:5:6:7:8:443 refused', 'connect to <redacted> refused'),
+                ('connect to ::1:8080 refused', 'connect to <redacted> refused'),
+                ('api.zq7host.com.py:443 refused', '<redacted> refused'),
+                ("host='zq7host.py' retry zq7host.py:443", '<redacted> retry <redacted>:443'),
                 ('name.example:42', '<redacted>'),
                 ('name.example:42.', '<redacted>.'),
                 ('zq7host.example:7', '<redacted>')]:
             with self.subTest(message=message):
                 self.assertEqual(expected, get_path_free_text(message))
+        for suffix in ('.)', ".'", '."', '...'):
+            with self.subTest(suffix=suffix):
+                self.assertEqual('failed at <redacted>' + suffix,
+                                 get_path_free_text('failed at zq7host.example:7860' + suffix))
         for message, reason in [
                 ("HTTPConnectionPool(host='zq7host.example', port=7860): Max retries exceeded with url: /v1/chat",
                  'Max retries exceeded with url: chat'),
@@ -194,7 +216,9 @@ class DiagnosticLogs(unittest.TestCase):
                     self.assertNotIn(private, log)
         for text in ('cannot open host.json: invalid', 'read zq7host.example failed', 'worker.py:42: bad value',
                      'File worker.py:42 in run', 'config.json:12', 'main.js:13', 'config.yaml:4', 'config.yml:5',
-                     'loss:0.52 lr:0.0001',
+                     'loss:0.52 lr:0.0001', 'at 12:30:45 UTC', 'timecode 01:02:03:04 marker',
+                     # A bare two-label .py domain looks like a Python source location.
+                     'worker.py:42', 'zq7host.py:443 refused',
                      'file voice.wav: invalid at 12:34', 'manifest.json.lock'):
             with self.subTest(text=text):
                 self.assertEqual(text, get_path_free_text(text))
