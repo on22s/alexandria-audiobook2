@@ -1832,7 +1832,7 @@ def _unit_word_ends_measurement(text, index):
     return False
 
 
-def is_measurement_continuation(text, position):
+def is_measurement_continuation(text, position, *, allow_unfinished=False):
     """Does the text after this number-preceded mark still read as a measurement?
 
     Consulted when no plain closer is left in the paragraph (every later one
@@ -1858,7 +1858,9 @@ def is_measurement_continuation(text, position):
     if word in _MEASURE_LINKS:
         return _number_ends_at_a_mark(text, _skip_spaces(text, end))
     if word in _MEASURE_UNITS:
-        return _unit_word_ends_measurement(text, end)
+        # For an unclosed speech a unit alone makes the close doubtful.
+        # Only a complete measurement can establish a literal inch mark.
+        return allow_unfinished or _unit_word_ends_measurement(text, end)
     return False
 
 

@@ -3,7 +3,7 @@
 The Linux release suite covers its kernel ownership implementation and the
 controlled Win32 API boundary cases. It does not verify the Windows kernel.
 
-The required `windows-owner` CI job runs these nine checks on `windows-latest`,
+The required `windows-owner` CI job runs these ten checks on `windows-latest`,
 through both its base interpreter and a real virtual environment:
 
 ```text
@@ -14,9 +14,13 @@ python -m venv --system-site-packages .native-owner-venv
 ```
 
 Set `PYTHONPATH` to `.` when invoking the script. The script rejects a non-Windows
-host with exit 2 and accepts only nine successful tests with zero skips. It uses
-Python's standard library; it does not load models or perform GPU inference.
-It verifies detached descendants with inherited and closed pipes, high-bit exit
+host with exit 2 and accepts only ten successful tests with zero skips.
+The read-aloud check needs the Editor dependencies and FFmpeg installed by
+`windows-owner`. It cancels a controlled worker in a real job, denies job
+termination and checks that audio stays blocked until the worker exits.
+A fresh chunk build must then finish without the old failure status.
+The checks load no models and run no GPU inference.
+The script verifies detached descendants with inherited and closed pipes, high-bit exit
 status, controller-death cleanup, preservation of an unrelated process, and
 private export-stage hard-exit, live-owner and finish behavior.
 The current-interpreter check also preserves the venv identity, explicit executable

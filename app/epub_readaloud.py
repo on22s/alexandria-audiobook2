@@ -66,6 +66,7 @@ from alexandria_alignment import (
     html_hidden_handling_applies,
     is_html_hidden_attrs,
     is_xhtml_skipped_tag,
+    split_xml_tokens,
 )
 from epub_package import (EpubAmbiguousResourceError,
                           EpubMissingSpineResourceError, EpubResourceResolver,
@@ -1568,7 +1569,11 @@ def _clone_atom(source, emitted_ids):
 # and end tags track ``xmlns`` and ``xmlns:prefix`` scope so a declaration
 # inside a comment or a closed sibling cannot bind a prefix and an unprefixed
 # ``<meta>`` under a non-XHTML default namespace (such as ``<svg>``) stays put.
-_XML_NAME = r'[A-Za-z_][\w.\-]*'
+# XML 1.0 NameStartChar and NameChar, without the QName separator.
+_XML_NAME_START = (r'A-Z_a-z\xc0-\xd6\xd8-\xf6\xf8-\u02ff\u0370-\u037d\u037f-\u1fff'
+                   r'\u200c-\u200d\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff'
+                   r'\uf900-\ufdcf\ufdf0-\ufffd\U00010000-\U000effff')
+_XML_NAME = rf'[{_XML_NAME_START}][{_XML_NAME_START}0-9.\-\xb7\u0300-\u036f\u203f-\u2040]*'
 _XML_QNAME = _XML_NAME + r'(?::' + _XML_NAME + r')?'
 _META_OR_SKIPPED_RE = re.compile(
     r'<!--.*?(?:-->|\Z)|<!\[CDATA\[.*?(?:\]\]>|\Z)|<\?.*?(?:\?>|\Z)'
@@ -2713,7 +2718,7 @@ def validate_epub_readaloud(archive_bytes):
                                      "manifest href")
             if path not in names:
                 raise ValueError("Built EPUB manifest references a missing file.")
-            if 'media-overlay' in (item.get('properties') or '').split():
+            if 'media-overlay' in split_xml_tokens(item.get('properties')):
                 raise ValueError(
                     "Built EPUB uses media-overlay as a properties token; "
                     "EPUB 3 requires the media-overlay attribute.")
@@ -2774,6 +2779,12 @@ def validate_epub_readaloud(archive_bytes):
                     raise ValueError("Built EPUB XHTML is malformed.") from error
                 ids = set()
                 for el in root.iter():
+                    if el.tag == f"{{{XHTML_NS}}}meta":
+                        # Use Expat's reading of retained bytes. Check only the
+                        # attributes so nested markup and tails are never rescanned.
+                        markup = ET.tostring(ET.Element('meta', el.attrib), encoding='unicode')
+                        if _normalize_meta_charset_to_utf8(markup) != markup:
+                            raise ValueError("Built EPUB XHTML declares a non-UTF-8 meta charset.")
                     # Equal aliases on one element are fine; clashes across
                     # elements make overlay fragments ambiguous in XML.
                     element_ids = {el.get('id'), el.get('{http://www.w3.org/XML/1998/namespace}id')}
@@ -3533,7 +3544,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     for item in manifest_el.findall(namespace + 'item'):
         if item.get('media-overlay') is not None:
             del item.attrib['media-overlay']
-        tokens = [t for t in (item.get('properties') or '').split() if t != 'media-overlay']
+        tokens = [t for t in split_xml_tokens(item.get('properties')) if t and t != 'media-overlay']
         if tokens:
             item.set('properties', ' '.join(tokens))
         elif item.get('properties') is not None:
