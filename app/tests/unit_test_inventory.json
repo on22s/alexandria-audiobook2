@@ -7310,7 +7310,8 @@
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_visible_words_in_both_overlays"
   ]
   , "test_european_dash_dialogue": [
-    "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_auto_defers_padded_guillemet_before_dash_line_tag"
+    "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_a_dash_joining_two_words_does_not_close_a_comma_tag"
+    , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_auto_defers_padded_guillemet_before_dash_line_tag"
     , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_comma_tags_and_truthful_gate"
     , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_crlf_and_inverted_russian_tag"
     , "tests.test_european_dash_dialogue.EuropeanDialogueTests.test_dash_tag_comma_tail_is_unverified_narration"

@@ -2833,7 +2833,12 @@ def _split_dash_line_with_break(text, start, end):
         if delimiter == "," and sep in _DASH_SEPS:
             # A comma inside a dash-opened tag can introduce more narration.
             # Only another dash on this line resumes speech.
+            # A dash between two words or numbers (`Milano–Roma`) joins
+            # them; it does not close the tag.
             closing = _DASH_MARK_RE.search(text, clause_end, limit)
+            while (closing and closing.start() > 0 and closing.end() < len(text)
+                   and text[closing.start() - 1].isalnum() and text[closing.end()].isalnum()):
+                closing = _DASH_MARK_RE.search(text, closing.end(), limit)
             if closing:
                 clause_end, delimiter = closing.end(), closing.group()
         if delimiter in _DASH_SEPS:

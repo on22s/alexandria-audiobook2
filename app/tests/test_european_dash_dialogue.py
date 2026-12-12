@@ -241,13 +241,36 @@ class EuropeanDialogueTests(unittest.TestCase):
                 analysis = pq.analyze_outer_quote_regions(text, auto_quote_roles=True)
                 self.assertEqual("quote_presegmented", quote_regions_decision("auto", text, analysis)[1])
 
+    def test_a_dash_joining_two_words_does_not_close_a_comma_tag(self):
+        from three_pass_generate import quote_regions_decision
+
+        for text in ("— Sì — disse Marco, nato nel 1830–1840.",
+                     "— Sì — disse Marco, guardando la strada Milano–Roma.",
+                     "— Да, — сказал он, глядя на карту Москва–Петербург."):
+            with self.subTest(text=text):
+                analysis = pq.analyze_outer_quote_regions(text, auto_quote_roles=True)
+                self.assertEqual((None, None), quote_regions_decision("auto", text, analysis))
+        text = "—Hola —dijo Ana, mirando a Juan—. Vamos."
+        analysis = pq.analyze_outer_quote_regions(text, auto_quote_roles=True)
+        rows, why = quote_regions_decision("auto", text, analysis)
+        self.assertEqual("quote_presegmented", why)
+        self.assertEqual([("SPOKEN", "Hola"), ("NARRATOR", "dijo Ana, mirando a Juan"), ("SPOKEN", "Vamos.")],
+                         [(row["type"], row["text"]) for row in rows])
+
     def test_wrapped_speech_is_not_certified_by_a_dash_tag(self):
         from three_pass_generate import quote_regions_decision
 
         for text in ("— Sí —dijo Juan, sonriendo—, pero no\nquiero ir.",
                      "— Sì — disse Marco — vorrei\n\xa0tornare a casa.",
                      "— Sì — disse Marco.\n\n— Io voglio\r\ntornare a casa.",
-                     "— No —dijo Ana, pensativa—;\nno quiero ir."):
+                     "— No —dijo Ana, pensativa—;\nno quiero ir.",
+                     # Speech that runs on past a blank line after a comma.
+                     "— Sì — disse Marco — ricordo la canzone,\n\ncantata sotto la pioggia,\n\ne non la scordo.\n",
+                     # A wrap at a sentence end in a blank-line paragraph book.
+                     "Il burattino guardò Luca.\n\n— Vuoi saperlo? — replicò Luca. — Non te lo dico.\n"
+                     "Lo sai già, vero?\n\nPoi se ne andò.\n",
+                     "Он посмотрел на Луку.\n\n— Хочешь знать? — сказал Лука. — Не скажу.\n"
+                     "Ты и так знаешь, правда?\n\nПотом он ушёл.\n"):
             with self.subTest(text=text):
                 analysis = pq.analyze_outer_quote_regions(text)
                 self.assertTrue(analysis.get("unverified_quote_split"))

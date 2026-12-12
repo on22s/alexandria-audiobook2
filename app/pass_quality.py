@@ -2036,13 +2036,25 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             # narration on its second physical line, even in another turn.
             if len(parts) > 1:
                 split_dash = True
-            if parts and line_end < len(text) and text[index:line_end].rstrip()[-1] not in _SENTENCE_END:
+            if parts and line_end < len(text):
+                last = text[index:line_end].rstrip()[-1]
                 following = line_end + 1
                 while following < len(text) and text[following] in _HORIZONTAL_SPACE:
                     following += 1
-                if (following < len(text) and not text[following].isspace()
+                # In a chunk whose paragraphs are separated by blank lines, a
+                # text line directly under a dash line is a wrap, whatever
+                # punctuation ends the dash line.
+                if ((last not in _SENTENCE_END or _BLANK_LINE.search(text))
+                        and following < len(text) and not text[following].isspace()
                         and not _get_dash_mark(text, following)[0]):
                     wrapped_dash = True
+                elif last in ",;:":
+                    # A comma, semicolon or colon continues the speech past a
+                    # blank line (verse, a letter, a list).
+                    while following < len(text) and text[following].isspace():
+                        following += 1
+                    if following < len(text) and not _get_dash_mark(text, following)[0]:
+                        wrapped_dash = True
             if ambiguous:
                 unverified_dash = True
             for part_type, part_start, part_end in parts:
