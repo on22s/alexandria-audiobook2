@@ -70,10 +70,29 @@ class AliasRegistryAdmissionTests(unittest.TestCase):
                 self.assertEqual(200, response.status_code, response.text)
                 self.assertEqual(expected, response.json())
                 self.assertEqual(0, admission.call_args.kwargs['timeout'])
+            with file_lock(str(aliases)), patch.object(script, 'file_lock', wraps=file_lock) as registry:
+                response = client.get(editor)
+                self.assertEqual(200, response.status_code, response.text)
+                self.assertEqual(expected, response.json())
+                registry.assert_called_once_with(str(aliases), timeout=0)
             journal = self._leave_journal(root)
             before = journal.read_bytes()
             self.assertEqual(expected, client.get(editor).json())
             self.assertEqual(before, journal.read_bytes())
+
+    def test_nickname_worker_saves_pairs_without_recovering_a_pending_journal(self):
+        from tests.test_task_log_redaction import NicknameLineTests
+        with self.fixture() as (root, aliases, _):
+            book = root / 'annotated_script.json'
+            atomic_json_write([{'speaker': 'QUILL', 'text': 'Hello.'}], book)
+            journal = self._leave_journal(root)
+            before = journal.read_bytes()
+            NicknameLineTests().run_main(root, book, aliases, found=(
+                {'QV': 'QUILL', 'EXISTING': 'QUILL'}, {'QV': 'A nickname.'}))
+            self.assertTrue(journal.exists())
+            self.assertEqual(before, journal.read_bytes())
+            self.assertEqual({'EXISTING': 'ROOT', 'QV': 'QUILL'}, json.loads(aliases.read_text()))
+            self.assertFalse(aliases.with_suffix('.reasons.json').exists())
 
     def test_alias_edit_survives_a_failed_prune_without_reviving_old_evidence(self):
         with self.fixture() as (root, aliases, client):
