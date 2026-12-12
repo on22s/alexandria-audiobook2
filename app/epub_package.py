@@ -1,6 +1,5 @@
 """Shared container/OPF/XML parsing for extraction, read-aloud and review."""
 import os
-from pathlib import PurePosixPath, PureWindowsPath
 import sys
 import unicodedata
 from urllib.parse import unquote, urlsplit
@@ -19,7 +18,7 @@ from alexandria_alignment import (EpubMarkupRefusal, decode_epub_markup,
                                   get_epub_declared_encoding,
                                   get_epub_markup_refusal,
                                   is_epub_declaration_usable,
-                                  is_unusable_epub_codec,
+                                  is_safe_epub_member_name, is_unusable_epub_codec,
                                   read_epub_member_chunk,
                                   repair_sigil_opf_identifier, split_xml_tokens)
 
@@ -302,14 +301,9 @@ def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, inclu
     def read_member(name):
         if not isinstance(name, str) or not name:
             raise ValueError('Invalid EPUB package member')
-        path = PurePosixPath(name)
-        if not path.parts:
+        if not is_safe_epub_member_name(name, strict=require_unique):
             raise ValueError('Unsafe EPUB package member')
         if require_unique:
-            if ('\\' in name or '\0' in name or path.is_absolute()
-                    or PureWindowsPath(name).drive or '..' in path.parts
-                    or name != path.as_posix()):
-                raise ValueError('Unsafe EPUB package member')
             if sum(info.filename == name for info in archive.infolist()) != 1:
                 raise ValueError('EPUB package member is missing or ambiguous')
         info = archive.getinfo(name)
