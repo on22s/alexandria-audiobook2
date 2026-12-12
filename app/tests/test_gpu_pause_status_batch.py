@@ -16,18 +16,25 @@ SCRIPT = Path(os.environ.get('GPU_PAUSE_BASELINE_FILE', ROOT/'gpu_pause.sh'))
 LIB = ROOT/'run_chains/lib/gpu_pending.sh'
 
 
+@contextmanager
+def status_environment():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        env = {**os.environ, 'READY':str(root/'ready'), 'GPU_QLOG':str(root/'q.log'),
+               'GPU_PAUSE_FLAG':str(root/'flag'), 'GPU_PENDING_DIR':str(root/'pending'),
+               'PATH':tmp+os.pathsep+os.environ['PATH']}
+        for name, body in (('rocm-smi','exit 1'),('nvidia-smi','exit 1')):
+            p=root/name;p.write_text('#!/bin/sh\n'+body+'\n');p.chmod(0o755)
+        yield root, env
+
+
 class PauseStatusBatchTests(unittest.TestCase):
     @contextmanager
     def fixture(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp); wrapper = root/'gpu_job.sh'
+        with status_environment() as (root, env):
+            wrapper = root/'gpu_job.sh'
             # Retain wrapper argv in the native shell until signalled.
             wrapper.write_text('#!/bin/bash\nprintf ready > "$READY"\nwhile :; do read -r -t 1 ignored || :; done\n')
-            env = {**os.environ, 'READY':str(root/'ready'), 'GPU_QLOG':str(root/'q.log'),
-                   'GPU_PAUSE_FLAG':str(root/'flag'), 'GPU_PENDING_DIR':str(root/'pending'),
-                   'PATH':tmp+os.pathsep+os.environ['PATH']}
-            for name, body in (('rocm-smi','exit 1'),('nvidia-smi','exit 1')):
-                p=root/name;p.write_text('#!/bin/sh\n'+body+'\n');p.chmod(0o755)
             child=start_owned_subprocess([get_bash_executable(),str(wrapper),'long job'],env=env,
                                    stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             try:
@@ -75,7 +82,8 @@ class PauseStatusBatchTests(unittest.TestCase):
             self.assertNotIn('ETA:', output)
 
     def test_nvidia_memory_query_uses_visible_selector_and_failure_does_not_report_number(self):
-        with self.fixture() as (root,env,child):
+        # An idle queue needs no wrapper, process scan or ETA reader under Git Bash.
+        with status_environment() as (root,env):
             p=root/'nvidia-smi';p.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$QUERY_ARGS"\nprintf "4096\\n2048\\n"\n')
             env.update(CUDA_VISIBLE_DEVICES='GPU-fixture',QUERY_ARGS=str(root/'args'))
             self.assertIn('VRAM in use: 6144 MiB',self.status(env))

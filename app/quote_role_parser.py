@@ -119,6 +119,8 @@ def _get_matrix_verb_spans(text):
 # "the infamous 'Hell' mode" gives Hell nmod, "an angry 'No' verdict" gives nmod,
 # and "the usual 'Not again' chant" gives again advmod.
 _NOUN_MODIFIER_DEPS = frozenset({"amod", "compound", "nmod", "advmod", "nummod"})
+# This set defines the articles. The cheap _AUTO_TERM_MODIFIER_LEAD filter
+# in pass_quality must admit every member before we check the parse.
 _ARTICLES = frozenset({"the", "a", "an"})
 
 
@@ -167,10 +169,10 @@ def is_quoted_noun_modifier(sentence, open_at, close_at):
     - the token after the closing mark is a common noun (NN or NNS) and a
       noun form in the model's lemmatizer tables, so it is an English noun
       and not an unknown word the tagger defaulted to a noun ("doucement");
-    - the ROOT that noun hangs from is a verb, so the parse found a main
-      verb;
-    - the noun starts no clause: it is not the subject of a later verb, and
-      no verb follows it, past adverbs and particles;
+    - the ROOT that noun hangs from is a verb or auxiliary;
+    - the noun is not the subject of a later verb. The first token after
+      the noun that is neither an adverb nor a particle, if any, is not a
+      verb or auxiliary;
     - unless the noun is a singular subject of an earlier verb, the model's
       lemmatizer tables do not list it as a verb form, so it is not a verb
       read as a noun;
@@ -178,7 +180,7 @@ def is_quoted_noun_modifier(sentence, open_at, close_at):
       them is an adjective that also hangs from the noun ("the infamous",
       not "told the child");
     - every token in the quote hangs from the quote or from the noun, at
-      least one modifies the noun, and none is a verb.
+      least one modifies the noun, and none is a verb or auxiliary.
     False when there is no parser, the parse fails, the lemmatizer tables
     cannot be read, or the marks are not separate tokens.
     """
