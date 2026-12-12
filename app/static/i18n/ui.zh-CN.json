@@ -6510,6 +6510,7 @@
   "script.upload.readaloud-warning": "无法导出同步朗读版。{detail}",
   "script.upload.replaced-nav": "已跳过不安全的 EPUB 导航文件 {member}。将使用 NCX 目录。",
   "script.upload.select-file": "请先使用上方的文件选择器选择一个文本文件。",
+  "script.upload.skipped-navigation": "已跳过不安全的 EPUB 导航文件：{members}",
   "script.upload.status-loaded": "已加载：{file}",
   "script.upload.status-reused": "已复用现有副本：{file}",
   "script.upload.unconfirmed": "未能确认书籍上传",

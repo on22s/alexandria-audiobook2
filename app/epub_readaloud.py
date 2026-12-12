@@ -69,7 +69,7 @@ from alexandria_alignment import (
     split_xml_tokens,
 )
 from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember,
-                          get_epub_manifest, get_epub_nav_replacement, get_package_without_nav,
+                          get_epub_manifest, get_epub_navigation_omissions, get_package_without_nav,
                           preflight_retained_members as _preflight_retained_members,
                           validate_retained_member_name as _validate_retained_member_name,
                           EpubMissingSpineResourceError, EpubResourceResolver,
@@ -273,32 +273,29 @@ def _get_declared_manifest_paths(archive_bytes):
 
 
 def _get_retained_package(archive):
-    """Check all ZIP limits and types before allowing one replaceable nav name."""
+    """Check all limits and types, then account for every unsafe name."""
     infos = archive.infolist()
-    try:
-        _preflight_retained_members(infos)
-    except UnsafeEpubMember as error:
-        # Defer this name only. No bytes from it may be opened or copied.
-        _preflight_retained_members(infos, omitted_nav=error.member)
-        opf_path, package = get_epub_package(
-            archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True)
-        namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
-        items = package.findall(namespace + 'manifest/' + namespace + 'item')
-        manifest, ids = get_epub_manifest(opf_path, items)
-        if len(ids) != len(items):
-            raise
-        resolver = EpubResourceResolver(
-            archive.namelist(), get_declared_manifest_paths(manifest), package_path=opf_path)
-        replacement = get_epub_nav_replacement(
-            archive, package, namespace, manifest, resolver,
-            read_member=partial(_read_archive_member_bounded, archive,
-                                max_bytes=_get_retained_xml_limit(), member_index=_get_archive_member_index(infos)))
-        if not replacement or replacement[1] != error.member:
-            raise
-        return opf_path, get_package_without_nav(package, namespace, replacement[0]), error.member
+    unsafe = _preflight_retained_members(infos, defer_unsafe_names=True)
     opf_path, package = get_epub_package(
         archive, max_xml_bytes=MAX_PUBLICATION_XML_BYTES, require_unique=True)
-    return opf_path, package, None
+    if not unsafe:
+        return opf_path, package, frozenset()
+    namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
+    items = package.findall(namespace + 'manifest/' + namespace + 'item')
+    manifest, ids = get_epub_manifest(opf_path, items)
+    if len(ids) != len(items):
+        raise UnsafeEpubMember(unsafe[0])
+    resolver = EpubResourceResolver(
+        archive.namelist(), get_declared_manifest_paths(manifest), package_path=opf_path)
+    omitted = get_epub_navigation_omissions(
+        archive, package, namespace, manifest, resolver,
+        read_member=partial(_read_archive_member_bounded, archive,
+                            max_bytes=_get_retained_xml_limit(), member_index=_get_archive_member_index(infos)))
+    omitted_names = frozenset(omitted.values())
+    for name in unsafe:
+        if name not in omitted_names:
+            raise UnsafeEpubMember(name)
+    return opf_path, get_package_without_nav(package, namespace, omitted), omitted_names
 
 
 def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_BYTES):
@@ -306,7 +303,7 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
     if not isinstance(archive_bytes, bytes) or not archive_bytes:
         raise ValueError("Retained EPUB bytes are missing.")
     with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-        opf_path, package, replaced_nav = _get_retained_package(archive)
+        opf_path, package, omitted_navigation = _get_retained_package(archive)
         member_index = _get_archive_member_index(archive.infolist())
         namespace = package.tag.split('}')[0] + '}' if '}' in package.tag else ''
         if package.tag != namespace + 'package':
@@ -422,7 +419,7 @@ def get_spine_documents(archive_bytes, *, max_xml_bytes=MAX_EPUB_READALOUD_XML_B
         return (opf_path, package, namespace, manifest, spine,
                 {"title": title, "author": author, "language": language or "und", "toc": toc,
                  "ncx_selected": decisions[-1][1] == 'selected_epub2_navigation',
-                 "source_version": major, "replaced_nav": replaced_nav})
+                 "source_version": major, "omitted_navigation": omitted_navigation})
 
 
 def _is_xhtml_break(tag, excluded_tags):
@@ -3660,7 +3657,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
     ET.register_namespace('', CONTAINER_NS)
     output_members['META-INF/container.xml'] = ET.tostring(
         container, encoding="utf-8", xml_declaration=True)
-    # Never copy the source nav that the NCX replaced.
+    # Never copy skipped navigation resources.
     retained_stream = []
     with zipfile.ZipFile(io.BytesIO(retained_epub_bytes)) as source:
         infos = source.infolist()
@@ -3672,7 +3669,7 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
             if info.filename == "mimetype" or info.filename in output_members \
                     or info.filename == opf_path:
                 continue
-            if info.filename == meta.get("replaced_nav"):
+            if info.filename in meta["omitted_navigation"]:
                 continue
             if info.filename in old_smil_paths or info.filename in omitted_paths:
                 continue

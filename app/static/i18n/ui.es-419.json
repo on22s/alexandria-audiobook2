@@ -6510,6 +6510,7 @@
   "script.upload.readaloud-warning": "La exportación con lectura sincronizada no está disponible. {detail}",
   "script.upload.replaced-nav": "Se omitió el archivo de navegación no seguro del EPUB {member}. Se usará el índice NCX.",
   "script.upload.select-file": "Selecciona primero un archivo de texto con el selector de archivos de arriba.",
+  "script.upload.skipped-navigation": "Se omitieron los archivos de navegación no seguros del EPUB: {members}",
   "script.upload.status-loaded": "Cargado: {file}",
   "script.upload.status-reused": "Se reutilizó la copia existente: {file}",
   "script.upload.unconfirmed": "No se confirmó la carga del libro",

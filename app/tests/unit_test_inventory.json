@@ -7276,6 +7276,7 @@
     , "tests.test_epub_structure.EpubStructureTests.test_title_in_later_chunk_of_a_paragraph_span"
     , "tests.test_epub_structure.EpubStructureTests.test_unlabeled_ncx_parent_keeps_its_child_without_borrowing_its_label"
     , "tests.test_epub_structure.EpubStructureTests.test_unsafe_nav_requires_a_usable_ncx_and_is_never_retained"
+    , "tests.test_epub_structure.EpubStructureTests.test_unsafe_ncx_is_never_opened_by_name_or_retained"
     , "tests.test_epub_structure.EpubStructureTests.test_unsafe_package_refused_with_and_without_report"
     , "tests.test_epub_structure.EpubStructureTests.test_unused_member_names_match_publication_rules"
   ]

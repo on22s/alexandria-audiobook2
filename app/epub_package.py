@@ -304,25 +304,33 @@ def validate_retained_member_name(name):
         raise UnsafeEpubMember(name)
 
 
-def preflight_retained_members(infos, *, omitted_nav=None):
+def preflight_retained_members(infos, *, omitted_nav=(), defer_unsafe_names=False):
     """Validate every retained member before any decompression/copy.
 
     Archive-wide declared budgets reuse the established
     ``archive_utils`` limits (member count and total declared
     bytes) BEFORE processing; no new per-asset cap is invented.
+    The bounded package reader defers only name refusals and must match
+    every returned name to a navigation file it will omit.
     """
     from archive_utils import MAX_ARCHIVE_BYTES, MAX_ARCHIVE_MEMBERS
     if len(infos) > MAX_ARCHIVE_MEMBERS:
         raise ValueError("Retained EPUB has too many members.")
     if sum(info.file_size for info in infos) > MAX_ARCHIVE_BYTES:
         raise ValueError("Retained EPUB expands beyond the archive limit.")
+    unsafe = []
     seen = set()
     for info in infos:
         if info.filename in seen:
             raise ValueError("Retained EPUB has duplicate members.")
         seen.add(info.filename)
-        if info.filename != omitted_nav:
-            validate_retained_member_name(info.filename)
+        if info.filename not in omitted_nav:
+            try:
+                validate_retained_member_name(info.filename)
+            except UnsafeEpubMember:
+                if not defer_unsafe_names:
+                    raise
+                unsafe.append(info.filename)
         if info.flag_bits & 0x1:
             raise ValueError("Retained EPUB member is encrypted.")
         unix_mode = (info.external_attr >> 16) & 0o170000
@@ -330,6 +338,7 @@ def preflight_retained_members(infos, *, omitted_nav=None):
             raise ValueError("Retained EPUB member is a symlink.")
         if unix_mode not in (0, 0o100000, 0o040000):
             raise ValueError("Retained EPUB member is not a regular file or directory.")
+    return unsafe
 
 
 def get_epub_package(archive, *, max_xml_bytes=None, require_unique=False, include_details=False,
@@ -735,58 +744,77 @@ def get_epub_manifest(opf_path, items):
                 manifest[item_id] = {
                     'path': path, 'media_type': item.get('media-type', ''),
                     'properties': item.get('properties', '')}
-                if is_navigation_document(item.get('properties')):
+                if is_navigation_document(item.get('properties')) or is_ncx_document(item.get('media-type')):
                     # Keep the spelling before normpath for omission only.
                     manifest[item_id]['literal_path'] = posixpath.join(
                         posixpath.dirname(opf_path), unquote(split_epub_href(href).path))
     return manifest, ids
 
 
-def get_epub_nav_replacement(archive, package, namespace, manifest, resolver, *, read_member=None):
-    """Skip an unsafe XHTML nav only if the selected NCX can name a real chapter."""
-    navs = [(key, item) for key, item in manifest.items() if is_navigation_document(item['properties'])]
-    if len(navs) != 1:
-        return None
-    nav_id, item = navs[0]
-    if not is_html_document(item['media_type']):
-        return None
-    try:
-        nav_member, _ = resolver.resolve(item['path'], context='navigation document')
-    except EpubAmbiguousResourceError:
-        return None
-    if nav_member is None:
-        nav_member = item['literal_path']
-        if nav_member not in archive.namelist():
-            return None
-    try:
-        validate_retained_member_name(nav_member)
-    except UnsafeEpubMember:
-        entries, _ = _get_epub2_toc_entries(
-            archive, package, namespace, manifest, resolver=resolver, read_member=read_member)
-        chapters = set()
-        for ref in get_spine_itemrefs(package, namespace):
-            chapter = manifest.get(ref.get('idref'))
-            if (chapter and is_html_document(chapter['media_type'])
-                    and not is_navigation_document(chapter['properties'])):
-                path, _ = resolver.resolve(chapter['path'])
-                if path and is_safe_epub_member_name(path):
-                    chapters.add(path)
-        if not any(path in chapters for path, _, _ in entries):
-            raise
-        return nav_id, nav_member
-    return None
+def get_epub_navigation_omissions(archive, package, namespace, manifest, resolver, *, read_member=None):
+    """Return the manifest IDs and ZIP names to omit before opening navigation."""
+    omitted = {}
+    unsafe_nav = []
+    safe_nav = False
+    unsafe_ncx = False
+    names = set(archive.namelist())
+    for key, item in manifest.items():
+        ncx = is_ncx_document(item['media_type'])
+        if not ncx and not (is_navigation_document(item['properties']) and is_html_document(item['media_type'])):
+            continue
+        try:
+            member, _ = resolver.resolve(item['path'], context='navigation document')
+        except EpubAmbiguousResourceError:
+            continue
+        if member is None:
+            member = item['literal_path']
+            if member not in names:
+                continue
+        if is_safe_epub_member_name(member):
+            if not ncx:
+                safe_nav = True
+            continue
+        omitted[key] = member
+        if ncx:
+            unsafe_ncx = True
+        else:
+            unsafe_nav.append(member)
+    if not unsafe_nav or safe_nav:
+        return omitted
+
+    # An unsafe NCX is advisory even when it was the only fallback.
+    remaining = {key: item for key, item in manifest.items() if key not in omitted}
+    if unsafe_ncx and get_ncx_id(remaining) is None:
+        return omitted
+    # A lone unsafe nav still requires a usable NCX. A missing second
+    # declaration cannot supply the safe alternative.
+    if any(is_navigation_document(item['properties']) for item in remaining.values()):
+        raise UnsafeEpubMember(unsafe_nav[0])
+    entries, _ = _get_epub2_toc_entries(
+        archive, package, namespace, remaining, resolver=resolver, read_member=read_member)
+    chapters = set()
+    for ref in get_spine_itemrefs(package, namespace):
+        chapter = manifest.get(ref.get('idref'))
+        if (chapter and is_html_document(chapter['media_type'])
+                and not is_navigation_document(chapter['properties'])):
+            path, _ = resolver.resolve(chapter['path'])
+            if path and is_safe_epub_member_name(path):
+                chapters.add(path)
+    if not any(path in chapters for path, _, _ in entries):
+        raise UnsafeEpubMember(unsafe_nav[0])
+    return omitted
 
 
-def get_package_without_nav(package, namespace, nav_id):
-    """Keep the spine and manifest consistent when the NCX replaces an unsafe nav."""
+def get_package_without_nav(package, namespace, omitted):
+    """Drop omitted navigation from both the manifest and reading order."""
     root = copy.deepcopy(package)
     manifest = root.find(namespace + 'manifest')
     for item in manifest.findall(namespace + 'item'):
-        if item.get('id') == nav_id:
+        if item.get('id') in omitted:
             manifest.remove(item)
     spine = root.find(namespace + 'spine')
     for ref in get_spine_itemrefs(root, namespace):
-        if ref.get('idref') == nav_id:
+        if ref.get('idref') in omitted:
             spine.remove(ref)
     return root
 

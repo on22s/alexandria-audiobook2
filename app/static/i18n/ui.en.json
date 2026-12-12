@@ -4388,6 +4388,7 @@
   "script.upload.readaloud-warning": "Read-along export is unavailable. {detail}",
   "script.upload.replaced-nav": "Skipped unsafe EPUB navigation file {member}. Using the NCX table of contents.",
   "script.upload.select-file": "Please select a text file first using the file picker above.",
+  "script.upload.skipped-navigation": "Skipped unsafe EPUB navigation files: {members}",
   "script.upload.status-loaded": "Loaded: {file}",
   "script.upload.status-reused": "Reused existing copy: {file}",
   "script.upload.unconfirmed": "Book upload was not confirmed",

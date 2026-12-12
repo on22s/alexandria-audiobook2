@@ -6510,6 +6510,7 @@
   "script.upload.readaloud-warning": "読み上げ同期付きのエクスポートはできません。{detail}",
   "script.upload.replaced-nav": "安全でない EPUB ナビゲーションファイル {member} をスキップしました。NCX の目次を使用します。",
   "script.upload.select-file": "先に上のファイル選択からテキストファイルを選んでください。",
+  "script.upload.skipped-navigation": "安全でない EPUB ナビゲーションファイルをスキップしました：{members}",
   "script.upload.status-loaded": "読み込み済み: {file}",
   "script.upload.status-reused": "既存のコピーを再利用: {file}",
   "script.upload.unconfirmed": "本のアップロードを確認できませんでした",

@@ -62,6 +62,12 @@ await off;assert.equal(panel.hidden,true);
 const status=document.getElementById('upload-status').innerHTML;
 assert.ok(status.includes('Aviso OPS/./&lt;b&gt;unsafe&lt;/b&gt;&amp;.css'),status);
 assert.ok(!status.includes('<b>'),status);
+context.t=(key,english,values)=>key==='script.upload.skipped-navigation'?'Omitido '+values.members:translate(key,english,values);
+file.files=[{name:'skip.epub'}];const skip=listener();await settle();
+pending[6].resolve({stored_filename:'skip.txt',readaloud_warning:'Skipped '+member,
+    readaloud_warning_key:'script.upload.skipped-navigation',readaloud_warning_values:{members:member}});
+await skip;
+assert.ok(document.getElementById('upload-status').innerHTML.includes('Omitido OPS/./&lt;b&gt;unsafe&lt;/b&gt;&amp;.css'));
 })().catch(error=>{console.error(error);process.exitCode=1;});
 '''
         result = subprocess.run(['node', '-e', code, str(source)], capture_output=True, text=True, timeout=15)

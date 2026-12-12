@@ -139,13 +139,13 @@ from alexandria_alignment import (
     is_well_formed_xml,
     validate_epub_archive,
 )
-from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, get_epub_nav_replacement,
+from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, get_epub_navigation_omissions,
                           EpubMissingSpineResourceError, EpubResourceResolver,
                           get_declared_manifest_paths,
                           get_epub_manifest, get_epub_package, get_epub_toc_entries,
                           get_spine_index_by_key, get_spine_itemrefs,
                           is_html_document, is_linear_spine_item,
-                          is_navigation_document,
+                          is_navigation_document, is_ncx_document,
                           preflight_retained_members, validate_retained_member_name)
 from epub_publication import get_epub_publication_candidate, get_epub_publication_origin
 from epub_extraction_report import EpubExtractionReport
@@ -1424,18 +1424,18 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         # 3. Read EPUB3 navigation, falling back to EPUB2 NCX.
         from epub_readaloud import (validate_readaloud_link, validate_readaloud_spine,
                                     validate_retained_nav_count)
-        replacement = get_epub_nav_replacement(zf, opf, opf_ns, manifest, resolver)
-        toc_manifest = manifest
-        if replacement:
-            toc_manifest = {key: item for key, item in manifest.items() if key != replacement[0]}
-        archive_paths = set(zf.namelist())
+        omitted = get_epub_navigation_omissions(zf, opf, opf_ns, manifest, resolver)
+        toc_manifest = {key: item for key, item in manifest.items() if key not in omitted}
+        omitted_names = set(omitted.values())
+        archive_paths = set(zf.namelist()) - omitted_names
         # Keep the first publication problem outside the report's row budget.
         blocker = None
         try:
-            preflight_retained_members(zf.infolist(), omitted_nav=replacement[1] if replacement else None)
+            preflight_retained_members(zf.infolist(), omitted_nav=omitted_names)
             validate_retained_nav_count([item for item in manifest_items
-                                         if is_navigation_document(item.get('properties'))])
-            validate_readaloud_spine(spine_ids)
+                                         if item.get('id') not in omitted
+                                         and is_navigation_document(item.get('properties'))])
+            validate_readaloud_spine([key for key in spine_ids if key not in omitted])
         except ValueError as error:
             blocker = error
 
@@ -1450,8 +1450,15 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
         toc_entries, navigation = get_epub_toc_entries(
             zf, opf, opf_ns, toc_manifest, resolver=resolver, report=report,
             spine_index_by_key=spine_index_by_key, on_link=check_link)
-        if replacement:
-            navigation.insert(0, (replacement[1], 'unsafe_navigation_replaced_by_ncx'))
+        used_ncx = navigation[-1][1] == 'selected_epub2_navigation'
+        skipped = []
+        for key, member in omitted.items():
+            if is_ncx_document(manifest[key]['media_type']):
+                reason = 'unsafe_ncx_skipped'
+            else:
+                reason = 'unsafe_navigation_replaced_by_ncx' if used_ncx else 'unsafe_navigation_skipped'
+            skipped.append((member, reason))
+        navigation = skipped + navigation
         if report is not None:
             for resource, reason in navigation:
                 report.apply_row('navigation_source', resource=resource, reason=reason)
@@ -1674,7 +1681,7 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
     text = normalize_extracted_text('\n\n'.join(chapters))
     navigation_only = bool(navigation_documents) and not text_documents
     extracted = report.get_report(text) if report is not None else None
-    if (blocker or replacement) and (report is not None or include_navigation_only):
+    if (blocker or omitted) and (report is not None or include_navigation_only):
         if extracted is None:
             extracted = {}
         if blocker:
@@ -1686,11 +1693,16 @@ def extract_epub_text(epub_path: str, *, archive_bytes: bytes | None = None, inc
             else:
                 key = 'script.upload.readaloud-warning'
                 values = {'detail': detail}
-        else:
-            member = replacement[1][:480]
+        elif len(skipped) == 1 and skipped[0][1] == 'unsafe_navigation_replaced_by_ncx':
+            member = skipped[0][0][:480]
             warning = f'Skipped unsafe EPUB navigation file {member}. Using the NCX table of contents.'
             key = 'script.upload.replaced-nav'
             values = {'member': member}
+        else:
+            members = ', '.join(omitted.values())[:480]
+            warning = f'Skipped unsafe EPUB navigation files: {members}'
+            key = 'script.upload.skipped-navigation'
+            values = {'members': members}
         extracted.update(readaloud_warning=warning, readaloud_warning_key=key,
                          readaloud_warning_values=values)
     if include_navigation_only:

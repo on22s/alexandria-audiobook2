@@ -2876,13 +2876,13 @@ if EPUB_AVAILABLE:
                 self.zf.namelist(), epub_package.get_declared_manifest_paths(self.manifest),
                 package_path=self.opf_file)
             # EbookLib opens every manifest item, even an advisory nav.
-            replacement = epub_package.get_epub_nav_replacement(
+            omitted = epub_package.get_epub_navigation_omissions(
                 self.zf, self.container.getroot(), self.namespace, self.manifest, self.resolver)
-            if replacement:
-                nav_id, _ = replacement
-                root = epub_package.get_package_without_nav(self.container.getroot(), self.namespace, nav_id)
+            if omitted:
+                root = epub_package.get_package_without_nav(self.container.getroot(), self.namespace, omitted)
                 self.container = root.getroottree()
-                del self.manifest[nav_id]
+                for nav_id in omitted:
+                    del self.manifest[nav_id]
             super()._load_manifest()
 
         def _parse_ncx(self, data):
