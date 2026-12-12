@@ -1153,9 +1153,10 @@ class SpanTest(unittest.TestCase):
                 ('„Seite 6“ sagte er- Komm“, sagte sie.',
                  [('SPOKEN', 'Seite 6'), ('NARRATOR', 'sagte er- Komm'),
                   ('SPOKEN', ', sagte sie.')]),
-                # The paragraph bound still decides this one, as before.
+                # The paragraph bound still decides the first speech. The
+                # incomplete second quote cannot take Komm as a label (#2771).
                 ('„Seite 6“ sagte er.“\n\nKomm“, sagte sie.',
-                 [('SPOKEN', 'Seite 6“ sagte er.'),
+                 [('SPOKEN', 'Seite 6“ sagte er.'), ('NARRATOR', 'Komm'),
                   ('SPOKEN', ', sagte sie.')]),
         ]:
             with self.subTest(source=source):
@@ -1230,9 +1231,9 @@ class SpanTest(unittest.TestCase):
                   ('SPOKEN', 'Komm.')]),
                 # A paired nested quotation does not excuse a later UNPAIRED
                 # opener in the same gap: the walk scans every nested opener,
-                # not only the first.
+                # not only the first. Brett stays audible before the term (#2771).
                 ('„Ein 6“ Brett “Zitat” und “Komm“ lang“ sagte er.',
-                 [('SPOKEN', 'Ein 6'), ('SPOKEN', 'Zitat'),
+                 [('SPOKEN', 'Ein 6'), ('NARRATOR', 'Brett'), ('SPOKEN', 'Zitat'),
                   ('NARRATOR', 'und'), ('SPOKEN', 'Komm lang sagte er.')]),
         ]:
             with self.subTest(source=source):
