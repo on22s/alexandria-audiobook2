@@ -331,10 +331,9 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     # package, from the container and from the OPF.
     "Invalid EPUB: container.xml declares an unknown encoding",
     "Invalid EPUB: package document declares an unknown encoding",
-    # alexandria_alignment.decode_epub_markup's strict UTF-8 fallback refusal
-    # (#2368): the declaration is unreadable and the bytes are not UTF-8, so
-    # there is no decoded text that could be narrated truthfully.
-    "EPUB resource declares an unreadable encoding",
+    # Both an unreadable declaration with invalid UTF-8 and a legacy
+    # declaration contradicted by strict UTF-8 start with this prefix.
+    "EPUB resource declares ",
     # alexandria_alignment.get_epub_markup_refusal's documented refusals
     # (#2448): EPUB 3.3 forbids UTF-32, XML 1.0 forbids a leading U+0000, and
     # a BOM-first UTF-16 member that decodes to U+0000 is not well-formed; a
@@ -367,7 +366,7 @@ _EXTRACT_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
 # the documented inner message as ``__cause__``.
 _MALFORMED_RESOURCE_VALUE_ERROR_PREFIX = "Malformed EPUB resource at spine index "
 _EXTRACT_RESOURCE_VALUE_ERROR_PREFIXES = (
-    "EPUB resource declares an unreadable encoding",
+    "EPUB resource declares ",
     "invalid Unicode: ",
     "invalid XML: ",
     "invalid XML while ",
@@ -394,6 +393,7 @@ _LOAD_EPUB_VALUE_ERROR_PREFIXES = _ARCHIVE_ADMISSION_VALUE_ERROR_PREFIXES + (
     "EPUB spine references missing document: ",
     "EPUB has no readable spine documents",
     "Invalid EPUB: duplicate manifest id ",
+    "EPUB resource declares ",
     # alexandria_alignment.get_epub_markup_refusal (#2448, review 6 NIT-2).
     "EPUB resource is UTF-32 encoded",
     "EPUB resource is not well-formed: it starts with U+0000",

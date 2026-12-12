@@ -1837,14 +1837,14 @@ def _get_epub_legacy_encoding(data):
 
 
 def _is_repeated_windows_punctuation(data, text):
-    """Recognize word-final ß… and accented letters before NBSP + » (#2956).
+    """Recognize ß before an ellipsis or dash and accented letters before NBSP + » (#2956).
 
     Only discount an entire mixed reading made of these coincidences.
     Require independent evidence of legacy letters in spoken words. A
     comment, stray punctuation or repeated genuine UTF-8 cannot suffice.
     """
     pairs = sum(1 for _ in re.finditer(
-        rb'(?<=[A-Za-z])(?:\xdf\x85|[\xe1-\xec\xee-\xef]\xa0\xbb)(?![A-Za-z])', data))
+        rb'(?<=[A-Za-z])(?:\xdf[\x85\x96\x97]|[\xe0-\xec\xee-\xef]\xa0\xbb)(?![A-Za-z])', data))
     if pairs < 2 or pairs != sum(1 for _ in _UTF8_SEQUENCE_RE.finditer(text)):
         return False
     for match in _INVALID_UTF8_BYTE_RE.finditer(text):

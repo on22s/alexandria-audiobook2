@@ -3467,6 +3467,9 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                     doc, 'application/xhtml+xml').values()), {'Café'})
 
     def test_report_warns_only_about_visible_encoding_evidence(self):
+        from html import unescape
+        from tests.test_epub_readaloud import MislabelledPackageDocumentTests, _NCX
+
         rows = (
             ('utf-8', 'A�B�<!--�-->', 'literal_replacement_character', 2),
             ('utf-16', 'A�B', 'literal_replacement_character', 1),
@@ -3474,6 +3477,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             ('windows-1252', 'Gruß… schön', 'ambiguous_mixed_encoding', 1),
             ('utf-8', 'Fine<!--�--><span hidden="">�</span>', None, 0),
             ('ISO-8859-1', 'Café<!--Ã©-->', None, 0),
+            ('ISO-8859-1', 'Caf&#195;&#169;', None, 0),  # UTF-8 pair after expansion, no bad byte
             ('GB18030', '第一章', None, 0),
             ('Shift_JIS', '日本語', None, 0),
         )
@@ -3484,7 +3488,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 raw = make_epub('', raw_document=doc, toc_links=[])
                 text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
                 self.assertEqual(text, extract_epub_text('s.epub', archive_bytes=raw))
-                self.assertEqual(text, body.split('<')[0])
+                self.assertEqual(text, unescape(body.split('<')[0]))
                 warnings = [r for r in report['rows'] if r['kind'] == 'encoding_warning']
                 self.assertEqual([(r['resource'], r['reason'], r['count']) for r in warnings],
                                  [('OEBPS/ch1.xhtml', reason, count)] if reason else [])
@@ -3492,11 +3496,18 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                f'<html xmlns="{XHTML_NS}" xmlns:epub="http://www.idpf.org/2007/ops">'
                '<body><nav epub:type="toc"><ol><li><a href="ch1.xhtml">CafÃ©\x92</a>'
                '</li></ol></nav></body></html>').encode('latin-1')
-        raw = make_epub('<p>Story.</p>', nav_document=nav)
-        text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
-        self.assertIn('CafÃ©\x92', text)
-        self.assertEqual(['OEBPS/nav.xhtml'], [row['resource'] for row in report['rows']
-                                               if row['kind'] == 'encoding_warning'])
+        ncx = (b'<?xml version="1.0" encoding="ISO-8859-1"?>'
+               + _NCX.replace(b'Chapter One', b'Caf\xc3\xa9\x92'))
+        source = make_epub('<p>Story.</p>', nav_document=nav)
+        for member, raw in (('OEBPS/nav.xhtml', source),
+                            ('OEBPS/toc.ncx', MislabelledPackageDocumentTests._epub2(source, ncx))):
+            with self.subTest(member=member):
+                text, report = extract_epub_text('s.epub', archive_bytes=raw, include_report=True)
+                self.assertEqual(text, extract_epub_text('s.epub', archive_bytes=raw))
+                self.assertIn('CafÃ©\x92', text)
+                self.assertEqual([(member, 'ambiguous_mixed_encoding', 1)], [
+                    (row['resource'], row['reason'], row['count']) for row in report['rows']
+                    if row['kind'] == 'encoding_warning'])
         for body in ('bad\xff', 'CafÃ©'):
             codec = 'utf-8' if body.startswith('bad') else 'ISO-8859-1'
             doc = self._page(body, declaration=(
@@ -3504,16 +3515,41 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             self.assertTrue(all(self._every_reader_refusal(doc, 'application/xhtml+xml').values()))
 
     def test_repeated_legacy_punctuation_needs_independent_word_evidence(self):
+        from epub_readaloud import _svg_has_text
+
         declaration = '<?xml version="1.0" encoding="windows-1252"?>'
-        for body in ('Gruß… Fuß… schön', 'Allé » et été » puis café » : fin !'):
+        for body in ('Gruß… Fuß… schön', 'Gruß— Fuß— schön', 'Gruß– Fuß– schön',
+                     'Allé » et été » puis café » : fin !',
+                     'Il a dit déjà » et voilà » puis là » : fin !',
+                     'Voilà » et été » puis café » : fin !'):
             with self.subTest(body=body):
                 doc = self._page(body, declaration=declaration).encode('cp1252')
                 self.assertEqual(set(self._every_reader(
                     doc, 'application/xhtml+xml').values()), {_normalised(body)})
-        for body in ('ééBAD', 'Gruß… Fuß…<!-- schön -->', 'Gruß… Fuß…BAD', 'Gruß… Fuß…'):
+        for body in ('ééBAD', 'Gruß… Fuß…<!-- schön -->', 'Gruß… Fuß…BAD', 'Gruß… Fuß…',
+                     'Allé » et voilà » puis café » : fin !'):
             doc = self._page(body, declaration=declaration)
             raw = doc.encode('utf-8' if body.startswith('é') else 'cp1252').replace(b'BAD', b'\x92')
             self.assertIsNotNone(alignment.get_epub_markup_refusal(raw), body)
+
+        for mark in ('…', '–', '—'):
+            endings = f'Gruß{mark} Fuß{mark}'
+            for body in (f'{endings} schön CafÃ©', f'{endings} a×b', f'{endings} aªb',
+                         f'{endings} ö', f'ß{mark} Fuß{mark} schön', f'{endings}abc schön'):
+                with self.subTest(body=body):
+                    # CafÃ© in Windows-1252 supplies a real UTF-8 Café after the pairs.
+                    doc = self._page(body, declaration=declaration).encode('cp1252')
+                    for reader, message in self._every_reader_refusal(
+                            doc, 'application/xhtml+xml').items():
+                        self.assertIn('looks mostly UTF-8', message or '', reader)
+            with self.subTest(mark=mark):
+                doc = self._page(f'{endings} schön', declaration=declaration).encode('cp1252')
+                latin = doc.replace(b'windows-1252', b'ISO-8859-1')
+                self.assertIn('looks mostly UTF-8', str(alignment.get_epub_markup_refusal(latin)))
+                svg = (f'{declaration}<svg><text>{endings} schön</text></svg>').encode('cp1252')
+                self.assertIsNone(alignment.get_epub_markup_refusal(svg))
+                with self.assertRaisesRegex(ValueError, 'looks mostly UTF-8'):
+                    _svg_has_text(io.BytesIO(svg), resource='OEBPS/a.svg')
 
     def test_mixed_cjk_does_not_use_the_single_byte_majority(self):
         # Each GBK 目录 contributes two valid UTF-8 pairs. 中 contributes
@@ -5552,26 +5588,41 @@ class FuzzRefusalContractTests(unittest.TestCase):
         # is review 7 NIT-D.)
         from epub_package import parse_epub_xml
         from tools.fuzz import _common as common
+
+        def check_refusal(prefix, reader, accept):
+            # Check the throwing frame before assertRaises clears the traceback.
+            with self.subTest(prefix=prefix, reader=reader), self.assertRaisesRegex(ValueError, prefix):
+                try:
+                    reader()
+                except ValueError as error:
+                    self.assertTrue(accept(error), error)
+                    raise
+
         for prefix, doc in (
                 ('UTF-32 encoded', '<html/>'.encode('utf-32')),
                 ('starts with U\\+0000', b'\0\0\0<html/>'),
                 ('contains U\\+0000', b'<html>A\0B</html>'),
                 ('contains U\\+000B', '\t<html>A\vB</html>'.encode('utf-16-le')),
                 ('malformed UTF-16', '\t<html/>'.encode('utf-16-le') + b'\0'),
+                ('declares ISO-8859-1 but its narrated text is valid UTF-8',
+                 b'<?xml version="1.0" encoding="ISO-8859-1"?><html><body>Caf\xc3\xa9</body></html>'),
                 ('looks mostly UTF-8', b'<?xml version="1.0" encoding="ISO-8859-1"?>'
                  b'<html><body>\xc3\xa9\xc3\xa9\x92</body></html>')):
             raw = make_epub('', raw_document=doc, toc_links=[])
-            for reader, accept in (
-                    (lambda: _load_bytes(raw), common.is_expected_load_epub_value_error),
-                    (lambda: parse_epub_xml(doc), common.is_expected_epub_extract_value_error),
-                    (lambda: extract_epub_text('s.epub', archive_bytes=raw),
-                     common.is_expected_epub_extract_value_error)):
-                with self.subTest(prefix=prefix, reader=reader), self.assertRaisesRegex(ValueError, prefix):
-                    try:
-                        reader()
-                    except ValueError as error:
-                        self.assertTrue(accept(error), error)
-                        raise
+            check_refusal(prefix, lambda: _load_bytes(raw), common.is_expected_load_epub_value_error)
+            check_refusal(prefix, lambda: parse_epub_xml(doc), common.is_expected_epub_extract_value_error)
+            check_refusal(prefix, lambda: extract_epub_text('s.epub', archive_bytes=raw),
+                          common.is_expected_epub_extract_value_error)
+
+        unreadable = b'<?xml version="1.0" encoding="x-bogus"?><html><body>\xff</body></html>'
+        for prefix, raw in (
+                ('unclosed <style>', make_epub('<style>unfinished', media_type='text/html')),
+                ('captured EPUB archive must be bytes', bytearray(make_epub('Story.'))),
+                ('declares an unreadable encoding', make_epub('', raw_document=unreadable))):
+            check_refusal(prefix, lambda: extract_epub_text('s.epub', archive_bytes=raw),
+                          common.is_expected_epub_extract_value_error)
+        check_refusal('no readable spine documents', lambda: _load_bytes(make_multi_epub([])),
+                      common.is_expected_load_epub_value_error)
 
 
 if __name__ == '__main__':
