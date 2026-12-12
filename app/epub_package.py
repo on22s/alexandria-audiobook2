@@ -1,7 +1,6 @@
 """Shared container/OPF/XML parsing for extraction, read-aloud and review."""
 import os
 from pathlib import PurePosixPath, PureWindowsPath
-import re
 import sys
 import unicodedata
 from urllib.parse import unquote, urlsplit
@@ -22,13 +21,7 @@ from alexandria_alignment import (EpubMarkupRefusal, decode_epub_markup,
                                   is_epub_declaration_usable,
                                   is_unusable_epub_codec,
                                   read_epub_member_chunk,
-                                  repair_sigil_opf_identifier)
-
-# EPUB 3 calls manifest `properties` a space-separated list; XML separates the
-# tokens with space, tab, CR or LF. str.split() would also split on NBSP and
-# other Unicode spaces, which that grammar does not treat as separators. Form
-# feed is kept for tolerance even though XML 1.0 forbids it in attribute values.
-_XML_WHITESPACE = re.compile(r'[ \t\n\f\r]+')
+                                  repair_sigil_opf_identifier, split_xml_tokens)
 
 # ET.fromstring(bytes) refuses an XML encoding declaration it cannot process in
 # two ways on CPython 3.10: LookupError for a codec Expat does not know, and
@@ -397,16 +390,6 @@ def is_ncx_document(media_type):
     read-aloud (Rule 15).
     """
     return get_normalized_media_type(media_type) == NCX_MEDIA_TYPE
-
-
-def split_xml_tokens(value):
-    """Return the tokens of an XML token-list attribute such as ``properties``.
-
-    Tokens are separated by XML whitespace (:data:`_XML_WHITESPACE`), never by
-    NBSP or other Unicode spaces. One rule for the manifest ``properties`` and
-    the nav ``epub:type`` lists (Rule 15).
-    """
-    return _XML_WHITESPACE.split(value or '')
 
 
 def is_navigation_document(properties):

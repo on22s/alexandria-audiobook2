@@ -11,6 +11,29 @@ import tests.test_qwen_review_v2_repairs as review_helpers
 
 
 class FinalUiRepairTests(fixtures._FixtureMixin):
+    def test_retained_epub_byte_read_reports_growth_after_admission(self):
+        import audio_source_io
+        import readalong_export
+        source = Path(self._mkdtmp()) / "book.source.epub"
+        source.write_bytes(b"book")
+        checks = 0
+
+        def grow_after_open():
+            nonlocal checks
+            checks += 1
+            if checks == 2:
+                with source.open("ab") as writer:
+                    writer.write(b"C")
+            return False
+
+        with patch.object(readalong_export, "MAX_RETAINED_EPUB_BYTES", 4):
+            with self.assertRaises(audio_source_io.EpubSizeLimitError) as caught:
+                readalong_export.get_retained_epub_bytes(source, grow_after_open)
+        self.assertEqual(b"bookC", source.read_bytes())
+        self.assertEqual("EPUB grew beyond its size limit.", str(caught.exception))
+        # Callers such as readalong_export's verify() catch ValueError.
+        self.assertIsInstance(caught.exception, ValueError)
+
     def _run_late_cancel(self, kind, *, reset=False):
         scenario = r"""
 (async function() {
@@ -367,8 +390,8 @@ class FinalUiRepairTests(fixtures._FixtureMixin):
             if path == artifact:
                 raise AssertionError('unverified published output must not use raw materialization')
             return original_read(path)
-        def stream_hash(stream, limit, check):
-            result = original_hash(stream, limit, check)
+        def stream_hash(stream, limit, check, **kwargs):
+            result = original_hash(stream, limit, check, **kwargs)
             observed.append((limit, result))
             return result
         with patch.object(Path, 'read_bytes', raw), patch.object(
@@ -387,17 +410,52 @@ class FinalUiRepairTests(fixtures._FixtureMixin):
         original_hash = audio_source_io.read_bounded_audio_hash
         old_size = artifact.stat().st_size
         observed = []
-        def stream_hash(stream, limit, check):
+        def stream_hash(stream, limit, check, **kwargs):
             observed.append(limit)
             with artifact.open('ab') as writer:
                 writer.write(b'growth')
-            return original_hash(stream, limit, check)
+            return original_hash(stream, limit, check, **kwargs)
         with patch.object(audio_source_io, 'read_bounded_audio_hash', side_effect=stream_hash):
             with self.assertRaises(HTTPException) as caught:
                 editor._validated_epub_bytes()
         self.assertEqual([old_size], observed)
         self.assertEqual(409, caught.exception.status_code)
         self.assertGreater(artifact.stat().st_size, old_size)
+        self.assertEqual("EPUB grew beyond its size limit.", caught.exception.detail)
+        self.assertEqual("error.epub.size_limit", caught.exception.message_key)
+
+    def test_retained_epub_growth_names_the_source(self):
+        import audio_source_io
+        import readalong_export
+        from fastapi import HTTPException
+        from routers.editor import ReadaloudEpubRequest
+        editor, manager = self._fixture(self._mkdtmp())
+        tasks = fixtures._CaptureTasks()
+        editor._start_readaloud_epub(tasks, ReadaloudEpubRequest(timing_mode="chunk"))
+        function, args, kwargs = tasks.registered[0]
+        function(*args, **kwargs)
+        editor._validated_epub_bytes()
+        source = Path(manager.root_dir) / "book.source.epub"
+        size = source.stat().st_size
+        original = audio_source_io.read_bounded_audio_hash
+
+        def grow(stream, limit, check, **kwargs):
+            if os.path.samestat(os.fstat(stream.fileno()), source.stat()):
+                with source.open("ab") as writer:
+                    writer.write(b"C")
+            return original(stream, limit, check, **kwargs)
+
+        with patch.object(readalong_export, "MAX_RETAINED_EPUB_BYTES", size), \
+                patch.object(audio_source_io, "read_bounded_audio_hash", side_effect=grow):
+            with self.assertRaises(HTTPException) as caught:
+                editor._validated_epub_bytes()
+        self.assertEqual(size + 1, source.stat().st_size)
+        self.assertEqual("EPUB grew beyond its size limit.", str(caught.exception.__cause__))
+        self.assertEqual(409, caught.exception.status_code)
+        self.assertEqual("EPUB grew beyond its size limit.", caught.exception.detail)
+        self.assertEqual("error.epub.size_limit", caught.exception.message_key)
+        with source.open("rb") as stream, self.assertRaisesRegex(ValueError, "Take audio grew"):
+            original(stream, size, lambda: None)
 
     def test_default_audio_hash_refuses_empty_regular_file(self):
         import readalong_sidecar
