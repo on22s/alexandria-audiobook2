@@ -65,6 +65,7 @@ _GLOBAL_ATTRIBUTES = frozenset("""
     onprogress onratechange onreset onresize onscroll onscrollend onsecuritypolicyviolation onseeked
     onseeking onselect onslotchange onstalled onsubmit onsuspend ontimeupdate ontoggle onvolumechange
     onwaiting onwheel
+    xmlns xml:lang xml:space xml:base epub:type epub:prefix
 """.split())
 _TAG_ATTRIBUTES = {
     **dict.fromkeys("""
@@ -142,6 +143,46 @@ _TAG_ATTRIBUTES = {
     "video": {"src", "crossorigin", "poster", "preload", "autoplay", "playsinline", "loading",
               "loop", "muted", "controls", "width", "height"},
 }
+# WHATWG section 16 obsolete attributes, which older books still carry.
+_OBSOLETE_ATTRIBUTES = {
+    "a": {"charset", "coords", "shape", "methods", "name", "rev", "urn"},
+    "area": {"hreflang", "type", "nohref"},
+    "body": {"alink", "background", "bgcolor", "link", "marginbottom", "marginheight", "marginleft",
+             "marginright", "margintop", "marginwidth", "text", "vlink"},
+    "br": {"clear"},
+    "caption": {"align"},
+    "col": {"align", "char", "charoff", "valign", "width"},
+    "colgroup": {"align", "char", "charoff", "valign", "width"},
+    "div": {"align"},
+    "dl": {"compact"},
+    "embed": {"align", "hspace", "name", "vspace"},
+    **dict.fromkeys(("h1", "h2", "h3", "h4", "h5", "h6", "legend", "p"), {"align"}),
+    "head": {"profile"},
+    "hr": {"align", "color", "noshade", "size", "width"},
+    "html": {"version"},
+    "iframe": {"align", "frameborder", "longdesc", "marginheight", "marginwidth", "scrolling"},
+    "img": {"align", "border", "hspace", "longdesc", "lowsrc", "name", "vspace"},
+    "input": {"align", "ismap", "usemap"},
+    "li": {"type"},
+    "link": {"charset", "rev", "target"},
+    "menu": {"compact"},
+    "meta": {"scheme"},
+    "object": {"align", "archive", "border", "classid", "codebase", "codetype", "declare", "hspace",
+               "standby", "typemustmatch", "vspace"},
+    "ol": {"compact"},
+    "param": {"type", "valuetype"},
+    "pre": {"width"},
+    "script": {"charset", "event", "for", "language"},
+    "table": {"align", "bgcolor", "border", "cellpadding", "cellspacing", "frame", "height", "rules",
+              "summary", "width"},
+    **dict.fromkeys(("tbody", "tfoot", "thead"), {"align", "char", "charoff", "valign"}),
+    "tr": {"align", "bgcolor", "char", "charoff", "height", "valign"},
+    **dict.fromkeys(("td", "th"), {"abbr", "align", "axis", "bgcolor", "char", "charoff", "height",
+                                   "scope", "valign", "width"}),
+    "ul": {"compact", "type"},
+}
+_TAG_ATTRIBUTES.update((tag, frozenset(_TAG_ATTRIBUTES[tag]) | names)
+                       for tag, names in _OBSOLETE_ATTRIBUTES.items())
 _MARKUP = re.compile(
     r"<(?:!--.*--|(?i:!doctype\s+.+)|\?xml\s+.*\?|!ENTITY\s+.+|!\[CDATA\[.*\]\]|"
     r"/[\w:-]+\s*|[\w:-]+\s*/)>")
@@ -164,7 +205,8 @@ def _is_markup(span):
         if not match:
             return False
         name = match[1].lower()
-        custom_data = name.startswith("data-") and len(name) > len("data-")
+        custom_data = any(name.startswith(prefix) and len(name) > len(prefix)
+                          for prefix in ("data-", "xmlns:"))
         if name not in attributes and name not in _GLOBAL_ATTRIBUTES and not custom_data:
             return False
         pos = match.end()
