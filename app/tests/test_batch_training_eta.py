@@ -37,7 +37,7 @@ class BatchTrainingEtaTests(unittest.TestCase):
         def exists(directory, dataset_id, manifest):
             lookups[dataset_id] = lookups.get(dataset_id, 0) + 1
             if dataset_id == 'b' and mode == 'unavailable' and lookups[dataset_id] == 1:
-                raise ValueError('receipt changing')
+                raise ValueError('receipt changing at /srv/PrivateShelf/receipt.json')
             if dataset_id == 'b' and mode == 'changed' and lookups[dataset_id] > 1:
                 return None
             return 'existing' if dataset_id in ('b', 'c') else None
@@ -86,6 +86,7 @@ class BatchTrainingEtaTests(unittest.TestCase):
     def test_eta_lookup_failure_is_visible_without_stopping_independent_work(self):
         output, trained, _ = self.run_batch('unavailable')
         self.assertEqual(['a', 'd'], trained)
-        self.assertIn('ETA unavailable: receipt changing', output)
+        self.assertIn('ETA unavailable: receipt changing at receipt.json', output)
+        self.assertNotIn('PrivateShelf', output)
         self.assertIn('2 trained, 2 skipped, 0 errors', output)
         self.assertNotIn('ETA: 30 min for 3 remaining', output)

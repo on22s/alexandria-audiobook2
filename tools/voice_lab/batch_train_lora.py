@@ -52,7 +52,7 @@ from device_utils import normalize_device
 from dataset_metadata import get_training_dataset_preflight
 from training_preflight import get_selected_interpreter_preflight, get_training_disk_error
 from utils import file_lock, is_path_inside
-from review_startup import get_path_free_text, get_safe_error, get_safe_file_name, install_path_free_excepthook
+from review_startup import get_path_free_text, get_safe_error, get_safe_file_name, get_safe_load_error, install_path_free_excepthook
 from voice_manifest import get_voice_manifest, validate_adapter_registration_id_locked, validate_adapter_training_output, get_resolved_adapter_manifest_rows_locked
 from adapter_naming_transaction import lock_adapter_naming
 from adapter_publication import get_adapter_publication_recovery_command
@@ -380,7 +380,12 @@ def train_one(zip_path: str, dataset_id: str, adapter_id: str, args) -> dict | N
                        ("[EPOCH]", "[DONE]", "[ERROR]", "[TRAIN] Early", "[TRAIN] Safe",
                         "[DATA] Found", "[DATA] Prepared", "[DATA] Duration",
                         "[DATA] Using reference", "[TRAIN] ===", "[TRAIN]   ")):
-                    print(f"  {get_path_free_text(line)}", flush=True)
+                    # The native split report names the two fixed dataset
+                    # partitions. Filtering across their slashes hides the count.
+                    if not re.fullmatch(r"\[DATA\] Found \d+ entries in train/metadata\.jsonl "
+                                        r"\(\d+ held out in val/ and NOT trained on\)", line):
+                        line = get_path_free_text(line)
+                    print(f"  {line}", flush=True)
             proc.wait()
         finally:
             try:
@@ -677,7 +682,7 @@ def main() -> int:
                                 if not adapter_exists(args.models_dir, sanitize(path), manifest))
             except (OSError, ValueError) as e:
                 print(f"  Progress: {done} done, {skip} skipped, {err} errors — "
-                      f"ETA unavailable: {get_safe_error(e)}\n", flush=True)
+                      f"ETA unavailable: {get_safe_load_error(e)}\n", flush=True)
                 continue
             avg_per = elapsed_all / attempted
             eta_s = remaining * avg_per
