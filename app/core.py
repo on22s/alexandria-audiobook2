@@ -2090,6 +2090,20 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
         max_idle_cycles = 600  # Max consecutive Empty polls before assuming reader died (600 * 0.2s = 120s)
         idle_cycles = 0
 
+        def publish_logs(log_entries):
+            # Preserve the shared list and publish the exact bounded tail once
+            # per queued burst instead of shifting it for every emitted line.
+            logs = state["logs"]
+            entries = log_entries[-max_logs:] if max_logs > 0 else []
+            overflow = max(0, len(logs) + len(entries) - max_logs)
+            if overflow:
+                del logs[:overflow]
+            logs.extend(entries)
+            # Another control path may append while this burst is published.
+            overflow = max(0, len(logs) - max_logs)
+            if overflow:
+                del logs[:overflow]
+
         def _honor_cancel():
             # Graceful group termination first; force-kill the same group if a child
             # or grandchild ignores SIGTERM and keeps the output pipe open.
@@ -2120,8 +2134,8 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                     except OSError as e:
                         record_failure('worker_log_write_failed', e, task=task_name, resource=log_file)
                         # As on the write path below: warn once, close, stop writing to disk.
-                        state["logs"].append(f"WARNING: Log file write failed ({type(e).__name__}). "
-                                             "Subsequent logs will only appear in memory.")
+                        publish_logs([f"WARNING: Log file write failed ({type(e).__name__}). "
+                                      "Subsequent logs will only appear in memory."])
                         try:
                             log_fh.close()
                         except OSError:
@@ -2196,18 +2210,7 @@ def _stream_subprocess_to_logs(command: List[str], cwd: str, state: dict, log_pr
                             log_fh = None  # Stop trying to write to disk
 
             if log_entries:
-                # Preserve the shared list and publish the exact bounded tail once
-                # per queued burst instead of shifting it for every emitted line.
-                logs = state["logs"]
-                entries = log_entries[-max_logs:] if max_logs > 0 else []
-                overflow = max(0, len(logs) + len(entries) - max_logs)
-                if overflow:
-                    del logs[:overflow]
-                logs.extend(entries)
-                # Another control path may append while this burst is published.
-                overflow = max(0, len(logs) - max_logs)
-                if overflow:
-                    del logs[:overflow]
+                publish_logs(log_entries)
             if pending_lines[-1] is None:
                 break
 
