@@ -141,13 +141,12 @@ from alexandria_alignment import (
 )
 from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember, get_epub_nav_replacement,
                           EpubMissingSpineResourceError, EpubResourceResolver,
-                          EpubXmlEncodingError, get_declared_manifest_paths,
+                          get_declared_manifest_paths,
                           get_epub_manifest, get_epub_package, get_epub_toc_entries,
                           get_spine_index_by_key, get_spine_itemrefs,
                           is_html_document, is_linear_spine_item,
-                          is_navigation_document, parse_epub_xml,
-                          preflight_retained_members, validate_retained_member_name,
-                          _get_epub3_toc_entries, _resolve_epub_href)
+                          is_navigation_document,
+                          preflight_retained_members, validate_retained_member_name)
 from epub_publication import get_epub_publication_candidate, get_epub_publication_origin
 from epub_extraction_report import EpubExtractionReport
 from project_scope_files import capture_scope_file

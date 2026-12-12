@@ -19,7 +19,7 @@ import core
 from alexandria_alignment import EPUB_XML_DECL_MAX_BYTES
 from epub_package import (EpubMissingSpineResourceError,
                           get_epub_declared_encoding, is_navigation_document,
-                          is_ncx_document)
+                          is_ncx_document, _get_epub3_toc_entries, _resolve_epub_href)
 from epub_readaloud import build_epub_readaloud, validate_epub_readaloud
 from routers import script
 from routers.script import extract_epub_text
@@ -365,7 +365,7 @@ class EpubNavigationDocumentTests(unittest.TestCase):
         # classified as external. An unreferenced manifest item with that href
         # is skipped cleanly; a spine reference to it raises the documented
         # in-archive-href refusal (#2324), never raw "Invalid IPv6 URL".
-        self.assertEqual((None, None), script._resolve_epub_href('book.opf', 'http://['))
+        self.assertEqual((None, None), _resolve_epub_href('book.opf', 'http://['))
 
         def make_archive(spine_xml):
             raw = io.BytesIO()
@@ -524,7 +524,7 @@ class ShiftJisNavigationTests(unittest.TestCase):
                 encoding, first_href='sub/../one.xhtml#part%201'))
             with zipfile.ZipFile(io.BytesIO(raw)) as archive:
                 manifest = {'nav': {'path': 'nav.xhtml', 'properties': 'nav'}}
-                entries[encoding], decisions = script._get_epub3_toc_entries(
+                entries[encoding], decisions = _get_epub3_toc_entries(
                     archive, manifest)
             self.assertEqual([('nav.xhtml', 'selected_epub3_navigation')], decisions)
         self.assertEqual([('one.xhtml', 'part 1', '第一章'), ('two.xhtml', None, '第二章')],

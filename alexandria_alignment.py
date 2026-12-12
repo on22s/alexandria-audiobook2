@@ -2890,8 +2890,16 @@ if EPUB_AVAILABLE:
             pass
 
         def _load_spine(self):
-            super()._load_spine()
             package = self.container.getroot()
+            spine = package.find(self.namespace + 'spine')
+            if spine is not None and spine.get('toc'):
+                # EbookLib dereferences this ID before it calls _parse_ncx.
+                ncx_id = self.package_reader.get_ncx_id(self.manifest, spine)
+                if ncx_id is None:
+                    del spine.attrib['toc']
+                else:
+                    spine.set('toc', ncx_id)
+            super()._load_spine()
             refs = self.package_reader.get_spine_itemrefs(package, self.namespace)
             self.book.spine = [(ref.get('idref'), ref.get('linear', 'yes')) for ref in refs]
             found_toc = False

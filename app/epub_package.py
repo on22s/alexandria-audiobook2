@@ -735,6 +735,10 @@ def get_epub_manifest(opf_path, items):
                 manifest[item_id] = {
                     'path': path, 'media_type': item.get('media-type', ''),
                     'properties': item.get('properties', '')}
+                if is_navigation_document(item.get('properties')):
+                    # Keep the spelling before normpath for omission only.
+                    manifest[item_id]['literal_path'] = posixpath.join(
+                        posixpath.dirname(opf_path), unquote(split_epub_href(href).path))
     return manifest, ids
 
 
@@ -751,7 +755,9 @@ def get_epub_nav_replacement(archive, package, namespace, manifest, resolver, *,
     except EpubAmbiguousResourceError:
         return None
     if nav_member is None:
-        return None
+        nav_member = item['literal_path']
+        if nav_member not in archive.namelist():
+            return None
     try:
         validate_retained_member_name(nav_member)
     except UnsafeEpubMember:
@@ -911,6 +917,14 @@ def _get_epub3_toc_entries(zf, manifest, *, resolver=None, report=None,
     return None, decisions
 
 
+def get_ncx_point_target(point):
+    """Only a navPoint's own navLabel and content describe its target."""
+    text = point.find('{*}navLabel/{*}text')
+    content = point.find('{*}content')
+    label = ' '.join(''.join(text.itertext()).split()) if text is not None else ''
+    return label, content.get('src') if content is not None else None
+
+
 def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=None,
                            spine_index_by_key=None, read_member=None, on_link=None):
     if resolver is None:
@@ -946,14 +960,7 @@ def _get_epub2_toc_entries(zf, opf, opf_ns, manifest, *, resolver=None, report=N
     for nav_point in root.iter():
         if nav_point.tag.rsplit('}', 1)[-1] != 'navPoint':
             continue
-        label = ''
-        href = None
-        for child in nav_point.iter():
-            local_name = child.tag.rsplit('}', 1)[-1]
-            if local_name == 'text' and not label:
-                label = ' '.join(''.join(child.itertext()).split())
-            elif local_name == 'content' and href is None:
-                href = child.get('src')
+        label, href = get_ncx_point_target(nav_point)
         if on_link and href and label:
             on_link(ncx_member, href)
         path, fragment = _resolve_epub_href(ncx_member, href or '')

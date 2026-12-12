@@ -78,7 +78,8 @@ from epub_package import (EpubAmbiguousResourceError, UnsafeEpubMember,
                           get_decoded_epub_fragment,
                           get_epub_declaration_refusal,
                           get_epub_encoding_refusal, get_epub_package,
-                          get_epub_toc_entries, get_ncx_id, get_normalized_media_type,
+                          get_epub_toc_entries, get_ncx_id, get_ncx_point_target,
+                          get_normalized_media_type,
                           get_spine_index_by_key, get_spine_itemrefs,
                           is_html_document, is_linear_spine_item,
                           is_navigation_document, is_ncx_document,
@@ -3019,26 +3020,23 @@ def get_ncx_points(archive_bytes, manifest, opf_path, *, ncx_id=None):
         return []
     ncx_dir = str(PurePosixPath(ncx_path).parent)
 
-    def _parse_point(point):
-        label = ""
-        href = ""
-        children = []
-        for child in point:
-            name = _local(child.tag)
-            if name == 'navLabel':
-                for sub in child:
-                    if _local(sub.tag) == 'text':
-                        label = " ".join("".join(sub.itertext()).split())
-                        break
-            elif name == 'content':
-                href = child.get('src') or ''
-            elif name == 'navPoint':
-                nested = _parse_point(child)
-                if nested:
-                    children.append(nested)
-        if not href:
-            return {"label": label, "href": href, "full": "",
-                    "fragment": None, "children": children}
+    def _parse_points(parent):
+        points = []
+        for point in parent:
+            if _local(point.tag) != 'navPoint':
+                continue
+            label, href = get_ncx_point_target(point)
+            children = _parse_points(point)
+            # Promote children of an unusable group in reading order. Keep
+            # nested leaf links even if the source gives them no label.
+            target = _parse_target(label, href, children) if href else None
+            if target and (label or (parent is not nav_map and not children)):
+                points.append(target)
+            else:
+                points.extend(children)
+        return points
+
+    def _parse_target(label, href, children):
         parsed_href = split_epub_href(href)
         if (parsed_href is None or parsed_href.scheme or parsed_href.netloc
                 or parsed_href.query):
@@ -3051,13 +3049,7 @@ def get_ncx_points(archive_bytes, manifest, opf_path, *, ncx_id=None):
                 "fragment": _decode_uri_fragment(parsed_href.fragment, "NCX href") or None,
                 "children": children}
 
-    points = []
-    for child in nav_map:
-        if _local(child.tag) == 'navPoint':
-            parsed = _parse_point(child)
-            if parsed['label'] and parsed['href']:
-                points.append(parsed)
-    return points
+    return _parse_points(nav_map)
 
 
 def _nav_links_href(full, fragment, nav_dir):
@@ -3719,10 +3711,13 @@ def build_epub_readaloud(*, retained_epub_bytes, audio_bytes, audio_filename, sc
                 for link in toc.iter():
                     if _local(link.tag) == 'a' and link.get('href'):
                         validate_readaloud_link(path, link.get('href'), member_index, resolver=nav_resolver)
-                # Some nav pages put the links directly under nav.
-                for link in toc.findall(f"{{{XHTML_NS}}}a"):
-                    toc.remove(link)
+                # Keep direct ordered list attributes. A wrapper or an
+                # unordered list must not leave stale links beside the new TOC.
                 lists = toc.findall(f"{{{XHTML_NS}}}ol")
+                for parent in list(toc.iter()):
+                    parent[:] = [child for child in parent
+                                 if _local(child.tag) not in ('a', 'ul')
+                                 and (parent is toc or _local(child.tag) != 'ol')]
                 if not lists:
                     toc.append(ol)
                 else:
