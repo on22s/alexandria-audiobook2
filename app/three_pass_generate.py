@@ -15,7 +15,7 @@ import math
 from generation_checkpoint_deltas import GenerationCheckpointDeltas, load_generation_delta_checkpoint
 from run_spec_receipt import CHECKPOINT_DIGEST, get_checkpoint_spec_digest
 from quote_role_parser import get_parser_identity
-from chunk_status_journal import is_active_script_output, remove_chunk_snapshot
+from chunk_status_journal import is_active_script_output
 import os
 import re
 import sys
@@ -5441,7 +5441,10 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     app_dir = os.path.dirname(__file__)
     data_dir = get_runtime_data_dir(root)
-    output_path, _ = get_output_paths(data_dir, args.output)
+    output_path, chunks_path = get_output_paths(data_dir, args.output)
+    if chunks_path is not None and args.active_book_token is None and not args.preflight:
+        from book_state_transaction import get_book_operation_token
+        cli_token = get_book_operation_token(data_dir)
     if (len({args.active_book_token is None, args.active_source_sha256 is None, args.active_run_id is None}) != 1
             or (args.active_book_token is not None and (args.output is not None or args.preflight))
             or (args.require_matching_checkpoint and args.active_book_token is None)):
@@ -5896,16 +5899,17 @@ def main(client_factory=None, *, attribution_attempt_sink=None, on_completed_che
         # script_bytes above is the exact byte sequence the manifest is bound
         # to. Pin the text writer's newline so a native-CRLF platform cannot
         # emit different bytes than the digest that was validated.
-        atomic_json_write(entries, output_path, allow_nonatomic_fallback=False,
-                          newline="\n", before_replace=require_source_unchanged)
+        if chunks_path is not None:
+            from script_selection_binding import publish_active_cli_generation
+            publish_active_cli_generation(data_dir, script_bytes, args.input_file, publish_source_sha256,
+                                          expected_token=cli_token, before_replace=require_source_unchanged)
+        else:
+            atomic_json_write(entries, output_path, allow_nonatomic_fallback=False,
+                              newline="\n", before_replace=require_source_unchanged)
         if args.batch_backup_output:
             manifest["status"] = manifest["completion"]["status"] = "complete"
             atomic_json_write(manifest, three_pass_manifest_path(output_path), allow_nonatomic_fallback=False)
     print(f"Wrote {len(entries)} entries to {get_safe_file_name(output_path)}")
-    if args.active_book_token is None:
-        _, chunks_path = get_output_paths(data_dir, output_path)
-        if chunks_path is not None and remove_chunk_snapshot(chunks_path):
-            print("Cleared old chunks.json")
 
 
 if __name__ == "__main__":
