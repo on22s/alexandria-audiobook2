@@ -768,6 +768,10 @@ def _single_quote_span_limit(text, index):
     # Bound the paragraph search too: an unbounded search rescanned the rest
     # of a quote-heavy chunk for every opener (#2331 review 2).
     paragraph = _BLANK_LINE.search(text, index + 1, limit)
+    # A printed blank line bounds the scan. A single paragraph separator
+    # may occur inside one closed speech (#2568, #2862).
+    while paragraph and paragraph.group() == "\u2029":
+        paragraph = _BLANK_LINE.search(text, paragraph.end(), limit)
     return paragraph.start() if paragraph else limit
 
 
@@ -838,12 +842,9 @@ def _get_scene_continuation_span(text, opener, boundary, spans, memo=None):
     if not _has_only_nested_single_quotes_in_paired(text, opener + 1, boundary, memo):
         return None
     search_limit = limit
-    para = _PARAGRAPH_BREAK.search(text, marker.end(), search_limit)
+    para = _BLANK_LINE.search(text, marker.end(), search_limit)
     if para:
         search_limit = para.start()
-    para_sep = text.find("\u2029", marker.end(), search_limit)
-    if para_sep != -1:
-        search_limit = para_sep
     guillemet_open, guillemet_close = _get_guillemet_direction(
         text[marker.end():search_limit])
     # Paragraph-bound (`search_limit` stops at the next paragraph break), so
@@ -1097,6 +1098,10 @@ def _ends_on_speech_punctuation(text, start, end):
     quote's closer does not.
     """
     words = text[start:end].rstrip()
+    if words[-1:] in _PAIRED_CLOSERS:
+        last = start + len(words) - 1
+        if any(close == last for _, close in _paired_quote_ranges(text, start, last + 1)):
+            words = words[:-1].rstrip()
     return words[-1:] in _SPEECH_SPAN_FINAL or words.endswith("--")
 
 
@@ -1110,11 +1115,9 @@ def is_speech_shaped_single_span(text, span):
     start: at the start of the text or a paragraph, or after punctuation,
     never straight after a word. A single line break is a hard wrap, read as
     a space, so a quotation wrapped onto the next line after `He read` is
-    still after a word. A blank line, as the quote walkers read one, or a
-    U+2029 starts a paragraph. A colon does not open speech either: text
-    quoted after `read:` can be an inscription that takes either role
-    (#2690). Its own words also end on speech punctuation before the closer,
-    not on a word or on the nested quote's closer.
+    still after a word. A colon requires an explicit speech tag because
+    `read:` can introduce an inscription (#2690). Speech punctuation may
+    sit just inside the final nested pair (#2860).
 
     The marks alone cannot tell a narration quotation that follows a comma, a
     dash or a bracket and ends on that punctuation (`His motto, ‘never say
@@ -1125,10 +1128,14 @@ def is_speech_shaped_single_span(text, span):
     before = opener
     while before and text[before - 1].isspace():
         before -= 1
-    if (before and "\u2029" not in text[before:opener]
-            and not _is_paragraph_continuation_opener(text, opener)
-            and (text[before - 1].isalnum() or text[before - 1] == ":")):
-        return False
+    if not _is_paragraph_continuation_opener(text, opener):
+        if text[before - 1].isalnum():
+            return False
+        if text[before - 1] == ":":
+            lead = _AUTO_REPORTING_CLAUSES[True][0].search(text, max(0, before - _AUTO_CONTEXT), before)
+            if (not lead or _BLANK_LINE.search(lead[0])
+                    or not _is_auto_reporting_subject(lead, attached=True)):
+                return False
     return _ends_on_speech_punctuation(text, start, end)
 
 
@@ -1229,30 +1236,42 @@ _REPORTING_VERBS = (
 # not change the other, by design.
 _REPORTING_VERB_TAIL = re.compile(
     rf"\b{_REPORTING_VERBS},?\s+([^\n]{{1,120}})$", re.IGNORECASE)
-_SOURCE_LABEL_TAIL = re.compile(r"(?:^|\n\n)([^\n]{1,60})$")
+_SOURCE_LABEL_TAIL = re.compile(r"[^\r\n\u2028\u2029]{1,60}")
 _METADATA_PARAGRAPH = re.compile(
     r"^(?:Light Novel Adaptation found in|Original Web Novel Chapter|"
     r"Original Translation by)\b", re.IGNORECASE)
 
 
 def _is_metadata_paragraph(current):
-    paragraph = "".join(current).rsplit("\n\n", 1)[-1].strip()
+    paragraph = _BLANK_LINE.split("".join(current))[-1].strip()
     return bool(_METADATA_PARAGRAPH.match(paragraph))
 
 
 def _pop_source_label(current):
     value = "".join(current).rstrip()
-    match = _SOURCE_LABEL_TAIL.search(value)
-    if not match:
+    tail = _BLANK_LINE.split(value)[-1]
+    # A lone wrap after a previous quote is not a paragraph start. Strip
+    # extra blank lines only after finding a real break.
+    if len(tail) < len(value):
+        tail = tail.lstrip()
+    if not _SOURCE_LABEL_TAIL.fullmatch(tail):
         return None
-    candidate = remove_silent_word_characters(match.group(1).strip().rstrip(":"))
+    candidate = remove_silent_word_characters(tail.strip().rstrip(":"))
+    # A paragraph-initial capital can belong to prose before a quoted
+    # term. A printed colon makes the label explicit (#2771).
+    word = candidate.casefold()
+    if not tail.endswith(":") and (word.capitalize() in _SENTENCE_STARTERS
+                                   or word in _SENTENCE_OPENING_WORDS
+                                   or re.fullmatch(_AUTO_REPORT_DET, word)
+                                   or re.fullmatch(_AUTO_CLAUSE_PREPS, word)):
+        return None
     words = candidate.split()
     if (not 1 <= len(words) <= 5 or
             not all(word == "???" or word[:1].isupper() for word in words) or
             (len(words) > 2 and candidate.isupper()) or
             any(char in candidate for char in ".!,;")):
         return None
-    del current[match.start(1):]
+    del current[len(value) - len(tail):]
     return candidate
 
 
@@ -1686,8 +1705,12 @@ def _is_title_shaped_single_span(text, span):
     before = opener
     while before and text[before - 1] in " \t":
         before -= 1
+    # Read the span's own last character. The #2860 look-inside a final
+    # nested pair is for speech adoption; here it would make `'Exhibit «Q.»'`
+    # speech-shaped and let the gate accept it as speech.
+    words = text[start:end].rstrip()
     return (before > 0 and text[before - 1].isalnum()
-            and not _ends_on_speech_punctuation(text, start, end))
+            and not (words[-1:] in _SPEECH_SPAN_FINAL or words.endswith("--")))
 
 
 def _is_nested_straight_term(text, index, outer_opener):
@@ -2920,7 +2943,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
 # #2759: the sentence the parse reads around a quote ends at a sentence mark
 # or a paragraph break, and reaches at most this far on each side.
 _AUTO_SENTENCE_REACH = 300
-_AUTO_SENTENCE_BREAK = re.compile(r"[.!?…;:]+[\"'’”»)\]_*]*(?=\s)|\n[ \t]*\n")
+_AUTO_SENTENCE_BREAK = re.compile(rf"[.!?…;:]+[\"'’”»)\]_*]*(?=\s)|{_BLANK_LINE.pattern}")
 
 
 def _is_auto_quoted_noun_modifier(text, start, end):
@@ -3171,11 +3194,9 @@ def _region_has_number_mark(region, token):
 def _get_allowed_nested_quote_positions(text, adopted_spans, source_text):
     """-> positions in `text` of quote marks that are content, not delimiters.
 
-    A mark is allowed only where the row reproduces an adopted single-quoted
-    span's content (#2331): the span content is located in the row by exact
-    text, and each of that span's quote characters is allowed at the matching
-    position. A row that keeps the outer delimiters, or merely repeats the same
-    character elsewhere, is not covered, so `mixed_quote_region` still fires.
+    Match the adopted content in a row (#2331), or a split row within
+    that content (#2862). Outer delimiters and extra marks elsewhere in
+    the row still trigger `mixed_quote_region`.
     """
     allowed = set()
     for _opener, content_start, content_end, _closer in adopted_spans:
@@ -3185,6 +3206,12 @@ def _get_allowed_nested_quote_positions(text, adopted_spans, source_text):
         if not content:
             continue
         base = content_start + leading
+        if 0 < len(text) < len(content) and text in content:
+            # A fragment repeated outside the speech might carry real
+            # delimiters. The fragment alone cannot identify that copy.
+            if (source_text.find(text) >= base
+                    and source_text.rfind(text) + len(text) <= base + len(content)):
+                return {i for i, char in enumerate(text) if char in _QUOTE_CHARS}
         offset = text.find(content)
         while offset != -1:
             for position in range(base, base + len(content)):
@@ -4839,7 +4866,10 @@ def index_head_check(frozen_entries, response_entries):
             return False, "entry is not a JSON object", None
         n = coerce_index(item.get("n"))
         if isinstance(n, bool) or not isinstance(n, int) or not (0 <= n < k):
-            return False, f"entry has a missing or out-of-range index n={n!r}", None
+            from validation_reporting import get_log_safe_value
+            # A model index is never a speaker label, even if it looks like one.
+            shown = get_log_safe_value(n, allow_label=False)
+            return False, f"entry has a missing or out-of-range index n={shown}", None
         if n in by_index:
             return False, f"duplicate index n={n}", None
         by_index[n] = item
@@ -6078,9 +6108,10 @@ def _has_competing_auto_utterance_v1(prior, confirmation):
 
 
 _AUTO_SOURCE = r"(?:recording|radio|loudspeaker|speaker|broadcast|voice)"
+_AUTO_EMISSION_VERB = r"(?:repeated|announced|recited|played|called|uttered|spoke|(?:is|was) (?:still )?playing)"
 _AUTO_COMPETING_UTTERANCE = re.compile(
     rf"\b(?P<owner>{_AUTO_SOURCE})\s+"
-    r"(?:repeated|announced|recited|played|called|uttered|spoke|(?:is|was) (?:still )?playing)\b", re.I)
+    rf"{_AUTO_EMISSION_VERB}\b", re.I)
 _AUTO_SILENT_STATE = r"(?:muted|inaudible|silent|silenced|gone|absent|switched off|turned off)"
 _AUTO_SILENT_SOURCE = re.compile(
     rf"\b(?:(?:{_AUTO_SILENT_STATE}|no)\s+(?P<modified>{_AUTO_SOURCE})|"
@@ -6089,6 +6120,8 @@ _AUTO_SILENT_SOURCE = re.compile(
 _AUTO_PAST_DAY = re.compile(
     r"\b(?:yesterday|last\s+(?:night|evening|week)|the\s+day\s+before|"
     r"the\s+(?:previous|prior)\s+(?:day|night|evening|morning|week))\b", re.I)
+_AUTO_FRESH_PAST_DAY = re.compile(
+    rf"{_AUTO_PAST_DAY.pattern}|\b(?:a\s+fortnight\s+(?:earlier|ago|before)|last\s+fortnight)\b", re.I)
 # Silence stated inside a complement, a condition or a report is not asserted
 # by the narration ("The log denied that no radio was audible").
 _AUTO_UNASSERTED = re.compile(
@@ -6187,14 +6220,14 @@ _AUTO_DATE_COMPLEMENT = re.compile(
     r"\b(?:which|that\s+(?:the|a|an|they|we|he|she)|about|despite)\b", re.I)
 
 
-def _has_past_auto_event_date(clause, mention):
+def _has_past_auto_event_date(clause, mention, past_day):
     before = clause[:mention.start()]
     after = clause[mention.end():]
     # A relative modifying the object or an incidental topic has its own date.
     after = _AUTO_DATE_COMPLEMENT.split(after, maxsplit=1)[0]
     # A closed relative before the subject has already finished.
     before = re.sub(r"\bwhich\b[^,]*,", "", before, flags=re.I)
-    return bool(_AUTO_PAST_DAY.search(before) or _AUTO_PAST_DAY.search(after))
+    return bool(past_day.search(before) or past_day.search(after))
 
 
 def _reject_auto_qualified_event_date(clause, mention, source):
@@ -6212,21 +6245,29 @@ def _reject_auto_qualified_event_date(clause, mention, source):
     before = re.sub(r"\bwhich\b[^,]*,", lambda relative: " " * len(relative[0]), clause[:head], flags=re.I)
     after = " " * mention.end() + _AUTO_DATE_COMPLEMENT.split(clause[mention.end():], maxsplit=1)[0]
     for following, text in ((False, before), (True, after)):
-        for day in _AUTO_PAST_DAY.finditer(text):
+        for day in _AUTO_FRESH_PAST_DAY.finditer(text):
             start = text.rfind(",", 0, day.start()) + 1
             end = text.find(",", day.end())
             end = len(text) if end < 0 else end
+            # Possessives date a noun. Comparisons and object relatives
+            # can date another event, even without a relative pronoun.
+            prefix = text[start:day.start()].strip()
+            if (re.match(r"['’]s\b", text[day.end():], re.I)
+                    or re.search(r"\b(?:than|as\s+[\w-]+\s+as)$", prefix, re.I)):
+                raise AutoQuoteRoleAbstention(EMISSION_FRAME_QUALIFIER)
             if following and start <= mention.end():
                 # In the emission's own segment, only a clause opened by a
                 # qualifier or adjunct lead can carry another predicate's date.
                 lead = _AUTO_QUALIFIER_SEGMENT_LEAD.search(text, mention.end(), day.start())
                 if lead is None:
+                    if _AUTO_REPORT_OBJECT_RELATIVE.match(prefix):
+                        raise AutoQuoteRoleAbstention(EMISSION_FRAME_QUALIFIER)
                     continue
                 start = lead.start()
             segment = source[start:end].strip(" \t\r\n,.;:!?")
             # A factive clause dates its own report too ("as the clerk had
             # noted the day before"), so it is a frame here (#2692, option B).
-            if not _AUTO_PAST_DAY.fullmatch(segment) and _is_auto_predicate_qualifier(
+            if not _AUTO_FRESH_PAST_DAY.fullmatch(segment) and _is_auto_predicate_qualifier(
                     segment, qualifier_policy=True, factive_qualifies=True):
                 raise AutoQuoteRoleAbstention(EMISSION_FRAME_QUALIFIER)
 
@@ -6242,11 +6283,12 @@ _AUTO_ASIDE_CLOSERS = {"(": ")", "[": "]"}
 _AUTO_DASH_ASIDE = re.compile(r"—[^—.!?;\n]*—")
 _AUTO_HYPHEN_DASH = r"(?<!-)-{2,}(?!-)"
 _AUTO_DASH_SIDE = r"[^\W\d_]|\s"
+_AUTO_ASIDE_BARS = "–―‒⸺⸻"
 _AUTO_FRESH_DASH_ASIDE = re.compile("|".join(
     # The lazy body ends the aside at the first closing dash of the same spelling.
     rf"{dash}[^.!?;\n]*?{dash}" for dash in (
         "—", _AUTO_HYPHEN_DASH,
-        *(rf"(?:(?<={_AUTO_DASH_SIDE}){bar}(?!\d)|{bar}(?={_AUTO_DASH_SIDE}))" for bar in "–―"))))
+        *(rf"(?:(?<={_AUTO_DASH_SIDE}){bar}(?!\d)|{bar}(?={_AUTO_DASH_SIDE}))" for bar in _AUTO_ASIDE_BARS))))
 _AUTO_COMMA_RELATIVE = re.compile(r",\s*(?:which|who)\b[^,;.!?]*,", re.I)
 _AUTO_RELATIVE_ASIDE = re.compile(r"\s*(?:which|who|whom|whose|that|where|when)\b", re.I)
 
@@ -6389,17 +6431,35 @@ def _blank_auto_spans(text, spans):
 # Masked asides leave whitespace between the words of a host predicate.
 _AUTO_HOST_EMISSION = re.compile(_AUTO_COMPETING_UTTERANCE.pattern.replace(" ", r"\s+"), re.I)
 _AUTO_HOST_SILENCE = re.compile(_AUTO_SILENT_SOURCE.pattern.replace(" ", r"\s+"), re.I)
-# Comma-delimited material, of any length, between a device and its emission verb.
+_AUTO_FRESH_SOURCE = rf"(?:{_AUTO_SOURCE}|intercom)"
+_AUTO_FRESH_EMISSION_VERB = (
+    rf"(?:{_AUTO_EMISSION_VERB}|sounded|blared|began to play|had been playing)".replace(" ", r"\s+"))
+_AUTO_FRESH_EMISSION = re.compile(rf"\b(?P<owner>{_AUTO_FRESH_SOURCE})\s+{_AUTO_FRESH_EMISSION_VERB}\b", re.I)
+_AUTO_FRESH_SILENCE = re.compile(_AUTO_HOST_SILENCE.pattern.replace(_AUTO_SOURCE, _AUTO_FRESH_SOURCE), re.I)
+# Only a direct device subject binds a date to its emission. In a passive
+# "played by the radio" can also mean "played beside the radio". Leave
+# that attachment, an intervening owner or a damaged aside undecided (#2925).
+_AUTO_UNCERTAIN_EMISSION = re.compile(
+    rf"\b{_AUTO_FRESH_EMISSION_VERB}\s+by\s+(?:[\w-]+\s+){{0,4}}{_AUTO_FRESH_SOURCE}\b|"
+    rf"\b{_AUTO_FRESH_SOURCE}\b(?:\s+of\s+(?:[\w’'-]+\x00?\s+){{1,5}}|"
+    rf"\s*(?:[\[(—{_AUTO_ASIDE_BARS}]|{_AUTO_HYPHEN_DASH})[^.;!?\n]*?\b){_AUTO_FRESH_EMISSION_VERB}\b", re.I)
 _AUTO_COMMA_INTERRUPTED_EMISSION = re.compile(
-    _AUTO_COMPETING_UTTERANCE.pattern.replace(r")\s+", r"),(?:[^,.;:!?]*,)+\s+", 1), re.I)
+    rf"\b{_AUTO_FRESH_SOURCE},(?:[^,.;:!?]*,)+\s+{_AUTO_FRESH_EMISSION_VERB}\b", re.I)
 _AUTO_DEVICE_ABSENCE_TAIL = re.compile(r"\s+(?:was|is)\s+audible\b", re.I)
 
 
-def _get_auto_device_mentions(clause, start=0, stop=None, *, joined=False):
+def _get_auto_device_patterns(joined, fresh):
+    if fresh:
+        return _AUTO_FRESH_EMISSION, _AUTO_FRESH_SILENCE
+    if joined:
+        return _AUTO_HOST_EMISSION, _AUTO_HOST_SILENCE
+    return _AUTO_COMPETING_UTTERANCE, _AUTO_SILENT_SOURCE
+
+
+def _get_auto_device_mentions(clause, start=0, stop=None, *, joined=False, fresh=False):
     """Index each predicate by its completion offset in the masked host."""
     stop = len(clause) if stop is None else stop
-    silence = _AUTO_HOST_SILENCE if joined else _AUTO_SILENT_SOURCE
-    emission = _AUTO_HOST_EMISSION if joined else _AUTO_COMPETING_UTTERANCE
+    emission, silence = _get_auto_device_patterns(joined, fresh)
     states = list(silence.finditer(clause, start, stop))
     muted = {state.start("modified") for state in states if state["modified"]}
     mentions = [(event.end(), "emission", event) for event in emission.finditer(clause, start, stop)
@@ -6591,7 +6651,7 @@ _AUTO_REPORT_TIME = (
 )
 
 
-# Fresh policy builds its past-day tails from _AUTO_PAST_DAY (single source,
+# Fresh policy builds its past-day tails from _AUTO_FRESH_PAST_DAY (single source,
 # Rule 15) so a past date can never both date an emission and look like the
 # report verb's overt object (#2625 round 34). Saved grammars keep _AUTO_REPORT_TIME.
 # A short adjunct may come before the past day: a preposition and up to two
@@ -6600,7 +6660,7 @@ _AUTO_REPORT_TIME = (
 # like part of the verb's object, while "said the code the day before" keeps
 # its object (#2691).
 _AUTO_PAST_DAY_ADJUNCT = rf"(?:(?:{_AUTO_BOUND_SINGLE_PREPS})\s+(?:[\w.’'-]+\s+){{0,2}}|[\w’'-]+ly\s+)"
-_AUTO_FRESH_REPORT_TIME = rf"(?:{_AUTO_REPORT_TIME}|{_AUTO_PAST_DAY_ADJUNCT}?(?:{_AUTO_PAST_DAY.pattern}))"
+_AUTO_FRESH_REPORT_TIME = rf"(?:{_AUTO_REPORT_TIME}|{_AUTO_PAST_DAY_ADJUNCT}?(?:{_AUTO_FRESH_PAST_DAY.pattern}))"
 
 
 def _compile_auto_qualifier_tail(adjunct):
@@ -6616,7 +6676,8 @@ _AUTO_QUALIFIER_TAILS = {
     TIMED_QUALIFIER_AUTO_QUOTE_ROLES: _AUTO_TIMED_QUALIFIER_TAIL,
     MATRIX_REPORT_AUTO_QUOTE_ROLES: _AUTO_TIMED_QUALIFIER_TAIL,
     REPORT_SUBJECT_AUTO_QUOTE_ROLES: _AUTO_TIMED_QUALIFIER_TAIL,
-    True: _compile_auto_qualifier_tail(rf"(?:{_AUTO_FRESH_REPORT_TIME}|{_AUTO_QUALIFIER_ADJUNCT_PIECE})"),
+    True: _compile_auto_qualifier_tail(
+        rf"(?:{_AUTO_FRESH_REPORT_TIME}|(?:in|during|from)\s+\d+\s*–\s*\d+|{_AUTO_QUALIFIER_ADJUNCT_PIECE})"),
 }
 
 # Read the finite matrix predicate from the left. Once its subject and verb
@@ -6910,7 +6971,8 @@ def _get_auto_predicate_qualifier_reading(inner, *, qualifier_policy=False, repo
     return False, examined
 
 
-def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, joined=False, scoped=False, qualifier_policy=False):
+def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, joined=False, scoped=False,
+                                qualifier_policy=False, past_day=_AUTO_PAST_DAY):
     """Yield ordered device evidence with its enclosing clause and dating context.
 
     A complete aside is blanked from its host clause, so an attached modifier
@@ -6933,8 +6995,9 @@ def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, jo
     text = _blank_auto_spans(prior, asides)
     unclear = []
     unasserted_starts = set()
-    emission = _AUTO_HOST_EMISSION if joined else _AUTO_COMPETING_UTTERANCE
-    silence = _AUTO_HOST_SILENCE if joined else _AUTO_SILENT_SOURCE
+    emission, silence = _get_auto_device_patterns(joined, fresh)
+    if fresh and _AUTO_UNCERTAIN_EMISSION.search(_mask_auto_abbreviation_dots(text, spans=True)):
+        raise AutoQuoteRoleAbstention(EMISSION_FRAME_QUALIFIER)
     scan = _mask_auto_abbreviation_dots(text) if fresh else text
     for match in _AUTO_ADJUNCT_RELATIVE.finditer(scan):
         relative = text[match.end(1):match.end()]
@@ -6956,7 +7019,7 @@ def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, jo
             text = text[:match.end()] + ";" + text[match.end() + 1:]
             scan = scan[:match.end()] + ";" + scan[match.end() + 1:]
         if evidence:
-            unclear += [day.span() for day in _AUTO_PAST_DAY.finditer(text, match.end(1), match.end(1) + evidence.start())]
+            unclear += [day.span() for day in past_day.finditer(text, match.end(1), match.end(1) + evidence.start())]
         else:
             text = _blank_auto_spans(text, [(match.end(1), match.end())])
             scan = _blank_auto_spans(scan, [(match.end(1), match.end())])
@@ -6978,7 +7041,7 @@ def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, jo
         if joined:
             # Scan the complete host once. A predicate interrupted by a child
             # takes effect when its final word appears, after that child.
-            events = _get_auto_device_mentions(clause, joined=True)
+            events = _get_auto_device_mentions(clause, joined=True, fresh=fresh)
             if scoped and events:
                 # Children still contribute their own events in source order.
                 # Only a qualifier interrupting this predicate governs its assertion.
@@ -7013,10 +7076,10 @@ def _iter_auto_evidence_clauses(prior, boundary, host=None, *, ordered=False, jo
             if scoped and _AUTO_REPORT_CONTENT.search(clause[:local]):
                 # A child supplying the contents of a report inherits its uncertainty.
                 asserted = False
-            past = (host is not None and host[1]) or bool(_AUTO_PAST_DAY.search(clause))
+            past = (host is not None and host[1]) or bool(past_day.search(clause))
             yield from _iter_auto_evidence_clauses(
                 inner, boundary, (asserted, past, bool(_AUTO_RELATIVE_ASIDE.match(inner))),
-                ordered=ordered, joined=joined, scoped=scoped, qualifier_policy=qualifier_policy)
+                ordered=ordered, joined=joined, scoped=scoped, qualifier_policy=qualifier_policy, past_day=past_day)
             cursor = end
         offset += len(clause) + len(terminator)
 
@@ -7056,11 +7119,15 @@ def _has_competing_auto_utterance(prior, confirmation, *, bind_events=True, bind
             prior = re.sub(r"\balthough\b([^,.!?;]*),", r"although\1;", prior, flags=re.I)
         boundary += r"|\balthough\b"
     past_day = _AUTO_PAST_DAY if bind_states else re.compile(r"\byesterday\b", re.I)
+    if qualifier_policy is True:
+        past_day = _AUTO_FRESH_PAST_DAY
     if main_clause:
         prior = _AUTO_EVENT_ASIDE.sub(" ", prior)
         prior = _AUTO_ADJUNCT_RELATIVE.sub(r"\1", prior)
     if aside_spans:
-        spans = _iter_auto_evidence_clauses(prior, boundary, ordered=ordered, joined=joined, scoped=scoped, qualifier_policy=qualifier_policy)
+        spans = _iter_auto_evidence_clauses(
+            prior, boundary, ordered=ordered, joined=joined, scoped=scoped,
+            qualifier_policy=qualifier_policy, past_day=past_day)
     else:
         parts = re.split(f"({boundary})", prior, flags=re.I)
         spans = ((clause, clause, terminator, None, clause, True, _get_auto_device_mentions(clause)) for clause, terminator in zip(parts[::2], [*parts[1::2], ""]))
@@ -7080,7 +7147,7 @@ def _has_competing_auto_utterance(prior, confirmation, *, bind_events=True, bind
                         and place["room"].casefold() != heard["room"].casefold()):
                     continue
                 if local_dates:
-                    past = _has_past_auto_event_date(dating, event)
+                    past = _has_past_auto_event_date(dating, event, past_day)
                     if past and qualifier_policy is True:
                         _reject_auto_qualified_event_date(dating, event, source)
                     past = past or bool(host and host[2] and host[1] and not dated)
@@ -7094,7 +7161,7 @@ def _has_competing_auto_utterance(prior, confirmation, *, bind_events=True, bind
                                                state.end(), terminator, qualifier_policy=qualifier_policy, source=source) or (host and not host[0]):
                     continue
             if local_dates:
-                past = _has_past_auto_event_date(clause, state) or bool(host and host[1] and not dated)
+                past = _has_past_auto_event_date(clause, state, past_day) or bool(host and host[1] and not dated)
             # Silence dated to a past day says nothing about a later event.
             silenced = (lambda item: item[1]) if bind_states and past else (lambda item: True)
             if bind_events and kind == "absence":
@@ -7460,12 +7527,21 @@ _AUTO_REPORTING_CLAUSES[CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[BOUND_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[REPORT_SUBJECT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[MATRIX_REPORT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[TIMED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ATTACHED_QUALIFIER_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[QUALIFIED_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[HOST_PREDICATE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ORDERED_ASIDE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASIDE_SPAN_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[MAIN_CLAUSE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ASSERTION_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[TIME_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[DEVICE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[UTTERANCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[CONTEXT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[SCOPED_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[REFERENCE_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[ADJACENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[READER_EVENT_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
 _AUTO_REPORTING_CLAUSES[READING_AUTO_QUOTE_ROLES] = _AUTO_REPORTING_CLAUSES[True]
+# Read these titles together with a following name for roster lookup.
+# The book itself determines whether a bare word needs a roster match.
+_TAG_ABBREVIATIONS = frozenset({
+    "capt", "cmdr", "col", "gen", "lt", "maj", "sgt", "cpl", "pvt", "rev", "prof",
+    "st", "fr", "sr", "m", "mme", "mlle", "messrs", "hon", "adm", "brig", "supt",
+})
+_TAG_OTHER_TITLE = rf"(?:{'|'.join(sorted(_TAG_ABBREVIATIONS))})\."
+_TAG_OTHER_TITLE_START = re.compile(_TAG_OTHER_TITLE, re.I)
+_TAG_PERIOD = re.compile(r"[ \t]*\.")
 _SOURCE_SPEECH_TAG = re.compile(
     rf"^[ \t]*(?:[,;][ \t]*)?(?:"
     rf"(?P<before>{_TAG_NAME})(?:[ \t]+(?P<adv_before>{_TAG_ADVERB}))?[ \t]+"
     rf"(?:{_SOURCE_TAG_VERBS}(?:[ \t]+(?P<adv_after>{_TAG_ADVERB}))?(?:[ \t]+to[ \t]+(?P<obj_b>{_TAG_OBJECT}))?|"
     rf"(?:told|tells)[ \t]+(?P<obj_t>{_TAG_OBJECT})(?:[ \t]+(?P<adv_after_t>{_TAG_ADVERB}))?)|"
-    rf"{_SOURCE_TAG_VERBS}[ \t]+(?P<after>{_TAG_NAME})"
+    rf"{_SOURCE_TAG_VERBS}[ \t]+(?P<after>(?:{_TAG_OTHER_TITLE}[ \t]+)?{_TAG_NAME})"
     rf"(?:[ \t]+{_TAG_ADVERB})?(?:[ \t]+to[ \t]+(?P<obj_a>{_TAG_OBJECT}))?)"
     r"(?=[ \t]*[,.!?:;])", re.IGNORECASE)
 _TAG_QUOTE_PAIRS = frozenset(_PAIRED)
@@ -7473,13 +7549,8 @@ _TAG_QUOTE_PAIRS = frozenset(_PAIRED)
 # a PAIRED convention (’ is also the apostrophe), but Gutenberg texts use it
 # for the next quotation.
 _TAG_NEXT_QUOTE_OPENERS = frozenset(QUOTE_MARKS) | {"‘"}
-# ONE reading of a line break for every guard that folds hard wraps: a single
-# break is CRLF, a lone CR or LF, and CRLF is one break, not CR + LF. A
-# paragraph break is two line breaks with only horizontal whitespace between.
-# `_LINE_BREAK` is dialogue_spans.LINE_BREAK, the reading BLANK_LINE is built
-# from, so quote pairing and these continuation guards read a hard wrap the
-# same way (#2391 r7 BLOCKER 1, NIT 2; #2507).
-_PARAGRAPH_BREAK = re.compile(rf"{_LINE_BREAK}[ \t]*{_LINE_BREAK}")
+# Continuation guards use the same paragraph boundary as quote pairing.
+_PARAGRAPH_BREAK = _BLANK_LINE
 # Gutenberg texts are hard-wrapped, so the tag's comma and the next quotation
 # can be separated by one line break or by one blank line (#2388 gate 3).
 _TAG_NEXT_QUOTE_WRAP = re.compile(
@@ -14084,11 +14155,29 @@ _CONTINUATION_OWN_TAG_LONG_SUBJECT = re.compile(
 def _fold_continuation_line_wraps(text):
     """Fold one paragraph's hard line wraps to spaces; a paragraph break ends it.
 
-    A line break is CRLF, a lone CR or LF (`_LINE_BREAK`), and a paragraph
-    break is two of them with only horizontal whitespace between.
+    Only physical line wraps (CRLF, CR or LF) need folding here.
     """
     paragraph = _PARAGRAPH_BREAK.split(text, 1)[0]
     return _CONTINUATION_LINE_WRAP.sub(" ", paragraph)
+
+
+def _get_direct_speech_tag(tail, roster_keys):
+    """Leave a lowercase tail after an inverted name to the own-tag check."""
+    tag = _SOURCE_SPEECH_TAG.match(tail)
+    if tag and tag["after"]:
+        name = tag["after"]
+        if title := _TAG_OTHER_TITLE_START.match(name):
+            # "said Gen. Vale left." ends at the roster name. Match again
+            # up to its period so both proof offsets end there too.
+            if title[0][:-1].casefold() in roster_keys:
+                return _SOURCE_SPEECH_TAG.match(tail, 0, tag.start("after") + title.end())
+            return tag
+        words = name.split()
+        # A capital after a particle may still belong to the name
+        # ("Vale de Vere"). Keep that unresolved direct tag.
+        if words[0][:1].isupper() and words[-1][:1].islower():
+            return None
+    return tag
 
 
 def _get_direct_tag_tail(text):
@@ -14194,7 +14283,11 @@ def _get_continuation_inverted_tag_subject(tail):
     match = _get_continuation_inverted_named_tag(tail)
     if match is None:
         return None
+    # A failed direct read must not recover an initial or title as an
+    # alias when checking earlier speakers in the paragraph.
     words = match.group("words").split()
+    if not match["title"] and len(words) == 1 and _TAG_PERIOD.match(tail, match.end("words")):
+        return None
     count = 0
     while count < len(words) and words[count][:1].isupper():
         count += 1
@@ -14478,6 +14571,37 @@ def _get_tag_attestation_memo(source_digest):
     return {}
 
 
+@lru_cache(maxsize=1)
+def _get_tag_source_index(source_text):
+    """Reuse one book's quote positions. Names and occurrence counts depend on the batch."""
+    from dialogue_spans import spoken_spans
+    # Continuation checks use the original delimiter offsets.
+    spans = spoken_spans(source_text, "paired_quotes", strip_edges=False)
+    quote_bounds = {}
+    span_index = {}
+    for span_pos, (start, end) in enumerate(spans):
+        content = source_text[start:end]
+        content_start = start + len(content) - len(content.lstrip(" \t"))
+        content_end = end - len(content) + len(content.rstrip(" \t"))
+        quote_bounds[remove_silent_word_characters(
+            source_text[content_start:content_end])] = (content_start, content_end)
+        span_index[(content_start, content_end)] = span_pos
+    if any(char in source_text for char in SILENT_WORD_CHARACTERS):
+        from array import array
+        folded, offsets = remove_silent_word_characters_with_offsets(source_text)
+        # Avoid retaining a Python integer for every character of the book.
+        offsets = array("Q", offsets)
+    else:
+        folded, offsets = source_text, range(len(source_text))
+    # Scan whole words once per book. A prefix of a longer word cannot
+    # establish an undotted name. A lone letter can also name the letter
+    # itself, so an initial always needs a roster match (#2918).
+    undotted = {word[0].casefold() for word in re.finditer(rf"\b{_TAG_WORD}", folded)
+                if len(word[0]) > 1 and word[0][0].isupper()
+                and not _TAG_PERIOD.match(folded, word.end())}
+    return spans, quote_bounds, span_index, folded, offsets, undotted
+
+
 def get_attribution_tag_proofs(entries, source_text, established_names=(),
                                speaker_aliases=None):
     """Map batch indexes to uniquely resolved tags on the quotations they follow.
@@ -14494,7 +14618,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     """
     if not source_text:
         return {}, {}
-    from dialogue_spans import get_source_match_positions, spoken_spans
+    from dialogue_spans import get_source_match_positions
     from speaker_identity import (get_alias_resolution_index,
                                   get_main_speaker_identity_key)
     aliases = speaker_aliases or {}
@@ -14506,20 +14630,10 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
     # The tag and answer paths share one form/identity index (#2509, Rule 15).
     form_index, identities, established_forms, identity_labels = (
         _get_attribution_name_resolution(established_names, aliases, alias_index))
-    # Continuation checks use the original delimiter offsets.
-    spans = spoken_spans(source_text, "paired_quotes", strip_edges=False)
-    quote_bounds = {}
-    span_index = {}
-    for span_pos, (start, end) in enumerate(spans):
-        content = source_text[start:end]
-        content_start = start + len(content) - len(content.lstrip(" \t"))
-        content_end = end - len(content) + len(content.rstrip(" \t"))
-        quote_bounds[remove_silent_word_characters(
-            source_text[content_start:content_end])] = (content_start, content_end)
-        span_index[(content_start, content_end)] = span_pos
+    roster_keys = {remove_silent_word_characters(label).casefold() for label in established_names}
+    spans, quote_bounds, span_index, folded_source, source_offsets, undotted = _get_tag_source_index(source_text)
     # One folded traversal for the whole batch (#2316), so repeated retries do
     # not rescan the source and an occurrence count still spans every entry.
-    folded_source, source_offsets = remove_silent_word_characters_with_offsets(source_text)
     folded_needles = [remove_silent_word_characters(entry.get("text", "").strip())
                       for entry in entries if entry.get("type") == "SPOKEN"]
     positions = get_source_match_positions(
@@ -14569,7 +14683,24 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
 
     def resolve_tag_speaker(match):
         """Speaker named by a direct or continuation tag, or None when unsure."""
-        return resolve_name_speaker(match.group("before") or match.group("after"))
+        name = match["before"] or match["after"]
+        if match["after"] and _TAG_OTHER_TITLE_START.match(name):
+            # A complete roster label such as MLLE ANNE still identifies
+            # the speaker. Never infer a new identity across this period.
+            label = " ".join(name.replace(".", "", 1).split())
+            if form_index.resolve(label) is None:
+                return None
+            return resolve_name_speaker(label)
+        if (match["after"] and len(name.split()) == 1
+                and _TAG_PERIOD.match(match.string, match.end("after"))):
+            # Source attestation alone would let "said J. P. Huddle."
+            # prove J. Neither a partial roster name nor an alias suffices.
+            key = remove_silent_word_characters(name).casefold()
+            # Keep the title guard when the matcher backed off a longer
+            # subject ("Capt. Ben with the air of a tired man").
+            if key not in roster_keys and (key not in undotted or key in _TAG_ABBREVIATIONS):
+                return None
+        return resolve_name_speaker(name)
 
     established_pool = established_names | set(aliases.values())
 
@@ -14594,8 +14725,8 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         after_span = source_text[span_end:span_end + 160].lstrip(" \t")
         if not after_span:
             return None
-        direct = _SOURCE_SPEECH_TAG.match(
-            _fold_continuation_line_wraps(after_span[1:]))
+        direct = _get_direct_speech_tag(
+            _fold_continuation_line_wraps(after_span[1:]), roster_keys)
         if not direct:
             return None
         if direct.group("adv_before") and (direct.group("adv_after")
@@ -14636,7 +14767,7 @@ def get_attribution_tag_proofs(entries, source_text, established_names=(),
         # spaces (#2391 r5).
         line_tail = _get_direct_tag_tail(after[1:])
         tail = _fold_continuation_line_wraps(after[1:])
-        tag = _SOURCE_SPEECH_TAG.match(line_tail)
+        tag = _get_direct_speech_tag(line_tail, roster_keys)
         if tag:
             # At most one optional -ly adverb, before or after the verb.
             if tag.group("adv_before") and (tag.group("adv_after")

@@ -25,6 +25,7 @@ from copy import deepcopy
 from urllib.parse import urlparse
 
 from diagnostics import sanitize_url_for_display
+from review_startup import get_safe_model_name
 from utils import run_rocm_smi_json
 from lmstudio_endpoint import get_lmstudio_endpoint_status, open_no_redirect
 
@@ -1632,18 +1633,20 @@ def ensure_ideal_settings(llm_mode, base_url, model_name, ssh_alias=None, api_ke
                       "pause batches if usage gets too high, but if you hit OOM, restart "
                       "LM Studio and re-run.")
 
+    model_label = get_safe_model_name(model_name)
     status = initial_status
     if status["loaded"] and status["optimized"]:
-        return is_remote, status, f"{label}: {model_name} already loaded with ideal settings."
+        return is_remote, status, f"{label}: {model_label} already loaded with ideal settings."
 
-    ok, msg = apply_settings()
+    # CLI output can include remote paths and arbitrary provider text.
+    ok, _ = apply_settings()
     status = get_status()
     if ok:
         if not (status.get("management_verified") and status.get("loaded") and status.get("optimized")):
             return is_remote, status, f"{label}: CLI reported reload, but fresh status did not verify ideal settings. {status.get('management_reason', '')}"
-        return is_remote, status, f"{label}: {msg}"
+        return is_remote, status, f"{label}: Reloaded {model_label} with ideal settings."
     if status["loaded"] and status["optimized"]:
         return (is_remote, status,
-                f"{label}: could not reload ({msg}), but {model_name} is "
+                f"{label}: could not reload, but {model_label} is "
                 f"already loaded with ideal settings - continuing.")
-    return is_remote, status, f"{label}: WARNING - could not apply ideal settings ({msg}). {ok_warning}"
+    return is_remote, status, f"{label}: WARNING - could not apply ideal settings. {ok_warning}"

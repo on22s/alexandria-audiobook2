@@ -9206,6 +9206,18 @@
       "get": {
         "description": "Return the current alias map { alias: canonical }.",
         "operationId": "get_character_aliases_api_character_aliases_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_reasons",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Reasons",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -9214,6 +9226,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Get Character Aliases"

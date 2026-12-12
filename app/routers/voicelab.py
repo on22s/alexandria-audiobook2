@@ -46,6 +46,7 @@ from core import (
     process_state,
 )
 from device_utils import get_cuda_device_index, normalize_device
+from review_startup import get_exception_evidence, get_path_free_text, get_safe_error
 from training_preflight import get_training_vram_error, get_training_disk_error
 from utils import atomic_json_write, file_lock, safe_load_json
 from voicelab_settings import get_profiler_paths, get_voice_lab_script_path
@@ -400,8 +401,8 @@ def _persist_voicelab_run(run_id: Optional[str], updates: dict) -> None:
         return
     try:
         update_run(RUN_HISTORY_DIR, run_id, updates)
-    except Exception:
-        logger.exception("Could not update Voice Lab run summary %s", run_id)
+    except Exception as error:
+        logger.error("Could not update Voice Lab run summary %s: %s", run_id, get_exception_evidence(error))
 
 
 def _elapsed_seconds(iso: Optional[str]) -> Optional[float]:
@@ -450,13 +451,13 @@ def _build_voicelab_health(state: Optional[dict] = None, history_dir: Optional[s
 
     try:
         runs = [r for r in list_runs(history_dir) if r.get("task") == "voicelab"]
-    except Exception:
-        logger.exception("Could not list Voice Lab run history")
+    except Exception as error:
+        logger.error("Could not list Voice Lab run history: %s", get_exception_evidence(error))
         runs = []
     try:
         pending_recovery = list_adapters_needing_recovery(models_dir, manifest_path)
-    except Exception:
-        logger.exception("Could not scan for pending checkpoint recovery")
+    except Exception as error:
+        logger.error("Could not scan for pending checkpoint recovery: %s", get_exception_evidence(error))
         pending_recovery = []
 
     lifecycle = get_task_lifecycle('voicelab', states={'voicelab': state})
@@ -553,8 +554,8 @@ def _safe_config_summary() -> dict:
     """Non-sensitive LLM/config fields only — no base_url, api_key, or SSH host."""
     try:
         cfg = load_app_config(CONFIG_PATH)
-    except Exception:
-        logger.exception("Could not load app config for diagnostics")
+    except Exception as error:
+        logger.error("Could not load app config for diagnostics: %s", get_exception_evidence(error))
         return {"available": False}
     llm = get_active_llm_config(cfg)
     llm_mode = cfg.get("llm_mode", "local")
@@ -590,8 +591,8 @@ def _build_voicelab_diagnostics() -> dict:
     try:
         latest_run = next((r for r in list_runs(RUN_HISTORY_DIR)
                            if r.get("task") == "voicelab"), None)
-    except Exception:
-        logger.exception("Could not read latest Voice Lab run for diagnostics")
+    except Exception as error:
+        logger.error("Could not read latest Voice Lab run for diagnostics: %s", get_exception_evidence(error))
         latest_run = None
     sections = {
         "runtime": get_runtime_info(ROOT_DIR),
@@ -626,7 +627,7 @@ async def voicelab_get_config():
         resolved_zips = _resolve_zips_dir(cfg["zips_dir"])
         zips_dir_ok = os.path.isdir(resolved_zips)
     except Exception as e:
-        logger.warning(f"Failed to resolve voicelab zips_dir '{cfg.get('zips_dir')}': {e}")
+        logger.warning("Failed to resolve voicelab zips_dir: %s", get_safe_error(e))
 
     profiler_paths = get_profiler_paths(ROOT_DIR, DATA_DIR)
     effective_profiler_model = cfg["profiler_model"] or profiler_paths["model"]
@@ -907,7 +908,7 @@ async def voicelab_start(request: VoiceLabRequest, background_tasks: BackgroundT
         state["process"] = None
         state["pid"] = None
 
-        log_path = _init_task_log("voicelab", extra_header=f"# zips_dir={zips_dir}\n")
+        log_path = _init_task_log("voicelab")
         sanitized_preflight = {key: value for key, value in preflight.items()
                                if not key.startswith("_")}
         request_summary = request.model_dump(exclude={"preflight_id", "zips_dir"})
@@ -945,13 +946,14 @@ async def voicelab_start(request: VoiceLabRequest, background_tasks: BackgroundT
                 zips_dir, cfg["rocm_python"], effective_profiler_model, [stage],
                 cfg.get("epub_dirs") or [])
             if error:
-                state["logs"].append(f"[{stage}] aborted: {error.detail}")
+                reason = get_path_free_text(error.detail)
+                state["logs"].append(f"[{stage}] aborted: {reason}")
                 state["tasks"][i]["status"] = "failed"
                 stage_records[i] = {**stage_records[i], "status": "failed",
                                     "finished_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                                     "duration_seconds": round(time.monotonic() - stage_started, 3),
                                     "failure": {"type": "prerequisite_changed",
-                                                "message": str(error.detail)}}
+                                                "message": reason}}
                 _persist_voicelab_run(run_id, {"stages": stage_records,
                                                "next_action": "Correct the changed prerequisite and start a new run."})
                 failed = True
@@ -962,12 +964,13 @@ async def voicelab_start(request: VoiceLabRequest, background_tasks: BackgroundT
             except WindowsOwnerCleanupError:
                 raise
             except Exception as e:
-                state["logs"].append(f"[{stage}] error launching: {e}")
+                reason = get_safe_error(e)
+                state["logs"].append(f"[{stage}] error launching: {reason}")
                 state["tasks"][i]["status"] = "failed"
                 stage_records[i] = {**stage_records[i], "status": "failed",
                                     "finished_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                                     "duration_seconds": round(time.monotonic() - stage_started, 3),
-                                    "failure": {"type": "launch_error", "message": str(e)}}
+                                    "failure": {"type": "launch_error", "message": reason}}
                 _persist_voicelab_run(run_id, {"stages": stage_records,
                                                "next_action": "Review the stage log and retry after correcting the launch error."})
                 failed = True

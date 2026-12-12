@@ -49,6 +49,20 @@ SOURCES = {
         "exhibit": _rows(("NARRATOR", "‘Yes,’ she said, holding up"), ("SPOKEN", "Exhibit Q"),
                          ("NARRATOR", "to the jurors. Mara yelled ‘Run!’ and left.")),
     }),
+    "2902 title ends inside guillemets": ("‘Yes,’ she said, holding up 'Exhibit «Q.»' to the jurors. Mara yelled ‘Run!’ and left.", {
+        "truthful": _rows(("SPOKEN", "Yes,"),
+                          ("NARRATOR", "she said, holding up 'Exhibit «Q.»' to the jurors. Mara yelled"),
+                          ("SPOKEN", "Run!"), ("NARRATOR", "and left.")),
+        "exhibit": _rows(("NARRATOR", "‘Yes,’ she said, holding up"), ("SPOKEN", "Exhibit Q."),
+                         ("NARRATOR", "to the jurors. Mara yelled ‘Run!’ and left.")),
+    }),
+    "2902 title ends inside curly quotes": ("‘Yes,’ she said, holding up 'Exhibit “Q.”' to the jurors. Mara yelled ‘Run!’ and left.", {
+        "truthful": _rows(("SPOKEN", "Yes,"),
+                          ("NARRATOR", "she said, holding up 'Exhibit “Q.”' to the jurors. Mara yelled"),
+                          ("SPOKEN", "Run!"), ("NARRATOR", "and left.")),
+        "exhibit": _rows(("NARRATOR", "‘Yes,’ she said, holding up"), ("SPOKEN", "Exhibit Q."),
+                         ("NARRATOR", "to the jurors. Mara yelled ‘Run!’ and left.")),
+    }),
     "2902 unknown target": ("‘Yes’ she said, holding up 'Exhibit «Q»' to the wall. Mara yelled ‘Run!’ and left.", {
         "truthful": _rows(("SPOKEN", "Yes"),
                           ("NARRATOR", "she said, holding up 'Exhibit «Q»' to the wall. Mara yelled"),
