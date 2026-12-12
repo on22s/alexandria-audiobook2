@@ -176,7 +176,7 @@ class ActiveScriptChunkRetirementTests(unittest.TestCase):
                           return_value=(None, {'context_length': 32768}, 'fixture')), \
              patch.object(tp, 'make_run_client', return_value=object()), \
              patch.object(tp, 'run_three_pass', side_effect=work), \
-             patch.object(tp, 'remove_chunk_snapshot') as cli_retire, \
+             patch('script_selection_binding.publish_active_cli_generation') as cli_retire, \
              contextlib.redirect_stdout(io.StringIO()):
             tp.main()
         self.assertTrue((self.root / BINDING_NAME).exists())
