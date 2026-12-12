@@ -7289,7 +7289,13 @@
     , "tests.test_epub_unclosed_skip_tags.UnclosedSkipTagUploadTests.test_wellformed_cdata_script_upload_persists"
   ]
   , "test_epub_xhtml_visibility": [
-    "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_inserted_label_maps_only_to_the_spoken_paragraph"
+    "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_aligned_sentences_follow_the_spine_media_type"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_entity_rewrite_preserves_the_spine_error"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_inserted_label_maps_only_to_the_spoken_paragraph"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_literal_entities_control_the_head_body_fallback"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_loose_text_between_bodies_needs_separate_chunk_targets"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_only_xhtml_starts_a_paragraph_at_the_body"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_utf16_internal_reference_stays_literal_in_both_overlays"
     , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_visible_words_in_both_overlays"
   ]
   , "test_evaluation_directory_containment": [

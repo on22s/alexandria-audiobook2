@@ -1140,9 +1140,11 @@ XHTML_HEAD_OPEN_RE = re.compile(r'<(?:[^\s<>/:!?="\']+:)?head(?=[\t\n\r />])')
 _PREFIXED_TAG = re.compile(r'<[^\s<>/:!?="\']+:')
 
 
-def is_xhtml_skipped_tag(local, namespace):
-    """Skip HTML and SVG metadata, preserving other prefixed vocabularies."""
-    return namespace in ('', _XHTML_NS, 'http://www.w3.org/2000/svg') and local.lower() in HTML_SKIPPED_TAGS
+def is_xhtml_skipped_tag(name, *, skip_set=HTML_SKIPPED_TAGS):
+    """Match Expat's qualified name or ElementTree's local name in any namespace."""
+    is_skip = name.lower() in skip_set or (
+        ':' in name and name.rpartition(':')[2].lower() in skip_set)
+    return is_skip
 
 
 def needs_xhtml_projection(text):
@@ -2138,8 +2140,8 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
     self-closing start-tag detection and the subtree cut; each caller keeps
     only its own extra work::
 
-    * ``skip_tags`` - extraction skips these names, including XHTML and
-      SVG names written with a prefix. It reads CDATA as literal text.
+    * ``skip_tags`` - extraction skips these local names in any namespace.
+      It reads CDATA as literal text.
     * ``literal_entities`` - keep internal entity references literal in
       the retained XML too. Predefined XML references keep their meaning.
     * ``omit_hidden`` - omit subtrees whose element matches
@@ -2357,8 +2359,7 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
             non_spoken_depth += 1
         prefix, _, exact_local = name.rpartition(':')
         namespace = current_ns.get(prefix, '')
-        is_skip = name.lower() in skip_set or (
-            local in skip_set and is_xhtml_skipped_tag(local, namespace))
+        is_skip = is_xhtml_skipped_tag(name, skip_set=skip_set)
         if keep_depth:
             keep_depth += 1
         elif keep_subtree_at is not None and start == keep_subtree_at:

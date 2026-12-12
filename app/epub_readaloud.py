@@ -133,9 +133,9 @@ def _get_excluded_tags(media_type):
 
 def _is_excluded_tag(tag, excluded_tags):
     # Head is an exact XHTML name. Match the importer's case-insensitive
-    # skip names in XHTML and SVG. Keep the text/html walk unchanged.
+    # skip names in every namespace. Keep the text/html walk unchanged.
     if excluded_tags is _XHTML_EXCLUDE:
-        return tag == _XHTML_HEAD or is_xhtml_skipped_tag(_local(tag), _namespace(tag))
+        return tag == _XHTML_HEAD or is_xhtml_skipped_tag(_local(tag))
     return tag in excluded_tags or _local(tag) in excluded_tags
 
 
@@ -817,7 +817,11 @@ def get_literal_xhtml_markup(markup):
     """Quote internal references before ElementTree can expand them."""
     if '<!ENTITY' not in markup:
         return markup
-    return cut_xml_subtrees(markup, omit_hidden=False, literal_entities=True).visible
+    try:
+        return cut_xml_subtrees(markup, omit_hidden=False, literal_entities=True).visible
+    except ValueError as error:
+        # Both chapter readers handle malformed XML through the tree parser.
+        raise ET.ParseError(str(error)) from error
 
 
 def is_head_body_chapter(root):

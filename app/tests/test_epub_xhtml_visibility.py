@@ -4,6 +4,7 @@ import unittest
 from epub_readaloud import get_spoken_text, get_xhtml_segments
 from routers.script import extract_epub_text
 from tests.test_epub_head_metadata import _make_epub_to, _report_rows
+from tests.test_epub_hidden_attribute import make_epub
 from tests.test_epub_readaloud_title_prefix import XHTML_NS, _build, _clips, _make_epub
 
 
@@ -15,12 +16,22 @@ class XhtmlVisibilityTests(unittest.TestCase):
                               '<title>Gamma</title></svg></body>', 'Alpha.'),
                 ('prefixed script', '<body><p>Alpha.</p><h:script>Gamma</h:script></body>', 'Alpha.'),
                 ('uppercase script', '<body><p>Alpha.</p><SCRIPT>Gamma</SCRIPT></body>', 'Alpha.'),
+                ('foreign script', '<body><p>Alpha.</p><m xmlns="urn:other">'
+                                   '<script>Gamma</script></m></body>', 'Alpha.'),
+                ('foreign title', '<body><p>Alpha.</p><m xmlns="urn:other">'
+                                  '<title>Gamma</title></m></body>', 'Alpha.'),
+                ('foreign style', '<body><p>Alpha.</p><m xmlns="urn:other">'
+                                  '<style>Gamma</style></m></body>', 'Alpha.'),
+                ('foreign prefix', '<body><p>Alpha.</p><x:script xmlns:x="urn:other">'
+                                   'Gamma</x:script></body>', 'Alpha.'),
                 ('loose text', 'Gamma.<body><p>Alpha.</p></body>Delta.', 'Gamma.\n\nAlpha.\n\nDelta.'),
                 ('bare body', 'Before.<body>Alpha.</body>After.', 'Before.\n\nAlpha.\n\nAfter.'),
                 ('loose span', '<span>Gamma.</span><body><p>Alpha.</p></body>', 'Gamma.\n\nAlpha.'),
                 ('hidden bodies', '<body hidden=""><p>Secret.</p></body><p>Alpha.</p>'
                                   '<div hidden=""><body>Secret.</body></div>', 'Alpha.'),
                 ('prefix', '<h:body><h:p>Alpha.</h:p><h:p>Beta.</h:p></h:body>', 'Alpha.\n\nBeta.'),
+                ('prefixed break', '<body><h:p>Alpha.</h:p><h:br/><h:p>Beta.</h:p></body>',
+                                   'Alpha.\n\nBeta.'),
                 ('CDATA', '<body><p><![CDATA[Alpha.]]></p></body>', 'Alpha.'),
                 ('literal CDATA', '<body><p><![CDATA[Rain & fog <today>.]]></p></body>', 'Rain & fog <today>.'),
                 ('entity', '<body><p>&e; one.</p></body>', '&e; one.'),
@@ -28,6 +39,8 @@ class XhtmlVisibilityTests(unittest.TestCase):
                 ('subset', '<body><p>Go on.</p></body>', 'Go on.'),
                 ('head title', '<head><title><body>Wrong.</body></title>'
                                '<body><p>Alpha.</p></body></head>', 'Alpha.'),
+                ('foreign head script', '<head><script xmlns="urn:other"><body>Wrong.</body>'
+                                        '</script><body><p>Alpha.</p></body></head>', 'Alpha.'),
                 ('head script', '<head><h:script><body>Wrong.</body></h:script>'
                                 '<body><p>Alpha.</p></body></head>', 'Alpha.')):
             prolog = dtd if case in ('entity', 'entity name', 'subset') else ''
@@ -56,6 +69,74 @@ class XhtmlVisibilityTests(unittest.TestCase):
                         joined, _ = _clips(_build(raw, [' '.join(texts)], qwen=qwen)[0])
                         self.assertEqual(' '.join(texts), ' '.join(clip[1] for clip in joined))
                         self.assertEqual(len(texts) if qwen else 1, len(joined))
+
+    def test_entity_rewrite_preserves_the_spine_error(self):
+        dtd = '<!DOCTYPE html [<!ENTITY e "x">]>'
+        for case, prolog, body, spoken in (
+                ('mismatched', '', '<p>one.', 'One one.'),
+                ('mismatched with entity', dtd, '<p>&e; one.', 'One one.'),
+                ('unusable encoding', '<?xml version="1.0" encoding="punycode"?>' + dtd,
+                 '<p>&e; one.</p>', get_spoken_text('&e; one.'))):
+            doc = f'{prolog}<html xmlns="{XHTML_NS}"><body>{body}</body></html>'
+            raw = _make_epub({'ch1.xhtml': doc}, [('ch1.xhtml', 'One')])
+            with self.subTest(case=case), self.assertRaisesRegex(
+                    ValueError, r'^Spine document is malformed: OEBPS/ch1\.xhtml$'):
+                _build(raw, [spoken])
+
+    def test_literal_entities_control_the_head_body_fallback(self):
+        # The literal reference has a spoken word. Expanding it to an
+        # ornament would select the body inside the head instead.
+        doc = (f'<!DOCTYPE html [<!ENTITY e "*">]><html xmlns="{XHTML_NS}">'
+               '<head><body><p>Wrong.</p></body></head><p>&e;</p></html>')
+        raw = _make_epub({'ch1.xhtml': doc}, [])
+        self.assertEqual('&e;', extract_epub_text('test.epub', archive_bytes=raw))
+        self.assertEqual('&e;', get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
+
+    def test_utf16_internal_reference_stays_literal_in_both_overlays(self):
+        doc = ('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE html [<!ENTITY e "Sub">]>'
+               f'<html xmlns="{XHTML_NS}"><head><title>T</title></head>'
+               '<body><p>&e; one.</p></body></html>')
+        raw = _make_epub({'ch1.xhtml': doc.encode('utf-16')}, [('ch1.xhtml', 'one')])
+        text = extract_epub_text('test.epub', archive_bytes=raw)
+        self.assertEqual('&e; one.', text)
+        self.assertEqual(text, get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
+        for qwen in (False, True):
+            with self.subTest(qwen=qwen):
+                clips, _ = _clips(_build(raw, [get_spoken_text(text)], qwen=qwen)[0])
+                self.assertEqual([text], [clip[1] for clip in clips])
+
+    def test_loose_text_between_bodies_needs_separate_chunk_targets(self):
+        doc = (f'<html xmlns="{XHTML_NS}"><body><p>Alpha.</p></body>'
+               'Mid.<body><p>Beta.</p></body></html>')
+        raw = _make_epub({'ch1.xhtml': doc}, [('ch1.xhtml', 'Alpha.')])
+        parts = extract_epub_text('test.epub', archive_bytes=raw).split('\n\n')
+        self.assertEqual(['Alpha.', 'Mid.', 'Beta.'], parts)
+        clips, _ = _clips(_build(raw, parts)[0])
+        self.assertEqual(parts, [clip[1] for clip in clips])
+        with self.assertRaisesRegex(ValueError, 'cannot be grouped under one wrapper'):
+            _build(raw, [' '.join(parts)])
+        clips, _ = _clips(_build(raw, [' '.join(parts)], qwen=True)[0])
+        self.assertEqual(parts, [clip[1] for clip in clips])
+
+    def test_only_xhtml_starts_a_paragraph_at_the_body(self):
+        doc = f'<html xmlns="{XHTML_NS}">Before.<body>Alpha.</body></html>'
+        for media, expected in (('text/html', 'Before.Alpha.'),
+                                ('application/xhtml+xml', 'Before.\n\nAlpha.')):
+            with self.subTest(media=media):
+                raw = make_epub('', raw_document=doc, media_type=media, toc_links=[])
+                self.assertEqual(expected, extract_epub_text('test.epub', archive_bytes=raw))
+
+    def test_aligned_sentences_follow_the_spine_media_type(self):
+        doc = (f'<html xmlns="{XHTML_NS}"><body><p>Alpha. <title>Beta.</title>'
+               ' Gamma.</p></body></html>')
+        for media, spoken, ends in (
+                ('text/html', 'Alpha. Beta. Gamma.', ['00:00:00.250', '00:00:00.500', '00:00:00.750']),
+                ('application/xhtml+xml', 'Alpha. Gamma.', ['00:00:00.250', '00:00:00.500'])):
+            with self.subTest(media=media):
+                raw = make_epub('', raw_document=doc, media_type=media)
+                self.assertEqual(spoken, get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')[2])
+                clips, _ = _clips(_build(raw, [spoken], qwen=True)[0])
+                self.assertEqual(ends, [clip[3] for clip in clips])
 
     def test_inserted_label_maps_only_to_the_spoken_paragraph(self):
         for bodyless in (False, True):

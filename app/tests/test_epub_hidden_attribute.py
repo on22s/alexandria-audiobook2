@@ -3821,6 +3821,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
 
     def test_cdata_text_is_narrated_in_xhtml_and_omitted_in_html(self):
         # XML treats CDATA as text. The two HTML tokenizers omit it.
+        # The XHTML disagreement with load_epub is tracked as a leftover issue.
         from tests.test_epub_readaloud_title_prefix import _build
         doc = ('<?xml version="1.0" encoding="utf-8"?>' + self._page(
             'Alpha <![CDATA[Gamma]]> Omega.')).encode()
@@ -4617,6 +4618,12 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'XHTML script with a prefix': (self._narrated_doc(
                 body=f'<h:script xmlns:h="{xhtml}">表紙</h:script>'),
                 {'text/html extraction', 'text/html load_epub', 'application/xhtml+xml load_epub'}),
+            'script in a foreign default namespace': (self._narrated_doc(
+                body='<m xmlns="urn:other"><script>表紙</script></m>'), set()),
+            'style in a foreign default namespace': (self._narrated_doc(
+                body='<m xmlns="urn:other"><style>表紙</style></m>'), set()),
+            'title in a foreign default namespace': (self._narrated_doc(
+                body='<m xmlns="urn:other"><title>表紙</title></m>'), html_read_aloud),
             # Damage XHTML extraction narrates after its XML cut.
             'xmp close hidden in a PI': (self._narrated_doc(
                 body='<xmp><?x </xmp> ?><!-- 表紙 --></xmp>'), extraction),
@@ -4728,8 +4735,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'reading text after a nested reading, inside a prefixed style': (
                 self._narrated_doc(body='<x:style xmlns:x="urn:x"><ruby>Kan<rt>x'
                                         '<rt>y</rt>表紙</rt></ruby></x:style>'),
-                {'application/xhtml+xml extraction', 'text/html extraction',
-                 'application/xhtml+xml read-aloud'}),
+                {'text/html extraction'}),
             'reading text after a nested reading, inside a body title': (
                 self._narrated_doc(body='<title><ruby>Kan<rt>x<rt>y</rt>表紙</rt>'
                                         '</ruby></title>'), html_read_aloud),
@@ -4768,14 +4774,15 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             body='<p>A <span hidden="hidden"><!--> 表紙 --></span> b.</p>'), set())
         rows['a comment that starts "<!-->" beside a hidden span'] = (self._narrated_doc(
             body='<p>A <span hidden="hidden">x</span> b.</p><!--> 表紙 -->'), set())
-        # Round 6 (score 4 N1): XHTML extraction cuts only a chapter that may
-        # open a skipped element, hold "hidden" or open a head; otherwise it
-        # tokenizes the chapter as it is, where the PI still ends the xmp.
+        # Without an XML cut the PI still ends the xmp. A prefixed tag
+        # also triggers the cut in a well-formed headless chapter (#2660).
         bare = (f'<html xmlns="{xhtml}">{{head}}<body><p>Hello there.</p>{{inner}}'
                 '</body></html>')
         for label, head, inner, narrators in (
                 ('xmp close hidden in a PI, no head', '',
                  '<xmp><?x </xmp> ?><!-- 表紙 --></xmp>', set()),
+                ('xmp close hidden in a PI, prefixed paragraph', '',
+                 f'<h:p xmlns:h="{xhtml}"/><xmp><?x </xmp> ?><!-- 表紙 --></xmp>', extraction),
                 ('xmp close hidden in a PI, a head without a title',
                  '<head><meta name="a" content="b"/></head>',
                  '<xmp><?x </xmp> ?><!-- 表紙 --></xmp>', extraction),
@@ -4828,6 +4835,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             'a body inside the head, after a PI comment': set(),
             'xmp close in a hidden comment and in a PI': set(),
             'xmp close hidden in a PI, a head without a title': set(),
+            'xmp close hidden in a PI, prefixed paragraph': set(),
             'xmp close in a style comment, no head': set(),
             'xmp close in a hidden comment and in a PI, no head': set(),
         } if _is_legacy_tokenizer() else {}
