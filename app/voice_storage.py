@@ -18,7 +18,7 @@ def raise_book_fault(error):
         return
     if fault.key:
         raise AppError(fault.status_code, fault.detail, key=fault.key) from error
-    raise AppError(fault.status_code, fault.detail, key='safety.generation.book_recovery_detail',
+    raise AppError(fault.status_code, f'{fault.detail}', key='safety.generation.book_recovery_detail',
                    values={'detail': fault.detail}) from error
 
 
