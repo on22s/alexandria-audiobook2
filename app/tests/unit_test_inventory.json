@@ -14491,6 +14491,10 @@
     , "tests.test_readalong_qwen.QwenRouteTests.test_capability_endpoint"
     , "tests.test_readalong_qwen.QwenRouteTests.test_route_explicit_unavailable_refuses"
     , "tests.test_readalong_qwen.QwenRouteTests.test_route_start_pins_policy"
+    , "tests.test_readalong_qwen.ReadaloudOwnerTests.test_alignment_close_failure_holds_claim_until_job_empties"
+    , "tests.test_readalong_qwen.ReadaloudOwnerTests.test_ordinary_editor_error_is_reported_and_releases_the_claim"
+    , "tests.test_readalong_qwen.ReadaloudOwnerTests.test_runtime_identity_failure_holds_claim_until_job_empties"
+    , "tests.test_readalong_qwen.ReadaloudOwnerTests.test_source_capture_preserves_cleanup_error_without_selected_source"
   ]
   , "test_readalong_r2": [
     "tests.test_readalong_r2.ReadalongR2DownloadTests.test_downloads_reject_take_and_book_switches_over_http"
