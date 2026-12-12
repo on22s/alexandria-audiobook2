@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
-# run_subset.sh — focused 4-book corpus run (post-WAV-wrap-fix).
-# Pairs are hardcoded so the run is reproducible regardless of what's in
-# Desktop/books at any given moment.
+# Copy run_subset.example.list to run_subset.local.list beside this script.
+# Use literal paths. Relative paths start in AUDIO_DIR and SOURCE_DIR.
 
 set -u
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 source "$SCRIPT_DIR/run_chains/lib/subset_outputs.sh" || exit 1
-AUDIO_DIR=${AUDIO_DIR:?Set AUDIO_DIR to the audiobook directory}
-SOURCE_DIR=${SOURCE_DIR:?Set SOURCE_DIR to the source-book directory}
 OUT_DIR="$SCRIPT_DIR/test_corpus_output"
 MODEL="Qwen2.5-14B-Instruct-Q6_K.gguf"
 FALLBACK="Gemma-4-E4B-Uncensored-HauhauCS-Aggressive-Q8_K_P.gguf"
@@ -18,13 +15,29 @@ if ! rm -f -- "$OUT_DIR/DONE.flag" "$OUT_DIR/ABORTED.flag"; then
     exit 1
 fi
 
-# audio | source pairs (separator is `|`)
-PAIRS=(
-    "$AUDIO_DIR/J Michael Tatum Spice and Wolf, Vol. 10-converted.wav|$SOURCE_DIR/Spice and Wolf - Volume 10 [Yen Press][Kobo].epub"
-    "$AUDIO_DIR/Cliff Kurt Mushoku Tensei-converted.wav|$SOURCE_DIR/Mushoku Tensei - Volume 01.epub"
-    "$AUDIO_DIR/Cherami Leigh Cyberpunk 2077-converted.wav|$SOURCE_DIR/Cyberpunk 2077.epub"
-    "$AUDIO_DIR/Michael Kramer The Hero of Ages-converted.wav|$SOURCE_DIR/Hero of Ages .epub"
-)
+list="$SCRIPT_DIR/run_subset.local.list"
+if [[ ! -f "$list" ]] || ! mapfile -t pairs < "$list" || (( ${#pairs[@]} == 0 )); then
+    echo "Provide run_subset.local.list with one wav|source pair per line. See run_subset.example.list." >&2
+    exit 1
+fi
+
+# Check the entire list before starting the first worker.
+audios=()
+sources=()
+for pair in "${pairs[@]}"; do
+    pair=${pair%$'\r'}
+    if [[ ! $pair =~ ^([^|]+)\|([^|]+)$ ]]; then
+        echo "Invalid run_subset.local.list line $((${#audios[@]} + 1)). Expected wav|source." >&2
+        exit 1
+    fi
+    audio=${BASH_REMATCH[1]}
+    source=${BASH_REMATCH[2]}
+    [[ $audio = /* ]] || audio="${AUDIO_DIR:?Set AUDIO_DIR to the audiobook directory}/$audio"
+    [[ $source = /* ]] || source="${SOURCE_DIR:?Set SOURCE_DIR to the source-book directory}/$source"
+    audios+=("$audio")
+    sources+=("$source")
+done
+count=${#pairs[@]}
 
 notify() {
     # Best-effort desktop notification + audible bell. Failures are ignored
@@ -35,17 +48,15 @@ notify() {
 }
 
 start_epoch=$(date +%s)
-i=0
-for pair in "${PAIRS[@]}"; do
-    i=$((i+1))
-    audio="${pair%%|*}"
-    source="${pair#*|}"
+for ((i=1; i<=count; i++)); do
+    audio=${audios[i-1]}
+    source=${sources[i-1]}
     stem=$(basename "$audio" | sed 's/\.[^.]*$//')
     output="$OUT_DIR/dataset_${stem}.zip"
 
     echo ""
     echo "═════════════════════════════════════════════════════════════════"
-    echo "[$i/${#PAIRS[@]}] $stem"
+    echo "[$i/$count] $stem"
     echo "  audio  : $audio"
     echo "  source : $source"
     echo "  output : $output"
@@ -64,8 +75,8 @@ for pair in "${PAIRS[@]}"; do
     if (( rc == 130 )); then
         echo ""
         echo "Wrapper exited 130 (user aborted). Stopping subset run."
-        echo "Stopped after $i/${#PAIRS[@]}" > "$OUT_DIR/ABORTED.flag"
-        notify "Alexandria subset aborted" "Stopped after $i/${#PAIRS[@]} books. See $OUT_DIR/"
+        echo "Stopped after $i/$count" > "$OUT_DIR/ABORTED.flag"
+        notify "Alexandria subset aborted" "Stopped after $i/$count books. See $OUT_DIR/"
         exit 130
     fi
     if (( rc != 0 )); then
@@ -78,13 +89,13 @@ elapsed=$(( $(date +%s) - start_epoch ))
 hrs=$(( elapsed / 3600 ))
 mins=$(( (elapsed % 3600) / 60 ))
 echo ""
-echo "All ${#PAIRS[@]} runs complete in ${hrs}h ${mins}m."
+echo "All $count runs complete in ${hrs}h ${mins}m."
 
 # Sentinel + notification so the user knows it's done without polling tmux.
 if ! {
     echo "Completed: $(date -Iseconds)"
     echo "Elapsed:   ${hrs}h ${mins}m"
-    echo "Books:     ${#PAIRS[@]}"
+    echo "Books:     $count"
     echo "Outputs:"
     print_subset_outputs "$OUT_DIR"
 } > "$OUT_DIR/DONE.flag"; then
@@ -93,4 +104,4 @@ if ! {
     exit 1
 fi
 
-notify "Alexandria subset complete" "${#PAIRS[@]} books done in ${hrs}h ${mins}m. See $OUT_DIR/"
+notify "Alexandria subset complete" "$count books done in ${hrs}h ${mins}m. See $OUT_DIR/"
