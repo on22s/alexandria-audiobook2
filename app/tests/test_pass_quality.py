@@ -802,23 +802,16 @@ class InchMarkTests(unittest.TestCase):
                 self.assertEqual(
                     [row["text"] for row in analysis["regions"] if row["type"] == "SPOKEN"],
                     [source[a:b] for a, b in spoken_spans(source, "paired_quotes")])
-                if not any("“" in row["text"] for row in analysis["regions"]
-                           if row["type"] == "SPOKEN"):
-                    # The gate's delimiter predicate is `main`'s: a stripped
-                    # entry with no `„` still reads a digit-adjacent `“` as a
-                    # delimiter, so only the rows without one can pass here.
-                    self.assertTrue(validate_segment_quality(
-                        source, analysis["regions"],
-                        quote_analysis=analysis)["passed"])
+                self.assertTrue(validate_segment_quality(
+                    source, analysis["regions"], quote_analysis=analysis)["passed"])
 
-        # Documented limit, unchanged from `main`'s predicate: a SPOKEN entry
-        # that keeps a German inch mark fails closed as `mixed_quote_region`
-        # because `is_inch_mark("“")` is false outside a `„` context (L3).
+        # Only the source's measurement survives. Keeping the real closing
+        # delimiter still mixes quote marks into a row (#2984).
         inch_source = prefix + '„Es ist 6“ breit“, sagte er.'
         inch_analysis = analyze_outer_quote_regions(inch_source)
-        inch_report = validate_segment_quality(
-            inch_source, inch_analysis["regions"], quote_analysis=inch_analysis)
-        self.assertFalse(inch_report["passed"])
+        rows = list(inch_analysis["regions"])
+        rows[-2] = {**rows[-2], "text": "Es ist 6“ breit“"}
+        inch_report = validate_segment_quality(inch_source, rows, quote_analysis=inch_analysis)
         self.assertIn("mixed_quote_region",
                       {finding["code"] for finding in inch_report["findings"]})
 
@@ -955,8 +948,9 @@ class InchMarkTests(unittest.TestCase):
         source = prefix + '„Na 6“.” Jest dobrze.'
         analysis = analyze_outer_quote_regions(source)
         self.assertEqual(
-            [('SPOKEN', 'A powiedziała. B powiedziała. C powiedziała. '
-                        'D powiedziała. E powiedziała. Na 6. Jest dobrze.')],
+            [row for letter in 'ABCDE'
+             for row in [('SPOKEN', letter), ('NARRATOR', 'powiedziała.')]]
+            + [('SPOKEN', 'Na 6. Jest dobrze.')],
             [(row["type"], row["text"]) for row in analysis["regions"]])
         self.assertEqual(["inferred_missing_close_quote"],
                          [repair["code"] for repair in analysis["repairs"]])

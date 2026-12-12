@@ -35,10 +35,11 @@ REPLACEMENTS = (
      "                if paragraph_tail.count('”') >= 2:\n"),
     ("                next_close = closers_after(index, 1)\n"
      "                if (next_close and text.find('“', index + 1, next_close[0]) < 0\n"
+     "                        and text.find('„', index + 1, next_close[0]) < 0\n"
      "                        and not _is_inch_mark(text, next_close[0], '”')):\n",
      "                paragraph_tail = _BLANK_LINE.split(text[index + 1:], 1)[0]\n"
      "                next_close = paragraph_tail.find('”')\n"
-     "                next_open = paragraph_tail.find('“')\n"
+     "                next_open = next((i for i, c in enumerate(paragraph_tail) if c in '“„'), -1)\n"
      "                _TAIL_DECISIONS['closer', (\n"
      "                    'no closer' if next_close < 0\n"
      "                    else 'opener first' if 0 <= next_open < next_close\n"
@@ -91,6 +92,7 @@ CASES = {
     "decorative closers": "“Ha!”Haha!”Hahaha!” he cried.",
     # The next opener comes first, so the speech closes here.
     "opener before closer": "“Ha!” he said. “Go.”",
+    "low opener before closer": "„A” she said. „B” he said.",
     # The next closer is an inch mark in narration.
     "inch mark ahead": "“Ha!” he said, holding a 6” board.",
     # The next closer is past a blank line.

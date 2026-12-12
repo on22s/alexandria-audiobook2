@@ -1158,7 +1158,8 @@ def classify_german_high_marks(text):
     def is_closer_shaped_german(pos):
         """False when `pos` is shaped like an English opener (` “Word` or `(“Word`)."""
         if is_opener_shaped(text, pos):
-            return False
+            # A padded German closer may precede the tag's comma (#2473).
+            return text.startswith(",", pos + 1)
         if (pos > 0 and text[pos - 1] in "([{"
                 and pos + 1 < len(text) and text[pos + 1].isalpha()):
             return False
@@ -1352,6 +1353,12 @@ def classify_german_high_marks(text):
                                                   and text.find("”", closer + 1) >= 0)
                     else:
                         opens_english = True
+                elif (text[pos - 1].isalpha() and _is_closer_shaped(text, pos)
+                      and (not later_closer_in_segment(pos, after)
+                           or is_opener_shaped(text, quotes[after]))):
+                    # A German title ends here even when the next speech
+                    # opens with the same mark (#2982).
+                    opens_english = False
                 elif later_closer_in_segment(pos, after):
                     opens_english = True
                 else:
@@ -1365,6 +1372,11 @@ def classify_german_high_marks(text):
             else:
                 opens_english = False
                 stray = False
+            # A Polish title can leave a pending low mark. The next
+            # English speech may itself start with another such title.
+            if (closer is not None and mark_at[closer] == "„" and is_opener_shaped(text, pos)
+                    and text[pos + 1].isalpha()):
+                opens_english = True
             if opens_english or not de_stack:
                 opens.add(pos)
                 if stray and de_stack:
@@ -1976,6 +1988,42 @@ def _get_convention_pairs(spans):
             furthest = end
 
 
+def _get_low_high_pairs(text, closes, inches):
+    """Pair shared closers with the innermost opener in a balanced paragraph.
+
+    The separate convention scans can both take the same title closer, or
+    match a Polish opener to a later German speech (#2983). Leave damaged
+    paragraphs and continuations to the existing recovery scans.
+    """
+    if "„" not in text or "”" not in text or "“" not in text:
+        return {}
+    pairs = {}
+    marks = re.compile("[„“”]")
+    start = 0
+    for stop in (*_paragraph_break_offsets(text), len(text)):
+        begin, start = start, stop
+        if any(text.find(mark, begin, stop) < 0 for mark in "„“”"):
+            continue
+        stack, pending = [], {}
+        for match in marks.finditer(text, begin, stop):
+            pos = match.start()
+            if pos in inches:
+                continue
+            if text[pos] == "„" or (text[pos] == "“" and pos not in closes):
+                stack.append(pos)
+            elif (not stack or stack[-1] + 1 == pos
+                  or (pos in closes and text[stack[-1]] != "„")):
+                break
+            elif not is_inch_mark(text, pos, text[pos], True, opener=text[stack[-1]]):
+                pending[stack.pop()] = pos
+        else:
+            # Only Polish pairs compete with English for a right double
+            # quote. Keep the German OCR ranges used by preflight (#2518).
+            if not stack and any(text[a] == "„" and text[b] == "”" for a, b in pending.items()):
+                pairs.update(pending)
+    return pairs
+
+
 def _paired_spans(text):
     spans = []
     used_de = set()  # a `„` consumed by one closer convention is not reused
@@ -1987,6 +2035,9 @@ def _paired_spans(text):
     # looking for openers and vice versa (#2357).
     closes, opens = _ambiguous_mark_roles(text)
     inches = classify_german_high_marks(text)[2]
+    shared = _get_low_high_pairs(text, closes, inches)
+    spans.extend((start + 1, end) for start, end in shared.items())
+    used_de.update(start for start in shared if text[start] == "„")
 
     def prepare():
         """-> (breaks, offsets where a paragraph begins), built once per call.
@@ -2226,7 +2277,7 @@ def _paired_spans(text):
 
             def next_opener(search_from):
                 candidate = next_any_opener(search_from)
-                while candidate != -1 and candidate in used_de:
+                while candidate != -1 and (candidate in shared or candidate in used_de):
                     candidate = next_any_opener(candidate + 1)
                 return candidate
 

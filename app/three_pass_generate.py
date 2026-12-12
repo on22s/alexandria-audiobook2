@@ -1936,7 +1936,7 @@ def has_quote_boundaries(analysis):
     """True when the marks split the chunk at a boundary the segment gate can
     check: more than one region, or a quote open at either edge. Without one
     "quotes" mode keeps the marks' split `quote_forced`."""
-    return bool(not analysis.get("unverified_dash")
+    return bool(not analysis.get("unverified_dash") and not analysis.get("unverified_low_high")
                 and (len(analysis["regions"]) > 1 or analysis.get("initial_depth")
                      or analysis.get("final_depth")))
 
@@ -1948,6 +1948,8 @@ def is_marks_split_unvouched(analysis):
     single-quoted speech is unvouched (an exact displayed object excepted: the
     gate pins that partition), or the analysis dropped a closing mark it could
     not pair and found no boundary, so the speech before it is narrated."""
+    if analysis.get("unverified_low_high"):
+        return True
     if is_single_quote_split_unvouched(analysis):
         return not analysis.get("exact_displayed_object")
     return not has_quote_boundaries(analysis) and any(
@@ -1995,6 +1997,8 @@ def _decide_quote_regions(mode, chunk, analysis, quoted_must_be_spoken, unquoted
         # the pre-#2690 split.
         return None, None, "auto_quote_unverified"
     spans = analysis.get("auto_quote_spans") if policy else None
+    if policy is True and not spans:
+        spans = analysis.get("auto_quote_straight_defaults")
     if spans:
         if auto_quote_roles == LEGACY_AUTO_QUOTE_ROLES:
             return None, None, "auto_quote_roles_legacy"
