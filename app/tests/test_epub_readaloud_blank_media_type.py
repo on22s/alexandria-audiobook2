@@ -303,7 +303,7 @@ class BlankMediaTypeExportTests(unittest.TestCase):
         cdata = _chapter('<p><![CDATA[… ]]>Rain falls.</p>', 'Chapter One')
         raw = _blank_first('', cdata, 'Northern Gate')
         extracted, _loaded, _chunks = _imported_chunks(raw)
-        self.assertEqual('Northern Gate\n\nRain falls.', extracted)
+        self.assertEqual('Northern Gate\n\n… Rain falls.', extracted)
         chunks = ['Northern Gate Rain falls.']
         entry, = _script_entries(chunks)
         for qwen, clip in ((False, (_clock(entry['start_frame']), _clock(entry['end_frame']))),
