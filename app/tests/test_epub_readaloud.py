@@ -1529,6 +1529,12 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                        + _NCX.replace(b'Chapter One', label).replace(
                            b'</ncx>', b'<note>' + bad + b'</note></ncx>'))
                 raw = self._epub2(_make_source_epub(), ncx)
+                # The later retained-copy check cannot protect direct NCX callers.
+                manifest = {'ncx': {'path': 'OEBPS/toc.ncx',
+                                    'media_type': 'application/x-dtbncx+xml'}}
+                with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
+                                            'looks mostly UTF-8.*OEBPS/toc.ncx'):
+                    get_ncx_points(raw, manifest, 'OEBPS/content.opf')
                 with self.assertRaisesRegex(alignment.EpubMarkupRefusal,
                                             'looks mostly UTF-8.*OEBPS/toc.ncx'):
                     build_epub_readaloud(retained_epub_bytes=raw, audio_bytes=b'\xff\xfbx',
