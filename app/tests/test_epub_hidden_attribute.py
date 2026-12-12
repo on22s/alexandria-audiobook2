@@ -3468,6 +3468,16 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                      'éBAD&#xFDD0;', 'éBAD&#64976;'):
             with self.subTest(body=body):
                 self.assertIsNone(alignment.get_epub_markup_refusal(page(body)))
+        # A hex or decimal reference to either mark inside a narrated entity
+        # is counted as written, so the entity's UTF-8 still decides.
+        for mark in ('&#xFDD1;', '&#64977;'):
+            entity = self._page('&e;', declaration=(
+                '<?xml version="1.0" encoding="ISO-8859-1"?>'
+                f'<!DOCTYPE html [<!ENTITY e "ééBAD{mark}">]>')).encode().replace(
+                    b'BAD', b'\x92')
+            with self.subTest(entity_mark=mark):
+                self.assertRegex(str(alignment.get_epub_markup_refusal(entity)),
+                                 'mostly UTF-8 but declares ISO-8859-1')
         # A literal negative mark must never cancel real decode damage.
         damaged = self._page('\ufdd1BAD').encode().replace(b'BAD', b'\xff')
         self.assertIn('not valid utf-8', str(alignment.get_epub_markup_refusal(damaged)))

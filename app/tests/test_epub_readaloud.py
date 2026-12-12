@@ -1266,6 +1266,17 @@ class MislabelledPackageDocumentTests(unittest.TestCase):
                 self.assertEqual(2, validate_epub_readaloud(built)['smil_files'])
                 with zipfile.ZipFile(io.BytesIO(built)) as archive:
                     self.assertEqual(ncx, archive.read('OEBPS/toc.ncx'))
+        # Export recovers only strictly valid UTF-8. A label with one stray
+        # byte is never recovered by inserting U+FFFD (#2504 is undecided).
+        ncx = (b'<?xml version="1.0" encoding="ISO-8859-1"?>'
+               + _NCX.replace(b'Chapter One', 'Café Noël'.encode() + b'\x92'))
+        built, _ = build_epub_readaloud(
+            retained_epub_bytes=self._epub2(_make_source_epub(), ncx),
+            audio_bytes=b'\xff\xfbx', audio_filename='audiobook.mp3',
+            script_entries=_script_entries())
+        with zipfile.ZipFile(io.BytesIO(built)) as archive:
+            nav = ET.fromstring(archive.read('OEBPS/nav.xhtml'))
+        self.assertNotIn('\ufffd', nav.find('.//{*}a').text)
 
 
 class Utf32MarkupRefusalReaderTests(unittest.TestCase):

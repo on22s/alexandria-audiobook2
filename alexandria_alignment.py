@@ -1738,8 +1738,8 @@ _UTF8_COMPATIBLE_DECLARATIONS = frozenset({'utf-8', 'utf-8-sig', 'utf-7', 'ascii
 # page of a mislabelled UTF-8 book was narrated as mojibake. Russian under
 # ISO-8859-5 is the weakest case: with letters drawn independently, a 2 to 4
 # character page is refused at up to 1.1e-2 (30 of 66 letters can lead a pair
-# before a capital from А to П, as in ``еА``), and a page of 8 or more characters at
-# 9.1e-6 at most. Real text seldom puts a capital mid-word, so these
+# before a capital from А to П, as in ``еА``), and a page of 8 or more
+# characters at 9.1e-6 at most. Real text seldom puts a capital mid-word, so these
 # overstate the rate (review 5 N4).
 _UTF8_CONTRADICTION_MIN_SEQUENCES_SINGLE_BYTE = 1
 # A multi-byte codec (GBK, GB18030, Big5, Shift_JIS, cp932, EUC-JP, EUC-KR):
@@ -2589,6 +2589,15 @@ EPUB_MAX_EXPANSION_RATIO = 1_000
 
 class EpubCorruptStreamError(zipfile.BadZipFile):
     """A ZIP member whose compressed data is corrupt."""
+
+
+# Every error that means the archive itself is damaged: the ZIP structure
+# (EpubCorruptStreamError is a BadZipFile) or a DEFLATE or LZMA member stream.
+# zipfile imports both codecs optionally. Storage errors stay OSError.
+EPUB_CORRUPT_ARCHIVE_ERRORS = (zipfile.BadZipFile,) + tuple(
+    codec_error for codec_error in (getattr(zipfile.zlib, 'error', None),
+                                    getattr(zipfile.lzma, 'LZMAError', None))
+    if codec_error is not None)
 
 
 def read_epub_member_chunk(source, member, size):

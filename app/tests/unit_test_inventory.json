@@ -6727,6 +6727,7 @@
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_a_navigation_only_book_names_the_skipped_navigation_document"
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_a_navigation_only_refusal_uses_the_single_extraction_pass"
     , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_corrupt_bzip2_is_a_bad_upload_but_storage_errors_are_retryable"
+    , "tests.test_epub_navigation_document.NavigationOnlyImportTests.test_every_corrupt_archive_gets_the_same_keyed_refusal"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_private_use_label_is_malformed_under_every_japanese_label"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_shift_jis_declaration_keeps_the_shared_refusals"
     , "tests.test_epub_navigation_document.ShiftJisNavigationTests.test_a_shift_jis_navigation_document_supplies_its_chapter_labels"

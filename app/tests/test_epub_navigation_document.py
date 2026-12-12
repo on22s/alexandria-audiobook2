@@ -777,6 +777,50 @@ class NavigationOnlyImportTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('temporarily unavailable', response.json()['detail'])
             self.assertEqual([], list(Path(script.UPLOADS_DIR).iterdir()))
 
+    async def test_every_corrupt_archive_gets_the_same_keyed_refusal(self):
+        # #2684: the corrupt-archive class has one answer, whichever layer
+        # (ZIP structure, DEFLATE, LZMA or BZIP2 stream) found the damage.
+        from tests.test_qwen_final_epub_repairs import _corrupt_lzma_metadata_member
+
+        def deflated_member(damage):
+            output = io.BytesIO()
+            with zipfile.ZipFile(io.BytesIO(navigation_epub())) as source, \
+                    zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
+                for info in source.infolist():
+                    archive.writestr(info.filename, source.read(info))
+            raw = bytearray(output.getvalue())
+            with zipfile.ZipFile(io.BytesIO(bytes(raw))) as archive:
+                info = archive.getinfo('one.xhtml')
+            name_len, extra_len = (int.from_bytes(raw[info.header_offset + 26 + n:
+                                                      info.header_offset + 28 + n], 'little')
+                                   for n in (0, 2))
+            start = info.header_offset + 30 + name_len + extra_len
+            damage(raw, start, info.compress_size)
+            return bytes(raw)
+
+        def zero(raw, start, size):
+            raw[start:start + size] = b'\x00' * size
+
+        def flip_first(raw, start, size):
+            raw[start] ^= 0xFF
+
+        whole = navigation_epub()
+        cases = {'deflate zeroed': deflated_member(zero),
+                 'deflate flipped': deflated_member(flip_first),
+                 'truncated': whole[:len(whole) // 2],
+                 'not a zip': b'not a zip',
+                 'empty': b''}
+        if zipfile.lzma:
+            cases['lzma zeroed'] = _corrupt_lzma_metadata_member(whole, 'one.xhtml')
+        async with upload_client() as client:
+            for name, raw in cases.items():
+                with self.subTest(damage=name):
+                    response = await self.post(client, raw)
+                    self.assertEqual(400, response.status_code, response.text)
+                    self.assertEqual('error.upload.epub_corrupt',
+                                     response.json().get('message_key'))
+                    self.assertEqual([], list(Path(script.UPLOADS_DIR).iterdir()))
+
     async def test_a_navigation_only_book_names_the_skipped_navigation_document(self):
         for options in ({'chapter_in_spine': False},
                         {'chapter_in_spine': False, 'cover': True}):
