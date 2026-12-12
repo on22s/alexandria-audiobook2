@@ -2,6 +2,8 @@
 import json
 import os
 
+from validation_reporting import get_text_fingerprint
+
 
 def get_dataset_metadata(path):
     """Read JSONL entries, refusing malformed rows with line-specific errors."""
@@ -117,10 +119,10 @@ def get_training_dataset_preflight(data_dir):
             "audio_count": len(paths), "reference": os.path.relpath(reference, data_dir)}
 
 
-def get_training_reference_preview(text):
-    import sys
-    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
-    return text[:60].encode(encoding, errors="backslashreplace").decode(encoding)
+def get_sample_log_summary(text, index=None):
+    """Identify the exact training text without copying it to the task log."""
+    sample = f"sample={index} " if index is not None else ""
+    return f"{sample}chars={len(text)} {get_text_fingerprint(text)}"
 
 
 def get_training_reference_text(data_dir, ref_audio_path, samples):
@@ -130,20 +132,19 @@ def get_training_reference_text(data_dir, ref_audio_path, samples):
         with open(ref_text_file, "r", encoding="utf-8") as f:
             ref_sample_text = f.read().strip()
         if ref_sample_text:
-            print(f"[DATA] Using ref text from ref_text.txt: '{get_training_reference_preview(ref_sample_text)}...'", flush=True)
+            print(f"[DATA] Using ref text from ref_text.txt: {get_sample_log_summary(ref_sample_text)}", flush=True)
     if not ref_sample_text:
         from lora_evidence import get_file_sha256
         reference_hash = get_file_sha256(ref_audio_path)
-        matched_sample = next((sample for sample in samples
-                               if sample.get("audio_path")
-                               and os.path.isfile(sample["audio_path"])
-                               and get_file_sha256(sample["audio_path"]) == reference_hash), None)
-        if matched_sample is not None:
-            ref_sample_text = matched_sample["text"]
-            print(f"[DATA] Using matching sample text as ref text: '{get_training_reference_preview(ref_sample_text)}...'", flush=True)
-        else:
-            # Legacy datasets: ref.wav is typically the first sample
-            ref_sample_text = samples[0]["text"]
-            print(f"[DATA] Using first sample text as ref text: '{get_training_reference_preview(ref_sample_text)}...'", flush=True)
+        match = next((i for i, sample in enumerate(samples)
+                      if sample.get("audio_path")
+                      and os.path.isfile(sample["audio_path"])
+                      and get_file_sha256(sample["audio_path"]) == reference_hash), None)
+        # Legacy datasets typically use the first sample as ref.wav.
+        index = match if match is not None else 0
+        source = "matching" if match is not None else "first"
+        ref_sample_text = samples[index]["text"]
+        print(f"[DATA] Using {source} sample text as ref text: "
+              f"{get_sample_log_summary(ref_sample_text, index)}", flush=True)
 
     return ref_sample_text
