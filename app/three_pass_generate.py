@@ -1936,7 +1936,7 @@ def has_quote_boundaries(analysis):
     """True when the marks split the chunk at a boundary the segment gate can
     check: more than one region, or a quote open at either edge. Without one
     "quotes" mode keeps the marks' split `quote_forced`."""
-    return bool(not analysis.get("unverified_dash") and not analysis.get("unverified_low_high")
+    return bool(not analysis.get("unverified_dash") and not analysis.get("unverified_quote_split")
                 and (len(analysis["regions"]) > 1 or analysis.get("initial_depth")
                      or analysis.get("final_depth")))
 
@@ -1944,11 +1944,10 @@ def has_quote_boundaries(analysis):
 def is_marks_split_unvouched(analysis):
     """True when Skip may not save the marks' own split of a failed chunk
     (#2700), whatever the quote controls say: "quotes" mode keeps it
-    `quote_forced` because of what the marks themselves show. Either the
-    single-quoted speech is unvouched (an exact displayed object excepted: the
-    gate pins that partition), or the analysis dropped a closing mark it could
-    not pair and found no boundary, so the speech before it is narrated."""
-    if analysis.get("unverified_low_high"):
+    `quote_forced` because the split is ambiguous or a stray closer has
+    left speech in narration. The gate pins an exact displayed object to
+    its own partition."""
+    if analysis.get("unverified_quote_split"):
         return True
     if is_single_quote_split_unvouched(analysis):
         return not analysis.get("exact_displayed_object")
