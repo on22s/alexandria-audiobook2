@@ -9663,6 +9663,10 @@
     , "tests.test_issue_2791_guessed_roles_are_hints.RecoveryPolicyTests.test_an_older_plan_keeps_binding_the_guess"
     , "tests.test_issue_2791_guessed_roles_are_hints.RecoveryPolicyTests.test_the_current_plan_accepts_a_narrated_hint"
   ]
+  , "test_issue_2794_noun_modifier": [
+    "tests.test_issue_2794_noun_modifier.NounModifierTests.test_auxiliary_root_and_first_word_after_the_noun"
+    , "tests.test_issue_2794_noun_modifier.NounModifierTests.test_lead_filter_admits_every_article_and_only_one_intervening_word"
+  ]
   , "test_issue_2797_setup_changed_panel": [
     "tests.test_issue_2797_setup_changed_panel.OtherRecoveryRefusalPanelTests.test_a_late_refusal_cannot_replace_an_active_run"
     , "tests.test_issue_2797_setup_changed_panel.OtherRecoveryRefusalPanelTests.test_other_recovery_409s_keep_the_unreadable_status_panel"
