@@ -2872,6 +2872,8 @@ class ReencodedMetaCharsetTests(unittest.TestCase):
                 '<meta charset="x-unicode20utf8"/>')
         scoped = (f'<é xmlns:h="{escaped}"><h:link charset="latin1"/>'
                   '<h:meta charset="utf-16"/></é>'
+                  # A combining mark is a name character, not a name start (#2674).
+                  f'<e\u0301x xmlns:h="{escaped}"><h:meta charset="utf-16"/></e\u0301x>'
                   f'<a xmlns="urn:other"><b xmlns="{escaped}"><meta charset="utf-16"/></b></a>'
                   '<s:svg xmlns:s="urn:svg" xmlns="urn:other"><meta charset="latin1"/></s:svg>'
                   '<meta charset="utf-16"/>')
