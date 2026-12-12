@@ -3,4 +3,5 @@
 target-version = "py310"
 
 [lint]
-select = ["F", "B", "BLE001", "S110", "S112"]
+# The existing Pyflakes gate owns undefined names and other F findings.
+select = ["B", "BLE001", "S110", "S112"]

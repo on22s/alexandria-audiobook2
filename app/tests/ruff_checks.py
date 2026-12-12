@@ -37,8 +37,10 @@ class RuffGateTests(unittest.TestCase):
 
     def test_clean_then_undefined_name_and_bare_except(self):
         self.check("print('hello')\n", 0)
-        output = self.check("try:\n    print(missing)  # noqa\nexcept:\n    pass\n", 1)
-        self.assertIn("tools/new file.py:2:11: F821", output)
+        # Only Pyflakes owns F findings. An undefined name alone must
+        # never become a second decision here.
+        self.check("print(missing)\n", 0)
+        output = self.check("try:\n    print(missing)\nexcept:  # noqa\n    pass\n", 1)
         self.assertIn("tools/new file.py:3:1: S110", output)
 
     def test_bugbear_and_exception_rules(self):
@@ -59,17 +61,6 @@ class RuffGateTests(unittest.TestCase):
         self.check("\n" + source, 0)
         self.assertIn("BLE001", self.check(source + source, 1))
         self.assertIn("BLE001", self.check(source.replace("print(0)", "print(2)"), 1))
-
-    def test_pyflakes_allowance_is_shared_and_counted(self):
-        self.script = self.root / "app" / "example.py"
-        self.script.parent.mkdir()
-        with patch.object(ruff_gate.pyflakes_baseline, "load_baseline", return_value={
-                "app/example.py: 'os as unused' imported but unused": 1}):
-            source = "def f():\n    import os as unused\n"
-            self.check(source, 0)
-            output = self.check(source + source.replace("f()", "g()"), 1)
-            self.assertIn("F401", output)
-            self.assertIn("1 new", output)
 
     def test_syntax_error_fails_and_missing_executable_cannot_pass(self):
         self.assertIn("invalid-syntax", self.check("def x(:\n", 1))

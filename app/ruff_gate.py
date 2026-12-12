@@ -13,8 +13,6 @@ import subprocess
 import sys
 import tempfile
 
-import pyflakes_baseline
-
 APP = Path(__file__).resolve().parent
 ROOT = APP.parent
 BASELINE = APP / "ruff_baseline.tsv"
@@ -58,26 +56,6 @@ def run_ruff(root, paths):
     return findings
 
 
-def get_pyflakes_key(path, finding, line):
-    """Reuse the existing counts for overlapping app and router findings."""
-    code = finding["code"]
-    message = finding["message"]
-    if code == "F401":
-        # Ruff points to the local alias but omits it from the message.
-        start = finding["location"]["column"] - 1
-        if line[:start].rstrip().endswith(" as"):
-            alias = line[start:finding["end_location"]["column"] - 1]
-            message = message.replace("` imported", f" as {alias}` imported")
-    if code in {"F401", "F811", "F841"}:
-        text = pyflakes_baseline.LINE_NUMBER.sub("line N", message.replace("`", "'"))
-        text = text[:1].lower() + text[1:]
-    elif code == "F541":
-        text = "f-string is missing placeholders"
-    else:
-        return None
-    return f"{path}: {text}"
-
-
 def load_baseline(path):
     counts = Counter()
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -108,10 +86,10 @@ def get_signatures(root, findings):
                 handlers[path] = {node.lineno: node.end_lineno for node in ast.walk(tree)
                                   if isinstance(node, ast.ExceptHandler)}
             end = handlers[path][row]
-        message = pyflakes_baseline.LINE_NUMBER.sub("line N", finding["message"])
+        message = finding["message"]
         content = "\n".join([message, *source[row - 1:end]])
         signature = hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
-        yield path, code, signature, finding, source[row - 1]
+        yield path, code, signature, finding
 
 
 def main(root=ROOT, baseline=BASELINE):
@@ -119,14 +97,10 @@ def main(root=ROOT, baseline=BASELINE):
         paths = get_targets(root)
         findings = run_ruff(root, paths)
         counts = load_baseline(baseline)
-        shared = Counter(pyflakes_baseline.load_baseline(pyflakes_baseline.BASELINE_PATH))
         new = 0
-        for path, code, sig, finding, line in get_signatures(root, findings):
+        for path, code, sig, finding in get_signatures(root, findings):
             message = finding["message"]
-            key = get_pyflakes_key(path, finding, line)
-            if shared[key]:
-                shared[key] -= 1
-            elif counts[path, code, sig]:
+            if counts[path, code, sig]:
                 counts[path, code, sig] -= 1
             else:
                 loc = finding["location"]
