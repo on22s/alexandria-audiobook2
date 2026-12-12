@@ -2623,6 +2623,16 @@ def _get_xhtml_text_cut(content, *, keep_subtree_at=None):
                             omit_xhtml_head=True, keep_subtree_at=keep_subtree_at)
 
 
+def _ensure_head_body_decision(content):
+    # The standalone alignment CLI starts with only the repo root on
+    # sys.path. Load the overlay reader only for the older head-body layout.
+    app_dir = str(Path(__file__).resolve().parent / 'app')
+    if app_dir not in sys.path:
+        sys.path.append(app_dir)
+    from epub_readaloud import get_head_body_chapter_decision
+    return get_head_body_chapter_decision(content)
+
+
 def strip_hidden_xml(content):
     """Return the walker's :class:`XmlSubtreeCut` for ``content``, or ``None``.
 
@@ -2653,9 +2663,11 @@ def strip_hidden_xml(content):
             # Project literal text before ebooklib's HTML tokenizer can
             # discard CDATA or expose part of the internal subset.
             cut = _get_xhtml_text_cut(content)
-            if cut.head_body_start is not None and not cut.visible_text_remains:
-                # Some older chapters put their only body in the head.
-                return _get_xhtml_text_cut(content, keep_subtree_at=cut.head_body_start)
+            if cut.head_body_start is not None:
+                # Decoration outside the head need not carry any spoken words.
+                decision = _ensure_head_body_decision(content)
+                if decision or (decision is None and not cut.visible_text_remains):
+                    return _get_xhtml_text_cut(content, keep_subtree_at=cut.head_body_start)
             return cut
         return cut_xml_subtrees(content)
     except (UnicodeEncodeError, UnicodeDecodeError, ValueError, TypeError,

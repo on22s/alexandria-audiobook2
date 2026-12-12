@@ -137,7 +137,6 @@ from alexandria_alignment import (
     EPUB_CORRUPT_ARCHIVE_ERRORS, EpubMarkupRefusal,
     cut_xml_subtrees,
     decode_epub_markup,
-    encode_epub_markup_as_utf8,
     get_toc_navigation,
     is_safe_epub_member_name,
     validate_epub_manifest_ids,
@@ -1495,13 +1494,9 @@ def _is_head_body_chapter(content, href, text):
     the words test read-aloud applies: the head body is the chapter when the
     rest of the extracted ``text`` says nothing.
     """
-    from epub_readaloud import get_literal_xhtml_markup, get_spoken_words, is_head_body_chapter
-    try:
-        root = parse_epub_xml(
-            encode_epub_markup_as_utf8(get_literal_xhtml_markup(content), preserve_declaration_limit=True), href)
-        return is_head_body_chapter(root)
-    except (ET.ParseError, EpubXmlEncodingError, RecursionError):
-        return not get_spoken_words(text)
+    from epub_readaloud import get_head_body_chapter_decision, get_spoken_words
+    decision = get_head_body_chapter_decision(content, href)
+    return decision if decision is not None else not get_spoken_words(text)
 
 
 def _get_new_xml_stats():

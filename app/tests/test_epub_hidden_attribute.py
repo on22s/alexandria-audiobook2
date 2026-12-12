@@ -3852,6 +3852,8 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
         for inner, after, expected in (
                 ('<p><![CDATA[Head]]></p>', '<body><p><![CDATA[Alpha.]]></p></body>', 'Alpha.'),
                 ('<body><p><![CDATA[Old.]]></p></body>', '', 'Old.'),
+                ('<body><p><![CDATA[Old.]]></p></body>', '<p>***</p>', 'Old.'),
+                ('<body><p><![CDATA[Old.]]></p></body>', '<p>★</p>', '★'),
                 ('<body><p><![CDATA[Old.]]></p></body>', '<body><p>Alpha.</p></body>', 'Alpha.')):
             with self.subTest(inner=inner, after=after):
                 doc = f'<html xmlns="{XHTML_NS}"><head>{inner}</head>{after}</html>'
