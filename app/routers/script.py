@@ -133,9 +133,8 @@ from alexandria_alignment import (
     needs_xhtml_projection,
     get_tolerant_xhtml_markup,
     Html5CommentMixin,
-    is_extraction_doctype_hazard,
+    get_xhtml_text_cut,
     EPUB_CORRUPT_ARCHIVE_ERRORS, EpubMarkupRefusal,
-    cut_xml_subtrees,
     decode_epub_markup,
     get_toc_navigation,
     is_safe_epub_member_name,
@@ -602,7 +601,7 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
         self._xhtml = not html_rcdata
         self.parts = []
         self._pending_newline = 0
-        self._after_paragraph = False
+        self._after_block = False
         # Skipped-element names are kept on a stack only so the EOF
         # diagnostic can name the pending element. End tags pop count-wise
         # (the original tolerant balancing): on the qualified raw/RCDATA
@@ -642,9 +641,9 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         tag = tag.lower()
-        # The XML walk keeps foreign prefixed prose outside XHTML.
-        # Separate it from a preceding paragraph, but keep inline words whole.
-        if self._xhtml and (tag == 'body' or (self._after_paragraph and ':' in tag)):
+        # Foreign prefixes can survive the XML walk even in an XHTML root.
+        # Separate their text after a block, but keep inline words whole.
+        if self._xhtml and (tag == 'body' or (self._after_block and ':' in tag)):
             self._pending_newline = 2
         if tag == RUBY_TAG and self._ruby is None and not self._skip_stack:
             self._ruby = RubyCollector()
@@ -681,8 +680,6 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
 
     def handle_endtag(self, tag):
         tag = tag.lower()
-        if tag == 'p':
-            self._after_paragraph = True
         if self._xhtml and tag == 'body':
             self._pending_newline = 2
         if tag in self.SKIP_TAGS and self._skip_stack:
@@ -696,10 +693,11 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
                 # Tolerant balancing for a mismatched close, matching the
                 # extractor's existing no-name-mismatch policy.
                 self._footnote_stack.remove(tag)
-        if (tag in self.BLOCK_TAGS and tag not in ('br', 'hr')
-                and self._scene_break_text_seen):
-            # The block that followed the rule has ended.
-            self._resolve_pending_scene_break()
+        if tag in self.BLOCK_TAGS and tag not in ('br', 'hr'):
+            self._after_block = True
+            if self._scene_break_text_seen:
+                # The block that followed the rule has ended.
+                self._resolve_pending_scene_break()
         if self._ruby is not None:
             if tag == RUBY_READING_TAG:
                 self._ruby.end_reading()
@@ -888,7 +886,7 @@ class _HTMLTextExtractor(Html5CommentMixin, HTMLParser):
         self._pending_newline = 0
         self.parts.append(data)
         if data.strip():
-            self._after_paragraph = False
+            self._after_block = False
             self._saw_text = True
             self._last_text_was_heading = self._heading_depth > 0
             self._paragraph_tail = (self._paragraph_tail + data)[-400:]
@@ -1023,12 +1021,9 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
                               keep_subtree_at=None) -> str:
     """Omit true XML ignored subtrees, preserving everything outside them.
 
-    The walk itself is :func:`alexandria_alignment.cut_xml_subtrees`, shared
-    with ``load_epub``'s hidden scan (Rule 15): ``xmlns`` stack, self-closing
-    detection, subtree cut and the one hidden predicate. This function keeps
-    only extraction's extra work - its exact lowercased ``SKIP_TAGS``, PI
-    omission, the DOCTYPE prolog hazard, and the anchor / hidden-content
-    report - and the actionable error messages.
+    :func:`alexandria_alignment.get_xhtml_text_cut` shares the XML walk and
+    omission rules with ``load_epub``. Extraction also tracks anchors, reports
+    hidden content and names the resource on failure.
 
     WHY THE WALK MATTERS. Well-formed XHTML can carry literal skipped-element
     markup inside CDATA sections, comments and processing instructions (only
@@ -1101,14 +1096,9 @@ def _omit_xml_ignored_subtrees(html_content: str, *, anchor_ids=None, stats=None
         return None
 
     try:
-        cut = cut_xml_subtrees(
-            html_content,
-            skip_tags=_HTMLTextExtractor.SKIP_TAGS,
-            omit_hidden=omit_hidden,
-            omit_processing_instructions=True,
-            doctype_hazard=is_extraction_doctype_hazard,
+        cut = get_xhtml_text_cut(
+            html_content, omit_hidden=omit_hidden, omit_head=omit_head,
             on_element=track_hidden if stats is not None else None,
-            omit_xhtml_head=omit_head,
             keep_subtree_at=keep_subtree_at,
             relocate_element=keep_anchor if anchor_ids else None,
         )
@@ -1494,9 +1484,8 @@ def _is_head_body_chapter(content, href, text):
     the words test read-aloud applies: the head body is the chapter when the
     rest of the extracted ``text`` says nothing.
     """
-    from epub_readaloud import get_head_body_chapter_decision, get_spoken_words
-    decision = get_head_body_chapter_decision(content, href)
-    return decision if decision is not None else not get_spoken_words(text)
+    from epub_readaloud import get_head_body_chapter_decision
+    return get_head_body_chapter_decision(content, href, get_fallback_text=lambda: text)
 
 
 def _get_new_xml_stats():

@@ -1516,9 +1516,9 @@ def _is_marked_damage_narrated(marked, *, partial=False,
     # may extract alone, which it decides from text the decision cannot see,
     # so that variant is scanned too (#2449).
     try:
-        cuts = [_get_xhtml_text_cut(marked)] if xhtml_cut else []
+        cuts = [get_xhtml_text_cut(marked)] if xhtml_cut else []
         if cuts and cuts[0].head_body_start is not None:
-            cuts.append(_get_xhtml_text_cut(marked, keep_subtree_at=cuts[0].head_body_start))
+            cuts.append(get_xhtml_text_cut(marked, keep_subtree_at=cuts[0].head_body_start))
     except ValueError:
         return True  # extraction refuses what it cannot cut
     for kept in cuts:
@@ -2615,22 +2615,31 @@ def cut_xml_subtrees(content, *, skip_tags=(), omit_hidden=True,
                          head_body_start, dropped_text_line)
 
 
-def _get_xhtml_text_cut(content, *, keep_subtree_at=None):
+def get_xhtml_text_cut(content, *, omit_hidden=True, omit_head=True,
+                       keep_subtree_at=None, on_element=None, relocate_element=None):
     """Project a whole chapter or its head body for the HTML tokenizers."""
     return cut_xml_subtrees(content, skip_tags=HTML_SKIPPED_TAGS,
                             omit_processing_instructions=True,
                             doctype_hazard=is_extraction_doctype_hazard,
-                            omit_xhtml_head=True, keep_subtree_at=keep_subtree_at)
+                            omit_hidden=omit_hidden, omit_xhtml_head=omit_head,
+                            keep_subtree_at=keep_subtree_at, on_element=on_element,
+                            relocate_element=relocate_element)
 
 
-def _ensure_head_body_decision(content):
-    # The standalone alignment CLI starts with only the repo root on
-    # sys.path. Load the overlay reader only for the older head-body layout.
+def _ensure_head_body_decision(content, outside):
+    # The standalone CLI needs app/ for the overlay reader and its lazy
+    # speech imports. Keep that path only for the older layout decision.
     app_dir = str(Path(__file__).resolve().parent / 'app')
-    if app_dir not in sys.path:
-        sys.path.append(app_dir)
-    from epub_readaloud import get_head_body_chapter_decision
-    return get_head_body_chapter_decision(content)
+    original_path = sys.path if app_dir not in sys.path else None
+    if original_path is not None:
+        sys.path = [*original_path, app_dir]
+    try:
+        from epub_readaloud import get_head_body_chapter_decision
+        return get_head_body_chapter_decision(
+            content, get_fallback_text=lambda: _extract_bs4_visible_text(_parse_html_soup(outside)))
+    finally:
+        if original_path is not None:
+            sys.path = original_path
 
 
 def strip_hidden_xml(content):
@@ -2662,12 +2671,11 @@ def strip_hidden_xml(content):
         if _needs_xhtml_text_projection(content):
             # Project literal text before ebooklib's HTML tokenizer can
             # discard CDATA or expose part of the internal subset.
-            cut = _get_xhtml_text_cut(content)
+            cut = get_xhtml_text_cut(content)
             if cut.head_body_start is not None:
                 # Decoration outside the head need not carry any spoken words.
-                decision = _ensure_head_body_decision(content)
-                if decision or (decision is None and not cut.visible_text_remains):
-                    return _get_xhtml_text_cut(content, keep_subtree_at=cut.head_body_start)
+                if _ensure_head_body_decision(content, cut.visible):
+                    return get_xhtml_text_cut(content, keep_subtree_at=cut.head_body_start)
             return cut
         return cut_xml_subtrees(content)
     except (UnicodeEncodeError, UnicodeDecodeError, ValueError, TypeError,

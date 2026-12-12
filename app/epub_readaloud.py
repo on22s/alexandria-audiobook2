@@ -842,14 +842,14 @@ def is_head_body_chapter(root):
     return _get_chapter_segments(root)[1]
 
 
-def get_head_body_chapter_decision(content, href=None):
-    """Return the overlay decision, or None when the chapter cannot be mapped."""
+def get_head_body_chapter_decision(content, href=None, *, get_fallback_text):
+    """Use the overlay decision or, if mapping fails, the words outside the head."""
     try:
         root = parse_epub_xml(
             encode_epub_markup_as_utf8(get_literal_xhtml_markup(content), preserve_declaration_limit=True), href)
         return is_head_body_chapter(root)
     except (ET.ParseError, EpubXmlEncodingError, RecursionError):
-        return None
+        return not get_spoken_words(get_fallback_text())
 
 
 def get_xhtml_segments(archive_bytes, path, max_xml_bytes=MAX_EPUB_READALOUD_XML_BYTES,

@@ -3860,6 +3860,30 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 self.assertEqual(dict.fromkeys(('extraction', 'load_epub', 'read-aloud'), expected),
                                  self._every_reader(doc.encode(), 'application/xhtml+xml'))
 
+    def test_head_body_fallback_uses_spoken_words_in_both_readers(self):
+        from tests.test_epub_head_metadata import DTD
+        # The external DTD lets Expat accept &nbsp; but the overlay tree
+        # cannot resolve it. A silent ornament must not displace the chapter.
+        for outside, expected in (('***', 'Old one.'), ('&nbsp;Other.', 'Other.'), ('★', '★')):
+            with self.subTest(outside=outside):
+                doc = (f'{DTD}<html xmlns="{XHTML_NS}"><head><body><p>Old&nbsp;one.</p></body>'
+                       f'</head><body><p>{outside}</p></body></html>')
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                with self.assertRaisesRegex(ValueError, 'malformed'):
+                    get_xhtml_segments(raw, 'OEBPS/ch1.xhtml')
+                self.assertEqual(expected, extract_epub_text('test.epub', archive_bytes=raw))
+                self.assertEqual(expected, _normalised(_load_bytes(raw)))
+
+    def test_head_body_alignment_releases_the_standalone_app_path(self):
+        import sys
+        doc = (f'<!DOCTYPE html><html xmlns="{XHTML_NS}"><head><body><p>Old.</p></body>'
+               '</head><body><p>***</p></body></html>')
+        app_dir = str(Path(alignment.__file__).resolve().parent / 'app')
+        paths = [entry for entry in sys.path if entry != app_dir]
+        with mock.patch.object(sys, 'path', paths.copy()):
+            self.assertIn('Old.', alignment.strip_hidden_xml(doc).visible)
+            self.assertEqual(paths, sys.path)
+
     def test_comments_end_as_html5_on_every_tokenizer(self):
         # #2707 review 1: 3.10.11's html.parser (the Windows runner) ends a
         # comment at "-- >" but not at "--!>", narrates "<!-->" when no "-->"
@@ -4354,7 +4378,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
     def test_the_decision_skips_what_the_html_extractor_skips(self):
         # #2449: the decision runs extraction's tokenizer itself. The
         # extractor takes its skip set, text/html raw-text tags, cut hints
-        # and DOCTYPE hint from the alignment module (round 6 and #2711,
+        # and XHTML text cut from the alignment module (round 6 and #2711,
         # Rule 15). The root module cannot import ruby_text, so the ruby
         # names are held twice; this pins them.
         self.assertIs(alignment.HTML_SKIPPED_TAGS,
@@ -4363,8 +4387,10 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                       script._HTMLTextExtractor.RCDATA_TAGS)
         self.assertIs(alignment.HTML_SKIP_OPEN_RE, script.HTML_SKIP_OPEN_RE)
         self.assertIs(alignment.XHTML_HEAD_OPEN_RE, script.XHTML_HEAD_OPEN_RE)
-        self.assertIs(alignment.is_extraction_doctype_hazard,
-                      script.is_extraction_doctype_hazard)
+        with mock.patch.object(alignment, "is_extraction_doctype_hazard",
+                               wraps=alignment.is_extraction_doctype_hazard) as hazard:
+            _omit_xml_ignored_subtrees('<!DOCTYPE html [<!ENTITY e "x">]><p>One.</p>')
+            hazard.assert_called_once()
         import ruby_text
         self.assertEqual(
             (ruby_text.RUBY_TAG, ruby_text.RUBY_READING_TAG,

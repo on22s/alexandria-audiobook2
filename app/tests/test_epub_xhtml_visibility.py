@@ -97,6 +97,27 @@ class XhtmlVisibilityTests(unittest.TestCase):
                     html = make_epub('', raw_document=doc, media_type='text/html', toc_links=[])
                     self.assertEqual('Alpha.Gamma.', extract_epub_text('test.epub', archive_bytes=html))
 
+    def test_prefixed_prose_after_block_ends_and_inside_words(self):
+        for block in ('<h1>Alpha.</h1>', '<h6>Alpha.</h6>', '<div>Alpha.</div>',
+                      '<ul><li>Alpha.</li></ul>', '<blockquote>Alpha.</blockquote>',
+                      '<section>Alpha.</section>', '<article>Alpha.</article>',
+                      '<table><tr><td>Alpha.</td></tr></table>'):
+            for namespace in ('', f' xmlns="{XHTML_NS}"'):
+                doc = (f'<html{namespace} xmlns:x="urn:book"><body>{block}'
+                       '<x:t>Gamma.</x:t></body></html>')
+                with self.subTest(block=block, namespace=namespace):
+                    raw = make_epub('', raw_document=doc, toc_links=[])
+                    self.assertEqual('Alpha.\n\nGamma.', extract_epub_text('test.epub', archive_bytes=raw))
+        for markup, expected in (
+                ('Al<x:b>pha</x:b> beta.', 'Alpha beta.'),
+                ('Alpha <x:b>beta</x:b>.', 'Alpha beta.'),
+                ('<em>Al</em><x:b>pha</x:b> beta.', 'Alpha beta.'),
+                ('Alpha<br/><x:b>beta</x:b>.', 'Alpha\nbeta.')):
+            with self.subTest(markup=markup):
+                doc = f'<html xmlns:x="urn:b"><body><p>One.</p><p>{markup}</p></body></html>'
+                raw = make_epub('', raw_document=doc, toc_links=[])
+                self.assertEqual('One.\n\n' + expected, extract_epub_text('test.epub', archive_bytes=raw))
+
     def test_malformed_chapter_omits_only_the_real_subset(self):
         for prolog in ('', '<!DOCTYPE html [<!ENTITY e "x">]>',
                        '<!-- é --> <!DOCTYPE html [<!ENTITY e "x]> y"> <!-- ]> -->]>'):
@@ -126,6 +147,7 @@ class XhtmlVisibilityTests(unittest.TestCase):
         for tag, markup, script in (
                 ('p', 'Alpha line<br/>Beta line.', 'Alpha line\nBeta line.'),
                 ('h1', 'Blue sky<h:br/>Bright stars.', 'Blue sky\nBright stars.'),
+                ('p', 'Alpha line<x:br xmlns:x="urn:other"/>age ends now.', 'Alpha lineage ends now.'),
                 ('p', 'Dear Lee,<br/><br/>Come home.', 'Dear Lee,\nCome home.'),
                 ('p', 'Blue sky<BR/>Bright stars.', 'Blue sky\nBright stars.'),
                 ('p', 'Al<em>pha</em> line<br hidden=""/>age ends now.', 'Alpha lineage ends now.')):
@@ -140,7 +162,9 @@ class XhtmlVisibilityTests(unittest.TestCase):
                     self.assertEqual([tag], [row[0] for row in rows])
                     self.assertEqual('00:00:00.000', rows[0][2])
                     self.assertEqual('00:00:01.000' if qwen else '00:00:01.050', rows[0][3])
-                    self.assertEqual(markup.count('br'), len(list(root.iter(f'{{{XHTML_NS}}}br'))))
+                    self.assertEqual(markup.count('<x:br'), len(list(root.iter('{urn:other}br'))))
+                    self.assertEqual(markup.count('<br') + markup.count('<h:br'),
+                                     len(list(root.iter(f'{{{XHTML_NS}}}br'))))
 
     def test_line_break_between_sentences_uses_word_times(self):
         raw = make_epub('<p>First<br/>verse.<br id="line"/>Last verse.</p>',
