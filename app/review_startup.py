@@ -482,28 +482,67 @@ def get_safe_file_name(path):
 # A directory can contain spaces and either quote. Keep everything between
 # the first and last path separators private, even if quotes are unbalanced.
 _URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://\S+")
+# Connection pools quote the host separately from the port. Remove the
+# quotes too, so a later URL path cannot swallow the intervening reason.
+_HOST = re.compile(
+    r"""\bhost[ \t]*=[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|([^\s,)]+))"""
+    # A numeric IPv6 endpoint without :: needs eight groups before the port.
+    # Keep shorter numeric sequences such as 01:02:03:04 as timecodes.
+    r"|(?<![\w.-])(?:(?!(?:[0-9]{1,4}:){3,7}[0-9]{1,5}\b(?!:))"
+    r"(?:[a-f0-9]{0,4}:){2,7}[a-f0-9]{1,4}"
+    # Keep worker.py:42 but hide multi-label domains such as api.example.com.py:443.
+    r"|(?!\d+:|[\w-]+\.py:\d+\b|[\w.-]+\.(?:json|js|ya?ml):\d+\b)"
+    r"(?:\[[\w:.%-]+\]|[\w-][\w.-]*))"
+    # A decimal point belongs to the number. A final period ends the sentence.
+    r":[0-9]{1,5}\b(?!\.?\d)",
+    re.I)
+_HOST_VALUE = re.compile(r"\w[\w.-]*|\[[\w:.%-]+\]|[a-f0-9]*:[a-f0-9:]+(?:%[\w.-]+)?", re.I)
 _COUNT_RESULT = re.compile(r"^([^\\/\n]*\bexpected [0-9]+/[0-9]+\b[^\n]*, got [0-9]+)/([0-9]+)$", re.M)
-_SLASH_TOKEN = re.compile(r"""(?<!\S)\(?(?:[0-9]+/[0-9]+|N/A)(?=[.,;:)]?(?:\s|$))|['"\\/\n]""")
+_SLASH_TOKEN = re.compile(
+    r"(?P<apostrophe>(?<=[^\W\d_])'(?=[^\W\d_]))"
+    r"""|(?<!\S)\(?(?:[0-9]+/[0-9]+|N/A)(?=[.,;:)]?(?:\s|$))|['"\\/\n]""")
 _QUOTED_PATH = re.compile(r"""(['"])([^'"\n]*[\\/][^'"\n]*)\1""")
 _PATH = re.compile(
     r"""(?:(?<=['"])[^'"\n\\/]*|(?<![^\s'"])[^\s'"\\/]*)[\\/](?:[^\n]*[\\/])?[^\s'"]*""")
 
 
 def get_path_free_text(text, *, syntax_source=False):
-    """Free text with paths cut to file names and endpoint URLs removed."""
-    text = _URL.sub('<redacted>', str(text).replace('\0', '<redacted>'))
+    """Free text with paths cut to file names and endpoints removed."""
+    text = _URL.sub('\0', str(text))
+    # urllib3 repeats the pool host in the DNS or timeout reason.
+    hosts = set()
+
+    def hide_host(match):
+        value = match[1] or match[2] or match[3]
+        # Always hide the field. Never replace path separators or counts
+        # elsewhere in the message just because they appeared in a field.
+        if value and value != 'None' and not value.isdecimal() and _HOST_VALUE.fullmatch(value):
+            hosts.add(value)
+        return '\0'
+
+    text = _HOST.sub(hide_host, text)
+    for host in sorted(hosts, key=len, reverse=True):
+        text = re.sub(r'(?<![\w-])' + re.escape(host) + r'(?![\w-])', '\0', text, flags=re.I)
+    text = text.replace('\0', '<redacted>')
     # Protect the result in "expected N/M entries in <file>, got K/L".
-    # Otherwise, once a path or quote starts, treat "Disc 1/01 Intro.mp3"
+    # Inside quotes or after a separator, treat "Disc 1/01 Intro.mp3"
     # as a folder and file even when the slash looks like a fraction.
     text = _COUNT_RESULT.sub(lambda m: m[1] + '\0' + m[2], text)
     in_path = False
+    quote = None
 
     def protect_counter(match):
-        nonlocal in_path
+        nonlocal in_path, quote
         token = match.group()
-        if len(token) == 1:
+        if match['apostrophe']:
+            return token
+        if token in ("'", '"'):
+            quote = None if quote == token else quote or token
+        elif len(token) == 1:
             in_path = token != '\n'
-        elif not in_path:
+            if token == '\n':
+                quote = None
+        elif not in_path and not quote:
             return token.replace('/', '\0')
         return token
 
