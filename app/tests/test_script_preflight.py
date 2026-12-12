@@ -2076,14 +2076,19 @@ class ContainedSeparateDuplicateTests(unittest.TestCase):
         self.assertEqual(1, findings[0]["details"]["source_occurrences"])
         self.assertEqual(2, findings[0]["details"]["all_text_occurrences"])
 
-        # A break the quotation parser accepts as inside one recognized span -
-        # U+2028 followed by a newline is not a break to that parser - stays one
-        # wrapper around the copy, so both source copies remain capacity. Only a
-        # break outside every recognized source span is hard.
-        wrapped = '"Ab\u2028\ncd," she said. "Ab cd," he said.'
-        self.assertEqual([], self._duplicate_findings(
-            [_entry("Abcd.", "C1"), _entry("Ab cd.", "C2"),
-             _entry("she said."), _entry("he said.")], wrapped))
+        # A single wrap or a reopened quotation keeps the copy together.
+        # U+2028 followed by LF is a paragraph break (#2863). Without
+        # a reopening mark, the first copy straddles that boundary.
+        entries = [_entry("Abcd.", "C1"), _entry("Ab cd.", "C2"),
+                   _entry("she said."), _entry("he said.")]
+        for gap in ("\u2028", '\u2028\n"'):
+            wrapped = f'"Ab{gap}cd," she said. "Ab cd," he said.'
+            self.assertEqual([], self._duplicate_findings(entries, wrapped))
+        split = '"Ab\u2028\ncd," she said. "Ab cd," he said.'
+        findings = self._duplicate_findings(entries, split)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("blocking", findings[0]["severity"])
+        self.assertEqual(1, findings[0]["details"]["source_occurrences"])
 
         # A paragraph break is hard for a claim too, not only for the fused
         # run: the same two words on either side of a blank line in narration

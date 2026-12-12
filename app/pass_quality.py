@@ -38,6 +38,7 @@ _VALID_SEGMENT_TYPES = {"NARRATOR", "SPOKEN"}
 # Derive every quote-mark set from dialogue_spans' single PAIRED table so the
 # source-map and the generator's segmenter cannot drift apart.
 from dialogue_spans import (BLANK_LINE as _BLANK_LINE,
+                            _is_closer_shaped as _is_straight_closer_shaped,
                             LINE_BREAK as _LINE_BREAK,
                             PAIRED as _PAIRED, QUOTE_MARKS as _DS_QUOTE_MARKS,
                             classify_german_high_marks as _classify_german_high_marks,
@@ -767,6 +768,10 @@ def _single_quote_span_limit(text, index):
     # Bound the paragraph search too: an unbounded search rescanned the rest
     # of a quote-heavy chunk for every opener (#2331 review 2).
     paragraph = _BLANK_LINE.search(text, index + 1, limit)
+    # A printed blank line bounds the scan. A single paragraph separator
+    # may occur inside one closed speech (#2568, #2862).
+    while paragraph and paragraph.group() == "\u2029":
+        paragraph = _BLANK_LINE.search(text, paragraph.end(), limit)
     return paragraph.start() if paragraph else limit
 
 
@@ -837,12 +842,9 @@ def _get_scene_continuation_span(text, opener, boundary, spans, memo=None):
     if not _has_only_nested_single_quotes_in_paired(text, opener + 1, boundary, memo):
         return None
     search_limit = limit
-    para = _PARAGRAPH_BREAK.search(text, marker.end(), search_limit)
+    para = _BLANK_LINE.search(text, marker.end(), search_limit)
     if para:
         search_limit = para.start()
-    para_sep = text.find("\u2029", marker.end(), search_limit)
-    if para_sep != -1:
-        search_limit = para_sep
     guillemet_open, guillemet_close = _get_guillemet_direction(
         text[marker.end():search_limit])
     # Paragraph-bound (`search_limit` stops at the next paragraph break), so
@@ -1096,6 +1098,10 @@ def _ends_on_speech_punctuation(text, start, end):
     quote's closer does not.
     """
     words = text[start:end].rstrip()
+    if words[-1:] in _PAIRED_CLOSERS:
+        last = start + len(words) - 1
+        if any(close == last for _, close in _paired_quote_ranges(text, start, last + 1)):
+            words = words[:-1].rstrip()
     return words[-1:] in _SPEECH_SPAN_FINAL or words.endswith("--")
 
 
@@ -1109,11 +1115,9 @@ def is_speech_shaped_single_span(text, span):
     start: at the start of the text or a paragraph, or after punctuation,
     never straight after a word. A single line break is a hard wrap, read as
     a space, so a quotation wrapped onto the next line after `He read` is
-    still after a word. A blank line, as the quote walkers read one, or a
-    U+2029 starts a paragraph. A colon does not open speech either: text
-    quoted after `read:` can be an inscription that takes either role
-    (#2690). Its own words also end on speech punctuation before the closer,
-    not on a word or on the nested quote's closer.
+    still after a word. A colon requires an explicit speech tag because
+    `read:` can introduce an inscription (#2690). Speech punctuation may
+    sit just inside the final nested pair (#2860).
 
     The marks alone cannot tell a narration quotation that follows a comma, a
     dash or a bracket and ends on that punctuation (`His motto, ‘never say
@@ -1124,10 +1128,14 @@ def is_speech_shaped_single_span(text, span):
     before = opener
     while before and text[before - 1].isspace():
         before -= 1
-    if (before and "\u2029" not in text[before:opener]
-            and not _is_paragraph_continuation_opener(text, opener)
-            and (text[before - 1].isalnum() or text[before - 1] == ":")):
-        return False
+    if not _is_paragraph_continuation_opener(text, opener):
+        if text[before - 1].isalnum():
+            return False
+        if text[before - 1] == ":":
+            lead = _AUTO_REPORTING_CLAUSES[True][0].search(text, max(0, before - _AUTO_CONTEXT), before)
+            if (not lead or _BLANK_LINE.search(lead[0])
+                    or not _is_auto_reporting_subject(lead, attached=True)):
+                return False
     return _ends_on_speech_punctuation(text, start, end)
 
 
@@ -1228,30 +1236,42 @@ _REPORTING_VERBS = (
 # not change the other, by design.
 _REPORTING_VERB_TAIL = re.compile(
     rf"\b{_REPORTING_VERBS},?\s+([^\n]{{1,120}})$", re.IGNORECASE)
-_SOURCE_LABEL_TAIL = re.compile(r"(?:^|\n\n)([^\n]{1,60})$")
+_SOURCE_LABEL_TAIL = re.compile(r"[^\r\n\u2028\u2029]{1,60}")
 _METADATA_PARAGRAPH = re.compile(
     r"^(?:Light Novel Adaptation found in|Original Web Novel Chapter|"
     r"Original Translation by)\b", re.IGNORECASE)
 
 
 def _is_metadata_paragraph(current):
-    paragraph = "".join(current).rsplit("\n\n", 1)[-1].strip()
+    paragraph = _BLANK_LINE.split("".join(current))[-1].strip()
     return bool(_METADATA_PARAGRAPH.match(paragraph))
 
 
 def _pop_source_label(current):
     value = "".join(current).rstrip()
-    match = _SOURCE_LABEL_TAIL.search(value)
-    if not match:
+    tail = _BLANK_LINE.split(value)[-1]
+    # A lone wrap after a previous quote is not a paragraph start. Strip
+    # extra blank lines only after finding a real break.
+    if len(tail) < len(value):
+        tail = tail.lstrip()
+    if not _SOURCE_LABEL_TAIL.fullmatch(tail):
         return None
-    candidate = remove_silent_word_characters(match.group(1).strip().rstrip(":"))
+    candidate = remove_silent_word_characters(tail.strip().rstrip(":"))
+    # A paragraph-initial capital can belong to prose before a quoted
+    # term. A printed colon makes the label explicit (#2771).
+    word = candidate.casefold()
+    if not tail.endswith(":") and (word.capitalize() in _SENTENCE_STARTERS
+                                   or word in _SENTENCE_OPENING_WORDS
+                                   or re.fullmatch(_AUTO_REPORT_DET, word)
+                                   or re.fullmatch(_AUTO_CLAUSE_PREPS, word)):
+        return None
     words = candidate.split()
     if (not 1 <= len(words) <= 5 or
             not all(word == "???" or word[:1].isupper() for word in words) or
             (len(words) > 2 and candidate.isupper()) or
             any(char in candidate for char in ".!,;")):
         return None
-    del current[match.start(1):]
+    del current[len(value) - len(tail):]
     return candidate
 
 
@@ -1284,6 +1304,26 @@ def _is_possessive_shaped_mark(text, index):
             and index + 1 < len(text) and text[index + 1].isspace())
 
 
+def _is_possessive_shaped_closer(text, index):
+    """Can the closer at `index` be a plural possessive (`dogs’ `, `jurors’,`)?
+
+    Any `s’` at the end of a word: a possessive can stand before punctuation
+    (`up to the jurors’, and left`) as well as before its noun (#2901).
+    """
+    return (index > 0 and text[index - 1].lower() == "s"
+            and (index + 1 == len(text) or not text[index + 1].isalnum()))
+
+
+def _opens_sentence(text, index):
+    """Does the mark at `index` open a sentence: at the start of the text or a
+    paragraph, or after sentence-ending punctuation? (#2903)"""
+    before = index
+    while before and text[before - 1].isspace():
+        before -= 1
+    return (not before or _is_paragraph_continuation_opener(text, index)
+            or text[before - 1] in _SENTENCE_END)
+
+
 def _has_unsettled_possessive_closer(text, spans):
     """Does a span close on a possessive-shaped mark after skipping an earlier one?
 
@@ -1292,10 +1332,10 @@ def _has_unsettled_possessive_closer(text, spans):
     the first as a possessive because a paired quote lies before the second,
     and the second as the closer because a later speech follows it. Either
     mark can close the span, so the marks do not settle where the speech ends
-    (#2852).
+    (#2852). The closer may stand before punctuation (`jurors’,`, #2901).
     """
     for _opener, start, end, closer in spans:
-        if not _is_possessive_shaped_mark(text, closer):
+        if not _is_possessive_shaped_closer(text, closer):
             continue
         mark = text[closer]
         position = text.find(mark, start, end)
@@ -1334,6 +1374,34 @@ def _is_paragraph_continuation_opener(text, index):
     return position == 0 or _BLANK_LINE.search(text, position, index) is not None
 
 
+_ATTRIBUTION_WINDOW = 160  # how far back the paragraph's last clause is read
+_ATTRIBUTION_CLAUSE_BREAK = re.compile(r"[,!?…—–]")
+
+
+def _is_reopen_after_attribution(text, index):
+    """Does the paragraph before the reopening mark at `index` end on a reporting tag? (#2768)
+
+    In `「Go on, Tom asked.\n\n「Then …` the first speech lost its closer
+    before `Tom asked.`, so the next paragraph opens a new speech, not a
+    continued one. The tag is the text after the paragraph's last clause
+    break, holds no quote mark, ends a sentence and passes
+    `_is_mixed_sibling_reporting_tag`.
+    """
+    position = index
+    while position > 0 and text[position - 1].isspace():
+        position -= 1
+    window = text[max(0, position - _ATTRIBUTION_WINDOW):position]
+    if not window or window[-1] not in _SENTENCE_END:
+        return False
+    breaks = list(_ATTRIBUTION_CLAUSE_BREAK.finditer(window))
+    if not breaks:
+        return False
+    tail = window[breaks[-1].end():]
+    if "\n" in tail.strip() or any(char in _QUOTE_CHARS for char in tail):
+        return False
+    return _is_mixed_sibling_reporting_tag(tail, window[:breaks[-1].start()])
+
+
 def is_paragraph_final_closer(text, index):
     """Is the opening-shaped `“` at `index` a closing mark printed as an opener? (#2807)
 
@@ -1359,10 +1427,34 @@ def is_paragraph_final_closer(text, index):
     return True
 
 
+def is_paragraph_initial_opener(text, index):
+    """Is the closing-shaped `”` at `index` an opening mark printed as a closer? (#2815)
+
+    The mirror of `is_paragraph_final_closer`. The caller has no speech open.
+    The mark is the first non-space character of its paragraph, and a blank
+    line comes before it: the start of `text` may be a chunk cut, which says
+    nothing about what came before. The next curly double mark in the same
+    paragraph is a `”` that can close it.
+    """
+    if text[index] != "”":
+        return False
+    position = index
+    while position > 0 and text[position - 1].isspace():
+        position -= 1
+    if not position or _BLANK_LINE.search(text, position, index) is None:
+        return False
+    paragraph = _BLANK_LINE.search(text, index + 1)
+    end = len(text) if paragraph is None else paragraph.start()
+    for match in _CURLY_DOUBLE_MARK.finditer(text, index + 1, end):
+        if not _is_inch_mark(text, match.start(), match.group(), True, opener="“"):
+            return match.group() == "”"
+    return False
+
+
 _CURLY_DOUBLE_MARK = re.compile("[“”]")
 
 
-def _paired_quote_intervals(text, start, end, continuations=None):
+def _paired_quote_intervals(text, start, end, continuations=None, unpaired=None):
     """Return top-level balanced paired-quote `(open, close)` offsets, or None if unbalanced.
 
     The stack is strict unless `continuations` is a list (#2735). Then a
@@ -1374,74 +1466,170 @@ def _paired_quote_intervals(text, start, end, continuations=None):
     quoted verse or letter keeps its blank lines. In this reading a `”` after
     a number is an inch mark where `analyze_outer_quote_regions` reads one:
     outside speech, or by the shared predicate inside it.
+
+    When `unpaired` is a list, an unbalanced text is not given up (#2815).
+    The list receives `(begin, end)` for each stretch the walk cannot pair,
+    and the walk restarts after it, so the pairs outside every stretch are
+    still returned:
+
+    - a closer with nothing to close: from the opener of the speech it broke,
+      or else from the start of its paragraph, through the mark;
+    - a reopened speech that a paragraph did not reopen: from its opener
+      through the closer;
+    - an opener that never closes: from it to the first closer after it,
+      through that mark, or to just before the next opener.
     """
     reading = continuations is not None
-    reopened = set()  # the continuation marks of the open top-level quote
     guillemet_open, guillemet_close = _get_guillemet_direction(text[start:end])
     pairs = {"“": "”", "「": "」", "『": "』"}
     if guillemet_open:
         pairs[guillemet_open] = guillemet_close
     closers = set(pairs.values())
-    stack = []
     intervals = []
-    outer_open = -1
-    for pos in range(start, end):
-        char = text[pos]
-        was_empty = not stack
-        if char in _SELF_PAIRED:
-            if _is_inch_mark(text, pos, char):
-                continue
-            if stack and stack[-1] == char:
-                if reading and stack == [char] and _is_paragraph_continuation_opener(text, pos):
+    begin = start
+    while True:
+        stack = []
+        reopened = set()  # the continuation marks of the open top-level quote
+        outer_open = -1
+        floor = begin  # a stretch never starts before the walk that found it
+        for pos in range(begin, end):
+            char = text[pos]
+            was_empty = not stack
+            broken = False
+            if (reading and len(stack) == 1 and _get_reopened_closer(char, pairs) == stack[0]
+                    and _is_paragraph_continuation_opener(text, pos)
+                    and _is_reopen_after_attribution(text, pos)):
+                # The paragraph before ends on a reporting tag, so the open
+                # speech lost its closer there and this mark opens a new one
+                # (#2768). The reading cannot pair the broken speech.
+                if unpaired is None:
+                    return None
+                unpaired.append((outer_open, pos))
+                stack.clear()
+                outer_open = -1
+                floor = pos
+                was_empty = True
+            if char in _SELF_PAIRED:
+                if _is_inch_mark(text, pos, char):
+                    # When locating unpaired stretches, let the continuation
+                    # reading check a possible closer in its speech (#2314).
+                    # Otherwise a real closer after a number exempts the
+                    # speech and its tag from validation (#2815).
+                    if (reading and unpaired is not None and len(stack) == 1
+                            and not _is_inch_mark(text, pos, char, True, opener=text[outer_open])):
+                        stack.pop()
+                    else:
+                        continue
+                elif stack and stack[-1] == char:
+                    if reading and stack == [char] and _is_paragraph_continuation_opener(text, pos):
+                        reopened.add(pos)
+                        continue
+                    stack.pop()
+                else:
+                    stack.append(char)
+            elif char == "„":
+                if reading and stack == ["„"] and _is_paragraph_continuation_opener(text, pos):
                     reopened.add(pos)
                     continue
+                stack.append("„")
+            elif char == "“":
+                if stack and stack[-1] == "„":
+                    stack.pop()
+                elif stack == ["”"] and is_paragraph_final_closer(text, pos):
+                    stack.pop()
+                elif reading and stack == ["”"] and _is_paragraph_continuation_opener(text, pos):
+                    reopened.add(pos)
+                    continue
+                else:
+                    stack.append("”")
+            elif char == "”" and stack and stack[-1] == "„":
                 stack.pop()
-            else:
-                stack.append(char)
-        elif char == "„":
-            if reading and stack == ["„"] and _is_paragraph_continuation_opener(text, pos):
-                reopened.add(pos)
-                continue
-            stack.append("„")
-        elif char == "“":
-            if stack and stack[-1] == "„":
-                stack.pop()
-            elif stack == ["”"] and is_paragraph_final_closer(text, pos):
-                stack.pop()
-            elif reading and stack == ["”"] and _is_paragraph_continuation_opener(text, pos):
-                reopened.add(pos)
-                continue
-            else:
-                stack.append("”")
-        elif char == "”" and stack and stack[-1] == "„":
-            stack.pop()
-        elif char in pairs:
-            if reading and stack == [pairs[char]] and _is_paragraph_continuation_opener(text, pos):
-                reopened.add(pos)
-                continue
-            stack.append(pairs[char])
-        elif char in closers:
-            if (reading and char == "”" and stack in ([], ["”"])
-                    and _is_inch_mark(text, pos, char, bool(stack), opener="“" if stack else None)):
-                continue
-            if not stack or stack[-1] != char:
-                return None
-            stack.pop()
-        if was_empty and stack:
-            outer_open = pos
-            reopened.clear()
-        elif not was_empty and not stack:
-            if reopened:
-                for blank in _BLANK_LINE.finditer(text, outer_open, pos):
-                    following = blank.end()
-                    while text[following].isspace():
-                        following += 1
-                    if following not in reopened:
+            elif char in pairs:
+                if reading and stack == [pairs[char]] and _is_paragraph_continuation_opener(text, pos):
+                    reopened.add(pos)
+                    continue
+                stack.append(pairs[char])
+            elif char in closers:
+                if (reading and char == "”" and stack in ([], ["”"])
+                        and _is_inch_mark(text, pos, char, bool(stack), opener="“" if stack else None)):
+                    continue
+                if char == "”" and not stack and is_paragraph_initial_opener(text, pos):
+                    stack.append("”")  # an opener printed as a closer (#2815)
+                elif not stack or stack[-1] != char:
+                    if unpaired is None:
                         return None
-                continuations.extend(sorted(reopened))
-            intervals.append((outer_open, pos))
-            outer_open = -1
-    return intervals if not stack else None
+                    if stack:
+                        unpaired.append((outer_open, pos + 1))
+                    else:
+                        paragraph = None
+                        for paragraph in _BLANK_LINE.finditer(text, floor, pos):
+                            pass
+                        unpaired.append((floor if paragraph is None else paragraph.end(), pos + 1))
+                    broken = True
+                else:
+                    stack.pop()
+            if broken:
+                stack.clear()
+                outer_open = -1
+                floor = pos + 1
+                continue
+            if was_empty and stack:
+                outer_open = pos
+                reopened.clear()
+            elif not was_empty and not stack:
+                if reopened:
+                    for blank in _BLANK_LINE.finditer(text, outer_open, pos):
+                        following = blank.end()
+                        while text[following].isspace():
+                            following += 1
+                        if following not in reopened:
+                            if unpaired is None:
+                                return None
+                            unpaired.append((outer_open, pos + 1))
+                            broken = True
+                            break
+                    if broken:
+                        outer_open = -1
+                        floor = pos + 1
+                        continue
+                    continuations.extend(sorted(reopened))
+                intervals.append((outer_open, pos))
+                outer_open = -1
+                floor = pos + 1
+        if not stack:
+            return intervals
+        if unpaired is None:
+            return None
+        stop = _get_unpaired_opener_stop(text, outer_open, end, pairs)
+        unpaired.append((outer_open, stop))
+        begin = stop
+
+
+def _get_reopened_closer(char, pairs):
+    """-> the closer the open speech waits for when `char` reopens it, or None."""
+    if char in _SELF_PAIRED or char == "„":
+        return char
+    if char == "“":
+        return "”"
+    return pairs.get(char)
+
+
+def _get_unpaired_opener_stop(text, opener, end, pairs):
+    """-> where the stretch of an opener that never closes ends (#2815).
+
+    Through the first closing mark after it, or just before the next opening
+    mark, whichever comes first; the end of the walk if neither does. A
+    straight mark can open or close, so it ends the stretch before it.
+    """
+    for pos in range(opener + 1, end):
+        char = text[pos]
+        if char in _SELF_PAIRED or char in pairs or char == "„":
+            if not _is_inch_mark(text, pos, char):
+                return pos
+        elif char == "”" or char in pairs.values():
+            if not _is_inch_mark(text, pos, char):
+                return pos + 1
+    return end
 
 
 def _has_balanced_inner_quotes(text, start, end):
@@ -1503,6 +1691,45 @@ def _get_mixed_sibling_evidence(text, spans):
                     continue
         return True, []
     return False, confirmed
+
+
+def _is_title_shaped_single_span(text, span):
+    """Does this single-quoted span sit where a title does, not a speech? (#2902)
+
+    It follows a word on its line (`holding up 'Exhibit «Q»'`) and its own
+    words do not end on speech punctuation. A speech after a lead-in ends on
+    it (`she said ‘He said “run”,’`), and one that opens a sentence is not
+    after a word.
+    """
+    opener, start, end, _closer = span
+    before = opener
+    while before and text[before - 1] in " \t":
+        before -= 1
+    # Read the span's own last character. The #2860 look-inside a final
+    # nested pair is for speech adoption; here it would make `'Exhibit «Q.»'`
+    # speech-shaped and let the gate accept it as speech.
+    words = text[start:end].rstrip()
+    return (before > 0 and text[before - 1].isalnum()
+            and not (words[-1:] in _SPEECH_SPAN_FINAL or words.endswith("--")))
+
+
+def _is_nested_straight_term(text, index, outer_opener):
+    """Does the straight mark at `index` open a term quoted inside a speech? (#2770)
+
+    In `“He called it "home" then,” Tom said.` the speech opened with `“`,
+    so the straight pair quotes a word in it. The mark is opener-shaped, and
+    the next straight mark in its paragraph is closer-shaped. A straight mark
+    glued to the speech's words (`“Hello," she said`) closes the speech as
+    before.
+    """
+    mark = text[index]
+    if outer_opener == mark or not _is_straight_opener_shaped(text, index):
+        return False
+    paragraph = _BLANK_LINE.search(text, index + 1)
+    end = len(text) if paragraph is None else paragraph.start()
+    closer = text.find(mark, index + 1, end)
+    return (closer > index + 1 and _is_straight_closer_shaped(text, closer)
+            and not _is_inch_mark(text, closer, mark))
 
 
 def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, mixed_siblings=True,
@@ -1874,6 +2101,15 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             current.append(char)
             saw_quote = True
             continue
+        if char == '”' and is_paragraph_initial_opener(text, index):
+            # An opener printed as a closer opens the speech (#2815).
+            pending_source_label = _pop_source_label(current)
+            flush()
+            depth = 1
+            outer_opener = '“'
+            open_stack.append('“')
+            saw_quote = True
+            continue
         if char == '”':
             # Bounded recovery for a dropped opening delimiter in prose such as
             # "she murmured I see…”, keeping her eyes lowered". Only a short,
@@ -1926,6 +2162,18 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 continue
             if depth and _is_paragraph_continuation_opener(text, index):
                 saw_quote = True
+                continue
+            if depth and outer_opener is not None and outer_opener not in _SELF_PAIRED and (
+                    open_stack and open_stack[-1] == char
+                    or _is_nested_straight_term(text, index, outer_opener)):
+                # A straight pair inside a speech of another mark quotes a
+                # term in it, as the pairing reads it (#2770).
+                if open_stack and open_stack[-1] == char:
+                    depth -= 1
+                    open_stack.pop()
+                else:
+                    depth += 1
+                    open_stack.append(char)
                 continue
             if depth == 0:
                 pending_source_label = _pop_source_label(current)
@@ -2019,9 +2267,22 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
             result.update(unresolved_single_boundary=True,
                           uncertain_single_quoted_speech=True)
     if (not result.get("exact_displayed_object")
-            and _has_unsettled_possessive_closer(text, opened_single_spans)):
+            and (_has_unsettled_possessive_closer(text, opened_single_spans)
+                 or _has_unsettled_possessive_closer(text, [
+                     span for span in _all_single_spans
+                     if span not in opened_single_spans and _opens_sentence(text, span[0])
+                     and _contains_paired_quote(text, span[1], span[2])]))):
         # The regions above take one of two readings the marks support equally,
-        # so no reader may certify either (#2852).
+        # so no reader may certify either (#2852). A span the analysis did not
+        # adopt counts when it opens a sentence and holds a pair: the analysis
+        # then reads that pair as the speech (#2903).
+        result.update(unresolved_single_boundary=True,
+                      uncertain_single_quoted_speech=True)
+    if (not result.get("exact_displayed_object") and unadopted_single_spans
+            and any(_is_title_shaped_single_span(text, span) for span in opened_single_spans)):
+        # The adopted span can be a quoted title or exhibit (`holding up
+        # 'Exhibit «Q»'`), while complete single-quoted spans the analysis did
+        # not adopt can be the speech. The marks settle neither (#2902).
         result.update(unresolved_single_boundary=True,
                       uncertain_single_quoted_speech=True)
     if unverified_dash:
@@ -2041,7 +2302,29 @@ def analyze_outer_quote_regions(text, initial_depth=0, allow_open_end=False, *, 
                 result["auto_quote_abstentions"] = abstentions
         elif repairs or unpaired_opener or _contains_paired_quote(text) or _all_single_spans:
             result["auto_quote_unverified"] = True
+        if result.get("auto_quote_unverified") and not initial_depth and not depth:
+            stretches = _get_unpaired_quote_stretches(text)
+            if stretches:
+                # The marks Auto cannot pair are left to the model (#2815).
+                result["auto_quote_unpaired_ranges"] = stretches
     return result
+
+
+def _get_unpaired_quote_stretches(text):
+    """-> the `(begin, end)` stretches neither Auto pairing can pair (#2815).
+
+    Empty when either pairing balances. Otherwise each stretch is where both
+    readings fail: the strict pairing and the one that continues a speech
+    into the next paragraph (`_paired_quote_intervals`).
+    """
+    strict, continued = [], []
+    _paired_quote_intervals(text, 0, len(text), unpaired=strict)
+    if not strict:
+        return []
+    _paired_quote_intervals(text, 0, len(text), [], continued)
+    return [(max(low, other_low), min(high, other_high))
+            for low, high in strict for other_low, other_high in continued
+            if max(low, other_low) < min(high, other_high)]
 
 
 def split_outer_quote_regions(text):
@@ -2484,6 +2767,47 @@ def _get_auto_event_prefix(context, limit, reach, *, whole_sentences=True, adjac
     return context[cut:]
 
 
+_INCH_OR_CLOSER_OPENERS = {"”": "“", '"': '"', "＂": "＂"}
+_INCH_OR_CLOSER_MARK = re.compile('[”"＂]')
+
+
+def _has_inch_or_reopen_mark(text):
+    """Can a mark after a number close a speech or continue it? (#2769)
+
+    In `“It was 8” long.\n\n“Then it broke,” Tom said.` the `8”` closes the
+    speech opened in its paragraph, or it is an inch mark in a speech the
+    next paragraph continues. `is_inch_mark` reads it as a closer, because a
+    continued speech looks the same (#2314). The marks have two readings when
+    the mark follows a number, an opener of its kind comes before it in the
+    paragraph (an odd number of them for a straight mark), no quote mark
+    follows it in the paragraph, and the next paragraph opens with that
+    opener.
+    """
+    blanks = None
+    for match in _INCH_OR_CLOSER_MARK.finditer(text):
+        position, mark = match.start(), match.group()
+        opener = _INCH_OR_CLOSER_OPENERS[mark]
+        if not position or not _is_number_char(text[position - 1]):
+            continue
+        if blanks is None:
+            blanks = [(match.start(), match.end()) for match in _BLANK_LINE.finditer(text)]
+        at = bisect.bisect_right(blanks, (position, len(text)))
+        start = blanks[at - 1][1] if at else 0
+        if at == len(blanks):
+            continue
+        end, following = blanks[at]
+        before = text[start:position].count(opener)
+        if not before or (opener == mark and before % 2 == 0):
+            continue
+        if any(char in _QUOTE_CHARS for char in text[position + 1:end]):
+            continue
+        while following < len(text) and text[following].isspace():
+            following += 1
+        if text.startswith(opener, following):
+            return True
+    return False
+
+
 def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after, *, abstention_sink=None):
     """-> the analysis keys that carry Auto quote roles for `text` (#2735).
 
@@ -2504,7 +2828,8 @@ def _get_auto_quote_reading(text, single_spans, auto_quote_roles, before, after,
     continuations = []
     paired = _paired_quote_intervals(text, 0, len(text), continuations)
     defaults = []
-    if paired is not None and (strict is None or (paired == strict and not continuations)):
+    if (paired is not None and (strict is None or (paired == strict and not continuations))
+            and not _has_inch_or_reopen_mark(text)):
         spans = _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, after,
                                       abstention_sink=abstention_sink, default_sink=defaults)
         if spans is None:
@@ -2618,7 +2943,7 @@ def _get_auto_quote_spans(text, paired, single_spans, auto_quote_roles, before, 
 # #2759: the sentence the parse reads around a quote ends at a sentence mark
 # or a paragraph break, and reaches at most this far on each side.
 _AUTO_SENTENCE_REACH = 300
-_AUTO_SENTENCE_BREAK = re.compile(r"[.!?…;:]+[\"'’”»)\]_*]*(?=\s)|\n[ \t]*\n")
+_AUTO_SENTENCE_BREAK = re.compile(rf"[.!?…;:]+[\"'’”»)\]_*]*(?=\s)|{_BLANK_LINE.pattern}")
 
 
 def _is_auto_quoted_noun_modifier(text, start, end):
@@ -2828,7 +3153,9 @@ def matches_auto_quote_roles(source, entries, spans, continuations=()):
 
 def _split_quote_regions(source_text):
     """Return (analysis, outside, inside) for outer dialogue quotes."""
-    analysis = analyze_outer_quote_regions(source_text)
+    # Without a supplied analysis the chunk may end mid-speech. Do not
+    # infer a missing closer and exempt the speech as unpaired (#2815).
+    analysis = analyze_outer_quote_regions(source_text, allow_open_end=True)
     outside = [entry["text"] for entry in analysis["regions"]
                if entry["type"] == "NARRATOR"]
     inside = [entry["text"] for entry in analysis["regions"]
@@ -2867,11 +3194,9 @@ def _region_has_number_mark(region, token):
 def _get_allowed_nested_quote_positions(text, adopted_spans, source_text):
     """-> positions in `text` of quote marks that are content, not delimiters.
 
-    A mark is allowed only where the row reproduces an adopted single-quoted
-    span's content (#2331): the span content is located in the row by exact
-    text, and each of that span's quote characters is allowed at the matching
-    position. A row that keeps the outer delimiters, or merely repeats the same
-    character elsewhere, is not covered, so `mixed_quote_region` still fires.
+    Match the adopted content in a row (#2331), or a split row within
+    that content (#2862). Outer delimiters and extra marks elsewhere in
+    the row still trigger `mixed_quote_region`.
     """
     allowed = set()
     for _opener, content_start, content_end, _closer in adopted_spans:
@@ -2881,6 +3206,12 @@ def _get_allowed_nested_quote_positions(text, adopted_spans, source_text):
         if not content:
             continue
         base = content_start + leading
+        if 0 < len(text) < len(content) and text in content:
+            # A fragment repeated outside the speech might carry real
+            # delimiters. The fragment alone cannot identify that copy.
+            if (source_text.find(text) >= base
+                    and source_text.rfind(text) + len(text) <= base + len(content)):
+                return {i for i, char in enumerate(text) if char in _QUOTE_CHARS}
         offset = text.find(content)
         while offset != -1:
             for position in range(base, base + len(content)):
@@ -3132,6 +3463,8 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
         # unverified tail is unchecked, and every confident line in the same
         # chunk keeps full region validation (#2390 review 3 finding 3).
         unverified_ranges = _dash_ranges(source_text)
+    # Keep the supplied depth and pairing evidence even when it has no regions.
+    range_analysis = quote_analysis
     if quote_analysis and not quote_analysis.get("regions"):
         quote_analysis = None
     if not quote_analysis and unverified_prefixes is None and \
@@ -3222,6 +3555,12 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
     # span's own words in NARRATOR is inside out (#2331 review 4 finding 3).
     nested_pair_only = (_nested_pair_only_entries(
         entries, adopted_spans, source_text) if adopted_spans else set())
+    # Recovery can enter without an analysis. Use the same unpairable
+    # stretches from the fallback walk as from the Step 1 walk (#2815).
+    if range_analysis is None:
+        range_analysis = source_analysis
+    if range_analysis.get("auto_quote_unpaired_ranges"):
+        unverified_ranges = [*unverified_ranges, *range_analysis["auto_quote_unpaired_ranges"]]
     unverified_numbers = (_get_unverified_entry_numbers(source_text, entries, unverified_ranges)
                           if unverified_ranges else set())
     for number, entry in enumerate(entries, 1):
@@ -7157,13 +7496,8 @@ _TAG_QUOTE_PAIRS = frozenset(_PAIRED)
 # a PAIRED convention (’ is also the apostrophe), but Gutenberg texts use it
 # for the next quotation.
 _TAG_NEXT_QUOTE_OPENERS = frozenset(QUOTE_MARKS) | {"‘"}
-# ONE reading of a line break for every guard that folds hard wraps: a single
-# break is CRLF, a lone CR or LF, and CRLF is one break, not CR + LF. A
-# paragraph break is two line breaks with only horizontal whitespace between.
-# `_LINE_BREAK` is dialogue_spans.LINE_BREAK, the reading BLANK_LINE is built
-# from, so quote pairing and these continuation guards read a hard wrap the
-# same way (#2391 r7 BLOCKER 1, NIT 2; #2507).
-_PARAGRAPH_BREAK = re.compile(rf"{_LINE_BREAK}[ \t]*{_LINE_BREAK}")
+# Continuation guards use the same paragraph boundary as quote pairing.
+_PARAGRAPH_BREAK = _BLANK_LINE
 # Gutenberg texts are hard-wrapped, so the tag's comma and the next quotation
 # can be separated by one line break or by one blank line (#2388 gate 3).
 _TAG_NEXT_QUOTE_WRAP = re.compile(
@@ -13367,17 +13701,15 @@ def _classify_displayed_target(target_text, trailing=""):
     if not _is_evidence_lower_word(head):
         return None
     prefix = words[:-1]
-    if (head in _PHYSICAL_FIXTURE_TARGETS
-            and len(prefix) == 1
-            and prefix[0].casefold() in {"a", "an", "that", "the", "this"}):
-        return "physical"
-    if head in _PHYSICAL_BODY_TARGETS and _is_live_possessor(
-            prefix, trailing, allow_mediated_human=True):
-        return "physical"
-    if head == "attention" and _is_live_possessor(
-            prefix, trailing, allow_mediated_human=False):
-        return "attentive"
-    return None
+    if head in _PHYSICAL_FIXTURE_TARGETS:
+        if len(prefix) == 1 and prefix[0].casefold() in {"a", "an", "that", "the", "this"}:
+            return "physical"
+        return None
+    if head in _PHYSICAL_BODY_TARGETS:
+        return "physical" if _is_live_possessor(prefix, trailing, allow_mediated_human=True) else None
+    if head == "attention":
+        return "attentive" if _is_live_possessor(prefix, trailing, allow_mediated_human=False) else None
+    return "unknown"
 
 
 def _is_quote_free_trailing_narration(trailing):
@@ -13513,7 +13845,11 @@ def _match_displayed_object(text):
         return None
     target_kind = _classify_displayed_target(match["target"], trailing)
     has_holding_up = match["action"].lower() == "holding up"
+    # A later tagged speech can settle an unknown target (`to the wall`)
+    # only for a strict subject (#2902). It cannot rescue a rejected
+    # target. After a lead-in the continuation gives no dialogue (#2852).
     if (target_kind == "physical"
+            or (target_kind == "unknown" and subject_kind == "strict" and dialogue)
             or (target_kind == "attentive"
                 and (subject_kind == "strict"
                      or (subject_kind == "polysemous_role" and has_holding_up)))):
@@ -13766,8 +14102,7 @@ _CONTINUATION_OWN_TAG_LONG_SUBJECT = re.compile(
 def _fold_continuation_line_wraps(text):
     """Fold one paragraph's hard line wraps to spaces; a paragraph break ends it.
 
-    A line break is CRLF, a lone CR or LF (`_LINE_BREAK`), and a paragraph
-    break is two of them with only horizontal whitespace between.
+    Only physical line wraps (CRLF, CR or LF) need folding here.
     """
     paragraph = _PARAGRAPH_BREAK.split(text, 1)[0]
     return _CONTINUATION_LINE_WRAP.sub(" ", paragraph)

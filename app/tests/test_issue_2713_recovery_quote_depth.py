@@ -220,6 +220,23 @@ class CarriedDepthPasteTests(_FailedSegment, unittest.TestCase):
         self.assertEqual(rows, after["segmented"][len(checkpoint["segmented"]):])
         self.assertIsNone(after["failed"])
 
+    def test_a_cut_inside_speech_is_not_an_unpaired_stretch(self):
+        source = LEAD.format(opener="“").split(". ", 1)[1] + " " + CONTINUATIONS["curly, no later quote"]
+        harness, path, checkpoint = self._failed_segment(
+            source, chunk_size=520, off=("three_pass_unquoted_must_be_narrator",))
+        chunk = checkpoint["failed"]["source"]
+        self.assertEqual(1, checkpoint["failed"]["chunk"])
+        self.assertTrue(chunk.startswith("“"))
+        self.assertNotIn("”", chunk)
+        self.assertIn("”", source[len(chunk):])
+        before = harness.snapshot()
+        response = self._inject(harness, checkpoint, [{"type": "NARRATOR", "text": chunk[1:]}])
+        self.assertEqual(422, response.status_code, response.text)
+        self.assertEqual(["quote_region_misclassified"],
+                         [finding["code"] for finding in response.json()["detail"]["findings"]])
+        self.assertEqual(before, harness.snapshot())
+        self._assert_saved(harness, path, checkpoint, [{"type": "SPOKEN", "text": chunk[1:]}])
+
     def test_the_truthful_rows_pass(self):
         for label, tail in CONTINUATIONS.items():
             for off in ("three_pass_quoted_must_be_spoken", "three_pass_unquoted_must_be_narrator"):
