@@ -96,13 +96,15 @@ def get_epub_declaration_refusal(raw):
     its closing ``?>`` (bounded by
     :data:`alexandria_alignment.EPUB_XML_DECL_MAX_BYTES`), so padding before
     ``encoding=`` cannot hide a codec; a declaration still unterminated at the
-    cap is refused as malformed. ``None`` means the declaration is usable or
-    absent.
+    cap is refused as malformed. A UTF-8 BOM overrides the codec name
+    after the length check. Expat still checks the declaration grammar.
     """
     declared, present, unterminated = get_epub_declared_encoding(raw)
     if unterminated:
         return EpubXmlEncodingError(
             'XML declaration does not end within the read limit')
+    if get_epub_xml_parser_encoding(raw):
+        return None
     if present and declared is not None and is_unusable_epub_codec(declared):
         return EpubXmlEncodingError(
             f'XML declaration names an unusable encoding: {declared}')

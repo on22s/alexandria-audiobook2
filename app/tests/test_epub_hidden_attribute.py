@@ -3452,7 +3452,7 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
             self.assertIn('mostly UTF-8', str(alignment.get_epub_markup_refusal(mixed)))
 
     def test_utf8_bom_decides_the_chapter_in_every_reader(self):
-        for name in ('ISO-8859-1', 'GBK', 'UTF-16', 'Shift_JIS'):
+        for name in ('ISO-8859-1', 'GBK', 'UTF-16', 'Shift_JIS', 'x-bogus', 'idna', 'undefined'):
             with self.subTest(name=name):
                 doc = self._page('Il était une fois', declaration=(
                     f'<?xml version="1.0" encoding="{name}"?>')).encode('utf-8-sig')
@@ -3791,6 +3791,16 @@ class DeclaredEncodingFallbackTests(unittest.TestCase):
                 f'<?xml version="1.0" encoding="{label}"?>')).encode()
             with self.subTest(label=label, case='Russian heading'):
                 self._assert_every_reader_refuses(doc, label)
+
+    def test_utf8_recovery_allows_declared_letters_and_thin_spaces(self):
+        for name, text in (('windows-1250', 'Zażółć gęślą jaźń'),
+                           ('windows-1254', 'Şişli ğüzel ılık'),
+                           ('windows-1252', 'Il dit\u2009: « oui »')):
+            with self.subTest(name=name):
+                doc = self._page(text, declaration=(
+                    f'<?xml version="1.0" encoding="{name}"?>')).encode()
+                self.assertEqual({_normalised(text)}, set(self._every_reader(
+                    doc, 'application/xhtml+xml').values()))
 
     def test_real_single_byte_text_still_reads(self):
         # #2707 review 4 H1: these legacy samples lack a UTF-8 majority.

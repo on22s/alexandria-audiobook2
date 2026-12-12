@@ -1999,7 +1999,8 @@ def _get_contradicted_declaration_refusal(data, resource=None, *, partial=False)
     return EpubMarkupRefusal(f'{message}.')
 
 
-def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exporting=False):
+def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exporting=False,
+                                     include_ambiguous=False):
     """Locate mixed labels without decoding them as text for narration (#2959).
 
     Expat's Latin-1 view preserves byte offsets even for undefined Windows
@@ -2022,21 +2023,43 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
     labels = []
     position = 0
     active = None
-    title_depth = None
+    region = None
+    declared = (get_epub_declared_encoding(raw)[0] or name).encode('ascii')
     text_start = None
     prose_refusal = None
 
-    def record(begin, finish, target, *, prose=False):
+    def get_mixed_refusal(body):
+        page = b'<?xml version="1.0" encoding="' + declared + b'"?><p>' + body + b'</p>'
+        return _get_contradicted_declaration_refusal(page, resource)
+
+    def record(runs, target, *, prose=False):
         nonlocal prose_refusal
-        body = raw[begin:finish]
+        # Preserve markup boundaries so two legacy bytes across a tag
+        # cannot form a UTF-8 sequence that was never in the file.
+        body = b' '.join(raw[left:right] for left, right in runs)
         text = body.decode('utf-8', 'surrogateescape')
         if not _UTF8_SEQUENCE_RE.search(text):
             return
+        begin, finish = runs[0]
         if not refused or prose:
             if not _INVALID_UTF8_BYTE_RE.search(text):
+                if include_ambiguous and target is not None:
+                    # Both readings are possible. Keep the declared label.
+                    labels.append((begin, finish, target, {
+                        'resource': resource, 'reason': 'ambiguous_mixed_encoding',
+                        'label_position': position}))
                 return
-            page = b'<?xml version="1.0" encoding="' + name.encode('ascii') + b'"?><p>' + body + b'</p>'
-            problem = _get_contradicted_declaration_refusal(page, resource)
+            problem = get_mixed_refusal(body)
+            # A long legacy sibling must not hide a run that was already
+            # mixed on its own. The repair still covers the whole element.
+            if problem is None and len(runs) > 1:
+                for left, right in runs:
+                    part = raw[left:right]
+                    reading = part.decode('utf-8', 'surrogateescape')
+                    if _INVALID_UTF8_BYTE_RE.search(reading) and _UTF8_SEQUENCE_RE.search(reading):
+                        problem = get_mixed_refusal(part)
+                        if problem is not None:
+                            break
             if problem is None:
                 return
             if prose:
@@ -2048,6 +2071,9 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
             warning = {'resource': resource, 'reason': 'mixed_navigation_label',
                        'label_position': position}
         labels.append((begin, finish, target if target is not None else {}, warning))
+        # One placeholder and one warning per title. Clear its other runs
+        # without consuming the intervening links, tags or comments.
+        labels.extend((left, right, {}, None) for left, right in runs[1:])
 
     def characters(data):
         nonlocal text_start
@@ -2057,17 +2083,22 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
     def finish_text(*_):
         nonlocal text_start
         if text_start is not None:
-            if title_depth is not None or exporting:
-                record(text_start, parser.CurrentByteIndex, None, prose=title_depth is None)
+            run = (text_start, parser.CurrentByteIndex)
+            if region is not None:
+                # Keep NCX indentation outside the text element.
+                if raw[text_start:parser.CurrentByteIndex].strip():
+                    region[2].append(run)
+            elif exporting:
+                record([run], None, prose=True)
             text_start = None
 
     def comment(data):
         finish_text()
         begin = parser.CurrentByteIndex + 4  # after <!--
-        record(begin, raw.index(b'-->', begin), None)
+        record([(begin, raw.index(b'-->', begin))], None)
 
     def start(tag, attrs):
-        nonlocal position, active, title_depth
+        nonlocal position, active, region
         finish_text()
         local = tag.rpartition(':')[2]
         parent = stack[-1] if stack else None
@@ -2085,7 +2116,7 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
                     rb"""(\s(title|aria-label|alt|content)\s*=\s*)?(?:"([^"]*)"|'([^']*)')""", raw[first:last]):
                 if match[1] and (match[2] != b'content' or local == 'meta'):
                     left, right = match.span(3 if match[3] is not None else 4)
-                    record(first + left, first + right, None)
+                    record([(first + left, first + right)], None)
         if active is None and (local == 'a' or (
                 local == 'span' and parent == 'li') or (
                 local == 'text' and parent == 'navLabel')):
@@ -2094,25 +2125,27 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
             if not empty:
                 target = points[-1] if local == 'text' and points else attrs
                 active = (len(stack), begin, target)
-        elif include_titles and title_depth is None and (
-                local in ('title', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6')
-                or (local == 'text' and parent in ('docTitle', 'docAuthor'))):
-            # Only replace text runs. A heading may contain TOC links.
-            title_depth = len(stack)
+        elif include_titles and region is None and active is None:
+            if local in ('title', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'docTitle', 'docAuthor'):
+                region = (len(stack), False, [])
+            elif exporting and local in ('p', 'navInfo'):
+                region = (len(stack), True, [])
         stack.append(local)
 
     def end(tag):
-        nonlocal active, title_depth
+        nonlocal active, region
         finish_text()
-        if title_depth == len(stack) - 1:
-            title_depth = None
+        if region is not None and region[0] == len(stack) - 1:
+            _, prose, runs = region
+            record(runs, None, prose=prose)
+            region = None
         if stack.pop() in ('navPoint', 'pageTarget', 'navTarget'):
             points.pop()
         if active is None or len(stack) != active[0]:
             return
         _, begin, target = active
         active = None
-        record(begin, parser.CurrentByteIndex, target)
+        record([(begin, parser.CurrentByteIndex)], target)
 
     parser.StartElementHandler = start
     parser.EndElementHandler = end
@@ -2136,11 +2169,13 @@ def get_epub_mixed_navigation_labels(raw, resource, *, include_titles=False, exp
 
 def get_epub_navigation_import_bytes(raw, resource):
     """Keep links around mixed titles, but never narrate a mixed label."""
-    labels = get_epub_mixed_navigation_labels(raw, resource, include_titles=True)
-    warnings = [warning for *_, warning in labels]
-    if any(warning['label_position'] is not None for warning in warnings):
+    labels = get_epub_mixed_navigation_labels(
+        raw, resource, include_titles=True, include_ambiguous=True)
+    warnings = [warning for *_, warning in labels if warning is not None]
+    if any(warning['reason'] == 'mixed_navigation_label' for warning in warnings):
         return None, warnings
-    return _replace_navigation_text(raw, labels, None), warnings
+    titles = [row for row in labels if row[3] is None or row[3]['label_position'] is None]
+    return _replace_navigation_text(raw, titles, None), warnings
 
 
 def _replace_navigation_text(raw, labels, replacement_title):
@@ -2150,6 +2185,10 @@ def _replace_navigation_text(raw, labels, replacement_title):
         for begin, end, target, warning in sorted(labels, key=lambda row: row[0]):
             if begin < cursor:
                 continue  # The containing label already replaced this title.
+            if warning is None:
+                pieces.append(raw[cursor:begin])
+                cursor = end
+                continue
             title = replacement_title(target.get('href', ''), warning) if replacement_title else None
             if warning['label_position'] is not None:
                 title = title or f"Section {warning['label_position']}"
@@ -2182,8 +2221,7 @@ def get_epub_navigation_export_bytes(raw, resource=None, *, replacement_title=No
             raise refusal
         return raw
     if get_epub_xml_parser_encoding(raw):
-        declared = get_epub_declared_encoding(raw)[0]
-        if declared is None or is_unusable_epub_codec(declared):
+        if get_epub_declared_encoding(raw)[0] is None:
             return raw
     elif refusal is None:
         encoding = _get_epub_legacy_encoding(raw)

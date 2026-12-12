@@ -308,27 +308,23 @@ class EpubNavigationDocumentTests(unittest.TestCase):
                                         include_ncx=True, nav_properties=None),
                         'toc.ncx', b'\xef\xbb\xbf' + declaration.encode('ascii'))
                     bom_text, bom_report = extract(raw)
-                    self.assertEqual('Story begins.\n\nStory ends.', bom_text)
-                    self.assertIn('missing_or_malformed_navigation',
+                    self.assertEqual(CHAPTERS, bom_text)
+                    self.assertIn('selected_epub2_navigation',
                                   [row.get('reason') for row in bom_report['rows']])
 
     def test_a_utf8_bom_before_a_padded_declaration_is_still_classified(self):
-        # Gate-2 L2: the shared classifier skips a leading UTF-8 BOM before it
-        # looks for ``<?xml``. If that skip breaks, a BOM'd padded declaration
-        # is invisible again and the raw codec error escapes.
-        from epub_package import EpubXmlEncodingError, parse_epub_xml
+        from epub_package import parse_epub_xml
         declaration = (b'\xef\xbb\xbf<?xml version="1.0"' + b' ' * 10000
                        + b' encoding="idna"?>')
-        with self.assertRaises(EpubXmlEncodingError):
-            parse_epub_xml(declaration + b'<html/>')
+        self.assertEqual('html', parse_epub_xml(declaration + b'<html/>').tag)
         nav_body = (declaration +
                     b'<html xmlns="http://www.w3.org/1999/xhtml" '
                     b'xmlns:epub="http://www.idpf.org/2007/ops"><body>'
                     b'<nav epub:type="toc"><a href="one.xhtml">A Cold Morning</a></nav>'
                     b'</body></html>')
         text, report = extract(navigation_epub(nav_body=nav_body))
-        self.assertEqual('Story begins.\n\nStory ends.', text)
-        self.assertIn('missing_or_malformed_navigation',
+        self.assertEqual('A Cold Morning\n\nStory begins.\n\nStory ends.', text)
+        self.assertIn('selected_epub3_navigation',
                       [row.get('reason') for row in report['rows']])
 
     def test_a_stylesheet_processing_instruction_is_not_the_declaration(self):
