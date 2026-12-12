@@ -58,6 +58,12 @@ class PyflakesBaselineTests(unittest.TestCase):
             self.assertIn("app/mod.py: 'os' imported but unused", result.stdout)
             self.assertIn("NEW pyflakes findings", result.stdout)
 
+            (app / "mod.py").write_text(
+                "try:\n    print(missing)\nexcept:  # noqa\n    pass\n", encoding="utf-8")
+            result = run_check(app, baseline)
+            self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+            self.assertIn("app/mod.py: undefined name 'missing'", result.stdout)
+
     def test_removed_finding_is_stale_and_does_not_fail(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
