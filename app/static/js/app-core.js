@@ -9669,7 +9669,41 @@
             const current = (chunk.speaker || '').trim();
             const label = current && !roster.editorSet.has(current) ? `${current} (custom)` : current;
             const option = `<option value="${escapeHtml(current)}" selected>${escapeHtml(label || '-- No speaker selected --')}</option>`;
-            return `<label class="visually-hidden" for="chunk-speaker-${chunk.id}">${escapeHtml(t('core.editor.speaker-line', 'Speaker for line {line}', {line: chunk.id + 1}))}</label><select id="chunk-speaker-${chunk.id}" class="form-select form-select-sm" data-voice-roster="speaker" data-roster-book="${escapeHtml(roster.book)}" onchange="updateChunk(${chunk.id}, 'speaker', this.value)">${option}</select>`;
+            return `<label class="visually-hidden" for="chunk-speaker-${chunk.id}">${escapeHtml(t('core.editor.speaker-line', 'Speaker for line {line}', {line: chunk.id + 1}))}</label><select id="chunk-speaker-${chunk.id}" class="form-select form-select-sm" data-voice-roster="speaker" data-roster-book="${escapeHtml(roster.book)}" onchange="updateChunk(${chunk.id}, 'speaker', this.value)">${option}</select>${buildHtmlChoice(chunk)}`;
+        }
+
+        function buildHtmlChoice(chunk) {
+            const choice = chunk.html_choice;
+            if (!choice) { return ''; }
+            const pick = choice.model === 'story'
+                ? t('core.editor.html-picked-story', 'Model chose story text.')
+                : t('core.editor.html-picked-markup', 'Model chose HTML.');
+            const speaker = choice.role === 'system' ? 'SYSTEM' : choice.speaker || '';
+            const story = choice.role === 'system'
+                ? t('core.editor.html-system', 'Story text (System)')
+                : t('core.editor.html-speech', 'Story text (choose speaker)');
+            return `<div class="small chunk-html-choice">
+                <strong>${escapeHtml(t('core.editor.html-question', 'HTML or story text?'))}</strong> ${escapeHtml(pick)}
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-speaker="NARRATOR" onclick="onHtmlChoice(this)">${escapeHtml(t('core.editor.html-narrate', 'HTML (Narrator)'))}</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-speaker="${escapeHtml(speaker)}" onclick="onHtmlChoice(this)">${escapeHtml(story)}</button>
+            </div>`;
+        }
+
+        function onHtmlChoice(button) {
+            const row = button.closest('.chunk-row');
+            const select = row.querySelector('select');
+            if (!row.isConnected || !ensureVoiceRosterOptions(select)) { return; }
+            const speaker = button.dataset.speaker;
+            if (!speaker) {
+                select.focus();
+                select.showPicker?.();
+                return;
+            }
+            if (!Array.from(select.options).some(option => option.value === speaker)) {
+                select.add(new Option(speaker, speaker));
+            }
+            select.value = speaker;
+            select.dispatchEvent(new Event('change', {bubbles: true}));
         }
 
         // Check if any audio is currently playing

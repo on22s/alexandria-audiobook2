@@ -4,6 +4,7 @@ import json
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pass_quality as pq
 import three_pass_generate as tp
@@ -54,7 +55,7 @@ class AutoQuoteMentionTests(unittest.TestCase):
                 self.assertFalse(pq.validate_segment_quality(text, [narrator(text)], auto_quote_roles=True)["passed"])
 
     def test_mid_sentence_mentions_in_any_script_can_go_either_way(self):
-        for text in ('她看见“出口”的牌子。', '彼は「出口」と『青い空』を見た。', '그는 “푸른 하늘”을 읽었다.',
+        for text in ('她看见“出口”的牌子。', '彼は「出口」や『青い空』を見た。', '그는 “푸른 하늘”을 읽었다.',
                      'Он читал «Война и мир» вчера.', 'She studied “The road home” yesterday.'):
             with self.subTest(text):
                 self.assert_hint(text, [narrator(text)])
@@ -113,3 +114,40 @@ class AutoQuoteMentionTests(unittest.TestCase):
                 expected = list(draft)
                 expected[outer] = spoken("Run.")
                 self.assert_saved(text, draft, expected)
+
+    def test_quotative_particle_binds_beside_a_hint(self):
+        sign = "彼は「出口」を見た。"
+        for lead, line, tail in (("彼は", "「行こう」", "と言った。"),
+                                 ("彼女は", "『待って』", "って叫んだ。"),
+                                 ("그는", "“가자”", "라고 외쳤다.")):
+            with self.subTest(line):
+                text = lead + line + tail
+                rows = [narrator(lead), spoken(line[1:-1]), narrator(tail)]
+                analysis = pq.analyze_outer_quote_regions(text)
+                self.assertEqual(rows, tp.quote_regions_decision("auto", text, analysis)[0])
+                self.assertFalse(pq.validate_segment_quality(text, [narrator(text)], auto_quote_roles=True)["passed"])
+                self.assert_saved(text, rows, rows)
+                mixed = sign + text
+                mixed_rows = [narrator(sign + lead), *rows[1:]]
+                self.assert_hint(mixed, mixed_rows)
+                self.assertFalse(pq.validate_segment_quality(mixed, [narrator(mixed)], auto_quote_roles=True)["passed"])
+        self.assert_hint(sign, [narrator(sign)])
+
+    def test_written_lead_does_not_reach_a_later_punctuated_utterance(self):
+        text = 'It was called “Dawn.” Then came “Run!”'
+        analysis = pq.analyze_outer_quote_regions(text)
+        self.assertEqual([None, "SPOKEN"], [r for _, _, r in pq.get_auto_quote_reply_spans(text, analysis, True)])
+        self.assert_hint(text, [narrator('It was called “Dawn.” Then came'), spoken("Run!")])
+        self.assert_saved(text, [narrator(text)], [])
+
+    def test_inner_closer_does_not_end_the_pass_one_split(self):
+        # Inspect repair before the independent gate checks nested punctuation.
+        # A hint elsewhere in the chunk would keep the model's roles instead.
+        text = '彼は「『青い空』を読め」と言った。'
+
+        def answer(*args, transform_entries, **kwargs):
+            return transform_entries([narrator(text)])["entries"]
+
+        with patch.object(tp, "call_llm_for_entries", side_effect=answer):
+            rows = tp.segment_chunk(None, "stub", text, tp.LLMGenParams(segmentation="auto"))
+        self.assertEqual([narrator("彼は"), spoken("『青い空』を読め"), narrator("と言った。")], rows)

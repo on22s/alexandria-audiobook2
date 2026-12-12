@@ -2845,6 +2845,9 @@ def _is_auto_reporting_subject(match, *, attached):
 
 def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suffix_truncated=False):
     """Return a role only for a governing tag, a display, or a lexical use."""
+    # A quotative particle supplies the speech tag even without punctuation.
+    if policy is True and suffix.lstrip(" \t").startswith(("と", "って", "라고")):
+        return "SPOKEN"
     attached = policy != GROUNDED_AUTO_QUOTE_ROLES
     clause_policy = policy in _AUTO_CLAUSE_POLICIES
     starts_sentence = policy in _AUTO_ADJACENT_POLICIES and body.rstrip()[-1:] in _SENTENCE_END and suffix.lstrip()[:1].isupper()
@@ -3883,6 +3886,9 @@ def _quote_region_findings(source_text, entries, quote_analysis=None,
     german_inches = {_number_mark_token(source_text, at)
                      for at in _classify_german_high_marks(source_text)[2]}
     content_ranges = [(start, end) for _, start, end, _ in adopted_spans]
+    for start in source_analysis.get("html_lines", ()):
+        end = source_text.find("\n", start)
+        content_ranges.append((start, len(source_text) if end < 0 else end))
     spoken_ranges = content_ranges
     inner_terms = source_analysis.get("inner_quote_terms")
     if inner_terms and _matches_region_partition(source_analysis["regions"], entries):
@@ -4669,20 +4675,41 @@ def _get_ordinary_checkpoint_end(rows, cursor, source):
     return None
 
 
-def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True):
+def iter_chunk_quote_analyses(chunks, *, auto_quote_roles=True, mixed_siblings=True, bracket_roles=None):
     """Carry outer depth and the adjacent reporting clause across an admitted cut."""
+    html = None
+    if bracket_roles and bracket_roles.get("angle", "narration") != "narration":
+        from bracket_html import get_html_lines
+        html = get_html_lines(chunks)
     depth = 0
     for index, chunk in enumerate(chunks):
+        lines = html[index] if html else {}
+        # Attribute delimiters are data. Preserve offsets and restore the
+        # original spelling before any source, gate or checkpoint comparison.
+        masked, restore = chunk, {}
+        if lines and ('"' in chunk or "'" in chunk):
+            from bracket_html import get_masked_attributes
+            masked, restore = get_masked_attributes(chunk, lines)
         analysis = analyze_outer_quote_regions(
-            chunk, initial_depth=depth, allow_open_end=index + 1 < len(chunks),
+            masked, initial_depth=depth, allow_open_end=index + 1 < len(chunks),
             mixed_siblings=mixed_siblings, auto_quote_roles=auto_quote_roles,
             previous_tail=chunks[index - 1] if index else "",
             next_head=chunks[index + 1] if index + 1 < len(chunks) else "")
+        if html and "<" in chunk:
+            analysis["html_lines"] = lines
+        if lines:
+            from bracket_roles import get_html_hint_lines
+            if restore:
+                analysis["html_attributes"] = True
+                analysis["regions"] = [{**r, "text": r["text"].translate(restore)} for r in analysis["regions"]]
+            if not analysis["regions"] and not analysis.get("initial_depth") and not analysis.get("final_depth"):
+                analysis["regions"] = [{"type": "NARRATOR", "text": chunk.strip()}]
+            analysis["html_hints"] = get_html_hint_lines(chunk, analysis, bracket_roles)
         yield analysis
         depth = analysis["final_depth"]
 
 
-def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False):
+def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, auto_quote_roles=False, bracket_roles=None):
     """A valid saved prefix covers exactly the committed chunks, no more."""
     if not isinstance(segmented, list) or type(chunks_done) is not int:
         return False
@@ -4693,7 +4720,8 @@ def is_completed_prefix_matching(segmented, admitted_chunks, chunks_done, *, aut
     if auto_quote_roles:
         cursor = 0
         ordinary_start = 0
-        analyses = iter_chunk_quote_analyses(admitted_chunks, auto_quote_roles=auto_quote_roles)
+        analyses = iter_chunk_quote_analyses(admitted_chunks, auto_quote_roles=auto_quote_roles,
+                                             bracket_roles=bracket_roles)
         for index, (chunk, analysis) in enumerate(zip(admitted_chunks[:chunks_done], analyses)):
             spans = get_auto_quote_reply_spans(chunk, analysis, auto_quote_roles)
             if not spans:
