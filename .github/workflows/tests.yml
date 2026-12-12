@@ -246,6 +246,11 @@ jobs:
       - name: Goal evidence audit is current
         if: ${{ !cancelled() }}
         run: python app/experiments/goal_evidence_audit.py --check
+      - name: Goal evidence audit survives a squash onto the PR base
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python tools/audit/check_goal_audit_base.py "$BASE_REF"
       - name: Derived churn and queue regression controls
         if: ${{ !cancelled() }}
         working-directory: app

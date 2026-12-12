@@ -718,6 +718,7 @@ app/tests/test_delivery_clip_design.py	B023	ec067615f2cc0411 d15b4c76b890bc95 2a
 app/tests/test_delivery_clip_design.py	BLE001	f716b1dec27a2280	register - Fixture captures exceptions for observation or cleanup.
 app/tests/test_delivery_fallback.py	BLE001	68c362ca2a4bc21a	worker - Fixture captures exceptions for observation or cleanup.
 app/tests/test_derived_file_hooks.py	B023	a850647a6a7fdae2 f58935d2bbadec76	Keep loop closure binding pending a lifetime review.
+app/tests/test_derived_file_hooks.py	B023	5683181fb79f8875 df6e20c0f9a1781e dc453d5da27af6d0 a1fd1a0bbc50cc28	fail_one runs during the synchronous collector call. The patch ends before path and replace change.
 app/tests/test_designer_mutation_workers.py	B023	49278cd127db21a7 b707e4be143e7c24 38db6e8d63fc8f16 62ddf469da98e31d aae0421478dde8b4 2df6b0ac4d905988 ecd024dfeeea6cfc 46ebc15b8c10f254 c394a68d9f399094 ef2cfd139488a4a3 4dc6c7237b38c125 f032664f43a20625 1385ad66adb4e59e d14804bc38c7c091 ce3055a9f8f5fd17 90e0bbcf2b16bcb8	Keep loop closure binding pending a lifetime review.
 app/tests/test_detached_subprocess_ownership.py	BLE001	691ccc577490a15a 691ccc577490a15a	run - Fixture captures exceptions for observation or cleanup.
 app/tests/test_deterministic_classification.py	B905	efbb9a546c988f23 2d2b8de904ca538e	Preserve zip truncation until input lengths are checked.

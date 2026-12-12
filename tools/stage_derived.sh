@@ -8,7 +8,8 @@
 # Usage: stage_derived.sh [--list] <caller> <path>...
 #   --list    print the paths that need staging and stage nothing
 #   <caller>  the prefix for error messages, so a reader knows which hook failed
-#   <path>    exact derived paths, as `tools/regen_derived.sh --paths` prints them
+#   <path>    exact paths from tools/regen_derived.sh --paths, plus GOALS.md
+#             when resolve_generated.sh has verified a pointer-only conflict
 #
 # Prints each path it staged (or, with --list, would stage), one per line.
 # Exits 0 on success, 1 when git fails, 2 on a usage error. The caller decides
@@ -28,6 +29,32 @@
 #  - git add -f: an exclude rule makes plain `git add` refuse the whole call,
 #    tracked files included. -f is safe only because every path is an exact
 #    registered derived path, never a glob or a directory.
+# Source this file to fill derived_paths from --paths or the path part of
+# --metadata. Keep spaces inside names and accept Git Bash CRLF output.
+read_derived_paths() {
+    local path
+    derived_paths=()
+    while IFS= read -r path; do
+        path="${path%$'\r'}"
+        if [ -n "${path//[[:space:]]/}" ]; then
+            derived_paths+=("$path")
+        fi
+    done <<< "$1"
+    [ "${#derived_paths[@]}" -gt 0 ]
+}
+
+# The goal audit fingerprints every top-level Python file on disk. A hook
+# must not publish the fingerprint of edits missing from its own index.
+check_experiment_index() {
+    local untracked sources=':(glob)app/experiments/*.py'
+    if ! git diff --quiet -- "$sources" ||
+       ! untracked=$(git ls-files --others -- "$sources") || [ -n "$untracked" ]; then
+        echo "$1: cannot verify app/experiments against the index. Stage or set aside local Python changes before rebuilding." >&2
+        return 1
+    fi
+}
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
+
 set -uo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_PREFIX
 
