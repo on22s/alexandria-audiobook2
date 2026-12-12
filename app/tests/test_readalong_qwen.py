@@ -226,6 +226,163 @@ class QwenClaimTests(_FixtureMixin):
         self.assertIn("readaloud_epub", core.GPU_TASKS)
 
 
+class ReadaloudOwnerTests(_FixtureMixin):
+    def test_source_capture_preserves_cleanup_error_without_selected_source(self):
+        import readalong_export as export
+        from unittest.mock import Mock
+        from windows_subprocess_owner import WindowsOwnerCleanupError
+
+        tmp = self._mkdtmp()
+        _editor, manager = self._fixture(tmp)
+        (Path(tmp) / "state.json").write_text("{}", encoding="utf-8")
+        with patch.object(export, "ExportSourceSnapshot", side_effect=OSError("capture failed")):
+            ok, message = export.build_epub_export(manager, lambda: False)
+        self.assertFalse(ok)
+        self.assertIn("capture failed", message)
+        self.assertIn(export._READALOUD_STATE_RESTORE_ADVICE, message)
+
+        owner = Mock()
+        owner.job.get_process_ids.return_value = [42]
+        failure = WindowsOwnerCleanupError(owner, OSError(5, "denied"))
+        with patch.object(export, "ExportSourceSnapshot", side_effect=failure), \
+                self.assertRaises(WindowsOwnerCleanupError) as raised:
+            export.build_epub_export(manager, lambda: False)
+        self.assertIs(failure, raised.exception)
+
+    def test_alignment_close_failure_holds_claim_until_job_empties(self):
+        self._check_owner_failure(at_identity=False)
+
+    def test_runtime_identity_failure_holds_claim_until_job_empties(self):
+        self._check_owner_failure(at_identity=True)
+
+    def test_ordinary_editor_error_is_reported_and_releases_the_claim(self):
+        import core
+        import readalong_export
+        from unittest.mock import Mock
+
+        tmp = self._mkdtmp()
+        editor, _manager = self._fixture(tmp)
+        tasks = _CaptureTasks()
+        name = "readaloud_epub"
+        with (Path(tmp) / "gpu.lock").open("a") as gpu, \
+                patch.object(core, "API_LOG_DIR", tmp), \
+                patch.dict(core.process_state, {name: dict(running=False, cancel=False)}), \
+                patch.object(core, "_task_claims", {}), patch.object(core, "_gpu_leases", {}), \
+                patch.object(core, "acquire_gpu_lock", return_value=gpu), \
+                patch.object(core, "release_gpu_lock"), \
+                patch.object(core.project_manager, "ensure_idle_local_models_released", return_value=True):
+            editor._start_readaloud_epub(tasks, editor.ReadaloudEpubRequest(timing_mode="chunk"))
+            claim = core._task_claims[name]
+            lease = claim["lease"]
+            self.addCleanup(lambda: lease.close() if not lease.closed else None)
+            claim["lease"] = Mock(wraps=lease)
+            function, args, kwargs = tasks.registered[0]
+            # An ordinary OSError is a failed build, not an owner-cleanup failure.
+            with patch.object(readalong_export, "build_epub_export",
+                              side_effect=PermissionError(13, "denied")):
+                function(*args, **kwargs)
+            state = core.process_state[name]
+            self.assertEqual("failed", state["result"]["status"])
+            self.assertFalse(state.get("_windows_cleanup_failed"))
+            self.assertNotIn(name, core._task_claims)
+            claim["lease"].close.assert_called_once_with()
+            self.assertEqual("idle", core.get_task_lifecycle(name)["status"])
+
+    def _check_owner_failure(self, *, at_identity):
+        import core
+        import qwen_runtime
+        import windows_subprocess_owner as windows
+        from unittest.mock import Mock
+
+        tmp = self._mkdtmp()
+        editor, _manager = self._fixture(tmp)
+        capability = self._ready_capability(self._mkdtmp())
+        capability["runtime_identity"] = capability.pop("runtime")
+        capability["devices"] = [dict(device="cuda:0", capability=[8, 6],
+                                      free_bytes=6 * 1024**3, total_bytes=8 * 1024**3)]
+        tasks = _CaptureTasks()
+        name = "readaloud_epub"
+        job, process = Mock(), Mock(pid=41)
+        job.get_process_ids.return_value = [42]
+        job.get_active_process_count.side_effect = lambda: len(job.get_process_ids())
+        job.terminate.side_effect = OSError(5, "denied")
+        job.close.side_effect = lambda: setattr(job, "handle", None)
+        process.wait.return_value = process.poll.return_value = 0
+        control = windows.WindowsOwnerControl(job, process, Mock())
+        process._alexandria_control = control
+
+        # Run the reaper synchronously so we can check both sides of job exit.
+        with (Path(tmp) / "gpu.lock").open("a") as gpu, \
+                patch.object(core, "API_LOG_DIR", tmp), \
+                patch.dict(core.process_state, {name: dict(running=False, cancel=False)}), \
+                patch.object(core, "_task_claims", {}), patch.object(core, "_gpu_leases", {}), \
+                patch.object(core, "acquire_gpu_lock", return_value=gpu), \
+                patch.object(core, "release_gpu_lock") as release, \
+                patch.object(core.project_manager, "ensure_idle_local_models_released", return_value=True), \
+                patch.object(qwen_runtime, "get_qwen_capability", return_value=capability), \
+                patch.object(windows, "_retained_windows_owners", set()):
+            with patch.object(core.threading, "Thread"):
+                editor._start_readaloud_epub(tasks, editor.ReadaloudEpubRequest(
+                    timing_mode="qwen", timing_device="cuda:0"))
+            claim = core._task_claims[name]
+            lease = claim["lease"]
+            self.addCleanup(lambda: lease.close() if not lease.closed else None)
+            claim["lease"] = Mock(wraps=lease)
+            self.assertEqual("pending", claim["phase"])
+            function, args, kwargs = tasks.registered[0]
+            if at_identity:
+                inject = patch.object(qwen_runtime, "run_owned_capture", side_effect=lambda *a, **kw: control.close())
+            else:
+                inject = patch.object(qwen_runtime, "start_owned_subprocess", return_value=process)
+            with inject as worker, self.assertLogs(level="ERROR"), \
+                    self.assertRaises(windows.WindowsOwnerCleanupError) as raised:
+                function(*args, **kwargs)
+            worker.assert_called_once()
+            self.assertIs(control.cleanup_error, raised.exception)
+            state = core.process_state[name]
+            self.assertIsNotNone(state["result"])
+            self.assertEqual("failed", state["result"]["status"])
+            self.assertTrue(state["_windows_cleanup_failed"])
+            self.assertIs(process, state["process"])
+            self.assertIn("Win32 error 5", (Path(tmp) / "readaloud_epub-latest.log").read_text("utf-8"))
+            self.assertEqual("cleanup_failed", claim["phase"])
+            self.assertIs(claim, core._task_claims[name])
+            self.assertIs(gpu, core._gpu_leases[name])
+            self.assertEqual([42], job.get_process_ids())
+            control._cleanup_retry_at = 0
+            control.retry_cleanup()
+            self.assertFalse(core.release_gpu_task_claim(name, claim["id"]))
+            with self.assertRaises(core.HTTPException) as busy:
+                core.check_global_gpu_lock("audio")
+            self.assertIn("readaloud epub", busy.exception.detail)
+            release.assert_not_called()
+            claim["lease"].close.assert_not_called()
+
+            job.get_process_ids.return_value = []
+            with patch.object(core.time, "sleep", side_effect=AssertionError("job still held")):
+                core._reap_gpu_leases()
+            self.assertFalse(core.release_gpu_task_claim(name, claim["id"]))
+            job.close.assert_called_once_with()
+            release.assert_called_once_with(gpu)
+            claim["lease"].close.assert_called_once_with()
+            self.assertFalse(state.get("_windows_cleanup_failed"))
+            self.assertIsNone(state["process"])
+            self.assertNotIn(name, core._task_claims)
+            self.assertNotIn(name, core._gpu_leases)
+            core.check_global_gpu_lock("audio")
+
+            # A fresh build must not inherit the retained owner's failed status.
+            retry = _CaptureTasks()
+            editor._start_readaloud_epub(retry, editor.ReadaloudEpubRequest(timing_mode="chunk"))
+            pending = core.get_task_lifecycle(name)
+            function, args, kwargs = retry.registered[0]
+            function(*args, **kwargs)
+            self.assertEqual("running", pending["status"])
+            self.assertEqual("done", state["result"]["status"])
+            self.assertEqual("idle", core.get_task_lifecycle(name)["status"])
+            release.assert_called_once_with(gpu)
+
+
 class QwenReceiptTests(unittest.TestCase):
     @staticmethod
     def _legacy():
