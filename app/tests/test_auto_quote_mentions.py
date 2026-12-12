@@ -153,6 +153,33 @@ class AutoQuoteMentionTests(unittest.TestCase):
                 self.assertEqual([(8, 13, None)], pq.get_auto_quote_reply_spans(text, analysis, policy))
                 self.assertIsNone(tp.quote_regions_decision("auto", text, analysis, auto_quote_roles=policy)[0])
 
+    def test_japanese_names_and_examples_leave_the_reading_to_the_model(self):
+        # Public-domain fragments from Kappa and Toshishun, plus the last
+        # four synthetic controls for the other forms and paragraph starts.
+        for text in ("彼はたとえば「驚いた」と言う時には", "そこに「河童橋」という橋がある。",
+                     "僕に「静かに」という手真似をし、", "彼は「特別保護住民」として扱われた。",
+                     "これは「然り」という意味を現わす。", "しかし「食ってしまう」というのはなんのことだ。",
+                     "僕は「おや」とでも訳す。", "彼は「河童全体の利益」ということを標榜し、",
+                     "僕に「驚くな」という手真似をした。", "この「生活教」という訳語は、",
+                     "単に「生きる」というよりも、", "蛙を「河童」とせんか、", "思い出したのは「決して口を利くな」という鉄冠子の戒め。",
+                     "彼は「青」といった色を選ぶ。", "名を「緑」とする。", "「青」　という色だ。", "「赤！」として残る。"):
+            with self.subTest(text):
+                self.assert_hint(text, [narrator(text)])
+
+    def test_japanese_speech_tags_and_an_explicit_voice_stay_bound(self):
+        # Speech shapes in Bocchan, Kappa and Toshishun. A voice can
+        # explicitly report speech even with the naming form という.
+        for body, tail in (("あなたは真っ直でよいご気性だ", "と賞める"), ("越後の笹飴が食べたい", "と云った"),
+                           ("箱根のさきですか手前ですか", "と問う"), ("さっきのバッタを持ってこい", "と云ったら"),
+                           ("マドンナに逢うのも精神的娯楽ですか", "と聞いてやった"), ("べらんめえの坊っちゃんた何だ", "と怒鳴り付けたら"),
+                           ("もうたくさんだ", "と云った"), ("貴様もたくさんか", "と聞いたら"), ("無論たくさんだ", "と答えた"),
+                           ("わたしはお前さんの隠しているのがおかしい", "と返事をしました"), ("演奏禁止", "という声です"),
+                           ("演奏禁止", "と怒鳴りました"), ("警官横暴", "と叫んでいる"), ("群小詩人のひとり", "と言えり"),
+                           ("その話はおよしなさい", "と注意をした"), ("はっ", "と答えながら"), ("お母さん", "と一声を叫びました"),
+                           ("行こう", "と言った。"), ("待て", "と言う時もある。")):
+            with self.subTest(body=body, tail=tail):
+                self.assert_bound_speech(f"彼は「{body}」{tail}", [narrator("彼は"), spoken(body), narrator(tail)])
+
     def test_noun_linking_particle_binds_only_the_first_quote(self):
         text = "彼は「出口」と『青い空』を見た。"
         self.assert_hint(text, [narrator("彼は"), spoken("出口"), narrator("と『青い空』を見た。")])

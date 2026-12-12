@@ -1128,9 +1128,43 @@ class HtmlContextTests(unittest.TestCase):
             self.assertEqual("NARRATOR", row["speaker"])
             self.assertEqual({"model": "html", "role": "system", "origin": "marks"}, row["html_choice"])
 
+    def test_bare_tag_names_alone_prompt_for_each_line_and_reach_the_editor(self):
+        from project import group_into_chunks
+        for left, right in (("<Menu>", "<Map>"), ("<Title>", "<Summary>"), ("<S>", "<B>"),
+                            ("<Header>", "<Footer>"), ("<MENU>", "<MAP>"), ("<BR>", "<HR>")):
+            with self.subTest(left=left, right=right):
+                source = f"{left}\n\n{right}\n\n“Stop,” Mara said."
+                reply = [dict(self.REPLY[0], text=left), dict(self.REPLY[1], text=right), *self.REPLY[2:]]
+                params = support.get_params("auto", bracket_roles=self.ROLES)
+                system, _ = tp.get_segment_request_prompts(params, chunk=source)
+                self.assertIn("target lines 1, 3", system)
+                with patch.object(tp, "segment_chunk", wraps=tp.segment_chunk) as request:
+                    rows, _ = support.run_book("auto", source, reply, bracket_roles=self.ROLES)
+                request.assert_called_once()
+                self.assertEqual(["SYSTEM", "NARRATOR"], [r["speaker"] for r in rows[:2]])
+                with tempfile.TemporaryDirectory() as root, patch.object(editor, "SCRIPT_PATH", Path(root) / "book.json"):
+                    atomic_json_write(rows, editor.SCRIPT_PATH)
+                    views = editor._get_editor_chunk_views(group_into_chunks(rows), "book")
+                for view, reading in zip(views[:2], ("story", "html"), strict=True):
+                    self.assertEqual(reading, view["html_choice"]["model"])
+                    self.assertEqual("model", view["html_choice"]["origin"])
+
+    def test_bare_names_across_cuts_need_independent_markup_evidence(self):
+        from bracket_html import get_html_lines
+        for lines, expected in (
+                (["<Menu>", "<Map>", "<Search>"], "borderline"),
+                (["<form>", "<input>"], "markup"),
+                (["<select>", "<option>"], "markup"),
+                (["<audio>", "<source>"], "markup"),
+                (["<Menu>", "</Menu>"], "markup"),
+                (["<!DOCTYPE html>", "<html>"], "markup"),
+                (["<!-- note -->", "<b>"], "markup")):
+            with self.subTest(lines=lines):
+                self.assertEqual([{0: expected}] * len(lines), get_html_lines(lines))
+
     def test_markup_relationships_survive_admitted_cuts(self):
         chunks = ["<FORM>", "Name:", "<INPUT DISABLED>", "</form>", '<A HREF="x">', "Name", "</a>",
-                  "<audio muted>", '<source src="song.ogg">', "</audio>", "<BR>", "<HR>"]
+                  "<audio muted>", '<source src="song.ogg">', "</audio>"]
         # Run through the same context iterator the worker and recovery use.
         self.assertFalse(_paragraphs("\n\n".join(chunks), self.ROLES))
         for chunk, analysis in zip(chunks, iter_chunk_quote_analyses(chunks, bracket_roles=self.ROLES), strict=True):
@@ -1139,6 +1173,10 @@ class HtmlContextTests(unittest.TestCase):
             if "<" in chunk:
                 self.assertEqual("markup", analysis["html_lines"][0])
         self.assertFalse(_paragraphs("<form>\n<input disabled>\n</form>", self.ROLES))
+        # The trailing bare names have no pair or fitting parent of their own.
+        trailing = [*chunks, "<BR>", "<HR>"]
+        analyses = list(iter_chunk_quote_analyses(trailing, bracket_roles=self.ROLES))
+        self.assertEqual([[1], [1]], [a["html_hints"] for a in analyses[-2:]])
 
     def test_pure_markup_is_local_and_compact_numbers_the_hint_units(self):
         source = "<FORM>\n\n<input disabled>\n\n</FORM>"

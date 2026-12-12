@@ -2848,6 +2848,13 @@ def _get_grounded_auto_quote_role(prefix, body, suffix, has_next, policy, *, suf
     # A quotative particle supplies the speech tag even without punctuation.
     if policy is True:
         tail = suffix.lstrip()
+        # Naming, comparison and hypothetical examples do not establish
+        # speech. An explicit voice (という声です) still reports an utterance.
+        if (tail.startswith(("という", "といった", "として", "とする", "とせ", "とでも"))
+                and not re.match(r"という声(?:です|だ|が|を|は|に|で|[。、]|$)", tail)):
+            return "AMBIGUOUS"
+        if prefix.rstrip().endswith(("たとえば", "例えば")) and tail.startswith("と言う時"):
+            return "AMBIGUOUS"
         if tail.startswith(("と", "って", "라고")) or re.match(r"고(?=\s|$)", tail):
             return "SPOKEN"
     attached = policy != GROUNDED_AUTO_QUOTE_ROLES

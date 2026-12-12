@@ -241,8 +241,9 @@ def get_html_lines(chunks):
         if not tag:
             continue
         name, attrs = tag
-        neighbours = [lines[j][3][0] for j in (i - 1, i + 1)
-                      if 0 <= j < len(lines) and lines[j][3]]
+        adjacent = [lines[j][3] for j in (i - 1, i + 1)
+                    if 0 <= j < len(lines) and lines[j][3]]
+        neighbours = [n for n, _ in adjacent]
         if (name == "!" or i in pairs or parents.get(i) in pairs
                 or (name in ("audio", "video") and attrs.get("src"))):
             result = "markup"
@@ -251,6 +252,11 @@ def get_html_lines(chunks):
         elif (name in _PARENTS and any(n in _PARENTS[name] for n in neighbours)
               or name in ("audio", "video") and "source" in neighbours):
             result = "markup"
+        elif (i + 1 < len(lines) and (child := lines[i + 1][3])
+              and name in _PARENTS.get(child[0], ())):
+            result = "markup"
+        elif not attrs and not name.startswith("/") and all(n != "!" and not values for n, values in adjacent):
+            result = "borderline"
         elif (name.startswith("/") or all(n.startswith("/") for n in neighbours)
               or name in _PARENTS or (attrs and all(v is None for v in attrs.values()))):
             result = "borderline"

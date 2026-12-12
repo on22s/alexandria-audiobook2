@@ -1358,6 +1358,8 @@
   , "test_auto_quote_mentions": [
     "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_a_hint_survives_repair_of_a_different_spoken_row"
     , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_inner_closer_does_not_end_the_pass_one_split"
+    , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_japanese_names_and_examples_leave_the_reading_to_the_model"
+    , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_japanese_speech_tags_and_an_explicit_voice_stay_bound"
     , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_mentions_between_speeches_leave_the_speeches_bound"
     , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_mid_sentence_mentions_in_any_script_can_go_either_way"
     , "tests.test_auto_quote_mentions.AutoQuoteMentionTests.test_nested_pair_is_content_in_adopted_single_speech"
@@ -2765,6 +2767,8 @@
     , "tests.test_bracket_roles.GateTests.test_llm_path"
     , "tests.test_bracket_roles.HtmlContextTests.test_attributes_do_not_turn_into_dialogue"
     , "tests.test_bracket_roles.HtmlContextTests.test_auto_sends_prose_among_tags_to_the_model"
+    , "tests.test_bracket_roles.HtmlContextTests.test_bare_names_across_cuts_need_independent_markup_evidence"
+    , "tests.test_bracket_roles.HtmlContextTests.test_bare_tag_names_alone_prompt_for_each_line_and_reach_the_editor"
     , "tests.test_bracket_roles.HtmlContextTests.test_delivery_replacement_keeps_the_accepted_story_role"
     , "tests.test_bracket_roles.HtmlContextTests.test_editor_keeps_picks_separate_on_repeated_lines"
     , "tests.test_bracket_roles.HtmlContextTests.test_editor_limits_flags_to_valid_single_rows_and_keeps_the_named_speaker"
