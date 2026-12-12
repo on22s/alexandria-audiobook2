@@ -1389,6 +1389,13 @@ class SpanTest(unittest.TestCase):
                 '\n\n“Hi,” she said.')
         self.assertEqual(['Hi,'], _spoken_texts(book))
 
+    def test_crossing_pairs_of_two_conventions_each_count(self):
+        # `“I „j” k“` crosses a German pair with an English one; both count,
+        # so the German speeches keep their convention.
+        source = '„A“ b. „C“ d. „E“ f. „G“ h. “I „j” k“ l.'
+        self.assertEqual(['A', 'C', 'E', 'G', 'I „j” k'], _spoken_texts(source))
+        self.assertEqual('paired_quotes', detect_convention(source))
+
     def test_nested_quotes_do_not_vote_against_the_outer_convention(self):
         prefix = '„X“ a.\n\n„Y“ b.\n\n„Z“ c.\n\n'
         for title in ("»Es ist 6«", "»Es ist Sechs«", "Es ist 6"):
@@ -6311,8 +6318,20 @@ class QuoteLineBreakRegionTests(unittest.TestCase):
 
     def test_a_damaged_continuation_can_have_no_earlier_pair(self):
         # There is no previous closer to look up in the empty pair list.
+        # Pin today's reading (L3): the whole speech stays in narration.
         source = '"More.\n\n"Q” x.'
         self.assertEqual([], _spoken_texts(source))
+
+    def test_a_line_start_mark_inside_a_paragraph_can_end_the_continuation(self):
+        # Pin today's reading. A mark at a line start that does not open a
+        # paragraph may be the damaged continuation's tail.
+        source = '"One,\n"two" she said. "Three.\n"Four.\n\n"Five” he said.'
+        self.assertEqual(['One,', 'she said.', 'Four.\n\n"Five'], _spoken_texts(source))
+
+    def test_the_nested_prefix_ends_before_the_continuation(self):
+        # Pin today's reading on a mark-heavy line.
+        source = '"a "b”\n"c\n"more\n\n "” x.'
+        self.assertEqual(['a', 'c'], _spoken_texts(source))
 
     def test_a_mid_line_pair_does_not_trigger_a_nested_line_repair(self):
         # Pin today's reading. Without a nested line, the continuation
