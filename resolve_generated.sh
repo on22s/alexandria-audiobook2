@@ -70,16 +70,15 @@ fi
 # Resolve the shared interpreter and derived set once, after conflict refusal.
 metadata=$("$REPO/tools/regen_derived.sh" --metadata) || exit 1
 python=${metadata%%$'\n'*}
-generated_paths=()
-while IFS= read -r generated_path; do
-    generated_path="${generated_path%$'\r'}"
-    if [ -n "${generated_path//[[:space:]]/}" ]; then
-        generated_paths+=("$generated_path")
-    fi
-done <<< "${metadata#*$'\n'}"
+python="${python%$'\r'}"
+source "$REPO/tools/stage_derived.sh" || exit 1
+if [[ "$metadata" != *$'\n'* ]] || ! read_derived_paths "${metadata#*$'\n'}"; then
+    echo "resolve_generated: derived file paths were empty" >&2
+    exit 1
+fi
 
 if [ "$goals_only_pointer" = 1 ]; then
-    generated_paths+=("GOALS.md")
+    derived_paths+=("GOALS.md")
     echo "resolving GOALS.md's line pointer (recomputed below)"
     "$python" - "$REPO/GOALS.md" <<'PYEOF' || exit 1
 import re, sys
@@ -97,7 +96,7 @@ fi
 echo "regenerating"
 "$REPO/tools/regen_derived.sh" || exit 1
 
-"$REPO/tools/stage_derived.sh" resolve_generated "${generated_paths[@]}" >/dev/null || exit 1
+"$REPO/tools/stage_derived.sh" resolve_generated "${derived_paths[@]}" >/dev/null || exit 1
 
 still=$(git -C "$REPO" diff --name-only --diff-filter=U)
 if [ -n "$still" ]; then

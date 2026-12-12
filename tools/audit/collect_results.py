@@ -10,7 +10,7 @@ Deliberately reports provenance next to every number: validation status, dirty
 tree, endpoint and harness fingerprint. A result whose provenance is weak should
 be visible as such in the same row, not discoverable by opening the file.
 """
-import argparse, collections, csv, glob, io, json, math, os, re, sys, time
+import argparse, collections, csv, glob, io, json, math, os, re, sys, tempfile, time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
@@ -122,6 +122,21 @@ def get_book_identity(metadata):
 def normalize_results_markdown(text):
     """Compare indexed data independently of its historical generation date."""
     return re.sub(r"Generated .*? from ", "Generated TIME from ", text, count=1)
+
+
+def write_index_atomic(path, text):
+    """Keep the previous complete index visible until the new one is closed."""
+    temporary = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", newline="", dir=os.path.dirname(path), delete=False)
+    try:
+        with temporary:
+            temporary.write(text)
+        if os.path.exists(path):
+            os.chmod(temporary.name, os.stat(path).st_mode & 0o777)
+        os.replace(temporary.name, path)
+    finally:
+        if os.path.exists(temporary.name):
+            os.unlink(temporary.name)
 
 
 def main(argv=None):
@@ -552,10 +567,8 @@ def main(argv=None):
         old_md = None
     if old_md is not None and normalize_results_markdown(old_md) == normalize_results_markdown(md_text):
         md_text = old_md
-    with open(out_csv, "w", encoding="utf-8", newline="") as handle:
-        handle.write(csv_text)
-    with open(md_path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(md_text)
+    write_index_atomic(out_csv, csv_text)
+    write_index_atomic(md_path, md_text)
     print(f"{len(files)} artifacts -> "
           f"{len([r for r in rows if r.get('arm')])} arm rows, "
           f"{len(skipped)} not indexed")
