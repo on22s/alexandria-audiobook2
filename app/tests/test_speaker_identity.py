@@ -432,6 +432,9 @@ class CombiningMarkIdentityTests(unittest.TestCase):
             ("Thai", "\u0e01\u0e34\u0e48", "\u0e01\u0e48\u0e34"),
             ("Lao", "\u0e81\u0eb4\u0ec8", "\u0e81\u0ec8\u0eb4"),
             ("Khmer", "\u1780\u17c6\u17bb", "\u1780\u17bb\u17c6"),
+            # The key also folds these stacks even when order matters.
+            ("Tibetan", "\u0f40\u0fb2\u0fad", "\u0f40\u0fad\u0fb2"),
+            ("Myanmar", "\u1019\u103b\u103d", "\u1019\u103d\u103b"),
         ]
         for script, first, second in same:
             with self.subTest(script=script):
@@ -440,6 +443,8 @@ class CombiningMarkIdentityTests(unittest.TestCase):
             ("Thai tone", "\u0e01\u0e34\u0e48", "\u0e01\u0e34\u0e49"),
             ("Lao tone", "\u0e81\u0eb4\u0ec8", "\u0e81\u0eb4\u0ec9"),
             ("Khmer mark", "\u1780\u17c6\u17bb", "\u1780\u17c6\u17b7"),
+            ("Tibetan subjoined letter", "\u0f40\u0fb2\u0fad", "\u0f40\u0fb2\u0fb3"),
+            ("Myanmar medial", "\u1019\u103b\u103d", "\u1019\u103b\u103e"),
         ]
         for script, first, second in different:
             with self.subTest(script=script):
