@@ -8,7 +8,7 @@ rows passed both gate paths and `/api/generate_script/inject` saved them,
 while the completed outer speech was refused. A span that
 `is_speech_shaped_single_span` accepts is now adopted beside double-quoted
 speech; a quotation in a double-quoted book's narration is not, apart from
-the shapes `KnownLimitTests` pins. All text is synthetic.
+the shapes where the model chooses the role (#2861). All text is synthetic.
 """
 import contextlib
 import io
@@ -288,29 +288,60 @@ class NestedQuoteBesideDoubleSpeechTests(unittest.TestCase):
                          analysis["adopted_single_quote_spans"])
         self.assertIn(sibling, analysis["unadopted_single_quote_spans"])
 
+    def test_nested_narration_quotation_allows_either_whole_role(self):
+        for lead, words, after in (
+                ("His motto, ", "never say “never”,", " was gone."),
+                ("His motto, ", "never say “never,”", " was gone."),
+                ("Later, ", "Who Said “No”!", " was banned."),
+                ("Later--", "the sign said “closed”--", " was all."),
+                ("Later, ", "the sign said “closed.”", " was all he read."),
+                ("(", "the “end.”", ") he read.")):
+            for left, right in OUTER.values():
+                sentence = f"{lead}{left}{words}{right}{after}"
+                source = sentence + TAIL
+                with self.subTest(source=source):
+                    analysis, decisions = _decide(source)
+                    self.assertEqual((None, None), decisions["auto"])
+                    self.assertEqual((None, None), decisions["lexical"])
+                    self.assertEqual((analysis["regions"], "quote_presegmented"), decisions["quotes"])
+                    close = len(lead) + len(words) + 1
+                    self.assertEqual([(len(lead), len(lead) + 1, close, close)],
+                                     analysis["adopted_single_quote_spans"])
+                    plain = words.replace("“", "").replace("”", "")
+                    self.assertEqual([{"type": "NARRATOR", "text": lead.strip()},
+                                      {"type": "SPOKEN", "text": plain},
+                                      {"type": "NARRATOR", "text": after.strip()}] + ENDING,
+                                     analysis["regions"])
+                    narration = [{"type": "NARRATOR", "text": sentence}]
+                    spoken = [{"type": "NARRATOR", "text": lead.strip()},
+                              {"type": "SPOKEN", "text": words},
+                              {"type": "NARRATOR", "text": after.strip()}]
+                    stripped = [{"type": "NARRATOR", "text": lead + plain + after}]
+                    for rows in (narration, stripped, spoken):
+                        for report in self._gate(source, rows + ENDING):
+                            self.assertTrue(report["passed"], report["findings"])
+                        for report in self._gate(source, rows + [{**ENDING[0], "type": "NARRATOR"}, ENDING[1]]):
+                            self.assertFalse(report["passed"])
+                    prefix, inner = words.split("“")
+                    middle, suffix = inner.split("”")
+                    inverted = [{"type": "NARRATOR", "text": (lead + prefix).strip()},
+                                {"type": "SPOKEN", "text": middle},
+                                {"type": "NARRATOR", "text": (suffix + after).strip()}]
+                    for report in self._gate(source, inverted + ENDING):
+                        self.assertFalse(report["passed"])
 
-class KnownLimitTests(unittest.TestCase):
-    """Shapes the speech-shape predicate reads wrongly today, pinned so a change is noticed (#2568)."""
 
-    def test_a_narration_quotation_after_a_comma_is_read_as_speech(self):
-        # The marks cannot tell this motto from speech: it follows a comma and
-        # its words end on one. `quotes` certifies the motto as SPOKEN and the
-        # gate refuses the truthful all-narration reading. `auto` and `lexical`
-        # abstain. No measured corpus holds this shape.
-        source = "His motto, ‘never say “never”,’ was gone." + TAIL
-        analysis, decisions = _decide(source)
-        self.assertEqual([(11, 12, 30, 30)], analysis["adopted_single_quote_spans"])
-        regions = [{"type": "NARRATOR", "text": "His motto,"},
-                   {"type": "SPOKEN", "text": "never say never,"},
-                   {"type": "NARRATOR", "text": "was gone."}] + ENDING
-        self.assertEqual(regions, analysis["regions"])
-        self.assertEqual((regions, "quote_presegmented"), decisions["quotes"])
-        self.assertEqual((None, None), decisions["auto"])
-        self.assertEqual((None, None), decisions["lexical"])
-        narration = [{"type": "NARRATOR", "text": "His motto, ‘never say “never”,’ was gone."}] + ENDING
-        self.assertFalse(validate_segment_quality(source, narration)["passed"])
-        self.assertFalse(validate_segment_quality(
-            source, narration, quote_analysis=analysis)["passed"])
+    def test_nested_quotation_keeps_an_identical_speech_separate(self):
+        sentence = "His motto, ‘never say “Go!”’ was gone."
+        source = sentence + " “Go!” Mara said."
+        rows = [{"type": "NARRATOR", "text": sentence}, {"type": "SPOKEN", "text": "Go!"}, ENDING[1]]
+        for report in self._gate(source, rows):
+            self.assertTrue(report["passed"], report["findings"])
+        for report in self._gate(source, [{"type": "NARRATOR", "text": source}]):
+            self.assertFalse(report["passed"])
+        for tagged in ("Mara said, ‘never say “Go!”’", "Later, ‘never say “Go!”’ she said."):
+            for report in self._gate(tagged + TAIL, [{"type": "NARRATOR", "text": tagged}] + ENDING):
+                self.assertFalse(report["passed"])
 
 
 class SpeechShapePredicateTests(unittest.TestCase):
@@ -399,6 +430,14 @@ class PastedRecoveryTests(unittest.TestCase):
                 self.assertEqual(200, response.status_code, response.text)
                 self.assertEqual(COMPLETED, json.loads(after["checkpoint"])["segmented"])
                 self.assertNotEqual(token, after_token)
+
+    def test_paste_keeps_a_narrated_motto_and_a_separate_speech(self):
+        sentence = "His motto, ‘never say “never,”’ was gone."
+        rows = [{"type": "NARRATOR", "text": sentence}] + ENDING
+        response, before, after, token, after_token = self._inject(sentence + TAIL, rows)
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertEqual(rows, json.loads(after["checkpoint"])["segmented"])
+        self.assertNotEqual(token, after_token)
 
     def test_the_unclosed_variant_refuses_both_pastes(self):
         for label, (opener, closer) in OUTER.items():
