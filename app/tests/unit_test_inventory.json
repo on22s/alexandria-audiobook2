@@ -6650,7 +6650,7 @@
     , "tests.test_epub_head_metadata.HeadAnchorTests.test_repeated_anchor_keeps_the_first_position_and_every_count"
     , "tests.test_epub_head_metadata.HeadAnchorTests.test_the_label_is_inserted_at_the_cut_point_and_the_export_builds"
     , "tests.test_epub_head_metadata.HeadBodyDecisionTests.test_extraction_and_read_aloud_choose_the_same_text"
-    , "tests.test_epub_head_metadata.HeadBodyDecisionTests.test_prefixed_script_beside_spoken_flow_is_unchanged"
+    , "tests.test_epub_head_metadata.HeadBodyDecisionTests.test_prefixed_script_beside_spoken_flow_is_omitted"
     , "tests.test_epub_head_metadata.HeadBodyDecisionTests.test_without_a_read_aloud_tree_the_extracted_words_decide"
     , "tests.test_epub_head_metadata.HeadBodyHiddenReportTests.test_hidden_content_in_a_stray_head_is_still_reported"
     , "tests.test_epub_head_metadata.HeadBodyHiddenReportTests.test_hidden_content_outside_a_head_body_is_still_reported"
@@ -6718,7 +6718,7 @@
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_ascii_declared_utf8_bytes_are_refused_where_the_literal_retry_applied"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_bounded_slices_of_a_page_cut_first_are_tokenized_as_they_are"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_bytes_the_declared_or_default_codec_cannot_decode_are_refused"
-    , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_cdata_text_is_left_out_of_the_script_and_load_epub_alike"
+    , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_cdata_text_is_narrated_in_xhtml_and_omitted_in_html"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_comments_end_as_html5_on_every_tokenizer"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_decode_damage_in_a_member_utf8_cannot_hold_is_refused"
     , "tests.test_epub_hidden_attribute.DeclaredEncodingFallbackTests.test_decode_damage_is_refused_exactly_when_the_twin_is_narrated"
@@ -7121,12 +7121,12 @@
     , "tests.test_epub_readaloud_span_groups.SpanMappingTests.test_span_still_refused_without_opt_in"
   ]
   , "test_epub_readaloud_title_prefix": [
-    "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_bodyless_paragraphs_keep_the_original_joined_title_policy"
+    "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_bodyless_paragraphs_accept_only_the_inserted_title"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_cdata_cannot_change_speech_or_move_the_title"
+    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_cdata_keeps_the_title_at_its_spoken_boundary"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_inline_anchor_must_precede_the_spoken_words_of_its_segment"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_issue_reproduction_extracted_text_exports_and_validates"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_label_at_an_anchor_joins_only_its_own_paragraph"
-    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_omitted_cdata_cannot_change_speech_or_move_the_title"
-    , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_omitted_cdata_keeps_the_title_at_its_spoken_boundary"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_only_labels_inserted_in_the_extraction_window_can_prefix_audio"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_qwen_times_sentences_from_tokens_after_the_title"
     , "tests.test_epub_readaloud_title_prefix.TitleSharesChunkTests.test_refuses_anything_but_the_label_followed_by_the_exact_text"
@@ -7291,6 +7291,17 @@
     , "tests.test_epub_unclosed_skip_tags.UnclosedSkipTagUploadTests.test_python_only_codec_upload_declaration_imports_safely"
     , "tests.test_epub_unclosed_skip_tags.UnclosedSkipTagUploadTests.test_root_cdata_false_rejection_and_silent_loss_upload_persist"
     , "tests.test_epub_unclosed_skip_tags.UnclosedSkipTagUploadTests.test_wellformed_cdata_script_upload_persists"
+  ]
+  , "test_epub_xhtml_visibility": [
+    "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_aligned_sentences_follow_the_spine_media_type"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_entity_rewrite_preserves_the_spine_error"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_inserted_label_maps_only_to_the_spoken_paragraph"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_literal_entities_control_the_head_body_fallback"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_loose_text_between_bodies_needs_separate_chunk_targets"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_only_xhtml_starts_a_paragraph_at_the_body"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_prefixed_foreign_prose_is_retained_outside_xhtml"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_utf16_internal_reference_stays_literal_in_both_overlays"
+    , "tests.test_epub_xhtml_visibility.XhtmlVisibilityTests.test_visible_words_in_both_overlays"
   ]
   , "test_evaluation_directory_containment": [
     "tests.test_evaluation_directory_containment.EvaluationDirectoryContainmentTests.test_candidate_cleanup_rejects_escape_without_deleting_owned_or_outside_files"
@@ -14485,6 +14496,10 @@
     , "tests.test_readalong_qwen.QwenRouteTests.test_capability_endpoint"
     , "tests.test_readalong_qwen.QwenRouteTests.test_route_explicit_unavailable_refuses"
     , "tests.test_readalong_qwen.QwenRouteTests.test_route_start_pins_policy"
+    , "tests.test_readalong_qwen.ReadaloudOwnerTests.test_alignment_close_failure_holds_claim_until_job_empties"
+    , "tests.test_readalong_qwen.ReadaloudOwnerTests.test_ordinary_editor_error_is_reported_and_releases_the_claim"
+    , "tests.test_readalong_qwen.ReadaloudOwnerTests.test_runtime_identity_failure_holds_claim_until_job_empties"
+    , "tests.test_readalong_qwen.ReadaloudOwnerTests.test_source_capture_preserves_cleanup_error_without_selected_source"
   ]
   , "test_readalong_r2": [
     "tests.test_readalong_r2.ReadalongR2DownloadTests.test_downloads_reject_take_and_book_switches_over_http"
