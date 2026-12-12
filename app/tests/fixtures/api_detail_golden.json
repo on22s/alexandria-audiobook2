@@ -172,6 +172,7 @@
     "'Configure the server first.'",
     "'Confirm you have the right to share this export before sending.'",
     "'Could not check LoRA adapter references. Check the server log and try again.'",
+    "'Could not check LoRA adapter references. Check the server log and try again.'",
     "'Could not persist timing settings (%s: %s); no build started. Verify the timing settings before retrying.' % (type(error).__name__, str(error)[:300])",
     "'Could not save occurrence rules. Refresh or repair saved state before retrying.'",
     "'Could not verify the saved source identity; check the current state before retrying.'",
